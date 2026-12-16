@@ -13,6 +13,7 @@ const api = {
   install: (server: string, code?: string) => ipcRenderer.invoke('install', server, code),
   pair: (server: string, code: string) => ipcRenderer.invoke('pair', server, code),
   refresh: () => ipcRenderer.invoke('refresh'),
+  link: (decision: 'connect' | 'cancel') => ipcRenderer.invoke('link', decision),
 };
 
 contextBridge.exposeInMainWorld('guildwise', api);

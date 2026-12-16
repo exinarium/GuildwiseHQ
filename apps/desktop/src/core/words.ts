@@ -39,7 +39,32 @@ export const WORDS = {
   fixPromptMac: 'Enter your password once, to fix what this computer needs.', // undrawn
   installPromptMac: "Enter your password once, to create the agents' separate account.",
   installNoteWindows: 'Asked once. Used to turn on one Windows feature and nothing else.',
+  linkPairing: 'Connecting…', // undrawn
+  linkFallback: 'Type the code from the Workstations page instead.', // undrawn
+  linkConfirmBody: 'Only connect to a server you use.', // undrawn
+  cancel: 'Cancel', // undrawn
 } as const;
+
+/** Pairing by the download link (all undrawn, built from drawn words). */
+export const linkWords = {
+  waiting: (host: string) => `Connecting to ${host} with your download link.`, // undrawn
+  confirm: (host: string) => `Connect this computer to ${host}?`, // undrawn
+  already: (computer: string) => `${computer} is already connected.`, // undrawn
+  failed(reason: 'used' | 'expired' | 'unknown' | 'relink' | 'signed' | 'other'): string {
+    switch (reason) {
+      case 'used':
+        return 'This download link was already used.'; // undrawn
+      case 'expired':
+        return 'This download link is older than 30 minutes.'; // undrawn
+      case 'relink':
+        return 'Nothing was changed. Use a download link or pairing code made while signed in to the same account.'; // undrawn
+      case 'signed':
+        return 'This server accepts only signed runners. Set up this computer again from the Workstations page.'; // undrawn
+      default:
+        return 'This download link did not work.'; // undrawn
+    }
+  },
+};
 
 /** The six drawn step titles per system (fr-04, fr-11, prototype). */
 export function stepTitle(step: PreflightStepId, os: OsKind, organization?: string): string {

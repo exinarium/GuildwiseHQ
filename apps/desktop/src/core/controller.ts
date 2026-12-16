@@ -1,7 +1,8 @@
-import type { AppChecks, AppStatus, FixResult } from '@aom/shared';
+import type { AppChecks, AppStatus, FixResult, PairRequest, PairResult } from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
 import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
+import { hostOf, type LinkView, linkFailure, type PendingLink } from './link-pairing.ts';
 import { codeRoute, normalizePairInput, type PairOutcome } from './pairing.ts';
 import type { ServiceState } from './service.ts';
 import { type FixMemory, type SetupView, setupView } from './setup-steps.ts';
@@ -21,6 +22,8 @@ export interface ControllerState {
   busy: boolean;
   /** What the installer reported so far, while it runs (null otherwise): the six lines move by it. */
   install: ProgressRecord[] | null;
+  /** A download link the app was opened with: its host and state only (the token never leaves the main process). */
+  link: LinkView | null;
 }
 
 export interface ControllerDeps {
@@ -33,7 +36,7 @@ export interface ControllerDeps {
     status(): Promise<AppStatus>;
     checks(): Promise<AppChecks>;
     fix(ids: string[]): Promise<FixResult[]>;
-    pair(r: { server: string; code: string }): Promise<{ ok: boolean; detail: string }>;
+    pair(r: PairRequest): Promise<PairResult>;
   } | null;
   /**
    * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it
@@ -55,6 +58,8 @@ export interface ControllerDeps {
    */
   link?(): Promise<boolean>;
   now?(): number;
+  /** Servers a download link may name without asking first (the build's default and trusted list). */
+  trusted?: readonly string[];
 }
 
 /** A link attempt restarts the runner: at most one a minute. */
@@ -71,6 +76,9 @@ export class Controller {
   private state: ControllerState;
   private readonly listeners = new Set<(s: ControllerState) => void>();
   private lastLinkAt: number | null = null;
+  /** The download link's server and token, kept here only (never in the state the window gets). */
+  private pending: PendingLink | null = null;
+  private linkPairing = false;
 
   constructor(private readonly d: ControllerDeps) {
     this.state = {
@@ -83,6 +91,7 @@ export class Controller {
       banner: null,
       busy: false,
       install: null,
+      link: null,
     };
   }
 
@@ -120,7 +129,8 @@ export class Controller {
     if (!api || service.state !== 'running') return this.set({ service, phase: 'ready' });
     try {
       const [status, checks] = await Promise.all([api.status(), api.checks()]);
-      return this.set({ service, status, checks, phase: 'ready' });
+      this.set({ service, status, checks, phase: 'ready' });
+      return await this.pairByLink();
     } catch (e) {
       // a stale link (the runner's own link was replaced, for example by a reinstall): make a new one and read again
       const fresh = isUnauthorized(e) && (await this.tryLink()) ? this.d.api() : null;
@@ -134,6 +144,66 @@ export class Controller {
       }
       this.set({ service, phase: 'ready' });
     }
+  }
+
+  /**
+   * The app was opened with a download link. A runner that is already paired ignores it; a server outside the trusted
+   * list is asked about first; otherwise the link waits until the runner answers (now, after Set up, or after Start).
+   */
+  async acceptLink(link: PendingLink): Promise<void> {
+    const host = hostOf(link.server);
+    if (this.state.status?.paired) {
+      this.pending = null;
+      return this.set({ link: { host, server: link.server, state: 'already' } });
+    }
+    this.pending = link;
+    const trusted = (this.d.trusted ?? []).includes(link.server);
+    this.set({ link: { host, server: link.server, state: trusted ? 'waiting' : 'confirm' } });
+    if (trusted) await this.refresh();
+  }
+
+  /** The person's answer to "Connect this computer to {host}?". */
+  async linkDecision(decision: 'connect' | 'cancel'): Promise<void> {
+    if (this.state.link?.state !== 'confirm') return;
+    if (decision === 'cancel') {
+      this.pending = null;
+      return this.set({ link: null });
+    }
+    this.set({ link: { ...this.state.link, state: 'waiting' } });
+    await this.refresh();
+  }
+
+  /** The server a waiting link names (the code panel and Set up use it); null when none waits. */
+  linkServer(): string | null {
+    return this.pending?.server ?? null;
+  }
+
+  /** Pairs with the waiting link once the runner answers and is not paired yet. Every outcome forgets the token. */
+  private async pairByLink(): Promise<void> {
+    const link = this.pending;
+    const view = this.state.link;
+    if (!link || view?.state !== 'waiting' || this.linkPairing) return;
+    const api = this.d.api();
+    if (!api || this.state.service.state !== 'running') return;
+    if (this.state.status?.paired) {
+      this.pending = null;
+      return this.set({ link: { ...view, state: 'already' } });
+    }
+    this.linkPairing = true;
+    this.set({ link: { ...view, state: 'pairing' } });
+    let r: PairResult;
+    try {
+      r = await api.pair({ server: link.server, linkToken: link.token });
+    } catch {
+      // an older runner (400) or no answer: the code is the way on
+      r = { ok: false, detail: '' };
+    } finally {
+      this.linkPairing = false;
+    }
+    this.pending = null;
+    if (!r.ok) return this.set({ link: { ...view, state: 'failed', reason: linkFailure(r) } });
+    this.set({ link: null });
+    await this.refresh();
   }
 
   /** Makes the app link where the app can (Windows), at most once a minute because it restarts the runner. */
