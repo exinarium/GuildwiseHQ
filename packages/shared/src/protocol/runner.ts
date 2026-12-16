@@ -1531,6 +1531,9 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.commit_status',
   'repo.list_merged_prs',
   'pr_review.run',
+  /** Draft a project plan with Ada's model; payloads in projects/plan-run.ts (kept apart: no import cycle). */
+  'project.plan',
+  'project.plan.cancel',
   'pr_review.cancel',
   'devops.cancel',
   /** A DevOps request reached a terminal status: stop and remove the containers it started. */
