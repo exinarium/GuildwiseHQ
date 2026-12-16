@@ -1,5 +1,7 @@
+import type { ReactNode } from 'react';
 import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router';
 import { useInterests } from './api/queries/interests.ts';
+import { useSetupChecklist } from './api/queries/setup.ts';
 import { DevOnly } from './components/DevOnly.tsx';
 import { RequireAuth } from './components/Layout.tsx';
 import { PlatformShell } from './components/platform/PlatformShell.tsx';
@@ -76,6 +78,7 @@ import { ResearchTab } from './pages/ResearchTab.tsx';
 import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { SettingsTools } from './pages/SettingsTools.tsx';
+import { SetupHub } from './pages/SetupHub.tsx';
 import { SettingsComputers } from './pages/settings/SettingsComputers.tsx';
 import { SettingsLayout } from './pages/settings/SettingsLayout.tsx';
 import { SettingsOverview } from './pages/settings/SettingsOverview.tsx';
@@ -91,6 +94,16 @@ import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
 import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
 import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
 import { Workstations } from './pages/Workstations.tsx';
+
+/**
+ * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else gets Home.
+ */
+export function RootRedirect({ children }: { children?: ReactNode }) {
+  const setup = useSetupChecklist();
+  if (setup.isPending) return <PageSkeleton label="Loading" />;
+  if (setup.data?.hub?.landOnStart) return <Navigate to="/start" replace />;
+  return <>{children ?? <Home />}</>;
+}
 
 /**
  * The old per-project pages of a feed project (`/p/KEY/feed`, and the board of its hidden project) now live on the
@@ -127,7 +140,7 @@ export const routes = [
     element: <RequireAuth />,
     errorElement: <RouteError />,
     children: [
-      { path: '/', element: <Home /> },
+      { path: '/', element: <RootRedirect /> },
       { path: '/home', element: <Navigate to="/" replace /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
@@ -229,6 +242,12 @@ export const routes = [
       { path: '/intake/batches/:id', element: <BatchView /> },
       { path: '/intake/:id', element: <IntakeView /> },
     ],
+  },
+  // The setup hub: signed in, but in its own first-run frame (no shell).
+  {
+    element: <RequireAuth bare />,
+    errorElement: <RouteError />,
+    children: [{ path: '/start', element: <SetupHub /> }],
   },
   {
     element: <RequireAuth platform />,

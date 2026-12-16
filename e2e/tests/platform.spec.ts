@@ -81,6 +81,9 @@ test('invites a new organization, the invitee starts it, and the platform suspen
   await op.getByLabel('Password', { exact: true }).fill(NEWORG.password);
   await op.getByLabel('Confirm password').fill(NEWORG.password);
   await op.getByRole('button', { name: /start|create|continue|accept/i }).click();
+  // a new organization with no project lands on the setup hub (no shell there): open the shell explicitly
+  await expect(op).toHaveURL(/\/start$/);
+  await op.goto('/desk');
   await expect(op.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(op.getByTestId('org-label')).toContainText(NEWORG.org);
 
@@ -146,6 +149,8 @@ test('an invitee starts an organization with the Business view as default: deliv
   await op.getByLabel('Password', { exact: true }).fill(BIZORG.password);
   await op.getByLabel('Confirm password').fill(BIZORG.password);
   await op.getByRole('button', { name: /start|create|continue|accept/i }).click();
+  await expect(op).toHaveURL(/\/start$/);
+  await op.goto('/desk');
   await expect(op.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(op.getByTestId('org-label')).toContainText(BIZORG.org);
 

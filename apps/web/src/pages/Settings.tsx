@@ -89,7 +89,9 @@ export function Settings() {
       </Panel>
 
       <BriefingToggle />
-      <NotificationSettings />
+      <div id="notifications" className="scroll-mt-4">
+        <NotificationSettings />
+      </div>
 
       <Panel>
         <h2 className="text-lg font-semibold text-fg">Weekly blog digest</h2>

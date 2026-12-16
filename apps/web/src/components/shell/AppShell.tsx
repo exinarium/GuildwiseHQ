@@ -10,6 +10,7 @@ import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { useUnreadChatTotal } from '../../api/queries/chats.ts';
 import { useDesk } from '../../api/queries/desk.ts';
 import { useRelayOfflineNotice } from '../../api/queries/relay.ts';
+import { holdTourAt, useSetupChecklist } from '../../api/queries/setup.ts';
 import { BRAND } from '../../brand.ts';
 import { useContact } from '../../extension/contact.tsx';
 import { ext } from '../../extension/index.ts';
@@ -27,7 +28,6 @@ import { PageHelpPanel } from '../help/PageHelpPanel.tsx';
 import { CommandPalette } from '../palette/CommandPalette.tsx';
 import { ShortcutsDialog } from '../palette/ShortcutsDialog.tsx';
 import { PushPrompt } from '../push/PushPrompt.tsx';
-import { SetupChecklistProvider } from '../setup/SetupChecklist.tsx';
 import { TourProvider } from '../tour/Tour.tsx';
 import { useTour } from '../tour/TourContext.tsx';
 import { cx } from '../ui/cx.ts';
@@ -109,6 +109,7 @@ function Shell({ name, live }: { name: string; live: string }) {
   const isDesktop = useIsDesktop();
   const isTabletUp = useIsTabletUp();
   const { pathname, search } = useLocation();
+  const setup = useSetupChecklist();
   const [pref, setPref] = useState(readCollapsed);
   const [drawer, setDrawer] = useState(false);
   const [chat, setChat] = useState(false);
@@ -262,266 +263,266 @@ function Shell({ name, live }: { name: string; live: string }) {
   const backTo = backTargetFor(pathname, crumbs);
 
   return (
-    <SetupChecklistProvider>
-      <TourProvider navIds={navIds} mobile={!isTabletUp} onDrawer={setDrawer} onActive={setTourOn}>
-        <Tooltip.Provider delayDuration={300} skipDelayDuration={100}>
-          <a
-            href="#main"
-            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-90 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg"
-          >
-            Skip to content
-          </a>
-          <div
-            data-testid={isTabletUp ? undefined : 'app-frame'}
-            className={cx(
-              isTabletUp
-                ? 'min-h-dvh md:grid md:grid-cols-[var(--sidebar-w)_1fr] md:transition-[grid-template-columns] md:duration-200'
-                : 'fixed inset-x-0 top-[var(--vv-top,0px)] flex h-[var(--vvh,100dvh)] flex-col overflow-hidden',
-            )}
-            style={{
-              ['--sidebar-w' as string]: isTabletUp
-                ? collapsed
-                  ? 'calc(4rem + var(--safe-left))'
-                  : 'calc(16rem + var(--safe-left))'
-                : '0px',
-            }}
-          >
-            {isTabletUp && (
-              <aside
-                data-testid="tablet-sidebar"
-                className="sticky top-0 z-30 h-dvh overflow-hidden bg-side pt-(--safe-top) pl-(--safe-left)"
+    <TourProvider
+      navIds={navIds}
+      mobile={!isTabletUp}
+      onDrawer={setDrawer}
+      onActive={setTourOn}
+      hold={holdTourAt(pathname, setup)}
+    >
+      <Tooltip.Provider delayDuration={300} skipDelayDuration={100}>
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-90 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg"
+        >
+          Skip to content
+        </a>
+        <div
+          data-testid={isTabletUp ? undefined : 'app-frame'}
+          className={cx(
+            isTabletUp
+              ? 'min-h-dvh md:grid md:grid-cols-[var(--sidebar-w)_1fr] md:transition-[grid-template-columns] md:duration-200'
+              : 'fixed inset-x-0 top-[var(--vv-top,0px)] flex h-[var(--vvh,100dvh)] flex-col overflow-hidden',
+          )}
+          style={{
+            ['--sidebar-w' as string]: isTabletUp
+              ? collapsed
+                ? 'calc(4rem + var(--safe-left))'
+                : 'calc(16rem + var(--safe-left))'
+              : '0px',
+          }}
+        >
+          {isTabletUp && (
+            <aside
+              data-testid="tablet-sidebar"
+              className="sticky top-0 z-30 h-dvh overflow-hidden bg-side pt-(--safe-top) pl-(--safe-left)"
+            >
+              <SidebarBody
+                sections={sections}
+                footer={footer}
+                collapsed={collapsed}
+                counts={counts}
+                holds={holds}
+                project={project}
+                canCreateProject={canManage}
+                user={user}
+                onSignOut={signOut}
+                onSearch={() => setPalette(true)}
+                orgSlot={collapsed ? orgSlotCollapsed : orgSlot}
+                headerSlot={
+                  isDesktop && !collapsed ? <CollapseButton collapsed={false} onToggle={toggle} /> : undefined
+                }
+              />
+            </aside>
+          )}
+
+          <div className={cx('flex min-w-0 flex-col', isTabletUp ? 'min-h-dvh' : 'min-h-0 flex-1')}>
+            {isTabletUp ? (
+              <header
+                data-testid="tablet-header"
+                className="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-4 border-b border-line bg-canvas/85 px-6 pt-(--safe-top) pr-[calc(1.5rem+var(--safe-right))] backdrop-blur lg:px-8 lg:pr-[calc(2rem+var(--safe-right))]"
               >
+                <div className="flex min-w-0 items-center gap-3">
+                  {isDesktop && collapsed && <CollapseButtonLight onToggle={toggle} />}
+                  <Breadcrumbs projects={projects} card={shownCardRef} />
+                </div>
+                <div className="flex shrink-0 items-center gap-4">
+                  <LiveIndicator live={live} />
+                  <button
+                    type="button"
+                    onClick={() => setPalette(true)}
+                    aria-label="Search and jump to (Ctrl K)"
+                    data-testid="palette-button"
+                    data-tour="palette"
+                    className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm text-muted hover:bg-sunken"
+                  >
+                    <Search aria-hidden="true" className="size-4" />
+                    <span className="hidden xl:inline">Search</span>
+                    <kbd className="hidden rounded-[6px] border border-control bg-sunken px-1.5 font-mono text-xs text-subtle lg:inline">
+                      Ctrl K
+                    </kbd>
+                  </button>
+                  <PageHelpButton onClick={() => setPageHelp(true)} />
+                  {
+                    <button
+                      type="button"
+                      onClick={() => askDevOps()}
+                      aria-label={terms.askDevOps}
+                      data-testid="ask-devops-button"
+                      data-tour="ask-devops"
+                      className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken"
+                    >
+                      <Wrench aria-hidden="true" className="size-4" />
+                      <span className="hidden xl:inline">{terms.askDevOps}</span>
+                    </button>
+                  }
+                  <AskCeoButton />
+                  <button
+                    type="button"
+                    onClick={() => setChat(true)}
+                    aria-label="Chat with an agent"
+                    className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken"
+                  >
+                    <span className="relative inline-flex">
+                      <MessageSquare aria-hidden="true" className="size-4" />
+                      <UnreadBadge count={unreadChats} testId="chat-button-badge" className="-ml-2" />
+                    </span>
+                    Chat
+                  </button>
+                </div>
+              </header>
+            ) : (
+              <header
+                data-testid="mobile-topbar"
+                className="z-20 flex min-h-14 shrink-0 items-center gap-1 border-b border-line bg-canvas/90 pt-(--safe-top) pr-[max(0.5rem,var(--safe-right))] pl-[max(0.5rem,var(--safe-left))] backdrop-blur"
+              >
+                {backTo ? (
+                  <button
+                    type="button"
+                    onClick={() => navigate(backTo)}
+                    aria-label="Back"
+                    data-testid="mobile-back"
+                    className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-fg hover:bg-sunken"
+                  >
+                    <ChevronLeft aria-hidden="true" className="size-6" />
+                  </button>
+                ) : (
+                  <span aria-hidden="true" className="w-2 shrink-0" />
+                )}
+                <div className="min-w-0 flex-1 px-1">
+                  <p className="truncate text-base font-semibold text-fg" data-testid="mobile-title">
+                    {pageName}
+                  </p>
+                  {project && <p className="truncate text-xs text-subtle">{project.name}</p>}
+                </div>
+                <PageHelpButton onClick={() => setPageHelp(true)} mobile />
+                <span className="pr-1 pl-1">
+                  <LiveIndicator live={live} compact />
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDrawer(true)}
+                  aria-label="Menu"
+                  aria-haspopup="dialog"
+                  aria-expanded={drawer}
+                  data-testid="mobile-menu"
+                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-fg hover:bg-sunken"
+                >
+                  <Menu aria-hidden="true" className="size-6" />
+                </button>
+              </header>
+            )}
+            <main
+              id="main"
+              ref={main}
+              tabIndex={-1}
+              className={cx(
+                'mx-auto w-full min-w-0 flex-1 outline-none',
+                !isTabletUp && 'relative flex min-h-0 flex-col',
+              )}
+            >
+              {/* One stable tree on every width, so the routed page keeps its state when the width crosses 768px. */}
+              <div
+                ref={scroller}
+                data-testid={isTabletUp ? undefined : 'app-scroll'}
+                className={cx(
+                  isTabletUp
+                    ? 'contents'
+                    : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain',
+                )}
+              >
+                {me.data && <OrgBanner me={me.data} project={project} relayOffline={relayOffline} />}
+                <div
+                  className={cx(
+                    isTabletUp
+                      ? 'px-4 py-5 pb-[calc(1.25rem+var(--app-bottom-inset,0px))] sm:px-6 sm:pr-[calc(1.5rem+var(--safe-right))] sm:py-6 sm:pb-[calc(1.5rem+var(--app-bottom-inset,0px))] lg:px-8 lg:pr-[calc(2rem+var(--safe-right))]'
+                      : 'px-4 py-5 sm:px-6 sm:py-6',
+                  )}
+                >
+                  <Outlet />
+                </div>
+              </div>
+            </main>
+            {!isTabletUp && (
+              <MobileTabBar
+                counts={counts}
+                intake={intake}
+                chatsOpen={chat}
+                menuOpen={drawer}
+                canCreateProject={canManage}
+                onChats={() => {
+                  setDrawer(false);
+                  setChat(true);
+                }}
+              />
+            )}
+          </div>
+        </div>
+
+        {!isTabletUp && (
+          <RadixDialog.Root open={drawer} onOpenChange={setDrawer} modal={!tourOn}>
+            <RadixDialog.Portal>
+              <RadixDialog.Overlay className="fixed inset-0 z-40 animate-fade bg-overlay" />
+              <RadixDialog.Content
+                aria-label="Main menu"
+                aria-describedby={undefined}
+                onInteractOutside={tourOn ? (e) => e.preventDefault() : undefined}
+                className="fixed inset-0 z-50 animate-fade bg-side pt-(--safe-top) pr-(--safe-right) pl-(--safe-left)"
+              >
+                <RadixDialog.Title className="sr-only">Main menu</RadixDialog.Title>
                 <SidebarBody
+                  flowing
                   sections={sections}
                   footer={footer}
-                  collapsed={collapsed}
                   counts={counts}
                   holds={holds}
                   project={project}
                   canCreateProject={canManage}
                   user={user}
                   onSignOut={signOut}
+                  onNavigate={() => setDrawer(false)}
                   onSearch={() => setPalette(true)}
-                  orgSlot={collapsed ? orgSlotCollapsed : orgSlot}
+                  orgSlot={me.data ? <OrgSwitcher me={me.data} onNavigate={() => setDrawer(false)} /> : null}
                   headerSlot={
-                    isDesktop && !collapsed ? (
-                      <CollapseButton collapsed={false} onToggle={toggle} />
-                    ) : undefined
+                    <RadixDialog.Close
+                      aria-label="Close menu"
+                      className="inline-flex size-10 items-center justify-center rounded-control text-side-fg hover:bg-side-hover hover:text-side-strong"
+                    >
+                      <X aria-hidden="true" className="size-5" />
+                    </RadixDialog.Close>
                   }
                 />
-              </aside>
-            )}
-
-            <div className={cx('flex min-w-0 flex-col', isTabletUp ? 'min-h-dvh' : 'min-h-0 flex-1')}>
-              {isTabletUp ? (
-                <header
-                  data-testid="tablet-header"
-                  className="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-4 border-b border-line bg-canvas/85 px-6 pt-(--safe-top) pr-[calc(1.5rem+var(--safe-right))] backdrop-blur lg:px-8 lg:pr-[calc(2rem+var(--safe-right))]"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    {isDesktop && collapsed && <CollapseButtonLight onToggle={toggle} />}
-                    <Breadcrumbs projects={projects} card={shownCardRef} />
-                  </div>
-                  <div className="flex shrink-0 items-center gap-4">
-                    <LiveIndicator live={live} />
-                    <button
-                      type="button"
-                      onClick={() => setPalette(true)}
-                      aria-label="Search and jump to (Ctrl K)"
-                      data-testid="palette-button"
-                      data-tour="palette"
-                      className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm text-muted hover:bg-sunken"
-                    >
-                      <Search aria-hidden="true" className="size-4" />
-                      <span className="hidden xl:inline">Search</span>
-                      <kbd className="hidden rounded-[6px] border border-control bg-sunken px-1.5 font-mono text-xs text-subtle lg:inline">
-                        Ctrl K
-                      </kbd>
-                    </button>
-                    <PageHelpButton onClick={() => setPageHelp(true)} />
-                    {
-                      <button
-                        type="button"
-                        onClick={() => askDevOps()}
-                        aria-label={terms.askDevOps}
-                        data-testid="ask-devops-button"
-                        data-tour="ask-devops"
-                        className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken"
-                      >
-                        <Wrench aria-hidden="true" className="size-4" />
-                        <span className="hidden xl:inline">{terms.askDevOps}</span>
-                      </button>
-                    }
-                    <AskCeoButton />
-                    <button
-                      type="button"
-                      onClick={() => setChat(true)}
-                      aria-label="Chat with an agent"
-                      className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken"
-                    >
-                      <span className="relative inline-flex">
-                        <MessageSquare aria-hidden="true" className="size-4" />
-                        <UnreadBadge count={unreadChats} testId="chat-button-badge" className="-ml-2" />
-                      </span>
-                      Chat
-                    </button>
-                  </div>
-                </header>
-              ) : (
-                <header
-                  data-testid="mobile-topbar"
-                  className="z-20 flex min-h-14 shrink-0 items-center gap-1 border-b border-line bg-canvas/90 pt-(--safe-top) pr-[max(0.5rem,var(--safe-right))] pl-[max(0.5rem,var(--safe-left))] backdrop-blur"
-                >
-                  {backTo ? (
-                    <button
-                      type="button"
-                      onClick={() => navigate(backTo)}
-                      aria-label="Back"
-                      data-testid="mobile-back"
-                      className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-fg hover:bg-sunken"
-                    >
-                      <ChevronLeft aria-hidden="true" className="size-6" />
-                    </button>
-                  ) : (
-                    <span aria-hidden="true" className="w-2 shrink-0" />
-                  )}
-                  <div className="min-w-0 flex-1 px-1">
-                    <p className="truncate text-base font-semibold text-fg" data-testid="mobile-title">
-                      {pageName}
-                    </p>
-                    {project && <p className="truncate text-xs text-subtle">{project.name}</p>}
-                  </div>
-                  <PageHelpButton onClick={() => setPageHelp(true)} mobile />
-                  <span className="pr-1 pl-1">
-                    <LiveIndicator live={live} compact />
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setDrawer(true)}
-                    aria-label="Menu"
-                    aria-haspopup="dialog"
-                    aria-expanded={drawer}
-                    data-testid="mobile-menu"
-                    className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-fg hover:bg-sunken"
-                  >
-                    <Menu aria-hidden="true" className="size-6" />
-                  </button>
-                </header>
-              )}
-              <main
-                id="main"
-                ref={main}
-                tabIndex={-1}
-                className={cx(
-                  'mx-auto w-full min-w-0 flex-1 outline-none',
-                  !isTabletUp && 'relative flex min-h-0 flex-col',
-                )}
-              >
-                {/* One stable tree on every width, so the routed page keeps its state when the width crosses 768px. */}
-                <div
-                  ref={scroller}
-                  data-testid={isTabletUp ? undefined : 'app-scroll'}
-                  className={cx(
-                    isTabletUp
-                      ? 'contents'
-                      : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain',
-                  )}
-                >
-                  {me.data && <OrgBanner me={me.data} project={project} relayOffline={relayOffline} />}
-                  <div
-                    className={cx(
-                      isTabletUp
-                        ? 'px-4 py-5 pb-[calc(1.25rem+var(--app-bottom-inset,0px))] sm:px-6 sm:pr-[calc(1.5rem+var(--safe-right))] sm:py-6 sm:pb-[calc(1.5rem+var(--app-bottom-inset,0px))] lg:px-8 lg:pr-[calc(2rem+var(--safe-right))]'
-                        : 'px-4 py-5 sm:px-6 sm:py-6',
-                    )}
-                  >
-                    <Outlet />
-                  </div>
-                </div>
-              </main>
-              {!isTabletUp && (
-                <MobileTabBar
-                  counts={counts}
-                  intake={intake}
-                  chatsOpen={chat}
-                  menuOpen={drawer}
-                  canCreateProject={canManage}
-                  onChats={() => {
-                    setDrawer(false);
-                    setChat(true);
-                  }}
-                />
-              )}
-            </div>
-          </div>
-
-          {!isTabletUp && (
-            <RadixDialog.Root open={drawer} onOpenChange={setDrawer} modal={!tourOn}>
-              <RadixDialog.Portal>
-                <RadixDialog.Overlay className="fixed inset-0 z-40 animate-fade bg-overlay" />
-                <RadixDialog.Content
-                  aria-label="Main menu"
-                  aria-describedby={undefined}
-                  onInteractOutside={tourOn ? (e) => e.preventDefault() : undefined}
-                  className="fixed inset-0 z-50 animate-fade bg-side pt-(--safe-top) pr-(--safe-right) pl-(--safe-left)"
-                >
-                  <RadixDialog.Title className="sr-only">Main menu</RadixDialog.Title>
-                  <SidebarBody
-                    flowing
-                    sections={sections}
-                    footer={footer}
-                    counts={counts}
-                    holds={holds}
-                    project={project}
-                    canCreateProject={canManage}
-                    user={user}
-                    onSignOut={signOut}
-                    onNavigate={() => setDrawer(false)}
-                    onSearch={() => setPalette(true)}
-                    orgSlot={
-                      me.data ? <OrgSwitcher me={me.data} onNavigate={() => setDrawer(false)} /> : null
-                    }
-                    headerSlot={
-                      <RadixDialog.Close
-                        aria-label="Close menu"
-                        className="inline-flex size-10 items-center justify-center rounded-control text-side-fg hover:bg-side-hover hover:text-side-strong"
-                      >
-                        <X aria-hidden="true" className="size-5" />
-                      </RadixDialog.Close>
-                    }
-                  />
-                </RadixDialog.Content>
-              </RadixDialog.Portal>
-            </RadixDialog.Root>
-          )}
-          <AgentFacesSync />
-          <CommandPalette
-            open={palette}
-            onOpenChange={setPalette}
-            ctx={{
-              sections,
-              footer,
-              moved,
-              ...(ada ? { ada } : {}),
-              canCreateProject: canManage,
-              projects,
-              projectKey: project?.key ?? null,
-              onChat: () => setChat(true),
-              onAskDevOps: () => askDevOps(),
-              askDevOpsLabel: terms.askDevOps,
-              onHelp: () => setHelp(true),
-              ...(contact.available ? { onContact: () => contact.open() } : {}),
-              onPageHelp: () => setPageHelp(true),
-            }}
-          />
-          <PageHelpPanel open={pageHelp} onOpenChange={setPageHelp} />
-          <WhatsNewHost />
-          <PushPrompt />
-          <ShortcutsDialog open={help} onOpenChange={setHelp} />
-          <ChatDrawer open={chat} onOpenChange={setChat} {...(project ? { projectId: project.id } : {})} />
-        </Tooltip.Provider>
-      </TourProvider>
-    </SetupChecklistProvider>
+              </RadixDialog.Content>
+            </RadixDialog.Portal>
+          </RadixDialog.Root>
+        )}
+        <AgentFacesSync />
+        <CommandPalette
+          open={palette}
+          onOpenChange={setPalette}
+          ctx={{
+            sections,
+            footer,
+            moved,
+            ...(ada ? { ada } : {}),
+            canCreateProject: canManage,
+            projects,
+            projectKey: project?.key ?? null,
+            onChat: () => setChat(true),
+            onAskDevOps: () => askDevOps(),
+            askDevOpsLabel: terms.askDevOps,
+            onHelp: () => setHelp(true),
+            ...(contact.available ? { onContact: () => contact.open() } : {}),
+            onPageHelp: () => setPageHelp(true),
+          }}
+        />
+        <PageHelpPanel open={pageHelp} onOpenChange={setPageHelp} />
+        <WhatsNewHost />
+        <PushPrompt />
+        <ShortcutsDialog open={help} onOpenChange={setHelp} />
+        <ChatDrawer open={chat} onOpenChange={setChat} {...(project ? { projectId: project.id } : {})} />
+      </Tooltip.Provider>
+    </TourProvider>
   );
 }
 

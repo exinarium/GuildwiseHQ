@@ -1,6 +1,5 @@
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { Link } from 'react-router';
-import { useSetupChecklistUi } from '../setup/SetupChecklist.tsx';
 import { cx } from '../ui/cx.ts';
 import { type ShellHealth, useShellHealth } from './useShellHealth.ts';
 
@@ -27,7 +26,7 @@ export function healthText(h: ShellHealth): { text: string; title: string } {
       };
     }
     case 'setup':
-      return { text: 'Setup not finished', title: 'Setup not finished: open the Get started list' };
+      return { text: 'Setup not finished', title: 'Setup not finished: open the setup page' };
     default:
       return { text: 'Everything is running', title: 'Everything is running' };
   }
@@ -52,7 +51,6 @@ export function HealthLine({
   onNavigate?: (() => void) | undefined;
 }) {
   const health = useShellHealth(holds);
-  const setupUi = useSetupChecklistUi();
   const { text, title } = healthText(health);
   const className = cx(
     'flex w-full items-center gap-2.5 rounded-control text-[13px] font-medium text-side-fg hover:bg-side-hover hover:text-side-strong',
@@ -71,24 +69,12 @@ export function HealthLine({
     title,
     className,
   };
-  const control =
-    health.state === 'setup' ? (
-      <button
-        type="button"
-        {...common}
-        aria-haspopup="dialog"
-        onClick={() => {
-          onNavigate?.();
-          setupUi.setOpen(true);
-        }}
-      >
-        {body}
-      </button>
-    ) : (
-      <Link to="/settings" onClick={onNavigate} {...common}>
-        {body}
-      </Link>
-    );
+  const to = health.state === 'setup' ? '/start' : '/settings';
+  const control = (
+    <Link to={to} onClick={onNavigate} {...common}>
+      {body}
+    </Link>
+  );
   if (!collapsed) return control;
   return (
     <Tooltip.Root>

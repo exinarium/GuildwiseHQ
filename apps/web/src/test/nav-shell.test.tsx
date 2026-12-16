@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SetupChecklistProvider } from '../components/setup/SetupChecklist.tsx';
 import { buildNav, isActive } from '../components/shell/nav-config.ts';
 import { SidebarBody } from '../components/shell/Sidebar.tsx';
 import { navIdForPath } from '../lib/videos.ts';
@@ -157,29 +156,47 @@ function sidebar(
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[opts.path ?? '/']}>
-        <SetupChecklistProvider>
-          <Tooltip.Provider>
-            <SidebarBody
-              sections={nav.sections}
-              footer={nav.footer}
-              collapsed={opts.collapsed ?? false}
-              counts={{ open: 2, blocking: 0 }}
-              holds={opts.holds}
-              project={null}
-              canCreateProject={opts.canCreateProject ?? true}
-              user={{ name: 'U', email: 'u@example.test', roleLabel: 'Owner' }}
-              onSignOut={() => undefined}
-              onSearch={() => undefined}
-            />
-          </Tooltip.Provider>
-        </SetupChecklistProvider>
+        <Tooltip.Provider>
+          <SidebarBody
+            sections={nav.sections}
+            footer={nav.footer}
+            collapsed={opts.collapsed ?? false}
+            counts={{ open: 2, blocking: 0 }}
+            holds={opts.holds}
+            project={null}
+            canCreateProject={opts.canCreateProject ?? true}
+            user={{ name: 'U', email: 'u@example.test', roleLabel: 'Owner' }}
+            onSignOut={() => undefined}
+            onSearch={() => undefined}
+          />
+        </Tooltip.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-const done = { steps: [{ id: 'project', done: true }], doneCount: 1, dismissed: false, complete: true };
-const open = { steps: [{ id: 'project', done: false }], doneCount: 0, dismissed: false, complete: false };
+const hub = (allRequiredDone: boolean) => ({
+  steps: [],
+  doneCount: allRequiredDone ? 4 : 0,
+  requiredCount: 4,
+  allRequiredDone,
+  resumeAt: allRequiredDone ? null : 'computer',
+  landOnStart: false,
+});
+const done = {
+  steps: [{ id: 'project', done: true }],
+  doneCount: 1,
+  dismissed: false,
+  complete: true,
+  hub: hub(true),
+};
+const open = {
+  steps: [{ id: 'project', done: false }],
+  doneCount: 0,
+  dismissed: false,
+  complete: false,
+  hub: hub(false),
+};
 const offlineSince = new Date(Date.now() - 30 * 60_000).toISOString();
 
 describe('the sidebar', () => {
@@ -270,13 +287,12 @@ describe('the health line', () => {
     await waitFor(() => expect(screen.getByTestId('health-line')).toHaveTextContent('1 thing to check'));
   });
 
-  it('says Setup not finished and opens the Get started list', async () => {
+  it('says Setup not finished and opens the setup page', async () => {
     stub(open, []);
     sidebar();
     await waitFor(() => expect(state()).toBe('setup'));
     expect(screen.getByTestId('health-line')).toHaveTextContent('Setup not finished');
-    screen.getByTestId('health-line').click();
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('health-line')).toHaveAttribute('href', '/start');
   });
 
   it('says Everything is running otherwise', async () => {

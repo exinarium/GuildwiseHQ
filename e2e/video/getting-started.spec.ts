@@ -135,15 +135,17 @@ test('record the getting-started video', async ({ browser }) => {
   await expect(page.getByTestId('health-line')).toBeVisible();
   await narrate('intro-1');
 
-  // ---- 1. the Get started checklist ------------------------------------------------------------------------------
+  // ---- 1. the setup hub ------------------------------------------------------------------------------------------
   await chapter(1);
   await narrate('c1-a', async () => {
     await click(page, page.getByTestId('health-line'));
-    await expect(page.getByTestId('setup-checklist')).toBeVisible();
+    await expect(page).toHaveURL(/\/start$/);
+    await expect(page.getByTestId('hub-step-computer')).toBeVisible();
+    await expect(page.getByTestId('hub-step-project')).toBeVisible();
     await pause(4000);
     await page.mouse.move(640, 330, { steps: 20 });
     await pause(3000);
-    await click(page, page.getByRole('dialog').getByRole('button', { name: 'Close' }).last());
+    await page.goto('/desk');
   });
 
   // ---- 2. a workstation ------------------------------------------------------------------------------------------

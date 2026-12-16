@@ -99,31 +99,6 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     checkedAt: '2026-12-16T10:00:00.000Z',
     checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' }],
   },
-  'tool.request': {
-    ...env('tool.request'),
-    requestId: '00000000-0000-4000-8000-000000000001',
-    projectId: '00000000-0000-4000-8000-000000000002',
-    orgId: '00000000-0000-4000-8000-000000000003',
-    toolId: 'node',
-    label: 'Node.js',
-    version: '22.11.0',
-    sizeBytes: 31_000_000,
-    onList: true,
-    needsPasskey: false,
-  },
-  'tools.report': {
-    ...env('tools.report'),
-    tools: [
-      {
-        toolId: 'node',
-        label: 'Node.js',
-        version: '22.11.0',
-        source: 'trusted',
-        projectIds: ['00000000-0000-4000-8000-000000000002'],
-        state: 'installed',
-      },
-    ],
-  },
   'toolchains.report': {
     ...env('toolchains.report'),
     toolchains: [
@@ -134,6 +109,31 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
         binDirs: ['/home/me/.dotnet'],
         readDirs: ['/home/me/.dotnet'],
         envKeys: ['DOTNET_ROOT'],
+      },
+    ],
+  },
+  'tool.request': {
+    ...env('tool.request'),
+    requestId: U.a,
+    projectId: U.b,
+    orgId: U.c,
+    toolId: 'ffmpeg',
+    label: 'FFmpeg',
+    version: '7.1',
+    sizeBytes: 80_000_000,
+    onList: true,
+    needsPasskey: false,
+  },
+  'tools.report': {
+    ...env('tools.report'),
+    tools: [
+      {
+        toolId: 'ffmpeg',
+        label: 'FFmpeg',
+        version: '7.1',
+        source: 'trusted',
+        projectIds: [U.b],
+        state: 'installed',
       },
     ],
   },
