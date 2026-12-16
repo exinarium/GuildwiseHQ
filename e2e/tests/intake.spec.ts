@@ -473,7 +473,11 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   await send('request repo acme/e2e-new INT private', /Asked the project owner/);
 
   await page.goto('/desk');
-  await page.getByTestId(/^desk-card-/).filter({ hasText: 'Create repository acme/e2e-new' }).first().click();
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: 'Create repository acme/e2e-new' })
+    .first()
+    .click();
   const item = page.getByRole('article').filter({ hasText: 'Create repository acme/e2e-new' });
   await expect(item).toBeVisible();
   await expect(item).toContainText('Visibility: private');
