@@ -4,6 +4,7 @@ import { loadVisibleProject } from '../authz/scope.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
+import { finalizedCardSql, memberProjectIds } from '../queries/cards-finalized.ts';
 
 const DAY_MS = 86_400_000;
 const round = (n: number, d = 4) => Math.round(n * 10 ** d) / 10 ** d;
@@ -25,15 +26,7 @@ export async function metrics(
   const from = q.from ? new Date(q.from) : new Date(to.getTime() - 30 * DAY_MS);
   const userId = who.userId;
   if (q.projectId) await loadVisibleProject(ctx.pool, userId, q.projectId);
-  const projectIds = (
-    await rows<{ project_id: string }>(
-      ctx.pool,
-      `SELECT pm.project_id FROM project_members pm JOIN projects p ON p.id = pm.project_id
-        WHERE pm.user_id=$1 AND pm.status='active' AND p.kind='project' AND ($2::uuid IS NULL OR pm.project_id = $2)
-          AND ($2::uuid IS NOT NULL OR p.org_id = $3)`,
-      [userId, q.projectId ?? null, who.orgId],
-    )
-  ).map((r) => r.project_id);
+  const projectIds = await memberProjectIds(ctx.pool, userId, who.orgId, q.projectId);
 
   // Throughput: finalized cards per UTC day, every day of the range present.
   const days: string[] = [];
@@ -48,7 +41,7 @@ export async function metrics(
       await rows<{ day: string; n: number }>(
         ctx.pool,
         `SELECT (finalized_at AT TIME ZONE 'UTC')::date::text AS day, count(*)::int AS n FROM cards
-          WHERE project_id = ANY($1::uuid[]) AND status='done' AND card_type <> 'regression'
+          WHERE project_id = ANY($1::uuid[]) AND ${finalizedCardSql()}
             AND finalized_at >= $2 AND finalized_at < $3 GROUP BY 1`,
         [projectIds, from, to],
       )
@@ -113,7 +106,7 @@ export async function metrics(
     `SELECT count(*)::int AS n,
             avg(extract(epoch FROM (finalized_at - created_at)) * 1000)::float AS avg,
             percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM (finalized_at - created_at)) * 1000)::float AS median
-       FROM cards WHERE project_id = ANY($1::uuid[]) AND status='done' AND card_type <> 'regression'
+       FROM cards WHERE project_id = ANY($1::uuid[]) AND ${finalizedCardSql()}
         AND finalized_at >= $2 AND finalized_at < $3`,
     [projectIds, from, to],
   );
