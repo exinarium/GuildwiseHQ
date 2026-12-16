@@ -511,6 +511,18 @@ If something goes wrong, the installer says what happened and links to the insta
 
 ### 3.5 Hire your first agents (2 minutes)
 
+**Not sure who to hire? Hire a crew.** Open **Agents** and click **Hire a crew**. Pick one of three crews and click **Hire the crew**: every agent of the crew is hired in one step. The names, the models and the computer are chosen for you.
+
+| Crew | When to use | Who is in it | Runs at once |
+| --- | --- | --- | --- |
+| **Solo builder** | One builder and a reviewer. For small sites and scripts. | Margaret (Business analyst), Linus (Builder), Edsger (Reviewer) | 1 |
+| **Product crew** (*Ada’s pick*) | Spec, design, build, review, test. The default for an app people will pay for. | Margaret, Olga (Architect), Linus, Edsger, Barbara (Tester) | 3 |
+| **Full crew** | Adds a second builder and a writer. | Margaret, Olga, Linus, Grace (Senior builder), Edsger, Barbara, Hopper (Writer) | 5 |
+
+A name that is already used in your organization is replaced by the next free name. The crew works on your own computer (the one that is connected first) and on the project you pick; Owners and Admins may choose **Any project**. The hire is all or nothing: if one agent cannot be hired (no permission, no computer, a computer that cannot run agents safely) nobody is hired and one message says why. The DevOps engineer of the computer comes with it, as described below. On a brand new organization with no project and no agents the Agents page says **So far it is you and Ada**: start a project and Ada proposes the team it needs.
+
+The dialog shows **Your AI plan**: how many agents your AI plan runs at once. When the crew wants more, the crew shows **More than your plan runs at once** and the plan says "This crew wants 5. With your plan they take turns, so it is slower, not more expensive." The agents are still hired; they take turns. Guildwise adds no AI charge. When Guildwise cannot read your plan, the card says **Not known yet** and shows no warning. Hiring one agent at a time, below, stays as it is.
+
 You need at least a builder, a reviewer and a tester to get a card from idea to done. The BA is also strongly recommended. New projects use the lean team workflow (4.26), which also uses a planner, an architect and a pre-reviewer: hire those too for the intended cost, until then the architect plans and the reviewer does the pre-review.
 
 1. Open **Agents** and click **Hire agent**.
@@ -876,7 +888,9 @@ Agents belong to the organization, not to a single project. For each agent you d
 
 ![The Agents page](guide/assets/hr.jpg)
 
-**Hiring** works as described in 3.5. Hiring has a few more options:
+**Crews.** **Hire a crew** hires a whole preset team in one call: **Solo builder** (3 agents, runs 1 at once), **Product crew** (5 agents, runs 3 at once) or **Full crew** (7 agents, runs 5 at once). Each agent gets its role's own default model, the crew's computer is yours (connected first), and the agents may work on the project you picked only (Owners and Admins can pick **Any project**). A Member can hire a crew for a project they are on, with the same rights as hiring one agent; every agent goes through the same checks as a single hire, including the sandbox check (an unsandboxed computer asks for your confirmation once for the whole crew). If one agent cannot be hired, none is, and the message names the agent and the reason. **Your AI plan** counts the agents your AI sign-ins run at once (a Claude plan 3, an API key 4, ChatGPT and Gemini 2 each, added across accounts) from what your computers already report; the server never reads or stores the sign-in and never asks a model. When the crew wants more than that, you see **More than your plan runs at once**: the crew still works, its agents take turns. When a plan cannot be sized the card says **Not known yet** and no warning is shown. Your CEO hires a crew with `aom ceo act hire-crew --crew solo|product|full --projects KEY` (4.22), under the same hiring limits as `hire`, counting the whole crew.
+
+**Hiring** one agent works as described in 3.5. Hiring has a few more options:
 
 - **Where may this agent work?** **Any project** (Owners and Admins only) or **Selected projects**, ticked one by one. Hiring needs at least one project (or **Any project**): an empty list is refused. Later, when you remove the last project of an agent in its **Projects** dialog, the agent is **benched**: it takes no work until you give it projects again. A star next to a project means *preferred*: when two cards are waiting, the agent takes the starred project's card first.
 - **Seniority** decides who may review large changes and who handles harder work.
