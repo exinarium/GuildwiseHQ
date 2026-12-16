@@ -126,6 +126,13 @@ export function realDoctorProbes(o: {
         ]),
       ),
     probeBwrap: () => probeBwrap(),
+    usernsRestricted: () => {
+      try {
+        return readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1';
+      } catch {
+        return false;
+      }
+    },
     t12Warning: (dockerHost) =>
       t12Warning({ ...process.env, ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}) }),
     sealingKeyId: () => new RunnerKeys(join(paths.secrets, 'runner-key.pem')).publicKey.keyId,
