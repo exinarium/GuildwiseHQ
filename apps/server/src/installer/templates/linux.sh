@@ -373,12 +373,13 @@ main() {
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
   app_finish
-  # The app lists and fixes the failing checks itself, so app mode ends here as a success.
-  if [ "${OPT_APP}" = 1 ]; then summary; exit 0; fi
   step "Preparing your projects"
-  if [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
+  # app mode: the app lists and fixes the failing checks and follows the projects itself
+  if [ "${OPT_APP}" = 1 ]; then note "Skipped: the Guildwise app follows them."
+  elif [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
   else note "Skipped: fix the failed checks above first."; fi
   summary
+  [ "${OPT_APP}" = 1 ] && exit 0
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
   [ "${PROJECTS_STATE}" != missing ] || exit 2
 }
