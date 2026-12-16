@@ -76,9 +76,9 @@ export async function gitHostCheck(input: GitHostInput): Promise<Evaluated> {
     if (c.state === 'connected' || c.method === 'token' || c.problem === 'token_refused' || c.ssh?.check)
       view(c.host);
   const priv = input.github
-    ? await input.github().catch(
-        (): PrivateGitHubState => ({ ok: false, detail: 'GitHub sign-in could not be checked.' }),
-      )
+    ? await input
+        .github()
+        .catch((): PrivateGitHubState => ({ ok: false, detail: 'GitHub sign-in could not be checked.' }))
     : null;
   if (priv) view('github.com').priv = priv;
   if (hosts.size === 0) return ev('needs_you', 'No code hosting is connected yet.', 'connect-code-hosting');
@@ -99,8 +99,8 @@ export async function gitHostCheck(input: GitHostInput): Promise<Evaluated> {
           v.priv
             ? v.priv.detail
             : v.conn?.state === 'connected'
-            ? `${v.label} connected${v.conn.account ? ` as ${v.conn.account}` : ''}.`
-            : `${v.host} connected over SSH.`,
+              ? `${v.label} connected${v.conn.account ? ` as ${v.conn.account}` : ''}.`
+              : `${v.host} connected over SSH.`,
         )
         .join(' '),
     );

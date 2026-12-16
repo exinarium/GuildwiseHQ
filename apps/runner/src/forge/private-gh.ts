@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { GH_CLI_PIN, type GhPin, ghAsset, ghAssetUrl } from '@aom/shared';
-import type { AccessRead } from './github-access.ts';
 import {
   createUserInstaller,
   type UserInstallDeps,
   type UserInstallPlan,
 } from '../toolchain/user-install.ts';
+import type { AccessRead } from './github-access.ts';
 
 /**
  * The runner's own gh: the pinned release in `<dataDir>/tools/gh/<version>`, with its config in `<dataDir>/secrets/gh`

@@ -71,7 +71,8 @@ export async function evaluateDoctor(p: DoctorProbes): Promise<Evaluated[]> {
       timedOut('free-disk', FREE_DISK_TITLE, 'disk space', t(DISK_TIMEOUT_MS)),
     ),
     withTimeout(
-      async () => gitHostCheck({
+      async () =>
+        gitHostCheck({
           connections: await p.gitConnections(),
           remotes,
           liveSsh: p.liveSsh,
