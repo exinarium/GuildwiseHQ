@@ -15,6 +15,7 @@ export * from './ceo/index.ts';
 export * from './claude/accounts.ts';
 export * from './cloud/index.ts';
 export * from './costs/index.ts';
+export * from './crews/index.ts';
 export * from './definitions/index.ts';
 export * from './delegate/index.ts';
 export * from './delivery/index.ts';
