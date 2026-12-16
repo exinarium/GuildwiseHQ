@@ -71,7 +71,15 @@ When one of your workstations holds something until you say yes (a DevOps task, 
 
 ## Approve from a notification {#from-notification}
 
-A push notification for an approval has **Approve** and **Reject** buttons; one for a question with options has its first two options (the notification itself opens the Desk for the rest, and some phones show no buttons). A button opens a small page that asks you to sign in, shows the item, and waits for you to press the button: opening the link changes nothing. The link works **once**, for **15 minutes**, and only for you. There are no buttons on code approvals (you see the diff first) or on items that need more from you. Every use is on the audit log (Organization, Audit log).
+A push notification for a decision shows buttons that depend on its level (see the item's **Routine** or **Needs your passkey** mark):
+
+- **Routine** items (questions, plan approvals, tool installs from the trusted list, retries) show their answers, such as **Approve** or the first option, and **Not now**. When **Answer from notifications** is on, a tap answers at once: no page opens, and it works with the app closed. The notification then says **Approved** (or **Answered: ...**) and **... carries on**, with **Undo · 30 s**. For 30 seconds **Undo** takes the answer back and the item stays on your Desk unanswered. The agent gets the answer only once the 30 seconds are over, also if the server restarts in between. While it waits, the Desk shows the answer on the item.
+- **Needs your passkey** items (code merges, releases to your live site, new access for an agent, secrets, spending, deleting) only show **Review** and **Not now**. **Review** opens the item, where you confirm it the usual way. They can never be approved from a notification: the server refuses it even with a valid button.
+- **Not now** puts the notification away. It answers nothing, changes nothing on the item and never needs a passkey.
+
+**Answer from notifications** is in **Settings > Notifications**. It is on once you add a phone, and one switch turns it off for all your devices. When it is off, or you are signed out on that device, a button opens a small page that shows the item and waits for you to press the button, as before: opening the link changes nothing.
+
+A button works **once**, for **15 minutes**, and only for you. If it cannot answer, a notification says why: **This button expired**, **Already used**, **Already decided**, **Needs your passkey**, or **Not answered** (for example when you are offline: nothing is answered later). One-tap answers work in Chrome on Android and on a computer; other browsers open the page as before. There are no buttons on code approvals (you see the diff first) or on items that need more from you. Every tap, undo, delivery, refusal and Not now is on the audit log (Organization, Audit log).
 
 ## Reminders {#reminders}
 
