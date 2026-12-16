@@ -5,11 +5,14 @@ import {
   DeskIdsRequestSchema,
   DeskItemParamsSchema,
   DeskQuerySchema,
+  DirectAnswerRequestSchema,
   DismissDeskItemRequestSchema,
   MarkDeskItemsReadResponseSchema,
+  NotNowRequestSchema,
   ResolveDeskItemRequestSchema,
   RestoreDeskItemsResponseSchema,
   STEP_UP_APPROVALS,
+  UndoAnswerRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -29,6 +32,7 @@ import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
 import { applyDeskAction, previewDeskAction } from '../push/desk-actions.ts';
+import { applyDirectAnswer, notNow, undoDirectAnswer } from '../push/direct-answers.ts';
 import { getDeskDto, listDesk } from '../queries/desk.ts';
 import { typed } from './util.ts';
 
@@ -113,6 +117,39 @@ export function deskRoutes(ctx: Ctx) {
       if (preview?.state === 'ready' && preview.action === 'approve')
         await requireStepUpToApprove(ctx, s, preview.deskItemId, 'approved');
       return applyDeskAction(ctx, s.user, req.params.token);
+    });
+
+    // C2: a notification button on a routine item, from the service worker (no page opens). Needs the session of the
+    // token's person; the server alone decides the item is routine. The answer is held for the undo window.
+    app.post(
+      '/api/m/desk/:token/direct',
+      { schema: { params: TokenParams, body: DirectAnswerRequestSchema } },
+      async (req, reply) => {
+        void reply.header('cache-control', 'no-store');
+        const s = await requireUser(ctx, req);
+        return applyDirectAnswer(ctx, s.user, req.params.token, {
+          endpoint: req.body.endpoint,
+          userAgent: req.headers['user-agent'],
+        });
+      },
+    );
+    app.post(
+      '/api/m/desk/undo/:token',
+      { schema: { params: TokenParams, body: UndoAnswerRequestSchema } },
+      async (req, reply) => {
+        void reply.header('cache-control', 'no-store');
+        const s = await requireUser(ctx, req);
+        return undoDirectAnswer(ctx, s.user, req.params.token);
+      },
+    );
+    // Not now never needs a passkey or a fresh sign-in: it changes nothing, it is only recorded.
+    app.post('/api/m/desk/not-now', { schema: { body: NotNowRequestSchema } }, async (req, reply) => {
+      void reply.header('cache-control', 'no-store');
+      const s = await requireUser(ctx, req);
+      return notNow(ctx, s.user, req.body.deskItemId, {
+        endpoint: req.body.endpoint,
+        userAgent: req.headers['user-agent'],
+      });
     });
 
     // Mark all as read (and the one-click Dismiss of an FYI item): the ids shown; the server skips what is waiting.
