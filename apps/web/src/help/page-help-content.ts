@@ -1294,6 +1294,29 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'tools',
   },
+  '/settings/devices': {
+    title: 'Phones and watches',
+    intro: 'Where decisions reach you, and what each device may decide.',
+    controls: [
+      {
+        name: 'Your devices',
+        text: 'Each phone, computer and watch your notifications reach, with what it may decide: Passkey · may decide everything, or No passkey · routine decisions only. Remove stops notifications to that device.',
+      },
+      {
+        name: 'What your wrist may decide',
+        text: 'Routine decisions (on unless you change it) puts answer buttons on routine items. Nothing: just tell me leaves only Review, which opens the item. Anything that needs your passkey is never decided from a notification.',
+      },
+      {
+        name: 'Quiet hours',
+        text: 'Hold routine decisions between the times you set, in your own time zone. They reach you when the quiet hours end; anything blocking a release still comes through.',
+      },
+      {
+        name: 'Send a test',
+        text: 'A test notification to one device or all of them, with the buttons your setting allows. Its buttons only open this page.',
+      },
+    ],
+    article: 'desk',
+  },
   '/settings/capabilities': {
     title: 'Capabilities',
     intro:
