@@ -40,6 +40,7 @@ import { realDoctorProbes } from './doctor/probes.ts';
 import { evaluateDoctor, exitCodeOf, renderJson, renderText } from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
+import { gitCredential } from './forge/git-credential.ts';
 import { AzureDevOpsForge, defaultHost, FileTokenStore, gitConnections } from './forge/index.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import {
@@ -1757,6 +1758,23 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(status);
+  program
+    .command('git-credential <operation>', { hidden: true })
+    .description(
+      "git's credential helper for GitHub signed in with the runner's own gh (checks the repository limit)",
+    )
+    .requiredOption('--data-dir <path>', 'the data dir of the pairing')
+    .action(async (operation: string, o: { dataDir: string }) => {
+      process.exitCode = await gitCredential(operation, o, {
+        input: async () => {
+          const chunks: Buffer[] = [];
+          for await (const c of process.stdin) chunks.push(c as Buffer);
+          return Buffer.concat(chunks).toString('utf8');
+        },
+        write: (s) => process.stdout.write(s),
+        error: (s) => process.stderr.write(s),
+      });
+    });
   program
     .command('doctor')
     .description('check git, node, claude, docker and server connectivity')

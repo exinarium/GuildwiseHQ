@@ -93,19 +93,6 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     state: 'awaiting_user',
     prompt: { url: 'https://github.com/login/device', urlHost: 'github.com', userCode: 'ABCD-1234' },
   },
-  'toolchains.report': {
-    ...env('toolchains.report'),
-    toolchains: [
-      {
-        name: 'dotnet',
-        source: 'detected',
-        version: '8.0.425, 10.0.401 (~/.dotnet)',
-        binDirs: ['/home/me/.dotnet'],
-        readDirs: ['/home/me/.dotnet'],
-        envKeys: ['DOTNET_ROOT'],
-      },
-    ],
-  },
   'tool.request': {
     ...env('tool.request'),
     requestId: U.a,
@@ -128,6 +115,19 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
         source: 'trusted',
         projectIds: [U.b],
         state: 'installed',
+      },
+    ],
+  },
+  'toolchains.report': {
+    ...env('toolchains.report'),
+    toolchains: [
+      {
+        name: 'dotnet',
+        source: 'detected',
+        version: '8.0.425, 10.0.401 (~/.dotnet)',
+        binDirs: ['/home/me/.dotnet'],
+        readDirs: ['/home/me/.dotnet'],
+        envKeys: ['DOTNET_ROOT'],
       },
     ],
   },

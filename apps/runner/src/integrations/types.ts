@@ -12,6 +12,7 @@ import type { ProbeResult } from '../adapters/claude-auth.ts';
 import type { LoginRuntime } from '../adapters/login-accounts.ts';
 import type { AppTokenBroker } from '../apps/broker.ts';
 import type { RunnerConfig } from '../config.ts';
+import type { GhKeychain } from '../forge/private-gh.ts';
 import type { ForgeEnv } from '../forge/types.ts';
 import type { Logger } from '../log.ts';
 import type { PluginMcpServer } from '../mcp/plugins.ts';
@@ -43,6 +44,11 @@ export interface AdapterEnv {
   forge: ForgeEnv;
   exec: Executor;
   fetch: typeof fetch;
+  /**
+   * The OS keychain gh shares with a user-wide gh, kept as it was across the private GitHub sign-in. Absent: the
+   * platform's own (macOS Keychain; null elsewhere). Null: none to keep.
+   */
+  ghKeychain?: GhKeychain | null;
   /** The runner's config as it is on disk now. */
   config(): RunnerConfig;
   now(): Date;
