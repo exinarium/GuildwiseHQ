@@ -1314,8 +1314,31 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         name: 'Send a test',
         text: 'A test notification to one device or all of them, with the buttons your setting allows. Its buttons only open this page.',
       },
+      {
+        name: 'Add a device',
+        text: 'Shows a code to scan with your phone. It opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. The code works once and for five minutes.',
+      },
     ],
-    article: 'desk',
+    article: 'phones-and-watches',
+  },
+  '/start/devices': {
+    title: 'Decide from your phone and your wrist',
+    intro: 'The team stops only when a decision is yours. Answer it wherever you are and they carry on.',
+    controls: [
+      {
+        name: '1. Scan with your phone',
+        text: 'Opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications. An expired or used code can be replaced with Show a new code.',
+      },
+      {
+        name: '2. Approve from your watch',
+        text: 'Wear OS and Galaxy Watch get buttons on your wrist (Turn on); Apple Watch shows each decision and a tap opens it on your iPhone.',
+      },
+      {
+        name: 'What your wrist may decide',
+        text: 'Routine decisions, or Nothing: just tell me.',
+      },
+    ],
+    article: 'phones-and-watches',
   },
   '/settings/capabilities': {
     title: 'Capabilities',
