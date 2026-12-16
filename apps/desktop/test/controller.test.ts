@@ -329,6 +329,52 @@ describe('controller: Windows app link', () => {
     expect(f.deps.link).toHaveBeenCalledTimes(2);
   });
 
+  it('a stale link the runner refuses (401) is made again once, then the checks load', async () => {
+    const s = setup();
+    let t = 0;
+    let fresh = false;
+    const refused = Object.assign(new Error('the runner answered 401'), { status: 401 });
+    const stale = {
+      ...s.api,
+      status: vi.fn(async () => {
+        throw refused;
+      }),
+      checks: vi.fn(async () => {
+        throw refused;
+      }),
+    };
+    s.deps.os = 'win32';
+    s.deps.now = () => t;
+    s.deps.api = () => (fresh ? s.api : stale);
+    s.deps.link = vi.fn(async () => {
+      fresh = true;
+      return true;
+    });
+    const c = new Controller(s.deps);
+    await c.refresh();
+    expect(s.deps.link).toHaveBeenCalledTimes(1);
+    expect(c.get().checks).not.toBeNull();
+
+    // another refusal within the minute does not restart the runner again
+    fresh = false;
+    t = 5_000;
+    await c.refresh();
+    expect(s.deps.link).toHaveBeenCalledTimes(1);
+
+    // any other error is not a stale link
+    const o = setup();
+    o.deps.os = 'win32';
+    o.deps.api = () => ({
+      ...o.api,
+      status: vi.fn(async () => {
+        throw Object.assign(new Error('down'), { status: 500 });
+      }),
+    });
+    o.deps.link = vi.fn(async () => true);
+    await new Controller(o.deps).refresh();
+    expect(o.deps.link).not.toHaveBeenCalled();
+  });
+
   it('not installed: no link is tried', async () => {
     const s = setup();
     s.deps.readService = vi.fn(async () => ({ state: 'not-installed' as const }));

@@ -195,6 +195,15 @@ OPT_PAIRING_CODE=""
 OPT_SERVER=""
 APP_PROGRESS_DIR="/var/run/guildwise-app"
 APP_PROGRESS=""
+# The app's own copy of the installer (/install/app/...) is the only one rendered with no pairing code and no session token:
+# the desktop app runs it with --app, and the Windows script it runs copies it into the runner's own distribution and runs
+# it there without --app. Either way the person connects this computer from the app afterwards, so it never pairs without
+# a code, asks no questions and does not end with exit 2 for the checks that fail only because it is not connected yet.
+APP_SCRIPT=0
+if [ -z "${PAIRING_CODE}" ] && [ -z "${SESSION_TOKEN}" ]; then APP_SCRIPT=1; fi
+
+# An install the desktop app started: --app, or the app's own copy run inside the runner's Windows distribution.
+app_install() { [ "${OPT_APP}" = 1 ] || [ "${APP_SCRIPT}" = 1 ]; }
 
 # The one list of options, one per line: printed by --help and named after an invalid flag.
 OPTIONS_HELP="--help, -h
@@ -359,6 +368,8 @@ validate_app_flags() {
   if [ "${OPT_APP}" != 1 ]; then
     [ -n "${OPT_FOR_USER}${OPT_PROGRESS_FILE}${OPT_PAIRING_CODE}${OPT_SERVER}" ] &&
       bad_flag "--for-user, --progress-file, --pairing-code and --server go with --app only."
+    # the app's copy inside the runner's Windows distribution: no one to answer questions there
+    [ "${APP_SCRIPT}" = 1 ] && OPT_YES=1
     return 0
   fi
   [ "$(id -u)" -eq 0 ] || bad_flag "--app runs as root (the desktop app starts it behind the system prompt)."
@@ -1076,7 +1087,7 @@ paired_server() {
 # --yes never answers that question (only --new-workstation, or a yes typed at the keyboard). Running the same command
 # twice is fine: a used code is reported, not treated as an error.
 pair_runner() {
-  if [ "${OPT_APP}" = 1 ] && [ -z "${PAIRING_CODE}" ]; then note "Skipped: the Guildwise app connects with your code next."; return 0; fi
+  if app_install && [ -z "${PAIRING_CODE}" ]; then note "Skipped: the Guildwise app connects with your code next."; return 0; fi
   local name="${GUILDWISE_NAME:-${DEFAULT_NAME}}"
   [ -n "${name}" ] || name="$(hostname 2>/dev/null || echo 'My workstation')"
   local already=0
@@ -1277,7 +1288,7 @@ sign_in_runner_user() {
 }
 
 sign_in_to_claude() {
-  if [ "${OPT_APP}" = 1 ]; then note "Skipped: sign in from the Guildwise app or the Workstations page later."; return 0; fi
+  if app_install; then note "Skipped: sign in from the Guildwise app or the Workstations page later."; return 0; fi
   if [ -n "${RUNNER_AS}" ]; then
     sign_in_runner_user
     return
@@ -1684,6 +1695,13 @@ open_approvals_page() {
 
 summary() {
   say ""
+  # an install the app started: the app shows the checks, fixes them and connects this computer
+  if app_install && [ "${FAILED}" = 0 ]; then
+    printf '%s%s is installed.%s\n' "${C_GREEN}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    say "  The Guildwise app shows the checks, fixes what it can and connects this computer."
+    report "summary" "done" "success"
+    return
+  fi
   # the projects' own state (Linux "Preparing your projects"): Ready only when the doctor and every project are ok
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = missing ]; then
     printf '%s%s is installed, but these are still missing:%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"

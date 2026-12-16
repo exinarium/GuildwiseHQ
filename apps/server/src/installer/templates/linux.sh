@@ -374,12 +374,12 @@ main() {
   run_doctor || DOCTOR_FAILED=1
   app_finish
   step "Preparing your projects"
-  # app mode: the app lists and fixes the failing checks and follows the projects itself
-  if [ "${OPT_APP}" = 1 ]; then note "Skipped: the Guildwise app follows them."
+  # an app install: the app lists and fixes the failing checks and follows the projects itself
+  if app_install; then note "Skipped: the Guildwise app follows them."
   elif [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
   else note "Skipped: fix the failed checks above first."; fi
   summary
-  [ "${OPT_APP}" = 1 ] && exit 0
+  app_install && exit 0
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
   [ "${PROJECTS_STATE}" != missing ] || exit 2
 }

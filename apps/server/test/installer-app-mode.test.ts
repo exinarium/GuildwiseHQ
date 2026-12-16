@@ -227,6 +227,91 @@ describe('installer --app', () => {
     expect(r.log).toBe('');
   });
 
+  /** What `GET /install/app/:file` renders: no pairing code and no session token. */
+  const APP_ROUTE = { pairingCode: '', sessionToken: '' };
+
+  /** Every step of `main` but pairing and the Claude sign-in stubbed; the runner CLI only logs; the doctor fails. */
+  function windowsInnerRun(s: ShSetup, params: Partial<typeof APP_ROUTE>) {
+    const runner = join(s.home, 'runner');
+    writeFileSync(runner, '#!/bin/bash\necho "runner $*" >> "$STUB_LOG"\nexit 0\n');
+    chmodSync(runner, 0o755);
+    const steps = [
+      'detect_system',
+      'handle_legacy',
+      'choose_runner_user',
+      'authorize_once',
+      'install_baseline',
+      'install_node',
+      'stage_runner_release',
+      'setup_runner_user',
+      'place_runner_release',
+      'install_claude_for_runner',
+      'install_claude_code',
+      'install_pdf_renderer',
+      'add_repo_folders',
+      'set_local_permissions',
+      'install_service',
+      'open_approvals_page',
+    ];
+    const script = [
+      ...steps.map((f) => `${f}() { :; }`),
+      `runner() { ${JSON.stringify(runner)} "$@"; }`,
+      'is_paired() { return 1; }',
+      'claude_signed_in() { echo "claude asked" >> "$STUB_LOG"; return 1; }',
+      'wait_until_connected() { return 1; }',
+      'run_doctor() { echo "doctor failed"; return 1; }',
+      'wait_for_projects() { echo "projects waited"; PROJECTS_STATE=missing; }',
+      'main "$@"',
+    ].join('\n');
+    // as windows.ps1 runs it inside the guildwise-runner distribution: root, GUILDWISE_ALLOW_ROOT=1, no --app
+    return runSh(s, withRunDir(script), {
+      params,
+      env: { GUILDWISE_ALLOW_ROOT: '1', GUILDWISE_RUNNER_USER: 'dedicated', GUILDWISE_YES: '' },
+    });
+  }
+
+  it('the app route copy run inside the Windows distribution leaves pairing to the app and ends with exit 0', () => {
+    setup = shHome();
+    fakeRoot(setup);
+    const r = windowsInnerRun(setup, APP_ROUTE);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.log).not.toContain('runner pair');
+    expect(r.log).not.toContain('claude asked');
+    expect(r.stdout).toContain('the Guildwise app connects with your code next');
+    expect(r.stdout).not.toContain('projects waited');
+    expect(r.stdout).toContain('Guildwise app shows the checks');
+  });
+
+  it('the app route copy asks no questions inside the Windows distribution', () => {
+    setup = shHome();
+    fakeRoot(setup);
+    const r = runSh(setup, 'parse_flags "$@"; echo "yes=${OPT_YES} env=${GUILDWISE_YES:-} app=${OPT_APP}"', {
+      params: APP_ROUTE,
+      env: { GUILDWISE_YES: '' },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('yes=1 env=1 app=0');
+  });
+
+  it('the token route copy still pairs with its code and ends with exit 2 when the checks fail', () => {
+    setup = shHome();
+    fakeRoot(setup);
+    const r = windowsInnerRun(setup, {});
+    expect(r.status).toBe(2);
+    expect(r.log).toContain('runner pair --server https://hq.example.com --code ABCD-EFGH');
+    expect(r.stdout).not.toContain('the Guildwise app connects with your code next');
+    expect(r.stdout).not.toContain('Guildwise app shows the checks');
+  });
+
+  it('the token route asks its questions as before', () => {
+    setup = shHome();
+    const r = runSh(setup, 'parse_flags "$@"; echo "yes=${OPT_YES} script=${APP_SCRIPT}"', {
+      env: { GUILDWISE_YES: '' },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('yes=0 script=0');
+  });
+
   it('leaves pairing to the app when it gave no code', () => {
     setup = shHome();
     fakeRoot(setup);

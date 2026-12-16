@@ -62,6 +62,10 @@ export const LINK_RETRY_MS = 60_000;
 
 const EMPTY: FixMemory = { results: {}, refused: [], inFlight: [] };
 
+/** The runner refused the app's token (the API client's error carries the HTTP status). */
+const isUnauthorized = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 401;
+
 /** The app's state machine: not-installed → installing → loading → ready; Fix / Fix all / re-check loops. */
 export class Controller {
   private state: ControllerState;
@@ -112,20 +116,33 @@ export class Controller {
     const service = await this.d.readService();
     if (service.state === 'not-installed') return this.set({ service, phase: 'not-installed' });
     let api = this.d.api();
-    if (!api && this.d.link) {
-      const now = this.d.now?.() ?? Date.now();
-      if (this.lastLinkAt === null || now - this.lastLinkAt >= LINK_RETRY_MS) {
-        this.lastLinkAt = now;
-        if (await this.d.link().catch(() => false)) api = this.d.api();
-      }
-    }
+    if (!api && (await this.tryLink())) api = this.d.api();
     if (!api || service.state !== 'running') return this.set({ service, phase: 'ready' });
     try {
       const [status, checks] = await Promise.all([api.status(), api.checks()]);
-      this.set({ service, status, checks, phase: 'ready' });
-    } catch {
+      return this.set({ service, status, checks, phase: 'ready' });
+    } catch (e) {
+      // a stale link (the runner's own link was replaced, for example by a reinstall): make a new one and read again
+      const fresh = isUnauthorized(e) && (await this.tryLink()) ? this.d.api() : null;
+      if (fresh) {
+        try {
+          const [status, checks] = await Promise.all([fresh.status(), fresh.checks()]);
+          return this.set({ service, status, checks, phase: 'ready' });
+        } catch {
+          // still not readable: shown as not loaded
+        }
+      }
       this.set({ service, phase: 'ready' });
     }
+  }
+
+  /** Makes the app link where the app can (Windows), at most once a minute because it restarts the runner. */
+  private async tryLink(): Promise<boolean> {
+    if (!this.d.link) return false;
+    const now = this.d.now?.() ?? Date.now();
+    if (this.lastLinkAt !== null && now - this.lastLinkAt < LINK_RETRY_MS) return false;
+    this.lastLinkAt = now;
+    return this.d.link().catch(() => false);
   }
 
   /** Fix (one line: its record id) or Fix all ('all'): at most ONE system prompt, then re-check. */
