@@ -5,7 +5,11 @@ import type { DeskDecision } from '@aom/shared';
  * pending the owner's confirmation.
  */
 export const DESK_WORDS = {
-  // drawn (w-08, prototype)
+  // drawn (w-04 to w-08, p-02, p-03, prototype)
+  sub: 'Decisions that are yours. Everything else, the team handles.',
+  subPhone: 'Decisions that are yours.',
+  waiting: (n: number) => `${n} waiting`,
+  all: (n: number) => `All ${n}`,
   emptyTitle: 'Nothing needs you',
   emptyNoProject: 'Decisions from your team will appear here once a project is running.',
   emptyPhone: 'The team is working. New decisions reach your phone.',
