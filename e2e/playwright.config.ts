@@ -191,6 +191,8 @@ const config = defineConfig({
     { name: 'org-chart', testMatch: 'org-chart.spec.ts', dependencies: ['budgets'] },
     { name: 'installer', testMatch: 'installer.spec.ts', dependencies: ['org-chart'] },
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
+    // the desktop app's window against the app API and the app-mode installer (makes its own account)
+    { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
     // Journeys (designer, instances, handoffs, the shared record): its own user, organization and project.
     { name: 'journeys', testMatch: 'journeys.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },

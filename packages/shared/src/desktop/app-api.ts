@@ -1,0 +1,76 @@
+import { z } from 'zod';
+import { ResolvedFixSchema } from '../preflight/fixes.ts';
+import { PreflightReportSchema } from '../preflight/index.ts';
+
+/**
+ * The runner's loopback app API (`/app/v1/…`), used by the desktop app on the same computer. It binds 127.0.0.1 only and
+ * needs the bearer token from the app link file; nothing it returns is secret.
+ */
+export const APP_API_VERSION = 1;
+export const APP_API_PREFIX = '/app/v1';
+/** The ports the app API may use. */
+export const APP_API_PORT_MIN = 47700;
+export const APP_API_PORT_MAX = 47799;
+
+export const AppStatusSchema = z.object({
+  version: z.string().max(40),
+  instance: z.string().max(60).nullable(),
+  runnerUser: z.string().max(64),
+  paired: z.boolean(),
+  computerName: z.string().max(120),
+  organizations: z.array(z.object({ name: z.string().max(200), connected: z.boolean() })).max(50),
+});
+export type AppStatus = z.infer<typeof AppStatusSchema>;
+
+export const AppChecksSchema = z.object({
+  report: PreflightReportSchema,
+  fixes: z.record(z.string(), ResolvedFixSchema),
+});
+export type AppChecks = z.infer<typeof AppChecksSchema>;
+
+const FIX_ID = z
+  .string()
+  .max(60)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+
+export const FixRequestSchema = z.object({ ids: z.array(FIX_ID).min(1).max(30) });
+export type FixRequest = z.infer<typeof FixRequestSchema>;
+
+export const FixResultSchema = z.object({ id: FIX_ID, ok: z.boolean(), detail: z.string().max(600) });
+export type FixResult = z.infer<typeof FixResultSchema>;
+
+export const FixJobSchema = z.object({
+  jobId: z.string().max(60),
+  state: z.enum(['running', 'done']),
+  results: z.array(FixResultSchema),
+});
+export type FixJob = z.infer<typeof FixJobSchema>;
+
+export const PairRequestSchema = z.object({
+  server: z.string().url().max(500),
+  code: z.string().min(4).max(20),
+  name: z.string().max(120).optional(),
+});
+export type PairRequest = z.infer<typeof PairRequestSchema>;
+
+export const PairResultSchema = z.object({ ok: z.boolean(), detail: z.string().max(600) });
+export type PairResult = z.infer<typeof PairResultSchema>;
+
+/** The runner's own copy (runner user, 0600): only the token's hash. */
+export const AppLinkRunnerFileSchema = z.object({
+  version: z.literal(1),
+  tokenSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  operator: z.string().max(64),
+  port: z.number().int().min(APP_API_PORT_MIN).max(APP_API_PORT_MAX),
+  createdAt: z.string().max(40),
+});
+export type AppLinkRunnerFile = z.infer<typeof AppLinkRunnerFileSchema>;
+
+/** The person's copy (their account, 0600): what the desktop app reads. */
+export const AppLinkFileSchema = z.object({
+  version: z.literal(1),
+  port: z.number().int().min(APP_API_PORT_MIN).max(APP_API_PORT_MAX),
+  token: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
+  instance: z.string().max(60).nullable(),
+});
+export type AppLinkFile = z.infer<typeof AppLinkFileSchema>;

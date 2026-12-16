@@ -1,0 +1,18 @@
+# Unsigned development packages; signing and self-update come with the signed builds.
+appId: com.guildwisehq.app
+productName: Guildwise
+directories:
+  output: release
+files:
+  - dist/**
+  - build/tray.png
+  - package.json
+linux:
+  target: [AppImage, deb]
+  category: Utility
+  maintainer: Guildwise
+mac:
+  target: [dmg, zip]
+  identity: null
+win:
+  target: [nsis]

@@ -12,7 +12,7 @@ FALLBACK_LAUNCHER=""
 detect_system() {
   [ "$(uname -s)" = Linux ] || die "This installer is for Linux. Your system reports $(uname -s)." "Pick your system on the Add a workstation page."
   case "$(uname -m)" in x86_64|aarch64|arm64) ;; *) die "Unsupported processor type: $(uname -m)." "The runner supports 64-bit Intel/AMD and ARM computers." ;; esac
-  if [ "$(id -u)" -eq 0 ] && [ "${GUILDWISE_ALLOW_ROOT:-}" != 1 ]; then
+  if [ "$(id -u)" -eq 0 ] && [ "${GUILDWISE_ALLOW_ROOT:-}" != 1 ] && [ "${OPT_APP}" != 1 ]; then
     die "Run this as your normal user, not as root (agents should never run with full system rights)." "Open a normal terminal (no sudo in front) and run the command again."
   fi
   if [ "$(id -u)" -eq 0 ]; then SUDO=""
@@ -373,10 +373,14 @@ main() {
   else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
+  app_finish
   step "Preparing your projects"
-  if [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
+  # an app install: the app lists and fixes the failing checks and follows the projects itself
+  if app_install; then note "Skipped: the Guildwise app follows them."
+  elif [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
   else note "Skipped: fix the failed checks above first."; fi
   summary
+  app_install && exit 0
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
   [ "${PROJECTS_STATE}" != missing ] || exit 2
 }
