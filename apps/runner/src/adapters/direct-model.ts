@@ -12,9 +12,10 @@ import {
 import { isStepCount, streamText, type ToolSet } from 'ai';
 import { withPromptCaching } from '../direct/cache.ts';
 import { guardedFetch, type Resolver } from '../direct/guarded-fetch.ts';
-import { ChatHistory } from '../direct/history.ts';
+import { ChatHistory, type HistoryMessage } from '../direct/history.ts';
 import { defaultModelFactory, type FetchLike, type ModelFactory, ModelLister } from '../direct/models.ts';
 import type { ProviderStore } from '../direct/store.ts';
+import { officeShiftTools } from '../direct/office-tools.ts';
 import { buildToolSet, summarizeCall } from '../direct/tools.ts';
 import type { Logger } from '../log.ts';
 import { nullLogger } from '../log.ts';
@@ -215,11 +216,94 @@ export class DirectModelAdapter implements RuntimeAdapter {
     await writeFile(join(sandbox.configDir, 'AGENTS.md'), markdown);
   }
 
-  async start(_input: ShiftStartInput): Promise<RuntimeSession> {
-    throw new Error('the direct-model runtime has no shell or edit tools: it cannot work cards');
+  /**
+   * Office work only: a business card shift with typed tools and nothing else (no shell, no edit, no files). The model works the
+   * brief and ends with the `report` tool; when it ends without reporting, the session exits 1 so the supervisor's no-report
+   * handling applies and the card is never left stuck.
+   */
+  async start(input: ShiftStartInput): Promise<RuntimeSession> {
+    if ((input.kind && input.kind !== 'card') || input.devopsGuard || input.devopsBox)
+      throw new Error('the direct-model runtime has no shell or edit tools: it cannot work cards');
+    const ipcUrl = input.env?.AOM_IPC_URL;
+    const ipcToken = input.env?.AOM_SHIFT_TOKEN;
+    if (!ipcUrl || !ipcToken || !input.prompt)
+      throw new Error('the direct-model runtime has no shell or edit tools: it cannot work cards without the runner IPC');
+    let reported = false;
+    return this.run({
+      agentModel: input.agent.model,
+      instructions: input.instructionsMarkdown,
+      messages: [{ role: 'user', content: input.prompt }],
+      priorCount: 0,
+      tools: (signal) =>
+        officeShiftTools(
+          { url: ipcUrl, token: ipcToken },
+          () => {
+            reported = true;
+          },
+          signal,
+        ),
+      maxSteps: this.opts.maxSteps,
+      timeoutMs: Math.max(60_000, input.maxShiftMinutes * 60_000),
+      finish: () => (reported ? null : 'the agent ended without reporting'),
+    });
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
+    const tools: SessionToolDef[] = input.sessionTurn
+      ? sessionToolsFor(input.sessionTurn.purpose, { delegate: input.delegate === true })
+      : chatToolsFor({ playbook: !!input.playbookGrants?.length, delegate: input.delegate === true });
+    const ipcUrl = input.env.AOM_IPC_URL;
+    const ipcToken = input.env.AOM_SHIFT_TOKEN;
+    // A plain chat remembers its earlier messages (the runtime session id names the file); a session turn carries its history.
+    const prior = input.sessionTurn ? [] : this.history.load(input.resumeSessionId);
+    const chatId = input.sessionTurn
+      ? undefined
+      : input.resumeSessionId && prior.length
+        ? input.resumeSessionId
+        : this.history.newId();
+    const messages = [...prior, { role: 'user' as const, content: input.message }];
+    return this.run({
+      agentModel: input.agent.model,
+      ...(input.orgId ? { orgId: input.orgId } : {}),
+      instructions: input.instructions ?? '',
+      messages,
+      priorCount: prior.length,
+      tools: (signal) =>
+        ipcUrl && ipcToken && tools.length
+          ? buildToolSet(tools, { url: ipcUrl, token: ipcToken }, signal)
+          : {},
+      maxSteps: Math.min(input.maxSteps ?? this.opts.maxSteps, this.opts.maxSteps),
+      timeoutMs: this.opts.turnTimeoutMs,
+      ...(chatId
+        ? {
+            done: (reply: string, allText: string) => {
+              try {
+                this.history.save(chatId, [...messages, { role: 'assistant', content: reply || allText }]);
+              } catch (err) {
+                this.log.warn(`direct chat memory not saved: ${redact(String(err))}`);
+              }
+              return chatId;
+            },
+          }
+        : {}),
+    });
+  }
+
+  /** One model run with typed tools (a chat turn or an office shift): the provider call, its events, usage and the exit. */
+  private run(o: {
+    agentModel: string;
+    orgId?: string;
+    instructions: string;
+    messages: HistoryMessage[];
+    priorCount: number;
+    tools: (signal: AbortSignal) => ToolSet;
+    maxSteps: number;
+    timeoutMs: number;
+    /** A chat: saves the memory and names the runtime session. */
+    done?: (reply: string, allText: string) => string;
+    /** A failure found at the end of a run that went well (an office shift that never reported). */
+    finish?: () => string | null;
+  }): RuntimeSession {
     const q = new EventQueue();
     const ac = new AbortController();
     let usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
@@ -240,12 +324,12 @@ export class DirectModelAdapter implements RuntimeAdapter {
       q.close();
     };
 
-    const choice = splitDirectModel(input.agent.model);
+    const choice = splitDirectModel(o.agentModel);
     if (!choice) {
-      fail(`"${input.agent.model}" is not a direct-model id (provider:model)`);
+      fail(`"${o.agentModel}" is not a direct-model id (provider:model)`);
       return session;
     }
-    const cfg = this.deps.store.get(choice.provider, input.orgId);
+    const cfg = this.deps.store.get(choice.provider, o.orgId);
     if (!cfg) {
       fail(
         `${directProvider(choice.provider)?.label ?? choice.provider} is not set up on this workstation: add its key under Workstations > Model providers`,
@@ -255,40 +339,22 @@ export class DirectModelAdapter implements RuntimeAdapter {
     let model: ReturnType<ModelFactory>;
     try {
       model = this.factory(
-        input.agent.model,
+        o.agentModel,
         cfg,
-        choice.provider === 'openai-compatible' ? this.endpointFetch(input.orgId) : this.deps.fetch,
+        choice.provider === 'openai-compatible' ? this.endpointFetch(o.orgId) : this.deps.fetch,
       );
     } catch (err) {
       fail(describeProviderError(choice.provider, err));
       return session;
     }
 
-    const tools: SessionToolDef[] = input.sessionTurn
-      ? sessionToolsFor(input.sessionTurn.purpose, { delegate: input.delegate === true })
-      : chatToolsFor({ playbook: !!input.playbookGrants?.length, delegate: input.delegate === true });
-    const ipcUrl = input.env.AOM_IPC_URL;
-    const ipcToken = input.env.AOM_SHIFT_TOKEN;
-    const toolSet: ToolSet =
-      ipcUrl && ipcToken && tools.length
-        ? buildToolSet(tools, { url: ipcUrl, token: ipcToken }, ac.signal)
-        : {};
-
-    // A plain chat remembers its earlier messages (the runtime session id names the file); a session turn carries its history.
-    const prior = input.sessionTurn ? [] : this.history.load(input.resumeSessionId);
-    const chatId = input.sessionTurn
-      ? undefined
-      : input.resumeSessionId && prior.length
-        ? input.resumeSessionId
-        : this.history.newId();
-    const messages = [...prior, { role: 'user' as const, content: input.message }];
-
-    const cached = withPromptCaching(choice.provider, input.instructions ?? '', messages, prior.length);
+    const toolSet = o.tools(ac.signal);
+    const cached = withPromptCaching(choice.provider, o.instructions, o.messages, o.priorCount);
 
     const timeout = setTimeout(() => {
-      stopReason ??= `timed out after ${Math.round(this.opts.turnTimeoutMs / 60_000)} minutes`;
+      stopReason ??= `timed out after ${Math.round(o.timeoutMs / 60_000)} minutes`;
       ac.abort();
-    }, this.opts.turnTimeoutMs);
+    }, o.timeoutMs);
     timeout.unref?.();
 
     void (async () => {
@@ -304,7 +370,7 @@ export class DirectModelAdapter implements RuntimeAdapter {
           system: cached.system,
           messages: cached.messages,
           tools: toolSet,
-          stopWhen: isStepCount(Math.min(input.maxSteps ?? this.opts.maxSteps, this.opts.maxSteps)),
+          stopWhen: isStepCount(o.maxSteps),
           abortSignal: ac.signal,
           maxOutputTokens: this.opts.maxOutputTokens,
           maxRetries: 2,
@@ -393,26 +459,20 @@ export class DirectModelAdapter implements RuntimeAdapter {
           cacheReadTokens: d.cacheReadTokens ?? 0,
           cacheWriteTokens: d.cacheWriteTokens ?? 0,
           // `provider:model` is what the cost tables key on (an unlisted model is flagged "cost unknown", never priced at zero).
-          model: input.agent.model,
+          model: o.agentModel,
         };
       } else {
-        usage = { ...usage, model: input.agent.model };
+        usage = { ...usage, model: o.agentModel };
       }
       // Whose key paid: the server counts the organization's against its monthly cap and leaves the workstation's own out.
       usage = { ...usage, keySource: cfg.source ?? 'workstation', keyProvider: choice.provider };
       q.push({ kind: 'usage', usage });
+      failure ??= o.finish?.() ?? undefined;
       if (failure) {
         q.push({ kind: 'exit', code: 1, error: failure });
       } else {
         const reply = (lastStepText.trim() || allText.trim()).trim();
-        if (chatId) {
-          try {
-            this.history.save(chatId, [...messages, { role: 'assistant', content: reply || allText }]);
-          } catch (err) {
-            this.log.warn(`direct chat memory not saved: ${redact(String(err))}`);
-          }
-          q.push({ kind: 'session', runtimeSessionId: chatId });
-        }
+        if (o.done) q.push({ kind: 'session', runtimeSessionId: o.done(reply, allText) });
         q.push({ kind: 'final', text: reply });
         q.push({ kind: 'exit', code: 0 });
       }
