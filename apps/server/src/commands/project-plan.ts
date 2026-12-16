@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import {
   builtWithOption,
   CEO_ROLE_KEY,
+  CreateProjectRequestSchema,
   canCreateProject,
   freeKey,
   type OrgRole,
@@ -98,7 +99,7 @@ async function sendPlanRequest(ctx: Ctx, db: Queryable, draft: Row): Promise<voi
   const ada = await one<{ id: string; name: string; runtime: string; model: string; status: string }>(
     db,
     `SELECT id, name, runtime, model, status FROM agents WHERE org_id=$1 AND role_key=$2 AND status <> 'retired'
-      ORDER BY created_at LIMIT 1`,
+      ORDER BY hired_at LIMIT 1`,
     [org, CEO_ROLE_KEY],
   );
   const attempt = (draft.attempt as number) + 1;
@@ -144,7 +145,17 @@ async function sendPlanRequest(ctx: Ctx, db: Queryable, draft: Row): Promise<voi
     draft.id,
     commandId,
   ]);
-  void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);
+}
+
+/**
+ * Sends the queued request to the computer. Called after the transaction commits: delivering inside it would not see
+ * the new command, and nothing would send it later.
+ */
+function deliver(ctx: Ctx, dto: PlanDraftDto): PlanDraftDto {
+  const ws = dto.computer?.id;
+  if (ws && dto.state === 'drafting')
+    void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);
+  return dto;
 }
 
 /** The draft as the web app sees it. A draft stuck in `drafting` past its time becomes `failed/timeout` when read. */
@@ -210,6 +221,8 @@ async function inTx<T>(ctx: Ctx, fn: (db: Queryable) => Promise<T>): Promise<T> 
     await client.query('BEGIN');
     const r = await fn(client);
     await client.query('COMMIT');
+    // a request queued in the transaction goes out now that it is committed
+    if (r && typeof r === 'object' && 'state' in r && 'computer' in r) deliver(ctx, r as PlanDraftDto);
     return r;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
@@ -390,11 +403,12 @@ export async function startFromPlan(
   if (d.state !== 'ready') throw conflict('plan_not_ready', 'the plan is not ready');
   const p = await checkPlan(ctx.pool, user, org, d.plan);
   const workflowKey = builtWithOption(p.builtWith.chosen)?.workflowKey ?? undefined;
-  const projectId = await createProject(ctx, user, org, {
-    key: p.key,
-    name: p.name,
-    ...(workflowKey ? { workflowKey } : {}),
-  } as Parameters<typeof createProject>[3]);
+  const projectId = await createProject(
+    ctx,
+    user,
+    org,
+    CreateProjectRequestSchema.parse({ key: p.key, name: p.name, ...(workflowKey ? { workflowKey } : {}) }),
+  );
   await exec(
     ctx.pool,
     `UPDATE project_plan_drafts SET state='started', project_id=$2, version=version+1, updated_at=now() WHERE id=$1`,
