@@ -13,8 +13,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg, requireUser } from '../auth/guards.ts';
 import { myApprovalPasskeys } from '../commands/desk-passkey.ts';
+import { revokeDevicePasskey } from '../commands/device-pairing.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
+import { withTx } from '../db/tx.ts';
 import { badRequest, notFound } from '../errors.ts';
 import { answerSettingFor, saveAnswerSetting } from '../push/answer-setting.ts';
 import { testPushActions } from '../push/desk-actions.ts';
@@ -37,16 +39,17 @@ export function pushRoutes(ctx: Ctx) {
       const s = await requireUser(ctx, req);
       const r = await rows(
         ctx.pool,
-        `SELECT id, label, endpoint, created_at, last_success_at, last_failure_at, failure_count, kind, passkey_id,
-                paired_at, watch
-           FROM push_subscriptions WHERE user_id=$1 ORDER BY created_at`,
+        `SELECT s.id, s.label, s.endpoint, s.created_at, s.last_success_at, s.last_failure_at, s.failure_count, s.kind,
+                s.paired_at, s.watch,
+                EXISTS (SELECT 1 FROM user_passkeys k WHERE k.id = s.passkey_id AND k.removed_at IS NULL) AS has_passkey
+           FROM push_subscriptions s WHERE s.user_id=$1 ORDER BY s.created_at`,
         [s.user.id],
       );
       const setting = await answerSettingFor(ctx, s.user.id);
       const computerPasskey = (await myApprovalPasskeys(ctx.pool, s.user.id)).passkeys.length > 0;
       // What a decision reaching the device may do. Display only: every answer is re-checked on the server.
       const mayDecide = (d: Row): PushDevice['mayDecide'] =>
-        d.passkey_id || (d.kind === 'computer' && computerPasskey)
+        d.has_passkey || (d.kind === 'computer' && computerPasskey)
           ? 'everything'
           : setting.wristPolicy === 'nothing'
             ? 'nothing'
@@ -61,7 +64,7 @@ export function pushRoutes(ctx: Ctx) {
           lastFailureAt: iso(d.last_failure_at),
           failureCount: d.failure_count,
           kind: d.kind,
-          passkey: !!d.passkey_id,
+          passkey: !!d.has_passkey,
           pairedAt: iso(d.paired_at),
           watch: d.watch ?? null,
           mayDecide: mayDecide(d),
@@ -84,6 +87,7 @@ export function pushRoutes(ctx: Ctx) {
           auth: req.body.keys.auth,
           label: req.body.label ?? deviceLabel(req.headers['user-agent']),
           kind: kindOf(req.headers['user-agent'], req.body.label),
+          passkeyId: s.method === 'passkey' ? (s.passkeyId ?? null) : null,
         });
         return reply.code(201).send({ id });
       },
@@ -94,12 +98,18 @@ export function pushRoutes(ctx: Ctx) {
       { schema: { params: z.object({ id: z.uuid() }) } },
       async (req, reply) => {
         const s = await requireUser(ctx, req);
-        // Own devices only: another person's id is indistinguishable from none.
-        const n = await exec(ctx.pool, 'DELETE FROM push_subscriptions WHERE id=$1 AND user_id=$2', [
-          req.params.id,
-          s.user.id,
-        ]);
-        if (n === 0) throw notFound();
+        // Own devices only: another person's id is indistinguishable from none. A device added by scanning a code takes
+        // its sign-in passkey and that passkey's sessions with it (when no other device of the person uses it).
+        const removed = await withTx(ctx.pool, async (tx) => {
+          const row = await one<{ passkey_id: string | null }>(
+            tx,
+            'DELETE FROM push_subscriptions WHERE id=$1 AND user_id=$2 RETURNING passkey_id',
+            [req.params.id, s.user.id],
+          );
+          if (row?.passkey_id) await revokeDevicePasskey(tx, s.user.id, row.passkey_id, ctx.clock.now());
+          return !!row;
+        });
+        if (!removed) throw notFound();
         return reply.code(204).send();
       },
     );

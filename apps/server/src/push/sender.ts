@@ -59,18 +59,33 @@ export function kindOf(userAgent: string | undefined, label?: string): PushDevic
 export async function addSubscription(
   ctx: Ctx,
   userId: string,
-  sub: { endpoint: string; p256dh: string; auth: string; label: string; kind?: PushDeviceKind },
+  sub: {
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    label: string;
+    kind?: PushDeviceKind;
+    /** The sign-in passkey of the session that subscribed (a phone added by scanning a code). */
+    passkeyId?: string | null;
+  },
 ): Promise<string> {
   const id = randomUUID();
-  // The same browser subscribing again (or another account signed in on it) takes the endpoint over.
+  const now = ctx.clock.now();
+  const passkeyId = sub.passkeyId ?? null;
+  // The same browser subscribing again (or another account signed in on it) takes the endpoint over. A passkey link
+  // survives a re-subscribe of the same person from a password session; it never passes to another account.
   const r = await one<{ id: string }>(
     ctx.pool,
-    `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, kind)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, kind, passkey_id, paired_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $9::uuid IS NULL THEN NULL ELSE $7::timestamptz END)
      ON CONFLICT (endpoint) DO UPDATE SET user_id=EXCLUDED.user_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth,
-       label=EXCLUDED.label, kind=EXCLUDED.kind, failure_count=0
+       label=EXCLUDED.label, kind=EXCLUDED.kind, failure_count=0,
+       passkey_id = CASE WHEN push_subscriptions.user_id = EXCLUDED.user_id
+                         THEN COALESCE(EXCLUDED.passkey_id, push_subscriptions.passkey_id) ELSE EXCLUDED.passkey_id END,
+       paired_at = CASE WHEN push_subscriptions.user_id = EXCLUDED.user_id
+                        THEN COALESCE(push_subscriptions.paired_at, EXCLUDED.paired_at) ELSE EXCLUDED.paired_at END
      RETURNING id`,
-    [id, userId, sub.endpoint, sub.p256dh, sub.auth, sub.label, ctx.clock.now(), sub.kind ?? 'computer'],
+    [id, userId, sub.endpoint, sub.p256dh, sub.auth, sub.label, now, sub.kind ?? 'computer', passkeyId],
   );
   return r?.id ?? id;
 }

@@ -48,6 +48,7 @@ export * from './platform.ts';
 export * from './platform-settings.ts';
 export * from './project-workflows.ts';
 export * from './projects.ts';
+export * from './devices.ts';
 export * from './push.ts';
 export * from './qa.ts';
 export * from './research.ts';

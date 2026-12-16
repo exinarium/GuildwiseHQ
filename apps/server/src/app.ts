@@ -147,6 +147,7 @@ import { projectWorkflowRoutes } from './routes/project-workflows.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { publicFormAdminRoutes } from './routes/public-forms-admin.ts';
+import { deviceRoutes } from './routes/devices.ts';
 import { pushRoutes } from './routes/push.ts';
 import { qaRoutes } from './routes/qa.ts';
 import { relayIntegrationRoutes } from './routes/relay-integrations.ts';
@@ -691,6 +692,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(setupChecklistRoutes(ctx));
   await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
+  await app.register(deviceRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(formRoutes(ctx));
   await app.register(publicFormAdminRoutes(ctx));
