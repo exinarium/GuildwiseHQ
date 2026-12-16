@@ -46,7 +46,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   health: {
     title: 'Is everything working?',
-    body: 'One line that says whether everything works: Everything is running, a number of things to check (a computer that is offline, or an approval waiting on one of your computers), or Setup not finished, which opens the Get started list.',
+    body: 'One line that says whether everything works: Everything is running, a number of things to check (a computer that is offline, or an approval waiting on one of your computers), or Setup not finished, which opens the Get started list. Computers, under Settings, is where you add one: click Add a workstation and the wizard sets it up.',
     more: 'getting-started#the-sidebar',
   },
   board: {
@@ -371,7 +371,7 @@ export function tourSteps(role: TourRole, nav: ReadonlySet<string>): TourStep[] 
           ...WELCOME,
           body: 'You have been invited to work on someone else’s project. This tour takes a minute and lights up the parts of the screen you will use. You can skip it now and replay it any time from Help.',
         },
-        ...only('board', 'desk', 'workstations', 'interests', 'settings'),
+        ...only('home', 'desk', 'projects', 'health', 'settings'),
         ...common,
         DONE,
       ];

@@ -23,7 +23,8 @@ export function useShellHealth(holds: number | undefined, now: number = Date.now
   const workstations = useWorkstations({ enabled: !!orgId, refetchInterval: false });
   if (!orgId || (setup.isPending && !setup.data) || (workstations.isPending && !workstations.data))
     return { state: 'loading' };
-  if ((setup.isError && !setup.data) || (workstations.isError && !workstations.data)) return { state: 'failed' };
+  if ((setup.isError && !setup.data) || (workstations.isError && !workstations.data))
+    return { state: 'failed' };
   const offline = (workstations.data ?? []).filter(
     (w) => w.status === 'active' && offlineNotice(w, now) !== null,
   ).length;

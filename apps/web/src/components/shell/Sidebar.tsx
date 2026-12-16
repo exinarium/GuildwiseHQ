@@ -4,8 +4,8 @@ import { ChevronsLeft, ChevronsRight, LogOut, Plus, Search } from 'lucide-react'
 import { Link, useLocation } from 'react-router';
 import { Logo, LogoMark } from '../Logo.tsx';
 import { cx } from '../ui/cx.ts';
-import { isActive, type NavEntry, type NavSection } from './nav-config.ts';
 import { HealthLine } from './HealthLine.tsx';
+import { isActive, type NavEntry, type NavSection } from './nav-config.ts';
 import { UserMenu } from './UserMenu.tsx';
 
 export interface DeskCounts {
@@ -59,7 +59,15 @@ function DeskPill({ counts, collapsed }: { counts: DeskCounts; collapsed: boolea
 }
 
 /** A control of the sidebar with the label as a tooltip in the collapsed rail. */
-function RailTip({ label, collapsed, children }: { label: string; collapsed: boolean; children: React.ReactElement }) {
+function RailTip({
+  label,
+  collapsed,
+  children,
+}: {
+  label: string;
+  collapsed: boolean;
+  children: React.ReactElement;
+}) {
   if (!collapsed) return children;
   return (
     <Tooltip.Root>

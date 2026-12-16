@@ -155,8 +155,22 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
     moved.push({ id: 'intake', label: 'Intake', to: '/intake', icon: BriefcaseBusiness, group: 'work' });
   // Every member can start a Discovery or Boardroom session (R2); each is private to the people in it.
   moved.push(
-    { id: 'discovery', label: 'Discovery', to: '/discovery', icon: Compass, testId: 'nav-discovery', group: 'work' },
-    { id: 'boardroom', label: 'Boardroom', to: '/boardroom', icon: Users, testId: 'nav-boardroom', group: 'work' },
+    {
+      id: 'discovery',
+      label: 'Discovery',
+      to: '/discovery',
+      icon: Compass,
+      testId: 'nav-discovery',
+      group: 'work',
+    },
+    {
+      id: 'boardroom',
+      label: 'Boardroom',
+      to: '/boardroom',
+      icon: Users,
+      testId: 'nav-boardroom',
+      group: 'work',
+    },
     { id: 'schedules', label: 'Automations', to: '/automations', icon: Timer, group: 'work' },
     {
       id: 'workstations',
@@ -169,10 +183,24 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
       match: (p) =>
         (p === '/workstations' || p.startsWith('/workstations/')) && !WORKSTATION_INTEGRATIONS.test(p),
     },
-    { id: 'org-chart', label: 'Org chart', to: '/org-chart', icon: Network, testId: 'nav-org-chart', group: 'organization' },
+    {
+      id: 'org-chart',
+      label: 'Org chart',
+      to: '/org-chart',
+      icon: Network,
+      testId: 'nav-org-chart',
+      group: 'organization',
+    },
   );
   if (canManage)
-    moved.push({ id: 'ceo', label: 'CEO', to: '/org/ceo', icon: UserCog, testId: 'nav-ceo', group: 'organization' });
+    moved.push({
+      id: 'ceo',
+      label: 'CEO',
+      to: '/org/ceo',
+      icon: UserCog,
+      testId: 'nav-ceo',
+      group: 'organization',
+    });
   moved.push({
     id: 'org',
     label: 'Roles & workflows',
@@ -203,7 +231,14 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
     { id: 'metrics', label: 'Metrics', to: '/metrics', icon: ChartColumn, group: 'organization' },
   );
   if (canManage)
-    moved.push({ id: 'costs', label: 'Costs', to: '/costs', icon: Coins, testId: 'nav-costs', group: 'organization' });
+    moved.push({
+      id: 'costs',
+      label: 'Costs',
+      to: '/costs',
+      icon: Coins,
+      testId: 'nav-costs',
+      group: 'organization',
+    });
   moved.push({
     id: 'organization',
     label: 'Organization',
@@ -231,7 +266,14 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
       group: 'knowledge',
       ...(terms.ledger !== 'Ledger' ? { aliases: ['Ledger'] } : {}),
     },
-    { id: 'documents', label: 'Documents', to: '/documents', icon: FileText, testId: 'nav-documents', group: 'knowledge' },
+    {
+      id: 'documents',
+      label: 'Documents',
+      to: '/documents',
+      icon: FileText,
+      testId: 'nav-documents',
+      group: 'knowledge',
+    },
   );
   if (canManage)
     moved.push({
@@ -320,9 +362,7 @@ export function buildNav(opts: NavOptions): {
       testId: 'nav-settings',
       // pages that moved out of the main menu live under Settings
       match: (p) =>
-        p === '/settings' ||
-        p.startsWith('/settings/') ||
-        moved.some((m) => !m.project && isActive(m, p)),
+        p === '/settings' || p.startsWith('/settings/') || moved.some((m) => !m.project && isActive(m, p)),
     },
   ];
   return { sections, footer, moved };

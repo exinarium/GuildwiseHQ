@@ -88,7 +88,12 @@ function Tab({
 }) {
   return (
     <li className="contents">
-      <Link to={to} aria-current={active ? 'page' : undefined} data-testid={testId} className={tabClass(active)}>
+      <Link
+        to={to}
+        aria-current={active ? 'page' : undefined}
+        data-testid={testId}
+        className={tabClass(active)}
+      >
         <span className="relative">
           <Icon aria-hidden="true" className="size-6" strokeWidth={active ? 2.25 : 1.75} />
           {children}
@@ -175,61 +180,71 @@ export function MobileTabBar({
     >
       {/* 3.5rem high, as --app-tabbar-h (index.css) promises */}
       <div className="flex h-14 items-center gap-2 px-2 py-1">
-      <ul className="grid h-12 min-w-0 flex-1 grid-cols-5 items-stretch rounded-full border border-line bg-surface shadow-sm">
-        <Tab to="/" active={homeActive} testId="tab-home" icon={House} label="Home" />
-        <Tab to="/projects" active={projectsActive} testId="tab-projects" icon={FolderKanban} label="Projects" />
-        {owner ? (
+        <ul className="grid h-12 min-w-0 flex-1 grid-cols-5 items-stretch rounded-full border border-line bg-surface shadow-sm">
+          <Tab to="/" active={homeActive} testId="tab-home" icon={House} label="Home" />
           <Tab
-            to={ceoName ? '/ceo-chat' : '/org/ceo'}
-            active={adaActive}
-            testId="tab-ada"
-            icon={Sparkles}
-            label="Ada"
-          >
-            <UnreadBadge count={adaUnread} testId="tab-ada-badge" />
-            {adaWorking && adaUnread <= 0 && (
-              <span
-                role="img"
-                aria-label="Ada is working"
-                data-testid="tab-ada-working"
-                className="absolute -top-1 left-full -ml-2 size-2.5 animate-pulse-soft rounded-full bg-accent ring-2 ring-surface"
-              />
-            )}
-          </Tab>
-        ) : (
-          <li className="contents">
-            <button
-              type="button"
-              onClick={onChats}
-              aria-haspopup="dialog"
-              aria-expanded={chatsOpen}
-              data-testid="tab-chats"
-              className={tabClass(chatsOpen)}
+            to="/projects"
+            active={projectsActive}
+            testId="tab-projects"
+            icon={FolderKanban}
+            label="Projects"
+          />
+          {owner ? (
+            <Tab
+              to={ceoName ? '/ceo-chat' : '/org/ceo'}
+              active={adaActive}
+              testId="tab-ada"
+              icon={Sparkles}
+              label="Ada"
             >
-              <span className="relative">
-                <MessageSquare aria-hidden="true" className="size-6" strokeWidth={chatsOpen ? 2.25 : 1.75} />
-                <UnreadBadge count={unreadChats} testId="tab-chats-badge" />
-              </span>
-              Chats
-            </button>
-          </li>
-        )}
-        <Tab to="/desk" active={deskActive} testId="tab-desk" icon={Inbox} label="Desk">
-          <Badge counts={counts} />
-        </Tab>
-        <Tab to="/agents" active={teamActive} testId="tab-team" icon={Users} label="Team" />
-      </ul>
-      <button
-        type="button"
-        onClick={() => setChooser(true)}
-        aria-haspopup="dialog"
-        aria-expanded={chooser}
-        aria-label="Start something"
-        data-testid="tab-new"
-        className="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md hover:brightness-95"
-      >
-        <Plus aria-hidden="true" className="size-6" strokeWidth={2.5} />
-      </button>
+              <UnreadBadge count={adaUnread} testId="tab-ada-badge" />
+              {adaWorking && adaUnread <= 0 && (
+                <span
+                  role="img"
+                  aria-label="Ada is working"
+                  data-testid="tab-ada-working"
+                  className="absolute -top-1 left-full -ml-2 size-2.5 animate-pulse-soft rounded-full bg-accent ring-2 ring-surface"
+                />
+              )}
+            </Tab>
+          ) : (
+            <li className="contents">
+              <button
+                type="button"
+                onClick={onChats}
+                aria-haspopup="dialog"
+                aria-expanded={chatsOpen}
+                data-testid="tab-chats"
+                className={tabClass(chatsOpen)}
+              >
+                <span className="relative">
+                  <MessageSquare
+                    aria-hidden="true"
+                    className="size-6"
+                    strokeWidth={chatsOpen ? 2.25 : 1.75}
+                  />
+                  <UnreadBadge count={unreadChats} testId="tab-chats-badge" />
+                </span>
+                Chats
+              </button>
+            </li>
+          )}
+          <Tab to="/desk" active={deskActive} testId="tab-desk" icon={Inbox} label="Desk">
+            <Badge counts={counts} />
+          </Tab>
+          <Tab to="/agents" active={teamActive} testId="tab-team" icon={Users} label="Team" />
+        </ul>
+        <button
+          type="button"
+          onClick={() => setChooser(true)}
+          aria-haspopup="dialog"
+          aria-expanded={chooser}
+          aria-label="Start something"
+          data-testid="tab-new"
+          className="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md hover:brightness-95"
+        >
+          <Plus aria-hidden="true" className="size-6" strokeWidth={2.5} />
+        </button>
       </div>
       <BottomSheet open={chooser} onOpenChange={setChooser} title="Start something" testId="new-chooser">
         <ul className="flex flex-col gap-2 pb-2">
@@ -247,7 +262,12 @@ export function MobileTabBar({
             </li>
           )}
           <li>
-            <Link to={intake.to} onClick={() => setChooser(false)} data-testid="chooser-intake" className={chooserRow}>
+            <Link
+              to={intake.to}
+              onClick={() => setChooser(false)}
+              data-testid="chooser-intake"
+              className={chooserRow}
+            >
               <SquarePen aria-hidden="true" className="size-5 shrink-0 text-muted" />
               <ChooserText
                 title={isIntake ? 'Intake' : 'New card'}

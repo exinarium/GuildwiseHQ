@@ -12,7 +12,10 @@ export function healthText(h: ShellHealth): { text: string; title: string } {
     case 'loading':
       return { text: 'Checking…', title: 'Checking your computers and setup' };
     case 'failed':
-      return { text: 'Could not check', title: 'Could not check your computers and setup. Open Settings to try again.' };
+      return {
+        text: 'Could not check',
+        title: 'Could not check your computers and setup. Open Settings to try again.',
+      };
     case 'check': {
       const parts = [
         ...(h.offline > 0 ? [`${h.offline} offline`] : []),

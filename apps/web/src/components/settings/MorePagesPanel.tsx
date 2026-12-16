@@ -58,16 +58,22 @@ export function MorePagesPanel() {
         <h2 id="more-pages-title" className="text-lg font-semibold text-fg">
           More pages
         </h2>
-        <p className="text-sm text-muted">Pages that are not in the main menu. Search finds them too (Ctrl K).</p>
+        <p className="text-sm text-muted">
+          Pages that are not in the main menu. Search finds them too (Ctrl K).
+        </p>
         <div className="mt-3 grid gap-4 sm:grid-cols-2">
           {GROUPS.map((g) => {
             const items = moved.filter((m) => m.group === g && (g !== 'project' || project));
             if (items.length === 0) return null;
             const heading =
-              g === 'project' && project ? `${MOVED_GROUP_LABEL.project}: ${project.name}` : MOVED_GROUP_LABEL[g];
+              g === 'project' && project
+                ? `${MOVED_GROUP_LABEL.project}: ${project.name}`
+                : MOVED_GROUP_LABEL[g];
             return (
               <div key={g}>
-                <h3 className="px-2 pb-1 text-xs font-semibold tracking-wider text-subtle uppercase">{heading}</h3>
+                <h3 className="px-2 pb-1 text-xs font-semibold tracking-wider text-subtle uppercase">
+                  {heading}
+                </h3>
                 <ul>
                   {items.map((e) => (
                     <Row key={e.id} entry={e} badge={badgeOf(e)} />
