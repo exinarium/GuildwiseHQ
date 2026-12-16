@@ -120,9 +120,7 @@ describe('Settings > Phones and watches', () => {
     expect(mayDecideLine({ kind: 'phone', mayDecide: 'routine', passkey: false })).toBe(
       'No passkey · routine decisions only',
     );
-    expect(mayDecideLine({ kind: 'phone', mayDecide: 'nothing', passkey: false })).toBe(
-      W.mayDecideNothing,
-    );
+    expect(mayDecideLine({ kind: 'phone', mayDecide: 'nothing', passkey: false })).toBe(W.mayDecideNothing);
   });
 
   it('never says a phone added by scanning may decide everything: its passkey only signs in', () => {
