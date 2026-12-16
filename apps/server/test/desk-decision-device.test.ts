@@ -18,7 +18,12 @@ const resolved = (by: 'user' | 'system', device?: string): AppendInput =>
     streamId: `desk-${ID}`,
     event: {
       type: 'DeskItemResolved',
-      payload: { deskItemId: ID, resolution: 'approved', by: { kind: by, userId: ID }, ...(device ? { device } : {}) },
+      payload: {
+        deskItemId: ID,
+        resolution: 'approved',
+        by: { kind: by, userId: ID },
+        ...(device ? { device } : {}),
+      },
     },
     actor: { kind: by, id: ID },
     scope: { orgId: ID },
@@ -27,12 +32,16 @@ const resolved = (by: 'user' | 'system', device?: string): AppendInput =>
 const answered = (kind: 'user' | 'agent'): AppendInput =>
   ({
     streamId: `desk-${ID}`,
-    event: { type: 'QuestionAnswered', payload: { deskItemId: ID, answer: 'yes', answeredBy: { kind, userId: ID } } },
+    event: {
+      type: 'QuestionAnswered',
+      payload: { deskItemId: ID, answer: 'yes', answeredBy: { kind, userId: ID } },
+    },
     actor: { kind, id: ID },
     scope: { orgId: ID },
   }) as unknown as AppendInput;
 
-const payloadOf = (i: AppendInput | undefined) => (i?.event as { payload: Record<string, unknown> }).payload;
+const payloadOf = (i: AppendInput | undefined) =>
+  (i?.event as { payload: Record<string, unknown> } | undefined)?.payload ?? {};
 const run = (inputs: AppendInput[]) => createDecisionDeviceInterceptor()(null as never, inputs);
 
 describe('device hint', () => {
@@ -108,7 +117,11 @@ describe('migration', () => {
     const added = [...sql.matchAll(/ADD COLUMN IF NOT EXISTS (\w+)/g)].map((m) => m[1]);
     expect(added).toEqual(['decided_device', 'deny_device']);
     expect(sql).not.toMatch(/user_agent|ip_address|fingerprint/i);
-    expect(sql.match(/CHECK \(\w+ IN \('computer','phone','watch','one_tap_link','passkey','computer_itself'\)\)/g)).toHaveLength(2);
+    expect(
+      sql.match(
+        /CHECK \(\w+ IN \('computer','phone','watch','one_tap_link','passkey','computer_itself'\)\)/g,
+      ),
+    ).toHaveLength(2);
   });
 });
 
@@ -124,7 +137,9 @@ describe('history helpers', () => {
     expect(decisionOf({ status: 'dismissed', kind: 'alert' })).toBe('dismissed');
     expect(decisionOf({ status: 'answered', kind: 'approval', answer_option: 'approved' })).toBe('approved');
     expect(decisionOf({ status: 'answered', kind: 'approval', answer_option: 'rejected' })).toBe('rejected');
-    expect(decisionOf({ status: 'answered', kind: 'alert', answer_option: 'acknowledged' })).toBe('acknowledged');
+    expect(decisionOf({ status: 'answered', kind: 'alert', answer_option: 'acknowledged' })).toBe(
+      'acknowledged',
+    );
     expect(decisionOf({ status: 'answered', kind: 'question', answer_option: 'approved' })).toBe('answered');
     expect(decisionOf({ status: 'answered', kind: 'question', answer_option: 'o1' })).toBe('answered');
   });

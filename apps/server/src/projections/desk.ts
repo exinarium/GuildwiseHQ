@@ -260,7 +260,14 @@ export const deskProjectors: Record<string, Projector> = {
       `UPDATE desk_items SET status='answered', answer=$2, answer_option=$3, answered_by=$4, answered_at=$5, updated_at=$5,
               decided_device=$6
         WHERE id=$1`,
-      [p.deskItemId, p.answer, p.answerOption ?? null, p.answeredBy.userId ?? null, e.createdAt, p.device ?? null],
+      [
+        p.deskItemId,
+        p.answer,
+        p.answerOption ?? null,
+        p.answeredBy.userId ?? null,
+        e.createdAt,
+        p.device ?? null,
+      ],
     );
     await unblock(tx, e, p.deskItemId, p.unblockedCardIds, p.keepBlockedUntil);
   },

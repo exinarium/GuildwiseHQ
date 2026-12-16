@@ -25,7 +25,14 @@ export const DeskActorSchema = z.object({
 export type DeskActor = z.infer<typeof DeskActorSchema>;
 
 /** Coarse class of where a person made a Desk decision. Never a user-agent, IP or fingerprint. */
-export const DeskDecisionDevice = z.enum(['computer', 'phone', 'watch', 'one_tap_link', 'passkey', 'computer_itself']);
+export const DeskDecisionDevice = z.enum([
+  'computer',
+  'phone',
+  'watch',
+  'one_tap_link',
+  'passkey',
+  'computer_itself',
+]);
 export type DeskDecisionDevice = z.infer<typeof DeskDecisionDevice>;
 
 export const DeskResolution = z.enum(['approved', 'rejected', 'acknowledged', 'dismissed']);

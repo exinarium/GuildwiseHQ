@@ -21,7 +21,7 @@ import {
   Star,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client.ts';
 import { useMe } from '../api/queries/auth.ts';
 import { useOverrideBudget } from '../api/queries/costs.ts';
@@ -108,6 +108,7 @@ import { focusOf, integrationsLink } from '../lib/integrations.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
+import { DESK_WORDS } from './desk/words.ts';
 
 type FilterKey =
   | 'all'
@@ -155,6 +156,14 @@ function DeskSkeleton() {
       </div>
     </div>
   );
+}
+
+/** The item a Desk URL points at: `/desk/<id>`, `#desk-item-<id>` (cards, pushes, mails) or `#<id>` (older palette). */
+export function deskTargetId(routeId: string | undefined, hash: string): string | null {
+  if (routeId) return routeId;
+  if (hash.startsWith('#desk-item-')) return hash.slice('#desk-item-'.length) || null;
+  const bare = hash.slice(1);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bare) ? bare : null;
 }
 
 /** The item is about this card: its own card, or one of the cards it holds. */
@@ -209,17 +218,20 @@ export function Desk() {
   }, [items, filter, sort, onlyDecisions, onlySnoozed]);
 
   // `#desk-item-<id>` links (from a blocked card) scroll to the item once it is rendered, and flash it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the hash changes
+  // `/desk/<id>` and the palette's `#<id>` open the same item as `#desk-item-<id>` (the URL is left as it is).
+  const routeId = useParams<{ id?: string }>().id;
+  const targetId = deskTargetId(routeId, hash);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the target changes
   useEffect(() => {
-    if (!hash) return;
-    const el = document.getElementById(hash.slice(1));
+    if (!targetId) return;
+    const el = document.getElementById(`desk-item-${targetId}`);
     if (!el) return;
-    if (mobile && hash.startsWith('#desk-item-')) setOpenId(hash.slice('#desk-item-'.length));
+    if (mobile) setOpenId(targetId);
     el.scrollIntoView({ block: 'center' });
     el.classList.add('animate-flash');
     const t = setTimeout(() => el.classList.remove('animate-flash'), 2000);
     return () => clearTimeout(t);
-  }, [hash, items.length, decisions.length, mobile]);
+  }, [targetId, items.length, decisions.length, mobile]);
 
   const openItem = openId ? ([...items, ...decisions].find((i) => i.id === openId) ?? null) : null;
   // the closed items under "Answered and closed": all of them, or only the CEO's for the two CEO filters
@@ -266,6 +278,9 @@ export function Desk() {
         }
         actions={
           <>
+            <ButtonLink to="/desk/history" data-testid="desk-history-link">
+              {DESK_WORDS.history}
+            </ButtonLink>
             <Button onClick={() => setShowLedger(true)}>{t.reword('Add to ledger')}</Button>
             {canUseIntake(me.data?.activeOrg) && (
               <Button data-testid="intake-button" onClick={() => nav('/intake')}>
@@ -346,14 +361,20 @@ export function Desk() {
           </Button>
         </div>
       )}
-      {items.length === 0 && decisions.length === 0 && !onlySnoozed && (
+      {open.isSuccess && items.length === 0 && decisions.length === 0 && !onlySnoozed && (
         <EmptyState
           data-testid="desk-empty"
           icon={CheckCheck}
           tone="success"
-          title="All clear. Nothing is waiting on you."
-          description="Questions, approvals and heads-ups from your agents show up here."
-          action={<ButtonLink to="/">Go to the board</ButtonLink>}
+          title={DESK_WORDS.emptyTitle}
+          description={mobile ? DESK_WORDS.emptyPhone : DESK_WORDS.emptyDesk}
+          action={
+            (closed.data?.items.length ?? 0) > 0 ? (
+              <ButtonLink to="/desk/history" data-testid="desk-see-decided">
+                {DESK_WORDS.seeWhatYouDecided}
+              </ButtonLink>
+            ) : undefined
+          }
         />
       )}
       {items.length > 0 && shown.length === 0 && !onlyDecisions && !onlySnoozed && (
@@ -1027,7 +1048,7 @@ function MarkAllReadButton({ items }: { items: DeskItemDto[] }) {
 }
 
 /** Restore a dismissed-as-read item from History: it goes back to the section its classification gives it. */
-function RestoreButton({ item }: { item: DeskItemDto }) {
+export function RestoreButton({ item }: { item: Pick<DeskItemDto, 'id' | 'title'> }) {
   const restore = useRestoreDeskItems();
   const toast = useToast();
   return (

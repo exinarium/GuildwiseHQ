@@ -40,7 +40,11 @@ export function createDecisionDeviceInterceptor(): Interceptor {
       const ev = input.event;
       if (ev.type === 'DeskItemResolved' && ev.payload.by.kind === 'user' && ev.payload.device === undefined)
         return { ...input, event: { ...ev, payload: { ...ev.payload, device } } };
-      if (ev.type === 'QuestionAnswered' && ev.payload.answeredBy.kind === 'user' && ev.payload.device === undefined)
+      if (
+        ev.type === 'QuestionAnswered' &&
+        ev.payload.answeredBy.kind === 'user' &&
+        ev.payload.device === undefined
+      )
         return { ...input, event: { ...ev, payload: { ...ev.payload, device } } };
       return input;
     });

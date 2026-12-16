@@ -1,4 +1,3 @@
-import { createDecisionDeviceInterceptor, deviceHint, withDecisionDevice } from './desk/decision-device.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -61,6 +60,7 @@ import { one, rows } from './db/sql.ts';
 import { CiSourceReadHub } from './delivery/ci-import.ts';
 import { CiLogHub } from './delivery/ci-log.ts';
 import { CommitProbeHub } from './delivery/commit-probe.ts';
+import { createDecisionDeviceInterceptor, deviceHint, withDecisionDevice } from './desk/decision-device.ts';
 import { LogRing } from './diagnostics/log-ring.ts';
 import { Dispatcher } from './dispatcher/dispatcher.ts';
 import { Reaper } from './dispatcher/reaper.ts';

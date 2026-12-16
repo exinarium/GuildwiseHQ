@@ -6,6 +6,9 @@ import {
   canRunCiManually,
   DESK_LEVEL_TEXT,
   type DeskCiBlockedRepo,
+  type DeskDecision,
+  type DeskHistoryEntry,
+  type DeskHistoryResponse,
   type DeskItemDto,
   type DeskLevel,
   type DeskLevelReason,
@@ -17,9 +20,6 @@ import {
   isProjectMember,
   isProjectOwner,
   localCommandOk,
-  type DeskDecision,
-  type DeskHistoryEntry,
-  type DeskHistoryResponse,
   type OrgRole,
   PR_TIMED_OUT_TWICE_SUBKIND,
   type ProjectRole,
@@ -918,7 +918,11 @@ export async function listDeskHistory(
     }
   }
   const addresseeIds = [
-    ...new Set(kept.filter((r) => !r.answered_by && r.decided_device && r.addressee_user_id).map((r) => r.addressee_user_id)),
+    ...new Set(
+      kept
+        .filter((r) => !r.answered_by && r.decided_device && r.addressee_user_id)
+        .map((r) => r.addressee_user_id),
+    ),
   ];
   const addressees = new Map(
     (addresseeIds.length
