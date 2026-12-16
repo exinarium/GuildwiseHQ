@@ -131,7 +131,6 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
       },
     ],
   },
-  },
   'mcp.servers': {
     ...env('mcp.servers'),
     servers: [
