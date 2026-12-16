@@ -23,6 +23,7 @@ import { canonicalJson, sha256Hex } from '../policy/deploy-pin.ts';
 import { actionHash, type HeldAction } from '../policy/held.ts';
 import { allowScriptsHint, planInstall } from '../policy/installs.ts';
 import { redact } from '../secrets/redact.ts';
+import type { EnsureCtx, ToolManager } from '../toolbox/manager.ts';
 import { detectStacks, viewOf } from './detect.ts';
 import {
   type DotnetSelection,
@@ -53,7 +54,6 @@ import {
   type UserInstallPlan,
   type UserInstallResolver,
 } from './user-install.ts';
-import type { EnsureCtx, ToolManager } from '../toolbox/manager.ts';
 import { versionAtLeast } from './version.ts';
 
 export { versionAtLeast };
@@ -1162,14 +1162,23 @@ async function ensureTool(
     const tm = deps.toolManager;
     const out = (await tm.manager.ensure([{ id: spec.id }], tm.ctx))[0];
     if (out?.status === 'held')
-      return { ...base, status: 'needs_access', detail: `Waiting for your answer on the Desk: install ${spec.name}` };
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `Waiting for your answer on the Desk: install ${spec.name}`,
+      };
     if (out?.status === 'declined')
-      return { ...base, status: 'needs_access', detail: `You said no to installing ${spec.name} on the Desk.` };
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `You said no to installing ${spec.name} on the Desk.`,
+      };
     if (out?.status === 'refused')
       return {
         ...base,
         status: 'failed',
-        detail: "Not installed: your organization's tool policy is Never install. Agents work with what is there.",
+        detail:
+          "Not installed: your organization's tool policy is Never install. Agents work with what is there.",
       };
     if (out?.status === 'failed') return { ...base, status: 'failed', detail: out.detail };
     if (out?.status === 'installed' || out?.status === 'reused') {
@@ -1185,7 +1194,7 @@ async function ensureTool(
     approvedOffList = out?.status === 'approved';
   }
 
- if (!access.allowInstall && !approvedOffList)
+  if (!access.allowInstall && !approvedOffList)
     return needsAccess(
       before.output,
       `Turn on "Install packages and tools" for this workstation's DevOps engineer (website, Workstations page), then check again.`,

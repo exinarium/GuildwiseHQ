@@ -119,7 +119,6 @@ import {
   type RuntimeInfo,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
-  TOOL_MANAGER_CAPABILITY,
   SESSION_VERBS_CAPABILITY,
   SETUP_SCAN_CAPABILITY,
   type ServerToRunner,
@@ -132,6 +131,7 @@ import {
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
   shiftLimitSourceOf,
+  TOOL_MANAGER_CAPABILITY,
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
@@ -357,8 +357,6 @@ import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-o
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
 import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-profile.ts';
-import { InstalledStore } from './toolbox/installed.ts';
-import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -409,6 +407,8 @@ import {
 } from './signing/release-sign.ts';
 import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
+import { InstalledStore } from './toolbox/installed.ts';
+import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
 import {
   CHANGED_SINCE_APPROVAL,
@@ -3451,11 +3451,16 @@ export class Runner {
   }
 
   /** `tool.install` / `tool.decline` from the Desk: only a request this runner raised itself is accepted. */
-  private toolAnswer(command: 'tool.install' | 'tool.decline', requestId: string): { ok: boolean; detail?: string } {
+  private toolAnswer(
+    command: 'tool.install' | 'tool.decline',
+    requestId: string,
+  ): { ok: boolean; detail?: string } {
     const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
     if (command === 'tool.decline') return { ok: tm.decline(requestId) !== null };
     const out = tm.accept(requestId, 'relay');
-    return out.status === 'approved' ? { ok: true } : { ok: false, detail: out.status === 'failed' ? out.detail : out.status };
+    return out.status === 'approved'
+      ? { ok: true }
+      : { ok: false, detail: out.status === 'failed' ? out.detail : out.status };
   }
 
   /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */

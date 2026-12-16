@@ -153,7 +153,8 @@ export class ToolManager {
     const declinedReq = this.d.store.declinedFor(need.id, ctx.projectId);
     if (declinedReq && declinedReq.version === entry.version)
       return { id: need.id, status: 'declined', requestId: declinedReq.requestId };
-    if (decision === 'ask') return this.ask(need, ctx, entry.label, entry.version, file?.sizeBytes ?? 0, true, level);
+    if (decision === 'ask')
+      return this.ask(need, ctx, entry.label, entry.version, file?.sizeBytes ?? 0, true, level);
     if (!file) return { id: need.id, status: 'approved', requestId: '' };
     return this.install(entry, ctx, 'trusted', null);
   }

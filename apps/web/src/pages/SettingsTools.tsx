@@ -1,7 +1,7 @@
 import type { ToolPolicy, ToolRow } from '@aom/shared';
 import { Box } from 'lucide-react';
 import { Link } from 'react-router';
-import { useTools, useSetToolPolicy } from '../api/queries/tools.ts';
+import { useSetToolPolicy, useTools } from '../api/queries/tools.ts';
 import { Badge, ErrorBox, ListSkeleton, PageHeader, Panel, useToast } from '../components/ui.tsx';
 
 /** Screen words of GW2-01-SPEC s4 (boards s-07, w-05 and np-07); the apostrophe is the typographic one of the design. */
@@ -34,7 +34,8 @@ const POLICIES: Array<{ id: ToolPolicy; label: string; hint: string; recommended
 ];
 
 /** The plain name a failed row uses (np-07): the Playwright browser reads "browser for tests". */
-const plainName = (t: ToolRow): string => (t.toolId === 'playwright-chromium' ? 'browser for tests' : t.label);
+const plainName = (t: ToolRow): string =>
+  t.toolId === 'playwright-chromium' ? 'browser for tests' : t.label;
 
 /** The failed sentences of np-07; a checksum mismatch says nothing was installed. */
 export function failureWords(t: ToolRow): { title: string; detail: string } | null {

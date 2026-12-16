@@ -15,7 +15,6 @@ import {
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
   RELAY_FEATURE,
-  TOOL_POLICY_FEATURE,
   ReleaseRefCleanupResultSchema,
   RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
@@ -24,6 +23,7 @@ import {
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
+  TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';

@@ -887,6 +887,19 @@ A lock whose pid is no longer running, whose pid now belongs to a different proc
 
 A lock left behind (for example after the machine lost power during an install) normally clears itself on the next install. If an install reports the time limit, check the pid with `ps -p <pid>`. If it is not a Guildwise install, remove the `.lock` file and run the install again. Files ending in `.lock.reap` or `.tmp` in that folder can be removed the same way when no install is running.
 
+### Tool manager and trusted list
+
+One tool manager (`apps/runner/src/toolbox/`) decides and records tool installs. It builds on the existing user-space installer (`toolchain/user-install.ts`): it never downloads by itself and never uses sudo or a system package manager. The trusted list (`toolbox/trusted-list.ts`, see [TRUSTED-TOOLS.md](TRUSTED-TOOLS.md)) holds only what the twelve starter stacks declare, each at an exact version with a sha256 per platform. What is installed, where, and for which project is kept in `tools.json` in the runner's folder; the same tool and version is reused, not downloaded again. A platform with no pinned file for a trusted tool uses that tool's own checksum-verified installer, exactly as before the list existed.
+
+The organization's tool policy (`trusted` by default, `ask`, `never`) travels with each `env.ensure` (`toolPolicy`, `orgId`) to a runner that announces `tool-manager:1`. The runner applies the stricter of the policy and its own level (Balanced is today's Standard, Strict is Strict); the server can narrow, never widen:
+
+| Computer | `trusted` | `ask` | `never` |
+|---|---|---|---|
+| Balanced | trusted-list tools install with no question; others ask on the Desk | one Desk item per tool | refused |
+| Strict, or setup not finished | one Desk item per tool | one Desk item per tool | refused |
+
+Each ask is one Desk item of kind `tool` (`tool.request`). The runner installs only a request it raised itself, at that request's tool and version. A relayed Desk approval is accepted for a trusted-list tool on Balanced and Strict, and for any other tool on Balanced; an off-list tool on Strict needs a passkey or a local yes (`relayAllowed` in `toolbox/manager.ts`). Dependency installs are not affected: they still ask as the trust profile says. With no policy in the request (an older server) nothing changes.
+
 ### Trust profile (Standard / Strict)
 
 `trustProfile` in the sealed `policy.json` says how many routine DevOps actions ask for a local yes. Two values:

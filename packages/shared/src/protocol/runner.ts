@@ -2039,7 +2039,10 @@ export const InstalledToolInfoSchema = z
     projectIds: z.array(z.uuid()).max(50),
     state: z.enum(['installed', 'installing', 'failed']),
     failure: z
-      .object({ code: z.enum(['download_failed', 'checksum_failed', 'unsupported']), percent: z.number().int().min(0).max(100).optional() })
+      .object({
+        code: z.enum(['download_failed', 'checksum_failed', 'unsupported']),
+        percent: z.number().int().min(0).max(100).optional(),
+      })
       .optional(),
   })
   .strict();

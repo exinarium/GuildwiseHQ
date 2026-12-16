@@ -34,8 +34,6 @@ import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
-import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
-import { environmentRequestEvents } from './workstation-setup.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
 import { resolvePlatformApprovalIn } from '../platform-team/approvals.ts';
@@ -43,6 +41,7 @@ import { canAnswerItem, DESK_VISIBLE, deskScopeSql, dismissOnlyCloses } from '..
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { resolveShipReleaseIn } from '../release/approve.ts';
 import { dismissReleaseShipIn, retryReleaseShipIn, startReleaseShipIn } from '../release/ship.ts';
+import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import {
   afterPlaybookRunDecision,
   PLAYBOOK_WORKSTATION_SUBKIND,
@@ -71,6 +70,7 @@ import { resolveRepoCreateIn, retryRepoCreateIn } from './repo-create.ts';
 import { resolveSizeExceptionIn } from './size-exception.ts';
 import { testerLoopAnswered } from './tester-loop.ts';
 import { resolveVaultConflictIn } from './vaults.ts';
+import { environmentRequestEvents } from './workstation-setup.ts';
 
 const itemScope = (item: Row) =>
   item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id);
@@ -458,7 +458,13 @@ async function closeLockedItemIn(
       after.workstationToDeliver = d.workstationId;
       // the environment check runs again, so the project goes on with the tool in place
       if (resolution === 'approved' && item.project_id) {
-        const events = await environmentRequestEvents(ctx, tx, item.project_id, d.workstationId, 'tool_approved');
+        const events = await environmentRequestEvents(
+          ctx,
+          tx,
+          item.project_id,
+          d.workstationId,
+          'tool_approved',
+        );
         if (events.length) await ctx.store.append(events, { tx });
       }
     }

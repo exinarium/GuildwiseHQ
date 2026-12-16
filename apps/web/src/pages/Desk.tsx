@@ -1333,7 +1333,9 @@ export function ToolDeskItem({ item }: { item: DeskItemDto }) {
       {onList && (
         <div className="rounded border border-border p-3 text-sm" data-testid="desk-tool-recommendation">
           <div className="font-medium">Ada recommends: approve</div>
-          <div className="text-subtle">It is on the trusted list and stays inside the agents’ private space.</div>
+          <div className="text-subtle">
+            It is on the trusted list and stays inside the agents’ private space.
+          </div>
         </div>
       )}
       <div className="text-sm" data-testid="desk-tool-level">

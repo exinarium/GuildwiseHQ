@@ -253,4 +253,3 @@ describe('the hold with the tool manager deciding tool installs', () => {
     expect(b.actions).toEqual(a.actions);
   });
 });
-

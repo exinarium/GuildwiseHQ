@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DevOpsAccess, EnvEnsurePayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { InstalledStore } from '../src/toolbox/installed.ts';
+import { type ComputerLevel, ToolManager, type ToolPolicy } from '../src/toolbox/manager.ts';
 import {
   type DockerDaemonResult,
   type EnsureDeps,
@@ -18,8 +20,6 @@ import {
   type UserInstallResult,
 } from '../src/toolchain/user-install.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
-import { InstalledStore } from '../src/toolbox/installed.ts';
-import { type ComputerLevel, ToolManager, type ToolPolicy } from '../src/toolbox/manager.ts';
 
 cleanupTmp();
 
@@ -897,4 +897,3 @@ describe('the tool manager decides tool installs (organization policy)', () => {
     expect(t.installer.calls).toEqual(['node']);
   });
 });
-

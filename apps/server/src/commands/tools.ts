@@ -10,12 +10,12 @@ import {
   type ToolsOverview,
 } from '@aom/shared';
 import { z } from 'zod';
+import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { forbidden } from '../errors.ts';
-import { orgRoleOf } from '../auth/org-context.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
 
 /*
@@ -38,7 +38,8 @@ export async function setOrgToolPolicy(
   policy: ToolPolicy,
 ): Promise<void> {
   const role = await orgRoleOf(ctx.pool, user.id, orgId);
-  if (role !== 'owner' && role !== 'admin') throw forbidden('only an Owner or Admin can change the tool policy');
+  if (role !== 'owner' && role !== 'admin')
+    throw forbidden('only an Owner or Admin can change the tool policy');
   await exec(
     ctx.pool,
     `INSERT INTO org_tool_policy (org_id, policy, changed_by, changed_at) VALUES ($1,$2,$3,$4)
@@ -79,7 +80,11 @@ const sizeWords = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1
  * subject key dedupes it). Returns the Desk item id, or null when the request names a project of another
  * organization or a computer that is not active.
  */
-export async function applyToolRequest(ctx: Ctx, workstationId: string, raw: unknown): Promise<string | null> {
+export async function applyToolRequest(
+  ctx: Ctx,
+  workstationId: string,
+  raw: unknown,
+): Promise<string | null> {
   const p = ToolRequestBody.safeParse(raw);
   if (!p.success) return null;
   const q = p.data;
@@ -88,10 +93,15 @@ export async function applyToolRequest(ctx: Ctx, workstationId: string, raw: unk
     `SELECT name FROM workstations WHERE id=$1 AND status='active'`,
     [workstationId],
   );
-  const project = await one<{ org_id: string }>(ctx.pool, 'SELECT org_id FROM projects WHERE id=$1', [q.projectId]);
+  const project = await one<{ org_id: string }>(ctx.pool, 'SELECT org_id FROM projects WHERE id=$1', [
+    q.projectId,
+  ]);
   if (!ws || !project || project.org_id !== q.orgId) return null;
   const agent = q.agentId
-    ? await one<{ name: string }>(ctx.pool, 'SELECT name FROM agents WHERE id=$1 AND org_id=$2', [q.agentId, q.orgId])
+    ? await one<{ name: string }>(ctx.pool, 'SELECT name FROM agents WHERE id=$1 AND org_id=$2', [
+        q.agentId,
+        q.orgId,
+      ])
     : null;
   const subjectKey = `tool:${workstationId}:${q.projectId}:${q.toolId}@${q.version}`.slice(0, 300);
   return withAppendTx(ctx.pool, async (tx) => {
@@ -195,9 +205,11 @@ export async function toolsOverview(ctx: Ctx, userId: string, orgId: string): Pr
   const role = await orgRoleOf(ctx.pool, userId, orgId);
   const policy = await orgToolPolicy(ctx.pool, orgId);
   const projects = new Map(
-    (await rows<{ id: string; name: string }>(ctx.pool, 'SELECT id, name FROM projects WHERE org_id=$1', [orgId])).map(
-      (r) => [r.id, r.name],
-    ),
+    (
+      await rows<{ id: string; name: string }>(ctx.pool, 'SELECT id, name FROM projects WHERE org_id=$1', [
+        orgId,
+      ])
+    ).map((r) => [r.id, r.name]),
   );
   const serving = await rows<{ id: string; name: string }>(
     ctx.pool,
@@ -236,12 +248,21 @@ export async function toolsOverview(ctx: Ctx, userId: string, orgId: string): Pr
         projects: r.project_ids.flatMap((id) => (projects.has(id) ? [projects.get(id) as string] : [])),
         state: r.state,
         ...(r.failure_code
-          ? { failure: { code: r.failure_code, ...(r.failure_percent !== null ? { percent: r.failure_percent } : {}) } }
+          ? {
+              failure: {
+                code: r.failure_code,
+                ...(r.failure_percent !== null ? { percent: r.failure_percent } : {}),
+              },
+            }
           : {}),
       })),
     });
   }
-  const waiting = await rows<{ id: string; title: string; data: { toolLabel?: string; onList?: boolean } | null }>(
+  const waiting = await rows<{
+    id: string;
+    title: string;
+    data: { toolLabel?: string; onList?: boolean } | null;
+  }>(
     ctx.pool,
     `SELECT id, title, data FROM desk_items WHERE org_id=$1 AND kind='tool' AND status='open' ORDER BY created_at`,
     [orgId],

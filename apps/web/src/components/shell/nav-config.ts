@@ -4,7 +4,6 @@ import {
   BookOpenText,
   BriefcaseBusiness,
   Building2,
-  Wrench,
   ChartColumn,
   ClipboardList,
   Cloud,
@@ -30,6 +29,7 @@ import {
   Users,
   Vault,
   Workflow,
+  Wrench,
 } from 'lucide-react';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 

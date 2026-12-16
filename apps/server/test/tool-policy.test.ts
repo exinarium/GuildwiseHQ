@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { TOOL_MANAGER_CAPABILITY } from '@aom/shared';
-import { setOrgToolPolicy } from '../src/commands/tools.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setOrgToolPolicy } from '../src/commands/tools.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -34,7 +34,10 @@ const request = (over: Record<string, unknown> = {}) => ({
   needsPasskey: false,
   ...over,
 });
-const deskTools = () => q(`SELECT id, status, kind, subkind, title, body, data FROM desk_items WHERE kind='tool' ORDER BY created_at`);
+const deskTools = () =>
+  q(
+    `SELECT id, status, kind, subkind, title, body, data FROM desk_items WHERE kind='tool' ORDER BY created_at`,
+  );
 
 describe('organization tool policy', () => {
   it('defaults to the trusted list plus ask', async () => {
@@ -56,7 +59,10 @@ describe('organization tool policy', () => {
   });
 
   it('rejects an unknown policy', async () => {
-    const res = await w.t.req('PUT', '/api/tools/policy', { cookie: w.owner.cookie, body: { policy: 'always' } });
+    const res = await w.t.req('PUT', '/api/tools/policy', {
+      cookie: w.owner.cookie,
+      body: { policy: 'always' },
+    });
     expect(res.status).toBe(400);
   });
 });
@@ -79,7 +85,12 @@ describe('tool Desk items', () => {
   it('approving queues tool.install for the runner', async () => {
     const item = (await deskTools())[0];
     const from = r.received.length;
-    await ok(w.t.req('POST', `/api/desk/${item?.id}/resolve`, { cookie: w.owner.cookie, body: { resolution: 'approved' } }));
+    await ok(
+      w.t.req('POST', `/api/desk/${item?.id}/resolve`, {
+        cookie: w.owner.cookie,
+        body: { resolution: 'approved' },
+      }),
+    );
     const cmd = await r.waitFor('command', (c) => c.command === 'tool.install', 5000, from);
     expect(cmd.payload).toEqual({ requestId: item?.data.requestId });
   });
@@ -91,13 +102,21 @@ describe('tool Desk items', () => {
     expect(item?.subkind).toBe('off_list');
     expect(item?.body).toContain('Not on the trusted list');
     const from = r.received.length;
-    await ok(w.t.req('POST', `/api/desk/${item?.id}/resolve`, { cookie: w.owner.cookie, body: { resolution: 'rejected' } }));
+    await ok(
+      w.t.req('POST', `/api/desk/${item?.id}/resolve`, {
+        cookie: w.owner.cookie,
+        body: { resolution: 'rejected' },
+      }),
+    );
     const cmd = await r.waitFor('command', (c) => c.command === 'tool.decline', 5000, from);
     expect(cmd.payload).toEqual({ requestId: item?.data.requestId });
   });
 
   it('an item that needs the passkey cannot be approved from the Desk', async () => {
-    r.send('tool.request', request({ toolId: 'go', label: 'Go 1.25', version: '1.25.5', onList: false, needsPasskey: true }));
+    r.send(
+      'tool.request',
+      request({ toolId: 'go', label: 'Go 1.25', version: '1.25.5', onList: false, needsPasskey: true }),
+    );
     await until(async () => (await deskTools()).length === 3, 3000, 'third item');
     const item = (await deskTools())[2];
     const res = await w.t.req('POST', `/api/desk/${item?.id}/resolve`, {
@@ -116,7 +135,7 @@ describe('tool Desk items', () => {
 });
 
 describe('tools report', () => {
-  it('stores the report and shows only this organization\'s projects', async () => {
+  it("stores the report and shows only this organization's projects", async () => {
     r.send('tools.report', {
       tools: [
         {
@@ -142,7 +161,10 @@ describe('tools report', () => {
     const o = await ok<any>(w.t.req('GET', '/api/tools', { cookie: w.owner.cookie }));
     const tools = o.computers.find((c: any) => c.workstationId === w.workstationId).tools;
     expect(tools.find((t: any) => t.toolId === 'node').projects).toHaveLength(1);
-    expect(tools.find((t: any) => t.toolId === 'go').failure).toEqual({ code: 'download_failed', percent: 61 });
+    expect(tools.find((t: any) => t.toolId === 'go').failure).toEqual({
+      code: 'download_failed',
+      percent: 61,
+    });
     expect(o.waiting.length).toBeGreaterThan(0);
   });
 

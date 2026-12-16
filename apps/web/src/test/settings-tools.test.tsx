@@ -81,7 +81,9 @@ describe('Settings > Tools', () => {
           tools: [{ ...node, toolId: 'go', label: 'Go 1.25', state: 'installing', projects: [] }],
         },
       ],
-      waiting: [{ deskItemId: ID(20), title: 'Install Node.js 22 on Sam’s PC', label: 'Node.js 22', onList: true }],
+      waiting: [
+        { deskItemId: ID(20), title: 'Install Node.js 22 on Sam’s PC', label: 'Node.js 22', onList: true },
+      ],
     };
     page(<SettingsTools />);
     const waiting = await screen.findByTestId('tools-waiting');
@@ -112,14 +114,18 @@ describe('Settings > Tools', () => {
     page(<SettingsTools />);
     const row = await screen.findByTestId('tool-playwright-chromium');
     expect(row).toHaveTextContent('The browser for tests did not download.');
-    expect(row).toHaveTextContent('The connection dropped at 61%. Nothing is broken; the other tools are installed.');
+    expect(row).toHaveTextContent(
+      'The connection dropped at 61%. Nothing is broken; the other tools are installed.',
+    );
   });
 
   it('words a checksum mismatch as nothing installed', () => {
-    expect(failureWords({ ...node, state: 'failed', failure: { code: 'checksum_failed' } } as never)).toEqual({
-      title: 'The Node.js 22 download did not match its checksum.',
-      detail: 'Nothing was installed. Try again; if it happens again, ask Atlas to look.',
-    });
+    expect(failureWords({ ...node, state: 'failed', failure: { code: 'checksum_failed' } } as never)).toEqual(
+      {
+        title: 'The Node.js 22 download did not match its checksum.',
+        detail: 'Nothing was installed. Try again; if it happens again, ask Atlas to look.',
+      },
+    );
   });
 
   it('reads the policy and lets an owner change it; others see it read only', async () => {
