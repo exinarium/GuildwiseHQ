@@ -1,0 +1,249 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { deleteRootsFor, type GuardConfig, classifyCommand } from '../src/devops/guard.ts';
+import { GitHubForge } from '../src/forge/github.ts';
+import { type HostAccess, memoryAccessStore } from '../src/forge/github-access.ts';
+import {
+  ghLoginArgs,
+  ghLogoutArgs,
+  ghPlan,
+  privateCredentialHelper,
+  privateGhDoctorLine,
+  privateGhEnv,
+  privateGhPaths,
+} from '../src/forge/private-gh.ts';
+import { bindRepoLimit, type LimitMode, privateGhFor, RepoLimitError, resolveCreateName } from '../src/forge/repo-limit.ts';
+import type { ForgeEnv } from '../src/forge/types.ts';
+import { ghFailReason, ghFailWords, parseGhDeviceWithFailures } from '../src/integrations/github.ts';
+import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
+
+/** An executor that fails the test when anything is spawned: a refusal must come before the network. */
+class NoSpawn implements Executor {
+  readonly calls: string[] = [];
+  async run(cmd: string, args: string[]): Promise<ExecResult> {
+    this.calls.push(`${cmd} ${args.join(' ')}`);
+    throw new Error(`spawned ${cmd} ${args.join(' ')}`);
+  }
+}
+
+function entry(mode: LimitMode, over: Partial<HostAccess> = {}): HostAccess {
+  return {
+    connected: true,
+    account: { login: 'sam', id: 7 },
+    limit: { mode, repos: mode === 'chosen' ? [{ fullName: 'acme/picked' }] : [] },
+    created: [{ fullName: 'sam/made-here' }],
+    owners: ['sam', 'acme'],
+    defaultOwner: 'sam',
+    updatedAt: '2026-12-16T00:00:00Z',
+    ...over,
+  };
+}
+
+function bind(mode: LimitMode, over: Partial<HostAccess> = {}) {
+  const store = memoryAccessStore({
+    kind: 'ok',
+    access: { version: 1, hosts: { 'github.com': entry(mode, over) } },
+  });
+  bindRepoLimit(store, "Sam's PC", privateGhPaths('/home/sam/.aom-runner'));
+  return store;
+}
+
+afterEach(() => bindRepoLimit(null));
+
+const ROOT = '/home/u/.aom-runner';
+const cfg = (): GuardConfig => ({
+  sessionRef: 'shift-1',
+  kind: 'shift',
+  deleteRoots: deleteRootsFor(ROOT, '/tmp'),
+  home: '/home/u',
+  protectedBranches: [],
+  approvedCommands: [],
+});
+const CWD = `${ROOT}/worktrees/TOY-ab12cd34/TOY-1`;
+const originOutside = { originUrl: () => 'https://github.com/acme/secret.git' };
+
+describe('agent shell commands against the limit', () => {
+  it('refuses git push and gh repo clone outside the limit, naming the repository and the limit', () => {
+    for (const mode of ['created', 'chosen'] as const) {
+      bind(mode);
+      const push = classifyCommand('git push https://github.com/acme/secret.git main', cfg(), CWD, {});
+      expect(push).toMatchObject({ decision: 'refused', rule: 'repo_limit' });
+      expect(push.reason).toContain('acme/secret is outside where the team may work on GitHub');
+      const clone = classifyCommand('gh repo clone acme/secret', cfg(), CWD, {});
+      expect(clone).toMatchObject({ decision: 'refused', rule: 'repo_limit' });
+      expect(classifyCommand('git clone git@github.com:acme/secret.git', cfg(), CWD, {}).decision).toBe('refused');
+      expect(classifyCommand('gh repo create acme/new --private', cfg(), CWD, {}).decision).toBe('refused');
+      expect(classifyCommand('git push origin main', cfg(), CWD, originOutside).decision).toBe('refused');
+    }
+  });
+
+  it('allows them inside the limit, and every repository under limit all', () => {
+    bind('created');
+    expect(classifyCommand('git push https://github.com/sam/made-here.git main', cfg(), CWD, {}).decision).toBe(
+      'allowed',
+    );
+    expect(classifyCommand('gh repo create sam/new --private', cfg(), CWD, {}).decision).toBe('allowed');
+    bind('all');
+    expect(classifyCommand('gh repo clone acme/secret', cfg(), CWD, {}).decision).toBe('allowed');
+    expect(classifyCommand('git push origin main', cfg(), CWD, originOutside).decision).toBe('allowed');
+  });
+
+  it('leaves other hosts, local remotes and legacy mode alone', () => {
+    bind('created');
+    expect(classifyCommand('git push https://gitlab.com/acme/secret.git main', cfg(), CWD, {}).decision).toBe(
+      'allowed',
+    );
+    expect(classifyCommand('git push /srv/repos/x.git main', cfg(), CWD, {}).decision).toBe('allowed');
+    bindRepoLimit(null);
+    expect(classifyCommand('gh repo clone acme/secret', cfg(), CWD, {}).decision).toBe('allowed');
+  });
+});
+
+describe('GitHubForge against the limit', () => {
+  const env = (exec: Executor): ForgeEnv => ({ exec, processEnv: {} }) as unknown as ForgeEnv;
+
+  for (const mode of ['created', 'chosen', 'all'] as const) {
+    it(`limit ${mode}: a create for an owner outside it is refused before gh runs`, async () => {
+      bind(mode);
+      const exec = new NoSpawn();
+      await expect(
+        new GitHubForge(env(exec)).createRepo({ fullName: 'stranger/new', private: true }),
+      ).rejects.toBeInstanceOf(RepoLimitError);
+      expect(exec.calls).toEqual([]);
+    });
+  }
+
+  it('refuses the clone credential for a repository outside the limit, before any process', async () => {
+    bind('created');
+    const exec = new NoSpawn();
+    await expect(new GitHubForge(env(exec)).gitAuth('https://github.com/acme/secret.git')).rejects.toThrow(
+      /acme\/secret is outside/,
+    );
+    const a = await new GitHubForge(env(exec)).gitAuth('https://github.com/sam/made-here.git');
+    expect(a.args.join(' ')).toContain("GH_CONFIG_DIR='/home/sam/.aom-runner/secrets/gh'");
+    expect(exec.calls).toEqual([]);
+  });
+
+  it('after disconnect, every operation gets the not-connected message', async () => {
+    bind('all', { connected: false });
+    await expect(new GitHubForge(env(new NoSpawn())).gitAuth('https://github.com/sam/made-here.git')).rejects.toThrow(
+      "GitHub is not connected on Sam's PC. Connect it in Settings > Code hosting.",
+    );
+  });
+});
+
+describe('default owner', () => {
+  it('fills a bare name with the default owner, and asks for one when there is none', () => {
+    bind('created');
+    expect(resolveCreateName('web')).toEqual({ ok: true, name: 'sam/web' });
+    expect(resolveCreateName('acme/web')).toEqual({ ok: true, name: 'acme/web' });
+    bind('created', { defaultOwner: undefined });
+    expect(resolveCreateName('web')).toEqual({
+      ok: false,
+      message: 'Pick where new repositories are created in Settings > Code hosting.',
+    });
+    bindRepoLimit(null);
+    expect(resolveCreateName('web')).toEqual({ ok: true, name: 'web' });
+  });
+});
+
+describe('the private gh', () => {
+  it('lives in the data dir, with its own config, and is used only for hosts with a record', () => {
+    expect(privateGhPaths('/d')).toEqual({
+      root: '/d/tools/gh',
+      bin: '/d/tools/gh/2.107.0/bin/gh',
+      configDir: '/d/secrets/gh',
+    });
+    bind('created');
+    expect(privateGhFor('github.com')?.bin).toBe('/home/sam/.aom-runner/tools/gh/2.107.0/bin/gh');
+    expect(privateGhFor('ghe.example.com')).toBeNull();
+    bindRepoLimit(null);
+    expect(privateGhFor('github.com')).toBeNull();
+  });
+
+  it('never inherits a user-wide gh setup', () => {
+    const env = privateGhEnv('/d/secrets/gh', {
+      PATH: '/usr/bin',
+      GH_TOKEN: 't',
+      GITHUB_TOKEN: 't',
+      GH_ENTERPRISE_TOKEN: 't',
+      GITHUB_ENTERPRISE_TOKEN: 't',
+      GH_HOST: 'x',
+      GH_CONFIG_DIR: '/home/u/.config/gh',
+    });
+    expect(env).toEqual({
+      PATH: '/usr/bin',
+      GH_CONFIG_DIR: '/d/secrets/gh',
+      GH_PROMPT_DISABLED: '1',
+      GH_NO_UPDATE_NOTIFIER: '1',
+      NO_COLOR: '1',
+    });
+  });
+
+  it('logs in with the token kept in its own config and logs out of that host only', () => {
+    expect(ghLoginArgs('github.com')).toContain('--insecure-storage');
+    expect(ghLoginArgs('github.com')).not.toContain('setup-git');
+    expect(ghLogoutArgs('github.com')).toEqual(['auth', 'logout', '--hostname', 'github.com']);
+    expect(privateCredentialHelper(privateGhPaths("/d/it's"))).toBe(
+      `!GH_CONFIG_DIR='/d/it'\\''s/secrets/gh' GH_TOKEN= GITHUB_TOKEN= '/d/it'\\''s/tools/gh/2.107.0/bin/gh' auth git-credential`,
+    );
+  });
+
+  it('installs nothing for a platform whose digest is not pinned (fail closed)', () => {
+    const pin = {
+      version: '9.9.9',
+      files: {
+        'linux-x64': { file: 'gh_9.9.9_linux_amd64.tar.gz', sha256: 'a'.repeat(64) },
+        'linux-arm64': { file: 'gh_9.9.9_linux_arm64.tar.gz', sha256: '' },
+        'darwin-x64': { file: 'gh_9.9.9_macOS_amd64.zip', sha256: 'b'.repeat(64) },
+        'darwin-arm64': { file: 'gh_9.9.9_macOS_arm64.zip', sha256: '' },
+      },
+    };
+    expect(ghPlan('linux', 'arm64', pin)).toBeNull();
+    expect(ghPlan('win32', 'x64', pin)).toBeNull();
+    const plan = ghPlan('linux', 'x64', pin);
+    expect(plan?.archives[0]).toMatchObject({
+      url: 'https://github.com/cli/cli/releases/download/v9.9.9/gh_9.9.9_linux_amd64.tar.gz',
+      checksum: { algo: 'sha256', hex: 'a'.repeat(64) },
+      format: 'tar',
+      strip: true,
+      tool: 'gh',
+    });
+    expect(plan?.archives[0]?.bins).toBeUndefined();
+    expect(ghPlan('darwin', 'x64', pin)?.archives[0]?.format).toBe('zip');
+  });
+
+  it('gives the doctor line for each state', () => {
+    expect(privateGhDoctorLine({ mode: 'private', installed: true, signedIn: true, login: 'sam' })).toEqual({
+      ok: true,
+      text: 'GitHub · sam',
+    });
+    expect(privateGhDoctorLine({ mode: 'private', installed: false, signedIn: false }).text).toContain('not installed');
+    expect(privateGhDoctorLine({ mode: 'private', installed: true, signedIn: false }).text).toBe('GitHub: not signed in');
+    expect(privateGhDoctorLine({ mode: 'private', installed: true, signedIn: false, expired: true }).text).toBe(
+      'GitHub: sign-in expired',
+    );
+    expect(privateGhDoctorLine({ mode: 'legacy', installed: true, signedIn: true }).ok).toBe(true);
+  });
+});
+
+describe('device sign-in failures', () => {
+  it('reads the reason from gh output', () => {
+    expect(ghFailReason('error: access_denied')).toBe('denied');
+    expect(ghFailReason('failed to authenticate: expired_token')).toBe('expired');
+    expect(ghFailReason('dial tcp: lookup github.com: no such host')).toBe('network');
+    expect(ghFailReason('! First copy your one-time code: ABCD-1234')).toBeNull();
+  });
+
+  it('turns a failure into the screen words, and still reads the code', () => {
+    const parse = parseGhDeviceWithFailures('github.com', "Sam's PC");
+    expect(parse({ text: 'error: expired_token', raw: 'error: expired_token' } as never)).toEqual({
+      failed: ghFailWords('expired', "Sam's PC"),
+    });
+    const raw =
+      '! First copy your one-time code: ABCD-1234\nOpen this URL to continue in your web browser: https://github.com/login/device\n';
+    expect(parse({ text: raw, raw } as never)).toMatchObject({ prompt: { userCode: 'ABCD-1234' } });
+    expect(ghFailWords('gh_missing', "Sam's PC")).toBe(
+      "GitHub's sign-in tool is not on Sam's PC yet. Guildwise installs it for you. If this keeps failing, the download was blocked.",
+    );
+  });
+});

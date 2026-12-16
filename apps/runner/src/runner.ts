@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { fileAccessStore } from './forge/github-access.ts';
+import { privateGhPaths } from './forge/private-gh.ts';
+import { bindRepoLimit } from './forge/repo-limit.ts';
 import {
   existsSync,
   mkdirSync,
@@ -855,6 +858,8 @@ export class Runner {
     setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
     // D1: the runner's private merge repositories (the only place it merges and pushes from)
     setMergeRepoRoot(join(this.paths.root, MERGE_REPO_DIR));
+    // GWP-247: where the team may work on GitHub (kept on this computer) and the runner's own gh
+    bindRepoLimit(fileAccessStore(this.paths.root), hostname(), privateGhPaths(this.paths.root));
     // the merge repository's ssh command (lazy: forgeEnv is assigned further down)
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)

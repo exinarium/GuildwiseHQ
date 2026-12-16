@@ -10,6 +10,7 @@ import {
   SWITCH_PLACES,
 } from '@aom/shared';
 import { redactSecrets } from '../redact.ts';
+import { boundAccess, type RepoOp, type RepoTarget, repoLimit } from '../forge/repo-limit.ts';
 import { HOME_SECRET_ENTRIES } from './home-secrets.ts';
 
 /**
@@ -1160,6 +1161,7 @@ function offWorkstation(c: Ctx, seg: Segment, what: string): GuardVerdict {
 /** git subcommands that talk to a remote, and those that make or move commits (HEAD). */
 const GIT_NETWORK = new Set(['push', 'fetch', 'pull', 'ls-remote', 'clone']);
 const GIT_HEAD_MOVING = new Set(['commit', 'merge', 'rebase', 'cherry-pick', 'revert', 'am', 'pull']);
+const isLocalPath = (w: string): boolean => w.startsWith('/') || w.startsWith('.') || w.startsWith('file://');
 const looksLikeUrl = (w: string): boolean =>
   /^[a-z][a-z0-9+.-]*:\/\//i.test(w) || /^[^\s/@]+@[^\s:]+:/.test(w);
 
@@ -1258,6 +1260,71 @@ function appRepoGh(words: string[], c: Ctx): GuardVerdict | null {
     app.remote,
     'pull requests, merges, comments and releases there are made by the runner as the app (the card finishes through it), not with your gh login.',
   );
+}
+
+/** The remote url of a remote name in a folder (`git remote get-url`); null when it cannot be read. */
+function remoteUrlIn(dir: string, name: string, c: Ctx): string | null {
+  if (name === 'origin' && c.deps.originUrl) return c.deps.originUrl(dir);
+  const r = spawnSync('git', ['-C', dir, 'remote', 'get-url', '--', name], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 5_000,
+  });
+  return r.status === 0 ? r.stdout.trim() || null : null;
+}
+
+/**
+ * `repo_limit` (GWP-247): where the team may work on GitHub, kept on this computer. A git or gh command that reaches a
+ * GitHub repository outside the limit is refused before it runs, with the same message as the runner's own git; when
+ * a GitHub limit is kept and the repository cannot be named, it is refused (fail closed). Legacy mode: no rule.
+ */
+function limitGit(cmd: string, words: string[], c: Ctx): GuardVerdict | null {
+  if (boundAccess().kind === 'none') return null;
+  const check = (op: RepoOp, target: RepoTarget | null): GuardVerdict | null => {
+    const v = repoLimit(op, target ?? '', { defaultHost: 'github.com' });
+    if (v.ok) return null;
+    return refuse('repo_limit', v.message);
+  };
+  if (cmd === 'git') {
+    let i = 1;
+    let dir = c.cwd;
+    while (i < words.length) {
+      const w = words[i] as string;
+      if (w === '-C') {
+        dir = resolve(c.cwd, words[i + 1] ?? '.');
+        i += 2;
+      } else if (w === '-c' || w === '--git-dir' || w === '--work-tree' || w === '--namespace') i += 2;
+      else if (w.startsWith('-')) i++;
+      else break;
+    }
+    const sub = words[i];
+    const positional = words.slice(i + 1).filter((a) => !a.startsWith('-'));
+    if (sub === 'clone') {
+      const url = positional[0];
+      return url ? check('clone', url) : null;
+    }
+    if (sub === 'push' || sub === 'fetch' || sub === 'pull' || sub === 'ls-remote') {
+      const op: RepoOp = sub === 'push' ? 'push' : 'fetch';
+      const first = positional[0] ?? 'origin';
+      const url = looksLikeUrl(first) || isLocalPath(first) ? first : remoteUrlIn(dir, first, c);
+      // a local repository or a remote that is not GitHub is not ours to judge; an unreadable one is refused
+      if (url && isLocalPath(url)) return null;
+      return check(op, url);
+    }
+    return null;
+  }
+  // gh
+  const args = words.slice(1);
+  const r = args.findIndex((w) => w === '-R' || w === '--repo');
+  const named = r >= 0 ? args[r + 1] : args.find((w) => w.startsWith('--repo='))?.slice(7);
+  const asTarget = (x: string): RepoTarget =>
+    looksLikeUrl(x) || x.split('/').length > 2 ? x : { host: 'github.com', fullName: x };
+  const [group, action, arg] = args.filter((w) => !w.startsWith('-'));
+  if (group === 'repo' && (action === 'clone' || action === 'fork'))
+    return arg ? check(action === 'clone' ? 'clone' : 'api', asTarget(arg)) : null;
+  if (group === 'repo' && action === 'create') return arg ? check('create', asTarget(arg)) : null;
+  if (named) return check('api', asTarget(named));
+  return null;
 }
 
 function gitPush(words: string[], cfg: GuardConfig): GuardVerdict | null {
@@ -1854,6 +1921,8 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     return ok('delete_inside');
   }
   if (cmd === 'git') {
+    const limited = limitGit('git', words, c);
+    if (limited) return limited;
     const app = appRepoGit(words, c);
     if (app) return app;
     const push = gitPush(words, c.cfg);
@@ -1873,6 +1942,8 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   }
 
   if (cmd === 'gh') {
+    const limited = limitGit('gh', words, c);
+    if (limited) return limited;
     const app = appRepoGh(words, c);
     if (app) return app;
   }
