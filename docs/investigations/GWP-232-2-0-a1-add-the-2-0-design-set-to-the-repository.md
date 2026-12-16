@@ -12,33 +12,44 @@ offline from a checkout and is not changed by any repository tooling? What is mi
 The vault stores each uploaded document as either a Markdown file (the document itself) or a small Markdown stub
 whose front matter points at a binary under `files/` and names the original file (`file_name:`).
 
-| Vault path | Original name (front matter `title` / `file_name`) | Repo path | SHA-256 (vault) |
+State at 10:10 SAST, after the owner's second upload (the first check, at 08:00, found only 8 files):
+
+| Vault path | Original name (front matter `title` / `file_name`) | Repo path | SHA-256 (vault, 10:10) |
 | --- | --- | --- | --- |
 | `gw2-00-start-here.md` | GW2-00-START-HERE | `docs/design/v2/GW2-00-START-HERE.md` | `f80fb3309a3606908221d8dddff2f1405f85cb24b5c45fe51bfcec01ef0c29e0` |
-| `gw2-01-spec.md` | GW2-01-SPEC | `docs/design/v2/GW2-01-SPEC.md` | `6c8eddc9b9db97e91ce69c1a9fba37d65a92f57790f4215a9c24712842b4b84d` |
-| `gw2-02-screens.md` | GW2-02-SCREENS | `docs/design/v2/GW2-02-SCREENS.md` | `05db3b9c76404d11af1efbc2b8ff53300155b0eaff52a2c453bc4bfa51675629` |
-| `gw2-03-design-notes.md` | GW2-03-DESIGN-NOTES | `docs/design/v2/GW2-03-DESIGN-NOTES.md` | `a336ec49bff2372f305cc8f67088c38de93fb4f153b77dbcf695c204b34ea3ce` |
-| `gw2-04-build-cards.md` | GW2-04-BUILD-CARDS | `docs/design/v2/GW2-04-BUILD-CARDS.md` | `27595eeea3d6fc95d73dac3acbb2ca5e3734a11a154d17e662d763bd3a09e727` |
-| `gw2-05-design-system.md` | GW2-05-DESIGN-SYSTEM | `docs/design/v2/GW2-05-DESIGN-SYSTEM.md` | `c29128ababfc62094ad1b275da73583ed803a80113b41d2e3559a9da6970ea88` |
+| `gw2-01-spec.md` | GW2-01-SPEC | `docs/design/v2/GW2-01-SPEC.md` | `d51e88e1517ff37be345c9363d20605d384f3fcce8d7707290b72d9466255a1f` |
+| `gw2-02-screens.md` | GW2-02-SCREENS | `docs/design/v2/GW2-02-SCREENS.md` | `9885a33df350731cbcc96e8142dcf10e5c6ea2c4a0e989eb9309bd46bcf4f09c` |
+| `gw2-03-design-notes.md` | GW2-03-DESIGN-NOTES | `docs/design/v2/GW2-03-DESIGN-NOTES.md` | `dd0e50fb6ad51e5ef00b20ecaf0763671232c6ff9fcd41dfee12731ef2f16996` |
+| `gw2-04-build-cards.md` | GW2-04-BUILD-CARDS | `docs/design/v2/GW2-04-BUILD-CARDS.md` | `8ff98f6403109b2d796cbaa48f27c5e424dbf945792432c013d2babb22f4315e` |
+| `gw2-05-design-system.md` | GW2-05-DESIGN-SYSTEM | `docs/design/v2/GW2-05-DESIGN-SYSTEM.md` | `5b573661790180c9b749e5c87be6d2a30307228d2828297811688c5f61e350df` |
+| `files/gw2-boards-1-first-run.pdf` (stub `gw2-boards-1-first-run.md`) | GW2-boards-1-first-run.pdf | `docs/design/v2/GW2-boards-1-first-run.pdf` | `f69e53c2a69a9ca0e52d277e55592e03533e1494fa600acdc13bda714f43de4b` |
+| `files/gw2-boards-2-new-project.pdf` (stub) | GW2-boards-2-new-project.pdf | `docs/design/v2/GW2-boards-2-new-project.pdf` | `6644d33b711dcc77dfdd568eb41c36a228b552774027dfda5d8ed80975a84f9f` |
+| `files/gw2-boards-3-working-day.pdf` (stub) | GW2-boards-3-working-day.pdf | `docs/design/v2/GW2-boards-3-working-day.pdf` | `445fec4b87c6754062e0337201ed64b4c150d764967a5464f50ea296c00e4fb2` |
+| `files/gw2-boards-4-settings.pdf` (stub) | GW2-boards-4-settings.pdf | `docs/design/v2/GW2-boards-4-settings.pdf` | `63f8b0d9a1ea0bc5da274050ef3e1d2b2d794eb12bcb5f2bc762a9ef4d0a873b` |
+| **not in the vault** | GW2-boards-5-phone-and-watch.pdf | `docs/design/v2/GW2-boards-5-phone-and-watch.pdf` | (missing) |
+| `files/gw2-boards-png.zip` (stub `gw2-boards-png.md`) | GW2-boards-png.zip | `docs/design/v2/GW2-boards-png.zip` | `6490c5e03af500cdb60d3726ba43f30a27a7d72499ee023fd51e92085da45845` |
+| `files/gw2-prototype-source.zip` (stub `gw2-prototype-source.md`) | GW2-prototype-source.zip | `docs/design/v2/GW2-prototype-source.zip` | `d211a69ee76643d3ef8929bb250136a83a904fdc50804413994d2e801c5fd18f` |
 | `files/gw2-prototype.html` (stub `gw2-prototype.md`) | GW2-prototype.html | `docs/design/v2/GW2-prototype.html` | `dc2378793f3f4b32687ebe34ae623f98a742fa0405bcadfea9e34c9dc28b5f86` |
 | `files/gw2-round1-boards-corrected.zip` (stub `gw2-round1-boards-corrected.md`) | GW2-round1-boards-corrected.zip | `docs/design/v2/GW2-round1-boards-corrected.zip` | `7638314a9a67733300795a34061b7f08108ce20fd5ca98630b2136c26c6f134c` |
 
-That is **8 of the 15** files. `GW2-00-START-HERE` (which lists the whole set) and the screens document name the
-7 that are **not in the vault**:
+That is **14 of the 15** files. `GW2-boards-5-phone-and-watch.pdf` (named in GW2-02-SCREENS, three times) has no
+stub and no binary. The requirements say to stop and ask the owner when a file is missing, so the build waits for
+it.
 
-- `GW2-boards-1-first-run.pdf`
-- `GW2-boards-2-new-project.pdf`
-- `GW2-boards-3-working-day.pdf`
-- `GW2-boards-4-settings.pdf`
-- `GW2-boards-5-phone-and-watch.pdf`
-- `GW2-boards-png.zip` (the 81 round-2 boards as separate images)
-- `GW2-prototype-source.zip` (the prototype's plain JavaScript and CSS source and its click-through test)
+**These checksums are a snapshot, not the reference.** Between the two checks the vault re-approved the five
+`gw2-01`..`gw2-05` documents and added `tags: ["gw2"]` to their front matter, which changed their bytes. The
+builder takes the checksums from the vault at copy time and compares those with the repo copies.
 
-The requirements say to stop and ask the owner when a file is missing, so the copy cannot be completed until these 7
-are uploaded (GWP Documents, tag `gw2`) and appear in the vault.
+Contents checked without unpacking: the four PDFs are PDF 1.4 with 8 pages each. `GW2-boards-png.zip` holds the 81
+round-2 boards as PNGs (`fr-` first run, `np-` new project, `w-` working day, `s-` settings, `p-` phone, `wt-` watch,
+`d-` devices). `GW2-prototype-source.zip` holds the prototype source (`src/*.js.txt`, `src/app.css`,
+`src/icons.json`, `build.py.txt`, `tools/e2e.js.txt` the click-through test, `tools/shots.js.txt` the board
+renderer, a README). `GW2-round1-boards-corrected.zip` holds the 76 round-1 boards as PNGs. The `.js.txt`/`.py.txt`
+names mean nothing in the zip runs or is picked up by tooling.
 
-`gw2-prototype.md` and `gw2-round1-boards-corrected.md` are **not stray files**: they are the vault's stubs for the
-two binaries (front matter only, no body). They are not part of the 15 and are not copied.
+The `gw2-*.md` files with only front matter (`gw2-prototype.md`, `gw2-boards-*.md`, `gw2-prototype-source.md`,
+`gw2-round1-boards-corrected.md`) are **not stray files**: they are the vault's stubs for the binaries. They are not
+part of the 15 and are not copied.
 
 ### 2. The Markdown files carry the vault's front matter
 
@@ -76,8 +87,8 @@ is wanted. No other `http(s)://`, `fetch`, `XMLHttpRequest`, `@import` or extern
 - No Prettier, markdownlint, cspell, Husky or lint-staged in `package.json`; no pre-commit hook is configured.
 - `.gitattributes` has only `/CHANGELOG.md merge=union`; `core.autocrlf` is `false` here. Git stores the files as
   they are. Git detects the PDFs and zips as binary by their content (NUL bytes), so no `binary` attribute is needed.
-- No Git LFS in the repository; the files are committed as normal git files (the zip is 7.5 MB; the missing
-  PDFs and zips will add more; this is accepted by the constraints).
+- No Git LFS in the repository; the files are committed as normal git files (about 18 MB for the
+  14 files present, plus the fifth PDF; this is accepted by the constraints).
 - CI (`.github/workflows/ci.yml`) runs typecheck, `pnpm lint`, unit tests and `pnpm audit`. None reads `docs/`.
   Gitleaks uses default rules; the design files contain no credentials (the sample data is fictional names).
 
@@ -94,8 +105,8 @@ design files are not edited.
 
 | Option | Verdict |
 | --- | --- |
-| A. Copy the 8 present files now, add the 7 later | Rejected: the requirements say to stop and ask when a file is missing; a partial set would also break the "15 files and nothing else" criterion. |
-| B. Wait for the owner to upload the 7 missing files, then copy all 15 in one change | **Chosen.** |
+| A. Copy the present files now, add the rest later | Rejected: the requirements say to stop and ask when a file is missing; a partial set would also break the "15 files and nothing else" criterion. |
+| B. Wait until all 15 are in the vault, then copy them in one change | **Chosen.** The owner chose this on 2026-12-16 ("I will upload the 7 missing files; build after they are in the vault"). Six arrived; `GW2-boards-5-phone-and-watch.pdf` is still outstanding. |
 | C. Rebuild the PDFs from the prototype or the zip | Rejected: recreating owner files is forbidden. |
 | Strip the vault front matter from the Markdown files | Rejected: a rewrite, and the checksums would no longer match the vault. |
 | Unpack the zips into `boards/` to match the paths in GW2-04 | Rejected: unpacking is forbidden. |
@@ -114,13 +125,13 @@ docs/design/v2/
   GW2-03-DESIGN-NOTES.md
   GW2-04-BUILD-CARDS.md
   GW2-05-DESIGN-SYSTEM.md
-  GW2-boards-1-first-run.pdf         (missing from the vault today)
-  GW2-boards-2-new-project.pdf       (missing)
-  GW2-boards-3-working-day.pdf       (missing)
-  GW2-boards-4-settings.pdf          (missing)
-  GW2-boards-5-phone-and-watch.pdf   (missing)
-  GW2-boards-png.zip                 (missing)
-  GW2-prototype-source.zip           (missing)
+  GW2-boards-1-first-run.pdf
+  GW2-boards-2-new-project.pdf
+  GW2-boards-3-working-day.pdf
+  GW2-boards-4-settings.pdf
+  GW2-boards-5-phone-and-watch.pdf   (not in the vault at 10:10; wait for it)
+  GW2-boards-png.zip
+  GW2-prototype-source.zip
   GW2-prototype.html
   GW2-round1-boards-corrected.zip
 ```
@@ -157,11 +168,14 @@ Short, plain, no front matter. Sections:
    - `GW2-03-DESIGN-NOTES.md`: why, what today looks like, what changed from round 1, open decisions.
    - `GW2-04-BUILD-CARDS.md`: the work in build order, with sizes and dependencies.
    - `GW2-05-DESIGN-SYSTEM.md`: colours, type, components, writing rules.
-   - `GW2-boards-1-first-run.pdf` … `GW2-boards-5-phone-and-watch.pdf`: pictures of the 81 boards, one per page,
-     named as in GW2-02-SCREENS (one line per PDF with its group: first run, new project, working day, settings,
-     phone and watch).
-   - `GW2-boards-png.zip`: the same 81 boards as separate PNG images (file name = board name).
-   - `GW2-prototype-source.zip`: the prototype's source (plain JavaScript and CSS) and its click-through test.
+   - `GW2-boards-1-first-run.pdf` … `GW2-boards-5-phone-and-watch.pdf`: pictures of the boards, one PDF per group
+     (one line per PDF: first run, new project, working day, settings, phone and watch); GW2-02-SCREENS names the
+     PDF for each group. Do not claim "one board per page": the PDFs have 8 pages each while the first-run group
+     alone has 19 boards.
+   - `GW2-boards-png.zip`: the 81 round-2 boards as separate PNG images (file name = board name, for example
+     `fr-01-welcome.png`).
+   - `GW2-prototype-source.zip`: the prototype's source (JavaScript stored as `.js.txt`, CSS, icons), its build
+     script and its click-through test; for reading, nothing in it is built or run here.
    - `GW2-prototype.html`: the running prototype, the reference for behaviour.
    - `GW2-round1-boards-corrected.zip`: the 76 earlier (round 1) boards with corrections, as PNG images, for the
      screens round 2 did not redraw.
@@ -174,7 +188,7 @@ Short, plain, no front matter. Sections:
 | Criterion | How it is met |
 | --- | --- |
 | Folder has the 15 files under original names + README, nothing else | Copy procedure steps 1-2; file list above; no unpacking. |
-| Byte-identical, checksums posted | `cp` only; step 3 compares `sha256sum` of source and copy and posts both lists. Vault checksums of the 8 present files are in the table in section 1. |
+| Byte-identical, checksums posted | `cp` only; step 3 compares `sha256sum` of source and copy and posts both lists. The table in section 1 is a snapshot; take the vault checksums again at copy time. |
 | README explains reference, offline open, one line per file | README outline sections 1-4. |
 | Opens offline from a fresh clone and navigates | Hash routing and inline code (finding 4). Verify with a fresh clone and a headless browser that aborts every non-`file://` request; the only blocked request should be the Google Fonts stylesheet (and the font files it would load), which the page does not need. |
 | Lint/format/check pass and do not change the files | Biome excludes `docs` and `*.md` (finding 5); run `pnpm lint` and `pnpm -r --if-present typecheck`, then recompute the checksums. |
@@ -193,7 +207,10 @@ Short, plain, no front matter. Sections:
 
 ## Risks
 
-- **Missing files (blocking)**: 7 of 15 are not in the vault. The build cannot finish until the owner uploads them.
-- Repository size grows by the zips and PDFs (7.5 MB known; the rest unknown). Accepted by the constraints (no LFS).
+- **Missing file (blocking)**: `GW2-boards-5-phone-and-watch.pdf` is not in the vault. The build cannot finish
+  until the owner uploads it.
+- **The vault copies can change** (a re-approval rewrites the front matter). Copy and checksum in the same step,
+  and if the vault changes after the copy, copy again rather than editing.
+- Repository size grows by the zips and PDFs (about 18 MB plus the fifth PDF). Accepted by the constraints (no LFS).
 - The headless offline check needs a browser; if none is available where this is built, it is left for the
   test step, and that is said plainly in the handoff.
