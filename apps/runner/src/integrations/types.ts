@@ -3,6 +3,7 @@ import type {
   IntegrationKindId,
   IntegrationScope,
   IntegrationState,
+  InstallableRuntime,
   IntegrationStatus,
   McpAuthState,
 } from '@aom/shared';
@@ -16,8 +17,11 @@ import type { Logger } from '../log.ts';
 import type { PluginMcpServer } from '../mcp/plugins.ts';
 import type { RunnerPaths } from '../paths.ts';
 import type { Executor } from '../toolchain/exec.ts';
+import type { RunnerUserMode } from './ai-connect.ts';
+import type { FoundSignIns } from './ai-found.ts';
 import type { ClaudeCredentialStore } from './claude-store.ts';
 import type { LoginRuntimeHandle } from './login-runtimes.ts';
+import type { InstallResult } from './runtime-install.ts';
 import type { LoginSpec } from './session.ts';
 
 /** A connect or remove that did not work: the sentence shown on the page (it never holds a value). */
@@ -76,6 +80,12 @@ export interface AdapterEnv {
   apps?: AppTokenBroker;
   /** Marks that git/jira state changed, so the legacy reports go out soon. */
   touchRecheck(): void;
+  /** The runner-user mode of this install (`dedicated` OS user, or the `current` user); absent: `current`. */
+  runnerUserMode?(): RunnerUserMode;
+  /** Sign-ins of the logged-in user found on this computer (facts only); absent: none. */
+  foundSignIns?(): Promise<FoundSignIns>;
+  /** Installs a missing AI runtime for the runner user; absent: this runner cannot install from the app. */
+  installRuntime?(kind: InstallableRuntime): Promise<InstallResult>;
 }
 
 export interface IntegrationAdapter {
@@ -95,6 +105,8 @@ export interface IntegrationAdapter {
   /** Re-checks with the provider and returns the fresh status. */
   test(instance: string): Promise<IntegrationStatus>;
   remove(instance: string): Promise<Outcome>;
+  /** AI runtimes: installs the missing program for the runner user (main account only). */
+  install?(): Promise<Outcome>;
   /** The scope of this kind for a method (machine-wide logins are limited by the local policy). */
   scopeOf(method?: string): IntegrationScope;
 }
