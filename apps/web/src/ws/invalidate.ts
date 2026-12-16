@@ -30,6 +30,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         // ResearchPublished: the Research tab and the project's note count
         ['publications'],
         ['projects'],
+        ['home'],
       ];
     case 'run':
       // RunEnvironmentRequested / StopRequested / Ended
@@ -44,6 +45,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['desk'],
         ['card'],
         ['thread', event.streamId.slice('phase-'.length)],
+        ['home'],
       ];
     case 'intake':
       return [['intakes'], ['desk'], ['card'], ['board']];
@@ -98,9 +100,9 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
     case 'pack':
       return [['packs'], ['capabilities']];
     case 'shift':
-      return [['card'], ['agents'], ['board'], ['hr'], ['metrics'], ['workstations']];
+      return [['card'], ['agents'], ['board'], ['hr'], ['metrics'], ['workstations'], ['home']];
     case 'agent':
-      return [['agents'], ['board'], ['card'], ['hr'], ['roles']];
+      return [['agents'], ['board'], ['card'], ['hr'], ['roles'], ['home']];
     case 'role':
     case 'workflow':
     case 'departments':
@@ -115,6 +117,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['card'],
         ['relay'],
         ['storage'],
+        ['home'],
       ];
     case 'form':
       // FormPublished / FormClientLink* / FormSubmitted stream as form-<formId>
@@ -160,6 +163,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['phases'],
         ['interests'],
         ['digest'],
+        ['home'],
       ];
     case 'org':
       // Organization events reach Members payload-stripped: refetch everything that depends on the organization.
@@ -167,6 +171,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['me'],
         ['org'],
         ['orgs'],
+        ['home'],
         ['org-members'],
         ['org-invitations'],
         ['org-guests'],

@@ -1,6 +1,5 @@
 import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router';
 import { useInterests } from './api/queries/interests.ts';
-import { useProjects } from './api/queries/projects.ts';
 import { DevOnly } from './components/DevOnly.tsx';
 import { RequireAuth } from './components/Layout.tsx';
 import { PlatformShell } from './components/platform/PlatformShell.tsx';
@@ -10,7 +9,6 @@ import { PullRequests } from './components/pull-requests/PullRequestsPage.tsx';
 import { RouteError } from './components/RouteError.tsx';
 import { PageSkeleton } from './components/ui.tsx';
 import { ext } from './extension/index.ts';
-import { getLastProjectKey } from './lib/lastProject.ts';
 import { RELEASES_PATH } from './lib/paths.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Agents } from './pages/Agents.tsx';
@@ -37,6 +35,7 @@ import { ForgotPassword } from './pages/ForgotPassword.tsx';
 import { FormBuilderPage } from './pages/FormBuilderPage.tsx';
 import { Forms } from './pages/Forms.tsx';
 import { Help, PlatformHelp } from './pages/Help.tsx';
+import { Home } from './pages/Home.tsx';
 import { IntakeNew, IntakeView } from './pages/Intake.tsx';
 import { BatchView } from './pages/IntakeBatch.tsx';
 import { Integrations, IntegrationsIndex } from './pages/Integrations.tsx';
@@ -93,14 +92,6 @@ import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
 import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
 import { Workstations } from './pages/Workstations.tsx';
 
-function Home() {
-  const projects = useProjects();
-  if (projects.isPending) return <PageSkeleton label="Loading" />;
-  const last = getLastProjectKey();
-  const key = projects.data?.find((p) => p.key === last)?.key ?? projects.data?.[0]?.key;
-  return <Navigate to={key ? `/p/${key}/board` : '/projects'} replace />;
-}
-
 /**
  * The old per-project pages of a feed project (`/p/KEY/feed`, and the board of its hidden project) now live on the
  * interest behind the key; any other key goes to the projects page.
@@ -137,6 +128,7 @@ export const routes = [
     errorElement: <RouteError />,
     children: [
       { path: '/', element: <Home /> },
+      { path: '/home', element: <Navigate to="/" replace /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
       { path: '/p/:projectKey/board', element: <Board /> },
