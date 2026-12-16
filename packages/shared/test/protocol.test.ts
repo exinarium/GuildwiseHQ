@@ -93,6 +93,31 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     state: 'awaiting_user',
     prompt: { url: 'https://github.com/login/device', urlHost: 'github.com', userCode: 'ABCD-1234' },
   },
+  'tool.request': {
+    ...env('tool.request'),
+    requestId: U.a,
+    projectId: U.b,
+    orgId: U.c,
+    toolId: 'ffmpeg',
+    label: 'FFmpeg',
+    version: '7.1',
+    sizeBytes: 80_000_000,
+    onList: true,
+    needsPasskey: false,
+  },
+  'tools.report': {
+    ...env('tools.report'),
+    tools: [
+      {
+        toolId: 'ffmpeg',
+        label: 'FFmpeg',
+        version: '7.1',
+        source: 'trusted',
+        projectIds: [U.b],
+        state: 'installed',
+      },
+    ],
+  },
   'toolchains.report': {
     ...env('toolchains.report'),
     toolchains: [
