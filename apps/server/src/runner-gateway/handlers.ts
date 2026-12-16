@@ -11,6 +11,7 @@ import {
   localStepText,
   type McpCall,
   normalizeRemoteUrl,
+  OFFICE_ONLY_CAPABILITY,
   PACK_AUTHORING_CAPABILITY,
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
@@ -156,6 +157,7 @@ import {
   deliver,
   environmentRequestEvents,
 } from '../commands/workstation-setup.ts';
+import { syncWorkstationMode } from '../commands/workstations.ts';
 import { liveWorktreePaths } from '../commands/worktree-sweep.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
@@ -1268,6 +1270,12 @@ export class RunnerHandlers {
        ON CONFLICT (workstation_id) DO UPDATE SET capabilities=EXCLUDED.capabilities,
          max_run_environments=EXCLUDED.max_run_environments, updated_at=EXCLUDED.updated_at`,
       [conn.workstationId, msg.capabilities ?? [], msg.maxRunEnvironments ?? null, now],
+    );
+    // Office work only (or full again after setup was rerun): the hello is authoritative after pairing.
+    await syncWorkstationMode(
+      ctx,
+      conn.workstationId,
+      (msg.capabilities ?? []).includes(OFFICE_ONLY_CAPABILITY),
     );
     ctx.services.browser.resendRunFollows(conn.workstationId);
     // `welcome` carries the shift limit: an older, unanswered `shifts.limit` must not be replayed over it.

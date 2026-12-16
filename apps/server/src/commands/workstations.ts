@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import {
   type Actor,
   canUnlinkWorkstation,
+  type OfficeReason,
   type ShiftLimitSetting,
   type SignedReleaseProof,
   streamId,
+  type WorkstationMode,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { ceoBindEvents } from '../ceo/provision.ts';
@@ -81,6 +83,10 @@ export class PairingError extends HttpError {
   }
 }
 
+/** Office mode is accepted only from a Windows runner (the only platform where the Linux feature can be missing). */
+export const isOfficePairing = (input: { mode?: WorkstationMode | undefined; platform: string }): boolean =>
+  input.mode === 'office' && input.platform.startsWith('win32');
+
 export async function pairRunner(
   ctx: Ctx,
   input: {
@@ -97,11 +103,15 @@ export async function pairRunner(
     previous?: { workstationId: string; runnerToken: string } | undefined;
     /** The person's explicit yes to a new workstation although `previous` could not be re-linked. */
     newWorkstation?: boolean | undefined;
+    /** Office work only (native Windows, no Linux feature); honoured only for a Windows runner. */
+    mode?: WorkstationMode | undefined;
+    officeReason?: OfficeReason | undefined;
   },
   meta: { ip?: string | undefined } = {},
 ) {
   // Refused with 403 `signed_runner_required` before the code is spent, while "Only signed runners" is on (R21).
   const release = await pairingRelease(ctx, input);
+  const office = isOfficePairing(input);
   const now = ctx.clock.now();
   const runnerToken = `aomr_${randomToken(32)}`;
   let workstationId: string = randomUUID();
@@ -171,13 +181,16 @@ export async function pairRunner(
     );
     // Every workstation gets its own DevOps engineer, hired in the same append (docs/ARCHITECTURE.md section 16.2):
     // one per organization the user belongs to (owner decision 15) that the workstation works for (R9).
-    const devopsHires = await devopsHireEventsNew(
-      tx,
-      c.user_id,
-      workstationId,
-      input.simulationOrgId,
-      input.simulationOrgId ? undefined : serves,
-    );
+    // Office work only: no DevOps engineer (it could never run there without a shell).
+    const devopsHires = office
+      ? []
+      : await devopsHireEventsNew(
+          tx,
+          c.user_id,
+          workstationId,
+          input.simulationOrgId,
+          input.simulationOrgId ? undefined : serves,
+        );
     // The CEO of an organization this user owns, with no home yet, lives on their first workstation.
     const ceoBinds = await ceoBindEvents(tx, c.user_id, workstationId, input.simulationOrgId);
     await ctx.store.append(
@@ -196,6 +209,12 @@ export async function pairRunner(
               tokenHash: sha256Hex(runnerToken),
               ...(input.simulationOrgId ? { simulationOrgId: input.simulationOrgId } : {}),
               ...(release ? { release } : {}),
+              ...(office
+                ? {
+                    mode: 'office' as const,
+                    ...(input.officeReason ? { officeReason: input.officeReason } : {}),
+                  }
+                : {}),
             },
           },
           actor: SYSTEM_ACTOR,
@@ -209,7 +228,7 @@ export async function pairRunner(
     );
     // card 22: the repositories of the projects this workstation works for that were added before it paired get their
     // `repo.clone` now (the projections above ran in this transaction, so the workstation and its serving rows exist).
-    if (!input.simulationOrgId) {
+    if (!input.simulationOrgId && !office) {
       const clones = await existingRepoCloneEvents(tx, workstationId, c.user_id as string, { serves });
       if (clones.length) {
         await ctx.store.append(clones, { tx });
@@ -520,4 +539,58 @@ export async function unlinkWorkstationIn(
     // A pending rotated token must not let the runner back in.
     await exec(tx, 'DELETE FROM runner_token_rotations WHERE workstation_id=$1', [id]);
   }
+}
+
+/**
+ * The runner's hello is authoritative after pairing: `office-only` in its capabilities makes the workstation office only;
+ * a hello without it (setup was rerun with the Linux feature) makes it full again and hires its DevOps engineers.
+ * Returns the mode now in force.
+ */
+export async function syncWorkstationMode(
+  ctx: Pick<Ctx, 'pool' | 'store'>,
+  workstationId: string,
+  office: boolean,
+): Promise<WorkstationMode | null> {
+  return withAppendTx(ctx.pool, async (tx) => {
+    const ws = await one(
+      tx,
+      `SELECT user_id, mode, simulation_org_id FROM workstations WHERE id=$1 AND status='active' FOR UPDATE`,
+      [workstationId],
+    );
+    if (!ws) return null;
+    const want: WorkstationMode = office ? 'office' : 'full';
+    if (ws.mode === want) return want;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(workstationId),
+          event: { type: 'WorkstationModeChanged', payload: { workstationId, mode: want } },
+          actor: SYSTEM_ACTOR,
+          scope: userScope(ws.user_id),
+        },
+      ],
+      { tx },
+    );
+    if (want === 'full') {
+      // the projection ran in this transaction: the workstation is full now, so its DevOps engineers can be hired
+      const serves = ws.simulation_org_id
+        ? undefined
+        : (
+            await rows<{ org_id: string }>(
+              tx,
+              'SELECT org_id FROM workstation_org_serving WHERE workstation_id=$1 AND serving',
+              [workstationId],
+            )
+          ).map((s) => s.org_id);
+      const hires = await devopsHireEventsNew(
+        tx,
+        ws.user_id,
+        workstationId,
+        ws.simulation_org_id ?? undefined,
+        serves,
+      );
+      if (hires.length) await ctx.store.append(hires, { tx });
+    }
+    return want;
+  });
 }

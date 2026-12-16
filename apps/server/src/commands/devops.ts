@@ -113,6 +113,8 @@ export async function devopsHireEvent(
   workstationId: string,
   taken?: Set<string>,
 ): Promise<AppendInput | null> {
+  // Office work only: no shell and no files, so a DevOps engineer could never run there.
+  if (await one(tx, `SELECT 1 FROM workstations WHERE id=$1 AND mode='office'`, [workstationId])) return null;
   const role = await loadRole(tx, orgId, DEVOPS_ROLE_KEY);
   if (!role) return null;
   if (
