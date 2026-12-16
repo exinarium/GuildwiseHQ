@@ -178,6 +178,45 @@ export async function installerScript(
 }
 
 /**
+ * The installer the desktop app runs (`GET /install/app/:file`): the same templates with no pairing code and no session
+ * token, so nothing in it is a secret and it reports progress only to the app's own file (`--app`). The app passes the
+ * person's code with `--pairing-code` when it has one.
+ */
+export async function appInstallerScript(
+  ctx: Ctx,
+  kind: ScriptKind,
+): Promise<{ text: string; fileName: string }> {
+  const now = ctx.clock.now();
+  const release = await latestRelease(ctx.config);
+  const requireSignedRunners = await securitySetting(ctx, 'requireSignedRunners');
+  const releasePubkey =
+    ctx.config.runnerReleasePubkey ??
+    (isPlaceholderReleaseKey(OFFICIAL_RUNNER_RELEASE_PUBKEY) ? null : OFFICIAL_RUNNER_RELEASE_PUBKEY);
+  const params = {
+    serverUrl: ctx.config.publicOrigin,
+    pairingCode: '',
+    sessionToken: '',
+    workstationName: '',
+    release: release ? { version: release.version, sha256: release.sha256 } : null,
+    expiresAt: now,
+    generatedAt: now,
+    requireSignedRunners,
+    releasePubkey,
+  };
+  const origin = ctx.config.publicOrigin;
+  if (kind === 'windows')
+    return {
+      text: renderPowerShell({
+        ...params,
+        scriptUrl: `${origin}/install/app/windows.ps1`,
+        linuxScriptUrl: `${origin}/install/app/linux.sh`,
+      }),
+      fileName: scriptFileName('windows'),
+    };
+  return { text: renderBash(kind, params), fileName: scriptFileName(kind) };
+}
+
+/**
  * Only the hash of a pairing code is stored, so the code in a script is minted when the script is fetched: the session's
  * code row gets a fresh code (same expiry), and only the latest fetched copy of the script can pair. A code that was
  * already used stays used: the script is still served (a re-run upgrades or repairs a paired machine) with a code that

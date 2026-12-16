@@ -16,7 +16,7 @@ brew_shellenv() {
 
 detect_system() {
   [ "$(uname -s)" = Darwin ] || die "This installer is for macOS. Your system reports $(uname -s)." "Pick your system on the Add a workstation page."
-  if [ "$(id -u)" -eq 0 ]; then die "Run this as your normal user, not with sudo." "Open Terminal and run the command again."; fi
+  if [ "$(id -u)" -eq 0 ] && [ "${OPT_APP}" != 1 ]; then die "Run this as your normal user, not with sudo." "Open Terminal and run the command again."; fi
   step_ok "macOS $(sw_vers -productVersion 2>/dev/null || echo '?'), $(uname -m), user $(id -un)"
 }
 
@@ -188,8 +188,9 @@ main() {
   step "Looking for an older runner"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once
   step "Xcode Command Line Tools"; install_xcode_clt
-  step "Homebrew"; install_homebrew
-  step "Installing Node 22 and git"; install_tools
+  # app mode runs as root, where Homebrew refuses to run: the runner uses the Node of the root-owned tools instead
+  step "Homebrew"; if [ "${OPT_APP}" = 1 ]; then note "Skipped: the runner uses the Node that comes with its own tools."; else install_homebrew; fi
+  step "Installing Node 22 and git"; if [ "${OPT_APP}" = 1 ]; then note "Skipped: git comes with the Xcode Command Line Tools."; else install_tools; fi
   step "Checking Docker"; wait_for_docker_desktop
   step "Downloading the runner"; stage_runner_release
   step "Runner user"; setup_runner_user
@@ -206,6 +207,7 @@ main() {
   else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
+  app_finish
   summary
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
 }

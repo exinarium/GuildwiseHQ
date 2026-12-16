@@ -12,7 +12,8 @@ function machine(extra: Parameters<typeof fakeSystem>[0] = {}) {
   return f;
 }
 
-const acting = <T extends { cmd: string }>(calls: T[]) => calls.filter((c) => c.cmd !== 'getent' && c.cmd !== 'dscl');
+const acting = <T extends { cmd: string }>(calls: T[]) =>
+  calls.filter((c) => c.cmd !== 'getent' && c.cmd !== 'dscl');
 const parseResults = (out: string[]) => out.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
 
 describe('guildwise-admin fix (the administrator half of the one fix registry)', () => {
