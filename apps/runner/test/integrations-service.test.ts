@@ -14,7 +14,7 @@ import { loadConfig, RunnerConfigSchema, saveConfig } from '../src/config.ts';
 import { JiraCredentialStore, jiraFile } from '../src/external/jira-store.ts';
 import { fileAccessStore, recordSignIn } from '../src/forge/github-access.ts';
 import { MemoryTokenStore } from '../src/forge/index.ts';
-import { NO_KEYRING_BUS, privateGhPaths } from '../src/forge/private-gh.ts';
+import { type GhKeychain, NO_KEYRING_BUS, privateGhPaths } from '../src/forge/private-gh.ts';
 import {
   ClaudeCredentialStore,
   claudeFile,
@@ -53,6 +53,8 @@ function setup(over: {
   now?: () => number;
   /** Additional Claude accounts: writes config.json and gives the env an account registry. */
   accounts?: Array<{ key: string; configDir?: string; source?: 'config_dir' | 'token' }>;
+  /** The OS keychain a user-wide gh shares (macOS); none by default. */
+  ghKeychain?: GhKeychain;
 }) {
   const dir = tmp('aom-int-');
   const paths = runnerPaths(dir);
@@ -102,6 +104,7 @@ function setup(over: {
     },
     exec: ex.exec,
     fetch: over.fetch ?? (async () => new Response('{}', { status: 404 })),
+    ghKeychain: over.ghKeychain ?? null,
     config: () => config,
     now: () => new Date(),
     home: dir,
@@ -861,6 +864,88 @@ describe('interactive sign-ins', () => {
     });
     // off the OS keyring a user-wide gh shares
     expect(proc.spec.env?.DBUS_SESSION_BUS_ADDRESS).toBe(NO_KEYRING_BUS);
+  });
+
+  it("GitHub device on github.com (macOS): a user-wide gh's Keychain slot is the same after the private login", async () => {
+    // a stubbed login Keychain: the user's own gh holds the active slot of gh:github.com
+    const slots = new Map<string, string>([
+      ['gh:github.com\u0000', 'go-keyring-base64:dXNlcg=='],
+      ['gh:github.com\u0000me', 'x'],
+    ]);
+    const key = (s: string, a: string) => `${s}\u0000${a}`;
+    const writes: string[] = [];
+    const ghKeychain: GhKeychain = {
+      read: async (s, a) => slots.get(key(s, a)) ?? null,
+      write: async (s, a, v) => {
+        writes.push(key(s, a));
+        slots.set(key(s, a), v);
+        return true;
+      },
+      remove: async (s, a) => slots.delete(key(s, a)) || true,
+    };
+    const sp = scriptedSpawner();
+    const t = setup({
+      spawn: sp.spawn,
+      ghKeychain,
+      exec: [
+        {
+          match: (_c, a) => a[0] === 'api' && a.at(-1) === 'user',
+          result: { stdout: JSON.stringify({ login: 'octo', id: 7, name: 'Octo Cat', email: null }) },
+        },
+      ],
+    });
+    const own = privateGhPaths(t.paths.root);
+    mkdirSync(dirname(own.bin), { recursive: true });
+    writeFileSync(own.bin, '');
+    const before = new Map(slots);
+    await t.service.handle('integration.begin', {
+      sessionId: 'sess-gh-mac',
+      kind: 'github',
+      instance: 'github.com',
+      method: 'device',
+    });
+    const proc = sp.procs[0];
+    if (!proc) throw new Error('no process');
+    proc.feed(fixture('s3.raw.txt'));
+    await until(() => t.sessions().some((s) => s.state === 'awaiting_user'), 'awaiting_user');
+    // what gh's login does to the shared Keychain even with --insecure-storage: the active slot is cleared
+    slots.delete(key('gh:github.com', ''));
+    proc.exit(0);
+    await until(() => t.sessions().some((s) => s.state === 'connected'), 'connected');
+    expect(slots).toEqual(before);
+    expect(writes).toEqual([key('gh:github.com', '')]);
+    // the value never reaches a message or the log
+    expect(t.everything()).not.toContain('dXNlcg==');
+  });
+
+  it('GitHub device on github.com (macOS): a cancelled login leaves no Keychain slot where there was none', async () => {
+    const slots = new Map<string, string>();
+    const ghKeychain: GhKeychain = {
+      read: async (s, a) => slots.get(`${s}|${a}`) ?? null,
+      write: async (s, a, v) => !!slots.set(`${s}|${a}`, v),
+      remove: async (s, a) => slots.delete(`${s}|${a}`) || true,
+    };
+    const sp = scriptedSpawner();
+    const t = setup({ spawn: sp.spawn, ghKeychain });
+    const own = privateGhPaths(t.paths.root);
+    mkdirSync(dirname(own.bin), { recursive: true });
+    writeFileSync(own.bin, '');
+    await t.service.handle('integration.begin', {
+      sessionId: 'sess-gh-mac-cancel',
+      kind: 'github',
+      instance: 'github.com',
+      method: 'device',
+    });
+    const proc = sp.procs[0];
+    if (!proc) throw new Error('no process');
+    proc.feed(fixture('s3.raw.txt'));
+    await until(() => t.sessions().some((s) => s.state === 'awaiting_user'), 'awaiting_user');
+    // gh moved a token into the active slot before it was stopped
+    slots.set('gh:github.com|', 'go-keyring-base64:b3du');
+    await t.service.handle('integration.cancel', { sessionId: 'sess-gh-mac-cancel' });
+    await until(() => t.sessions().some((s) => s.state === 'cancelled'), 'cancelled');
+    await until(() => slots.size === 0, 'the Keychain slot removed');
+    expect(proc.killed).toBe(true);
   });
 
   it("GitHub disconnect on github.com: removes only the runner's own sign-in, never runs gh auth logout", async () => {

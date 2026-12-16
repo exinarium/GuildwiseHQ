@@ -10,8 +10,9 @@ import type { AccessRead } from './github-access.ts';
 
 /**
  * The runner's own gh: the pinned release in `<dataDir>/tools/gh/<version>`, with its config in `<dataDir>/secrets/gh`
- * (mode 0700). It is never put on PATH, and it never reads or writes a user-wide gh's config or keyring: every login
- * uses `--insecure-storage`, and every process gets {@link privateGhEnv}. The data dir is denied to agent sandboxes.
+ * (mode 0700). It is never put on PATH, and it never changes a user-wide gh's config or keyring: every login uses
+ * `--insecure-storage`, every process gets {@link privateGhEnv} (Linux: off the keyring), and on macOS the login is
+ * wrapped in {@link guardGhKeychainSlot}. The data dir is denied to agent sandboxes.
  */
 
 export interface PrivateGhPaths {
@@ -102,6 +103,99 @@ export function privateCredentialHelper(p: PrivateGhPaths, runner?: string[]): s
   if (runner?.length)
     return `!${[...runner, 'git-credential', '--data-dir', dirname(dirname(p.configDir))].map(q).join(' ')}`;
   return `!GH_CONFIG_DIR=${q(p.configDir)} GH_TOKEN= GITHUB_TOKEN= DBUS_SESSION_BUS_ADDRESS=${q(NO_KEYRING_BUS)} ${q(p.bin)} auth git-credential`;
+}
+
+/**
+ * The OS keychain slots gh uses (macOS: the login Keychain through `/usr/bin/security`, the same calls gh's keyring
+ * library makes). A slot is a generic password with service `gh:<host>` and an account: `''` is gh's active slot.
+ * Values never go on argv or into a log: they are read from stdout and written through `security -i` on stdin.
+ */
+export interface GhKeychain {
+  /** The stored value, null when there is none, `unknown` when the keychain could not be read. */
+  read(service: string, account: string): Promise<string | null | 'unknown'>;
+  write(service: string, account: string, value: string): Promise<boolean>;
+  remove(service: string, account: string): Promise<boolean>;
+}
+
+const SECURITY_BIN = '/usr/bin/security';
+/** `security`'s exit code for "the specified item could not be found in the keychain". */
+const SECURITY_NOT_FOUND = 44;
+
+/** Single-quotes a word for `security -i` (it splits its input lines like a shell). */
+function securityQuote(s: string): string {
+  return `'${s.replace(/'/g, `'"'"'`)}'`;
+}
+
+export function securityKeychain(exec: {
+  run(
+    cmd: string,
+    args: string[],
+    opts?: { input?: string; timeoutMs?: number },
+  ): Promise<{ exitCode: number; stdout: string }>;
+}): GhKeychain {
+  return {
+    async read(service, account) {
+      const r = await exec
+        .run(SECURITY_BIN, ['find-generic-password', '-s', service, '-wa', account], { timeoutMs: 10_000 })
+        .catch(() => null);
+      if (!r) return 'unknown';
+      if (r.exitCode === SECURITY_NOT_FOUND) return null;
+      if (r.exitCode !== 0) return 'unknown';
+      return r.stdout.replace(/\r?\n$/, '');
+    },
+    async write(service, account, value) {
+      const line = `add-generic-password -U -s ${securityQuote(service)} -a ${securityQuote(account)} -w ${securityQuote(value)}\n`;
+      const r = await exec.run(SECURITY_BIN, ['-i'], { input: line, timeoutMs: 10_000 }).catch(() => null);
+      return r?.exitCode === 0;
+    },
+    async remove(service, account) {
+      const r = await exec
+        .run(SECURITY_BIN, ['delete-generic-password', '-s', service, '-a', account], { timeoutMs: 10_000 })
+        .catch(() => null);
+      return r?.exitCode === 0 || r?.exitCode === SECURITY_NOT_FOUND;
+    },
+  };
+}
+
+/** The keychain a private login must leave alone: macOS only (Linux is kept off its keyring by {@link NO_KEYRING_BUS}). */
+export function defaultGhKeychain(
+  exec: Parameters<typeof securityKeychain>[0],
+  platform: NodeJS.Platform = process.platform,
+): GhKeychain | null {
+  return platform === 'darwin' ? securityKeychain(exec) : null;
+}
+
+/**
+ * Keeps a user-wide gh's active token across a private `gh auth login`. gh's login always clears the active slot of the
+ * shared keychain entry `gh:<host>` (and may fill it from another slot), even with `--insecure-storage`; on macOS that is
+ * the user's login Keychain, which no environment variable keeps the private gh away from. So the slot is read before the
+ * login, and the returned step, run once the login process has ended (any outcome), puts it back as it was: the same
+ * value, or no entry when there was none. A slot that could not be read is left to gh (a locked keychain refuses gh too).
+ */
+export async function guardGhKeychainSlot(
+  host: string,
+  keychain: GhKeychain | null,
+  log: (l: string) => void = () => {},
+): Promise<() => Promise<void>> {
+  if (!keychain) return async () => {};
+  const service = `gh:${host}`;
+  const before = await keychain.read(service, '').catch(() => 'unknown' as const);
+  const restorable =
+    before === null || (typeof before === 'string' && before !== 'unknown' && !/[\r\n]/.test(before));
+  if (!restorable) {
+    log(`GitHub sign-in: the keychain entry ${service} could not be read; it is left as it is`);
+    return async () => {};
+  }
+  let done = false;
+  return async () => {
+    if (done) return;
+    done = true;
+    const after = await keychain.read(service, '').catch(() => 'unknown' as const);
+    if (after === before) return;
+    const ok =
+      before === null ? await keychain.remove(service, '') : await keychain.write(service, '', before);
+    if (!ok) log(`GitHub sign-in: the keychain entry ${service} could not be put back as it was`);
+  };
 }
 
 /** Parses git's credential request (`key=value` lines). */

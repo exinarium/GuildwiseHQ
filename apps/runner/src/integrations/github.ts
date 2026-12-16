@@ -4,8 +4,10 @@ import { defaultHost, type IntegrationScope, type IntegrationStatus } from '@aom
 import { GitHubForge } from '../forge/github.ts';
 import { fileAccessStore, profileCommitAs, recordDisconnect, recordSignIn } from '../forge/github-access.ts';
 import {
+  defaultGhKeychain,
   ensurePrivateGh,
   ghLoginArgs,
+  guardGhKeychainSlot,
   privateGhEnv,
   privateGhPaths,
   privateGhSignOut,
@@ -182,6 +184,10 @@ export class GitHubIntegration implements IntegrationAdapter {
     mkdirSync(this.env.sessionCwd, { recursive: true });
     const env = privateGhEnv(paths.configDir);
     const store = fileAccessStore(dataDir);
+    // macOS: the login clears the active slot of the Keychain entry a user-wide gh uses; put it back once it ended
+    const keychain =
+      this.env.ghKeychain === undefined ? defaultGhKeychain(this.env.exec) : this.env.ghKeychain;
+    const restoreKeychain = await guardGhKeychainSlot(host, keychain, (l) => this.env.log?.warn(l));
     return {
       cmd: paths.bin,
       args: ghLoginArgs(host),
@@ -190,6 +196,7 @@ export class GitHubIntegration implements IntegrationAdapter {
       cwd: this.env.sessionCwd,
       parse: parseGhDeviceWithFailures(host, this.computer()),
       terminalHint: `guildwise-runner git-connect github --host ${host}`,
+      afterExit: restoreKeychain,
       finish: async ({ exitCode }) => {
         if (exitCode !== 0) return { error: ghFailWords('other', this.computer()) };
         const run = (args: string[]) => this.env.exec.run(paths.bin, args, { timeoutMs: 30_000, env });
