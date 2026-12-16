@@ -7,6 +7,7 @@ import {
   type InstallerStep,
   isPlaceholderReleaseKey,
   OFFICIAL_RUNNER_RELEASE_PUBKEY,
+  OfficeReasonSchema,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -15,6 +16,7 @@ import { generatePairingCode, normalizePairingCode, randomToken, sha256Hex } fro
 import { exec, iso, one, type Row } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { notFound } from '../errors.ts';
+import { OFFICE_NODE_PINS } from '../installer/office-node.ts';
 import { latestRelease } from '../installer/release.ts';
 import { cleanName, oneLiner, renderBash, renderPowerShell, scriptFileName } from '../installer/render.ts';
 import { createPairingCode } from './workstations.ts';
@@ -79,6 +81,7 @@ const toStep = (s: Row): InstallerStep => ({
   step: String(s.step),
   status: s.status,
   detail: String(s.detail ?? ''),
+  ...(OfficeReasonSchema.safeParse(s.reason).success ? { reason: s.reason } : {}),
   at: String(s.at),
 });
 
@@ -174,6 +177,7 @@ export async function installerScript(
         ...params,
         scriptUrl: `${origin}${scriptPath('windows', token)}`,
         linuxScriptUrl: `${origin}/install/${token}/install-linux-wsl.sh`,
+        officeNode: OFFICE_NODE_PINS,
       }),
       fileName: scriptFileName('windows'),
     };
@@ -215,6 +219,8 @@ export async function recordInstallerProgress(
       step: input.step,
       status: input.status,
       detail: input.detail ?? '',
+      // why the Linux feature cannot run on this PC (the setup screen shows it): only with needs_you
+      ...(input.status === 'needs_you' && input.reason ? { reason: input.reason } : {}),
       at: now.toISOString(),
     };
     const paired =

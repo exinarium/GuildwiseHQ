@@ -393,14 +393,15 @@ describe('the Costs page', () => {
 describe('navigation', () => {
   it('lists the Org chart for everyone and Costs for Owner and Admin only', () => {
     const labels = (canManage: boolean) =>
-      buildNav({ projectKey: null, canManage }).sections.flatMap((s) => s.items.map((i) => i.label));
+      buildNav({ projectKey: null, canManage }).moved.map((i) => i.label);
     expect(labels(false)).toContain('Org chart');
     expect(labels(false)).not.toContain('Costs');
     expect(labels(true)).toContain('Costs');
-    const org = buildNav({ projectKey: null, canManage: true }).sections.find(
-      (s) => s.label === 'Organization',
+    // on Settings > More pages, Organization starts with Computers and the Org chart
+    const org = buildNav({ projectKey: null, canManage: true }).moved.filter(
+      (m) => m.group === 'organization',
     );
-    expect(org?.items.map((i) => i.label).slice(0, 2)).toEqual(['Agents', 'Org chart']);
+    expect(org.map((i) => i.label).slice(0, 2)).toEqual(['Computers', 'Org chart']);
   });
 });
 

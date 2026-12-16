@@ -85,7 +85,8 @@ test('finishing steps updates the hub without a reload; a reload resumes at the 
 
   // 1. the computer: pair a runner for this user
   const api = await apiAs(HUB.email, HUB.password);
-  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
   pairRunner(BASE_URL, code, 'Hub Desktop', paths.runnerHome('hub'));
   addRepoRoot(paths.repoRoot, paths.runnerHome('hub'));
   startRunner({}, paths.runnerHome('hub'));
@@ -141,7 +142,9 @@ test('finishing steps updates the hub without a reload; a reload resumes at the 
   await page.goto('/home');
   await expect(page.getByTestId('finish-setup-card')).toBeVisible();
   await expect(page.getByTestId('finish-setup-count')).toContainText('3 of 4 steps done');
-  await expect(page.getByTestId('setup-not-finished').first()).toBeVisible();
+  await expect(
+    page.getByTestId('health-line').filter({ hasText: 'Setup not finished' }).first(),
+  ).toBeVisible();
   await page.getByTestId('finish-setup-card').getByRole('link', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/start$/);
   await expect(row(page, 'project')).toHaveAttribute('data-current', 'true');
@@ -162,7 +165,7 @@ test('all four done: the all-done state, no Finish setting up card, no redirect 
   await page.getByRole('link', { name: 'Go to Home' }).click();
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByTestId('finish-setup-card')).toHaveCount(0);
-  await expect(page.getByTestId('setup-not-finished')).toHaveCount(0);
+  await expect(page.getByTestId('health-line').filter({ hasText: 'Setup not finished' })).toHaveCount(0);
   // the optional phone-and-watch step never keeps the card up; `/` goes to the board, not the hub
   await page.goto('/');
   await expect(page).not.toHaveURL(/\/start/);

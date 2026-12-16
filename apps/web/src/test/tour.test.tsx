@@ -11,10 +11,12 @@ import { type TourRole, tourSteps } from '../lib/tour.ts';
 import { resetVideoManifest } from '../lib/video-manifest.ts';
 import { manifestOf } from './video-fixtures.ts';
 
+/** The entries the shell renders (main menu and Settings) plus the health line, as AppShell passes them. */
 const navIdsOf = (canManage: boolean) => [
   ...buildNav({ projectKey: 'P', hasResearch: true, hasEnvironments: true, canManage }).sections.flatMap(
     (x) => x.items.map((i) => i.id),
   ),
+  'health',
   ...buildNav({ projectKey: 'P', canManage }).footer.map((i) => i.id),
 ];
 const ALL_NAV = navIdsOf(true);
@@ -22,45 +24,34 @@ const MEMBER_NAV = navIdsOf(false);
 const ids = (role: TourRole, nav: string[]) => tourSteps(role, new Set(nav)).map((s) => s.id);
 
 describe('the tour steps', () => {
-  it('Owner and Admin see every sidebar area, from the board to settings, then the palette and Help', () => {
+  it('Owner and Admin see every main menu entry, from Home to Settings, then the palette and Help', () => {
     const steps = ids('manager', ALL_NAV);
     expect(steps).toEqual([
       'video',
       'welcome',
-      'board',
-      'backlog',
-      'environments',
-      'research',
+      'home',
       'desk',
-      'intake',
-      'discovery',
-      'boardroom',
-      'schedules',
-      'forms',
-      'journeys',
       'projects',
       'agents',
-      'org-chart',
-      'ceo',
-      'org',
-      'workstations',
-      'releases',
-      'integrations',
-      'metrics',
-      'costs',
-      'interests',
-      'ledger',
-      'documents',
-      'vaults',
-      'capabilities',
+      'journeys',
+      'forms',
+      'health',
       'settings',
-      'organization',
       'palette',
       'page-help',
       'ask-devops',
       'help',
       'done',
     ]);
+  });
+
+  it('pages that left the main menu have no step of their own; Help is anchored on Settings', () => {
+    const steps = tourSteps('manager', new Set(ALL_NAV));
+    for (const gone of ['board', 'workstations', 'releases', 'ledger', 'intake', 'ceo'])
+      expect(steps.map((s) => s.id)).not.toContain(gone);
+    expect(steps.find((s) => s.id === 'help')?.target).toBe('nav-settings');
+    expect(steps.find((s) => s.id === 'agents')?.title).toBe('Team');
+    expect(steps.find((s) => s.id === 'forms')?.title).toBe('Apps & forms');
   });
 
   it('the first step of the Owner, Admin, Member and Guest tours is the training video; the platform tour has none', () => {
@@ -72,10 +63,10 @@ describe('the tour steps', () => {
     expect(tourSteps('platform', new Set()).some((s) => s.video)).toBe(false);
   });
 
-  it('a Member has no Intake, CEO, Costs or Vaults step, and has Capabilities (their own packs)', () => {
+  it('a Member gets the same main menu steps, and no Intake, CEO, Costs or Vaults step', () => {
     const steps = ids('member', MEMBER_NAV);
-    expect(steps).toContain('workstations');
-    expect(steps).toContain('interests');
+    expect(steps).toContain('agents');
+    expect(steps).toContain('health');
     for (const gone of ['intake', 'ceo', 'costs', 'vaults']) expect(steps).not.toContain(gone);
   });
 
@@ -84,10 +75,10 @@ describe('the tour steps', () => {
     expect(steps).toEqual([
       'video',
       'welcome',
-      'board',
+      'home',
       'desk',
-      'workstations',
-      'interests',
+      'projects',
+      'health',
       'settings',
       'palette',
       'page-help',
@@ -152,18 +143,18 @@ describe('the tour steps', () => {
   });
 
   it('never points at an area the user does not have', () => {
-    const only = ids('manager', ['board', 'desk', 'help']);
-    expect(only).not.toContain('intake');
-    expect(only).toContain('board');
+    const only = ids('manager', ['home', 'desk', 'settings']);
+    expect(only).not.toContain('agents');
+    expect(only).toContain('home');
   });
 
-  it('every step has a title and text, and the Add a workstation step names the wizard', () => {
+  it('every step has a title and text, and the health step names the Add a workstation wizard', () => {
     for (const role of ['manager', 'member', 'guest', 'platform'] as const)
       for (const s of tourSteps(role, new Set(ALL_NAV))) {
         expect(s.title.length).toBeGreaterThan(2);
         expect(s.body.length).toBeGreaterThan(20);
       }
-    expect(tourSteps('manager', new Set(ALL_NAV)).find((s) => s.id === 'workstations')?.body).toMatch(
+    expect(tourSteps('manager', new Set(ALL_NAV)).find((s) => s.id === 'health')?.body).toMatch(
       /Add a workstation/,
     );
   });
@@ -227,7 +218,7 @@ afterEach(() => vi.unstubAllGlobals());
 let videoInfo: unknown = null;
 /** False: the media service is down, so the manifest cannot be loaded. */
 let mediaUp = true;
-const NAV = new Set(['board', 'desk', 'workstations', 'settings', 'help']);
+const NAV = new Set(['home', 'desk', 'projects', 'settings']);
 
 function Where() {
   return <p data-testid="where">{useLocation().pathname + useLocation().search}</p>;
@@ -256,8 +247,8 @@ function mount(opts: { mobile?: boolean; onDrawer?: (o: boolean) => void } = {})
           mobile={opts.mobile ?? false}
           {...(opts.onDrawer ? { onDrawer: opts.onDrawer } : {})}
         >
-          <a href="/x" data-tour="nav-board">
-            Board
+          <a href="/x" data-tour="nav-home">
+            Home
           </a>
           <Replay />
           <Where />
@@ -283,7 +274,7 @@ describe('the first-login tour', () => {
     await user.click(screen.getByTestId('tour-next'));
     expect(screen.getByTestId('tour-title')).toHaveTextContent('Welcome to Guildwise HQ');
     await user.click(screen.getByTestId('tour-next'));
-    expect(screen.getByTestId('tour-title')).toHaveTextContent('Board');
+    expect(screen.getByTestId('tour-title')).toHaveTextContent('Home');
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '3');
     expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 });
     await user.click(screen.getByTestId('tour-back'));
@@ -485,14 +476,13 @@ describe('the first-login tour', () => {
 /** Every target of the manager tour on the page except the ones listed (a feature this server does not have). */
 function mountWithout(absent: string[]) {
   const targets = [
-    'nav-board',
+    'nav-home',
     'nav-desk',
-    'nav-workstations',
+    'nav-projects',
     'nav-settings',
     'palette',
     'page-help',
     'ask-devops',
-    'nav-help',
   ];
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -524,18 +514,18 @@ describe('a step whose element is not on the page', () => {
     const total = Number(/of (\d+)/.exec(progress() ?? '')?.[1]);
     await user.click(screen.getByTestId('tour-next'));
     await user.click(screen.getByTestId('tour-next'));
-    expect(title()).toBe('Board');
+    expect(title()).toBe('Home');
     expect(progress()).toBe(`Step 3 of ${total}`);
     await user.click(screen.getByTestId('tour-next'));
     expect(title()).toBe('Desk'); // shown until the grace period runs out
-    await waitFor(() => expect(title()).toBe('Workstations'), { timeout: 3000 });
+    await waitFor(() => expect(title()).toBe('Projects and phases'), { timeout: 3000 });
     expect(progress()).toBe(`Step 4 of ${total - 1}`);
     expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 4 });
     await user.click(screen.getByTestId('tour-back'));
-    expect(title()).toBe('Board');
+    expect(title()).toBe('Home');
     expect(progress()).toBe(`Step 3 of ${total - 1}`);
     await user.click(screen.getByTestId('tour-next'));
-    expect(title()).toBe('Workstations');
+    expect(title()).toBe('Projects and phases');
     // and it still runs to the end: Next until Finish, then completed
     for (let i = 0; i < 20 && screen.queryByRole('dialog'); i++)
       await user.click(screen.getByTestId('tour-next'));
@@ -544,15 +534,15 @@ describe('a step whose element is not on the page', () => {
   });
 
   it('is skipped going back as well, without ending the tour or bouncing forward', async () => {
-    me = makeMe({ status: 'dismissed', step: 4 }); // Workstations
+    me = makeMe({ status: 'dismissed', step: 4 }); // Projects
     const user = userEvent.setup();
     mountWithout(['nav-desk']);
     await user.click(await screen.findByText('resume'));
     await screen.findByRole('dialog');
-    expect(title()).toBe('Workstations');
+    expect(title()).toBe('Projects and phases');
     await user.click(screen.getByTestId('tour-back'));
     expect(title()).toBe('Desk');
-    await waitFor(() => expect(title()).toBe('Board'), { timeout: 3000 });
+    await waitFor(() => expect(title()).toBe('Home'), { timeout: 3000 });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 });
   });

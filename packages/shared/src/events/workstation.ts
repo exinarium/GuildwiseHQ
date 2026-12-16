@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PasskeyAlgSchema, WorkstationReleaseSchema } from '../security/index.ts';
+import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { defineEvent, Id } from './define.ts';
 
 export const workstationEvents = [
@@ -17,6 +18,18 @@ export const workstationEvents = [
       simulationOrgId: Id.optional(),
       /** 1.10.0: the runner release the server verified at pairing (R21, R27); absent on older events and simulations. */
       release: WorkstationReleaseSchema.optional(),
+      /** Office work only: paired from a Windows PC that cannot run the Linux feature. Absent on older events = full. */
+      mode: WorkstationModeSchema.optional(),
+      officeReason: OfficeReasonSchema.optional(),
+    }),
+  ),
+  /** The runner's hello changed what the workstation is: office work only, or full again after setup was rerun. */
+  defineEvent(
+    'WorkstationModeChanged',
+    z.object({
+      workstationId: Id,
+      mode: WorkstationModeSchema,
+      officeReason: OfficeReasonSchema.optional(),
     }),
   ),
   /** The owner set how many shifts this workstation runs at once: a number, `unlimited`, or null (the runner's own value). */

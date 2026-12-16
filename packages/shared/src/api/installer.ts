@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OfficeReasonSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
 
 /**
@@ -35,7 +36,8 @@ export const InstallerSessionSchema = z.object({
 });
 export type InstallerSession = z.infer<typeof InstallerSessionSchema>;
 
-export const InstallerStepStatusSchema = z.enum(['start', 'ok', 'warn', 'fail', 'info', 'done']);
+/** `needs_you`: the script stopped to ask the person at the PC (for example the Linux feature cannot run there). */
+export const InstallerStepStatusSchema = z.enum(['start', 'ok', 'warn', 'fail', 'info', 'done', 'needs_you']);
 export type InstallerStepStatus = z.infer<typeof InstallerStepStatusSchema>;
 
 /** `POST /install/:token/progress` (unauthenticated; the token is the credential). Sent by the install scripts. */
@@ -43,6 +45,8 @@ export const InstallerProgressRequestSchema = z.object({
   step: z.string().trim().min(1).max(80),
   status: InstallerStepStatusSchema,
   detail: z.string().max(400).optional(),
+  /** With `needs_you` on the `linux-feature` step: why this PC cannot run the Linux feature (older servers ignore it). */
+  reason: OfficeReasonSchema.optional(),
 });
 export type InstallerProgressRequest = z.infer<typeof InstallerProgressRequestSchema>;
 
@@ -50,6 +54,7 @@ export const InstallerStepSchema = z.object({
   step: z.string(),
   status: InstallerStepStatusSchema,
   detail: z.string(),
+  reason: OfficeReasonSchema.optional(),
   at: IsoTime,
 });
 export type InstallerStep = z.infer<typeof InstallerStepSchema>;

@@ -49,6 +49,7 @@ import { cancelPhasesEvents } from './phases.ts';
 import { refreshSizeStatuses } from './pr-size-status.ts';
 import { ensureProjectVaultIn } from './vaults.ts';
 import {
+  assertRepoWorkstations,
   deliver,
   existingRepoCloneEvents,
   projectWorkstations,
@@ -848,6 +849,7 @@ export async function addRepo(
         'research_stage_no_repos',
         'This project is still in the research stage: convert it to a delivery project first, then add repositories.',
       );
+    await assertRepoWorkstations(tx, projectId);
     const repoId = await addRepoIn(ctx, tx, p, input, userActor(user.id));
     // The DevOps engineers put the repository on the project's workstations (clone it, or create it first).
     const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [repoId])) as Row;
@@ -1206,6 +1208,7 @@ export async function retryRepoClone(ctx: Ctx, user: AuthSession['user'], projec
   let stations: string[] = [];
   await withAppendTx(ctx.pool, async (tx) => {
     const p = await ownedProject(tx, user.id, projectId);
+    await assertRepoWorkstations(tx, projectId);
     stations = await retryRepoSetup(ctx, tx, p, repoId, user.id);
   });
   deliver(ctx, stations);

@@ -66,6 +66,9 @@ import {
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
   normalizeRemoteUrl,
+  OFFICE_ONLY_CAPABILITY,
+  OFFICE_ONLY_ERROR,
+  officeRefusal,
   PACK_AUTHORING_CAPABILITY,
   PACK_CREDENTIALS_BOUND_CAPABILITY,
   PACK_SCRIPT_GATE_CAPABILITY,
@@ -235,6 +238,7 @@ import {
 } from './devops/request-folders.ts';
 import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
+import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
@@ -1548,7 +1552,8 @@ export class Runner {
       }
       if (this.onWelcomeSecurity(w.requireSignedRunners === true)) return;
       // easy-runner-setup: a runner that never ran setup says so with the exact command
-      if (setupPending(this.authority.policy()))
+      // office work only asks none of the first-time questions (no sandbox, Docker, toolchains or repositories to choose)
+      if (this.opts.config.mode !== 'office' && setupPending(this.authority.policy()))
         this.approvals.needStep({
           key: 'setup',
           kind: 'setup',
@@ -1563,20 +1568,21 @@ export class Runner {
           this.log.warn(`could not keep the setup offers: ${String(err)}`);
         }
       this.serverFeatures = new Set(w.features ?? []);
-      this.reportDevopsState();
+      // office work only: no DevOps engineer, git, toolchains, run environments, worktree sweep or role smoke test here
+      if (!this.office) this.reportDevopsState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
       void this.storage.reportDirect().catch(() => undefined);
       void this.storage.sweepStaging().catch(() => undefined);
       this.reportCapabilities();
-      void this.reportGit(true);
+      if (!this.office) void this.reportGit(true);
       void this.reportIntegrations(true);
-      void this.reportOrgFolders();
+      if (!this.office) void this.reportOrgFolders();
       this.reportMcpServers(true);
-      this.reportToolchains(true);
+      if (!this.office) this.reportToolchains(true);
       this.reportUpdate();
-      this.runs.reportAll();
+      if (!this.office) this.runs.reportAll();
       opts.onConnected?.();
       opts.onRunnerPin?.(w.runnerPin?.version ?? null);
       this.approvals.publish(true);
@@ -1584,8 +1590,10 @@ export class Runner {
       this.writeStatus(true);
       // the first connection of this process starts the readiness log; a reconnect keeps what was recorded
       if (!this.readiness.snapshot().connectedAt) this.readiness.connected();
-      this.scheduleStartupSweep();
-      void this.roleSmokeOnce();
+      if (!this.office) {
+        this.scheduleStartupSweep();
+        void this.roleSmokeOnce();
+      }
     });
     this.client.on('disconnected', () => {
       this.writeStatus(false);
@@ -2069,15 +2077,16 @@ export class Runner {
     if (this.opts.pdfRepair ?? !process.env.VITEST) this.repairPdfRenderer();
     // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
     // (an empty .git/commondir would make the scan drop the clone)
-    await sweepThenScan({
-      repoRoots: this.opts.config.repoRoots,
-      killOrphans: () => killOrphanSessions(this.paths.root),
-      scan: () => this.scan(),
-      log: this.log,
-    });
+    if (!this.office)
+      await sweepThenScan({
+        repoRoots: this.opts.config.repoRoots,
+        killOrphans: () => killOrphanSessions(this.paths.root),
+        scan: () => this.scan(),
+        log: this.log,
+      });
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
-    {
+    if (!this.office) {
       const store = tipStore();
       if (store) {
         // R3-B1: sessions an earlier runner process left running are killed first, so none writes after the recovery
@@ -2133,10 +2142,45 @@ export class Runner {
     this.sweepSessionSettingsDirs('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
+    // Office work only: no run environments, Docker, post-merge checkouts, vault clones, CI services, repository rescans
+    // or git sign-in markers (the computer has no git, no files and no shell for agents).
+    if (!this.office) await this.startCodeWork();
+    this.client.start();
+    this.approvals.start();
+    this.sync.start(this.opts.syncIntervalMs);
+    // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
+    const m = setInterval(() => {
+      this.reportMcpServers(false);
+      // office work only: no Claude Code, Codex or Gemini CLI here, so no login or usage to probe
+      if (this.office) return;
+      void this.probeAccountLogins();
+      void this.probeAuth();
+      void this.probeUsage();
+      // a login made in a terminal or a limit that has reset: the registries notice and report it
+      this.codexAccounts.poll();
+      this.geminiAccounts.poll();
+    }, this.opts.minuteMs ?? 60_000);
+    m.unref();
+    this.timers.push(m);
+    if (!this.office) this.startGitWatch();
+    this.writeStatus(false);
+  }
+
+  /** Office work only: the computer runs no code work (no git, no files, no shell, no sandbox, no DevOps). */
+  private get office(): boolean {
+    return this.opts.config.mode === 'office';
+  }
+
+  /** Test hook: which code-work services this process started (none in office mode). */
+  readonly codeWorkStarted = { runs: false, vaults: false, ci: false, rescan: false, gitWatch: false };
+
+  /** The start-up of everything a full (code) workstation runs: run environments, vaults, CI, the repository rescan. */
+  private async startCodeWork(): Promise<void> {
     await this.runs
       .adopt()
       .catch((err) => this.log.warn(`could not re-adopt run environments: ${String(err)}`));
     this.runs.start();
+    this.codeWorkStarted.runs = true;
     // images and containers a crashed post-merge image build left behind (only when Docker is allowed here)
     if (localRunDockerOff(this.authority.policy()).length === 0)
       void cleanupLeftovers(defaultDockerCli()).catch((err) =>
@@ -2150,29 +2194,21 @@ export class Runner {
       })
       .catch((err) => this.log.warn(`post-merge checkout sweep failed: ${String(err)}`));
     this.vaults.start();
+    this.codeWorkStarted.vaults = true;
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
     // CI services a crash left behind go before the first ci.run can arrive; every run waits for this sweep
     void this.ciExec.prepare();
-    this.client.start();
-    this.approvals.start();
-    this.sync.start(this.opts.syncIntervalMs);
+    this.codeWorkStarted.ci = true;
     const t = setInterval(() => void this.rescan(), this.opts.rescanMs ?? 600_000);
     t.unref();
     this.timers.push(t);
-    // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
-    const m = setInterval(() => {
-      this.reportMcpServers(false);
-      void this.probeAccountLogins();
-      void this.probeAuth();
-      void this.probeUsage();
-      // a login made in a terminal or a limit that has reset: the registries notice and report it
-      this.codexAccounts.poll();
-      this.geminiAccounts.poll();
-    }, this.opts.minuteMs ?? 60_000);
-    m.unref();
-    this.timers.push(m);
-    // `aom-runner git-connect` touches a marker file: report the new git status without waiting for the rescan.
+    this.codeWorkStarted.rescan = true;
+  }
+
+  /** `aom-runner git-connect` touches a marker file: report the new git status without waiting for the rescan. */
+  private startGitWatch(): void {
+    this.codeWorkStarted.gitWatch = true;
     const g = setInterval(() => {
       try {
         const m = statSync(recheckFile(this.paths.secrets)).mtimeMs;
@@ -2192,7 +2228,6 @@ export class Runner {
     }, 10_000);
     g.unref();
     this.timers.push(g);
-    this.writeStatus(false);
   }
 
   /** Tells the server which relay integrations this workstation serves (ids and kind only); replaces the previous set. */
@@ -2771,7 +2806,9 @@ export class Runner {
       // Run a branch needs process groups and /proc or ps: not on native Windows. Test environments for cards (`runs:3`) are
       // for real testers: the mock runtime (CI, demos) runs no tests, so its cards keep the plain test step.
       capabilities: [
-        ...(platform() === 'win32'
+        // Office work only: no run environments, and the server is told this computer takes no code work.
+        ...(this.opts.config.mode === 'office' ? [OFFICE_ONLY_CAPABILITY] : []),
+        ...(platform() === 'win32' || this.opts.config.mode === 'office'
           ? []
           : this.opts.config.runtimes.mock?.enabled
             ? ['runs:1', 'runs:2']
@@ -3442,6 +3479,11 @@ export class Runner {
 
   /** Scans the repoRoots once: project matching sees every clone with a remote, the picker catalog only what may be opened. */
   private async scan(): Promise<void> {
+    // office work only: no repositories are ever looked for or reported (no git, no files)
+    if (this.office) {
+      this.repos = [];
+      return;
+    }
     // review 22-3: a clone inside a folder a DevOps box was given for writing holds box-written config: never registered
     const granted = grantFolders(this.paths.root);
     const all = (await scanAllRepos(this.opts.config.repoRoots)).filter((r) => {
@@ -3573,6 +3615,14 @@ export class Runner {
     switch (msg.type) {
       case 'shift.start': {
         if (this.refusedReason) break;
+        // office work only, defence in depth (the server never sends these): no code, DevOps or non-model-only shift runs here
+        {
+          const office = officeShiftRefusal(this.opts.config.mode, msg);
+          if (office) {
+            this.supervisor.refuseStart(msg.shiftId, office);
+            break;
+          }
+        }
         const urls = msg.kind === 'devops' ? devopsRepoUrls(msg.postAs) : payloadRepoUrls(msg);
         const refused = this.tripwireGate(urls, msg.postAs, 'shift start');
         if (refused) this.supervisor.refuseStart(msg.shiftId, refused);
@@ -3628,6 +3678,15 @@ export class Runner {
           }
         }
         if (this.refusedReason) break;
+        {
+          // office work only, defence in depth (the server never sends these): nothing that needs git, files or a shell
+          const office = officeCommandRefusal(this.opts.config.mode, msg.command);
+          if (office) {
+            this.log.warn(`command ${msg.command} refused: office work only`);
+            this.client.send('command.result', { commandId: msg.commandId, ok: false, error: office });
+            break;
+          }
+        }
         this.runCommandGated(msg.commandId, msg.command, msg.payload);
         break;
       case 'run.follow':
@@ -4955,6 +5014,28 @@ export class Runner {
     }
   }
 
+  /**
+   * Office work only: the local AI key page's calls (null in full mode). The key is sealed here and never sent to the
+   * server; once it is stored the runtimes are reported at once (names and models only), so the server sees the model-only
+   * runtime available without waiting for a reconnect (office mode runs no periodic rescan).
+   */
+  officeWindow(): import('./window/server.ts').OfficeWindowDeps | null {
+    if (this.opts.config.mode !== 'office') return null;
+    return {
+      enterKey: async (input) => {
+        const answer = await enterOfficeKey({ store: this.providers, publicKey: this.keys.publicKey }, input);
+        if (answer.state === 'ok') await this.reportRuntimes();
+        return answer;
+      },
+      state: () => ({
+        pc: hostname(),
+        connected: this.client.isReady,
+        keyStored: this.providers.configured().length > 0,
+        officeReason: this.opts.config.officeReason ?? null,
+      }),
+    };
+  }
+
   /** The DevOps requests waiting for a switch of this workstation (Approvals on this computer). */
   blockedDevops(): import('./window/server.ts').BlockedDevops[] {
     const now = Date.now();
@@ -6119,4 +6200,66 @@ export class Runner {
       done(false, undefined, err instanceof Error ? err.message : String(err));
     }
   }
+}
+
+/**
+ * Office work only: the reason a shift may not start on this computer, or null. Only business shifts with no worktree on the
+ * model-only runtime run here; code, DevOps and any other runtime are refused with the office explanation.
+ */
+export function officeShiftRefusal(
+  mode: 'full' | 'office',
+  msg: {
+    kind: string;
+    worktree: unknown;
+    agent: { runtime: string; isDevops: boolean };
+  },
+): string | null {
+  if (mode !== 'office') return null;
+  if (msg.worktree || msg.kind === 'devops' || msg.agent.isDevops || msg.agent.runtime !== 'direct-model')
+    return `${OFFICE_ONLY_ERROR}: ${officeRefusal('code_role').body}`;
+  return null;
+}
+
+/**
+ * The commands an office-only computer never runs: everything that needs git, a repository, a vault clone, files, a run
+ * environment, a toolchain or a shell. Provider keys, packs, integrations, storage, limits and runner updates still run.
+ */
+export const OFFICE_REFUSED_COMMANDS: readonly string[] = [
+  'repo.',
+  'repos.',
+  'vault.',
+  'run.',
+  'env.',
+  'worktree.',
+  'worktrees.',
+  'finalize.',
+  'branch.',
+  'git.',
+  'forge.',
+  'pr_review.',
+  'release.',
+  'toolchain.',
+  'deploy.',
+  'recipe.',
+  'ci.',
+  'postmerge.',
+  'graph.',
+  'rights.',
+  'org.folder',
+];
+
+/** Office work only: the reason a server command may not run on this computer, or null. */
+export function officeCommandRefusal(mode: 'full' | 'office', command: string): string | null {
+  if (mode !== 'office') return null;
+  if (!OFFICE_REFUSED_COMMANDS.some((p) => (p.endsWith('.') ? command.startsWith(p) : command === p)))
+    return null;
+  return `${OFFICE_ONLY_ERROR}: ${officeRefusal(command.startsWith('repo') ? 'repository' : 'code_project').body}`;
+}
+
+/**
+ * Office work only: the start-up work this computer skips. It has no repositories, vault clones, sandbox, toolchains,
+ * Docker, run environments or DevOps engineer, so none of their scans, sweeps, probes or reports run.
+ */
+export function officeSkips(mode: 'full' | 'office'): boolean {
+  return mode === 'office';
 }

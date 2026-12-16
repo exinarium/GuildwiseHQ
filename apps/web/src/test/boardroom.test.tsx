@@ -316,16 +316,8 @@ describe('boardroom helpers', () => {
   });
 
   it('puts Boardroom in the navigation for every member', () => {
-    expect(
-      buildNav({ projectKey: null, canManage: true })
-        .sections.flatMap((s) => s.items)
-        .map((i) => i.id),
-    ).toContain('boardroom');
-    expect(
-      buildNav({ projectKey: null, canManage: false })
-        .sections.flatMap((s) => s.items)
-        .map((i) => i.id),
-    ).toContain('boardroom');
+    expect(buildNav({ projectKey: null, canManage: true }).moved.map((i) => i.id)).toContain('boardroom');
+    expect(buildNav({ projectKey: null, canManage: false }).moved.map((i) => i.id)).toContain('boardroom');
   });
 });
 

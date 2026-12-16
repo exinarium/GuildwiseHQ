@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/backlog.ts';
 import { createProject, demoApi } from './seed.ts';
@@ -40,12 +40,12 @@ test('record the backlog video', async ({ browser }) => {
 
   // ---- the walk-through: starts on the Board so the sidebar knows the project, then opens Backlog from it --------------
   await page.goto('/p/SHOP/board');
-  await expect(page.getByTestId('nav-backlog')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-backlog'));
+    await openFromSettings(page, 'backlog');
     await expect(page.getByTestId('backlog-list')).toBeVisible();
   });
   await narrate('c1-b', async () => {

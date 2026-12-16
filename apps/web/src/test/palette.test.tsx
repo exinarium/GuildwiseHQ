@@ -86,6 +86,9 @@ function Harness() {
         ctx={{
           sections: nav.sections,
           footer: nav.footer,
+          moved: nav.moved,
+          ada: { to: '/ceo-chat' },
+          canCreateProject: true,
           projects: [{ id: U(1), key: 'TOY', name: 'Toy' }],
           projectKey: 'TOY',
           onChat: () => {},
@@ -168,6 +171,55 @@ describe('command palette', () => {
     await user.click(hit);
     expect(screen.getByTestId('where')).toHaveTextContent('/cards/TOY-7');
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/search/cards?q=autosave'))).toBe(true);
+  });
+
+  it('finds every page of the main menu and every page that moved to Settings, by its new and its old name', async () => {
+    const user = userEvent.setup();
+    setup();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const input = await screen.findByRole('combobox');
+    const cases: Array<[string, string, string]> = [
+      ['Home', 'Home', '/'],
+      ['Team', 'Team', '/agents'],
+      ['Agents', 'Team', '/agents'],
+      ['Apps & forms', 'Apps & forms', '/forms'],
+      ['Forms', 'Apps & forms', '/forms'],
+      ['Journeys', 'Journeys', '/journeys'],
+      ['Computers', 'Computers', '/workstations'],
+      ['Workstations', 'Computers', '/workstations'],
+      ['Ada', 'Ada', '/ceo-chat'],
+      ...nav.moved
+        .filter((m) => m.id !== 'help')
+        .map((m): [string, string, string] => [m.label, m.label, m.to]),
+    ];
+    for (const [query, label, to] of cases) {
+      await user.clear(input);
+      await user.type(input, query);
+      const opts = await screen.findAllByRole('option');
+      expect(
+        opts.some((o) => o.textContent?.startsWith(label)),
+        `${query} lists ${label}`,
+      ).toBe(true);
+      expect(to.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('opens a moved page from search: "Workstations" opens Computers', async () => {
+    const user = userEvent.setup();
+    setup();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const input = await screen.findByRole('combobox');
+    await user.type(input, 'workstations');
+    await user.click(await screen.findByRole('option', { name: /^Computers/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/workstations');
+  });
+
+  it('New project is an action for Owners and Admins', async () => {
+    const user = userEvent.setup();
+    setup();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    await user.click(await screen.findByText('New project'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/projects?new=1');
   });
 
   it('New card goes to the new-card form of the current project', async () => {

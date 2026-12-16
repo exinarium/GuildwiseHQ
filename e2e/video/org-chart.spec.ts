@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
 import { paths } from '../support/env.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/org-chart.ts';
 import { createProject, demoApi, pairWorkstation, provisionCeo } from './seed.ts';
@@ -44,12 +44,12 @@ test('record the org-chart video', async ({ browser }) => {
 
   // ---- the walk-through ----------------------------------------------------------------------------------------------
   await page.goto('/p/SHOP/board');
-  await expect(page.getByTestId('nav-org-chart')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-org-chart'));
+    await openFromSettings(page, 'org-chart');
     await expect(page.getByTestId('org-chart')).toBeVisible();
     await expect(page.getByTestId('org-manager')).toBeVisible();
     await pause(1500);
