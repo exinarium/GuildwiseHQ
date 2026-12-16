@@ -13,6 +13,10 @@ import { Badge } from '../ui.tsx';
 export const isOfficeOnly = (w: Pick<WorkstationDto, 'mode'> | null | undefined): boolean =>
   w?.mode === 'office';
 
+/** Did the server refuse code work because the workstation is office only (409 `office_only_workstation`)? */
+export const isOfficeRefusalError = (e: unknown): boolean =>
+  !!e && typeof e === 'object' && (e as { code?: unknown }).code === 'office_only_workstation';
+
 /** "Office work only" with the reason, on the workstation card; nothing for a full workstation. */
 export function OfficeOnlyBadge({ w }: { w: Pick<WorkstationDto, 'mode' | 'officeReason'> }) {
   if (!isOfficeOnly(w)) return null;

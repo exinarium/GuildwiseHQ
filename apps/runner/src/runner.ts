@@ -2079,11 +2079,11 @@ export class Runner {
     // (an empty .git/commondir would make the scan drop the clone)
     if (!this.office)
       await sweepThenScan({
-      repoRoots: this.opts.config.repoRoots,
-      killOrphans: () => killOrphanSessions(this.paths.root),
-      scan: () => this.scan(),
-      log: this.log,
-    });
+        repoRoots: this.opts.config.repoRoots,
+        killOrphans: () => killOrphanSessions(this.paths.root),
+        scan: () => this.scan(),
+        log: this.log,
+      });
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
     if (!this.office) {

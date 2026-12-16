@@ -207,12 +207,14 @@ describe('the CEO running a card on the model-only runtime', () => {
   });
 
   it('refuses a code stage, a card nobody works yet, a code role and DevOps', () => {
-    expect(directCardProblemFor(build, [{ name: 'Fran', roleKey: 'front_desk' }])).toContain('cannot work cards');
+    expect(directCardProblemFor(build, [{ name: 'Fran', roleKey: 'front_desk' }])).toContain(
+      'cannot work cards',
+    );
     expect(directCardProblemFor(undefined, [])).toContain('cannot work cards');
     expect(directCardProblemFor(prepare, [])).toContain('no business agent');
     expect(directCardProblemFor(prepare, [{ name: 'Bob', roleKey: 'builder' }])).toContain('Bob is not');
-    expect(
-      directCardProblemFor(prepare, [{ name: 'Dev', roleKey: 'front_desk', isDevops: true }]),
-    ).toContain('Dev is not');
+    expect(directCardProblemFor(prepare, [{ name: 'Dev', roleKey: 'front_desk', isDevops: true }])).toContain(
+      'Dev is not',
+    );
   });
 });

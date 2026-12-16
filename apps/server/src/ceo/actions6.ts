@@ -122,7 +122,9 @@ const DIRECT_REFUSAL =
  * (`isOfficeStage`, an agent stage) and every agent that works it a business agent (not DevOps).
  */
 export function directCardProblemFor(
-  stage: { kind?: string; worktree?: string; environment?: string; requiredCapabilities?: readonly string[] } | undefined,
+  stage:
+    | { kind?: string; worktree?: string; environment?: string; requiredCapabilities?: readonly string[] }
+    | undefined,
   agents: readonly { name: string; roleKey: string; isDevops?: boolean | undefined }[],
 ): string | null {
   if (!stage || stage.kind !== 'agent' || !isOfficeStage(stage)) return DIRECT_REFUSAL;

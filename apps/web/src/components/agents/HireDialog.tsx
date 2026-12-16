@@ -2,6 +2,7 @@ import {
   type AgentDraftDto,
   BUSINESS_ROLE_KEYS,
   backendDef,
+  isBusinessRoleKey,
   modelChoicesFor,
   NAME_THEMES,
   type RoleDefinition,
@@ -21,6 +22,7 @@ import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/s
 import { unionExtras } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Callout, Dialog, ErrorBox, Segmented, Select, TextInput } from '../ui.tsx';
+import { isOfficeOnly, isOfficeRefusalError, OfficeRefusalNotice } from '../workstations/OfficeOnly.tsx';
 import { HirePackAgentForm } from './HirePackAgentForm.tsx';
 import { type Access, ProjectAccessEditor } from './ProjectAccess.tsx';
 
@@ -135,6 +137,10 @@ export function HireDialog({
       : (role?.seniorityLevels[0] ?? '');
   const effectiveStation = workstationId || activeStations[0]?.id || '';
   const station = activeStations.find((w) => w.id === effectiveStation);
+  // Office work only: business agents on the PC's AI key (the server picks the model-only runtime); a code role is
+  // explained instead of submitted.
+  const office = isOfficeOnly(station);
+  const officeRefused = office && !!role && (!!draftRole || !isBusinessRoleKey(role.key));
   const runtimeOptions = [
     ...new Set(
       [
@@ -148,9 +154,10 @@ export function HireDialog({
   const effectiveRuntime = runtime || role?.defaultModel.runtime || '';
   // Whether the role can run on the chosen runtime (the same rule the server and the runner apply), and which models the
   // workstation offers for it: the Gemini CLI and opencode lists and the Bedrock, Vertex and gateway models are the workstation's.
-  const runtimeProblem = role?.permissions
-    ? runtimeRoleProblem(effectiveRuntime, { roleKey: role.key, permissions: role.permissions })
-    : null;
+  const runtimeProblem =
+    !office && role?.permissions
+      ? runtimeRoleProblem(effectiveRuntime, { roleKey: role.key, permissions: role.permissions })
+      : null;
   const stationList = station ? [station] : [];
   // no direct providers: an agent never runs on the direct API models
   const modelSuggestions = modelChoicesFor([effectiveRuntime], [], unionExtras(stationList)).flatMap((g) =>
@@ -158,7 +165,7 @@ export function HireDialog({
   );
   const typedBackend = splitBackendModel(model.trim());
   const modelCaution = typedBackend ? backendDef(typedBackend.backend)?.warning : undefined;
-  const unsandboxed = !!station && isRuntimeUnsandboxed(station.runtimes, effectiveRuntime);
+  const unsandboxed = !office && !!station && isRuntimeUnsandboxed(station.runtimes, effectiveRuntime);
   const ackKey = `${effectiveStation}:${effectiveRuntime}`;
   const ackUnsandboxed = ackedFor === ackKey;
 
@@ -173,6 +180,7 @@ export function HireDialog({
     if (effectiveAccess.allowed !== null && effectiveAccess.allowed.length === 0)
       errs.access = 'Pick at least one project, or allow any project';
     if (!effectiveStation) errs.workstation = 'Add a workstation first';
+    if (officeRefused) errs.workstation = 'This workstation does office work only';
     setErrors(errs);
     if (Object.keys(errs).length || !role) return;
     const typedSkills = skills
@@ -185,9 +193,10 @@ export function HireDialog({
       workstationId: effectiveStation,
       allowedProjectIds: effectiveAccess.allowed,
       ...(effectiveAccess.focus.length ? { focusProjectIds: effectiveAccess.focus } : {}),
-      ...(runtime ? { runtime } : {}),
-      ...(model.trim() ? { model: model.trim() } : {}),
-      ...(effort ? { effort } : {}),
+      // office work only: the server runs the agent on the PC's AI key (the model-only runtime and its model)
+      ...(runtime && !office ? { runtime } : {}),
+      ...(model.trim() && !office ? { model: model.trim() } : {}),
+      ...(effort && !office ? { effort } : {}),
       ...(unsandboxed && ackUnsandboxed ? { acknowledgeUnsandboxed: true } : {}),
       capacity: 1,
     };
@@ -296,45 +305,56 @@ export function HireDialog({
               {activeStations.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name} {w.connected ? '(connected)' : '(offline)'}
+                  {isOfficeOnly(w) ? ' · Office work only' : ''}
                 </option>
               ))}
             </Select>
-            <Select
-              label="Runtime"
-              value={runtime || role?.defaultModel.runtime || ''}
-              onChange={(e) => setRuntime(e.target.value)}
-              error={errors.runtime}
-            >
-              {runtimeOptions.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </Select>
-            <div>
-              <TextInput
-                label="Model"
-                placeholder={role?.defaultModel.model}
-                value={model}
-                list="hire-model-suggestions"
-                onChange={(e) => setModel(e.target.value)}
-              />
-              <datalist id="hire-model-suggestions">
-                {modelSuggestions.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-            </div>
-            <Select label="Effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
-              <option value="">
-                Default{role?.defaultModel.effort ? ` (${role.defaultModel.effort})` : ''}
-              </option>
-              {['low', 'medium', 'high'].map((x) => (
-                <option key={x} value={x}>
-                  {x}
-                </option>
-              ))}
-            </Select>
+            {officeRefused && <OfficeRefusalNotice kind="code_role" reason={station?.officeReason} />}
+            {office && !officeRefused && (
+              <p className="text-sm text-slate-600" data-testid="hire-office-runtime">
+                Runs on this PC's AI key, with no access to files or tools.
+              </p>
+            )}
+            {!office && (
+              <>
+                <Select
+                  label="Runtime"
+                  value={runtime || role?.defaultModel.runtime || ''}
+                  onChange={(e) => setRuntime(e.target.value)}
+                  error={errors.runtime}
+                >
+                  {runtimeOptions.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </Select>
+                <div>
+                  <TextInput
+                    label="Model"
+                    placeholder={role?.defaultModel.model}
+                    value={model}
+                    list="hire-model-suggestions"
+                    onChange={(e) => setModel(e.target.value)}
+                  />
+                  <datalist id="hire-model-suggestions">
+                    {modelSuggestions.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </div>
+                <Select label="Effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+                  <option value="">
+                    Default{role?.defaultModel.effort ? ` (${role.defaultModel.effort})` : ''}
+                  </option>
+                  {['low', 'medium', 'high'].map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </Select>
+              </>
+            )}
           </div>
           {runtimeProblem && (
             <Callout tone="danger" role="alert" data-testid="hire-runtime-problem">
@@ -430,10 +450,18 @@ export function HireDialog({
               )}
             </div>
           )}
-          <ErrorBox error={hire.error ?? hireDraft.error} />
+          {isOfficeRefusalError(hire.error ?? hireDraft.error) ? (
+            <OfficeRefusalNotice kind="code_role" reason={station?.officeReason} />
+          ) : (
+            <ErrorBox error={hire.error ?? hireDraft.error} />
+          )}
           <div className="flex justify-end gap-2">
             <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={hire.isPending || hireDraft.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={hire.isPending || hireDraft.isPending || officeRefused}
+            >
               Hire
             </Button>
           </div>

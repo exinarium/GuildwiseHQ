@@ -8,9 +8,23 @@ afterAll(() => cleanupTmp());
 
 describe('office work only: commands', () => {
   it('refuses everything that needs git, files or a shell', () => {
-    for (const c of ['repo.clone', 'repo.create', 'repos.rescan', 'vault.configure', 'vault.write', 'run.start'])
+    for (const c of [
+      'repo.clone',
+      'repo.create',
+      'repos.rescan',
+      'vault.configure',
+      'vault.write',
+      'run.start',
+    ])
       expect(officeCommandRefusal('office', c), c).toMatch(/^office_only_workstation: .*Linux feature/);
-    for (const c of ['env.ensure', 'toolchain.remove', 'ci.run', 'deploy.exec', 'worktree.remove', 'org.folder'])
+    for (const c of [
+      'env.ensure',
+      'toolchain.remove',
+      'ci.run',
+      'deploy.exec',
+      'worktree.remove',
+      'org.folder',
+    ])
       expect(officeCommandRefusal('office', c), c).not.toBeNull();
     expect(OFFICE_REFUSED_COMMANDS.length).toBeGreaterThan(0);
   });

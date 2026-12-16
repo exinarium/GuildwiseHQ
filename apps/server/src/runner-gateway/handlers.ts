@@ -1670,7 +1670,8 @@ export class RunnerHandlers {
     const brokenHits: BrokenCloneHit[] = [];
     // An office-only workstation is never linked to a repository (no git, no files there), whatever it reports.
     const office =
-      (await one(ctx.pool, 'SELECT mode FROM workstations WHERE id=$1', [conn.workstationId]))?.mode === 'office';
+      (await one(ctx.pool, 'SELECT mode FROM workstations WHERE id=$1', [conn.workstationId]))?.mode ===
+      'office';
     const reported = office ? [] : conn.lastRepos;
     await withAppendTx(ctx.pool, async (tx) => {
       await exec(tx, 'DELETE FROM workstation_repos WHERE workstation_id=$1', [conn.workstationId]);

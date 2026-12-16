@@ -89,8 +89,10 @@ export const isOfficePairing = (input: { mode?: WorkstationMode | undefined; pla
   input.mode === 'office' && input.platform.startsWith('win32');
 
 /** A hello makes the workstation office only when it announces `office-only` from a Windows runner. */
-export const officeFromHello = (msg: { capabilities?: readonly string[] | undefined; platform: string }): boolean =>
-  (msg.capabilities ?? []).includes(OFFICE_ONLY_CAPABILITY) && msg.platform.startsWith('win32');
+export const officeFromHello = (msg: {
+  capabilities?: readonly string[] | undefined;
+  platform: string;
+}): boolean => (msg.capabilities ?? []).includes(OFFICE_ONLY_CAPABILITY) && msg.platform.startsWith('win32');
 
 export async function pairRunner(
   ctx: Ctx,
