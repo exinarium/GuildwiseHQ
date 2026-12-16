@@ -10,8 +10,10 @@ import {
 } from '@aom/shared';
 import {
   Bell,
+  Bot,
   Box,
   CheckCheck,
+  ChevronLeft,
   ChevronRight,
   CircleHelp,
   CornerRightUp,
@@ -20,8 +22,8 @@ import {
   ShieldCheck,
   Star,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client.ts';
 import { useMe } from '../api/queries/auth.ts';
 import { useOverrideBudget } from '../api/queries/costs.ts';
@@ -34,6 +36,7 @@ import {
   useRestoreDeskItems,
 } from '../api/queries/desk.ts';
 import { useResolveDevOpsApproval } from '../api/queries/devops.ts';
+import { useProjects } from '../api/queries/projects.ts';
 import { ApprovalDeskItem } from '../components/ApprovalDeskItem.tsx';
 import { BaNote, FloorReport } from '../components/BaNote.tsx';
 import { ChatDrawer } from '../components/ChatDrawer.tsx';
@@ -72,7 +75,6 @@ import { ReminderBadges, SnoozeSelect, UnsnoozeButton } from '../components/Snoo
 import { cx } from '../components/ui/cx.ts';
 import {
   Badge,
-  BottomSheet,
   Button,
   ButtonLink,
   Callout,
@@ -107,9 +109,11 @@ import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
 import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
+import { currentEndpoint } from '../lib/push.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
+import { DESK_WORDS } from './desk/words.ts';
 
 type FilterKey =
   | 'all'
@@ -159,6 +163,14 @@ function DeskSkeleton() {
   );
 }
 
+/** The item a Desk URL points at: `/desk/<id>`, `#desk-item-<id>` (cards, pushes, mails) or `#<id>` (older palette). */
+export function deskTargetId(routeId: string | undefined, hash: string): string | null {
+  if (routeId) return routeId;
+  if (hash.startsWith('#desk-item-')) return hash.slice('#desk-item-'.length) || null;
+  const bare = hash.slice(1);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bare) ? bare : null;
+}
+
 /** The item is about this card: its own card, or one of the cards it holds. */
 const isAboutCard = (i: { card?: { id: string } | null; affectedCardIds: string[] }, cardId: string) =>
   i.card?.id === cardId || i.affectedCardIds.includes(cardId);
@@ -170,12 +182,10 @@ export function Desk() {
   const closed = useDesk({ status: 'closed' });
   const [chatOpen, setChatOpen] = useState(false);
   const [showLedger, setShowLedger] = useState(false);
-  const [showClosed, setShowClosed] = useState(false);
   const [params, setParams] = useSearchParams();
-  const { hash } = useLocation();
+  const { hash, search, pathname } = useLocation();
   const nav = useNavigate();
   const mobile = useIsMobile();
-  const [openId, setOpenId] = useState<string | null>(null);
   const filterKey = (FILTERS.find((f) => f.key === params.get('filter'))?.key ?? 'all') as FilterKey;
   const filter = FILTERS.find((f) => f.key === filterKey) ?? (FILTERS[0] as (typeof FILTERS)[number]);
   const [sort, setSort] = useState<'priority' | 'oldest' | 'newest'>('priority');
@@ -209,79 +219,93 @@ export function Desk() {
     if (sort === 'newest') return [...f].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return f;
   }, [items, filter, sort, onlyDecisions, onlySnoozed]);
+  // the two sections, by the server's classification only; each keeps the order of `shown`
+  const sections = useMemo(() => splitByAttention(shown), [shown]);
+  const showDecisions = filterKey === 'all' || onlyDecisions;
+  // the order the list shows, which Previous and Next follow: waiting, for your information, CEO decisions
+  const ordered = useMemo(
+    () => [...sections.waiting, ...sections.fyi, ...(showDecisions ? decisions : [])],
+    [sections, decisions, showDecisions],
+  );
 
-  // `#desk-item-<id>` links (from a blocked card) scroll to the item once it is rendered, and flash it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the hash changes
+  // The selected item: `/desk/<id>`, `#desk-item-<id>` (cards, pushes, mails) or the palette's `#<id>`. The URL is
+  // left as it is. On a computer with no target the first item is open; on a phone the list shows until one is tapped.
+  const routeId = useParams<{ id?: string }>().id ?? /^\/desk\/([0-9a-f-]{36})$/i.exec(pathname)?.[1];
+  const targetId = deskTargetId(routeId, hash);
+  const targetIndex = targetId ? ordered.findIndex((i) => i.id === targetId) : -1;
+  // After an action (or anything else that closes the open item) the item now at the same place opens, or the one
+  // before it when it was the last; with nothing left the list shows.
+  const last = useRef<{ id: string; index: number } | null>(null);
+  const gone = targetId && targetIndex < 0 && last.current?.id === targetId ? last.current : null;
+  const fallbackIndex = gone ? Math.min(gone.index, ordered.length - 1) : 0;
+  const selected =
+    (targetIndex >= 0 ? ordered[targetIndex] : mobile && !gone ? undefined : ordered[fallbackIndex]) ?? null;
+  const selectedIndex = selected ? ordered.indexOf(selected) : -1;
+  const select = (id: string) => nav(`/desk/${id}${search}`);
   useEffect(() => {
-    if (!hash) return;
-    const el = document.getElementById(hash.slice(1));
+    if (!open.isSuccess) return;
+    if (gone) nav(selected ? `/desk/${selected.id}${search}` : `/desk${search}`, { replace: true });
+    last.current = selected ? { id: selected.id, index: selectedIndex } : null;
+  }, [open.isSuccess, gone, selected, selectedIndex, nav, search]);
+
+  // A link to one item flashes it once it is rendered.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the target changes
+  useEffect(() => {
+    if (!targetId) return;
+    const el = document.getElementById(`desk-item-${targetId}`);
     if (!el) return;
-    if (mobile && hash.startsWith('#desk-item-')) setOpenId(hash.slice('#desk-item-'.length));
-    el.scrollIntoView({ block: 'center' });
+    el.scrollIntoView?.({ block: 'nearest' });
     el.classList.add('animate-flash');
     const t = setTimeout(() => el.classList.remove('animate-flash'), 2000);
     return () => clearTimeout(t);
-  }, [hash, items.length, decisions.length, mobile]);
+  }, [targetId, ordered.length]);
 
-  const openItem = openId ? ([...items, ...decisions].find((i) => i.id === openId) ?? null) : null;
-  // the closed items under "Answered and closed": all of them, or only the CEO's for the two CEO filters
-  const closedShownFor = (f: (typeof FILTERS)[number]) =>
+  const closedFor = (f: (typeof FILTERS)[number]) =>
     (closed.data?.items ?? []).filter(f.key === 'ceo' || f.key === 'ceoDecisions' ? f.test : () => true);
-  const closedShown = onlySnoozed ? [] : closedShownFor(filter);
+
+  const header = (
+    <PageHeader
+      title="Desk"
+      sub={mobile ? DESK_WORDS.subPhone : DESK_WORDS.sub}
+      actions={
+        <>
+          <Button onClick={() => setShowLedger(true)}>{t.reword('Add to ledger')}</Button>
+          {canUseIntake(me.data?.activeOrg) && (
+            <Button data-testid="intake-button" onClick={() => nav('/intake')}>
+              Intake
+            </Button>
+          )}
+          <Button onClick={() => setChatOpen(true)}>
+            <MessageSquare aria-hidden="true" className="size-4" />
+            Chat
+          </Button>
+        </>
+      }
+    />
+  );
 
   if (open.isPending)
     return (
-      <div className="mx-auto max-w-3xl">
-        <PageHeader title="Your desk" />
+      <div className="mx-auto max-w-6xl">
+        {header}
         <DeskSkeleton />
       </div>
     );
   const counts = open.data?.counts ?? { open: 0, blocking: 0, urgent: 0 };
   const waitingCount = counts.waiting ?? counts.open;
-  const fyiCount = counts.fyi ?? 0;
-  // A chip counts what its filter shows. "Handled by CEO" and "CEO decisions" also list the closed items (the CEO
-  // closes what it handles, an acknowledged decision is closed), so their counts take those in too.
+  // A chip counts what its filter shows. "Handled by CEO" and "CEO decisions" also take in the closed items (the CEO
+  // closes what it handles, an acknowledged decision is closed).
   const closedCount = (f: (typeof FILTERS)[number]) =>
-    f.key === 'ceo' || f.key === 'ceoDecisions' ? closedShownFor(f).length : 0;
+    f.key === 'ceo' || f.key === 'ceoDecisions' ? closedFor(f).length : 0;
   const snoozedCount = counts.snoozed ?? 0;
   const count = (f: (typeof FILTERS)[number]) =>
     f.key === 'snoozed'
       ? snoozedCount
       : (f.key === 'ceoDecisions' ? decisions.length : items.filter(f.test).length) + closedCount(f);
-  // the two sections, by the server's classification only; each keeps the order of `shown`
-  const sections = splitByAttention(shown);
   const showSections = items.length > 0 && !onlyDecisions && !onlySnoozed;
-  const renderItem = (item: DeskItemDto) => (
-    <li key={item.id}>
-      {mobile ? <DeskCard item={item} onOpen={() => setOpenId(item.id)} /> : <DeskItem item={item} />}
-    </li>
-  );
-
-  return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="Your desk"
-        sub={
-          <span data-testid="desk-counts">
-            {waitingCount} waiting on you · {fyiCount} for your information
-          </span>
-        }
-        actions={
-          <>
-            <Button onClick={() => setShowLedger(true)}>{t.reword('Add to ledger')}</Button>
-            {canUseIntake(me.data?.activeOrg) && (
-              <Button data-testid="intake-button" onClick={() => nav('/intake')}>
-                Intake
-              </Button>
-            )}
-            <Button onClick={() => setChatOpen(true)}>
-              <MessageSquare aria-hidden="true" className="size-4" />
-              Chat
-            </Button>
-          </>
-        }
-      />
-      <ErrorBox error={open.error} onRetry={() => open.refetch()} />
+  const nothingOpen = open.isSuccess && items.length === 0 && decisions.length === 0 && !onlySnoozed;
+  const extras = (
+    <>
       <Dialog
         open={showLedger}
         onOpenChange={setShowLedger}
@@ -292,8 +316,54 @@ export function Desk() {
       >
         <LedgerForm onDone={() => setShowLedger(false)} />
       </Dialog>
+      <ChatDrawer open={chatOpen} onOpenChange={setChatOpen} />
+    </>
+  );
+  const itemView = selected && (
+    <DeskItemView
+      item={selected}
+      index={selectedIndex}
+      total={ordered.length}
+      onMove={(step) => {
+        const to = ordered[selectedIndex + step];
+        if (to) select(to.id);
+      }}
+    />
+  );
 
-      {(items.length + decisions.length > 0 || snoozedCount > 0 || onlySnoozed) && (
+  // Phone (p-03): the item on its own page, with the way back to the list above it.
+  if (mobile && selected)
+    return (
+      <div className="mx-auto max-w-3xl">
+        <Link
+          to={`/desk${search}`}
+          data-testid="desk-back"
+          className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-brand-text"
+        >
+          <ChevronLeft aria-hidden="true" className="size-4" />
+          {DESK_WORDS.all(ordered.length)}
+        </Link>
+        {itemView}
+        {extras}
+      </div>
+    );
+
+  const renderRow = (item: DeskItemDto) => (
+    <li key={item.id}>
+      <DeskListRow item={item} selected={item.id === selected?.id} onOpen={() => select(item.id)} />
+    </li>
+  );
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      {header}
+      <ErrorBox error={open.error} onRetry={() => open.refetch()} />
+      {extras}
+
+      {(items.length + decisions.length > 0 ||
+        snoozedCount > 0 ||
+        onlySnoozed ||
+        FILTERS.some((f) => (f.key === 'ceo' || f.key === 'ceoDecisions') && closedFor(f).length > 0)) && (
         <div className="sticky top-[calc(3.5rem+var(--safe-top))] max-md:top-0 z-10 -mx-4 mb-4 flex items-center gap-2 border-b border-line bg-canvas/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
           <div
             className="scroll-fade-x flex flex-1 gap-2 overflow-x-auto"
@@ -348,16 +418,7 @@ export function Desk() {
           </Button>
         </div>
       )}
-      {items.length === 0 && decisions.length === 0 && !onlySnoozed && (
-        <EmptyState
-          data-testid="desk-empty"
-          icon={CheckCheck}
-          tone="success"
-          title="All clear. Nothing is waiting on you."
-          description="Questions, approvals and heads-ups from your agents show up here."
-          action={<ButtonLink to="/">Go to the board</ButtonLink>}
-        />
-      )}
+      {nothingOpen && <DeskEmpty decidedAny={(closed.data?.items.length ?? 0) > 0} />}
       {items.length > 0 && shown.length === 0 && !onlyDecisions && !onlySnoozed && (
         <EmptyState
           icon={CheckCheck}
@@ -366,129 +427,200 @@ export function Desk() {
           action={<Button onClick={() => setParams({}, { replace: true })}>Show all items</Button>}
         />
       )}
-      <div data-testid="desk-list" className="flex flex-col gap-6">
-        {showSections && (shown.length > 0 || filterKey === 'all') && (
-          <section aria-labelledby="desk-waiting-heading" data-testid="desk-waiting">
-            <h2
-              id="desk-waiting-heading"
-              className="mb-2 flex items-center gap-2 text-sm font-semibold text-muted"
-            >
-              Waiting on you
-              <span
-                className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
-                data-testid="desk-waiting-count"
-              >
-                {sections.waiting.length}
-              </span>
-            </h2>
-            {sections.waiting.length === 0 ? (
-              <p className="text-sm text-muted" data-testid="desk-waiting-empty">
-                {filterKey === 'all' ? 'Nothing is waiting on you' : 'No waiting items match this filter'}
-              </p>
-            ) : (
-              <ol className="flex flex-col gap-3" aria-label="Waiting on you items">
-                {sections.waiting.map(renderItem)}
-              </ol>
-            )}
-          </section>
-        )}
-        {showSections && sections.fyi.length > 0 && (
-          <section aria-labelledby="desk-fyi-heading" data-testid="desk-fyi">
-            <div className="mb-2 flex items-center gap-2">
-              <h2 id="desk-fyi-heading" className="flex items-center gap-2 text-sm font-semibold text-muted">
-                For your information
-                <span
-                  className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
-                  data-testid="desk-fyi-count"
-                >
-                  {sections.fyi.length}
-                </span>
-              </h2>
-              <MarkAllReadButton items={sections.fyi} />
-            </div>
-            <ol className="flex flex-col gap-3" aria-label="For your information items">
-              {sections.fyi.map(renderItem)}
-            </ol>
-          </section>
-        )}
-      </div>
-
       {onlySnoozed && <SnoozedList list={snoozedView} />}
+      {/* The two CEO filters also count what the CEO closed: list those here (everything else is on History). */}
+      {(filterKey === 'ceo' || onlyDecisions) && <ClosedByCeo items={closedFor(filter)} />}
 
-      {(filterKey === 'all' || onlyDecisions) && (
-        <div className={cx(showSections && shown.length > 0 && 'mt-6')}>
-          <CeoDecisionsSection items={decisions} mobile={mobile} onOpen={setOpenId} />
+      {!nothingOpen && !onlySnoozed && open.isSuccess && (
+        <div className="grid items-start gap-4 md:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
+          <section
+            data-testid="desk-list"
+            aria-label="Desk items"
+            className="overflow-hidden rounded-card border border-line bg-surface shadow-sm"
+          >
+            <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+              <h2 className="text-sm font-semibold text-fg" data-testid="desk-counts">
+                {DESK_WORDS.waiting(waitingCount)}
+              </h2>
+              <ButtonLink size="sm" to="/desk/history" className="ml-auto" data-testid="desk-history-link">
+                {DESK_WORDS.history}
+              </ButtonLink>
+            </div>
+            <div className="flex flex-col gap-3 p-2">
+              {showSections && (shown.length > 0 || filterKey === 'all') && (
+                <section aria-labelledby="desk-waiting-heading" data-testid="desk-waiting">
+                  <h3
+                    id="desk-waiting-heading"
+                    className="mb-1 flex items-center gap-2 px-1 text-xs font-semibold text-muted"
+                  >
+                    Waiting on you
+                    <span
+                      className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                      data-testid="desk-waiting-count"
+                    >
+                      {sections.waiting.length}
+                    </span>
+                  </h3>
+                  {sections.waiting.length === 0 ? (
+                    <p className="px-1 text-sm text-muted" data-testid="desk-waiting-empty">
+                      {filterKey === 'all'
+                        ? 'Nothing is waiting on you'
+                        : 'No waiting items match this filter'}
+                    </p>
+                  ) : (
+                    <ol className="flex flex-col gap-1" aria-label="Waiting on you items">
+                      {sections.waiting.map(renderRow)}
+                    </ol>
+                  )}
+                </section>
+              )}
+              {showSections && sections.fyi.length > 0 && (
+                <section aria-labelledby="desk-fyi-heading" data-testid="desk-fyi">
+                  <div className="mb-1 flex items-center gap-2 px-1">
+                    <h3
+                      id="desk-fyi-heading"
+                      className="flex items-center gap-2 text-xs font-semibold text-muted"
+                    >
+                      For your information
+                      <span
+                        className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                        data-testid="desk-fyi-count"
+                      >
+                        {sections.fyi.length}
+                      </span>
+                    </h3>
+                    <MarkAllReadButton items={sections.fyi} />
+                  </div>
+                  <ol className="flex flex-col gap-1" aria-label="For your information items">
+                    {sections.fyi.map(renderRow)}
+                  </ol>
+                </section>
+              )}
+              {showDecisions && <CeoDecisionsSection items={decisions} mobile onOpen={select} />}
+            </div>
+          </section>
+          {!mobile && <div data-testid="desk-item-pane">{itemView}</div>}
         </div>
       )}
-
-      {closedShown.length > 0 && (
-        <details
-          className="mt-8"
-          data-testid="desk-closed"
-          open={showClosed}
-          onToggle={(e) => setShowClosed((e.target as HTMLDetailsElement).open)}
-        >
-          <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">
-            Answered and closed ({closedShown.length})
-          </summary>
-          <ul className="mt-3 flex flex-col gap-2">
-            {closedShown.map((i) => (
-              <li key={i.id} data-testid={`desk-closed-${i.id}`}>
-                {isCeoDecision(i) ? (
-                  <CeoDecisionItem item={i} />
-                ) : (
-                  <Panel padding="compact">
-                    <p className="text-base font-medium text-fg">{i.title}</p>
-                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
-                      <span data-testid="desk-closed-status">
-                        {i.status === 'dismissed' ? 'Dismissed' : i.status}
-                      </span>
-                      {i.answeredByName && (
-                        <span className="inline-flex items-center gap-1.5" data-testid="answered-by">
-                          by
-                          <UserAvatar
-                            user={{
-                              id: i.answeredByUserId,
-                              displayName: i.answeredByName,
-                              avatar: i.answeredByAvatar,
-                            }}
-                            size={18}
-                          />
-                          {i.answeredByName}
-                        </span>
-                      )}
-                      <AgentAnsweredBy item={i} />
-                      <span>· {formatDateTime(i.answeredAt)}</span>
-                    </p>
-                    {i.answer && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{i.answer}</p>}
-                    <CeoAnswered item={i} />
-                    <EscalationTrail item={i} />
-                    {i.restorable && <RestoreButton item={i} />}
-                  </Panel>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      <ChatDrawer open={chatOpen} onOpenChange={setChatOpen} />
-      {mobile && (
-        <BottomSheet
-          open={!!openItem}
-          onOpenChange={(o) => !o && setOpenId(null)}
-          size="full"
-          title={openItem ? deskKindLabel(openItem, t.reword) : 'Item'}
-          testId="desk-sheet"
-        >
-          {openItem &&
-            (isCeoDecision(openItem) ? (
-              <CeoDecisionItem item={openItem} bare />
-            ) : (
-              <DeskItem item={openItem} bare />
-            ))}
-        </BottomSheet>
-      )}
     </div>
+  );
+}
+
+/** The one open item, with Previous and Next through the list (w-04 to w-07, p-03). */
+function DeskItemView({
+  item,
+  index,
+  total,
+  onMove,
+}: {
+  item: DeskItemDto;
+  index: number;
+  total: number;
+  onMove: (step: -1 | 1) => void;
+}) {
+  return (
+    <div data-testid="desk-item-view">
+      <div className="mb-2 flex items-center gap-2">
+        <span className="tnum text-xs text-subtle" data-testid="desk-position">
+          {index + 1} / {total}
+        </span>
+        <div className="ml-auto flex gap-1">
+          <Button
+            size="sm"
+            aria-label={DESK_WORDS.previous}
+            title={DESK_WORDS.previous}
+            disabled={index <= 0}
+            data-testid="desk-previous"
+            onClick={() => onMove(-1)}
+          >
+            <ChevronLeft aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            size="sm"
+            aria-label={DESK_WORDS.next}
+            title={DESK_WORDS.next}
+            disabled={index >= total - 1}
+            data-testid="desk-next"
+            onClick={() => onMove(1)}
+          >
+            <ChevronRight aria-hidden="true" className="size-4" />
+          </Button>
+        </div>
+      </div>
+      {isCeoDecision(item) ? <CeoDecisionItem item={item} /> : <DeskItem item={item} />}
+    </div>
+  );
+}
+
+/** The closed items under the "Handled by CEO" and "CEO decisions" filters, with the CEO's review of each. */
+function ClosedByCeo({ items }: { items: DeskItemDto[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="mb-6" data-testid="desk-closed">
+      <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">
+        Answered and closed ({items.length})
+      </summary>
+      <ul className="mt-3 flex flex-col gap-2">
+        {items.map((i) => (
+          <li key={i.id} data-testid={`desk-closed-${i.id}`}>
+            {isCeoDecision(i) ? (
+              <CeoDecisionItem item={i} />
+            ) : (
+              <Panel padding="compact">
+                <p className="text-base font-medium text-fg">{i.title}</p>
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
+                  <span data-testid="desk-closed-status">
+                    {i.status === 'dismissed' ? 'Dismissed' : i.status}
+                  </span>
+                  <AgentAnsweredBy item={i} />
+                  <span>· {formatDateTime(i.answeredAt)}</span>
+                </p>
+                {i.answer && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{i.answer}</p>}
+                <CeoAnswered item={i} />
+                {i.restorable && <RestoreButton item={i} />}
+              </Panel>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Board w-08: nothing is open. The sentence says where new decisions reach the user. */
+function DeskEmpty({ decidedAny }: { decidedAny: boolean }) {
+  const projects = useProjects();
+  const [push, setPush] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void currentEndpoint().then((e) => {
+      if (live) setPush(!!e);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const description =
+    projects.data && projects.data.length === 0
+      ? DESK_WORDS.emptyNoProject
+      : push
+        ? DESK_WORDS.emptyPhone
+        : DESK_WORDS.emptyDesk;
+  return (
+    <EmptyState
+      data-testid="desk-empty"
+      icon={CheckCheck}
+      tone="success"
+      title={DESK_WORDS.emptyTitle}
+      description={description}
+      action={
+        decidedAny ? (
+          <ButtonLink to="/desk/history" data-testid="desk-see-decided">
+            {DESK_WORDS.seeWhatYouDecided}
+          </ButtonLink>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -535,48 +667,97 @@ function SnoozedList({ list }: { list: ReturnType<typeof useDesk> }) {
   );
 }
 
-/** Phone list row: priority, title, who and what it is about, and how long it waits. Tap opens the item full screen. */
-export function DeskCard({ item, now, onOpen }: { item: DeskItemDto; now?: number; onOpen: () => void }) {
-  const t = useOrgTerms();
-  const Icon = KIND_ICON[item.kind] ?? CircleHelp;
-  const project = item.card?.ref ? item.card.ref.slice(0, Math.max(0, item.card.ref.lastIndexOf('-'))) : null;
+/** Who asks: the agent, the colleague, or Guildwise itself. */
+export function askerName(item: Pick<DeskItemDto, 'askedBy'>): string {
+  return item.askedBy.agentName ?? item.askedBy.userName ?? DESK_WORDS.systemAsker;
+}
+
+/** The project key shown next to the asker: the item's project, or the one in its card's reference. */
+function projectKeyOf(item: Pick<DeskItemDto, 'project' | 'card'>): string | null {
+  if (item.project?.key) return item.project.key;
+  const ref = item.card?.ref;
+  return ref && ref.lastIndexOf('-') > 0 ? ref.slice(0, ref.lastIndexOf('-')) : null;
+}
+
+function AskerFace({ item, size }: { item: DeskItemDto; size: number }) {
+  if (item.askedBy.agentName)
+    return <AgentAvatar agentId={item.askedBy.agentId} name={item.askedBy.agentName} size={size} />;
+  if (item.askedBy.userName) return <UserAvatar user={{ displayName: item.askedBy.userName }} size={size} />;
+  return (
+    <span
+      aria-hidden="true"
+      className="grid shrink-0 place-items-center rounded-full bg-sunken text-muted"
+      style={{ width: size, height: size }}
+    >
+      <Bot className="size-4" />
+    </span>
+  );
+}
+
+/**
+ * One row of the Desk list (w-04 to w-07, p-02): who asks, the question on one line, "{asker} · {PROJECT} · {age}" and
+ * the level icon. The row carries `id="desk-item-<id>"` only while it is not the open item (the item itself has it then).
+ */
+export function DeskListRow({
+  item,
+  now,
+  selected = false,
+  onOpen,
+}: {
+  item: DeskItemDto;
+  now?: number;
+  selected?: boolean;
+  onOpen: () => void;
+}) {
+  const level = deskLevelView(item);
   return (
     <button
       type="button"
-      id={`desk-item-${item.id}`}
+      {...(selected ? {} : { id: `desk-item-${item.id}` })}
       data-testid={`desk-card-${item.id}`}
       data-kind={item.kind}
       data-blocking={item.blocking}
       aria-label={item.title}
-      aria-description={deskLevelView(item).label}
+      aria-description={level.label}
+      aria-current={selected ? 'true' : undefined}
       onClick={onOpen}
       className={cx(
-        'flex min-h-14 w-full items-center gap-3 rounded-card border border-line border-l-[3px] bg-surface p-3 text-left shadow-sm active:bg-sunken',
-        item.urgent ? 'border-l-danger-fill' : isWaiting(item) ? 'border-l-warning-fill' : 'border-l-line',
+        'flex min-h-14 w-full items-center gap-3 rounded-control border-l-[3px] p-2 text-left hover:bg-sunken active:bg-sunken',
+        selected && 'bg-brand-soft hover:bg-brand-soft',
+        item.urgent
+          ? 'border-l-danger-fill'
+          : isWaiting(item)
+            ? 'border-l-warning-fill'
+            : 'border-l-transparent',
       )}
     >
+      <AskerFace item={item} size={32} />
       <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-1.5">
-          {item.urgent && <Badge tone="red">Urgent</Badge>}
-          {isWaiting(item) && <Badge tone="amber">Blocking</Badge>}
-          <Badge tone="violet" icon={<Icon aria-hidden="true" />}>
-            {deskKindLabel(item, t.reword)}
-          </Badge>
-          <DeskLevelIcon item={item} />
-          <span className="text-xs text-subtle">{deskLevelView(item).label}</span>
-        </span>
-        <span className="mt-1.5 line-clamp-2 block text-base font-semibold [overflow-wrap:anywhere] text-fg">
+        <span className="block truncate text-sm font-semibold text-fg" data-testid="desk-row-title">
           {item.title}
         </span>
-        <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-subtle">
-          {project && <span className="font-mono">{project}</span>}
-          {item.card && <span className="font-mono">{item.card.ref}</span>}
-          <span className="tnum">{ageLabel(item.createdAt, now)} ago</span>
+        <span className="mt-0.5 block truncate text-xs text-subtle" data-testid="desk-row-meta">
+          {[askerName(item), projectKeyOf(item), item.card?.ref, ageLabel(item.createdAt, now)]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
         <AttentionLine item={item} />
       </span>
-      <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-subtle" />
+      {item.urgent && <Badge tone="red">Urgent</Badge>}
+      {isWaiting(item) && <Badge tone="amber">Blocking</Badge>}
+      <DeskLevelIcon item={item} />
     </button>
+  );
+}
+
+/** Ada's recommendation as stored on the item, or one muted line when there is none (never an empty box). */
+export function AdaRecommends({ item, box = true }: { item: DeskItemDto; box?: boolean }) {
+  if (item.ceo?.recommendation) return box ? <CeoRecommendation item={item} /> : null;
+  if (item.status !== 'open') return null;
+  return (
+    <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
+      {DESK_WORDS.noRecommendation}
+    </p>
   );
 }
 
@@ -685,7 +866,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.subkind === 'ceo_report' && <CeoReportBlock item={item} />}
       {item.subkind === NEEDS_SPLIT_DESK_SUBKIND && <NeedsSplitSummary data={item.data} />}
       <CeoAnswered item={item} />
-      {!usesAnswerForm(item) && <CeoRecommendation item={item} />}
+      <AdaRecommends item={item} box={!usesAnswerForm(item)} />
       {item.floor && (
         <details className="mt-3" data-testid="floor-facts">
           <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">
@@ -1029,7 +1210,7 @@ function MarkAllReadButton({ items }: { items: DeskItemDto[] }) {
 }
 
 /** Restore a dismissed-as-read item from History: it goes back to the section its classification gives it. */
-function RestoreButton({ item }: { item: DeskItemDto }) {
+export function RestoreButton({ item }: { item: Pick<DeskItemDto, 'id' | 'title'> }) {
   const restore = useRestoreDeskItems();
   const toast = useToast();
   return (

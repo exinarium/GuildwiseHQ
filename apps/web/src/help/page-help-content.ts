@@ -1614,7 +1614,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Restore button',
-        text: 'Under Answered and closed: put a dismissed item back on the desk.',
+        text: 'In History: put a dismissed item back on the desk.',
       },
       {
         name: 'Approve/Reject buttons',
@@ -1625,8 +1625,12 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'For alerts and notices, acknowledge that you have seen them.',
       },
       {
-        name: 'Answered and closed',
-        text: 'Show closed items and their answers. Useful to review recent decisions or find a previous answer.',
+        name: 'History',
+        text: 'What you decided, newest first: the decision, who asked, who decided, when and the device it was made on.',
+      },
+      {
+        name: 'Previous and Next',
+        text: 'Move through the open items one at a time. After you act on an item the next one opens.',
       },
     ],
     article: 'desk#answering',

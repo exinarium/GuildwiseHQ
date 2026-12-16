@@ -242,6 +242,27 @@ describe('answering from the notification', () => {
     expect(a[0]?.undoUntil).toBeTruthy();
   });
 
+  it('records the decision as made with a one-tap answer, for an approval and a question option', async () => {
+    const { id, token, endpoint } = await routineApprove();
+    expect((await direct(token, owner.cookie, endpoint)).status).toBe(200);
+    t.clock.advance(ANSWER_UNDO_WINDOW_MS);
+    await deliverDuePendingAnswers(ctx());
+    const row = (await q('SELECT status, decided_device FROM desk_items WHERE id=$1', [id]))[0];
+    expect(row?.status).not.toBe('open');
+    expect(row?.decided_device).toBe('one_tap_link');
+
+    const qid = await question([
+      { id: 'pg', label: 'Postgres' },
+      { id: 'my', label: 'MySQL' },
+    ]);
+    const p = payloads().at(-1);
+    expect((await direct(tokenOf(p.actions[0].url), owner.cookie)).status).toBe(200);
+    t.clock.advance(ANSWER_UNDO_WINDOW_MS);
+    await deliverDuePendingAnswers(ctx());
+    const qrow = (await q('SELECT status, decided_device FROM desk_items WHERE id=$1', [qid]))[0];
+    expect(qrow).toMatchObject({ status: 'answered', decided_device: 'one_tap_link' });
+  });
+
   it('a quick option of a question is answered with that option after the window', async () => {
     await subscribe(owner, ANDROID);
     const id = await question([

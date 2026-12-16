@@ -2,6 +2,8 @@ import {
   AcknowledgeAllCeoDecisionsResponseSchema,
   AnswerDeskItemRequestSchema,
   CorrectCeoDecisionRequestSchema,
+  DeskHistoryQuerySchema,
+  DeskHistoryResponseSchema,
   DeskIdsRequestSchema,
   DeskItemParamsSchema,
   DeskPasskeyChallengeRequestSchema,
@@ -40,10 +42,11 @@ import {
 } from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
+import { withDecisionDevice } from '../desk/decision-device.ts';
 import { notFound } from '../errors.ts';
 import { applyDeskAction, previewDeskAction } from '../push/desk-actions.ts';
 import { applyDirectAnswer, notNow, undoDirectAnswer } from '../push/direct-answers.ts';
-import { getDeskDto, listDesk } from '../queries/desk.ts';
+import { getDeskDto, listDesk, listDeskHistory } from '../queries/desk.ts';
 import { typed } from './util.ts';
 
 /**
@@ -78,6 +81,17 @@ export function deskRoutes(ctx: Ctx) {
         { runners: ctx.services.runners, now: ctx.clock.now() },
       );
     });
+
+    // What you decided: the closed items the caller could act on, newest first, a page at a time.
+    app.get(
+      '/api/desk/history',
+      { schema: { querystring: DeskHistoryQuerySchema, response: { 200: DeskHistoryResponseSchema } } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        const orgId = await resolveOrgId(ctx, s, requestedOrgId(req));
+        return listDeskHistory(ctx.pool, s.user.id, orgId, req.query);
+      },
+    );
 
     // The CEO's own decisions, for the Owner and Admins to acknowledge or correct (informational items).
     app.post(
@@ -127,7 +141,7 @@ export function deskRoutes(ctx: Ctx) {
       const preview = await previewDeskAction(ctx, s.user, req.params.token).catch(() => null);
       if (preview?.state === 'ready' && preview.action === 'approve')
         await requireStepUpToApprove(ctx, s, preview.deskItemId, 'approved');
-      return applyDeskAction(ctx, s.user, req.params.token);
+      return withDecisionDevice('one_tap_link', () => applyDeskAction(ctx, s.user, req.params.token));
     });
 
     // C2: a notification button on a routine item, from the service worker (no page opens). Needs the session of the
@@ -209,7 +223,9 @@ export function deskRoutes(ctx: Ctx) {
             ? await verifyDeskPasskeyAssertion(ctx, s.user, item as Row, req.body.passkey)
             : undefined;
         try {
-          await resolveDeskItem(ctx, s.user, req.params.id, req.body, {}, proof);
+          // an approval proven with a passkey is recorded as made with the passkey, whatever screen it came from
+          const run = () => resolveDeskItem(ctx, s.user, req.params.id, req.body, {}, proof);
+          await (proof ? withDecisionDevice('passkey', run) : run());
         } catch (err) {
           // the refusal of a passkey approval is audited with the item, the person and the reason
           const reason = refusalReasonOf(err);

@@ -62,7 +62,9 @@ test('Desk shows Waiting on you above For your information; Dismiss only on FYI'
   await expect(waiting.getByText(`${tag} blocking question`)).toBeVisible();
   await expect(waiting.getByTestId('desk-dismiss-read')).toHaveCount(0);
   await expect(fyi.getByText(`${tag} notice 1`)).toBeVisible();
-  await expect(fyi.getByRole('button', { name: `Dismiss ${tag} notice 1` })).toBeVisible();
+  // the FYI item opens in the pane with its one-click Dismiss; a waiting item has none
+  await fyi.getByRole('button', { name: `${tag} notice 1`, exact: true }).click();
+  await expect(page.getByRole('button', { name: `Dismiss ${tag} notice 1` })).toBeVisible();
   const c = await counts();
   await expect(page.getByTestId('desk-waiting-count')).toHaveText(String(c.waiting));
   await expect(page.getByTestId('desk-fyi-count')).toHaveText(String(c.fyi));
@@ -106,17 +108,21 @@ test('server: mark-read skips a waiting item even when the client sends its id, 
 });
 
 test('History shows the item as Dismissed and Restore puts it back in For your information', async () => {
-  await page.goto('/desk');
-  await page.getByTestId('desk-closed').locator('summary').click();
-  const closed = page.getByTestId(`desk-closed-${ids.fyi[0]}`);
-  await expect(closed.getByTestId('desk-closed-status')).toHaveText('Dismissed');
+  await page.goto('/desk/history');
+  const closed = page.getByTestId(`desk-history-${ids.fyi[0]}`);
+  await expect(closed).toContainText('Dismissed');
   await closed.getByRole('button', { name: `Restore ${tag} notice 1` }).click();
+  await page.goto('/desk');
   await expect(page.getByTestId('desk-fyi').getByText(`${tag} notice 1`)).toBeVisible();
   expect(await statusOf(ids.fyi[0]!)).toBe('open');
 });
 
 test('the DevOps question keeps the confirmed Dismiss, never one-click', async () => {
   await page.goto('/desk');
+  await page
+    .getByTestId('desk-list')
+    .getByRole('button', { name: `${tag} devops question`, exact: true })
+    .click();
   const card = page.getByRole('article', { name: `${tag} devops question` });
   await expect(card).toBeVisible();
   await expect(card.getByTestId('desk-dismiss-read')).toHaveCount(0);

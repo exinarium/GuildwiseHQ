@@ -33,6 +33,7 @@ import { DeskActionConfirm } from './pages/DeskActionConfirm.tsx';
 import { DiscoveryList } from './pages/Discovery.tsx';
 import { DiscoverySession } from './pages/DiscoverySession.tsx';
 import { DocumentsList, DocumentView } from './pages/Documents.tsx';
+import { DeskHistory } from './pages/desk/DeskHistory.tsx';
 import { ForgotPassword } from './pages/ForgotPassword.tsx';
 import { FormBuilderPage } from './pages/FormBuilderPage.tsx';
 import { Forms } from './pages/Forms.tsx';
@@ -192,6 +193,8 @@ export const routes = [
       { path: '/org-transfer/:id', element: <OwnershipTransfer /> },
       { path: '/admin', element: <Navigate to="/settings/org" replace /> },
       { path: '/desk', element: <Desk /> },
+      { path: '/desk/history', element: <DeskHistory /> },
+      { path: '/desk/:id', element: <Desk /> },
       {
         path: RELEASES_PATH,
         element: (

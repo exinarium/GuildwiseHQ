@@ -14,6 +14,7 @@ import { answerDeskItem, resolveDeskItem } from '../commands/desk.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { withDecisionDevice } from '../desk/decision-device.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { answerSettingFor } from './answer-setting.ts';
@@ -393,22 +394,29 @@ async function deliverOne(ctx: Ctx, p: PendingRow): Promise<void> {
     await audit(ctx, { ...pendingBase(p), outcome: 'delivered' }, p.user_id, tx);
   };
   try {
-    if (p.action === 'approve' || p.action === 'reject')
-      await resolveDeskItem(
-        ctx,
-        user,
-        item.id,
-        { resolution: p.action === 'approve' ? 'approved' : 'rejected', note: 'From the notification' },
-        { withinTx },
-      );
-    else
-      await answerDeskItem(
-        ctx,
-        user,
-        item.id,
-        { answer: p.answer_label, optionId: p.action.slice('option:'.length), ledger: { scope: 'decision' } },
-        { withinTx },
-      );
+    // Answered with a notification button: recorded as a one-tap answer (the delivery runs outside any request).
+    await withDecisionDevice('one_tap_link', async () => {
+      if (p.action === 'approve' || p.action === 'reject')
+        await resolveDeskItem(
+          ctx,
+          user,
+          item.id,
+          { resolution: p.action === 'approve' ? 'approved' : 'rejected', note: 'From the notification' },
+          { withinTx },
+        );
+      else
+        await answerDeskItem(
+          ctx,
+          user,
+          item.id,
+          {
+            answer: p.answer_label,
+            optionId: p.action.slice('option:'.length),
+            ledger: { scope: 'decision' },
+          },
+          { withinTx },
+        );
+    });
   } catch (err) {
     if (err instanceof PendingGone) return;
     if (err instanceof HttpError) {

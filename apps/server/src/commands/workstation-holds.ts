@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   DESK_SUBKIND,
+  type DeskDecisionDevice,
   type HeldItem,
   localCommandOk,
   PASSKEY_APPROVABLE_KINDS,
@@ -11,6 +12,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { currentDecisionDevice } from '../desk/decision-device.ts';
 import { conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
@@ -156,6 +158,7 @@ interface HoldRow {
   desk_item_id: string | null;
   org_id: string | null;
   deny_requested_at: Date | null;
+  deny_device: DeskDecisionDevice | null;
   shift_id: string | null;
   command_id: string | null;
 }
@@ -183,7 +186,7 @@ export async function syncWorkstationHolds(
   await withAppendTx(ctx.pool, async (tx) => {
     const open = await rows<HoldRow>(
       tx,
-      `SELECT id, hold_id, desk_item_id, org_id, deny_requested_at, shift_id::text, command_id
+      `SELECT id, hold_id, desk_item_id, org_id, deny_requested_at, deny_device, shift_id::text, command_id
          FROM workstation_holds WHERE workstation_id=$1 AND closed_at IS NULL`,
       [ws.id],
     );
@@ -296,14 +299,49 @@ export async function syncWorkstationHolds(
         row.deny_requested_at ? 'denied_from_desk' : 'gone',
       ]);
       if (row.desk_item_id && row.org_id)
-        events.push(resolvedEvent(row.desk_item_id, row.org_id, w.name, !!row.deny_requested_at));
+        events.push(
+          resolvedEvent(
+            row.desk_item_id,
+            row.org_id,
+            w.name,
+            !!row.deny_requested_at,
+            await holdCloseDevice(tx, ws.id, row),
+          ),
+        );
     }
     if (events.length) await ctx.store.append(events, { tx });
   });
   return created;
 }
 
-function resolvedEvent(deskItemId: string, orgId: string, wsName: string, denied: boolean): AppendInput {
+/**
+ * Where a hold that stopped being reported was decided: the device it was refused from on the Desk, the passkey when the
+ * runner took a passkey approval for it, else the computer itself (approved, refused or withdrawn there).
+ */
+export async function holdCloseDevice(
+  db: Queryable,
+  workstationId: string,
+  row: Pick<HoldRow, 'hold_id' | 'deny_requested_at' | 'deny_device'>,
+): Promise<DeskDecisionDevice> {
+  if (row.deny_requested_at) return row.deny_device ?? 'computer';
+  const passkey = await one<{ id: string }>(
+    db,
+    `SELECT id FROM runner_commands
+      WHERE workstation_id=$1 AND type='approval.passkey' AND status='done' AND payload->>'itemId' = $2
+      LIMIT 1`,
+    [workstationId, row.hold_id],
+  );
+  return passkey ? 'passkey' : 'computer_itself';
+}
+
+function resolvedEvent(
+  deskItemId: string,
+  orgId: string,
+  wsName: string,
+  denied: boolean,
+  /** Where it was decided; absent when nobody decided (expired, workstation removed). */
+  device?: DeskDecisionDevice,
+): AppendInput {
   return {
     streamId: streamId.desk(deskItemId),
     event: {
@@ -315,6 +353,7 @@ function resolvedEvent(deskItemId: string, orgId: string, wsName: string, denied
           ? `Refused from the Desk on ${wsName}.`
           : `No longer waiting on ${wsName}: it was approved, refused or withdrawn there.`,
         by: { kind: 'system' },
+        ...(device ? { device } : {}),
       },
     },
     actor: SYSTEM_ACTOR,
@@ -473,9 +512,9 @@ export async function relayHeldDeny(
   );
   await exec(
     ctx.pool,
-    `UPDATE workstation_holds SET deny_requested_at=$3, deny_command_id=$4
+    `UPDATE workstation_holds SET deny_requested_at=$3, deny_command_id=$4, deny_device=$5
       WHERE workstation_id=$1 AND hold_id=$2 AND closed_at IS NULL`,
-    [workstationId, holdId, ctx.clock.now(), commandId],
+    [workstationId, holdId, ctx.clock.now(), commandId, currentDecisionDevice() ?? 'computer'],
   );
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
   return { relayed: true, commandId };
