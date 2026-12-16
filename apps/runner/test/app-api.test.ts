@@ -105,6 +105,15 @@ describe('app API access', () => {
     );
   });
 
+  it('requests without the token cannot use up the rate limit of the app', async () => {
+    await start();
+    let last = 0;
+    for (let i = 0; i < 125; i++)
+      last = (await call('GET', '/app/v1/status', { auth: 'b'.repeat(43) })).status;
+    expect(last).toBe(429);
+    expect((await call('GET', '/app/v1/status')).status).toBe(200);
+  });
+
   it('refuses a body over 16 KB', async () => {
     await start();
     const r = await call('POST', '/app/v1/pair', {

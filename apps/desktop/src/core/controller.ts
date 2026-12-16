@@ -49,7 +49,16 @@ export interface ControllerDeps {
   onInstalled?(): void | Promise<void>;
   /** How often the progress file is read while the installer runs (default 1 s). */
   progressEveryMs?: number;
+  /**
+   * Makes the app link when an installed runner has none the app can read (Windows: `guildwise-admin app-link --stdout`
+   * inside the runner's WSL distribution, no prompt). True when a link was written.
+   */
+  link?(): Promise<boolean>;
+  now?(): number;
 }
+
+/** A link attempt restarts the runner: at most one a minute. */
+export const LINK_RETRY_MS = 60_000;
 
 const EMPTY: FixMemory = { results: {}, refused: [], inFlight: [] };
 
@@ -57,6 +66,7 @@ const EMPTY: FixMemory = { results: {}, refused: [], inFlight: [] };
 export class Controller {
   private state: ControllerState;
   private readonly listeners = new Set<(s: ControllerState) => void>();
+  private lastLinkAt: number | null = null;
 
   constructor(private readonly d: ControllerDeps) {
     this.state = {
@@ -101,7 +111,14 @@ export class Controller {
     if (this.state.phase === 'installing') return;
     const service = await this.d.readService();
     if (service.state === 'not-installed') return this.set({ service, phase: 'not-installed' });
-    const api = this.d.api();
+    let api = this.d.api();
+    if (!api && this.d.link) {
+      const now = this.d.now?.() ?? Date.now();
+      if (this.lastLinkAt === null || now - this.lastLinkAt >= LINK_RETRY_MS) {
+        this.lastLinkAt = now;
+        if (await this.d.link().catch(() => false)) api = this.d.api();
+      }
+    }
     if (!api || service.state !== 'running') return this.set({ service, phase: 'ready' });
     try {
       const [status, checks] = await Promise.all([api.status(), api.checks()]);

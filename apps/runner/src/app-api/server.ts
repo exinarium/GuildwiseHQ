@@ -89,6 +89,7 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
   const expectedHost = `127.0.0.1:${deps.port}`;
   const jobs = new Map<string, Job>();
   let window: { start: number; count: number } = { start: 0, count: 0 };
+  let denied: { start: number; count: number } = { start: 0, count: 0 };
   let checking: Promise<AppChecks> | undefined;
 
   const checksOnce = (): Promise<AppChecks> => {
@@ -105,12 +106,17 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.headers.host !== expectedHost) return send(res, 421, { error: 'wrong host' });
     if (req.headers.origin !== undefined) return send(res, 403, { error: 'refused' });
+    // two budgets: requests without the token (guessing) cannot use up the app's own
     const t = now();
     if (t - window.start >= 60_000) window = { start: t, count: 0 };
-    if (++window.count > APP_API_RATE_PER_MIN) return send(res, 429, { error: 'too many requests' });
+    if (t - denied.start >= 60_000) denied = { start: t, count: 0 };
     const auth = req.headers.authorization ?? '';
     const m = /^Bearer ([A-Za-z0-9_-]{1,256})$/.exec(auth);
-    if (!m?.[1] || !tokenMatches(m[1], deps.tokenSha256)) return send(res, 401, { error: 'not signed in' });
+    if (!m?.[1] || !tokenMatches(m[1], deps.tokenSha256)) {
+      if (++denied.count > APP_API_RATE_PER_MIN) return send(res, 429, { error: 'too many requests' });
+      return send(res, 401, { error: 'not signed in' });
+    }
+    if (++window.count > APP_API_RATE_PER_MIN) return send(res, 429, { error: 'too many requests' });
 
     const url = new URL(req.url ?? '/', `http://${expectedHost}`);
     const path = url.pathname.startsWith(`${APP_API_PREFIX}/`)

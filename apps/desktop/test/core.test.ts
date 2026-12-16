@@ -1,8 +1,13 @@
 import type { PreflightCheck, PreflightReport, ResolvedFix } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { elevate, elevatedCommand, elevationOutcome } from '../src/core/elevate.ts';
+import { elevate, elevatedCommand, elevationOutcome, privileged } from '../src/core/elevate.ts';
 import { canFix, parseAdminResults, planFixes, runPlan } from '../src/core/fix-plan.ts';
-import { parseLaunchctlPrint, parseSystemctlShow, settleConnecting } from '../src/core/service.ts';
+import {
+  parseLaunchctlPrint,
+  parseSystemctlShow,
+  readCommand,
+  settleConnecting,
+} from '../src/core/service.ts';
 import { setupView } from '../src/core/setup-steps.ts';
 import { trayModel } from '../src/core/tray-model.ts';
 import { connectedWords, WORDS } from '../src/core/words.ts';
@@ -191,6 +196,32 @@ describe('fix plan: one elevation per Fix or Fix all', () => {
     expect(out.results.map((r) => r.id)).toEqual(['install-pdf-renderer', 'install-yt-dlp']);
   });
 
+  it('one admin fix ok and one failed with a non-zero exit: each line keeps its own reason', async () => {
+    const elevateSpy = vi.fn(async () => ({
+      ok: false as const,
+      reason: 'failed' as const,
+      detail: 'last stderr line',
+      stdout: [
+        JSON.stringify({
+          id: 'userns-bwrap',
+          ok: true,
+          detail: 'The sandbox may now create its private space.',
+        }),
+        JSON.stringify({ id: 'set-up-docker', ok: false, detail: 'Docker did not start.' }),
+      ].join('\n'),
+    }));
+    const out = await runPlan(
+      { admin: ['userns-bwrap', 'set-up-docker', 'install-wsl2'], runner: [] },
+      { elevate: elevateSpy, adminTool: '/a', runnerFix: async () => [] },
+    );
+    expect(out.results).toEqual([
+      { id: 'userns-bwrap', ok: true, detail: 'The sandbox may now create its private space.' },
+      { id: 'set-up-docker', ok: false, detail: 'Docker did not start.' },
+      // no line of its own: the process's error
+      { id: 'install-wsl2', ok: false, detail: 'last stderr line' },
+    ]);
+  });
+
   it('reports an admin fix that did not answer as failed', () => {
     expect(
       parseAdminResults('noise\n{"id":"userns-bwrap","ok":true,"detail":"Done."}', [
@@ -246,18 +277,67 @@ describe('elevate', () => {
         stderr: 'The operation was canceled by the user.',
       }),
     ).toMatchObject({ reason: 'refused' });
-    expect(elevationOutcome('linux', { exitCode: 1, stdout: '', stderr: 'trace\nbroke' })).toEqual({
+    expect(elevationOutcome('linux', { exitCode: 1, stdout: 'lines', stderr: 'trace\nbroke' })).toEqual({
       ok: false,
       reason: 'failed',
       detail: 'broke',
+      stdout: 'lines',
     });
     const spawn = vi.fn(async () => ({ exitCode: 0, stdout: 'out', stderr: '' }));
     expect(await elevate('linux', spawn, cmd, 'p')).toEqual({ ok: true, stdout: 'out' });
     expect(spawn).toHaveBeenCalledTimes(1);
   });
+
+  it('Windows: guildwise-admin runs as root inside the runner distribution with no prompt and its output kept', async () => {
+    const admin = '/usr/local/lib/guildwise/guildwise-admin';
+    const spawn = vi.fn(async () => ({ exitCode: 0, stdout: '{"id":"set-up-docker"}', stderr: '' }));
+    expect(
+      await privileged('win32', spawn, { file: admin, args: ['service', 'restart'] }, 'p', admin),
+    ).toEqual({
+      ok: true,
+      stdout: '{"id":"set-up-docker"}',
+    });
+    expect(spawn).toHaveBeenCalledWith({
+      file: 'wsl.exe',
+      args: ['-d', 'guildwise-runner', '-u', 'root', '--', admin, 'service', 'restart'],
+    });
+    const failing = vi.fn(async () => ({ exitCode: 1, stdout: 'lines', stderr: 'no unit' }));
+    expect(await privileged('win32', failing, { file: admin, args: ['fix'] }, 'p', admin)).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: 'no unit',
+      stdout: 'lines',
+    });
+    // the Windows installer itself still goes through one UAC prompt
+    const ps = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    await privileged('win32', ps, { file: 'C:\\T\\windows.ps1', args: [] }, 'p', admin);
+    expect(ps).toHaveBeenCalledWith(expect.objectContaining({ file: 'powershell.exe' }));
+    // Linux and macOS: the system prompt, as before
+    const pk = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    await privileged('linux', pk, { file: admin, args: ['fix'] }, 'p', admin);
+    expect(pk).toHaveBeenCalledWith({ file: 'pkexec', args: [admin, 'fix'] });
+  });
 });
 
 describe('service state', () => {
+  it('Windows reads the service inside the runner distribution', () => {
+    expect(readCommand('win32', { unit: 'guildwise-runner', label: 'x' })).toEqual({
+      file: 'wsl.exe',
+      args: [
+        '-d',
+        'guildwise-runner',
+        '-u',
+        'root',
+        '--',
+        'systemctl',
+        'show',
+        'guildwise-runner',
+        '-p',
+        'LoadState,ActiveState,SubState,Result,ExecMainStatus',
+      ],
+    });
+  });
+
   it('reads systemctl show', () => {
     const show = (a: string, sub = 'running', status = '0', result = 'success', load = 'loaded') =>
       `LoadState=${load}\nActiveState=${a}\nSubState=${sub}\nResult=${result}\nExecMainStatus=${status}\n`;

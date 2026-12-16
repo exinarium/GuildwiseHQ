@@ -220,7 +220,9 @@ describe('guildwise-admin app-link', () => {
     expect(existsSync(join(f.root, ALICE.home, '.config/guildwise'))).toBe(false);
     expect(f.calls).toContainEqual({ cmd: 'systemctl', args: ['restart', 'guildwise-runner'] });
     const g = machine();
-    expect(await admin.main(['app-link', '--stdout', '--for-user', 'alice', '--port', '47712'], g.sys)).toBe(64);
+    expect(await admin.main(['app-link', '--stdout', '--for-user', 'alice', '--port', '47712'], g.sys)).toBe(
+      64,
+    );
   });
 
   it('picks a free port in 47700-47799 when none is given', async () => {

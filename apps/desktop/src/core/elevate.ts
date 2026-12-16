@@ -12,7 +12,19 @@ export interface Command {
 
 export type Elevated =
   | { ok: true; stdout: string }
-  | { ok: false; reason: 'refused' | 'failed'; detail: string };
+  /** `stdout`: what the process printed before it failed (per-fix result lines), when the system passes it on. */
+  | { ok: false; reason: 'refused' | 'failed'; detail: string; stdout?: string };
+
+/** The runner's own WSL distribution on Windows (windows.ps1 `$DedicatedDistro`). */
+export const WSL_DISTRO = 'guildwise-runner';
+
+/**
+ * Windows: the runner and guildwise-admin live inside the runner's WSL distribution, where `wsl.exe -u root` needs no
+ * prompt (the same as design 4.7 for the service). The admin tool runs there, with its output on the app's pipe.
+ */
+export function wslRootCommand(cmd: Command, distro = WSL_DISTRO): Command {
+  return { file: 'wsl.exe', args: ['-d', distro, '-u', 'root', '--', cmd.file, ...cmd.args] };
+}
 
 /** POSIX single-quote one argument. */
 export function shQuote(s: string): string {
@@ -68,12 +80,35 @@ export function elevationOutcome(
     (os === 'darwin' && /\(-128\)/.test(r.stderr)) ||
     (os === 'win32' && /canceled by the user|cancelled by the user|\b1223\b/i.test(r.stderr));
   if (refused) return { ok: false, reason: 'refused', detail: '' };
+  return failedOutcome(r);
+}
+
+function failedOutcome(r: { stdout: string; stderr: string }): Elevated {
   const last = r.stderr.trim().split('\n').pop()?.trim() ?? '';
-  return { ok: false, reason: 'failed', detail: last.slice(0, 600) };
+  return { ok: false, reason: 'failed', detail: last.slice(0, 600), stdout: r.stdout };
 }
 
 export type Spawn = (cmd: Command) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
 
 export async function elevate(os: OsKind, spawn: Spawn, cmd: Command, prompt: string): Promise<Elevated> {
   return elevationOutcome(os, await spawn(elevatedCommand(os, cmd, prompt)));
+}
+
+/**
+ * Runs a command with administrator rights: ONE system prompt on Linux and macOS (and for the Windows installer);
+ * guildwise-admin on Windows runs inside the runner's WSL distribution as root with no prompt, so it is never refused.
+ */
+export async function privileged(
+  os: OsKind,
+  spawn: Spawn,
+  cmd: Command,
+  prompt: string,
+  adminTool: string,
+  distro = WSL_DISTRO,
+): Promise<Elevated> {
+  if (os === 'win32' && cmd.file === adminTool) {
+    const r = await spawn(wslRootCommand(cmd, distro));
+    return r.exitCode === 0 ? { ok: true, stdout: r.stdout } : failedOutcome(r);
+  }
+  return elevate(os, spawn, cmd, prompt);
 }

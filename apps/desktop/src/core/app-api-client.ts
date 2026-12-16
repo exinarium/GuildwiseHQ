@@ -33,6 +33,18 @@ export function parseAppLink(text: string): AppLinkFile | null {
   }
 }
 
+/** `guildwise-admin app-link --stdout` prints notes and then the link as its last JSON line. */
+export function pickAppLink(stdout: string): AppLinkFile | null {
+  const lines = stdout.split('\n').map((l) => l.trim());
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i] ?? '';
+    if (!line.startsWith('{')) continue;
+    const link = parseAppLink(line);
+    if (link) return link;
+  }
+  return null;
+}
+
 export type Fetch = (
   url: string,
   init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },

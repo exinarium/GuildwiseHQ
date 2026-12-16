@@ -1,4 +1,4 @@
-import type { OsKind } from './elevate.ts';
+import { type OsKind, WSL_DISTRO } from './elevate.ts';
 
 export type RunnerState = 'not-installed' | 'running' | 'connecting' | 'stopped' | 'failed';
 
@@ -60,5 +60,6 @@ export function readCommand(
   const show = ['show', o.unit, '-p', 'LoadState,ActiveState,SubState,Result,ExecMainStatus'];
   if (os === 'linux') return { file: 'systemctl', args: show };
   if (os === 'darwin') return { file: '/bin/launchctl', args: ['print', `system/${o.label}`] };
-  return { file: 'wsl.exe', args: ['-d', o.distro ?? 'Ubuntu', '-u', 'root', '--', 'systemctl', ...show] };
+  // no such distribution: wsl.exe prints an error and no LoadState, which reads as not installed
+  return { file: 'wsl.exe', args: ['-d', o.distro ?? WSL_DISTRO, '-u', 'root', '--', 'systemctl', ...show] };
 }

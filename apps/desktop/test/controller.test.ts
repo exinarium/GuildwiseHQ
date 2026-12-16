@@ -1,6 +1,6 @@
 import type { AppChecks, AppStatus, PreflightCheck, ResolvedFix } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { AppApiClient, appLinkPath, parseAppLink } from '../src/core/app-api-client.ts';
+import { AppApiClient, appLinkPath, parseAppLink, pickAppLink } from '../src/core/app-api-client.ts';
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
 import type { Command, Elevated } from '../src/core/elevate.ts';
 import {
@@ -295,6 +295,50 @@ describe('controller: runner, install and pairing', () => {
   });
 });
 
+describe('controller: Windows app link', () => {
+  it('an installed runner with no link gets one (no prompt), then the checks load; at most one try a minute', async () => {
+    const s = setup();
+    let linked = false;
+    let t = 0;
+    s.deps.os = 'win32';
+    s.deps.now = () => t;
+    s.deps.api = () => (linked ? s.api : null);
+    s.deps.link = vi.fn(async () => {
+      linked = true;
+      return true;
+    });
+    const c = new Controller(s.deps);
+    await c.refresh();
+    expect(s.deps.link).toHaveBeenCalledTimes(1);
+    expect(c.get().checks).not.toBeNull();
+    expect(s.elevate).not.toHaveBeenCalled();
+
+    // a link that cannot be made is not retried on every poll (it restarts the runner)
+    const f = setup();
+    f.deps.os = 'win32';
+    f.deps.now = () => t;
+    f.deps.api = () => null;
+    f.deps.link = vi.fn(async () => false);
+    const d = new Controller(f.deps);
+    await d.refresh();
+    t = 5_000;
+    await d.refresh();
+    expect(f.deps.link).toHaveBeenCalledTimes(1);
+    t = 61_000;
+    await d.refresh();
+    expect(f.deps.link).toHaveBeenCalledTimes(2);
+  });
+
+  it('not installed: no link is tried', async () => {
+    const s = setup();
+    s.deps.readService = vi.fn(async () => ({ state: 'not-installed' as const }));
+    s.deps.api = () => null;
+    s.deps.link = vi.fn(async () => true);
+    await new Controller(s.deps).refresh();
+    expect(s.deps.link).not.toHaveBeenCalled();
+  });
+});
+
 describe('pairing', () => {
   it('normalizes the code and the server address', () => {
     expect(normalizePairInput(' https://gw.example/ ', ' ab12cd ')).toEqual({
@@ -412,6 +456,12 @@ describe('app API client', () => {
     expect(r).toEqual([{ id: 'install-yt-dlp', ok: true, detail: 'ok' }]);
     expect(calls.every((c) => c.url.startsWith('http://127.0.0.1:47710/app/v1/'))).toBe(true);
     expect(calls.every((c) => c.auth === `Bearer ${link.token}`)).toBe(true);
+  });
+
+  it('picks the link from the last JSON line of app-link --stdout', () => {
+    const out = `Linked the Guildwise app of windows to the runner (port 47710).\nRunner service: restart done.\n${JSON.stringify(link)}\n`;
+    expect(pickAppLink(out)).toEqual(link);
+    expect(pickAppLink('no link here\n{"version":2}')).toBeNull();
   });
 
   it('a non-2xx answer is an error', async () => {

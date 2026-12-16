@@ -47,8 +47,15 @@ export interface FixOutcome {
   refused: string[];
 }
 
-/** Parses `guildwise-admin fix --json` output: one `{id, ok, detail}` per line. */
-export function parseAdminResults(stdout: string, ids: readonly string[]): FixResult[] {
+/**
+ * Parses `guildwise-admin fix --json` output: one `{id, ok, detail}` per line. An id with no line gets `missing`
+ * (by default: it did not report back).
+ */
+export function parseAdminResults(
+  stdout: string,
+  ids: readonly string[],
+  missing = 'The fix did not report back.',
+): FixResult[] {
   const seen = new Map<string, FixResult>();
   for (const line of stdout.split('\n')) {
     try {
@@ -63,7 +70,7 @@ export function parseAdminResults(stdout: string, ids: readonly string[]): FixRe
       // not a result line
     }
   }
-  return ids.map((id) => seen.get(id) ?? { id, ok: false, detail: 'The fix did not report back.' });
+  return ids.map((id) => seen.get(id) ?? { id, ok: false, detail: missing });
 }
 
 /** Runs a plan: at most one elevated process, then the runner fixes whatever happened to it. */
@@ -74,9 +81,10 @@ export async function runPlan(plan: FixPlan, deps: FixDeps): Promise<FixOutcome>
     const r = await deps.elevate({ file: deps.adminTool, args: ['fix', ...plan.admin, '--json'] });
     if (r.ok) results.push(...parseAdminResults(r.stdout, plan.admin));
     else if (r.reason === 'refused') refused = [...plan.admin];
+    // a fix that reported keeps its own reason; only the ones that did not get the process's error
     else
       results.push(
-        ...plan.admin.map((id) => ({ id, ok: false, detail: r.detail || 'The fix stopped with an error.' })),
+        ...parseAdminResults(r.stdout ?? '', plan.admin, r.detail || 'The fix stopped with an error.'),
       );
   }
   if (plan.runner.length) {

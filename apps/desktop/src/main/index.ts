@@ -3,11 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron';
-import { AppApiClient, appLinkPath, parseAppLink } from '../core/app-api-client.ts';
+import { AppApiClient, appLinkPath, parseAppLink, pickAppLink } from '../core/app-api-client.ts';
 import { Controller, type ControllerState } from '../core/controller.ts';
-import { type Command, elevate, type OsKind } from '../core/elevate.ts';
+import { type Command, type OsKind, privileged, WSL_DISTRO, wslRootCommand } from '../core/elevate.ts';
 import {
   autostartEntry,
   installCommand,
@@ -48,7 +48,9 @@ function apiClient(): AppApiClient | null {
 }
 
 async function readService(): Promise<ServiceState> {
-  const r = await run(readCommand(os, { unit: 'guildwise-runner', label: 'com.guildwisehq.runner' }));
+  const r = await run(
+    readCommand(os, { unit: 'guildwise-runner', label: 'com.guildwisehq.runner', distro: WSL_DISTRO }),
+  );
   const api = apiClient();
   const answers = api
     ? await api.status().then(
@@ -92,10 +94,25 @@ function startAtLogin(): void {
   } else app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
 }
 
+/**
+ * Windows: the runner's link is made inside its WSL distribution (no prompt) and kept in the person's own profile,
+ * 0600 where Windows honours it. Other systems get theirs from the installer's `app-link --for-user`.
+ */
+async function windowsLink(): Promise<boolean> {
+  const r = await run(wslRootCommand({ file: ADMIN_TOOL, args: ['app-link', '--stdout'] }));
+  const link = r.exitCode === 0 ? pickAppLink(r.stdout) : null;
+  if (!link) return false;
+  const file = appLinkPath(os, homedir());
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(link)}\n`, { mode: 0o600 });
+  return true;
+}
+
 const controller = new Controller({
   os,
   adminTool: ADMIN_TOOL,
-  elevate: (cmd, prompt) => elevate(os, run, cmd, prompt),
+  elevate: (cmd, prompt) => privileged(os, run, cmd, prompt, ADMIN_TOOL),
+  ...(os === 'win32' ? { link: windowsLink } : {}),
   readService,
   api: apiClient,
   prepareInstall,
