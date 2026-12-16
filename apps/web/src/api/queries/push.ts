@@ -30,14 +30,21 @@ export const usePushDevices = () =>
 
 export function useInvalidatePushDevices() {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: devicesKey });
+  return () => {
+    // The setup hub's phone and watch step counts these devices.
+    void qc.invalidateQueries({ queryKey: ['setup-checklist'] });
+    return qc.invalidateQueries({ queryKey: devicesKey });
+  };
 }
 
 export function useRemovePushDevice() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => del(`/push/subscriptions/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: devicesKey }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['setup-checklist'] });
+      return qc.invalidateQueries({ queryKey: devicesKey });
+    },
   });
 }
 

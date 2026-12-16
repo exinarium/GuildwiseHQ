@@ -146,7 +146,7 @@ export function VideoPlayer({
 }
 
 /**
- * The "Getting started" video with its chapters (the Get started checklist, a workstation, a project, a lean team, a card
+ * The "Getting started" video with its chapters (the setup page, a workstation, a project, a lean team, a card
  * and the BA, the Desk, the board, Help). The files live in the media container (media/videos); when the media service is
  * down, the manifest does not list the video or no encoding loads, the whole section is hidden (the written article says
  * the same).
