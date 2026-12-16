@@ -45,6 +45,9 @@ test('AC1: the owner invites an admin who accepts via the mailed link and logs i
   await mp.getByLabel('Password', { exact: true }).fill(MEMBER.password);
   await mp.getByLabel('Confirm password').fill(MEMBER.password);
   await mp.getByRole('button', { name: /accept|create|continue|join/i }).click();
+  // the organization has no project yet and setup is open: the new member lands on the setup hub (no shell there)
+  await expect(mp).toHaveURL(/\/start$/);
+  await mp.goto('/desk');
   await expect(mp.getByRole('navigation', { name: 'Main' })).toBeVisible();
 
   // Log out and back in with the new credentials.
@@ -53,6 +56,8 @@ test('AC1: the owner invites an admin who accepts via the mailed link and logs i
   await mp.getByLabel('Email').fill(MEMBER.email);
   await mp.getByLabel('Password').fill(MEMBER.password);
   await mp.getByRole('button', { name: 'Sign in' }).click();
+  await expect(mp).toHaveURL(/\/(start|desk|projects)/);
+  await mp.goto('/desk');
   await expect(mp.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(mp.getByTestId('org-role')).toContainText('Admin');
   await memberCtx.storageState({ path: storagePath('member') });

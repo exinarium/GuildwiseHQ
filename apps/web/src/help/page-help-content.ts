@@ -1479,6 +1479,42 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'organizations-and-roles#roles',
   },
+  '/home': {
+    title: 'Home',
+    intro:
+      'Your starting point: the day, the "Finish setting up" card while the organization is being set up, and your projects.',
+    controls: [
+      {
+        name: 'Finish setting up',
+        text: 'How many of the four setup steps are done. Continue opens the setup page; the card goes away once the four are done.',
+      },
+      {
+        name: 'Start your first project',
+        text: 'Shown while there is no project yet (Owners and Admins): opens the new project form.',
+      },
+    ],
+    article: 'getting-started#get-started',
+  },
+  '/start': {
+    title: 'Setup',
+    intro:
+      'Four steps to a working team: connect this computer, sign in to your AI, connect your code and start your first project. It remembers where you stopped.',
+    controls: [
+      {
+        name: 'Step rows',
+        text: 'Each row opens the screen that completes the step. A finished step shows Done with what was set up; Waiting means it is under way, Failed says what to do.',
+      },
+      {
+        name: 'Add your phone and watch',
+        text: 'Optional: approve from your phone or wrist. It never holds the setup up.',
+      },
+      {
+        name: 'Go to Home',
+        text: 'Shown once the four steps are done.',
+      },
+    ],
+    article: 'getting-started#get-started',
+  },
   '/desk': {
     title: 'Your desk',
     intro:
@@ -1613,8 +1649,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'A spoken tutorial of under three minutes, from an empty organization to a team at work, with captions (CC). Each chapter under the video jumps to that part. The same video is the first step of the guided tour.',
       },
       {
-        name: 'Get started checklist',
-        text: 'Shows how far your organization is set up (project, repository, workstation, team, business analyst). Open it, or bring it back if you hid it.',
+        name: 'Finish setting up',
+        text: 'Shows how many of the four setup steps (this computer, your AI, your code, your first project) are done, while any is left. Continue opens the setup page.',
       },
       {
         name: 'Blog tab',

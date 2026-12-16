@@ -179,7 +179,12 @@
         { "name": "Desk", "files": ["apps/web/src/pages/Desk.tsx"] },
         {
           "name": "Setup and tour",
-          "files": ["apps/web/src/components/setup/**", "apps/web/src/components/tour/**"]
+          "files": [
+            "apps/web/src/components/setup/**",
+            "apps/web/src/components/tour/**",
+            "apps/web/src/pages/SetupHub.tsx",
+            "apps/web/src/pages/Home.tsx"
+          ]
         }
       ]
     },

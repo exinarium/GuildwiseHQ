@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { BlogSearchHits, HelpBlog } from '../components/blog/HelpBlog.tsx';
 import { GettingStartedVideo } from '../components/help/GettingStartedVideo.tsx';
 import { SectionVideo } from '../components/help/SectionVideo.tsx';
-import { SetupHelpCard, useSetupChecklistUi } from '../components/setup/SetupChecklist.tsx';
+import { FinishSetupCard } from '../components/setup/FinishSetupCard.tsx';
 import { useTour } from '../components/tour/TourContext.tsx';
 import { panelId, Tabs, tabId } from '../components/ui/Tabs.tsx';
 import { Badge, Button, EmptyState, PageHeader, Panel } from '../components/ui.tsx';
@@ -80,16 +80,6 @@ export function PlatformHelp() {
       <PageHeader title="Help" sub="Articles, the glossary, the blog and the tour." />
       {blog ? <HelpBlog slug={pathname.split('/')[4]} /> : <HelpCentre />}
     </div>
-  );
-}
-
-function SetupCard() {
-  const { data } = useSetupChecklistUi();
-  if (!data || data.steps.length === 0) return null;
-  return (
-    <Panel>
-      <SetupHelpCard />
-    </Panel>
   );
 }
 
@@ -281,7 +271,7 @@ function Home({ base }: { base: string }) {
   return (
     <>
       <GettingStartedVideo />
-      <SetupCard />
+      <FinishSetupCard />
       <TourCard />
       <WhatsNewCard />
       <section aria-labelledby="help-articles-h">

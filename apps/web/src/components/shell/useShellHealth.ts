@@ -2,7 +2,6 @@ import { useMe } from '../../api/queries/auth.ts';
 import { useSetupChecklist } from '../../api/queries/setup.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { offlineNotice } from '../../lib/workstations.ts';
-import { checklistVisible } from '../setup/SetupChecklist.tsx';
 
 export type ShellHealth =
   | { state: 'loading' }
@@ -30,6 +29,6 @@ export function useShellHealth(holds: number | undefined, now: number = Date.now
   ).length;
   const waiting = holds ?? 0;
   if (offline + waiting > 0) return { state: 'check', count: offline + waiting, offline, holds: waiting };
-  if (checklistVisible(setup.data)) return { state: 'setup' };
+  if (setup.data?.hub && !setup.data.hub.allRequiredDone) return { state: 'setup' };
   return { state: 'ok' };
 }
