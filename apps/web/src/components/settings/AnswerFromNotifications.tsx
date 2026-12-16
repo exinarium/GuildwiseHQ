@@ -22,6 +22,7 @@ export function AnswerFromNotifications() {
           <input
             type="checkbox"
             role="switch"
+            aria-checked={s.enabled}
             className="mt-0.5 size-5"
             data-testid="answer-from-notifications-switch"
             checked={s.enabled}
@@ -31,12 +32,12 @@ export function AnswerFromNotifications() {
           <span>
             Routine decisions
             <span className="block text-sm text-muted">
-              Answer questions, approve plans, tool installs from the trusted list, retries. All can be undone for 30
-              seconds.
+              Answer questions, approve plans, tool installs from the trusted list, retries. All can be undone
+              for 30 seconds.
             </span>
             <span className="block text-sm text-muted">
-              Never from a notification: code merges, releases to your live site, new access for an agent, secrets,
-              spending, deleting. Saying no never needs a passkey.
+              Never from a notification: code merges, releases to your live site, new access for an agent,
+              secrets, spending, deleting. Saying no never needs a passkey.
             </span>
             {!s.phoneAdded && s.explicit === null && (
               <span className="block text-sm text-muted" data-testid="answer-from-notifications-empty">

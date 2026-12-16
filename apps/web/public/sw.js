@@ -107,7 +107,9 @@ function shownButtons(actions) {
   const max = Math.min(3, (self.Notification && self.Notification.maxActions) || 2);
   const notNow = actions.filter((a) => a.mode === 'not_now');
   const rest = actions.filter((a) => a.mode !== 'not_now');
-  const pick = notNow.length ? rest.slice(0, Math.max(0, max - 1)).concat(notNow.slice(0, 1)) : rest.slice(0, max);
+  const pick = notNow.length
+    ? rest.slice(0, Math.max(0, max - 1)).concat(notNow.slice(0, 1))
+    : rest.slice(0, max);
   return pick.map((a) => ({ action: a.action, title: a.title }));
 }
 
@@ -243,7 +245,11 @@ async function answerDirect(d, url) {
   if (res.status === 409 && code === 'setting_off') return openOrFocus(url);
   if (!res.ok) return showInfo(FAILED[code] || FAILED.other, d);
   const title =
-    body.outcome === 'approved' ? 'Approved' : body.outcome === 'rejected' ? 'Rejected' : `Answered: ${body.actionLabel}`;
+    body.outcome === 'approved'
+      ? 'Approved'
+      : body.outcome === 'rejected'
+        ? 'Rejected'
+        : `Answered: ${body.actionLabel}`;
   return showInfo([title, `${body.who || 'The team'} carries on`], d, {
     url: deskUrlOf(d),
     deskItemId: body.deskItemId,
@@ -260,7 +266,10 @@ async function undoAnswer(d) {
   if (!res) return showInfo(['Could not undo', 'You are offline. Open the Desk to undo it there.'], d);
   if (res.status === 401) return openOrFocus(deskUrlOf(d));
   if (!res.ok)
-    return showInfo(['Too late to undo', `${d.who || 'The team'} already has your answer. Open the Desk to see it.`], d);
+    return showInfo(
+      ['Too late to undo', `${d.who || 'The team'} already has your answer. Open the Desk to see it.`],
+      d,
+    );
   const body = await readJson(res);
   const o = d.original || {};
   // The original notification again, with fresh buttons (the old ones were spent).
@@ -286,7 +295,8 @@ self.addEventListener('notificationclick', (event) => {
     (async () => {
       if (mode === 'not_now') {
         // Nothing changes on the item and no passkey is ever asked: it is only recorded.
-        if (d.deskItemId) await post('/api/m/desk/not-now', { deskItemId: d.deskItemId, endpoint: await endpointOf() });
+        if (d.deskItemId)
+          await post('/api/m/desk/not-now', { deskItemId: d.deskItemId, endpoint: await endpointOf() });
         return;
       }
       if (mode === 'direct' && link) return answerDirect(d, safeUrl(link));

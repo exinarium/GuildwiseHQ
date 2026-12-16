@@ -372,7 +372,9 @@ describe('answering from a notification', () => {
   it('Not now only records it: nothing opens', async () => {
     const { sw, calls } = await shownFor(routine);
     await click(sw, 'not_now');
-    expect(calls).toEqual([{ url: '/api/m/desk/not-now', body: { deskItemId: 'i1', endpoint: 'https://push/e1' } }]);
+    expect(calls).toEqual([
+      { url: '/api/m/desk/not-now', body: { deskItemId: 'i1', endpoint: 'https://push/e1' } },
+    ]);
     expect(sw.openWindow).not.toHaveBeenCalled();
   });
 
@@ -414,7 +416,11 @@ describe('answering from a notification', () => {
         'Already decided',
         'Somebody decided this already. Open the Desk to see how.',
       ],
-      [async () => Promise.reject(new Error('offline')), 'Not answered', 'You are offline. Nothing was answered.'],
+      [
+        async () => Promise.reject(new Error('offline')),
+        'Not answered',
+        'You are offline. Nothing was answered.',
+      ],
     ];
     for (const [reply, title, body] of cases) {
       const { sw } = await shownFor(routine, reply);

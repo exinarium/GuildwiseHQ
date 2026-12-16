@@ -48,7 +48,9 @@ describe('Answer from notifications', () => {
     expect(sw).not.toBeChecked();
     expect(screen.getByText('Answer from notifications')).toBeInTheDocument();
     expect(screen.getByText('Routine decisions')).toBeInTheDocument();
-    expect(screen.getByTestId('answer-from-notifications-empty')).toHaveTextContent('On once you add a phone.');
+    expect(screen.getByTestId('answer-from-notifications-empty')).toHaveTextContent(
+      'On once you add a phone.',
+    );
   });
 
   it('a phone added: on by default, and turning it off is saved', async () => {

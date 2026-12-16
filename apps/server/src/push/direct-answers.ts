@@ -102,7 +102,9 @@ async function deviceOf(
 /** Who carries on once the answer is given: the asking agent, or the team. */
 async function whoCarriesOn(ctx: Ctx, item: Row): Promise<string> {
   if (!item.asked_by_agent_id) return 'The team';
-  const a = await one<{ name: string }>(ctx.pool, 'SELECT name FROM agents WHERE id=$1', [item.asked_by_agent_id]);
+  const a = await one<{ name: string }>(ctx.pool, 'SELECT name FROM agents WHERE id=$1', [
+    item.asked_by_agent_id,
+  ]);
   return a?.name ?? 'The team';
 }
 
@@ -146,62 +148,73 @@ export async function applyDirectAnswer(
 
   const deadline = new Date(now.getTime() + ANSWER_UNDO_WINDOW_MS);
   const pendingId = randomUUID();
-  const done = await withAppendTx(ctx.pool, async (tx): Promise<{ item: Row } | { refusal: [string, HttpError] }> => {
-    const item = await one(
-      tx,
-      `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy
+  const done = await withAppendTx(
+    ctx.pool,
+    async (tx): Promise<{ item: Row } | { refusal: [string, HttpError] }> => {
+      const item = await one(
+        tx,
+        `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy
          FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id WHERE d.id=$1 FOR UPDATE OF d`,
-      [t.desk_item_id],
-    );
-    // Every refusal from here on spends the token: a refused attempt cannot be tried again with it.
-    const spend = () =>
-      tx.query(`UPDATE desk_action_tokens SET used_at=$2 WHERE id=$1 AND used_at IS NULL AND expires_at > $2`, [
-        t.id,
-        now,
-      ]);
-    const no = async (code: string, err: HttpError) => {
-      await spend();
-      return { refusal: [code, err] as [string, HttpError] };
-    };
-    if (!item) return no('missing', notFound('desk item not found', 'missing'));
-    if (item.status !== 'open')
-      return no('already_answered', conflict('already_answered', 'somebody decided this already'));
-    if (!(await mayAct(ctx, user.id, item)))
-      return no('not_allowed', new HttpError(403, 'not_allowed', 'you can no longer answer this item'));
-    const refusal = directRefusal(item, t.action);
-    if (refusal === 'passkey_level')
-      return no(
-        'passkey_level',
-        new HttpError(403, 'passkey_level', 'this decision needs your passkey: open it on your phone or computer'),
+        [t.desk_item_id],
       );
-    if (refusal) return no(refusal, conflict(refusal, 'this answer cannot be given from a notification'));
-    const held = await one(tx, `SELECT 1 FROM desk_pending_answers WHERE desk_item_id=$1 AND state='pending'`, [
-      item.id,
-    ]);
-    if (held) return no('pending', conflict('pending', 'an answer to this item is already waiting to be sent'));
-    const spent = await spend();
-    if (!spent.rowCount) return { refusal: ['used', conflict('link_used', 'this button was already used')] };
-    await tx.query(
-      `INSERT INTO desk_pending_answers (id, org_id, desk_item_id, user_id, token_id, action, answer_label,
+      // Every refusal from here on spends the token: a refused attempt cannot be tried again with it.
+      const spend = () =>
+        tx.query(
+          `UPDATE desk_action_tokens SET used_at=$2 WHERE id=$1 AND used_at IS NULL AND expires_at > $2`,
+          [t.id, now],
+        );
+      const no = async (code: string, err: HttpError) => {
+        await spend();
+        return { refusal: [code, err] as [string, HttpError] };
+      };
+      if (!item) return no('missing', notFound('desk item not found', 'missing'));
+      if (item.status !== 'open')
+        return no('already_answered', conflict('already_answered', 'somebody decided this already'));
+      if (!(await mayAct(ctx, user.id, item)))
+        return no('not_allowed', new HttpError(403, 'not_allowed', 'you can no longer answer this item'));
+      const refusal = directRefusal(item, t.action);
+      if (refusal === 'passkey_level')
+        return no(
+          'passkey_level',
+          new HttpError(
+            403,
+            'passkey_level',
+            'this decision needs your passkey: open it on your phone or computer',
+          ),
+        );
+      if (refusal) return no(refusal, conflict(refusal, 'this answer cannot be given from a notification'));
+      const held = await one(
+        tx,
+        `SELECT 1 FROM desk_pending_answers WHERE desk_item_id=$1 AND state='pending'`,
+        [item.id],
+      );
+      if (held)
+        return no('pending', conflict('pending', 'an answer to this item is already waiting to be sent'));
+      const spent = await spend();
+      if (!spent.rowCount)
+        return { refusal: ['used', conflict('link_used', 'this button was already used')] };
+      await tx.query(
+        `INSERT INTO desk_pending_answers (id, org_id, desk_item_id, user_id, token_id, action, answer_label,
          subscription_id, device_label, created_at, deadline, state)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')`,
-      [
-        pendingId,
-        t.org_id,
-        item.id,
-        user.id,
-        t.id,
-        t.action,
-        labelOf(item, t.action),
-        device.deviceId,
-        device.deviceLabel,
-        now,
-        deadline,
-      ],
-    );
-    await audit(ctx, { ...base, outcome: 'applied', pendingId, undoUntil: deadline }, user.id, tx);
-    return { item };
-  });
+        [
+          pendingId,
+          t.org_id,
+          item.id,
+          user.id,
+          t.id,
+          t.action,
+          labelOf(item, t.action),
+          device.deviceId,
+          device.deviceLabel,
+          now,
+          deadline,
+        ],
+      );
+      await audit(ctx, { ...base, outcome: 'applied', pendingId, undoUntil: deadline }, user.id, tx);
+      return { item };
+    },
+  );
   if ('refusal' in done) return refuse(done.refusal[0], done.refusal[1]);
   return {
     pendingId,
@@ -253,12 +266,18 @@ export async function undoDirectAnswer(
   const refuse = async (reason: string, err: HttpError): Promise<never> => {
     await audit(
       ctx,
-      { ...pendingBase(p), outcome: 'refused', reason, attemptedBy: user.id !== p.user_id ? user.id : undefined },
+      {
+        ...pendingBase(p),
+        outcome: 'refused',
+        reason,
+        attemptedBy: user.id !== p.user_id ? user.id : undefined,
+      },
       user.id,
     ).catch((e) => ctx.log.warn({ err: e }, 'audit failed'));
     throw err;
   };
-  if (p.user_id !== user.id) return refuse('wrong_user', forbidden('this answer was given by another person'));
+  if (p.user_id !== user.id)
+    return refuse('wrong_user', forbidden('this answer was given by another person'));
   const now = ctx.clock.now();
   const undone = await withAppendTx(ctx.pool, async (tx) => {
     const r = await tx.query(
@@ -294,15 +313,23 @@ export async function notNow(
   deskItemId: string,
   opts: { endpoint?: string | undefined; userAgent?: string | undefined } = {},
 ): Promise<{ ok: true }> {
-  const item = await one(ctx.pool, `SELECT d.id, d.org_id FROM desk_items d WHERE d.id = $2 AND ${DESK_VISIBLE}`, [
-    user.id,
-    deskItemId,
-  ]);
+  const item = await one(
+    ctx.pool,
+    `SELECT d.id, d.org_id FROM desk_items d WHERE d.id = $2 AND ${DESK_VISIBLE}`,
+    [user.id, deskItemId],
+  );
   if (!item) throw notFound('desk item not found');
   const device = await deviceOf(ctx, user.id, opts.endpoint, opts.userAgent);
   await audit(
     ctx,
-    { orgId: item.org_id, deskItemId: item.id, userId: user.id, action: 'not_now', outcome: 'not_now', device },
+    {
+      orgId: item.org_id,
+      deskItemId: item.id,
+      userId: user.id,
+      action: 'not_now',
+      outcome: 'not_now',
+      device,
+    },
     user.id,
   );
   return { ok: true };
@@ -312,10 +339,16 @@ export async function notNow(
 class PendingGone extends Error {}
 
 const FAILED_WORDS: Record<string, { title: string; body: string }> = {
-  already_answered: { title: 'Already decided', body: 'Somebody decided this already. Open the Desk to see how.' },
+  already_answered: {
+    title: 'Already decided',
+    body: 'Somebody decided this already. Open the Desk to see how.',
+  },
   passkey_level: { title: 'Needs your passkey', body: 'Open it on your phone or computer to decide.' },
 };
-const NOT_ANSWERED = { title: 'Not answered', body: 'You can no longer answer this. Open the Desk to see it.' };
+const NOT_ANSWERED = {
+  title: 'Not answered',
+  body: 'You can no longer answer this. Open the Desk to see it.',
+};
 
 async function settleFailed(ctx: Ctx, p: PendingRow, reason: string, notify: boolean): Promise<void> {
   const r = await ctx.pool.query(
@@ -379,7 +412,8 @@ async function deliverOne(ctx: Ctx, p: PendingRow): Promise<void> {
   } catch (err) {
     if (err instanceof PendingGone) return;
     if (err instanceof HttpError) {
-      const reason = err.code === 'forbidden' ? 'not_allowed' : err.code === 'not_found' ? 'missing' : err.code;
+      const reason =
+        err.code === 'forbidden' ? 'not_allowed' : err.code === 'not_found' ? 'missing' : err.code;
       return settleFailed(ctx, p, reason, true);
     }
     ctx.log.error({ err, id: p.id }, 'held answer delivery failed');

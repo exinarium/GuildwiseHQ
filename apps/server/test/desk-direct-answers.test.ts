@@ -196,7 +196,9 @@ describe('the setting', () => {
     expect((await q('SELECT used_at FROM desk_action_tokens'))[0]?.used_at ?? null).toBeNull();
     expect((await audits(id)).at(-1)).toMatchObject({ outcome: 'refused', reason: 'setting_off' });
     // the confirm page still works with the same link
-    const applied = await t.req('POST', `/api/m/desk/${encodeURIComponent(token)}/apply`, { cookie: owner.cookie });
+    const applied = await t.req('POST', `/api/m/desk/${encodeURIComponent(token)}/apply`, {
+      cookie: owner.cookie,
+    });
     expect(applied.status).toBe(200);
     expect(await itemStatus(id)).not.toBe('open');
     send.mockClear();
@@ -211,7 +213,12 @@ describe('answering from the notification', () => {
     const r = await direct(token, owner.cookie, endpoint);
     expect(r.status).toBe(200);
     const body = r.body;
-    expect(body).toMatchObject({ deskItemId: id, outcome: 'approved', actionLabel: 'Approve', who: 'The team' });
+    expect(body).toMatchObject({
+      deskItemId: id,
+      outcome: 'approved',
+      actionLabel: 'Approve',
+      who: 'The team',
+    });
     expect(body.undoToken).toBeTruthy();
     expect(await itemStatus(id)).toBe('open');
     expect(await answerEvents(id)).toBe(0);
@@ -317,9 +324,9 @@ describe('the server refuses (each audited with its reason)', () => {
       expect(r.body.error.code).toBe('passkey_level');
       expect(await itemStatus(id)).toBe('open');
       expect(await q('SELECT 1 FROM desk_pending_answers WHERE desk_item_id=$1', [id])).toHaveLength(0);
-      expect((await q('SELECT used_at FROM desk_action_tokens WHERE desk_item_id=$1', [id]))[0]?.used_at).not.toBe(
-        null,
-      );
+      expect(
+        (await q('SELECT used_at FROM desk_action_tokens WHERE desk_item_id=$1', [id]))[0]?.used_at,
+      ).not.toBe(null);
       expect((await audits(id)).at(-1)).toMatchObject({ outcome: 'refused', reason: 'passkey_level' });
       t.clock.advance(ANSWER_UNDO_WINDOW_MS);
       await deliverDuePendingAnswers(ctx());
@@ -345,8 +352,11 @@ describe('the server refuses (each audited with its reason)', () => {
   it("another person's token: refused and left unspent", async () => {
     const { id, token } = await routineApprove();
     expect((await direct(token, member.cookie)).status).toBe(403);
-    expect((await q('SELECT used_at FROM desk_action_tokens WHERE desk_item_id=$1 AND action=$2', [id, 'approve']))[0]
-      ?.used_at ?? null).toBeNull();
+    expect(
+      (
+        await q('SELECT used_at FROM desk_action_tokens WHERE desk_item_id=$1 AND action=$2', [id, 'approve'])
+      )[0]?.used_at ?? null,
+    ).toBeNull();
     expect((await audits(id)).at(-1)).toMatchObject({
       outcome: 'refused',
       reason: 'wrong_user',
@@ -356,7 +366,9 @@ describe('the server refuses (each audited with its reason)', () => {
 
   it('signed out: 401, so the worker opens the confirm page', async () => {
     const { token } = await routineApprove();
-    expect((await t.req('POST', `/api/m/desk/${encodeURIComponent(token)}/direct`, { body: {} })).status).toBe(401);
+    expect(
+      (await t.req('POST', `/api/m/desk/${encodeURIComponent(token)}/direct`, { body: {} })).status,
+    ).toBe(401);
   });
 
   it('an item answered on the Desk first', async () => {
@@ -373,12 +385,17 @@ describe('the server refuses (each audited with its reason)', () => {
   it('answered on the Desk by the same person during the window: not sent, no follow-up push', async () => {
     const { id, token } = await routineApprove();
     await direct(token, owner.cookie);
-    await t.req('POST', `/api/desk/${id}/resolve`, { cookie: owner.cookie, body: { resolution: 'rejected' } });
+    await t.req('POST', `/api/desk/${id}/resolve`, {
+      cookie: owner.cookie,
+      body: { resolution: 'rejected' },
+    });
     send.mockClear();
     t.clock.advance(ANSWER_UNDO_WINDOW_MS);
     await deliverDuePendingAnswers(ctx());
     expect(await answerEvents(id)).toBe(1);
-    expect((await q(`SELECT state, reason FROM desk_pending_answers WHERE desk_item_id=$1`, [id]))[0]).toMatchObject({
+    expect(
+      (await q(`SELECT state, reason FROM desk_pending_answers WHERE desk_item_id=$1`, [id]))[0],
+    ).toMatchObject({
       state: 'failed',
       reason: 'already_answered',
     });
@@ -389,7 +406,9 @@ describe('the server refuses (each audited with its reason)', () => {
   it('a person no longer allowed when the window closes: not sent, audited, told', async () => {
     await subscribe(member, ANDROID);
     const id = await approval({ addresseeUserId: member.id });
-    const a = payloads().at(-1).actions.find((x: any) => x.action === 'approve');
+    const a = payloads()
+      .at(-1)
+      .actions.find((x: any) => x.action === 'approve');
     expect((await direct(tokenOf(a.url), member.cookie)).status).toBe(200);
     await q(`UPDATE users SET status='deactivated' WHERE id=$1`, [member.id]);
     t.clock.advance(ANSWER_UNDO_WINDOW_MS);
