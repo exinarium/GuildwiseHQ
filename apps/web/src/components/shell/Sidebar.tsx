@@ -184,7 +184,7 @@ export function SidebarBody({
   headerSlot?: React.ReactNode;
   /** The organization switcher, above the project switcher. */
   orgSlot?: React.ReactNode;
-  /** The "Get started" checklist button, above the footer links. */
+  /** The "Setup not finished" link to the setup hub, above the footer links. */
   setupSlot?: React.ReactNode;
   /** The whole column scrolls as one (the phone's full-screen menu) instead of only the link list between a fixed top and bottom. */
   flowing?: boolean;

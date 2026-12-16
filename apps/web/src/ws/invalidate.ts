@@ -100,7 +100,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
     case 'shift':
       return [['card'], ['agents'], ['board'], ['hr'], ['metrics'], ['workstations']];
     case 'agent':
-      return [['agents'], ['board'], ['card'], ['hr'], ['roles']];
+      return [['agents'], ['board'], ['card'], ['hr'], ['roles'], ['setup-checklist']];
     case 'role':
     case 'workflow':
     case 'departments':
@@ -115,6 +115,8 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['card'],
         ['relay'],
         ['storage'],
+        // pairing, connect, AI and code sign-ins: the setup hub's steps
+        ['setup-checklist'],
       ];
     case 'form':
       // FormPublished / FormClientLink* / FormSubmitted stream as form-<formId>
@@ -160,6 +162,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['phases'],
         ['interests'],
         ['digest'],
+        ['setup-checklist'],
       ];
     case 'org':
       // Organization events reach Members payload-stripped: refetch everything that depends on the organization.
@@ -178,6 +181,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['roles'],
         ['reporting'],
         ['platform'],
+        ['setup-checklist'],
       ];
     case 'user':
     case 'invitation':

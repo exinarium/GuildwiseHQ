@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router';
 import { useInterests } from './api/queries/interests.ts';
 import { useProjects } from './api/queries/projects.ts';
+import { useSetupChecklist } from './api/queries/setup.ts';
 import { DevOnly } from './components/DevOnly.tsx';
 import { RequireAuth } from './components/Layout.tsx';
 import { PlatformShell } from './components/platform/PlatformShell.tsx';
@@ -37,6 +38,7 @@ import { ForgotPassword } from './pages/ForgotPassword.tsx';
 import { FormBuilderPage } from './pages/FormBuilderPage.tsx';
 import { Forms } from './pages/Forms.tsx';
 import { Help, PlatformHelp } from './pages/Help.tsx';
+import { Home } from './pages/Home.tsx';
 import { IntakeNew, IntakeView } from './pages/Intake.tsx';
 import { BatchView } from './pages/IntakeBatch.tsx';
 import { Integrations, IntegrationsIndex } from './pages/Integrations.tsx';
@@ -77,15 +79,22 @@ import { Releases } from './pages/Releases.tsx';
 import { ResearchTab } from './pages/ResearchTab.tsx';
 import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
+import { SetupHub } from './pages/SetupHub.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
 import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
 import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
 import { Workstations } from './pages/Workstations.tsx';
 
-function Home() {
+/**
+ * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else to their last board, or
+ * the projects page.
+ */
+export function RootRedirect() {
   const projects = useProjects();
-  if (projects.isPending) return <PageSkeleton label="Loading" />;
+  const setup = useSetupChecklist();
+  if (projects.isPending || setup.isPending) return <PageSkeleton label="Loading" />;
+  if (setup.data?.hub?.landOnStart) return <Navigate to="/start" replace />;
   const last = getLastProjectKey();
   const key = projects.data?.find((p) => p.key === last)?.key ?? projects.data?.[0]?.key;
   return <Navigate to={key ? `/p/${key}/board` : '/projects'} replace />;
@@ -126,7 +135,8 @@ export const routes = [
     element: <RequireAuth />,
     errorElement: <RouteError />,
     children: [
-      { path: '/', element: <Home /> },
+      { path: '/', element: <RootRedirect /> },
+      { path: '/home', element: <Home /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
       { path: '/p/:projectKey/board', element: <Board /> },
@@ -214,6 +224,12 @@ export const routes = [
       { path: '/intake/batches/:id', element: <BatchView /> },
       { path: '/intake/:id', element: <IntakeView /> },
     ],
+  },
+  // The setup hub: signed in, but in its own first-run frame (no shell).
+  {
+    element: <RequireAuth bare />,
+    errorElement: <RouteError />,
+    children: [{ path: '/start', element: <SetupHub /> }],
   },
   {
     element: <RequireAuth platform />,
