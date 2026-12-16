@@ -60,6 +60,12 @@ const tryConfig = (path: string): RunnerConfig | undefined => {
   }
 };
 
+/** `AOM_DOCTOR_TIMEOUT_SCALE` (tests only): shortens the new checks' timeouts, between 0.01 and 1. */
+const timeoutScale = (raw: string | undefined): { timeoutScale?: number } => {
+  const n = Number(raw);
+  return raw && Number.isFinite(n) && n >= 0.01 && n < 1 ? { timeoutScale: n } : {};
+};
+
 /** The real computer: every probe of `evaluateDoctor`. */
 export function realDoctorProbes(o: {
   root: string;
@@ -129,6 +135,7 @@ export function realDoctorProbes(o: {
     otherConfig: (p) => tryConfig(entryConfigPath(o.root, p)),
     otherDir: (p) => entryDir(o.root, p),
 
+    ...timeoutScale(process.env.AOM_DOCTOR_TIMEOUT_SCALE),
     freeBytes: () => freeBytes(paths.root),
     gitConnections: async () => {
       const forge = env().env.forge;
