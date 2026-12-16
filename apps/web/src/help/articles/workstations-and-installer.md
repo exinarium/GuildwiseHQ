@@ -74,6 +74,8 @@ Agents use the tools found under your home (several .NET SDKs, Node, Go, Python,
 
 **Default: WSL2** (recommended). Install the runner inside a WSL2 Ubuntu distribution and follow the Linux instructions. The installer turns on WSL2 for you; you just follow the steps. Windows may ask to restart, possibly more than once, and you run the command again if the installer does not open by itself. WSL2 needs virtualization turned on in the BIOS/UEFI: see [Installer troubleshooting](/help/install-troubleshooting#windows-virtualization). Agents run sandboxed inside WSL2 just like on Linux.
 
+**Office work only** (when the Linux feature cannot run). A Windows PC with no administrator rights, or with virtualization switched off, can still run business agents on an AI API key, with no access to files or tools and no shell. It cannot take code projects, repositories or code roles; Guildwise explains what is needed instead. The Workstations page marks it **Office work only**. Run setup again once the Linux feature works and the same workstation becomes a full one. See [Office work only](/help/install-troubleshooting#office-work-only).
+
 **Native Windows** (not recommended) cannot sandbox agents. Agents run without an OS sandbox and could read your SSH keys. The workstation shows an amber warning that cannot be dismissed. If you must run natively, set `"sandbox": "best_effort"` in the runner config.
 
 For vault SSH keys on Windows, ensure git can find them (OpenSSH or PuTTY with Pageant).

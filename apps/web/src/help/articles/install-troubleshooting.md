@@ -21,7 +21,7 @@ Say yes. Turning on WSL2 (Linux inside Windows) can need more than one restart (
 
 ## It says virtualization is off in the BIOS/UEFI (Windows) {#windows-virtualization}
 
-WSL2 runs Ubuntu in a small virtual machine, so the PC must have virtualization turned on in its firmware. The installer stops at step 2 and says so when it is off. Open the BIOS/UEFI settings while the PC starts (often F2, F10, F12 or Del), or in Windows go to Settings > System > Recovery > Advanced start-up > UEFI firmware settings. Turn on **Intel VT-x** / **Virtualization Technology**, or **AMD SVM** / **AMD-V**, save, restart and run the installer command again. If the setting is on and it still stops, run `bcdedit /set hypervisorlaunchtype auto` in an administrator PowerShell and restart. On a virtual machine, turn on nested virtualization in its host. A PC with no such setting may have a processor that cannot run WSL2.
+WSL2 runs Ubuntu in a small virtual machine, so the PC must have virtualization turned on in its firmware. The installer stops at step 2 and says so when it is off. Open the BIOS/UEFI settings while the PC starts (often F2, F10, F12 or Del), or in Windows go to Settings > System > Recovery > Advanced start-up > UEFI firmware settings. Turn on **Intel VT-x** / **Virtualization Technology**, or **AMD SVM** / **AMD-V**, save, restart and run the installer command again. If the setting is on and it still stops, run `bcdedit /set hypervisorlaunchtype auto` in an administrator PowerShell and restart. On a virtual machine, turn on nested virtualization in its host. A PC with no such setting may have a processor that cannot run WSL2. If you cannot turn it on, the PC can still do [office work only](#office-work-only).
 
 ## Ubuntu asks me for a user name and password (Windows) {#ubuntu-user}
 
@@ -33,7 +33,18 @@ The runner starts by itself from a systemd service. On Windows the installer swi
 
 ## It says I need administrator rights {#administrator-rights}
 
-Installing git, bubblewrap and socat uses your administrator (sudo) password once. Ask whoever manages your computer to install them, or to add you to the sudoers, and run the command again.
+Installing git, bubblewrap and socat uses your administrator (sudo) password once. Ask whoever manages your computer to install them, or to add you to the sudoers, and run the command again. On a Windows PC where you cannot get administrator rights at all, the PC can still do [office work only](#office-work-only).
+
+## Office work only (Windows without the Linux feature) {#office-work-only}
+
+Some Windows PCs cannot run the Linux feature (WSL2): you have no administrator rights to turn it on, or virtualization is switched off and cannot be switched on. Such a PC can still be a workstation that does **office work only**:
+
+- **What it does:** business agents (front desk, follow-up, billing and the other business roles) that write, research and answer. They think with an AI API key, pay per use, from any provider.
+- **What it cannot do:** agents there have no access to files or tools on the PC and no shell. No coding tool (Claude Code, Codex, Gemini CLI) and no sandbox runs there. Code projects, repositories and code roles are not available on it: when you try, Guildwise explains what is needed instead of failing, and no code card is ever sent to it. Integrations that need tools (mail and others) do not run there either.
+- **Your key stays on the PC.** The runner stores it on the PC only. Guildwise never receives or stores it and never calls a model for your organization.
+- On the **Workstations** page the PC shows **Office work only**, with the reason and a link to the fix.
+
+**Moving to full setup later:** get administrator rights, or turn virtualization on in the BIOS/UEFI (see [virtualization is off](#windows-virtualization)), then run setup again on the same PC. When it finishes, the same workstation is no longer office only, and it gets its DevOps engineer. The API key stays in the old office runner: add it again under Model providers if you want it.
 
 ## git is too old {#git-too-old}
 

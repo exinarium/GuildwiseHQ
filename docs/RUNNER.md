@@ -115,6 +115,23 @@ start-up before the repository scan. Non-empty files are never removed.
 `guildwise-runner doctor` prints the sandbox state and, on native Windows, these steps again. The Workstations page shows an
 amber warning for any workstation whose runtime reports `unsandboxed`, and why when it reports `unavailable`.
 
+### Office work only (native Windows, no WSL)
+
+A Windows PC that cannot run WSL2 (no administrator rights, or virtualization off) can run the runner natively in
+office mode: `"mode": "office"` in `config.json`, with `"officeReason"` one of `no_admin`, `virtualization_off` or
+`linux_feature_failed`. This is not the unsandboxed option below: in office mode **no Claude Code runs at all**.
+
+- `buildAdapters` builds only the `direct-model` runtime (the API-key, model-only runtime). No coding CLI (Claude Code,
+  Codex, Gemini CLI, opencode), no mock and no sandbox is built, even when those binaries are on PATH. Agents there
+  have no file, edit or shell tool by construction.
+- The hello announces the `office-only` capability and no `runs:*` capabilities. The server records the workstation as
+  `mode: office` (also sent at pairing as `mode`/`officeReason`, accepted only from a `win32` platform), hires no
+  DevOps engineer for it, refuses code roles and the coding runtimes there with `409 office_only_workstation`, and the
+  dispatcher gives it only cards with no repository, no environment and no required capability.
+- The provider key is stored by the runner on the PC only (its provider store); it never goes to the server.
+- Upgrade: run setup again in full mode once WSL2 works. The hello without `office-only` sets the workstation back to
+  `full` and hires its DevOps engineer.
+
 ### Native Windows (unsandboxed, not recommended)
 
 Native Windows cannot sandbox agents. With the default `sandbox: "required"` the `claude-code` runtime reports
