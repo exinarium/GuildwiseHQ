@@ -25,6 +25,7 @@ export const PAGE_HELP_ALIAS: Record<string, string> = {
   '/journeys/:id': '/journeys',
   '/journeys/instances/:id': '/journeys',
   '/workstations/:id/integrations': '/integrations',
+  '/start/ai': '/integrations',
   '/ceo-chat/:threadId': '/ceo-chat',
   '/help/glossary': '/help',
   '/help/:slug': '/help',

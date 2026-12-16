@@ -14,6 +14,7 @@ import {
 } from '../../api/queries/integrations.ts';
 import { Button, TextInput } from '../../components/ui.tsx';
 import { sealIntegration } from '../../lib/runner-seal.ts';
+import { newId } from '../../lib/secure.ts';
 import {
   foundOffer,
   mainStatus,
@@ -34,8 +35,6 @@ const safeUrl = (raw: string | undefined): string | null => {
     return null;
   }
 };
-
-const uuid = (): string => crypto.randomUUID();
 
 /**
  * "Sign in to your AI" (`/start/ai`, boards fr-12, fr-13, fr-14). The runner does the work on the computer: it starts the
@@ -114,7 +113,7 @@ export function AiSignInScreen({
     setError(null);
     const s = mainStatus(statuses, provider);
     if ((provider === 'claude' || provider === 'chatgpt') && needsInstall(s)) {
-      const requestId = uuid();
+      const requestId = newId();
       try {
         await install.mutateAsync({ requestId, kind: provider === 'claude' ? 'claude-code' : 'codex' });
         dispatch({ type: 'install_started', provider, requestId });
@@ -413,7 +412,7 @@ function KeyDialog({
   const save = async () => {
     if (!data.key || !value.trim()) return;
     setError(null);
-    const id = uuid();
+    const id = newId();
     const kind = PROVIDER_KIND[provider];
     try {
       const envelope = await sealIntegration({
