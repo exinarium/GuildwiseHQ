@@ -205,9 +205,8 @@ const standingOrderRec = () =>
 describe('a business org: the main pages never say Vault, Ledger or standing order', () => {
   it('the sidebar, the breadcrumbs and the command entries', () => {
     const t = ORG_TERMS.business;
-    const labels = buildNav({ projectKey: 'APP', canManage: true, business: true, terms: t })
-      .sections.flatMap((s) => s.items)
-      .map((i) => i.label);
+    const nav = buildNav({ projectKey: 'APP', canManage: true, business: true, terms: t });
+    const labels = [...nav.sections.flatMap((s) => s.items), ...nav.footer, ...nav.moved].map((i) => i.label);
     expect(labels).toEqual(expect.arrayContaining(['Rules & decisions', 'Knowledge']));
     for (const l of labels) expect(l).not.toMatch(FORBIDDEN);
     for (const p of ['/ledger', '/settings/vaults'])
@@ -397,9 +396,8 @@ describe('a dev org: the old words are unchanged', () => {
     expect(screen.getByText('Project vault')).toBeInTheDocument();
   });
   it("the nav and breadcrumbs without terms are today's", () => {
-    const labels = buildNav({ projectKey: 'APP', canManage: true })
-      .sections.flatMap((s) => s.items)
-      .map((i) => i.label);
+    const nav = buildNav({ projectKey: 'APP', canManage: true });
+    const labels = [...nav.sections.flatMap((s) => s.items), ...nav.footer, ...nav.moved].map((i) => i.label);
     expect(labels).toEqual(expect.arrayContaining(['Ledger', 'Vaults']));
     expect(crumbsFor('/ledger', '', [])).toEqual([{ label: 'Knowledge' }, { label: 'Ledger' }]);
     expect(crumbsFor('/settings/vaults', '', [])).toEqual([{ label: 'Knowledge' }, { label: 'Vaults' }]);

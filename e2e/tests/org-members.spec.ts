@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { ADMIN, BASE_URL, NEWORG, ORGMEM } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
+import { openFromSettings } from '../support/ui.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -18,7 +19,7 @@ test('the Owner invites a Member, who sees the organization read-only; the Owner
 }) => {
   await deleteMailFor(ORGMEM.email);
   await signIn(page, ADMIN);
-  await page.getByRole('link', { name: 'Organization', exact: true }).click();
+  await openFromSettings(page, 'organization');
   await page.getByRole('tab', { name: 'Members' }).click();
   await page.getByTestId('invite-member').click();
   await page.getByRole('dialog').getByLabel('Email').fill(ORGMEM.email);

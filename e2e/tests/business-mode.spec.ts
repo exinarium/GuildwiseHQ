@@ -84,8 +84,8 @@ test('setup: a new organization defaults to the Software view; project BIZ with 
   repoId = (await add.json()).repos[0].id;
   const h = await hire('Kenji', 'builder');
   expect(h.status(), await h.text()).toBe(201);
-  await page.goto('/projects');
-  await expect(page.getByTestId('nav-releases')).toBeVisible();
+  await page.goto('/settings');
+  await expect(page.getByTestId('settings-link-releases')).toBeVisible();
 });
 
 test('the default view switches to Business at once although a repository and a builder exist, and only the preference is recorded', async () => {
@@ -106,11 +106,11 @@ test('the default view switches to Business at once although a repository and a 
 });
 
 test('in the Business view test environments and releases are tucked away with a gentle note; workstations and Ask for technical help stay', async () => {
-  await page.goto('/projects');
+  await page.goto('/settings');
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
-  await expect(page.getByTestId('nav-releases')).toHaveCount(0);
-  await expect(page.getByTestId('nav-organization')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Workstations' }).first()).toBeVisible();
+  await expect(page.getByTestId('settings-link-releases')).toHaveCount(0);
+  await expect(page.getByTestId('settings-link-organization')).toBeVisible();
+  await expect(page.getByTestId('settings-link-workstations')).toBeVisible();
   await expect(page.getByTestId('ask-devops-button')).toBeVisible();
   await expect(page.getByTestId('ask-devops-button')).toHaveAttribute('aria-label', 'Ask for technical help');
   for (const url of ['/delivery/releases', '/p/BIZ/environments']) {
@@ -156,7 +156,8 @@ test('a member override beats the organization default, from the user menu, and 
   const seq = Number((await q<{ s: number }>('SELECT max(seq) AS s FROM events'))[0]?.s);
   await page.goto('/projects');
   await pickView('dev');
-  await expect(page.getByTestId('nav-releases')).toBeVisible();
+  await page.getByTestId('nav-settings').click();
+  await expect(page.getByTestId('settings-link-releases')).toBeVisible();
   await page.goto('/delivery/releases');
   await expect(page.getByTestId('not-available-business')).toHaveCount(0);
   expect((await (await api.get('/api/org')).json()).viewOverride).toBe('dev');
@@ -164,7 +165,7 @@ test('a member override beats the organization default, from the user menu, and 
   const types = await q<{ type: string }>('SELECT type FROM events WHERE seq > $1', [seq]);
   expect(types.map((t) => t.type)).toEqual(['OrgMemberViewSet']);
   await pickView('default');
-  await expect(page.getByTestId('nav-releases')).toHaveCount(0);
+  await expect(page.getByTestId('settings-link-releases')).toHaveCount(0);
   expect((await viewEvents()).length).toBe(2);
 });
 
@@ -175,8 +176,8 @@ test('switching the default back to the Software view always works and shows eve
   expect((await (await api.get('/api/org')).json()).mode).toBe('dev');
   expect((await modeEvents()).at(-1)?.payload).toMatchObject({ mode: 'dev', previous: 'business' });
 
-  await page.goto('/projects');
-  await expect(page.getByTestId('nav-releases')).toBeVisible();
+  await page.goto('/settings');
+  await expect(page.getByTestId('settings-link-releases')).toBeVisible();
   await page.goto('/delivery/releases');
   await expect(page.getByTestId('not-available-business')).toHaveCount(0);
   await page.goto('/p/BIZ/environments');

@@ -53,17 +53,17 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
   await page.getByTestId('tour-next').click();
   await expect(page.getByTestId('tour-title')).toHaveText('Welcome to Guildwise HQ');
 
-  // the next step lights up the Board entry of the real sidebar
+  // the next step lights up the Home entry of the real sidebar
   await page.getByTestId('tour-next').click();
-  await expect(page.getByTestId('tour-title')).toHaveText('Board');
+  await expect(page.getByTestId('tour-title')).toHaveText('Home');
   await expect(page.getByTestId('tour-spotlight')).toBeVisible();
   const lit = await page.getByTestId('tour-spotlight').boundingBox();
-  const board = await page.locator('[data-tour="nav-board"]').boundingBox();
-  expect(lit && board && lit.x <= board.x && lit.y <= board.y && lit.width >= board.width).toBeTruthy();
+  const home = await page.locator('[data-tour="nav-home"]').boundingBox();
+  expect(lit && home && lit.x <= home.x && lit.y <= home.y && lit.width >= home.width).toBeTruthy();
   await page.getByTestId('tour-next').click();
   await expect(page.getByTestId('tour-title')).toHaveText('Desk');
   await page.getByTestId('tour-back').click();
-  await expect(page.getByTestId('tour-title')).toHaveText('Board');
+  await expect(page.getByTestId('tour-title')).toHaveText('Home');
   await expect.poll(async () => (await tourRow())?.tour_step).toBe(2);
 
   // accessible: a named dialog with its text, and nothing serious for axe
@@ -106,7 +106,7 @@ test('an interrupted tour does not pop up again on the next login; Escape closes
   await page.context().close();
 });
 
-test('Help replays the tour, which walks the whole sidebar and ends by offering Add a workstation', async ({
+test('Help replays the tour, which walks the whole new navigation and ends by offering Add a workstation', async ({
   browser,
 }) => {
   await setTour('dismissed', 3);
@@ -123,18 +123,13 @@ test('Help replays the tour, which walks the whole sidebar and ends by offering 
     await page.getByTestId('tour-next').click();
   }
   for (const title of [
-    'Board',
+    'Home',
     'Desk',
-    'Intake',
     'Projects and phases',
-    'Interests',
-    'Automations',
-    'Agents',
-    'Org chart',
-    'Workstations',
-    'Costs',
-    'Ledger',
-    'Vaults',
+    'Team',
+    'Journeys',
+    'Apps & forms',
+    'Is everything working?',
     'Settings',
     'Search and jump anywhere',
     'What is on this page?',
@@ -150,13 +145,14 @@ test('Help replays the tour, which walks the whole sidebar and ends by offering 
   await page.context().close();
 });
 
-test('the Help centre: entries in the sidebar, the user menu and Ctrl+K, search, an article and the glossary', async ({
+test('the Help centre: entries in Settings, the user menu and Ctrl+K, search, an article and the glossary', async ({
   browser,
 }) => {
   await setTour('completed', 20);
   const page = await signedIn(browser);
   await page.goto('/desk');
-  await page.getByTestId('nav-help').click();
+  await page.getByTestId('nav-settings').click();
+  await page.getByTestId('settings-link-help').click();
   await expect(page).toHaveURL(/\/help$/);
   await expect(page.getByTestId('help-replay-tour')).toHaveText('Replay the tour');
 
@@ -233,7 +229,7 @@ test('on a phone the tour opens the menu for the sidebar steps', async ({ browse
   await expect(tour).toBeVisible();
   await page.getByTestId('tour-next').click();
   await page.getByTestId('tour-next').click();
-  await expect(page.getByTestId('tour-title')).toHaveText('Board');
+  await expect(page.getByTestId('tour-title')).toHaveText('Home');
   await expect(page.getByRole('dialog', { name: 'Main menu' })).toBeVisible();
   await expect(page.getByTestId('tour-spotlight')).toBeVisible();
   // the card stays on screen, and nothing scrolls sideways

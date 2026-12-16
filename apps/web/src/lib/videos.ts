@@ -234,13 +234,14 @@ export function videosForArticle(
 /** The nav id of the sidebar section a page belongs to (the last matching entry is the most specific one). */
 export function navIdForPath(pathname: string): string | null {
   if (pathname.startsWith('/platform')) return 'platform';
-  const { sections, footer } = buildNav({
+  const { sections, footer, moved } = buildNav({
     projectKey: '_',
     hasResearch: true,
     hasEnvironments: true,
     canManage: true,
   });
-  const all = [...sections.flatMap((s) => s.items), ...footer];
+  // the pages that left the main menu come last: the most specific entry wins (Computers over Settings, Backlog over Projects)
+  const all = [...sections.flatMap((s) => s.items), ...footer, ...moved];
   let found: string | null = null;
   for (const e of all) if (isActive(e, pathname)) found = e.id;
   return found;

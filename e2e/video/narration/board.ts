@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Board in the sidebar. Each column is a stage of the workflow, from Spec on the left to Done on the right.',
+        text: 'Open Projects, then your project. Each column is a stage of the workflow, from Spec on the left to Done on the right.',
       },
       {
         id: 'c1-b',

@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Automations in the sidebar. Each automation shows its trigger, the next run and the last run, grouped by project.',
+        text: 'Open Automations from Settings, under More pages. Each automation shows its trigger, the next run and the last run, grouped by project.',
       },
     ],
   },

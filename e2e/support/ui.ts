@@ -29,3 +29,16 @@ export async function saveJourneyInDesigner(page: Page, trigger: () => Promise<v
   // the page has taken the save in (dirty cleared): Save is disabled again
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 }
+
+/**
+ * Open a page that is not in the sidebar the way a user does: the Settings entry, then its link under "More pages".
+ * `id` is the entry's id in the navigation (workstations, organization, ledger, ...). Works on the desktop sidebar;
+ * on a phone open the menu first.
+ */
+export async function openFromSettings(page: Page, id: string): Promise<void> {
+  const link = page.getByTestId(`settings-link-${id}`);
+  if (!(await link.isVisible())) {
+    await page.getByTestId('nav-settings').click();
+  }
+  await link.click();
+}

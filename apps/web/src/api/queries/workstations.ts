@@ -80,13 +80,13 @@ export function useSetWorkstationServing() {
   });
 }
 
-export function useWorkstations(opts: { enabled?: boolean } = {}) {
+export function useWorkstations(opts: { enabled?: boolean; refetchInterval?: number | false } = {}) {
   return useQuery({
     enabled: opts.enabled ?? true,
     queryKey: ['workstations'],
     queryFn: async () => (await get('/workstations', WorkstationsResponseSchema)).workstations,
     // Repo matching (workstation_repos) is an operational projection that emits no event, so poll lightly.
-    refetchInterval: 5000,
+    refetchInterval: opts.refetchInterval ?? 5000,
   });
 }
 
