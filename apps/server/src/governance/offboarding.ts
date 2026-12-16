@@ -279,6 +279,13 @@ export async function runOffboardingIn(
 
   // 1. sessions + 2. tokens + push devices
   await exec(tx, 'DELETE FROM desk_action_tokens WHERE user_id=$1 AND org_id=$2', [userId, orgId]);
+  // answers held for their undo window are never sent for a person who left
+  await exec(
+    tx,
+    `UPDATE desk_pending_answers SET state='failed', settled_at=now(), reason='offboarded'
+      WHERE user_id=$1 AND org_id=$2 AND state='pending'`,
+    [userId, orgId],
+  );
   const signOut = last;
   if (signOut) await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
   if (last) {
