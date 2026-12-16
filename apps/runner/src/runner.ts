@@ -67,6 +67,8 @@ import {
   MENTION_WORK_CAPABILITY,
   normalizeRemoteUrl,
   OFFICE_ONLY_CAPABILITY,
+  OFFICE_ONLY_ERROR,
+  officeRefusal,
   PACK_AUTHORING_CAPABILITY,
   PACK_CREDENTIALS_BOUND_CAPABILITY,
   PACK_SCRIPT_GATE_CAPABILITY,
@@ -1550,7 +1552,8 @@ export class Runner {
       }
       if (this.onWelcomeSecurity(w.requireSignedRunners === true)) return;
       // easy-runner-setup: a runner that never ran setup says so with the exact command
-      if (setupPending(this.authority.policy()))
+      // office work only asks none of the first-time questions (no sandbox, Docker, toolchains or repositories to choose)
+      if (this.opts.config.mode !== 'office' && setupPending(this.authority.policy()))
         this.approvals.needStep({
           key: 'setup',
           kind: 'setup',
@@ -3577,6 +3580,14 @@ export class Runner {
     switch (msg.type) {
       case 'shift.start': {
         if (this.refusedReason) break;
+        // office work only, defence in depth (the server never sends these): no code, DevOps or non-model-only shift runs here
+        {
+          const office = officeShiftRefusal(this.opts.config.mode, msg);
+          if (office) {
+            this.supervisor.refuseStart(msg.shiftId, office);
+            break;
+          }
+        }
         const urls = msg.kind === 'devops' ? devopsRepoUrls(msg.postAs) : payloadRepoUrls(msg);
         const refused = this.tripwireGate(urls, msg.postAs, 'shift start');
         if (refused) this.supervisor.refuseStart(msg.shiftId, refused);
@@ -6137,4 +6148,22 @@ export class Runner {
       done(false, undefined, err instanceof Error ? err.message : String(err));
     }
   }
+}
+
+/**
+ * Office work only: the reason a shift may not start on this computer, or null. Only business shifts with no worktree on the
+ * model-only runtime run here; code, DevOps and any other runtime are refused with the office explanation.
+ */
+export function officeShiftRefusal(
+  mode: 'full' | 'office',
+  msg: {
+    kind: string;
+    worktree: unknown;
+    agent: { runtime: string; isDevops: boolean };
+  },
+): string | null {
+  if (mode !== 'office') return null;
+  if (msg.worktree || msg.kind === 'devops' || msg.agent.isDevops || msg.agent.runtime !== 'direct-model')
+    return `${OFFICE_ONLY_ERROR}: ${officeRefusal('code_role').body}`;
+  return null;
 }

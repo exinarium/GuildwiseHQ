@@ -5,6 +5,7 @@ import { buildAdapters } from '../src/adapters/registry.ts';
 import { RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { officeShiftRefusal } from '../src/runner.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { binHome } from './bin-home.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
@@ -75,5 +76,20 @@ describe('office work only', () => {
         officeReason: 'bored',
       }),
     ).toThrow();
+  });
+});
+
+describe('office work only: shift guard', () => {
+  const base = { kind: 'card', worktree: null, agent: { runtime: 'direct-model', isDevops: false } };
+  it('lets a business shift on the model-only runtime start', () => {
+    expect(officeShiftRefusal('office', base)).toBeNull();
+  });
+  it('refuses code, DevOps and other runtimes with the office explanation', () => {
+    expect(officeShiftRefusal('office', { ...base, worktree: { repoId: 'r' } })).toMatch(/^office_only_workstation/);
+    expect(officeShiftRefusal('office', { ...base, kind: 'devops' })).toMatch(/Linux feature/);
+    expect(officeShiftRefusal('office', { ...base, agent: { runtime: 'claude-code', isDevops: false } })).not.toBeNull();
+  });
+  it('never refuses in full mode', () => {
+    expect(officeShiftRefusal('full', { ...base, worktree: { repoId: 'r' } })).toBeNull();
   });
 });
