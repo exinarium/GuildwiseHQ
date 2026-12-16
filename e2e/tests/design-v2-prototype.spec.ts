@@ -26,7 +26,11 @@ const FILES = [
 ];
 
 test('the design folder holds the 15 design files and the README, nothing else', () => {
-  expect(readdirSync(DIR).filter((n) => !n.startsWith('.')).sort()).toEqual([...FILES, 'README.md'].sort());
+  expect(
+    readdirSync(DIR)
+      .filter((n) => !n.startsWith('.'))
+      .sort(),
+  ).toEqual([...FILES, 'README.md'].sort());
   for (const f of FILES) expect(readFileSync(resolve(DIR, f)).length, f).toBeGreaterThan(0);
   const readme = readFileSync(resolve(DIR, 'README.md'), 'utf8');
   for (const f of FILES) expect(readme, `README lists ${f}`).toContain(f);
@@ -37,7 +41,8 @@ test('the prototype renders and navigates offline over file://', async ({ page }
   const blocked: string[] = [];
   await page.route('**/*', (route) => {
     const url = route.request().url();
-    if (url.startsWith('file://') || url.startsWith('data:') || url.startsWith('about:')) return route.continue();
+    if (url.startsWith('file://') || url.startsWith('data:') || url.startsWith('about:'))
+      return route.continue();
     blocked.push(url);
     return route.abort();
   });
@@ -65,14 +70,23 @@ test('the prototype renders and navigates offline over file://', async ({ page }
   });
   const before = await page.locator('#scroll').innerText();
   await page.locator('#scroll button, #scroll a').first().click();
-  await expect.poll(async () => (await page.locator('#scroll').innerText()) !== before || (await page.evaluate(() => location.hash)) !== '#/welcome').toBe(true);
+  await expect
+    .poll(
+      async () =>
+        (await page.locator('#scroll').innerText()) !== before ||
+        (await page.evaluate(() => location.hash)) !== '#/welcome',
+    )
+    .toBe(true);
 
   expect(errors).toEqual([]);
   // Only the web-font stylesheet may be requested; the prototype works without it.
-  for (const u of blocked) expect(u, 'unexpected network request').toMatch(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//);
+  for (const u of blocked)
+    expect(u, 'unexpected network request').toMatch(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//);
   console.log('blocked requests:', JSON.stringify(blocked));
 
-  expect(createHash('sha256').update(readFileSync(resolve(DIR, 'GW2-prototype.html'))).digest('hex')).toBe(
-    'dc2378793f3f4b32687ebe34ae623f98a742fa0405bcadfea9e34c9dc28b5f86',
-  );
+  expect(
+    createHash('sha256')
+      .update(readFileSync(resolve(DIR, 'GW2-prototype.html')))
+      .digest('hex'),
+  ).toBe('dc2378793f3f4b32687ebe34ae623f98a742fa0405bcadfea9e34c9dc28b5f86');
 });
