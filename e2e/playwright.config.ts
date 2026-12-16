@@ -54,7 +54,11 @@ const config = defineConfig({
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
     { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
     { name: 'desk-level', testMatch: 'desk-level.spec.ts', dependencies: ['pairing'] },
-    { name: 'desk-notification-answers', testMatch: 'desk-notification-answers.spec.ts', dependencies: ['pairing'] },
+    {
+      name: 'desk-notification-answers',
+      testMatch: 'desk-notification-answers.spec.ts',
+      dependencies: ['pairing'],
+    },
     {
       name: 'desk-video-manual-post',
       testMatch: 'desk-video-manual-post.spec.ts',
