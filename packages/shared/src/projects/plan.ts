@@ -68,11 +68,11 @@ export const PlanBuiltWithSchema = z.strictObject({
   chosen: BuiltWithIdSchema,
 });
 
-export const RepoNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/);
+export const PlanRepoNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/);
 export const PlanRepositorySchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('new'), owner: z.string().max(100).nullable(), name: RepoNameSchema }),
+  z.strictObject({ kind: z.literal('new'), owner: z.string().max(100).nullable(), name: PlanRepoNameSchema }),
   z.strictObject({ kind: z.literal('existing'), remote: z.string().min(1).max(300), name: z.string().min(1).max(200) }),
-  z.strictObject({ kind: z.literal('local'), name: RepoNameSchema }),
+  z.strictObject({ kind: z.literal('local'), name: PlanRepoNameSchema }),
   /** A project with no code. */
   z.strictObject({ kind: z.literal('none') }),
 ]);
