@@ -21,6 +21,8 @@ const STATE = join(E2E_DIR, 'github-signin');
 const FAKE_GITHUB = join(STATE, 'github.com');
 /** A user-wide gh config that must stay byte-equal through connect and disconnect. */
 const USER_CONFIG = join(STATE, 'user-config');
+/** The runner's home for this spec (its generated SSH key lands in .ssh here). */
+const USER_HOME = join(STATE, 'home');
 /** gh's current (multi-account) layout, so the user's own gh has nothing to migrate on the old-way status checks. */
 const USER_HOSTS =
   'github.com:\n    oauth_token: gho_userWideTokenMustStay000000000000\n    user: someone\n    users:\n        someone:\n            oauth_token: gho_userWideTokenMustStay000000000000\n';
@@ -90,8 +92,17 @@ case "$1" in
         git init -q --bare -b main "$S/github.com/$3.git"; exit 0;;
       view)
         name="$3"
-        echo "{\\"nameWithOwner\\":\\"$name\\",\\"url\\":\\"https://github.com/$name\\",\\"sshUrl\\":\\"git@github.com:$name.git\\",\\"isPrivate\\":true,\\"databaseId\\":77,\\"id\\":\\"R_77\\",\\"defaultBranchRef\\":null}"; exit 0;;
-      list) echo "[]"; exit 0;;
+        bare="$S/github.com/$name.git"
+        # only what the stand-in created exists on "GitHub"; anything else is GitHub's not-found answer
+        if [ ! -d "$bare" ]; then
+          echo "GraphQL: Could not resolve to a Repository with the name '$name'. (repository)" >&2; exit 1
+        fi
+        empty=true
+        git --git-dir "$bare" rev-parse -q --verify HEAD >/dev/null 2>&1 && empty=false
+        echo "{\\"nameWithOwner\\":\\"$name\\",\\"url\\":\\"https://github.com/$name\\",\\"sshUrl\\":\\"git@github.com:$name.git\\",\\"isPrivate\\":true,\\"isEmpty\\":$empty,\\"owner\\":{\\"login\\":\\"\${name%%/*}\\"},\\"databaseId\\":77,\\"id\\":\\"R_77\\",\\"defaultBranchRef\\":null}"; exit 0;;
+      list)
+        echo '[{"nameWithOwner":"${LOGIN}/notes","url":"https://github.com/${LOGIN}/notes","sshUrl":"git@github.com:${LOGIN}/notes.git","isPrivate":true,"defaultBranchRef":{"name":"main"}},{"nameWithOwner":"e2e-org/tools","url":"https://github.com/e2e-org/tools","sshUrl":"git@github.com:e2e-org/tools.git","isPrivate":true,"defaultBranchRef":{"name":"main"}}]'
+        exit 0;;
     esac;;
 esac
 echo "unknown command: $*" >&2
@@ -140,7 +151,19 @@ function record(): HostRecord | undefined {
  */
 function githubConnection(): Record<string, unknown> {
   const h = record();
-  const base = { provider: 'github', host: 'github.com', checkedAt: new Date().toISOString() };
+  // the SSH facts as the runner reports them (forge/ssh.ts sshInfo): the key it made in its home, once it made one
+  const keyPath = join(USER_HOME, '.ssh', 'aom_github');
+  const ssh = existsSync(`${keyPath}.pub`)
+    ? {
+        ssh: {
+          defaultMethod: 'https',
+          key: 'generated',
+          keyPath,
+          publicKey: readFileSync(`${keyPath}.pub`, 'utf8').trim(),
+        },
+      }
+    : {};
+  const base = { provider: 'github', host: 'github.com', checkedAt: new Date().toISOString(), ...ssh };
   if (!h?.connected) return { ...base, state: 'not_connected' };
   return {
     ...base,
@@ -179,6 +202,72 @@ function doctor(): string {
   return `${r.stdout}${r.stderr}`;
 }
 
+/**
+ * git's credential request for a GitHub repository, answered by the helper the runner sets in its clones
+ * (`guildwise-runner git-credential`, with useHttpPath): what a push or fetch over https asks first.
+ */
+function credential(fullName: string): { code: number | null; out: string; err: string } {
+  const r = spawnSync('node', [paths.runnerBin, 'git-credential', 'get', '--data-dir', HOME], {
+    input: `protocol=https\nhost=github.com\npath=${fullName}.git\n\n`,
+    encoding: 'utf8',
+    env: { ...process.env, AOM_RUNNER_HOME: HOME, AOM_RUNNER_MOCK: '1' },
+    timeout: 60_000,
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+/**
+ * The agent shell guard (the PreToolUse hook every agent's Bash command passes) with the limit section the runner
+ * writes at session start; returns the deny reason, or '' when the command is allowed.
+ */
+function guard(command: string): string {
+  const cfg = join(STATE, 'guard.json');
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      githubLimit: { file: join(HOME, 'github-access.json'), snapshot: null, computer: STATION },
+    }),
+  );
+  const r = spawnSync('node', [join(ROOT, 'apps/runner/dist/aom.mjs'), 'devops-guard'], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: REPO_ROOT }),
+    encoding: 'utf8',
+    env: { ...process.env, AOM_DEVOPS_GUARD: cfg },
+    timeout: 60_000,
+  });
+  expect(r.status, r.stderr).toBe(0);
+  if (!r.stdout.trim()) return '';
+  const out = JSON.parse(r.stdout) as {
+    hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string };
+  };
+  expect(out.hookSpecificOutput.permissionDecision).toBe('deny');
+  return out.hookSpecificOutput.permissionDecisionReason;
+}
+
+/** Picks a limit on the screen (and the repositories for "Repositories I choose") and waits for the computer to keep it. */
+async function setLimit(mode: 'created' | 'chosen' | 'all', pick: string[] = []): Promise<void> {
+  const card = await githubCard();
+  await openConnect(card);
+  const access = card.getByTestId('github-access');
+  await access.getByTestId(`github-limit-${mode}`).check();
+  if (mode === 'chosen') {
+    const picker = access.getByTestId('github-limit-picker');
+    for (const name of pick) {
+      const box = picker.getByRole('checkbox', { name });
+      await expect(box).toBeVisible({ timeout: 60_000 });
+      await box.check();
+    }
+  }
+  await access.getByTestId('github-access-save').click();
+  await waitFor(
+    `the limit is ${mode}`,
+    async () => record(),
+    (h) =>
+      h?.limit.mode === mode &&
+      JSON.stringify(h.limit.repos.map((r) => r.fullName).sort()) === JSON.stringify([...pick].sort()),
+    30_000,
+  );
+}
+
 async function cloneOutcome(repoId: string): Promise<string> {
   const rows = await q<{ payload: unknown }>(
     `SELECT payload FROM events WHERE type='RepoCloneReported' AND payload->>'repoId'=$1 ORDER BY seq DESC LIMIT 1`,
@@ -211,8 +300,11 @@ test.beforeAll(async ({ browser }) => {
   execFileSync('node', [paths.runnerBin, 'repos', 'add', REPO_ROOT, '--data-dir', HOME], {
     env: { ...process.env, AOM_RUNNER_HOME: HOME, AOM_RUNNER_MOCK: '1' },
   });
+  mkdirSync(USER_HOME, { recursive: true });
   startRunner(
     {
+      // the SSH key the runner makes goes to this home's .ssh, never the real one
+      HOME: USER_HOME,
       // a user-wide gh config the runner must never read or change
       XDG_CONFIG_HOME: USER_CONFIG,
       GH_CONFIG_DIR: join(USER_CONFIG, 'gh'),
@@ -457,6 +549,102 @@ test('create under an owner outside the limit is refused; create under the defau
   expect(head.trim()).toBe('first');
 });
 
+const OUTSIDE_CREATED =
+  'is outside where the team may work on GitHub: Only repositories Guildwise creates. Change it in Settings > Code hosting > Guildwise keeps to.';
+
+test('only repositories Guildwise creates: a push or fetch outside the limit gets no sign-in from git, before gh is asked; the created repository gets it', async () => {
+  const before = calls();
+  const out = credential('someone-else/outside');
+  expect(out.code).toBe(1);
+  expect(out.out).toBe('');
+  expect(out.err).toContain(`someone-else/outside ${OUTSIDE_CREATED}`);
+  expect(calls().slice(before.length)).not.toContain('git-credential');
+
+  const mine = credential(`${LOGIN}/made-here`);
+  expect(mine.code, mine.err).toBe(0);
+  expect(mine.out).toContain(`username=${LOGIN}`);
+  expect(calls().slice(before.length)).toContain(`auth git-credential get\tCFG=${PRIVATE_CONFIG}`);
+});
+
+test('only repositories Guildwise creates: an agent shell git push or gh repo clone outside the limit is refused, naming the repository and the limit', async () => {
+  expect(guard('git push https://github.com/someone-else/outside.git HEAD:main')).toContain(
+    `someone-else/outside ${OUTSIDE_CREATED}`,
+  );
+  expect(guard('gh repo clone someone-else/outside')).toContain(`someone-else/outside ${OUTSIDE_CREATED}`);
+  expect(guard(`git clone https://github.com/someone-else/outside.git`)).toContain('repo_limit');
+  // the repository Guildwise created is inside the limit
+  expect(guard(`git -C ${join(REPO_ROOT, 'made-here')} push origin HEAD:main`)).toBe('');
+  expect(guard(`gh repo clone ${LOGIN}/made-here`)).toBe('');
+});
+
+test('repositories I choose: the picker lists the repositories through gh; only the chosen and created ones are allowed for clone, push and create', async () => {
+  await setLimit('chosen', ['e2e-org/tools']);
+  const msg = (name: string) =>
+    `${name} is outside where the team may work on GitHub: Repositories I choose. Change it in Settings > Code hosting > Guildwise keeps to.`;
+  // push / fetch
+  expect(credential('e2e-org/tools').code).toBe(0);
+  expect(credential(`${LOGIN}/made-here`).code).toBe(0);
+  const notes = credential(`${LOGIN}/notes`);
+  expect(notes.code).toBe(1);
+  expect(notes.err).toContain(msg(`${LOGIN}/notes`));
+  // agent shell
+  expect(guard(`git push https://github.com/${LOGIN}/notes.git HEAD:main`)).toContain(msg(`${LOGIN}/notes`));
+  expect(guard('gh repo clone e2e-org/tools')).toBe('');
+  // clone through Guildwise
+  const before = calls();
+  const repoId = await addRepo({ name: 'notes', remoteUrl: `https://github.com/${LOGIN}/notes.git` });
+  const outcome = await waitFor(
+    'the clone is answered',
+    () => cloneOutcome(repoId),
+    (o) => o !== '',
+    60_000,
+  );
+  expect(outcome).toContain(msg(`${LOGIN}/notes`));
+  expect(calls().slice(before.length)).not.toContain('git-credential');
+  expect(existsSync(join(REPO_ROOT, 'notes'))).toBe(false);
+  // create under an owner other than the default one
+  const madeId = await addRepo({
+    name: 'chosen-made',
+    remoteUrl: 'https://github.com/someone-else/chosen-made.git',
+    create: { name: 'someone-else/chosen-made', visibility: 'private' },
+  });
+  const made = await waitFor(
+    'the create is answered',
+    () => cloneOutcome(madeId),
+    (o) => o !== '',
+    60_000,
+  );
+  expect(made).toContain(
+    'someone-else/chosen-made cannot be created: someone-else is outside where the team may work on GitHub: Repositories I choose',
+  );
+  expect(calls()).not.toContain('repo create someone-else');
+});
+
+test('all my repositories: clone and push of any repository are allowed; create under an owner gh cannot see is refused', async () => {
+  await setLimit('all');
+  expect(credential('someone-else/outside').code).toBe(0);
+  expect(credential(`${LOGIN}/notes`).code).toBe(0);
+  expect(guard('git push https://github.com/someone-else/outside.git HEAD:main')).toBe('');
+  expect(guard('gh repo clone someone-else/outside')).toBe('');
+  const madeId = await addRepo({
+    name: 'all-made',
+    remoteUrl: 'https://github.com/someone-else/all-made.git',
+    create: { name: 'someone-else/all-made', visibility: 'private' },
+  });
+  const made = await waitFor(
+    'the create is answered',
+    () => cloneOutcome(madeId),
+    (o) => o !== '',
+    60_000,
+  );
+  expect(made).toContain(
+    'someone-else/all-made cannot be created: someone-else is outside where the team may work on GitHub: All my repositories',
+  );
+  expect(calls()).not.toContain('repo create someone-else');
+  // back to the default for the rest of the run
+  await setLimit('created');
+});
+
 test('the server holds no GitHub token: database and server log', async () => {
   const tables = await q<{ t: string }>(
     `SELECT quote_ident(table_schema)||'.'||quote_ident(table_name) AS t FROM information_schema.tables
@@ -491,9 +679,10 @@ test('Disconnect: the private sign-in is removed (no gh logout), the screen show
 
   expect(doctor()).toContain('GitHub: not signed in');
 
+  // a clone through Guildwise (a repository added to the project once more) is refused
   const repoId = await addRepo({
     name: 'after-disconnect',
-    remoteUrl: `https://github.com/${LOGIN}/made-here.git`,
+    remoteUrl: `https://github.com/${LOGIN}/after-disconnect.git`,
   });
   const outcome = await waitFor(
     'the clone is answered',
@@ -502,6 +691,16 @@ test('Disconnect: the private sign-in is removed (no gh logout), the screen show
     60_000,
   );
   expect(outcome).toContain('GitHub is not connected on');
+  expect(existsSync(join(REPO_ROOT, 'after-disconnect'))).toBe(false);
+  // a push from the clone that already exists gets no sign-in either; the clone itself is left alone
+  const push = credential(`${LOGIN}/made-here`);
+  expect(push.code).toBe(1);
+  expect(push.err).toContain('GitHub is not connected on');
+  expect(existsSync(join(REPO_ROOT, 'made-here', '.git'))).toBe(true);
+  // the agent shell is refused the same way
+  expect(guard(`git -C ${join(REPO_ROOT, 'made-here')} push origin HEAD:main`)).toContain(
+    'GitHub is not connected on',
+  );
 });
 
 test("SSH stays as advanced: the add-key button opens GitHub's new SSH key page and copies the public key", async () => {
@@ -519,4 +718,6 @@ test("SSH stays as advanced: the add-key button opens GitHub's new SSH key page 
   expect((await popup).url()).toBe('https://github.com/settings/ssh/new');
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   expect(clip).toMatch(/^ssh-(ed25519|rsa) /);
+  // the key on the page is the one the runner made
+  expect(readFileSync(join(USER_HOME, '.ssh', 'aom_github.pub'), 'utf8').trim()).toBe(clip.trim());
 });
