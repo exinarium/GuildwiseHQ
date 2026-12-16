@@ -33,8 +33,10 @@ Use **Send a test to my wrist** to check it, then **Done** (or **Skip for now**)
 Each device in the list says what it may decide:
 
 - **Passkey · may decide everything**: a computer with your passkey.
-- **Passkey with fingerprint · may decide everything**: a phone added by scanning a code.
+- **Passkey for sign-in · routine decisions only**: a phone added by scanning a code. Its passkey signs you in, but it does not approve items that need your passkey (code merges, releases, approval steps): approve those with the passkey of your computer.
 - **No passkey · routine decisions only**: any other device that gets notifications.
+
+With the wrist set to **Nothing: just tell me**, phones and watches show **Nothing: just tell me** instead of routine decisions.
 
 The server checks every answer again when it arrives; nothing a phone or watch sends decides what an item is.
 

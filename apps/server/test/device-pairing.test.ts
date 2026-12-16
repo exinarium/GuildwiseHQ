@@ -220,7 +220,8 @@ describe('passkey sign-in', () => {
       [subId, owner.id, `https://push.example.com/send/${randomUUID()}`, passkeyId],
     );
     const list = await t.req('GET', '/api/push/subscriptions', { cookie: owner.cookie });
-    expect(list.body.devices[0]).toMatchObject({ passkey: true, mayDecide: 'everything' });
+    // its passkey signs in but does not approve passkey-level items, so the phone decides routine items only
+    expect(list.body.devices[0]).toMatchObject({ passkey: true, mayDecide: 'routine' });
     const del = await t.req('DELETE', `/api/push/subscriptions/${subId}`, { cookie: owner.cookie });
     expect(del.status).toBe(204);
     expect(

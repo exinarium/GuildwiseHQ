@@ -47,9 +47,11 @@ export function pushRoutes(ctx: Ctx) {
       );
       const setting = await answerSettingFor(ctx, s.user.id);
       const computerPasskey = (await myApprovalPasskeys(ctx.pool, s.user.id)).passkeys.length > 0;
-      // What a decision reaching the device may do. Display only: every answer is re-checked on the server.
+      // What a decision reaching the device may do. Display only: every answer is re-checked on the server. A phone's
+      // sign-in passkey (added by scanning a code) signs in but does not approve passkey-level items, so only a computer
+      // with an approval passkey may decide everything.
       const mayDecide = (d: Row): PushDevice['mayDecide'] =>
-        d.has_passkey || (d.kind === 'computer' && computerPasskey)
+        d.kind === 'computer' && computerPasskey
           ? 'everything'
           : setting.wristPolicy === 'nothing'
             ? 'nothing'

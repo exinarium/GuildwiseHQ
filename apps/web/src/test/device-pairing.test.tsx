@@ -38,7 +38,7 @@ const phone = {
   failureCount: 0,
   kind: 'phone',
   passkey: true,
-  mayDecide: 'everything',
+  mayDecide: 'routine',
 };
 
 beforeEach(() => {

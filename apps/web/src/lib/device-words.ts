@@ -9,7 +9,6 @@ export const DEVICE_WORDS = {
   sub: 'Where decisions reach you, and what each device may decide.',
   mayDecide: {
     everythingComputer: 'Passkey · may decide everything',
-    everythingPhone: 'Passkey with fingerprint · may decide everything',
     routine: 'No passkey · routine decisions only',
   },
   active: 'Active',
@@ -55,6 +54,10 @@ export const DEVICE_WORDS = {
 
   // Not drawn: pending owner confirmation.
   mayDecideNothing: 'No passkey · Nothing: just tell me',
+  // A phone added by scanning a code: its passkey signs in, but approving a passkey-level item still needs a computer's
+  // passkey, so it decides what any other phone decides.
+  signInPasskeyRoutine: 'Passkey for sign-in · routine decisions only',
+  signInPasskeyNothing: 'Passkey for sign-in · Nothing: just tell me',
   wearOsWatch: 'Wear OS watch',
   listFailed: 'Your devices could not be loaded.',
   tryAgain: 'Try again',

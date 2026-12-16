@@ -114,16 +114,25 @@ describe('Settings > Phones and watches', () => {
   });
 
   it('words each decide line as drawn', () => {
-    expect(mayDecideLine({ kind: 'phone', mayDecide: 'everything' })).toBe(
-      'Passkey with fingerprint · may decide everything',
-    );
-    expect(mayDecideLine({ kind: 'computer', mayDecide: 'everything' })).toBe(
+    expect(mayDecideLine({ kind: 'computer', mayDecide: 'everything', passkey: false })).toBe(
       'Passkey · may decide everything',
     );
-    expect(mayDecideLine({ kind: 'phone', mayDecide: 'routine' })).toBe(
+    expect(mayDecideLine({ kind: 'phone', mayDecide: 'routine', passkey: false })).toBe(
       'No passkey · routine decisions only',
     );
-    expect(mayDecideLine({ kind: 'phone', mayDecide: 'nothing' })).toBe(W.mayDecideNothing);
+    expect(mayDecideLine({ kind: 'phone', mayDecide: 'nothing', passkey: false })).toBe(
+      W.mayDecideNothing,
+    );
+  });
+
+  it('never says a phone added by scanning may decide everything: its passkey only signs in', () => {
+    expect(mayDecideLine({ kind: 'phone', mayDecide: 'routine', passkey: true })).toBe(
+      'Passkey for sign-in · routine decisions only',
+    );
+    expect(mayDecideLine({ kind: 'phone', mayDecide: 'nothing', passkey: true })).toBe(
+      'Passkey for sign-in · Nothing: just tell me',
+    );
+    expect(Object.values(W.mayDecide).join(' ')).not.toContain('fingerprint');
   });
 
   it('shows a mirrored Wear OS watch under its phone', async () => {

@@ -29,9 +29,9 @@ import { removeDevice } from '../../lib/push.ts';
 const day = (iso: string) => new Date(iso).toLocaleDateString();
 
 /** The decide line of a device (s-08). */
-export function mayDecideLine(d: Pick<PushDevice, 'mayDecide' | 'kind'>): string {
-  if (d.mayDecide === 'everything')
-    return d.kind === 'computer' ? W.mayDecide.everythingComputer : W.mayDecide.everythingPhone;
+export function mayDecideLine(d: Pick<PushDevice, 'mayDecide' | 'kind' | 'passkey'>): string {
+  if (d.mayDecide === 'everything') return W.mayDecide.everythingComputer;
+  if (d.passkey) return d.mayDecide === 'nothing' ? W.signInPasskeyNothing : W.signInPasskeyRoutine;
   return d.mayDecide === 'nothing' ? W.mayDecideNothing : W.mayDecide.routine;
 }
 

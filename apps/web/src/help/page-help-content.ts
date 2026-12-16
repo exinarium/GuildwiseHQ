@@ -1300,7 +1300,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     controls: [
       {
         name: 'Your devices',
-        text: 'Each phone, computer and watch your notifications reach, with what it may decide: Passkey · may decide everything, or No passkey · routine decisions only. Remove stops notifications to that device.',
+        text: 'Each phone, computer and watch your notifications reach, with what it may decide: Passkey · may decide everything (a computer with your passkey), Passkey for sign-in · routine decisions only (a phone added by scanning a code), or No passkey · routine decisions only. Remove stops notifications to that device.',
       },
       {
         name: 'What your wrist may decide',
