@@ -8,7 +8,7 @@ import {
 } from '@aom/shared';
 import type { OsKind } from './elevate.ts';
 import { canFix } from './fix-plan.ts';
-import { stepTitle, WORDS } from './words.ts';
+import { stepSentence, stepTitle, WORDS } from './words.ts';
 
 /** What a line shows: A2's states plus the app's own "not checked yet" (before the first report). */
 export type LineState = 'ok' | 'running' | 'needs_you' | 'failed' | 'waiting' | 'not_checked';
@@ -31,6 +31,8 @@ export interface CheckLine {
 
 export interface StepLine extends CheckLine {
   step: PreflightStepId;
+  /** The drawn sentence under the title (none for the first step, whose figures come from the checks). */
+  sentence?: string;
   open: boolean;
   checks: CheckLine[];
 }
@@ -114,17 +116,29 @@ export function setupView(
   const grouped = groupChecks(report?.checks ?? []);
   const steps: StepLine[] = grouped.steps.map(({ id, checks }) => {
     const title = stepTitle(id, os, organization);
-    if (!report) return { ...notChecked(`step:${id}`, title), step: id, open: false, checks: [] };
+    const sentence = stepSentence(id, os);
+    if (!report)
+      return {
+        ...notChecked(`step:${id}`, title),
+        detail: sentence ?? WORDS.notChecked,
+        step: id,
+        ...(sentence ? { sentence } : {}),
+        open: false,
+        checks: [],
+      };
     const lines = checks.map((c) => line(c, fixes, memory));
-    const state = worst(lines.map((l) => l.state));
+    // The separate account is made by the install itself: on Linux and macOS no check reports it, so a runner that
+    // answers with a report (it runs as that account) is the proof the step is done.
+    const state = id === 'separation' && lines.length === 0 ? 'ok' : worst(lines.map((l) => l.state));
     const bad = lines.find((l) => l.state !== 'ok' && l.state !== 'waiting');
     return {
       id: `step:${id}`,
       title,
-      detail: bad?.detail ?? '',
+      detail: bad?.detail ?? sentence ?? lines.find((l) => l.id === 'free-disk')?.detail ?? '',
       state,
       stateLabel: STATE_LABELS[state],
       step: id,
+      ...(sentence ? { sentence } : {}),
       open: !!bad,
       checks: lines,
     };

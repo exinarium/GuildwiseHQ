@@ -63,6 +63,33 @@ export function stepTitle(step: PreflightStepId, os: OsKind, organization?: stri
   }
 }
 
+/**
+ * The drawn sentence under each step title (fr-04, fr-11, prototype), shown while the step waits, runs or passes. The
+ * first step has none: the boards draw the computer's own figures there, which come from the free-space check.
+ */
+export function stepSentence(step: PreflightStepId, os: OsKind): string | undefined {
+  switch (step) {
+    case 'computer':
+      return undefined;
+    case 'separation':
+      return os === 'win32'
+        ? 'Agents work in their own Linux space. They cannot see your documents or your Windows files.'
+        : 'Agents cannot see your documents or your own account.';
+    case 'private-space':
+      return 'A locked room on this computer for code and tools.';
+    case 'safety':
+      return 'One choice now. You can change the details later.';
+    case 'passkey':
+      return os === 'win32'
+        ? 'Windows Hello signs your approvals. Replaces pairing codes and fingerprints.'
+        : os === 'darwin'
+          ? 'Touch ID signs your approvals.'
+          : 'Your passkey signs your approvals.'; // undrawn: Linux has no Touch ID
+    case 'connected':
+      return 'Signed, outgoing connection. No ports opened on this computer.';
+  }
+}
+
 /** fr-08: the connected screen. */
 export function connectedWords(os: OsKind, computer: string): { title: string; body: string } {
   const where = os === 'darwin' ? 'menu bar' : 'system tray';

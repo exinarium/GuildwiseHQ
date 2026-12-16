@@ -30,13 +30,85 @@ const FIXES: Record<string, ResolvedFix> = {
 };
 
 describe('setup view', () => {
-  it('shows every step as not checked yet before the first report', () => {
+  it('shows every step as not checked yet before the first report, with its drawn sentence', () => {
     const v = setupView(null, {}, 'linux');
     expect(v.steps).toHaveLength(6);
-    for (const s of v.steps) expect(s).toMatchObject({ state: 'not_checked', detail: WORDS.notChecked });
+    for (const s of v.steps) expect(s).toMatchObject({ state: 'not_checked', stateLabel: 'not checked yet' });
+    expect(v.steps.map((s) => s.detail)).toEqual([
+      WORDS.notChecked,
+      'Agents cannot see your documents or your own account.',
+      'A locked room on this computer for code and tools.',
+      'One choice now. You can change the details later.',
+      'Your passkey signs your approvals.',
+      'Signed, outgoing connection. No ports opened on this computer.',
+    ]);
     expect(v.steps[0]?.title).toBe('Check this computer');
     expect(setupView(null, {}, 'win32').steps[0]?.title).toBe('Check this PC');
     expect(v.fixAll).toBe(false);
+  });
+
+  it('uses the drawn sentences of each system', () => {
+    const win = setupView(null, {}, 'win32').steps;
+    expect(win[1]?.detail).toBe(
+      'Agents work in their own Linux space. They cannot see your documents or your Windows files.',
+    );
+    expect(win[4]?.detail).toBe(
+      'Windows Hello signs your approvals. Replaces pairing codes and fingerprints.',
+    );
+    const mac = setupView(null, {}, 'darwin').steps;
+    expect(mac[1]).toMatchObject({
+      title: 'Create a separate account for the agents',
+      detail: 'Agents cannot see your documents or your own account.',
+    });
+    expect(mac[4]?.detail).toBe('Touch ID signs your approvals.');
+  });
+
+  it('keeps the drawn sentence under a passing or waiting step and shows the problem under a failing one', () => {
+    const v = setupView(
+      report(
+        { ...rec('free-disk', 'ok'), detail: "212.0 GB free on the drive that holds the runner's data." },
+        rec('sandbox', 'ok'),
+        rec('server-connection', 'failed'),
+      ),
+      FIXES,
+      'linux',
+    );
+    const by = (id: string) => v.steps.find((s) => s.step === id);
+    expect(by('computer')?.detail).toBe("212.0 GB free on the drive that holds the runner's data.");
+    expect(by('private-space')).toMatchObject({
+      state: 'ok',
+      detail: 'A locked room on this computer for code and tools.',
+    });
+    expect(by('safety')).toMatchObject({
+      state: 'waiting',
+      detail: 'One choice now. You can change the details later.',
+    });
+    expect(by('connected')).toMatchObject({ state: 'failed', detail: 'server-connection says failed' });
+  });
+
+  it('passes the separation step on Linux and macOS, where no check reports it, once the runner answers', () => {
+    const all = report(
+      rec('free-disk', 'ok'),
+      rec('node', 'ok'),
+      rec('sandbox', 'ok'),
+      rec('devops-box', 'ok'),
+      rec('approval-passkey', 'ok'),
+      rec('server-connection', 'ok'),
+      rec('claude-cli', 'ok'),
+    );
+    for (const os of ['linux', 'darwin'] as const) {
+      const v = setupView(all, FIXES, os);
+      expect(v.steps.find((s) => s.step === 'separation')).toMatchObject({
+        state: 'ok',
+        stateLabel: 'ok',
+        detail: 'Agents cannot see your documents or your own account.',
+      });
+      expect(v.connected).toBe(true);
+    }
+    // where a check does report it (Windows), that check decides
+    const win = setupView(report(rec('virtualization', 'failed'), rec('node', 'ok')), FIXES, 'win32');
+    expect(win.steps.find((s) => s.step === 'separation')?.state).toBe('failed');
+    expect(win.connected).toBe(false);
   });
 
   it('shows Fix only on failing or needs-you lines whose fix is available', () => {

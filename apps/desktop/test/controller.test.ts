@@ -252,6 +252,11 @@ describe('controller: runner, install and pairing', () => {
     const done = t.c.install('https://gw.example');
     await vi.waitFor(() => expect(t.c.get().view.steps[5]?.state).toBe('failed'));
     expect(t.c.get().view.steps[5]).toMatchObject({ detail: 'The code ran out.', stateLabel: 'failed' });
+    // the other lines keep their drawn sentence while the installer runs
+    expect(t.c.get().view.steps[2]).toMatchObject({
+      state: 'waiting',
+      detail: 'A locked room on this computer for code and tools.',
+    });
     expect(t.c.get().view.fixAll).toBe(false);
     finish({ ok: true, stdout: '' });
     await done;

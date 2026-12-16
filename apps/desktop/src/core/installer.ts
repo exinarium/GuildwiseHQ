@@ -108,7 +108,7 @@ export function progressPath(name: string): string {
 
 /**
  * The six lines while the installer runs: each step takes its install state, and a failed step shows the installer's
- * own detail. Steps the installer does not report on (yet) stay waiting.
+ * own detail, the others their drawn sentence. Steps the installer does not report on (yet) stay waiting.
  */
 export function installView(view: SetupView, records: readonly ProgressRecord[]): SetupView {
   const lines = installLines(records);
@@ -125,7 +125,7 @@ export function installView(view: SetupView, records: readonly ProgressRecord[])
         ...s,
         state,
         stateLabel: STATE_LABELS[state],
-        detail: state === 'failed' ? (failedDetail[s.step] ?? '') : '',
+        detail: state === 'failed' ? (failedDetail[s.step] ?? '') : (s.sentence ?? ''),
         open: false,
         checks: [],
       };
