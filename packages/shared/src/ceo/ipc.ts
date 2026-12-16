@@ -37,6 +37,8 @@ export const CEO_ACTIONS = [
   /** `aom ceo act size-exception`: ask the owner, with a reason, to let an over-budget pull request stay as one. */
   'size-exception',
   'hire',
+  /** `aom ceo act hire-crew`: hire a whole preset crew (solo, product, full) in one step. */
+  'hire-crew',
   'bench',
   'retire',
   'scale',

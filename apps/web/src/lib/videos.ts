@@ -142,6 +142,8 @@ export const SECTION_VIDEOS: Record<string, SectionVideoEntry> = {
     help: 'integrations#connect',
     published: true,
   },
+  // registered before it is recorded: published stays false until the four files are added
+  tools: { title: 'Tools', nav: 'tools', help: 'tools#who-may-install', published: false },
   metrics: { title: 'Metrics', nav: 'metrics', help: 'agents#hr-board', published: true },
   costs: {
     title: 'Costs and budgets',

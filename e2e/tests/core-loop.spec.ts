@@ -414,9 +414,9 @@ test("AC9: a second user sees none of the first user's projects, cards or agents
   await p.goto('/projects');
   await expect(p.getByText('TOY')).toHaveCount(0);
   await p.goto('/agents');
-  await expect(p.getByText('No agents hired yet.')).toBeVisible();
-  // the page itself (the shell now has an "Ask Ada" search button)
-  await expect(p.locator('main').getByText('Ada')).toHaveCount(0);
+  // the first-run state of a Team with no project and no agent (board w-17)
+  await expect(p.getByText('So far it is you and Ada')).toBeVisible();
+  await expect(p.getByTestId('agent-Ada')).toHaveCount(0);
   await p.goto('/cards/TOY-1');
   await expect(p.getByText('Add the thing')).toHaveCount(0);
   await ctx.close();

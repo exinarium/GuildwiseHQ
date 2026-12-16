@@ -23,6 +23,7 @@ import {
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
+  TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';
@@ -130,6 +131,7 @@ import {
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
+import { applyToolRequest, applyToolsReport } from '../commands/tools.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
 import { applyUpdateCheckResult } from '../commands/update-check.ts';
 import {
@@ -372,6 +374,12 @@ export class RunnerHandlers {
         return;
       case 'toolchains.report':
         await applyToolchainsReport(this.ctx, conn.workstationId, msg);
+        return;
+      case 'tool.request':
+        await applyToolRequest(this.ctx, conn.workstationId, msg);
+        return this.ack(conn, msg);
+      case 'tools.report':
+        await applyToolsReport(this.ctx, conn.workstationId, msg);
         return;
       case 'shift.accepted':
         await markShiftAccepted(this.ctx, ws, msg.shiftId);
@@ -1369,6 +1377,7 @@ export class RunnerHandlers {
         PACKS_CAPABILITY,
         RELAY_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
+        TOOL_POLICY_FEATURE,
       ],
       // R21, R27: the runner then refuses to start as a root-equivalent user, whatever its local policy says.
       ...((await securitySetting(ctx, 'requireSignedRunners')) ? { requireSignedRunners: true } : {}),

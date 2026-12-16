@@ -66,24 +66,18 @@ export function renderScreen(c: Choices): string[] {
     for (const r of c.repos) out.push(row('      ', r.key, `${r.name} (${r.id})`, r.allow ? 'Yes' : 'No'));
   }
   out.push(row(' ', '6', "Video transcripts (yt-dlp, in the runner's own folder)", c.ytdlp ? 'Yes' : 'No'));
+  // rows 7 and 8 (tools) are one row: the trusted list installs inside the runner's private space, the organization
+  // chooses the rest in Settings > Tools. The policy fields behind it are written exactly as before.
   out.push(
     row(
       ' ',
       '7',
-      "DevOps helpers may install the tools projects need (runner's own folder)",
-      // REVIEW S4: never chosen here, the website's switch decides; say so instead of a "No" that may not be true
-      c.devopsInstallChosen ? (c.devopsInstall ? 'Yes' : 'No') : 'As set on the website',
+      "Tools your projects need (checked and pinned, in the agents' private space)",
+      // the trust profile alone decides: a Strict computer asks for every tool, whatever `toolInstall` says
+      c.trustProfile === 'standard' ? 'Trusted list without asking' : 'Asks you each time',
     ),
   );
-  // quiet-approvals: row 8 is this computer's own downloads, kept apart from row 7 (the website's switch)
-  out.push(
-    row(
-      ' ',
-      '8',
-      "DevOps may download the tools projects need (checksum-checked, into the runner's own folder)",
-      c.trustProfile === 'standard' ? 'included in Standard' : c.toolInstall ? 'Yes' : 'No',
-    ),
-  );
+  out.push('      Your organization chooses the rest in Settings, Tools.');
   out.push(
     row(
       ' ',
@@ -190,7 +184,7 @@ export async function editItem(
         c,
         '7',
         await p.confirm(
-          "May the DevOps helpers install the tools your projects need (Node, Python and the like), in the runner's own folder and never system-wide? With No, a request that needs a tool waits until you allow it.",
+          "May the DevOps helpers install the tools your projects need (Node, Python and the like), in the runner's own folder and never system-wide? The Standard profile installs tools from the trusted list without asking; your organization chooses the rest in Settings, Tools. With No, a request that needs another tool waits until you allow it.",
           c.devopsInstall,
         ),
       );

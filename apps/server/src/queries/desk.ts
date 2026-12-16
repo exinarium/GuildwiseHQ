@@ -4,10 +4,14 @@ import {
   CEO_PERMISSION_SUBKIND,
   canAnswerCardDeskItem,
   canRunCiManually,
+  DESK_LEVEL_TEXT,
   type DeskCiBlockedRepo,
   type DeskItemDto,
+  type DeskLevel,
+  type DeskLevelReason,
   type DeskListResponse,
   type DigestItemDto,
+  deskLevelFields,
   isOrgManager,
   isPhaseDeskSubkind,
   isProjectMember,
@@ -294,6 +298,29 @@ const JOURNEY_DATA_KEYS = [
   'journeyName',
 ] as const;
 
+const TOOL_TEXT_KEYS = [
+  ['toolId', 80],
+  ['toolLabel', 80],
+  ['toolVersion', 40],
+  ['toolWhy', 300],
+  ['agentName', 120],
+  ['workstationName', 200],
+] as const;
+
+/** The Desk data of a `tool` item, each key checked against the response schema's type and length. */
+export function toolDeskData(data: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(
+      TOOL_TEXT_KEYS.filter(
+        ([k, max]) => typeof data[k] === 'string' && (data[k] as string).length <= max,
+      ).map(([k]) => [k, data[k]]),
+    ),
+    ...(Number.isInteger(data.toolSizeBytes) ? { toolSizeBytes: data.toolSizeBytes } : {}),
+    ...(typeof data.onList === 'boolean' ? { onList: data.onList } : {}),
+    ...(typeof data.needsPasskey === 'boolean' ? { needsPasskey: data.needsPasskey } : {}),
+  };
+}
+
 /** code v7: an approval step item at the design gate carries `data.design` (the design report it is about). */
 function isDesignGateData(data: unknown): data is { design: Record<string, unknown> } {
   const d = (data as { design?: unknown } | null)?.design;
@@ -351,6 +378,7 @@ export function toDeskDto(
       r.subkind === RELEASE_SIGNATURE_SUBKIND ||
       r.subkind === CI_BLOCKED_SUBKIND ||
       r.subkind === 'video_manual_post' ||
+      r.kind === 'tool' ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
@@ -465,6 +493,9 @@ export function toDeskDto(
             ...(r.subkind === 'playbook_input_needed' && typeof r.data.threadId === 'string'
               ? { threadId: r.data.threadId }
               : {}),
+            // A tool install (board w-05): what is asked, whether it is on the trusted list and whether it needs the
+            // passkey. Never the request id, a URL, a checksum or a path.
+            ...(r.kind === 'tool' ? toolDeskData(r.data) : {}),
             // "Authorize this execution" (docs/design/ceo-front-door.md section 14.1)
             ...(r.subkind === 'ceo_permission'
               ? Object.fromEntries(
@@ -591,9 +622,27 @@ export function toDeskDto(
       : {}),
     canAnswer: r.status === 'open' && canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null),
     ...attentionOf(r),
+    ...levelOf(r),
     ...readFlagsOf(r, () => canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null)),
     createdAt: iso(r.created_at) as string,
   };
+}
+
+/**
+ * The item's decision level, why, and the sentence the Desk shows (GWP-261). Worked out from the database row on every
+ * read, never stored and never taken from a request. A row that cannot be read is passkey.
+ */
+export function levelOf(r: Row): { level: DeskLevel; levelReason: DeskLevelReason; levelText: string } {
+  try {
+    return deskLevelFields({
+      kind: r.kind,
+      subkind: r.subkind ?? null,
+      data: r.data ?? null,
+      dismissOnlyCloses: dismissOnlyCloses(r),
+    });
+  } catch {
+    return { level: 'passkey', levelReason: 'unreadable', levelText: DESK_LEVEL_TEXT.unreadable };
+  }
 }
 
 /** The item's attention fields (DESK_WAITING_SQL, selected as `attention_waiting`). */

@@ -47,7 +47,7 @@ export const environmentEvents = [
       requestId: Id,
       projectId: Id,
       workstationId: Id,
-      reason: z.enum(['repo_cloned', 'repo_found', 'manual', 'access_changed']),
+      reason: z.enum(['repo_cloned', 'repo_found', 'manual', 'access_changed', 'tool_approved']),
     }),
   ),
   defineEvent(

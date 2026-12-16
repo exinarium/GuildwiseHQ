@@ -384,7 +384,6 @@ export function editableKeys(c: Choices): string[] {
     ...c.repos.map((r) => r.key),
     '6',
     '7',
-    '8',
     '9',
     '10a',
     '10b',

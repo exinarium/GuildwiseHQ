@@ -34,6 +34,8 @@ import { AllowedProjectsDialog, WorksOn } from '../components/agents/ProjectAcce
 import { PickPackToHire } from '../components/capabilities/PickPackToHire.tsx';
 import { RoleOffers } from '../components/capabilities/RoleOffers.tsx';
 import { FirstRunGallery } from '../components/capabilities/StarterGallery.tsx';
+import { CrewHireDialog } from '../components/crew/CrewHireDialog.tsx';
+import { EMPTY_ACTION, EMPTY_TEXT, EMPTY_TITLE, HIRE_CREW } from '../components/crew/words.ts';
 import { DelegateGrants } from '../components/delegation/DelegateGrants.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { AgentStats, WorkQualityPanel } from '../components/hr/AgentStats.tsx';
@@ -87,6 +89,7 @@ export function Agents() {
       : null;
   });
   const [hireOpen, setHireOpen] = useState(!!prefill);
+  const [crewOpen, setCrewOpen] = useState(false);
   const [packHireOpen, setPackHireOpen] = useState(false);
   // the older hire from a pack (a persona becomes a chat-only role) is for the person's private packs; organization packs go through Hire agent > From a pack
   const hasPrivatePacks = (useHirablePacks().data?.packs ?? []).some((p) => p.visibility === 'private');
@@ -132,6 +135,12 @@ export function Agents() {
   const stationName = (id: string | null) => workstations.data?.find((w) => w.id === id)?.name ?? '';
   const active = board.data?.agents ?? [];
   const retired = agents.data?.filter((a) => a.status === 'retired') ?? [];
+  // The first-run empty state (board w-17): no project and no hired agent yet (the CEO and the DevOps engineer come with the org).
+  const noProjectNoAgents =
+    projects.isSuccess &&
+    projects.data.length === 0 &&
+    agents.isSuccess &&
+    !agents.data.some((a) => !a.isDevops && a.roleKey !== 'ceo' && a.status !== 'retired');
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -151,6 +160,9 @@ export function Agents() {
                 Hire from a private pack
               </Button>
             )}
+            <Button onClick={() => setCrewOpen(true)} data-testid="crew-hire-open">
+              {HIRE_CREW}
+            </Button>
             <Button variant="primary" onClick={() => setHireOpen(true)}>
               Hire agent
             </Button>
@@ -200,7 +212,7 @@ export function Agents() {
           projectId={projectFilter || undefined}
         />
       )}
-      {board.data && active.length === 0 && (
+      {board.data && active.length === 0 && !noProjectNoAgents && (
         <EmptyState
           icon={Users}
           title="No agents yet"
@@ -209,6 +221,20 @@ export function Agents() {
             <Button variant="primary" onClick={() => setHireOpen(true)}>
               Hire agent
             </Button>
+          }
+          secondaryAction={<Button onClick={() => setCrewOpen(true)}>{HIRE_CREW}</Button>}
+        />
+      )}
+      {board.data && noProjectNoAgents && (
+        <EmptyState
+          icon={Users}
+          title={EMPTY_TITLE}
+          description={EMPTY_TEXT}
+          data-testid="agents-first-run"
+          action={
+            <ButtonLink to="/projects" variant="primary">
+              {EMPTY_ACTION}
+            </ButtonLink>
           }
         />
       )}
@@ -262,6 +288,7 @@ export function Agents() {
         </Disclosure>
       )}
       <HireDialog open={hireOpen} onOpenChange={setHireOpen} prefill={prefill} />
+      {crewOpen && <CrewHireDialog open onOpenChange={setCrewOpen} />}
       <DescribeAgentDialog
         open={describeOpen}
         onOpenChange={setDescribeOpen}
