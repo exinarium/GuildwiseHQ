@@ -239,7 +239,7 @@ test('AC1: a new project has release prep off; Releases has no Release prep tab 
 
   const p = await proposalFor('alpha');
   await factsHead('alpha');
-  await page.goto('/desk');
+  await page.goto(`/desk/${p.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${p.desk_item_id}`);
   await expect(item.getByTestId('ship-release')).toBeVisible();
   await expect(item.getByRole('button', { name: /^Release with passkey/ })).toBeEnabled();
@@ -359,7 +359,7 @@ test('AC3: with prep on and no run, the server refuses the ship naming release p
   ).toBe(0);
 
   const p = await proposalFor('alpha');
-  await page.goto('/desk');
+  await page.goto(`/desk/${p.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${p.desk_item_id}`);
   const blocked = item.getByTestId('ship-docs-prep-blocked');
   await expect(blocked).toContainText(NAME);
@@ -506,9 +506,9 @@ test('passkey on a phone: a device without the owner passkey shows the failed st
   // an authenticator that holds no passkey of the owner: the prompt fails
   await addVirtualAuthenticator(phone);
   await phone.goto('/desk');
-  // on a phone the row opens the item in a sheet
+  // on a phone the row opens the item on its own page
   await phone.getByTestId(`desk-card-${p.desk_item_id}`).tap();
-  const item = phone.getByTestId('desk-sheet');
+  const item = phone.getByTestId('desk-item-view');
   await item.getByRole('button', { name: /^Release with passkey/ }).click();
   await phone.getByTestId('passkey-use').click();
   await expect(phone.getByTestId('passkey-cancelled').or(phone.getByTestId('passkey-failed'))).toBeVisible();
@@ -522,7 +522,7 @@ test('passkey on a phone: a device without the owner passkey shows the failed st
 test('AC6: after the passed run the existing ship flow starts and completes as today', async () => {
   test.setTimeout(240_000);
   const p = await proposalFor('alpha');
-  await page.goto('/desk');
+  await page.goto(`/desk/${p.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${p.desk_item_id}`);
   await expect(item.getByTestId('ship-release')).toBeVisible();
   await expect(item.getByTestId('ship-docs-prep-blocked')).toHaveCount(0);
@@ -588,7 +588,7 @@ test('AC7: a step that fails in one repository commits nothing anywhere, keeps t
   const refused = await approveShip('beta');
   expect(refused.status(), await refused.text()).toBe(409);
   expect(JSON.stringify(await json(refused))).toContain('release_docs_prep_required');
-  await page.goto('/desk');
+  await page.goto(`/desk/${pb.desk_item_id}`);
   await expect(
     page.getByTestId(`desk-item-${pb.desk_item_id}`).getByTestId('ship-docs-prep-blocked'),
   ).toContainText(NAME);
@@ -645,7 +645,7 @@ test('AC7: Skip prep for this release is recorded with who and when and lets the
   );
 
   const pb = await proposalFor('beta');
-  await page.goto('/desk');
+  await page.goto(`/desk/${pb.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${pb.desk_item_id}`);
   await expect(item.getByTestId('ship-docs-prep-blocked')).toHaveCount(0);
   const approve = item.getByRole('button', { name: /^Release with passkey/ });

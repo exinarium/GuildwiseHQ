@@ -195,6 +195,7 @@ test('AC bottleneck: E2E work waits 5 min while every tester is busy -> one pinn
   expect(await deskItems('tester_bottleneck')).toHaveLength(1);
 
   await page.goto('/desk');
+  await page.getByTestId(/^desk-card-/).filter({ hasText: /waiting for a tester/ }).first().click();
   const item = page.getByRole('article', { name: /waiting for a tester/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('urgent-badge')).toBeVisible();
@@ -335,6 +336,7 @@ test('AC finalize merge (small): the runner merges to the working branch without
   expect(runs).toEqual([{ kind: 'full_suite', result: 'failed' }]);
 
   await page.goto('/desk');
+  await page.getByTestId(/^desk-card-/).filter({ hasText: /Full-suite failure/ }).first().click();
   const item = page.getByRole('article', { name: /Full-suite failure/ });
   await expect(item).toBeVisible();
   await page.screenshot({ path: join(paths.vaults, 'test-loop-suite-notice.png') });
@@ -383,6 +385,7 @@ test('AC finalize merge (large): waits for the manager on the desk; approving me
   );
 
   await page.goto('/desk');
+  await page.getByTestId(/^desk-card-/).filter({ hasText: /Approve merge of TST-5/ }).first().click();
   const item = page.getByRole('article', { name: /Approve merge of TST-5/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Merge approval');
@@ -391,6 +394,7 @@ test('AC finalize merge (large): waits for the manager on the desk; approving me
   await addVirtualAuthenticator(page);
   await addPasskeyInPage(page, workstationId);
   await page.goto('/desk');
+  await page.getByTestId(/^desk-card-/).filter({ hasText: /Approve merge of TST-5/ }).first().click();
   const passkeyItem = page.getByRole('article', { name: /Approve merge of TST-5/ });
   await passkeyItem.getByTestId('desk-approve').click();
   await page.getByTestId('passkey-use').click();
@@ -525,6 +529,7 @@ test('AC test environment: Docker missing and not installable -> a hard stop on 
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ kind: 'escalation', blocking: true, pinned: true, status: 'open' });
   await page.goto('/desk');
+  await page.getByTestId(/^desk-card-/).filter({ hasText: /cannot be tested: docker/i }).first().click();
   await expect(page.getByRole('article', { name: /cannot be tested: docker/i })).toBeVisible();
   await page.screenshot({ path: join(paths.vaults, 'test-loop-docker-blocker.png') });
 
