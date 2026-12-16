@@ -1,4 +1,4 @@
-import { PREFLIGHT_REPORT_VERSION, PreflightReportSchema } from '@aom/shared';
+import { PREFLIGHT_REPORT_VERSION, type PreflightReport, PreflightReportSchema } from '@aom/shared';
 import { redactSecrets } from '../secrets/redact.ts';
 import { AI_SIGN_IN_TITLE, type AiSignInInput, aiSignInCheck } from './checks/ai-sign-in.ts';
 import { FREE_DISK_TITLE, freeDiskCheck } from './checks/disk.ts';
@@ -97,13 +97,17 @@ export function renderText(evals: Evaluated[]): string[] {
   return evals.flatMap((e) => e.lines.map((l) => `${prefixOf(l.ok)}  ${l.name}: ${redactSecrets(l.detail)}`));
 }
 
-/** The one JSON document of `doctor --json`. */
-export function renderJson(evals: Evaluated[]): string {
-  const report = PreflightReportSchema.parse({
+/** The report of `doctor --json` and of `preflight.report`: every record, details redacted. */
+export function buildReport(evals: Evaluated[]): PreflightReport {
+  return PreflightReportSchema.parse({
     version: PREFLIGHT_REPORT_VERSION,
     checks: evals.map((e) => ({ ...e.record, detail: redactSecrets(e.record.detail) })),
   });
-  return `${JSON.stringify(report, null, 2)}\n`;
+}
+
+/** The one JSON document of `doctor --json`. */
+export function renderJson(evals: Evaluated[]): string {
+  return `${JSON.stringify(buildReport(evals), null, 2)}\n`;
 }
 
 /** 1 when any check failed (as before: only a FAIL line sets it). */
