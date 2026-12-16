@@ -38,6 +38,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [3.8 Watch it happen](#38-watch-it-happen)
 - [4. For Owners and Admins](#4-for-owners-and-admins)
   - [4.1 Your organization](#41-your-organization)
+  - [4.1a Tools](#41a-tools)
   - [4.2 Members, invitations and guests](#42-members-invitations-and-guests)
   - [4.3 Projects](#43-projects)
   - [4.3a Project vaults and the code map](#43a-project-vaults-and-the-code-map)
