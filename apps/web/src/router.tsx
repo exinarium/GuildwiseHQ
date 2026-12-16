@@ -16,6 +16,7 @@ import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Agents } from './pages/Agents.tsx';
 import { Archive } from './pages/Archive.tsx';
 import { Automations } from './pages/Automations.tsx';
+import { AiSignIn } from './pages/ai-signin/AiSignIn.tsx';
 import { Backlog } from './pages/Backlog.tsx';
 import { Board } from './pages/Board.tsx';
 import { BoardroomList } from './pages/Boardroom.tsx';
@@ -171,6 +172,7 @@ export const routes = [
       { path: '/workstations/:id/integrations', element: <Integrations /> },
       { path: '/workstations/:id/approvals', element: <WorkstationApprovals /> },
       { path: '/integrations', element: <IntegrationsIndex /> },
+      { path: '/start/ai', element: <AiSignIn /> },
       { path: '/settings', element: <Settings /> },
       { path: '/settings/vaults', element: <Vaults /> },
       { path: '/settings/capabilities', element: <Capabilities /> },

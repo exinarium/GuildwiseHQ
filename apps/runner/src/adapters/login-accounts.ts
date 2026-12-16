@@ -528,3 +528,12 @@ export function ensureLoginAccount(
     };
   }
 }
+
+/** Points the main login of a runtime at a folder (`runtimes.<runtime>.loginDir`); the named accounts are kept. */
+export function setMainLoginDir(configPath: string, runtime: RuntimeKey, loginDir: string): void {
+  const cfg = loadConfig(configPath);
+  saveConfig(
+    configPath,
+    withRuntime(cfg, runtime, (c) => ({ ...c, loginDir })),
+  );
+}

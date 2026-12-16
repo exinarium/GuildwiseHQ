@@ -528,6 +528,15 @@ export function AiRuntimeSection({
         </Link>
         .
       </p>
+      <p className="text-sm">
+        <Link
+          to={`/start/ai?workstation=${ctx.workstationId}`}
+          className="text-brand-text underline"
+          data-testid="ai-add-account"
+        >
+          Add an AI account
+        </Link>
+      </p>
       {runtimes.map((t) => (
         <AiTile
           key={t.id}

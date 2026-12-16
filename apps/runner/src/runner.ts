@@ -58,6 +58,7 @@ import {
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
+  type InstallableRuntime,
   type IntegrationKindId,
   type IpcRpcResponse,
   isKeyScope,
@@ -208,7 +209,7 @@ import {
   ciSecretReleaseOf,
   ciSecretSameSlot,
 } from './ci/secrets.ts';
-import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
+import { CodexRuntimeConfigSchema, loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
@@ -300,10 +301,17 @@ import { GraphService } from './graph/service.ts';
 import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
+import {
+  detectOwnSignIns,
+  FOUND_HINT_FILE,
+  type FoundSignIns,
+  readFoundHint,
+} from './integrations/ai-found.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './integrations/claude-store.ts';
 import { type AdapterEnv, type IntegrationAdapter, IntegrationService } from './integrations/index.ts';
 import { IntegrationPoller } from './integrations/poll.ts';
 import type { LoginSpawner } from './integrations/pty.ts';
+import { type InstallResult, installRuntime } from './integrations/runtime-install.ts';
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
@@ -1660,7 +1668,88 @@ export class Runner {
       touchRecheck: () => touchRecheck(this.paths.secrets),
       sealKey: (name) => this.keys.deriveFileKey(name),
       apps: this.appBroker(),
+      runnerUserMode: () => this.authority.policy().runnerUser?.mode ?? 'current',
+      foundSignIns: () => this.foundSignIns(),
+      installRuntime: (kind) => this.installRuntimeFromApp(kind),
     };
+  }
+
+  /**
+   * Sign-ins of the logged-in user found on this computer ("Use this"). Dedicated runner user: the hint file the installer
+   * or the Guildwise app wrote. Current user: the CLIs' own status commands (never a credential file).
+   */
+  private async foundSignIns(): Promise<FoundSignIns> {
+    const now = new Date();
+    if ((this.authority.policy().runnerUser?.mode ?? 'current') === 'dedicated')
+      return readFoundHint(join(this.paths.root, FOUND_HINT_FILE), now);
+    if (realClaudeBlocked()) return {};
+    const cfg = this.freshConfig();
+    return detectOwnSignIns(
+      this.exec,
+      {
+        claude: cfg.runtimes['claude-code'].bin,
+        codex: detectCodex(cfg.runtimes.codex, { blocked: false }),
+      },
+      now,
+    );
+  }
+
+  /**
+   * \`integration.install\`: installs Claude Code or Codex for the runner user (\`runtime-install.ts\`), points the runtime at
+   * the new program and registers Codex at once (it was not registered at start because it was missing).
+   */
+  private async installRuntimeFromApp(kind: InstallableRuntime): Promise<InstallResult> {
+    const r = await installRuntime(kind, {
+      exec: this.exec,
+      home: homedir(),
+      nodePath: process.execPath,
+      forbiddenRoots: [this.opts.toolchainsRoot ?? toolchainsRoot()],
+    });
+    if (!r.ok) {
+      this.log.warn(`runtime install of ${kind} failed: ${r.reason}`);
+      return r;
+    }
+    this.log.info(`runtime install of ${kind} finished`, { bin: r.bin });
+    try {
+      const cfg = this.freshConfig();
+      if (kind === 'claude-code')
+        saveConfig(this.paths.config, {
+          ...cfg,
+          runtimes: { ...cfg.runtimes, 'claude-code': { ...cfg.runtimes['claude-code'], bin: r.bin } },
+        });
+      else {
+        const next = {
+          ...cfg,
+          runtimes: {
+            ...cfg.runtimes,
+            codex: { ...(cfg.runtimes.codex ?? CodexRuntimeConfigSchema.parse({})), bin: r.bin },
+          },
+        };
+        saveConfig(this.paths.config, next);
+        if (!this.adapters.has('codex')) {
+          const late = buildAdapters(
+            next,
+            this.paths,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {
+              store: this.providers,
+              onModelsChanged: () => void this.reportRuntimes(),
+            },
+            { codex: this.codexAccounts },
+          ).get('codex');
+          if (late) this.adapters.set('codex', late);
+        }
+      }
+    } catch (err) {
+      this.log.warn(
+        `runtime install of ${kind}: could not register the program (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+    await this.reportRuntimes();
+    return r;
   }
 
   private appTokens: AppTokenBroker | undefined;
@@ -5936,7 +6025,8 @@ export class Runner {
         command === 'integration.input' ||
         command === 'integration.cancel' ||
         command === 'integration.test' ||
-        command === 'integration.remove'
+        command === 'integration.remove' ||
+        command === 'integration.install'
       ) {
         // Refusals (web turned off, wrong envelope, machine-wide login) are answers: ok:true with a sentence, never a retry.
         done(true, await this.integrations.handle(command, payload));

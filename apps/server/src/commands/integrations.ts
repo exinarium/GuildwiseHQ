@@ -10,6 +10,7 @@ import {
   IntegrationCommandResultSchema,
   type IntegrationConnectRequest,
   type IntegrationInputRequest,
+  type IntegrationInstallRequest,
   type IntegrationRequestDto,
   IntegrationSessionMsgSchema,
   type IntegrationSessionRequest,
@@ -808,7 +809,7 @@ async function requestAction(
   ctx: Ctx,
   user: AuthSession['user'],
   workstationId: string,
-  op: 'test' | 'remove',
+  op: 'test' | 'remove' | 'install',
   body: IntegrationActionRequest,
 ): Promise<{ id: string; state: string }> {
   const w = await ownWorkstation(ctx, user.id, workstationId);
@@ -845,6 +846,13 @@ export const requestTest = (
   workstationId: string,
   body: IntegrationActionRequest,
 ) => requestAction(ctx, user, workstationId, 'test', body);
+/** Installs a missing AI runtime on the workstation: a relay like test; the answer is a status or one sentence. */
+export const requestInstall = (
+  ctx: Ctx,
+  user: AuthSession['user'],
+  workstationId: string,
+  body: IntegrationInstallRequest,
+) => requestAction(ctx, user, workstationId, 'install', { ...body, instance: '' });
 export const requestRemove = (
   ctx: Ctx,
   user: AuthSession['user'],

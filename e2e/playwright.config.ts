@@ -111,6 +111,8 @@ const config = defineConfig({
     { name: 'business-terms', testMatch: 'business-terms.spec.ts', dependencies: ['auth'] },
     // Storage connections (Organization settings > Storage): its own user and mock runner; a local folder under the e2e dir.
     { name: 'storage', testMatch: 'storage.spec.ts', dependencies: ['auth'] },
+    // "Sign in to your AI" (/start/ai): the runner's answers are played at the API edge.
+    { name: 'ai-signin', testMatch: 'ai-signin.spec.ts', dependencies: ['auth'] },
     // The vault folder of Storage connections: needs the owner's local approval for a new vault on its own test runner, which the
     // runner refuses from an agent session, so it is left out of tester shifts (LOCAL_APPROVAL_PROJECTS). Own user and runner.
     { name: 'storage-vault', testMatch: 'storage-vault.spec.ts', dependencies: ['auth'] },
