@@ -113,6 +113,7 @@ import { formRoutes } from './routes/forms.ts';
 import { formsOfflineRoutes } from './routes/forms-offline.ts';
 import { governanceRoutes } from './routes/governance.ts';
 import { graphRoutes } from './routes/graph.ts';
+import { homeRoutes } from './routes/home.ts';
 import { hookRoutes } from './routes/hooks.ts';
 import { hrRoutes } from './routes/hr.ts';
 import { inboundRoutes } from './routes/inbound.ts';
@@ -681,6 +682,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(phaseRoutes(ctx));
   await app.register(reportingRoutes(ctx));
   await app.register(setupChecklistRoutes(ctx));
+  await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(formRoutes(ctx));

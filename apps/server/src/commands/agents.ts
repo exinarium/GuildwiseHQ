@@ -10,13 +10,17 @@ import {
   DEFAULT_AVATAR_STYLE,
   DEVOPS_ROLE_KEY,
   DIRECT_RUNTIME,
+  directModelId,
   type HireAgentRequest,
+  isBusinessRoleKey,
   isOrgManager,
+  officeRefusal,
   type PackPersonaRef,
   type PackProvenance,
   RUNTIME_GUARANTEES,
   randomAvatarSeed,
   runtimeRoleProblem,
+  splitDirectModel,
   streamId,
   type UnsandboxedAck,
 } from '@aom/shared';
@@ -32,6 +36,7 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { providersOf, type RuntimeReport } from '../sessions/offer.ts';
 import { orgScope, userActor } from './common.ts';
 import { releaseClaimsOfAgentEvents } from './devops-retire.ts';
 import { mcpServerCandidates } from './mcp-servers.ts';
@@ -236,6 +241,20 @@ export function assertRuntimeFitsRole(
 }
 
 /**
+ * The first model of the workstation's model-only runtime, as a `<provider>:<model>` direct-model id, for an office hire.
+ * The runner reports its providers with bare model ids; a provider whose last key check failed is the last choice.
+ */
+export function officeDefaultModel(runtimes: unknown): string | undefined {
+  const providers = providersOf(Array.isArray(runtimes) ? (runtimes as RuntimeReport[]) : []);
+  const ordered = [...providers.filter((p) => !p.problem), ...providers.filter((p) => p.problem)];
+  for (const p of ordered) {
+    const first = p.models[0];
+    if (first) return directModelId(p.id, first.id);
+  }
+  return undefined;
+}
+
+/**
  * A workstation's runtime may only take an agent when it can run one: `unavailable` is refused with the runner's reason;
  * `unsandboxed` needs the caller's explicit acknowledgement, which is returned for the event (who and when).
  */
@@ -252,14 +271,32 @@ export async function sandboxGate(
    */
   role?: { roleKey: string; isDevops?: boolean; permissions?: AgentPermissions; model?: string },
 ): Promise<UnsandboxedAck | undefined> {
-  // Agents work cards and shifts with a shell and edit tools. The direct API models (conversation only) are for session turns.
-  if (runtimeId === DIRECT_RUNTIME)
+  const ws = await one(tx, 'SELECT name, runtimes, mode, office_reason FROM workstations WHERE id=$1', [
+    workstationId,
+  ]);
+  const business = !!role && !role.isDevops && isBusinessRoleKey(role.roleKey);
+  // Office work only: business agents on the model-only runtime, nothing else (no files, no shell, no code work).
+  if (ws?.mode === 'office') {
+    if (!business || runtimeId !== DIRECT_RUNTIME) {
+      const r = officeRefusal('code_role', ws.office_reason ?? null);
+      throw conflict(r.code, `${r.title}. ${r.body} ${r.fix}`);
+    }
+    if (!role?.model || !splitDirectModel(role.model))
+      throw badRequest(
+        'model_not_direct',
+        'an office agent needs a model of this PC’s AI key (provider:model): add the key on the PC first, or pick one of its models',
+      );
+    return undefined;
+  }
+  // Agents work cards and shifts with a shell and edit tools. The direct API models (conversation only) are for session
+  // turns, and for business agents, whose office work needs neither.
+  if (runtimeId === DIRECT_RUNTIME && !business)
     throw badRequest(
       'runtime_not_for_agents',
       'the direct API models have no shell or edit tools, so an agent cannot run on them: pick them for a Discovery or Boardroom seat instead',
     );
+  if (runtimeId === DIRECT_RUNTIME) return undefined;
   if (role) assertRuntimeFitsRole(runtimeId, role);
-  const ws = await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [workstationId]);
   const rt = (
     ws?.runtimes as Array<{ id: string; sandbox?: string; sandboxReason?: string }> | undefined
   )?.find((r) => r.id === runtimeId);
@@ -329,7 +366,7 @@ export async function hireAgentIn(
   // Own workstation; or the organization's simulated workstation (a simulation organization's agents run there).
   const ws = await one(
     tx,
-    `SELECT id, user_id, simulation_org_id FROM workstations WHERE id=$1 AND status='active' AND (user_id=$2 OR simulation_org_id=$3)`,
+    `SELECT id, user_id, simulation_org_id, mode, runtimes FROM workstations WHERE id=$1 AND status='active' AND (user_id=$2 OR simulation_org_id=$3)`,
     [req.workstationId, user.id, org.id],
   );
   if (!ws) throw notFound('workstation not found');
@@ -402,10 +439,19 @@ export async function hireAgentIn(
   const simulated =
     !!ws.simulation_org_id ||
     !!(await one(tx, 'SELECT 1 FROM organizations WHERE id=$1 AND simulation', [orgId]));
+  // A business role hired on an office PC with no runtime named runs on the model-only runtime with the PC's own key
+  // (no model yet = no key yet: the gate explains it). A code role keeps its default, which the gate refuses there.
+  const officeHire = ws.mode === 'office' && req.runtime === undefined && isBusinessRoleKey(roleDef.key);
   const dm =
     req.runtime === undefined && simulated
       ? { ...roleDef.definition.defaultModel, runtime: 'mock' as const, model: 'mock' }
-      : roleDef.definition.defaultModel;
+      : officeHire
+        ? {
+            ...roleDef.definition.defaultModel,
+            runtime: DIRECT_RUNTIME,
+            model: officeDefaultModel(ws.runtimes) ?? '',
+          }
+        : roleDef.definition.defaultModel;
   const unsandboxedAck = await sandboxGate(
     ctx,
     tx,

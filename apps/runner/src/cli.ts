@@ -59,7 +59,13 @@ import { JiraIntegration } from './integrations/jira.ts';
 import { isFailure, type Outcome } from './integrations/types.ts';
 import { createLogger } from './log.ts';
 import { changeOrgFolder, ORG_ID_RE } from './org-folder.ts';
-import { NEW_WORKSTATION_CONSEQUENCES, pairWithServer, RelinkRefusedError } from './pair-request.ts';
+import {
+  exportPairingProof,
+  NEW_WORKSTATION_CONSEQUENCES,
+  pairWithServer,
+  parseOfficeFlags,
+  RelinkRefusedError,
+} from './pair-request.ts';
 import {
   entryConfigPath,
   entryDir,
@@ -115,7 +121,7 @@ import { RUNNER_VERSION } from './version.ts';
 import { localWindowOffers } from './window/api.ts';
 import { audit } from './window/audit.ts';
 import { registerApprovalsCommands } from './window/cli.ts';
-import { startApprovalsWindow } from './window/server.ts';
+import { type OfficeWindowDeps, startApprovalsWindow } from './window/server.ts';
 
 const dataDirOpt = [
   '--data-dir <path>',
@@ -154,9 +160,15 @@ async function pair(opts: {
   dataDir?: string;
   mock?: boolean;
   newWorkstation?: boolean;
+  office?: boolean;
+  officeReason?: string;
+  previousFile?: string;
 }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   const name = opts.name ?? hostname();
+  const office = parseOfficeFlags(opts);
+  if (office && platform() !== 'win32')
+    throw new Error('Office work only is for Windows PCs that cannot run the Linux feature.');
   const body = RunnerPairRequestSchema.parse({
     code: opts.code,
     name,
@@ -179,6 +191,8 @@ async function pair(opts: {
       body,
       mock: mockEnabled(opts.mock),
       ...(opts.newWorkstation ? { newWorkstation: true } : {}),
+      ...(office ? { office } : {}),
+      ...(opts.previousFile ? { previousFile: opts.previousFile } : {}),
     });
   } catch (err) {
     if (err instanceof RelinkRefusedError) {
@@ -211,7 +225,9 @@ async function pair(opts: {
       `${r.replaced ? 'Replaced the earlier pairing for' : 'Added next to the existing pairings:'} ${r.entry.id} (${r.count} pairing${r.count === 1 ? '' : 's'} on this machine; the others are untouched). A running runner starts it within a few seconds.`,
     );
   console.log(
-    'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
+    office
+      ? 'Office work only: business agents on an AI API key, no files and no shell. Next: `guildwise-runner start`, then enter the key on the page it opens.'
+      : 'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
   );
 }
 
@@ -403,6 +419,25 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           log,
           decide: (id, state, extra, expectedVersion) =>
             new HeldStore(policyDir()).decide(id, state, 'local', extra, expectedVersion),
+          ...(officePaired(paths.root)
+            ? {
+                office: {
+                  enterKey: async (input) => {
+                    const o = officeRunner(hostRef);
+                    return o
+                      ? o.enterKey(input)
+                      : { state: 'failed' as const, message: 'This PC did not connect.' };
+                  },
+                  state: () =>
+                    officeRunner(hostRef)?.state() ?? {
+                      pc: hostname(),
+                      connected: false,
+                      keyStored: false,
+                      officeReason: null,
+                    },
+                },
+              }
+            : {}),
         }).catch((err: unknown) => {
           log.warn(`approvals page not started: ${err instanceof Error ? err.message : String(err)}`);
           return undefined;
@@ -1648,8 +1683,36 @@ export function buildProgram(): Command {
       '--new-workstation',
       'pair as a NEW workstation even when the link cannot re-link the one this computer is paired as (another account, or it was unlinked)',
     )
+    .option(
+      '--office',
+      'office work only (Windows without the Linux feature): business agents on an AI API key, no files, no shell, no code work',
+    )
+    .option(
+      '--office-reason <reason>',
+      'why the Linux feature cannot run: no_admin, virtualization_off or linux_feature_failed',
+    )
+    .option(
+      '--previous-file <path>',
+      'a pairing proof written by `pairing-proof` on this computer (the upgrade from office work only): re-links that workstation; the file is deleted once read',
+    )
     .option(...dataDirOpt)
     .action(pair);
+  program
+    .command('pairing-proof')
+    .description(
+      "write this computer's pairing with a server to a file only you can read, for another runner on this computer to re-link the same workstation (`pair --previous-file`)",
+    )
+    .requiredOption('--server <url>', 'server URL')
+    .requiredOption('--out <path>', 'the file to write')
+    .option('--name <name>', 'workstation name (default: hostname)')
+    .option(...dataDirOpt)
+    .action((o: { server: string; out: string; name?: string; dataDir?: string }) => {
+      const ok = exportPairingProof(resolveDataDir(o.dataDir), o.server, o.name ?? hostname(), o.out);
+      if (!ok) {
+        console.error(`This computer has no pairing with ${o.server} to hand over.`);
+        process.exitCode = 3;
+      }
+    });
   program
     .command('up')
     .description(
@@ -2037,3 +2100,26 @@ buildProgram()
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
+
+/** Is a pairing of this computer in office-work-only mode (setup --office)? Then the local AI key page is served. */
+function officePaired(root: string): boolean {
+  try {
+    return loadIndex(root).pairings.some((e) => {
+      try {
+        return loadConfig(entryConfigPath(root, e)).mode === 'office';
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+function officeRunner(host: RunnerHost | undefined): OfficeWindowDeps | null {
+  for (const r of host?.running.values() ?? []) {
+    const o = r.runner.officeWindow();
+    if (o) return o;
+  }
+  return null;
+}

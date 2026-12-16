@@ -81,6 +81,7 @@ const config = defineConfig({
     // Boardroom (phase C): its own user and runner; needs only the shared stack.
     { name: 'boardroom', testMatch: 'boardroom.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
+    { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['intake'] },
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
@@ -200,6 +201,8 @@ const config = defineConfig({
     },
     // The 2.0 navigation shell on desktop, tablet and phone: needs only the seeded accounts.
     { name: 'navigation-shell', testMatch: 'navigation-shell.spec.ts' },
+    // The 2.0 Home (empty, day one, phone, scoping): its own user and organization; needs only the seeded accounts.
+    { name: 'home', testMatch: 'home.spec.ts', dependencies: ['auth'] },
     // The screenshot run for docs/guide (never part of `pnpm e2e`): AOM_E2E_GUIDE=1 playwright test --project=guide
     ...(process.env.AOM_E2E_GUIDE === '1'
       ? [

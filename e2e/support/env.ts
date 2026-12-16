@@ -346,3 +346,10 @@ export const CREWER = {
   name: 'E2E Crewer',
   password: 'crewer-password-12345',
 };
+
+/** Office work only spec (GWP-244): an owner whose only computer is a Windows PC without the Linux feature. */
+export const OFFICER = {
+  email: 'officer@e2e.test',
+  name: 'E2E Officer',
+  password: 'officer-password-12345',
+};

@@ -18,6 +18,8 @@ const files = {
   'index.html': join(root, 'src', 'window', 'static', 'index.html'),
   'window.js': join(root, 'src', 'window', 'static', 'window.js'),
   'window.css': join(root, 'src', 'window', 'static', 'window.css'),
+  'office.html': join(root, 'src', 'window', 'static', 'office.html'),
+  'office.js': join(root, 'src', 'window', 'static', 'office.js'),
   'tokens.css': join(web, 'src', 'tokens.css'),
   'logo-light.svg': join(web, 'public', 'brand', 'logo-light.svg'),
   'logo-dark.svg': join(web, 'public', 'brand', 'logo-dark.svg'),

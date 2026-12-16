@@ -46,6 +46,7 @@ import { CheckForUpdates } from '../components/workstations/CheckForUpdates.tsx'
 import { ClaudeAccountsTable } from '../components/workstations/ClaudeAccountsTable.tsx';
 import { CloudWorkstations } from '../components/workstations/CloudWorkstations.tsx';
 import { ModelProviders } from '../components/workstations/ModelProviders.tsx';
+import { OfficeOnlyBadge } from '../components/workstations/OfficeOnly.tsx';
 import { OrgSourceFolder } from '../components/workstations/OrgSourceFolder.tsx';
 import { RetireWorkstationDialog } from '../components/workstations/RetireWorkstationDialog.tsx';
 import { RunnerUpdateBadge } from '../components/workstations/RunnerUpdateBadge.tsx';
@@ -349,6 +350,7 @@ export function WorkstationCard({
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-3 [&_a]:max-sm:min-h-11 [&_button]:max-sm:min-h-11">
             {!admin && <CheckForUpdates w={w} />}
             <RunnerUpdateBadge update={w.runnerUpdate} />
+            <OfficeOnlyBadge w={w} />
             {w.runnerPin && (
               <Badge
                 tone="amber"

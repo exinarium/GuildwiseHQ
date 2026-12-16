@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Office work only</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/tokens.css" />
+    <link rel="stylesheet" href="/window.css" />
+    <script src="/office.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="top-in">
+        <img class="logo logo-light" src="/logo-light.svg" alt="Guildwise" width="148" height="32" />
+        <img class="logo logo-dark" src="/logo-dark.svg" alt="Guildwise" width="148" height="32" />
+        <p class="where">Start with office work only</p>
+      </div>
+    </header>
+    <main class="wrap">
+      <h1>An API key</h1>
+      <p class="muted">Pay per use, from any provider</p>
+      <p class="muted">The key stays on this PC. It is never sent to the Guildwise server.</p>
+      <form id="key-form">
+        <label for="provider">Provider</label>
+        <select id="provider" name="provider">
+          <option value="anthropic">Anthropic API</option>
+          <option value="openai">OpenAI</option>
+          <option value="google">Google AI (Gemini)</option>
+          <option value="openai-compatible">OpenAI-compatible endpoint</option>
+        </select>
+        <p id="base-url-row" hidden>
+          <label for="base-url">Endpoint (base URL)</label>
+          <input id="base-url" name="baseUrl" type="url" autocomplete="off" />
+        </p>
+        <label for="key">Paste key</label>
+        <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" />
+        <p><button id="save" type="submit">Paste key</button></p>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p id="retry-row" hidden><button id="retry" type="button">Try again</button></p>
+    </main>
+    <noscript><p class="wrap">This page needs JavaScript.</p></noscript>
+  </body>
+</html>
