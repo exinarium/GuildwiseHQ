@@ -51,7 +51,13 @@ import { IsoTime } from './common.ts';
 import { BudgetDtoSchema } from './costs.ts';
 import { RepoSyncDtoSchema } from './workstations.ts';
 
-export const REPO_MOVE_STATUS = ['waiting_for_host', 'waiting_for_team', 'moving', 'moved', 'failed'] as const;
+export const REPO_MOVE_STATUS = [
+  'waiting_for_host',
+  'waiting_for_team',
+  'moving',
+  'moved',
+  'failed',
+] as const;
 export type RepoMoveStatus = (typeof REPO_MOVE_STATUS)[number];
 export const RepoMoveDtoSchema = z.object({
   id: z.uuid(),
@@ -545,8 +551,6 @@ export const MoveRepoToHostRequestSchema = z
   })
   .strict();
 export type MoveRepoToHostRequest = z.infer<typeof MoveRepoToHostRequestSchema>;
-
-
 
 /** `POST /api/projects/:id/repos/:repoId/initial-commit` (project owner): the first commit of an empty repository. */
 export const InitialCommitRequestSchema = z.object({ workstationId: z.uuid() });

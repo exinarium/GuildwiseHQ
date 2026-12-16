@@ -68,6 +68,7 @@ import {
   applyIntegrationsReport,
 } from '../commands/integrations.ts';
 import { investigationRecordRpc } from '../commands/investigation.ts';
+import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';
@@ -96,7 +97,6 @@ import { syncProviderAccountNotices } from '../commands/provider-account-notices
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';
 import { questionStatus } from '../commands/question-flow.ts';
 import { applyReleasePrResult } from '../commands/release-pr.ts';
-import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
 import { applyRepoCreateResult, repoCreateRpc } from '../commands/repo-create.ts';
 import { applyRepoSyncStatus, seedRepoSync } from '../commands/repo-sync.ts';
 import { riskTierRpc } from '../commands/risk.ts';

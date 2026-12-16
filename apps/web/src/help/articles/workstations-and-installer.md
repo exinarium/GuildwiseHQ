@@ -144,6 +144,24 @@ A personal access token for one organization and `az login` (also `az login --se
 
 A **plain git** server needs no connection, but no pull request is opened: the branch is pushed and the desk tells you to open the request yourself. If a project's main or working branch is protected on the host, finished work arrives as a pull request instead of being pushed directly (see [Testing and finalization](/help/testing-and-finalization#finalization)).
 
+## Keep the code on this computer {#local-code}
+
+You do not need a GitHub account to start. When you create a code project and no git host is connected, **Code lives in** offers **Keep it on {computer} for now**. Your computer makes a git repository for the project and keeps it in a private folder of the runner; the team works on it exactly as it would on a hosted repository, and no terminal step is needed.
+
+What it limits:
+
+- One computer holds the code. Agents hired on other computers do not get this project's cards.
+- There are no pull requests. Finished work is merged after review and test, and the project shows "Pull requests are not available until you connect a git host" where a pull request would be.
+- Uninstalling the runner removes its private copy, but the clone in your repository folder still holds every commit.
+
+To connect GitHub later, open the project's repositories and press **Connect GitHub**. If GitHub is not connected on that computer yet, you are sent to its Git hosts to sign in; sign in on the computer that holds the code. Then:
+
+1. The runner creates an empty private repository under your default owner, which counts as one Guildwise created, so **Only repositories Guildwise creates** allows it.
+2. It pushes every branch and every tag, including the branches of cards that are still open. Nothing is forced.
+3. When the host has exactly what the computer has, the project switches to the GitHub repository. Cards that were waiting pause while this happens and carry on afterwards; nobody has to create them again.
+
+If something fails, for example a repository of that name already has commits, the project stays on this computer with all its history, shows the reason the host gave and offers **Try again**.
+
 ## Runner updates {#runner-updates}
 
 The runner on a workstation keeps itself up to date. A few minutes after it starts, and then once a day, it asks the server which runner version is current. When a newer one exists it downloads it, checks that the file is intact, and waits until no agent is working on that workstation before it restarts into the new version. It never cuts a running job short. If the workstation stays busy for a very long time (about six hours) it updates anyway.

@@ -128,6 +128,8 @@ export const WorkstationDtoSchema = z.object({
   hygiene: WorkstationHygieneSchema.optional(),
   /** Run a branch (#58): whether the runner can do it and how many environments it holds at most. */
   runs: z.object({ capable: z.boolean(), maxEnvironments: z.number().int() }).optional(),
+  /** The runner can keep a project's code in a git repository on this computer (`local-repo:1`). */
+  keepsCode: z.boolean().optional(),
   /**
    * What the runner found when it last checked the rights ticked on the DevOps engineer (null: never checked, or
    * nothing ticked). `stale`: the ticks changed since.

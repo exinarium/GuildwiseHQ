@@ -1,4 +1,3 @@
-import { sweepRepoMoves } from '../commands/local-repo.ts';
 import { getStage, streamId } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { endCeoShift } from '../ceo/shift.ts';
@@ -6,6 +5,7 @@ import { endBaTaskShift } from '../commands/ba-tasks.ts';
 import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { endDevopsShift } from '../commands/devops.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
+import { sweepRepoMoves } from '../commands/local-repo.ts';
 import { expirePackRequests } from '../commands/pack-hire.ts';
 import { releaseClaimEvents } from '../commands/shifts.ts';
 import { expireWorkstationHolds } from '../commands/workstation-holds.ts';

@@ -184,6 +184,14 @@ export class TipStore {
     });
   }
 
+  /** The origin of a clone changed (code moved to a git host): its push records now belong to the new key. */
+  rekey(from: string, to: string): void {
+    if (from === to) return;
+    this.update((d) => {
+      for (const r of d.records) if (r.repo === from) r.repo = to;
+    });
+  }
+
   clone(key: string): CloneTips | undefined {
     return this.load().clones[key];
   }

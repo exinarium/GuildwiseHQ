@@ -14,6 +14,7 @@ import { DesignGatePanel } from '../components/DesignGatePanel.tsx';
 import { EnvironmentsPointer } from '../components/environments/Pointer.tsx';
 import { FullSuitePanel } from '../components/FullSuitePanel.tsx';
 import { GraphStatusPanel } from '../components/GraphStatusPanel.tsx';
+import { LocalCodeStatus } from '../components/LocalCodeStatus.tsx';
 import { ManualQaPanel } from '../components/ManualQaPanel.tsx';
 import { McpServersPanel } from '../components/McpServersPanel.tsx';
 import { MembersPanel } from '../components/MembersPanel.tsx';
@@ -329,7 +330,9 @@ export function ProjectSettings() {
                             </Badge>
                           )}
                         </span>
-                        <span className="block font-mono text-xs break-all text-subtle">{r.remoteUrl}</span>
+                        {!r.local && (
+                          <span className="block font-mono text-xs break-all text-subtle">{r.remoteUrl}</span>
+                        )}
                       </span>
                       <Button
                         variant="danger-ghost"
@@ -340,13 +343,19 @@ export function ProjectSettings() {
                         Remove
                       </Button>
                     </div>
-                    {traits.usesRepos && (
+                    <LocalCodeStatus
+                      projectId={id}
+                      projectName={project?.name ?? ''}
+                      repo={r}
+                      canMove={project?.myRole === 'owner' || canConvert}
+                    />
+                    {traits.usesRepos && !r.local && (
                       <RepoProviderControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
-                    {traits.usesRepos && (
+                    {traits.usesRepos && !r.local && (
                       <RepoAccessControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
-                    {traits.usesRepos && (
+                    {traits.usesRepos && !r.local && (
                       <RepoPrOnlyControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
                     {traits.usesRepos && (

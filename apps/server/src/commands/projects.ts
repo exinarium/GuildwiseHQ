@@ -46,9 +46,9 @@ import { releaseEvents } from './cards.ts';
 import { queueAccountEnsure, resyncAccountNotices } from './claude-accounts.ts';
 import { assertRemoteUrl, cardMessage, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { cancelConversionEvents } from './convert.ts';
+import { addLocalRepoIn, assertNotLocalProject } from './local-repo.ts';
 import { cancelPhasesEvents } from './phases.ts';
 import { refreshSizeStatuses } from './pr-size-status.ts';
-import { addLocalRepoIn, assertNotLocalProject } from './local-repo.ts';
 import { ensureProjectVaultIn } from './vaults.ts';
 import {
   assertRepoWorkstations,

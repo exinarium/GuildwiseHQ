@@ -448,7 +448,10 @@ export async function getProjectDetail(
       accessMethod: r.access_method ?? null,
       prOnly: r.pr_only ?? false,
       local: r.local_workstation_id
-        ? { workstationId: r.local_workstation_id, workstationName: localNames.get(r.local_workstation_id) ?? '' }
+        ? {
+            workstationId: r.local_workstation_id,
+            workstationName: localNames.get(r.local_workstation_id) ?? '',
+          }
         : null,
       move: moves.get(r.id)
         ? {
@@ -865,6 +868,7 @@ export async function workstationDtos(
     devopsAccess: w.devops_access,
     devopsAgentId: w.devops_agent_id ?? null,
     hygiene: hygiene.get(w.id),
+    keepsCode: ((caps.get(w.id)?.capabilities ?? []) as string[]).includes('local-repo:1'),
     runs: {
       capable: ((caps.get(w.id)?.capabilities ?? []) as string[]).includes('runs:1'),
       maxEnvironments:

@@ -10,8 +10,8 @@ import {
   RepoMoveToHostResultSchema,
   streamId,
 } from '@aom/shared';
-import type { AuthSession } from '../auth/sessions.ts';
 import { orgRoleOf } from '../auth/org-context.ts';
+import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
@@ -98,14 +98,22 @@ export async function addLocalRepoIn(
       },
       {
         streamId: streamId.repo(requestId),
-        event: { type: 'RepoCreateApproved', payload: { requestId, approvedBy: user.id, workstationId: ws.id } },
+        event: {
+          type: 'RepoCreateApproved',
+          payload: { requestId, approvedBy: user.id, workstationId: ws.id },
+        },
         actor: userActor(user.id),
         scope,
       },
     ],
     { tx },
   );
-  await enqueueRunnerCommand(tx, ws.id, 'repo.create_local', localCreatePayload(requestId, project, name, await loadCommitAs(tx, project.id)));
+  await enqueueRunnerCommand(
+    tx,
+    ws.id,
+    'repo.create_local',
+    localCreatePayload(requestId, project, name, await loadCommitAs(tx, project.id)),
+  );
   return ws.id as string;
 }
 
@@ -136,7 +144,10 @@ export async function retryLocalRepoIn(ctx: Ctx, tx: Tx, user: { id: string }, r
     [
       {
         streamId: streamId.repo(req.id),
-        event: { type: 'RepoCreateRetried', payload: { requestId: req.id, by: user.id, workstationId: ws.id } },
+        event: {
+          type: 'RepoCreateRetried',
+          payload: { requestId: req.id, by: user.id, workstationId: ws.id },
+        },
         actor: userActor(user.id),
         scope: projectScope(req.org_id, req.project_id),
       },
@@ -269,8 +280,9 @@ export async function isLocalProject(db: Queryable, projectId: string): Promise<
 /** The repository is local: true when forge work (pull requests, CI reads, review) must not be queued for it. */
 export async function isLocalRepo(db: Queryable, repoId: string): Promise<boolean> {
   return (
-    (await one(db, 'SELECT 1 FROM project_repos WHERE id=$1 AND local_workstation_id IS NOT NULL', [repoId])) !==
-    undefined
+    (await one(db, 'SELECT 1 FROM project_repos WHERE id=$1 AND local_workstation_id IS NOT NULL', [
+      repoId,
+    ])) !== undefined
   );
 }
 
@@ -278,7 +290,9 @@ export async function isLocalRepo(db: Queryable, repoId: string): Promise<boolea
 
 const connectedGithub = (g: unknown): GitConnection | undefined => {
   const parsed = GitConnectionsSchema.safeParse(g);
-  return parsed.success ? parsed.data.find((c) => c.provider === 'github' && c.state === 'connected') : undefined;
+  return parsed.success
+    ? parsed.data.find((c) => c.provider === 'github' && c.state === 'connected')
+    : undefined;
 };
 
 /** The latest move of a repository, for the project page. */
@@ -313,8 +327,7 @@ export async function moveRepoToHost(
       [repoId, projectId],
     );
     if (!repo) throw notFound('repository not found');
-    if (!repo.local_workstation_id)
-      throw conflict('not_local', 'this repository is already on a git host');
+    if (!repo.local_workstation_id) throw conflict('not_local', 'this repository is already on a git host');
     const open = await one(
       tx,
       `SELECT id, status FROM repo_moves WHERE project_repo_id=$1 AND status IN ('waiting_for_host','waiting_for_team','moving')`,
@@ -374,11 +387,9 @@ export async function startMoveIfIdle(ctx: Ctx, tx: Tx, moveId: string): Promise
     [moveId],
   );
   if (!m) return null;
-  const busy = await one(
-    tx,
-    `SELECT 1 FROM cards WHERE project_id=$1 AND claim_id IS NOT NULL LIMIT 1`,
-    [m.project_id],
-  );
+  const busy = await one(tx, `SELECT 1 FROM cards WHERE project_id=$1 AND claim_id IS NOT NULL LIMIT 1`, [
+    m.project_id,
+  ]);
   if (busy) return null;
   await ctx.store.append(
     [
@@ -528,7 +539,6 @@ export async function failStaleMoves(ctx: Ctx): Promise<void> {
       ),
     );
 }
-
 
 /** Reaper sweep: fail moves that never answered, and start the ones that were waiting for the team to stop. */
 export async function sweepRepoMoves(ctx: Ctx): Promise<void> {

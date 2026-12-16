@@ -115,10 +115,10 @@ export const repoProjectors: Record<string, Projector> = {
       `UPDATE project_repos SET remote_url=$2, remote_url_normalized=$3, forge_kind=$4, local_workstation_id=NULL WHERE id=$1`,
       [p.projectRepoId, scrubRemoteUrl(p.remoteUrl), p.remoteUrlNormalized, p.forge],
     );
-    await exec(tx, `UPDATE repo_moves SET status='moved', error=NULL, remote_url=$2, updated_at=$3 WHERE id=$1`, [
-      p.moveId,
-      scrubRemoteUrl(p.remoteUrl),
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE repo_moves SET status='moved', error=NULL, remote_url=$2, updated_at=$3 WHERE id=$1`,
+      [p.moveId, scrubRemoteUrl(p.remoteUrl), e.createdAt],
+    );
   },
 };

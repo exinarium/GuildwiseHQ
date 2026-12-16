@@ -14,7 +14,13 @@ export async function effectiveCompletion(db: Queryable, card: Row): Promise<Eff
   // A business card ends on an approved output, never on a git step, whatever the project default says.
   if (isBusinessCardType(card.card_type)) return { action: null, source: 'card' };
   // Code kept on a computer has no pull requests: its work always merges (docs: keep the code on this computer).
-  if (await one(db, 'SELECT 1 FROM project_repos WHERE project_id=$1 AND removed_at IS NULL AND local_workstation_id IS NOT NULL', [card.project_id]))
+  if (
+    await one(
+      db,
+      'SELECT 1 FROM project_repos WHERE project_id=$1 AND removed_at IS NULL AND local_workstation_id IS NOT NULL',
+      [card.project_id],
+    )
+  )
     return { action: 'merge', source: 'project' };
   // `push_branch` was retired (backlog #61): a card that still carries it follows the project instead.
   if (card.completion_action && card.completion_action !== 'push_branch')
