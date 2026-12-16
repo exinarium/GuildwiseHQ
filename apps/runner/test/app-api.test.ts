@@ -159,6 +159,17 @@ describe('app API endpoints', () => {
     expect(logs.join('\n')).not.toContain('ABCD-EF');
     expect(logs.join('\n')).not.toContain(TOKEN);
   });
+  it('pairs with a download link and logs only that it did, never the token', async () => {
+    const { pair, logs } = await start();
+    const linkToken = `gwpl_${'k'.repeat(43)}`;
+    const r = await call('POST', '/app/v1/pair', {
+      body: JSON.stringify({ server: 'https://hq.example.com', linkToken }),
+    });
+    expect(r.status).toBe(200);
+    expect(pair).toHaveBeenCalledWith({ server: 'https://hq.example.com', linkToken });
+    expect(logs).toContain('app: pairing with a link');
+    expect(logs.join('\n')).not.toContain(linkToken);
+  });
 });
 
 describe('runner fixes', () => {
