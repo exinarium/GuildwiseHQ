@@ -1,7 +1,11 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { GH_CLI_PIN, type GhPin, ghAsset, ghAssetUrl } from '@aom/shared';
-import { createUserInstaller, type UserInstallDeps, type UserInstallPlan } from '../toolchain/user-install.ts';
+import {
+  createUserInstaller,
+  type UserInstallDeps,
+  type UserInstallPlan,
+} from '../toolchain/user-install.ts';
 
 /**
  * The runner's own gh: the pinned release in `<dataDir>/tools/gh/<version>`, with its config in `<dataDir>/secrets/gh`
@@ -113,7 +117,9 @@ export async function ensurePrivateGh(
       detail: `GitHub's sign-in tool (gh ${pin.version}) is not pinned for ${deps.platform ?? process.platform}/${deps.arch ?? process.arch}`,
     };
   if (!r.ok) return { ok: false, detail: r.detail };
-  return existsSync(p.bin) ? { ok: true, bin: p.bin } : { ok: false, detail: `gh was installed but ${p.bin} is missing` };
+  return existsSync(p.bin)
+    ? { ok: true, bin: p.bin }
+    : { ok: false, detail: `gh was installed but ${p.bin} is missing` };
 }
 
 /** The doctor's GitHub line (until the doctor's typed checks land). */

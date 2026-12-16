@@ -9,8 +9,8 @@ import {
   normalizeRemoteUrl,
   SWITCH_PLACES,
 } from '@aom/shared';
-import { redactSecrets } from '../redact.ts';
 import { boundAccess, type RepoOp, type RepoTarget, repoLimit } from '../forge/repo-limit.ts';
+import { redactSecrets } from '../redact.ts';
 import { HOME_SECRET_ENTRIES } from './home-secrets.ts';
 
 /**

@@ -32,7 +32,10 @@ const OPS: RepoOp[] = ['clone', 'fetch', 'push', 'api'];
 
 describe('checkGitHubRepo', () => {
   it('allows everything in legacy mode (no record, or no entry for the host)', () => {
-    expect(checkGitHubRepo({ kind: 'none' }, 'push', 'https://github.com/x/y.git')).toEqual({ ok: true, legacy: true });
+    expect(checkGitHubRepo({ kind: 'none' }, 'push', 'https://github.com/x/y.git')).toEqual({
+      ok: true,
+      legacy: true,
+    });
     expect(checkGitHubRepo(rec(host('created')), 'push', 'https://gitlab.com/x/y.git')).toEqual({
       ok: true,
       legacy: true,
@@ -65,7 +68,10 @@ describe('checkGitHubRepo', () => {
         expect(checkGitHubRepo(r, op, 'https://github.com/sam/made-here').ok).toBe(true);
         const v = checkGitHubRepo(r, op, 'ssh://git@github.com/acme/other.git');
         expect(v.ok).toBe(false);
-        if (!v.ok) expect(v.message).toContain('acme/other is outside where the team may work on GitHub: Repositories I choose');
+        if (!v.ok)
+          expect(v.message).toContain(
+            'acme/other is outside where the team may work on GitHub: Repositories I choose',
+          );
       });
 
       it('limit all: any repository on the host is allowed', () => {
@@ -73,9 +79,14 @@ describe('checkGitHubRepo', () => {
       });
 
       it('refuses with the not-connected message after disconnect', () => {
-        const v = checkGitHubRepo(rec(host('all', { connected: false })), op, 'https://github.com/sam/made-here', {
-          computer: "Sam's PC",
-        });
+        const v = checkGitHubRepo(
+          rec(host('all', { connected: false })),
+          op,
+          'https://github.com/sam/made-here',
+          {
+            computer: "Sam's PC",
+          },
+        );
         expect(v).toEqual({
           ok: false,
           code: 'not_connected',
@@ -105,7 +116,10 @@ describe('checkGitHubRepo', () => {
 
   it('refuses a repository it cannot name (fail closed)', () => {
     const r = rec(host('all'));
-    expect(checkGitHubRepo(r, 'push', 'https://github.com/only-owner')).toMatchObject({ ok: false, code: 'unknown_repo' });
+    expect(checkGitHubRepo(r, 'push', 'https://github.com/only-owner')).toMatchObject({
+      ok: false,
+      code: 'unknown_repo',
+    });
     expect(checkGitHubRepo(r, 'push', 'not a url', { defaultHost: 'github.com' })).toMatchObject({
       ok: false,
       code: 'unknown_repo',
@@ -113,8 +127,14 @@ describe('checkGitHubRepo', () => {
   });
 
   it('resolves urls and names', () => {
-    expect(resolveTarget('https://github.com/Acme/Web.git')).toEqual({ host: 'github.com', fullName: 'acme/web' });
-    expect(resolveTarget({ host: 'GitHub.com', fullName: 'Acme/Web' })).toEqual({ host: 'github.com', fullName: 'Acme/Web' });
+    expect(resolveTarget('https://github.com/Acme/Web.git')).toEqual({
+      host: 'github.com',
+      fullName: 'acme/web',
+    });
+    expect(resolveTarget({ host: 'GitHub.com', fullName: 'Acme/Web' })).toEqual({
+      host: 'github.com',
+      fullName: 'Acme/Web',
+    });
     expect(resolveTarget({ host: 'github.com', fullName: 'web' })).toBeNull();
   });
 });
@@ -122,10 +142,16 @@ describe('checkGitHubRepo', () => {
 describe('the access record', () => {
   it('sign-in sets connected, the default limit and owner, and the profile identity only when empty', () => {
     const s = memoryAccessStore();
-    const h = recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam', 'acme'], { name: 'Sam', email: 's@x' });
+    const h = recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam', 'acme'], {
+      name: 'Sam',
+      email: 's@x',
+    });
     expect(h).toMatchObject({ connected: true, limit: { mode: 'created' }, defaultOwner: 'sam' });
     expect(h.commitAs).toEqual({ name: 'Sam', email: 's@x', source: 'profile' });
-    const again = recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam'], { name: 'Other', email: 'o@x' });
+    const again = recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam'], {
+      name: 'Other',
+      email: 'o@x',
+    });
     expect(again.commitAs?.name).toBe('Sam');
   });
 
@@ -134,14 +160,24 @@ describe('the access record', () => {
     recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam']);
     recordCreated(s, 'github.com', { fullName: 'sam/new', id: 3 });
     const d = recordDisconnect(s, 'github.com');
-    expect(d).toMatchObject({ connected: false, limit: { mode: 'created', repos: [] }, created: [{ fullName: 'sam/new' }] });
+    expect(d).toMatchObject({
+      connected: false,
+      limit: { mode: 'created', repos: [] },
+      created: [{ fullName: 'sam/new' }],
+    });
     expect(d?.defaultOwner).toBeUndefined();
     expect(d?.commitAs).toBeUndefined();
   });
 
   it('keeps an identity the user set across disconnect', () => {
-    const s = memoryAccessStore(rec(host('all', { commitAs: { name: 'Me', email: 'me@x', source: 'user' } })));
-    expect(recordDisconnect(s, 'github.com')?.commitAs).toEqual({ name: 'Me', email: 'me@x', source: 'user' });
+    const s = memoryAccessStore(
+      rec(host('all', { commitAs: { name: 'Me', email: 'me@x', source: 'user' } })),
+    );
+    expect(recordDisconnect(s, 'github.com')?.commitAs).toEqual({
+      name: 'Me',
+      email: 'me@x',
+      source: 'user',
+    });
   });
 
   it('does nothing in legacy mode', () => {

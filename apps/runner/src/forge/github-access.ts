@@ -38,9 +38,7 @@ export const HostAccessSchema = z.object({
   /** The account login and the organisations gh can see (for "Create new repositories in"). */
   owners: z.array(z.string()).optional(),
   defaultOwner: z.string().optional(),
-  commitAs: z
-    .object({ name: z.string(), email: z.string(), source: z.enum(['profile', 'user']) })
-    .optional(),
+  commitAs: z.object({ name: z.string(), email: z.string(), source: z.enum(['profile', 'user']) }).optional(),
   updatedAt: z.string(),
 });
 export type HostAccess = z.infer<typeof HostAccessSchema>;
@@ -52,7 +50,10 @@ export const GitHubAccessSchema = z.object({
 export type GitHubAccess = z.infer<typeof GitHubAccessSchema>;
 
 /** What reading the record gave: no file (legacy), a record, or a file that could not be read (refuse everything). */
-export type AccessRead = { kind: 'none' } | { kind: 'ok'; access: GitHubAccess } | { kind: 'unreadable'; error: string };
+export type AccessRead =
+  | { kind: 'none' }
+  | { kind: 'ok'; access: GitHubAccess }
+  | { kind: 'unreadable'; error: string };
 
 export interface AccessStore {
   read(): AccessRead;
@@ -97,7 +98,9 @@ export function fileAccessStore(dataDir: string): AccessStore {
 }
 
 /** An in-memory store (tests). */
-export function memoryAccessStore(initial: AccessRead = { kind: 'none' }): AccessStore & { current: AccessRead } {
+export function memoryAccessStore(
+  initial: AccessRead = { kind: 'none' },
+): AccessStore & { current: AccessRead } {
   const s = {
     current: initial,
     read: () => s.current,
@@ -137,7 +140,9 @@ export function recordCreated(store: AccessStore, host: string, repo: RepoId): v
   const r = store.read();
   if (r.kind !== 'ok' || !r.access.hosts[normHost(host)]) return; // legacy: nothing to keep
   updateHost(store, host, (h) => {
-    const created = h.created.filter((c) => !(sameRepo(c.fullName, repo.fullName) || (repo.id && c.id === repo.id)));
+    const created = h.created.filter(
+      (c) => !(sameRepo(c.fullName, repo.fullName) || (repo.id && c.id === repo.id)),
+    );
     return { ...h, created: [...created, repo] };
   });
 }
@@ -155,9 +160,10 @@ export function recordSignIn(
     connected: true,
     account,
     owners,
-    defaultOwner: h.defaultOwner && owners.some((o) => o.toLowerCase() === h.defaultOwner?.toLowerCase())
-      ? h.defaultOwner
-      : account.login,
+    defaultOwner:
+      h.defaultOwner && owners.some((o) => o.toLowerCase() === h.defaultOwner?.toLowerCase())
+        ? h.defaultOwner
+        : account.login,
     ...(h.commitAs ? {} : commitAs ? { commitAs: { ...commitAs, source: 'profile' as const } } : {}),
   }));
 }
@@ -178,7 +184,12 @@ export function recordDisconnect(store: AccessStore, host: string): HostAccess |
 }
 
 /** "Commit as" from the GitHub profile: name (or login), email (or the noreply address when it is private). */
-export function profileCommitAs(p: { login: string; id: number; name?: string | null; email?: string | null }): {
+export function profileCommitAs(p: {
+  login: string;
+  id: number;
+  name?: string | null;
+  email?: string | null;
+}): {
   name: string;
   email: string;
 } {

@@ -2,8 +2,8 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { defaultHost, type IntegrationScope, type IntegrationStatus } from '@aom/shared';
-import { fileAccessStore, profileCommitAs, recordDisconnect, recordSignIn } from '../forge/github-access.ts';
 import { GitHubForge } from '../forge/github.ts';
+import { fileAccessStore, profileCommitAs, recordDisconnect, recordSignIn } from '../forge/github-access.ts';
 import {
   ensurePrivateGh,
   ghLoginArgs,
@@ -47,7 +47,11 @@ export type GhFailReason = 'expired' | 'denied' | 'network' | 'other';
 export function ghFailReason(text: string): GhFailReason | null {
   if (/access_denied|denied the request|authorization was denied/i.test(text)) return 'denied';
   if (/expired_token|code has expired|device code expired/i.test(text)) return 'expired';
-  if (/dial tcp|no such host|connection refused|i\/o timeout|network is unreachable|TLS handshake timeout/i.test(text))
+  if (
+    /dial tcp|no such host|connection refused|i\/o timeout|network is unreachable|TLS handshake timeout/i.test(
+      text,
+    )
+  )
     return 'network';
   return null;
 }
@@ -175,8 +179,7 @@ export class GitHubIntegration implements IntegrationAdapter {
     const dataDir = this.env.paths.root;
     const paths = privateGhPaths(dataDir);
     const ensured = await ensurePrivateGh(dataDir, {}, (l) => this.env.log?.info(l));
-    if (!ensured.ok)
-      return { error: ghFailWords('gh_missing', this.computer()), code: 'unavailable' };
+    if (!ensured.ok) return { error: ghFailWords('gh_missing', this.computer()), code: 'unavailable' };
     mkdirSync(this.env.sessionCwd, { recursive: true });
     const env = privateGhEnv(paths.configDir);
     const store = fileAccessStore(dataDir);
@@ -199,12 +202,16 @@ export class GitHubIntegration implements IntegrationAdapter {
         } catch {
           profile = null;
         }
-        if (user.exitCode !== 0 || !profile?.login)
-          return { error: ghFailWords('other', this.computer()) };
+        if (user.exitCode !== 0 || !profile?.login) return { error: ghFailWords('other', this.computer()) };
         const orgs = await run(['api', '--hostname', host, 'user/orgs', '--jq', '.[].login']);
         const owners = [
           profile.login,
-          ...(orgs.exitCode === 0 ? orgs.stdout.split('\n').map((x) => x.trim()).filter(Boolean) : []),
+          ...(orgs.exitCode === 0
+            ? orgs.stdout
+                .split('\n')
+                .map((x) => x.trim())
+                .filter(Boolean)
+            : []),
         ].slice(0, 50);
         recordSignIn(store, host, { login: profile.login, id: profile.id }, owners, profileCommitAs(profile));
         this.env.touchRecheck();

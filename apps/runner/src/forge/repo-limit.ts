@@ -57,7 +57,10 @@ export function notConnectedMessage(computer: string): string {
 /** Resolves a target to host and owner/name; null when it is not a two-part GitHub repository. */
 export function resolveTarget(target: RepoTarget): { host: string; fullName: string } | null {
   if (typeof target !== 'string') {
-    const parts = target.fullName.replace(/\.git$/i, '').split('/').filter(Boolean);
+    const parts = target.fullName
+      .replace(/\.git$/i, '')
+      .split('/')
+      .filter(Boolean);
     if (parts.length !== 2) return null;
     return { host: normHost(target.host), fullName: parts.join('/') };
   }
@@ -88,7 +91,12 @@ function allowedBy(h: HostAccess, fullName: string): boolean {
   return false;
 }
 
-export function checkGitHubRepo(read: AccessRead, op: RepoOp, target: RepoTarget, o: CheckOptions = {}): LimitVerdict {
+export function checkGitHubRepo(
+  read: AccessRead,
+  op: RepoOp,
+  target: RepoTarget,
+  o: CheckOptions = {},
+): LimitVerdict {
   if (read.kind === 'none') return { ok: true, legacy: true };
   const host = targetHost(target) ?? (o.defaultHost ? normHost(o.defaultHost) : null);
   if (read.kind === 'ok' && host && !read.access.hosts[host]) return { ok: true, legacy: true };
@@ -124,11 +132,20 @@ export function checkGitHubRepo(read: AccessRead, op: RepoOp, target: RepoTarget
     return { ok: true };
   }
   if (allowedBy(entry, resolved.fullName)) return { ok: true };
-  return { ok: false, code: 'outside_limit', message: outsideLimitMessage(resolved.fullName, entry.limit.mode) };
+  return {
+    ok: false,
+    code: 'outside_limit',
+    message: outsideLimitMessage(resolved.fullName, entry.limit.mode),
+  };
 }
 
 /** Throws {@link RepoLimitError} when refused. */
-export function assertGitHubRepo(read: AccessRead, op: RepoOp, target: RepoTarget, o: CheckOptions = {}): void {
+export function assertGitHubRepo(
+  read: AccessRead,
+  op: RepoOp,
+  target: RepoTarget,
+  o: CheckOptions = {},
+): void {
   const v = checkGitHubRepo(read, op, target, o);
   if (!v.ok) throw new RepoLimitError(v.message, v.code);
 }

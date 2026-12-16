@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { deleteRootsFor, type GuardConfig, classifyCommand } from '../src/devops/guard.ts';
+import { classifyCommand, deleteRootsFor, type GuardConfig } from '../src/devops/guard.ts';
 import { GitHubForge } from '../src/forge/github.ts';
 import { type HostAccess, memoryAccessStore } from '../src/forge/github-access.ts';
 import {
@@ -11,7 +11,13 @@ import {
   privateGhEnv,
   privateGhPaths,
 } from '../src/forge/private-gh.ts';
-import { bindRepoLimit, type LimitMode, privateGhFor, RepoLimitError, resolveCreateName } from '../src/forge/repo-limit.ts';
+import {
+  bindRepoLimit,
+  type LimitMode,
+  privateGhFor,
+  RepoLimitError,
+  resolveCreateName,
+} from '../src/forge/repo-limit.ts';
 import type { ForgeEnv } from '../src/forge/types.ts';
 import { ghFailReason, ghFailWords, parseGhDeviceWithFailures } from '../src/integrations/github.ts';
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
@@ -70,7 +76,9 @@ describe('agent shell commands against the limit', () => {
       expect(push.reason).toContain('acme/secret is outside where the team may work on GitHub');
       const clone = classifyCommand('gh repo clone acme/secret', cfg(), CWD, {});
       expect(clone).toMatchObject({ decision: 'refused', rule: 'repo_limit' });
-      expect(classifyCommand('git clone git@github.com:acme/secret.git', cfg(), CWD, {}).decision).toBe('refused');
+      expect(classifyCommand('git clone git@github.com:acme/secret.git', cfg(), CWD, {}).decision).toBe(
+        'refused',
+      );
       expect(classifyCommand('gh repo create acme/new --private', cfg(), CWD, {}).decision).toBe('refused');
       expect(classifyCommand('git push origin main', cfg(), CWD, originOutside).decision).toBe('refused');
     }
@@ -78,9 +86,9 @@ describe('agent shell commands against the limit', () => {
 
   it('allows them inside the limit, and every repository under limit all', () => {
     bind('created');
-    expect(classifyCommand('git push https://github.com/sam/made-here.git main', cfg(), CWD, {}).decision).toBe(
-      'allowed',
-    );
+    expect(
+      classifyCommand('git push https://github.com/sam/made-here.git main', cfg(), CWD, {}).decision,
+    ).toBe('allowed');
     expect(classifyCommand('gh repo create sam/new --private', cfg(), CWD, {}).decision).toBe('allowed');
     bind('all');
     expect(classifyCommand('gh repo clone acme/secret', cfg(), CWD, {}).decision).toBe('allowed');
@@ -125,9 +133,9 @@ describe('GitHubForge against the limit', () => {
 
   it('after disconnect, every operation gets the not-connected message', async () => {
     bind('all', { connected: false });
-    await expect(new GitHubForge(env(new NoSpawn())).gitAuth('https://github.com/sam/made-here.git')).rejects.toThrow(
-      "GitHub is not connected on Sam's PC. Connect it in Settings > Code hosting.",
-    );
+    await expect(
+      new GitHubForge(env(new NoSpawn())).gitAuth('https://github.com/sam/made-here.git'),
+    ).rejects.toThrow("GitHub is not connected on Sam's PC. Connect it in Settings > Code hosting.");
   });
 });
 
@@ -217,11 +225,15 @@ describe('the private gh', () => {
       ok: true,
       text: 'GitHub · sam',
     });
-    expect(privateGhDoctorLine({ mode: 'private', installed: false, signedIn: false }).text).toContain('not installed');
-    expect(privateGhDoctorLine({ mode: 'private', installed: true, signedIn: false }).text).toBe('GitHub: not signed in');
-    expect(privateGhDoctorLine({ mode: 'private', installed: true, signedIn: false, expired: true }).text).toBe(
-      'GitHub: sign-in expired',
+    expect(privateGhDoctorLine({ mode: 'private', installed: false, signedIn: false }).text).toContain(
+      'not installed',
     );
+    expect(privateGhDoctorLine({ mode: 'private', installed: true, signedIn: false }).text).toBe(
+      'GitHub: not signed in',
+    );
+    expect(
+      privateGhDoctorLine({ mode: 'private', installed: true, signedIn: false, expired: true }).text,
+    ).toBe('GitHub: sign-in expired');
     expect(privateGhDoctorLine({ mode: 'legacy', installed: true, signedIn: true }).ok).toBe(true);
   });
 });

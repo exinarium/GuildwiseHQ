@@ -200,7 +200,13 @@ export class RepoCreator {
       const made = await this.gh(args);
       if (made.exitCode !== 0)
         return { ok: false, error: `gh repo create failed: ${String(made.stderr || made.stdout).trim()}` };
-      const again = await this.gh(['repo', 'view', p.name, '--json', 'url,sshUrl,id,nameWithOwner,databaseId']);
+      const again = await this.gh([
+        'repo',
+        'view',
+        p.name,
+        '--json',
+        'url,sshUrl,id,nameWithOwner,databaseId',
+      ]);
       if (again.exitCode !== 0)
         return {
           ok: false,
@@ -257,11 +263,7 @@ export class RepoCreator {
         return { ok: false, error: `git clone failed: ${String(clone.stderr || clone.stdout).trim()}` };
       // Later pushes (the finalize step) run plain git in this clone: keep gh's login for https there too.
       if (!useSsh && host)
-        await this.git(target, [
-          'config',
-          `credential.https://${host}.helper`,
-          this.helperFor(host),
-        ]);
+        await this.git(target, ['config', `credential.https://${host}.helper`, this.helperFor(host)]);
     }
 
     const published = await this.git(target, [...auth, 'ls-remote', '--heads', 'origin', p.branch]);
