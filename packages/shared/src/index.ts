@@ -76,6 +76,7 @@ export * from './sessions/index.ts';
 export * from './sessions/time.ts';
 export * from './sessions/tools.ts';
 export * from './setup/index.ts';
+export * from './stacks/index.ts';
 export * from './storage/index.ts';
 export * from './testing/index.ts';
 export * from './time/index.ts';
