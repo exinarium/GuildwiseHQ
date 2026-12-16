@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PreflightReportSchema } from '../preflight/index.ts';
 import { ProviderAccountPromotePayloadSchema } from '../accounts/provider-accounts.ts';
 import {
   AppAdoptPayloadSchema,
@@ -1572,6 +1573,8 @@ export const RunnerCommandNameSchema = z.enum([
   'shifts.limit',
   'runner.pin',
   'runner.update.check',
+  /** Run the preflight checks now and send a `preflight.report` ("Check again" on Settings). */
+  'preflight.check',
   'runner.diagnostics',
   'graph.index',
   'graph.update',
@@ -1741,6 +1744,7 @@ export const CommandPayloadSchemas = {
   'runner.pin': z.object({ version: z.string().max(40).nullable() }),
   /** "Check for updates" on the Workstations page: run the updater's check now instead of at the next timer. */
   'runner.update.check': z.object({}),
+  'preflight.check': z.object({}).strict(),
   /** The CEO's full-power owner turn reads this runner's logs and status (read-only, masked; runner 0.1.65+). */
   'runner.diagnostics': RunnerDiagnosticsRequestSchema,
   /** Project graphs: index a repository into the project vault / bring the graph up to a merge commit (docs/design/project-graphs.md). */
@@ -2001,6 +2005,17 @@ export const MAX_TOOLCHAINS = 64;
 export const ToolchainsReportSchema = msg('toolchains.report', {
   toolchains: z.array(ToolchainInfoSchema).max(MAX_TOOLCHAINS),
 });
+/** Announced in `hello.capabilities` by runners that send `preflight.report` and answer `preflight.check`. */
+export const PREFLIGHT_CAPABILITY = 'preflight:1';
+/**
+ * The preflight check records (the same list as `guildwise-runner doctor --json`, details redacted), sent a minute after
+ * `welcome`, every few hours and after a `preflight.check` command.
+ */
+export const PreflightReportMsgSchema = msg('preflight.report', {
+  ...PreflightReportSchema.shape,
+  checkedAt: z.iso.datetime(),
+});
+export type PreflightReportMsg = z.infer<typeof PreflightReportMsgSchema>;
 /** Announced in `hello.capabilities` by runners that execute session turns (`chat.start.session`). */
 export const SESSION_TURNS_CAPABILITY = 'session-turns:1';
 /** Announced in `welcome.features` by servers that accept `capabilities.report`. */
@@ -3073,6 +3088,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   OrgFoldersReportSchema,
   McpServersReportSchema,
   ToolchainsReportSchema,
+  PreflightReportMsgSchema,
   CapabilitiesReportSchema,
   PacksReportMsgSchema,
   ProjectCapabilitiesReportMsgSchema,
