@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { PushPayload } from '@aom/shared';
+import type { PushDeviceKind, PushPayload } from '@aom/shared';
 import webpush from 'web-push';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
@@ -43,30 +43,44 @@ export function deviceLabel(userAgent: string | undefined): string {
   return `${os} ${browser}`;
 }
 
+/**
+ * Phone, tablet or computer from a user agent (the device list and "a phone is added"; nothing is stored but the class).
+ * A label the browser sent ("Android Chrome") decides when the user agent does not, by the same rule as the backfill.
+ */
+export function kindOf(userAgent: string | undefined, label?: string): PushDeviceKind {
+  const ua = userAgent ?? '';
+  if (/iPhone/.test(ua) || /Android.*Mobile/.test(ua)) return 'phone';
+  if (/iPad|Android/.test(ua)) return 'tablet';
+  if (label && /^iPad\b/.test(label)) return 'tablet';
+  if (label && /^(Android|iPhone)\b/.test(label)) return 'phone';
+  return 'computer';
+}
+
 export async function addSubscription(
   ctx: Ctx,
   userId: string,
-  sub: { endpoint: string; p256dh: string; auth: string; label: string },
+  sub: { endpoint: string; p256dh: string; auth: string; label: string; kind?: PushDeviceKind },
 ): Promise<string> {
   const id = randomUUID();
   // The same browser subscribing again (or another account signed in on it) takes the endpoint over.
   const r = await one<{ id: string }>(
     ctx.pool,
-    `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)
+    `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, kind)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT (endpoint) DO UPDATE SET user_id=EXCLUDED.user_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth,
-       label=EXCLUDED.label, failure_count=0
+       label=EXCLUDED.label, kind=EXCLUDED.kind, failure_count=0
      RETURNING id`,
-    [id, userId, sub.endpoint, sub.p256dh, sub.auth, sub.label, ctx.clock.now()],
+    [id, userId, sub.endpoint, sub.p256dh, sub.auth, sub.label, ctx.clock.now(), sub.kind ?? 'computer'],
   );
   return r?.id ?? id;
 }
 
-export async function subscriptionsOf(ctx: Ctx, userId: string): Promise<SubRow[]> {
+export async function subscriptionsOf(ctx: Ctx, userId: string, subscriptionId?: string): Promise<SubRow[]> {
   return rows<SubRow>(
     ctx.pool,
-    'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id=$1 ORDER BY created_at',
-    [userId],
+    `SELECT id, endpoint, p256dh, auth FROM push_subscriptions
+      WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at`,
+    [userId, subscriptionId ?? null],
   );
 }
 
@@ -91,11 +105,11 @@ export async function sendToUser(
   ctx: Ctx,
   userId: string,
   payload: PushPayload,
-  opts: { urgency?: 'normal' | 'high'; ttlSeconds?: number } = {},
+  opts: { urgency?: 'normal' | 'high'; ttlSeconds?: number; subscriptionId?: string } = {},
 ): Promise<{ sent: number; failed: number }> {
   const { publicKey, privateKey, subject } = ctx.config.push;
   if (!ctx.config.push.enabled || !publicKey || !privateKey || !subject) return { sent: 0, failed: 0 };
-  const subs = await subscriptionsOf(ctx, userId);
+  const subs = await subscriptionsOf(ctx, userId, opts.subscriptionId);
   let sent = 0;
   let failed = 0;
   const body = JSON.stringify(payload);

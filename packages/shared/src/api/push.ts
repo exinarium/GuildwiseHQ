@@ -100,6 +100,14 @@ export const PushSubscribeRequestSchema = z.object({
 });
 export type PushSubscribeRequest = z.infer<typeof PushSubscribeRequestSchema>;
 
+export const PUSH_DEVICE_KINDS = ['phone', 'tablet', 'computer'] as const;
+export const PushDeviceKindSchema = z.enum(PUSH_DEVICE_KINDS);
+export type PushDeviceKind = z.infer<typeof PushDeviceKindSchema>;
+
+/** `PATCH /api/push/subscriptions/:id`: the watch that mirrors a phone. */
+export const PushDeviceUpdateSchema = z.object({ watch: z.enum(['wear_os']).nullable() });
+export type PushDeviceUpdate = z.infer<typeof PushDeviceUpdateSchema>;
+
 export const PushDeviceSchema = z.object({
   id: z.uuid(),
   label: z.string(),
@@ -108,6 +116,15 @@ export const PushDeviceSchema = z.object({
   lastSuccessAt: z.iso.datetime().nullable(),
   lastFailureAt: z.iso.datetime().nullable(),
   failureCount: z.number().int(),
+  /** What the device is (from its browser when it subscribed). */
+  kind: PushDeviceKindSchema.default('computer'),
+  /** Signed in with a passkey made on this device (added by scanning a code). */
+  passkey: z.boolean().default(false),
+  pairedAt: z.iso.datetime().nullable().default(null),
+  /** A watch that mirrors this phone's notifications. */
+  watch: z.enum(['wear_os']).nullable().default(null),
+  /** What a decision reaching this device may do (display only; the server re-checks every answer). */
+  mayDecide: z.enum(['everything', 'routine', 'nothing']).default('routine'),
 });
 export type PushDevice = z.infer<typeof PushDeviceSchema>;
 export const PushDevicesSchema = z.object({ devices: z.array(PushDeviceSchema) });
@@ -138,6 +155,10 @@ export const defaultPushPreferences = (): PushPreferences => ({
   quietHours: { enabled: false, start: '22:00', end: '07:00' },
 });
 
+/** `POST /api/push/test`: one device, or every device when absent. */
+export const PushTestRequestSchema = z.object({ deviceId: z.uuid().optional() });
+export type PushTestRequest = z.infer<typeof PushTestRequestSchema>;
+
 export const PushTestResultSchema = z.object({ sent: z.number().int(), failed: z.number().int() });
 export type PushTestResult = z.infer<typeof PushTestResultSchema>;
 
@@ -155,7 +176,8 @@ export const PushActionSchema = z.object({
   title: z.string().min(1).max(40),
   /** Same-origin path: the confirm page (`/m/desk/<token>`) or the Desk item. */
   url: z.string().min(1).max(400),
-  mode: z.enum(['confirm', 'direct', 'review', 'not_now']).optional(),
+  /** `test`: a button of a test notification; it only opens the devices page and changes nothing. */
+  mode: z.enum(['confirm', 'direct', 'review', 'not_now', 'test']).optional(),
 });
 export type PushAction = z.infer<typeof PushActionSchema>;
 
@@ -214,6 +236,11 @@ export const NotNowRequestSchema = z.object({
 });
 export type NotNowRequest = z.infer<typeof NotNowRequestSchema>;
 
+/** What a notification (or a watch) may decide: routine decisions, or nothing (it only tells and opens). */
+export const WRIST_POLICIES = ['routine', 'nothing'] as const;
+export const WristPolicySchema = z.enum(WRIST_POLICIES);
+export type WristPolicy = z.infer<typeof WristPolicySchema>;
+
 /** `GET/PUT /api/push/answer-setting`: "Answer from notifications". */
 export const AnswerSettingSchema = z.object({
   /** The value in force. */
@@ -221,6 +248,8 @@ export const AnswerSettingSchema = z.object({
   /** The person's own choice; null = the default (on once a phone is added). */
   explicit: z.boolean().nullable(),
   phoneAdded: z.boolean(),
+  /** The same value as the wrist policy: `nothing` when the person turned it off, else `routine`. */
+  wristPolicy: WristPolicySchema.default('routine'),
 });
 export type AnswerSetting = z.infer<typeof AnswerSettingSchema>;
 export const AnswerSettingUpdateSchema = z.object({ enabled: z.boolean() });
@@ -240,4 +269,5 @@ export const DIRECT_ANSWER_REFUSALS = [
   'missing',
   'bad_token',
   'too_late',
+  'wrist_nothing',
 ] as const;

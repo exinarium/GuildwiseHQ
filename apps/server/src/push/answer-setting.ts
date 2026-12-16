@@ -2,14 +2,11 @@ import type { AnswerSetting } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 
-/**
- * Whether the person has added a phone. Until phone pairing exists this is a push subscription from a phone (its label
- * names Android, iPhone or iPad). Only this function changes when pairing lands.
- */
+/** Whether the person has added a phone: a push device that is a phone or a tablet. */
 export async function phoneAddedFor(ctx: Ctx, userId: string): Promise<boolean> {
   return !!(await one(
     ctx.pool,
-    `SELECT 1 FROM push_subscriptions WHERE user_id=$1 AND label ~ '^(Android|iPhone|iPad)\\M' LIMIT 1`,
+    `SELECT 1 FROM push_subscriptions WHERE user_id=$1 AND kind IN ('phone','tablet') LIMIT 1`,
     [userId],
   ));
 }
@@ -22,7 +19,13 @@ export async function answerSettingFor(ctx: Ctx, userId: string): Promise<Answer
     [userId],
   );
   const phoneAdded = await phoneAddedFor(ctx, userId);
-  return { enabled: row ? row.enabled : phoneAdded, explicit: row ? row.enabled : null, phoneAdded };
+  return {
+    enabled: row ? row.enabled : phoneAdded,
+    explicit: row ? row.enabled : null,
+    phoneAdded,
+    // The wrist policy is the same value: "Nothing: just tell me" once the person turned it off.
+    wristPolicy: row && !row.enabled ? 'nothing' : 'routine',
+  };
 }
 
 export async function saveAnswerSetting(ctx: Ctx, userId: string, enabled: boolean): Promise<AnswerSetting> {

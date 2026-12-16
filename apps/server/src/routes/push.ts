@@ -1,20 +1,25 @@
 import {
   AnswerSettingUpdateSchema,
   type PushConfig,
+  type PushDevice,
+  PushDeviceUpdateSchema,
   type PushPayload,
   PushPreferencesSchema,
   PushPreferencesUpdateSchema,
   PushSubscribeRequestSchema,
+  PushTestRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg, requireUser } from '../auth/guards.ts';
+import { myApprovalPasskeys } from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
-import { exec, iso, one, rows } from '../db/sql.ts';
-import { notFound } from '../errors.ts';
+import { exec, iso, one, type Row, rows } from '../db/sql.ts';
+import { badRequest, notFound } from '../errors.ts';
 import { answerSettingFor, saveAnswerSetting } from '../push/answer-setting.ts';
+import { testPushActions } from '../push/desk-actions.ts';
 import { loadPreferences, savePreferences } from '../push/prefs.ts';
-import { addSubscription, badgeCountFor, deviceLabel, sendToUser } from '../push/sender.ts';
+import { addSubscription, badgeCountFor, deviceLabel, kindOf, sendToUser } from '../push/sender.ts';
 import { typed } from './util.ts';
 
 /** Web Push: the public key, this person's devices, their preferences and a test send. */
@@ -32,10 +37,20 @@ export function pushRoutes(ctx: Ctx) {
       const s = await requireUser(ctx, req);
       const r = await rows(
         ctx.pool,
-        `SELECT id, label, endpoint, created_at, last_success_at, last_failure_at, failure_count
+        `SELECT id, label, endpoint, created_at, last_success_at, last_failure_at, failure_count, kind, passkey_id,
+                paired_at, watch
            FROM push_subscriptions WHERE user_id=$1 ORDER BY created_at`,
         [s.user.id],
       );
+      const setting = await answerSettingFor(ctx, s.user.id);
+      const computerPasskey = (await myApprovalPasskeys(ctx.pool, s.user.id)).passkeys.length > 0;
+      // What a decision reaching the device may do. Display only: every answer is re-checked on the server.
+      const mayDecide = (d: Row): PushDevice['mayDecide'] =>
+        d.passkey_id || (d.kind === 'computer' && computerPasskey)
+          ? 'everything'
+          : setting.wristPolicy === 'nothing'
+            ? 'nothing'
+            : 'routine';
       return {
         devices: r.map((d) => ({
           id: d.id,
@@ -45,6 +60,11 @@ export function pushRoutes(ctx: Ctx) {
           lastSuccessAt: iso(d.last_success_at),
           lastFailureAt: iso(d.last_failure_at),
           failureCount: d.failure_count,
+          kind: d.kind,
+          passkey: !!d.passkey_id,
+          pairedAt: iso(d.paired_at),
+          watch: d.watch ?? null,
+          mayDecide: mayDecide(d),
         })),
       };
     });
@@ -63,6 +83,7 @@ export function pushRoutes(ctx: Ctx) {
           p256dh: req.body.keys.p256dh,
           auth: req.body.keys.auth,
           label: req.body.label ?? deviceLabel(req.headers['user-agent']),
+          kind: kindOf(req.headers['user-agent'], req.body.label),
         });
         return reply.code(201).send({ id });
       },
@@ -78,6 +99,22 @@ export function pushRoutes(ctx: Ctx) {
           req.params.id,
           s.user.id,
         ]);
+        if (n === 0) throw notFound();
+        return reply.code(204).send();
+      },
+    );
+
+    // The watch that mirrors a phone (d-02 "Turn on"); own devices only.
+    app.patch(
+      '/api/push/subscriptions/:id',
+      { schema: { params: z.object({ id: z.uuid() }), body: PushDeviceUpdateSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const n = await exec(
+          ctx.pool,
+          `UPDATE push_subscriptions SET watch=$3 WHERE id=$1 AND user_id=$2 AND kind IN ('phone','tablet')`,
+          [req.params.id, s.user.id, req.body.watch],
+        );
         if (n === 0) throw notFound();
         return reply.code(204).send();
       },
@@ -103,23 +140,34 @@ export function pushRoutes(ctx: Ctx) {
       return saveAnswerSetting(ctx, s.user.id, req.body.enabled);
     });
 
+    // One device, or every device when no id is sent. The buttons are those the wrist policy allows; they change nothing.
     app.post('/api/push/test', async (req) => {
       const s = await requireUser(ctx, req);
-      if (!ctx.config.push.enabled) return { sent: 0, failed: 0 };
+      const parsed = PushTestRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) throw badRequest('bad_device', 'deviceId must be a device id');
+      const deviceId = parsed.data.deviceId;
       const count = await one<{ n: string }>(
         ctx.pool,
-        'SELECT count(*) AS n FROM push_subscriptions WHERE user_id=$1',
-        [s.user.id],
+        'SELECT count(*) AS n FROM push_subscriptions WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2)',
+        [s.user.id, deviceId ?? null],
       );
+      if (deviceId && Number(count?.n ?? 0) === 0) throw notFound();
+      if (!ctx.config.push.enabled) return { sent: 0, failed: 0 };
       if (Number(count?.n ?? 0) === 0) return { sent: 0, failed: 0 };
+      const setting = await answerSettingFor(ctx, s.user.id);
       const payload: PushPayload = {
         title: 'Test notification',
         body: 'Push notifications work on this device.',
         url: '/settings',
         tag: 'test',
         badge: await badgeCountFor(ctx, s.user.id),
+        actions: testPushActions(setting.wristPolicy),
       };
-      return sendToUser(ctx, s.user.id, payload, { urgency: 'high', ttlSeconds: 300 });
+      return sendToUser(ctx, s.user.id, payload, {
+        urgency: 'high',
+        ttlSeconds: 300,
+        ...(deviceId ? { subscriptionId: deviceId } : {}),
+      });
     });
   };
 }

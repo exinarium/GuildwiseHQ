@@ -38,6 +38,7 @@ import { journeyTick } from '../journeys/tick.ts';
 import { pruneMail } from '../mail/inbound/prune.ts';
 import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
+import { releaseHeldPushes } from '../push/notifier.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
 import { compositionJobWatch } from '../video/composition-jobs.ts';
@@ -225,6 +226,10 @@ export class Scheduler {
       await governanceTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'governance tick failed'));
       // Follow-up and chase: open desk items past the organization's window nudge their owner (once per window).
       await followUpSweep(this.ctx).catch((err) => this.ctx.log.error({ err }, 'follow-up sweep failed'));
+      // Routine decisions held in quiet hours go out when the person's quiet hours end.
+      await releaseHeldPushes(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'held push release failed'),
+      );
       // Owner-pending items: the owner is reminded once after 2 working days without acting (the item's state is kept).
       await ownerPendingSweep(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'owner-pending reminders failed'),
