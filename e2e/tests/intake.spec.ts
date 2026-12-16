@@ -473,7 +473,8 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   await send('request repo acme/e2e-new INT private', /Asked the project owner/);
 
   await page.goto('/desk');
-  const item = page.locator('[data-testid^="desk-item-"]', { hasText: 'Create repository acme/e2e-new' });
+  await page.getByTestId(/^desk-card-/).filter({ hasText: 'Create repository acme/e2e-new' }).first().click();
+  const item = page.getByRole('article').filter({ hasText: 'Create repository acme/e2e-new' });
   await expect(item).toBeVisible();
   await expect(item).toContainText('Visibility: private');
   await expect(item).toContainText('Project: INT');
@@ -482,10 +483,14 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   mkdirSync(join(paths.vaults, 'fake-github'), { recursive: true });
   writeFileSync(join(paths.vaults, 'fake-github', 'fail-once'), '');
   await item.getByRole('button', { name: 'Create repository', exact: true }).click();
-  const alert = page.locator('[data-testid^="desk-item-"]', {
-    hasText: 'Could not create repository acme/e2e-new',
-  });
-  await expect(alert).toBeVisible({ timeout: 60_000 });
+  const alertRow = page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: 'Could not create repository acme/e2e-new' })
+    .first();
+  await expect(alertRow).toBeVisible({ timeout: 60_000 });
+  await alertRow.click();
+  const alert = page.getByRole('article').filter({ hasText: 'Could not create repository acme/e2e-new' });
+  await expect(alert).toBeVisible();
   await expect(alert).toContainText('bad day');
   await expect(alert).toContainText('retry here');
   await expect(alert.getByRole('button', { name: 'Dismiss' })).toBeVisible();
