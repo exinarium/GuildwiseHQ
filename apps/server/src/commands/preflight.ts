@@ -19,7 +19,7 @@ const MAX_RECORDS = 500;
 
 /**
  * `preflight.report` from the runner: replaces the records the computer reported before. Invalid records are dropped;
- * the time is clamped to now. The records are the runner's redacted doctor list: nothing secret is stored.
+ * the time stored is when the server received it. The records are the runner's redacted doctor list: nothing secret is stored.
  */
 export async function applyPreflightReport(ctx: Ctx, workstationId: string, report: unknown): Promise<void> {
   const parsed = z
@@ -34,12 +34,12 @@ export async function applyPreflightReport(ctx: Ctx, workstationId: string, repo
     const p = PreflightCheckSchema.safeParse(c);
     return p.success ? [p.data] : [];
   });
-  const now = ctx.clock.now();
-  const at = new Date(parsed.data.checkedAt);
+  // The server's receive time, not the runner's `checkedAt`: a runner clock behind the server (WSL2, a VM after sleep)
+  // would otherwise leave "Check again" waiting for an answer that already came.
   await exec(ctx.pool, `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=$3 WHERE id=$1`, [
     workstationId,
     JSON.stringify(checks),
-    at.getTime() > now.getTime() ? now : at,
+    ctx.clock.now(),
   ]);
 }
 

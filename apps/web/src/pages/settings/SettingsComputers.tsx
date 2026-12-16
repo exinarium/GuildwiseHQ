@@ -2,7 +2,7 @@ import type { HealthComputer } from '@aom/shared';
 import { checkIdOf } from '@aom/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { useLocation } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { useBulkMoveTargets } from '../../api/queries/agent-move.ts';
 import { useOrgHealth } from '../../api/queries/health.ts';
 import { MoveAllAgentsDialog } from '../../components/agents/MoveAllAgentsDialog.tsx';
@@ -184,9 +184,9 @@ export function OfflinePanel({ c }: { c: HealthComputer }) {
             <p key={`${p.placeId}-${e.env}`}>
               {p.projectName}’s release to the {e.label} waits for it.{' '}
               {c.canManage && (
-                <a className="underline" href={`/projects/${p.projectId}/environments`}>
+                <Link className="underline" to={`/p/${p.projectKey}/environments`}>
                   {W.chooseAnother}
-                </a>
+                </Link>
               )}
             </p>
           )),

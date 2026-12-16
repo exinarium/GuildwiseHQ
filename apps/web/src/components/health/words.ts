@@ -38,3 +38,31 @@ export const HEALTH_WORDS = {
   isBack: (name: string) => `${name} is back`,
   noAnswer: (name: string) => `${name} did not answer. Move its work or try again later.`,
 } as const;
+
+/** The section pages s-05 to s-09 (GW2-02-SCREENS). Words marked "not drawn" wait for the owner's confirmation. */
+export const SECTION_WORDS = {
+  // s-05
+  aiTitle: 'AI accounts',
+  aiSub: 'The plans your agents think with. Sign-ins stay on your computers.',
+  aiAdd: 'Add an AI account',
+  // not drawn
+  aiBody: 'Each computer signs in to its AI on the computer itself.',
+  openComputers: 'Open Computers',
+  // s-06
+  codeTitle: 'Code hosting',
+  codeSub: 'Where your repositories live and how your team reaches them.',
+  codeBody: 'Sign in once. No keys to make.',
+  codeConnect: 'Connect GitHub',
+  // s-07
+  toolsTitle: 'Tools',
+  toolsSub:
+    'What is installed for your agents, and who may install more. You do not install anything yourself.',
+  // not drawn (s-07 draws "Nothing yet. Tools are installed when a project needs them, …" for the empty list only)
+  toolsBody: 'Tools are installed when a project needs them, inside the agents’ private space.',
+  // s-08
+  devicesTitle: 'Phones and watches',
+  devicesSub: 'Where decisions reach you, and what each device may decide.',
+  // s-09
+  orgTitle: 'Organization',
+  orgSub: 'Name, people and what leaves your computer.',
+} as const;

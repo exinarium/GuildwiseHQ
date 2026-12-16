@@ -82,6 +82,20 @@ describe('organization health', () => {
     expect(await q(`SELECT 1 FROM runner_commands WHERE type='preflight.check'`)).toHaveLength(1);
   });
 
+  it('counts an answer from a runner whose clock is behind (stores the time the server received it)', async () => {
+    expect((await mine()).check.state).toBe('checking');
+    const behind = new Date(w.t.clock.now().getTime() - 60 * 60_000);
+    r!.send('preflight.report', {
+      version: 1,
+      checkedAt: behind.toISOString(),
+      checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' }],
+    });
+    await until(async () => (await mine())?.preflight?.checks.length === 1, 3000, 'answer stored');
+    const c = await mine();
+    expect(c.check.state).toBe('idle');
+    expect(new Date(c.preflight.checkedAt).getTime()).toBeGreaterThan(behind.getTime());
+  });
+
   it('shows what waits for an offline computer', async () => {
     r?.close();
     r = undefined;
@@ -97,7 +111,7 @@ describe('organization health', () => {
       places: expect.any(Array),
     });
     // the last report stays readable while the computer is away
-    expect(c.preflight.checks).toHaveLength(2);
+    expect(c.preflight.checks).toHaveLength(1);
   });
 
   it('never shows another organization the computer', async () => {

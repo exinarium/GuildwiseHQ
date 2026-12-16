@@ -1,3 +1,4 @@
+import { SECTION_WORDS as S } from '../../components/health/words.ts';
 import { MorePagesPanel } from '../../components/settings/MorePagesPanel.tsx';
 import { NotificationSettings } from '../../components/settings/NotificationSettings.tsx';
 import { ButtonLink, PageHeader } from '../../components/ui.tsx';
@@ -47,16 +48,8 @@ function Today({ text, to, label }: { text: string; to: string; label: string })
 /** s-05 */
 export function SettingsAi() {
   return (
-    <Frame
-      title="AI accounts"
-      sub="The plans your agents think with. Sign-ins stay on your computers."
-      action={{ label: 'Add an AI account', to: '/workstations' }}
-    >
-      <Today
-        text="Each computer signs in to its AI on the computer itself."
-        to="/workstations"
-        label="Open Computers"
-      />
+    <Frame title={S.aiTitle} sub={S.aiSub} action={{ label: S.aiAdd, to: '/workstations' }}>
+      <Today text={S.aiBody} to="/workstations" label={S.openComputers} />
     </Frame>
   );
 }
@@ -64,8 +57,8 @@ export function SettingsAi() {
 /** s-06 */
 export function SettingsCode() {
   return (
-    <Frame title="Code hosting" sub="Where your repositories live and how your team reaches them.">
-      <Today text="Sign in once. No keys to make." to="/integrations" label="Connect GitHub" />
+    <Frame title={S.codeTitle} sub={S.codeSub}>
+      <Today text={S.codeBody} to="/integrations" label={S.codeConnect} />
     </Frame>
   );
 }
@@ -73,15 +66,8 @@ export function SettingsCode() {
 /** s-07 */
 export function SettingsTools() {
   return (
-    <Frame
-      title="Tools"
-      sub="What is installed for your agents, and who may install more. You do not install anything yourself."
-    >
-      <Today
-        text="Tools are installed when a project needs them, inside the agents’ private space."
-        to="/workstations"
-        label="Open Computers"
-      />
+    <Frame title={S.toolsTitle} sub={S.toolsSub}>
+      <Today text={S.toolsBody} to="/workstations" label={S.openComputers} />
     </Frame>
   );
 }
@@ -89,17 +75,17 @@ export function SettingsTools() {
 /** s-08 */
 export function SettingsDevices() {
   return (
-    <Frame title="Phones and watches" sub="Where decisions reach you, and what each device may decide.">
+    <Frame title={S.devicesTitle} sub={S.devicesSub}>
       <NotificationSettings />
     </Frame>
   );
 }
 
-/** s-09 */
+/** s-09: today's organization settings under the drawn header (one header, not two). */
 export function SettingsOrg() {
   return (
-    <Frame title="Organization" sub="Name, people and what leaves your computer.">
-      <OrgSettings />
+    <Frame title={S.orgTitle} sub={S.orgSub}>
+      <OrgSettings framed />
     </Frame>
   );
 }

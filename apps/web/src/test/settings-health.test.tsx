@@ -95,6 +95,7 @@ describe('buildHealthLines', () => {
             placeId: U(4),
             placeName: 'Staging',
             projectId: U(5),
+            projectKey: 'SHOP',
             projectName: 'Shop',
             production: false,
             environments: [{ env: 'staging', label: 'test site' }],
@@ -277,6 +278,37 @@ describe('Settings > Computers', () => {
     expect(panel).toHaveTextContent('Dana work here.');
     expect(within(panel).getByRole('button', { name: 'Try to reconnect' })).toBeInTheDocument();
     await waitFor(() => expect(panel).toHaveTextContent('Connect another computer to move its work.'));
+  });
+
+  it("links a waiting release to its project's environments page, where it is moved", async () => {
+    reply = data([
+      computer({
+        connected: false,
+        lastSeenAt: iso(2 * 86_400_000),
+        waiting: {
+          agents: [],
+          cards: [],
+          places: [
+            {
+              placeId: U(4),
+              placeName: 'Staging',
+              projectId: U(5),
+              projectKey: 'SHOP',
+              projectName: 'Shop',
+              production: false,
+              environments: [{ env: 'staging', label: 'test site' }],
+            },
+          ],
+        },
+      }),
+    ]);
+    renderAt('/settings/computers');
+    const panel = await screen.findByTestId(`offline-${U(1)}`);
+    expect(panel).toHaveTextContent('Shop’s release to the test site waits for it.');
+    expect(within(panel).getByRole('link', { name: 'Choose another computer' })).toHaveAttribute(
+      'href',
+      '/p/SHOP/environments',
+    );
   });
 
   it('Move its work to <name> opens the existing move dialog with that computer chosen, and the line updates', async () => {

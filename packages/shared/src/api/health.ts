@@ -17,6 +17,8 @@ export const HealthWaitingSchema = z.object({
       placeId: z.uuid(),
       placeName: z.string(),
       projectId: z.uuid(),
+      /** For the link to the project's environments page (`/p/<key>/environments`). */
+      projectKey: z.string(),
       projectName: z.string(),
       production: z.boolean(),
       environments: z.array(z.object({ env: z.string(), label: z.string() })),

@@ -117,10 +117,12 @@ async function waitingOn(ctx: Ctx, orgId: string, wsId: string, full: boolean): 
       ORDER BY c.ref LIMIT 50`,
     [wsId, orgId],
   );
-  const orgProjects = new Set(
-    (await rows<{ id: string }>(ctx.pool, 'SELECT id FROM projects WHERE org_id=$1', [orgId])).map(
-      (p) => p.id,
-    ),
+  const orgProjects = new Map(
+    (
+      await rows<{ id: string; key: string }>(ctx.pool, 'SELECT id, key FROM projects WHERE org_id=$1', [
+        orgId,
+      ])
+    ).map((p) => [p.id, p.key]),
   );
   const { places } = await placesOfComputer(ctx.pool, wsId);
   return {
@@ -132,6 +134,7 @@ async function waitingOn(ctx: Ctx, orgId: string, wsId: string, full: boolean): 
         placeId: p.placeId,
         placeName: p.placeName,
         projectId: p.projectId,
+        projectKey: orgProjects.get(p.projectId) as string,
         projectName: p.projectName,
         production: p.production,
         environments: p.environments,
