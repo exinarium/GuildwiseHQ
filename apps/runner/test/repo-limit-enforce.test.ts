@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { classifyCommand, deleteRootsFor, type GuardConfig } from '../src/devops/guard.ts';
 import { GitHubForge } from '../src/forge/github.ts';
 import { type HostAccess, memoryAccessStore } from '../src/forge/github-access.ts';
@@ -13,12 +17,15 @@ import {
 } from '../src/forge/private-gh.ts';
 import {
   bindRepoLimit,
+  LIMIT_LABELS,
   type LimitMode,
   privateGhFor,
   RepoLimitError,
   resolveCreateName,
 } from '../src/forge/repo-limit.ts';
 import type { ForgeEnv } from '../src/forge/types.ts';
+import { pushFrom } from '../src/git/merge-repo.ts';
+import { RepoCloner } from '../src/repo/clone.ts';
 import { ghFailReason, ghFailWords, parseGhDeviceWithFailures } from '../src/integrations/github.ts';
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
 
@@ -258,4 +265,57 @@ describe('device sign-in failures', () => {
       "GitHub's sign-in tool is not on Sam's PC yet. Guildwise installs it for you. If this keeps failing, the download was blocked.",
     );
   });
+});
+
+describe('entry points refuse before any network call (clone, push, create × each limit)', () => {
+  const OUTSIDE: Record<LimitMode, string | null> = {
+    created: 'https://github.com/acme/secret.git',
+    chosen: 'https://github.com/acme/secret.git',
+    // limit all: every repository on the host is inside; the only refusal left is after disconnect
+    all: null,
+  };
+
+  for (const mode of ['created', 'chosen', 'all'] as const) {
+    it(`limit ${mode}: RepoCloner.clone refuses a repository outside it with no process`, async () => {
+      if (OUTSIDE[mode]) bind(mode);
+      else bind(mode, { connected: false });
+      const exec = new NoSpawn();
+      const cloner = new RepoCloner({
+        repoRoots: () => ['/nonexistent-root'],
+        exec,
+        findExisting: async () => undefined,
+        creator: { run: async () => ({ ok: false, error: 'must not create' }) },
+      });
+      const r = await cloner.run({
+        requestId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+        repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a2',
+        projectId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a3',
+        projectKey: 'TOY',
+        projectName: 'Toy',
+        name: 'secret',
+        remoteUrl: OUTSIDE[mode] ?? 'https://github.com/sam/made-here.git',
+      });
+      expect(r).toMatchObject({ ok: false, state: 'failed' });
+      expect(r.error).toContain(
+        OUTSIDE[mode]
+          ? `acme/secret is outside where the team may work on GitHub: ${LIMIT_LABELS[mode]}`
+          : "GitHub is not connected on Sam's PC",
+      );
+      expect(exec.calls).toEqual([]);
+    });
+
+    it(`limit ${mode}: pushFrom refuses before git push runs`, async () => {
+      if (OUTSIDE[mode]) bind(mode);
+      else bind(mode, { connected: false });
+      const dir = mkdtempSync(join(tmpdir(), 'limit-push-'));
+      execFileSync('git', ['init', '-q', '--bare', dir]);
+      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', OUTSIDE[mode] ?? 'https://github.com/sam/made-here.git']);
+      const auth = vi.fn(async () => ({ args: [], env: {} }));
+      const r = await pushFrom({ path: dir, clone: dir }, 'a'.repeat(40), 'refs/heads/main', { auth });
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain(OUTSIDE[mode] ? 'acme/secret is outside where the team may work' : 'not connected');
+      expect(auth).not.toHaveBeenCalled();
+      rmSync(dir, { recursive: true, force: true });
+    });
+  }
 });
