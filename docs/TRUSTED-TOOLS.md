@@ -1,0 +1,34 @@
+# Trusted tool list
+
+The runner installs the tools a starter needs into its own private folder (`<home>/.local/share/guildwise/toolchains`), never system-wide, never with sudo or a package manager. The tool manager (`apps/runner/src/toolbox/`) does this on top of the existing user-space installer: it turns an entry of the trusted list into an install plan with the pinned url and sha256 and hands it to the installer, which downloads, verifies the checksum, unpacks and links the tool. A download whose checksum does not match is rejected and nothing is installed.
+
+The list is `apps/runner/src/toolbox/trusted-list.ts`. It is kept small on purpose: it holds only the tools the twelve starters in `packages/shared/src/stacks/catalogue.ts` declare, at the exact versions they declare. `apps/runner/test/trusted-list.test.ts` checks this both ways (every starter tool is on the list, every list entry is declared by a starter) and checks that each platform has a pinned https file with a 64-hex sha256, or a reason why not.
+
+## Who may install
+
+The organization has a tool policy: `trusted` (install from the trusted list, ask for the rest), `ask` (always ask) or `never`. The runner applies the stricter of that policy and its own level (Balanced is the Standard profile, Strict is Strict):
+
+| Computer | trusted | ask | never |
+| --- | --- | --- | --- |
+| Balanced | on list: install; off list: ask | ask | refuse |
+| Strict or not set up | ask | ask | refuse |
+
+A request outside the policy is a Desk item of kind `tool`.
+
+## Adding a tool
+
+1. Open a GWP card that names the starter that needs the tool.
+2. Add the tool to that starter in `catalogue.ts` with its exact version, and add the entry to `TRUSTED_TOOLS` with the same id (a runner `TOOLS` id) and version.
+3. Pin every platform file (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`) with `aom fetch-pinned --url <file> --sig <signature url>` (or `--checksums <vendor sums url>`). Copy the sha256 it prints. Never type a hash by hand and never commit a placeholder. If a platform has no vendor build, give it an `unsupported` reason.
+4. Bump `TRUSTED_LIST_REVISION`.
+5. Run `pnpm --filter @aom/runner exec vitest run test/trusted-list.test.ts test/toolbox-manager.test.ts`.
+
+## Bumping a version
+
+Same card flow. Change the starter's pin and the list entry together, pin the new files, bump `TRUSTED_LIST_REVISION`. The old version stays installed until no project uses it.
+
+## Checking the checksum (reviewer)
+
+Run `aom fetch-pinned` again on each changed url and compare the sha256 with the one in the diff. Every changed file must match.
+
+See also [STACK-CATALOGUE.md](STACK-CATALOGUE.md).

@@ -1,0 +1,124 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+/** What the runner installed or found: tool, version, where, which projects. Runner-owned, mode 600. */
+export interface InstalledTool {
+  id: string;
+  label: string;
+  version: string;
+  /** Under the toolchains root. */
+  path: string;
+  /** `found`: already there (probe ok, registered or detected). */
+  source: 'trusted' | 'approved' | 'found';
+  /** Project ids, most recent first, at most 50. */
+  projects: string[];
+  installedAt: string;
+  lastUsedAt: string;
+}
+
+export interface ToolRequestRecord {
+  requestId: string;
+  id: string;
+  version: string;
+  platform: string;
+  projectId: string;
+  orgId: string;
+  cardId?: string;
+  agentId?: string;
+  shiftId?: string;
+  onList: boolean;
+  state: 'waiting' | 'approved' | 'declined' | 'installing' | 'installed' | 'failed';
+  failure?: { code: 'download_failed' | 'checksum_failed' | 'not_allowed' | 'unsupported'; percent?: number };
+  raisedAt: string;
+}
+
+interface Doc {
+  tools: InstalledTool[];
+  requests: ToolRequestRecord[];
+}
+
+const MAX_PROJECTS = 50;
+const MAX_REQUESTS = 200;
+
+export class InstalledStore {
+  private doc: Doc = { tools: [], requests: [] };
+
+  constructor(private readonly file: string) {
+    if (existsSync(file)) {
+      try {
+        const j = JSON.parse(readFileSync(file, 'utf8')) as Partial<Doc>;
+        this.doc = {
+          tools: Array.isArray(j.tools) ? j.tools : [],
+          requests: Array.isArray(j.requests) ? j.requests : [],
+        };
+      } catch {
+        // an unreadable file starts empty; the next write replaces it
+      }
+    }
+  }
+
+  list(): InstalledTool[] {
+    return this.doc.tools.map((t) => ({ ...t, projects: [...t.projects] }));
+  }
+
+  find(id: string, version: string): InstalledTool | undefined {
+    return this.doc.tools.find((t) => t.id === id && t.version === version);
+  }
+
+  /** Records a tool for a project: a new record, or the existing one with the project added (reuse). */
+  record(
+    t: Omit<InstalledTool, 'projects' | 'installedAt' | 'lastUsedAt'>,
+    projectId: string,
+    now: string,
+  ): InstalledTool {
+    const have = this.find(t.id, t.version);
+    if (have) {
+      have.projects = [projectId, ...have.projects.filter((p) => p !== projectId)].slice(0, MAX_PROJECTS);
+      have.lastUsedAt = now;
+      this.save();
+      return have;
+    }
+    const added: InstalledTool = { ...t, projects: [projectId], installedAt: now, lastUsedAt: now };
+    this.doc.tools.push(added);
+    this.save();
+    return added;
+  }
+
+  requests(): ToolRequestRecord[] {
+    return this.doc.requests.map((r) => ({ ...r }));
+  }
+
+  request(requestId: string): ToolRequestRecord | undefined {
+    return this.doc.requests.find((r) => r.requestId === requestId);
+  }
+
+  /** The open request for this tool and project, if one is waiting (no second Desk item). */
+  waiting(id: string, version: string, projectId: string): ToolRequestRecord | undefined {
+    return this.doc.requests.find(
+      (r) => r.id === id && r.version === version && r.projectId === projectId && r.state === 'waiting',
+    );
+  }
+
+  addRequest(r: ToolRequestRecord): void {
+    this.doc.requests.push(r);
+    if (this.doc.requests.length > MAX_REQUESTS)
+      this.doc.requests.splice(0, this.doc.requests.length - MAX_REQUESTS);
+    this.save();
+  }
+
+  setRequest(requestId: string, patch: Partial<Pick<ToolRequestRecord, 'state' | 'failure'>>): void {
+    const r = this.request(requestId);
+    if (!r) return;
+    Object.assign(r, patch);
+    if (patch.state && patch.state !== 'failed') delete r.failure;
+    this.save();
+  }
+
+  private save(): void {
+    mkdirSync(dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(this.doc, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, this.file);
+  }
+}

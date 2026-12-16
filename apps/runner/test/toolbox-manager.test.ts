@@ -1,0 +1,207 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { InstalledStore } from '../src/toolbox/installed.ts';
+import {
+  type ComputerLevel,
+  decide,
+  type EnsureCtx,
+  relayAllowed,
+  ToolManager,
+  type ToolPolicy,
+} from '../src/toolbox/manager.ts';
+import type { TrustedTool } from '../src/toolbox/trusted-list.ts';
+import { createUserInstaller, toolchainsRoot } from '../src/toolchain/user-install.ts';
+import { cleanupTmp, tmp } from './helpers.ts';
+
+cleanupTmp();
+
+const BYTES = Buffer.from('#!/bin/sh\necho demo 1.2.3\n');
+const GOOD = createHash('sha256').update(BYTES).digest('hex');
+
+function listWith(sha256: string): TrustedTool[] {
+  return [
+    {
+      id: 'demo',
+      label: 'Demo 1',
+      version: '1.2.3',
+      files: {
+        'linux-x64': {
+          url: 'https://example.test/demo',
+          sha256,
+          sizeBytes: BYTES.length,
+          format: 'file',
+          bins: { demo: 'demo' },
+        },
+      },
+      unsupported: {
+        'linux-arm64': 'No build for this platform.',
+        'darwin-x64': 'No build for this platform.',
+        'darwin-arm64': 'No build for this platform.',
+      },
+    },
+  ];
+}
+
+const ctx = (policy: ToolPolicy, projectId = 'p1'): EnsureCtx => ({ projectId, orgId: 'o1', policy });
+
+function setup(sha256: string, level: ComputerLevel = 'balanced', arch = 'x64') {
+  const home = tmp('toolbox-home-');
+  const state = tmp('toolbox-state-');
+  const root = toolchainsRoot(home);
+  const downloads: string[] = [];
+  const raised: string[] = [];
+  const installer = createUserInstaller({
+    uid: () => 1000,
+    home: () => home,
+    accountHome: () => home,
+    platform: 'linux',
+    arch,
+    download: async (url, dest) => {
+      downloads.push(url);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, BYTES);
+    },
+  });
+  const store = new InstalledStore(join(state, 'tools.json'));
+  const mgr = new ToolManager({
+    store,
+    installer,
+    root,
+    platform: 'linux',
+    arch,
+    level: () => level,
+    list: listWith(sha256),
+    raise: async (r) => {
+      raised.push(r.requestId);
+    },
+    now: () => '2026-12-16T10:00:00.000Z',
+  });
+  return { mgr, store, root, downloads, raised, state };
+}
+
+describe('decide', () => {
+  const levels: ComputerLevel[] = ['balanced', 'strict', 'setup'];
+  const policies: ToolPolicy[] = ['trusted', 'ask', 'never'];
+  it.each(levels.flatMap((l) => policies.flatMap((p) => [true, false].map((o) => [l, p, o] as const))))(
+    '%s computer, %s policy, on list %s',
+    (level, policy, onList) => {
+      const got = decide(level, policy, onList);
+      if (policy === 'never') expect(got).toBe('refuse');
+      else if (policy === 'trusted' && level === 'balanced' && onList) expect(got).toBe('install');
+      else expect(got).toBe('ask');
+    },
+  );
+
+  it('accepts a relayed answer only where it is safe', () => {
+    expect(relayAllowed('strict', true)).toBe(true);
+    expect(relayAllowed('balanced', false)).toBe(true);
+    expect(relayAllowed('strict', false)).toBe(false);
+    expect(relayAllowed('setup', false)).toBe(false);
+  });
+});
+
+describe('ToolManager', () => {
+  it('installs a trusted tool at the pinned version with no question, and records the project', async () => {
+    const s = setup(GOOD);
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    expect(r).toEqual({ id: 'demo', status: 'installed', version: '1.2.3' });
+    expect(s.raised).toEqual([]);
+    expect(existsSync(join(s.root, 'demo', '1.2.3', 'demo'))).toBe(true);
+    const rec = s.mgr.list();
+    expect(rec).toHaveLength(1);
+    expect(rec[0]).toMatchObject({ id: 'demo', version: '1.2.3', source: 'trusted', projects: ['p1'] });
+    expect(rec[0]?.path.startsWith(s.root)).toBe(true);
+    const saved = JSON.parse(readFileSync(join(s.state, 'tools.json'), 'utf8'));
+    expect(saved.tools[0].id).toBe('demo');
+  });
+
+  it('reuses an existing install for a second project without downloading again', async () => {
+    const s = setup(GOOD);
+    await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted', 'p1'));
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted', 'p2'));
+    expect(r).toEqual({ id: 'demo', status: 'reused', version: '1.2.3' });
+    expect(s.downloads).toHaveLength(1);
+    expect(s.mgr.list()[0]?.projects).toEqual(['p2', 'p1']);
+  });
+
+  it('rejects a checksum mismatch and leaves nothing behind', async () => {
+    const s = setup('0'.repeat(63) + '1');
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    expect(r).toMatchObject({ id: 'demo', status: 'failed', code: 'checksum_failed' });
+    expect(existsSync(join(s.root, 'demo'))).toBe(false);
+    expect(existsSync(join(s.root, 'bin', 'demo'))).toBe(false);
+    expect(s.mgr.list()).toEqual([]);
+  });
+
+  it('refuses under the never policy and installs nothing', async () => {
+    const s = setup(GOOD);
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('never'));
+    expect(r).toEqual({ id: 'demo', status: 'refused', reason: 'policy_never' });
+    expect(s.downloads).toEqual([]);
+    expect(s.raised).toEqual([]);
+  });
+
+  it('asks on a Strict computer: one request per tool and project, installed only after approval', async () => {
+    const s = setup(GOOD, 'strict');
+    const [a] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    const [b] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    expect(a?.status).toBe('held');
+    expect(b).toEqual(a);
+    expect(s.raised).toHaveLength(1);
+    expect(s.downloads).toEqual([]);
+    if (a?.status !== 'held') throw new Error('expected held');
+    const done = await s.mgr.approve(a.requestId, 'relay');
+    expect(done).toEqual({ id: 'demo', status: 'installed', version: '1.2.3' });
+    expect(s.mgr.list()[0]).toMatchObject({ source: 'approved', projects: ['p1'] });
+  });
+
+  it('asks for a tool that is not on the list and never installs it by itself', async () => {
+    const s = setup(GOOD);
+    const [r] = await s.mgr.ensure([{ id: 'other', version: '9.9.9' }], ctx('trusted'));
+    expect(r?.status).toBe('held');
+    expect(s.downloads).toEqual([]);
+    if (r?.status !== 'held') throw new Error('expected held');
+    const done = await s.mgr.approve(r.requestId, 'relay');
+    expect(done).toMatchObject({ status: 'failed', code: 'not_allowed' });
+    expect(s.mgr.list()).toEqual([]);
+  });
+
+  it('declines a request and ignores unknown or repeated answers', async () => {
+    const s = setup(GOOD, 'strict');
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('ask'));
+    if (r?.status !== 'held') throw new Error('expected held');
+    expect(s.mgr.decline(r.requestId)).toEqual({ id: 'demo', status: 'declined', requestId: r.requestId });
+    expect(s.mgr.decline(r.requestId)).toBeNull();
+    expect(await s.mgr.approve(r.requestId, 'relay')).toMatchObject({
+      status: 'failed',
+      code: 'not_allowed',
+    });
+    expect(await s.mgr.approve('unknown', 'relay')).toMatchObject({ status: 'failed', code: 'not_allowed' });
+    expect(s.downloads).toEqual([]);
+  });
+
+  it('says unsupported when the list has no file for this platform', async () => {
+    const s = setup(GOOD, 'balanced', 'arm64');
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    expect(r).toMatchObject({ status: 'failed', code: 'unsupported', detail: 'No build for this platform.' });
+    expect(s.downloads).toEqual([]);
+  });
+
+  it('does not install an unpinned shipped entry', async () => {
+    const s = setup(GOOD);
+    const real = new ToolManager({
+      store: s.store,
+      installer: createUserInstaller({ uid: () => 1000 }),
+      root: s.root,
+      platform: 'linux',
+      arch: 'x64',
+      level: () => 'balanced',
+      raise: async () => {},
+    });
+    const [r] = await real.ensure([{ id: 'node', version: '22.23.5' }], ctx('trusted'));
+    expect(r?.status === 'installed' || r?.status === 'failed').toBe(true);
+    expect(r?.status).not.toBe('installed');
+  });
+});
