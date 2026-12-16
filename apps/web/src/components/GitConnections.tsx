@@ -17,7 +17,26 @@ import { Link } from 'react-router';
 import { useGitSsh, useRecheckGit } from '../api/queries/forges.ts';
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
 import { copyText } from '../lib/secure.ts';
+import { GitHubConnect } from './github/GitHubConnect.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
+
+/**
+ * The host's own "add an SSH key" page. GitHub's new-key page takes no key in its address, so the key is copied first
+ * and pasted there; null when the host has no fixed page (the help line says where).
+ */
+export function addKeyPage(provider: ConnectableForge, host?: string): string | null {
+  const h = host && /^[A-Za-z0-9.-]+(:\d+)?$/.test(host) ? host : undefined;
+  switch (provider) {
+    case 'github':
+      return `https://${h ?? 'github.com'}/settings/ssh/new`;
+    case 'gitlab':
+      return `https://${h ?? 'gitlab.com'}/-/user_settings/ssh_keys`;
+    case 'bitbucket-cloud':
+      return 'https://bitbucket.org/account/settings/ssh-keys/';
+    default:
+      return null;
+  }
+}
 
 /** The connection of a workstation to a provider (the best one when several hosts are reported). */
 export function connectionOf(
@@ -243,6 +262,18 @@ export function SshPanel({
             >
               Copy
             </Button>
+            <Button
+              size="sm"
+              data-testid={`ssh-add-key-${provider}`}
+              onClick={async () => {
+                const copied = await copyText(ssh.publicKey ?? '');
+                const page = addKeyPage(provider, host);
+                if (page) window.open(page, '_blank', 'noopener,noreferrer');
+                if (copied) toast.success('Public key copied: paste it on the page that opened');
+              }}
+            >
+              Add the key on {FORGE_LABELS[provider]}
+            </Button>
           </div>
           <p className="mt-1 text-xs text-muted">{sshUploadHelp(provider, host)}</p>
         </div>
@@ -332,9 +363,9 @@ export function GitConnectionsPanel({ w }: { w: WorkstationDto }) {
                   c.host !== 'dev.azure.com' && (
                     <span className="font-mono text-xs text-subtle">{c.host}</span>
                   )}
-                {c?.state !== 'connected' && w.connected && (
+                {(c?.state !== 'connected' || p === 'github') && w.connected && (
                   <Button size="sm" variant="secondary" onClick={() => setOpen(open === p ? null : p)}>
-                    {open === p ? 'Hide' : 'Connect'}
+                    {open === p ? 'Hide' : c?.state === 'connected' ? 'Manage' : 'Connect'}
                   </Button>
                 )}
                 {c?.ssh && (
@@ -347,12 +378,13 @@ export function GitConnectionsPanel({ w }: { w: WorkstationDto }) {
                 )}
                 {w.connected && (
                   <Button size="sm" variant="ghost" onClick={() => setSshOpen(sshOpen === p ? null : p)}>
-                    {sshOpen === p ? 'Hide SSH' : 'SSH'}
+                    {sshOpen === p ? 'Hide SSH' : p === 'github' ? 'SSH (advanced)' : 'SSH'}
                   </Button>
                 )}
               </div>
               {sshOpen === p && <SshPanel w={w} provider={p} c={c} />}
-              {open === p && (
+              {open === p && p === 'github' && <GitHubConnect w={w} {...(c ? { c } : {})} />}
+              {open === p && p !== 'github' && (
                 <ConnectHelper provider={p} workstationId={w.id} {...(c?.host ? { host: c.host } : {})} />
               )}
             </li>
