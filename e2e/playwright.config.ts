@@ -200,6 +200,8 @@ const config = defineConfig({
     { name: 'journey-waits', testMatch: 'journey-waits.spec.ts', dependencies: ['auth'] },
     // The setup hub (/start): its own owner and organization; the last test needs project TOY from the pairing spec.
     { name: 'setup-hub', testMatch: 'setup-hub.spec.ts', dependencies: ['pairing'] },
+    // Keep the code on this computer: its own owner, organization, runner and local repository (no git host).
+    { name: 'local-code', testMatch: 'local-code.spec.ts', dependencies: ['auth'] },
     // Mobile (PWA) flows at iPhone size: WebKit when the browser is installed (AOM_E2E_WEBKIT=1), else Chromium with the
     // iPhone 15 viewport, touch and user agent. Needs only the paired workstation and project TOY (pairing); the spec hires its own builders and reviewer.
     {
