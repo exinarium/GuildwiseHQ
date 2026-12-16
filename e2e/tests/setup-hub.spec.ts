@@ -138,16 +138,15 @@ test('finishing steps updates the hub without a reload; a reload resumes at the 
     expect(body.toLowerCase()).not.toContain(secret.toLowerCase());
   }
 
-  // Home: the card shows 3 of 4 while the project is open
-  await page.goto('/home');
+  // Help carries the same card: 3 of 4 while the project is open. Home itself sends this organization to /start.
+  await page.goto('/help');
   await expect(page.getByTestId('finish-setup-card')).toBeVisible();
   await expect(page.getByTestId('finish-setup-count')).toContainText('3 of 4 steps done');
-  await expect(
-    page.getByTestId('health-line').filter({ hasText: 'Setup not finished' }).first(),
-  ).toBeVisible();
   await page.getByTestId('finish-setup-card').getByRole('link', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/start$/);
   await expect(row(page, 'project')).toHaveAttribute('data-current', 'true');
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/start$/);
 });
 
 test('all four done: the all-done state, no Finish setting up card, no redirect to /start', async ({
@@ -162,8 +161,40 @@ test('all four done: the all-done state, no Finish setting up card, no redirect 
   await expect(row(page, 'project')).toHaveAttribute('data-state', 'done', { timeout: 45_000 });
   await expect(page.getByRole('heading', { level: 1, name: 'You are set up.' })).toBeVisible();
   await expect(row(page, 'project')).toContainText('Hub project');
+
+  // with a project but no code sign-in, Home shows the card at 3 of 4 and the sidebar line
+  await q(
+    `UPDATE workstations SET git_connections = '[]'::jsonb WHERE user_id = (SELECT id FROM users WHERE email = $1)`,
+    [HUB.email],
+  );
+  await page.goto('/');
+  await expect(page).not.toHaveURL(/\/start/);
+  await expect(page.getByTestId('finish-setup-card')).toBeVisible();
+  await expect(page.getByTestId('finish-setup-count')).toContainText('3 of 4 steps done');
+  await expect(
+    page.getByTestId('health-line').filter({ hasText: 'Setup not finished' }).first(),
+  ).toBeVisible();
+  await q(
+    `UPDATE workstations SET git_connections = $2::jsonb WHERE user_id = (SELECT id FROM users WHERE email = $1)`,
+    [
+      HUB.email,
+      JSON.stringify([
+        {
+          provider: 'github',
+          host: 'github.com',
+          state: 'connected',
+          account: 'hub-octocat',
+          method: 'cli',
+          checkedAt: new Date().toISOString(),
+        },
+      ]),
+    ],
+  );
+  await page.goto('/start');
+  await expect(page.getByRole('heading', { level: 1, name: 'You are set up.' })).toBeVisible();
+
   await page.getByRole('link', { name: 'Go to Home' }).click();
-  await expect(page).toHaveURL(/\/home$/);
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId('finish-setup-card')).toHaveCount(0);
   await expect(page.getByTestId('health-line').filter({ hasText: 'Setup not finished' })).toHaveCount(0);
   // the optional phone-and-watch step never keeps the card up; `/` goes to the board, not the hub

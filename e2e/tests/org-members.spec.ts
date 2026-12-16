@@ -11,8 +11,8 @@ async function signIn(page: import('@playwright/test').Page, who: { email: strin
   await page.getByLabel('Password').fill(who.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   // an organization with no project and setup open lands on the setup hub (no shell there): open the shell explicitly
-  await expect(page).toHaveURL(/\/(start|desk|projects|p\/)/);
-  if (/\/start$/.test(page.url())) await page.goto('/desk');
+  await page.waitForURL((u) => u.pathname !== '/login');
+  await page.goto('/desk');
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 }
 
