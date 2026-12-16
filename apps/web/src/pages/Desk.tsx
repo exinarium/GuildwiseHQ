@@ -181,7 +181,7 @@ export function Desk() {
   const [chatOpen, setChatOpen] = useState(false);
   const [showLedger, setShowLedger] = useState(false);
   const [params, setParams] = useSearchParams();
-  const { hash, search } = useLocation();
+  const { hash, search, pathname } = useLocation();
   const nav = useNavigate();
   const mobile = useIsMobile();
   const filterKey = (FILTERS.find((f) => f.key === params.get('filter'))?.key ?? 'all') as FilterKey;
@@ -228,28 +228,23 @@ export function Desk() {
 
   // The selected item: `/desk/<id>`, `#desk-item-<id>` (cards, pushes, mails) or the palette's `#<id>`. The URL is
   // left as it is. On a computer with no target the first item is open; on a phone the list shows until one is tapped.
-  const routeId = useParams<{ id?: string }>().id;
+  const routeId = useParams<{ id?: string }>().id ?? /^\/desk\/([0-9a-f-]{36})$/i.exec(pathname)?.[1];
   const targetId = deskTargetId(routeId, hash);
   const targetIndex = targetId ? ordered.findIndex((i) => i.id === targetId) : -1;
-  const selected = (targetIndex >= 0 ? ordered[targetIndex] : mobile ? undefined : ordered[0]) ?? null;
-  const selectedIndex = selected ? ordered.indexOf(selected) : -1;
-  const select = (id: string) => nav(`/desk/${id}${search}`);
-
   // After an action (or anything else that closes the open item) the item now at the same place opens, or the one
   // before it when it was the last; with nothing left the list shows.
   const last = useRef<{ id: string; index: number } | null>(null);
+  const gone = targetId && targetIndex < 0 && last.current?.id === targetId ? last.current : null;
+  const fallbackIndex = gone ? Math.min(gone.index, ordered.length - 1) : 0;
+  const selected =
+    (targetIndex >= 0 ? ordered[targetIndex] : mobile && !gone ? undefined : ordered[fallbackIndex]) ?? null;
+  const selectedIndex = selected ? ordered.indexOf(selected) : -1;
+  const select = (id: string) => nav(`/desk/${id}${search}`);
   useEffect(() => {
     if (!open.isSuccess) return;
-    if (selected) {
-      last.current = { id: selected.id, index: selectedIndex };
-      return;
-    }
-    const prev = last.current;
-    if (!targetId || !prev || prev.id !== targetId) return;
-    last.current = null;
-    const next = ordered[prev.index] ?? ordered[prev.index - 1];
-    nav(next ? `/desk/${next.id}${search}` : `/desk${search}`, { replace: true });
-  }, [open.isSuccess, selected, selectedIndex, targetId, ordered, nav, search]);
+    if (gone) nav(selected ? `/desk/${selected.id}${search}` : `/desk${search}`, { replace: true });
+    last.current = selected ? { id: selected.id, index: selectedIndex } : null;
+  }, [open.isSuccess, gone, selected, selectedIndex, nav, search]);
 
   // A link to one item flashes it once it is rendered.
   // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the target changes
@@ -363,7 +358,10 @@ export function Desk() {
       <ErrorBox error={open.error} onRetry={() => open.refetch()} />
       {extras}
 
-      {(items.length + decisions.length > 0 || snoozedCount > 0 || onlySnoozed) && (
+      {(items.length + decisions.length > 0 ||
+        snoozedCount > 0 ||
+        onlySnoozed ||
+        FILTERS.some((f) => (f.key === 'ceo' || f.key === 'ceoDecisions') && closedFor(f).length > 0)) && (
         <div className="sticky top-[calc(3.5rem+var(--safe-top))] max-md:top-0 z-10 -mx-4 mb-4 flex items-center gap-2 border-b border-line bg-canvas/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
           <div
             className="scroll-fade-x flex flex-1 gap-2 overflow-x-auto"
@@ -428,6 +426,8 @@ export function Desk() {
         />
       )}
       {onlySnoozed && <SnoozedList list={snoozedView} />}
+      {/* The two CEO filters also count what the CEO closed: list those here (everything else is on History). */}
+      {(filterKey === 'ceo' || onlyDecisions) && <ClosedByCeo items={closedFor(filter)} />}
 
       {!nothingOpen && !onlySnoozed && open.isSuccess && (
         <div className="grid items-start gap-4 md:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
@@ -542,6 +542,39 @@ function DeskItemView({
       </div>
       {isCeoDecision(item) ? <CeoDecisionItem item={item} /> : <DeskItem item={item} />}
     </div>
+  );
+}
+
+/** The closed items under the "Handled by CEO" and "CEO decisions" filters, with the CEO's review of each. */
+function ClosedByCeo({ items }: { items: DeskItemDto[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="mb-6" data-testid="desk-closed">
+      <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">
+        Answered and closed ({items.length})
+      </summary>
+      <ul className="mt-3 flex flex-col gap-2">
+        {items.map((i) => (
+          <li key={i.id} data-testid={`desk-closed-${i.id}`}>
+            {isCeoDecision(i) ? (
+              <CeoDecisionItem item={i} />
+            ) : (
+              <Panel padding="compact">
+                <p className="text-base font-medium text-fg">{i.title}</p>
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
+                  <span data-testid="desk-closed-status">{i.status === 'dismissed' ? 'Dismissed' : i.status}</span>
+                  <AgentAnsweredBy item={i} />
+                  <span>· {formatDateTime(i.answeredAt)}</span>
+                </p>
+                {i.answer && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{i.answer}</p>}
+                <CeoAnswered item={i} />
+                {i.restorable && <RestoreButton item={i} />}
+              </Panel>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -695,6 +728,7 @@ export function DeskListRow({
             .filter(Boolean)
             .join(' · ')}
         </span>
+        <AttentionLine item={item} />
       </span>
       {item.urgent && <Badge tone="red">Urgent</Badge>}
       {isWaiting(item) && <Badge tone="amber">Blocking</Badge>}

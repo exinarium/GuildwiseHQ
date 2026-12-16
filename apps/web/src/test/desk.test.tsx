@@ -399,14 +399,14 @@ describe('the Intake button on the desk', () => {
 
   it('hides it from a Member', async () => {
     renderDesk('member');
-    await screen.findByTestId('desk-counts');
+    await screen.findByTestId('desk-empty');
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId('intake-button')).toBeNull();
   });
 
   it('hides it from everyone when integrations are off', async () => {
     renderDesk('owner', { integrations: false });
-    await screen.findByTestId('desk-counts');
+    await screen.findByTestId('desk-empty');
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId('intake-button')).toBeNull();
   });
