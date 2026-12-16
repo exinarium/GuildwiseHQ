@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { CEO_DECISION_SUBKIND } from '../ceo/policy.ts';
-import { CEO_PERMISSION_SUBKIND } from '../ceo/turns.ts';
-import { TOPICS_DESK_SUBKIND } from '../ceo/topics.ts';
-import { NEEDS_SPLIT_DESK_SUBKIND, NEEDS_SPLIT_QUESTION_SUBKIND } from '../cards/needs-split.ts';
-import { RELEASE_SIGNATURE_SUBKIND } from '../delivery/release-signing.ts';
 import { DESK_SUBKIND_DEFINITION } from '../api/org.ts';
+import { NEEDS_SPLIT_DESK_SUBKIND, NEEDS_SPLIT_QUESTION_SUBKIND } from '../cards/needs-split.ts';
+import { CEO_DECISION_SUBKIND } from '../ceo/policy.ts';
+import { TOPICS_DESK_SUBKIND } from '../ceo/topics.ts';
+import { CEO_PERMISSION_SUBKIND } from '../ceo/turns.ts';
+import { RELEASE_SIGNATURE_SUBKIND } from '../delivery/release-signing.ts';
 import { DeskItemKind } from '../events/desk.ts';
 import { GATE_DESK_SUBKIND } from '../governance/index.ts';
 import { HR_DESK_SUBKIND } from '../hr/index.ts';
@@ -15,8 +15,8 @@ import { PHASE_DESK_SUBKIND } from '../phases/index.ts';
 import { PLATFORM_DESK_SUBKIND } from '../platform/index.ts';
 import { REPORT_DESK_SUBKIND } from '../reporter/index.ts';
 import { OWNER_PENDING_REMINDER_SUBKIND } from '../review/owner-pending.ts';
-import { SIZE_EXCEPTION_SUBKIND } from '../review/size-exception.ts';
 import { PR_TIMED_OUT_TWICE_SUBKIND } from '../review/size-check.ts';
+import { SIZE_EXCEPTION_SUBKIND } from '../review/size-exception.ts';
 import { DESK_SUBKIND } from '../testing/index.ts';
 import { IMAGE_DESK_SUBKIND } from '../video/render-jobs.ts';
 
@@ -74,8 +74,7 @@ export const DESK_LEVEL_TEXT: Record<DeskLevelReason, string> = {
   spending: 'Spends money or changes a budget.',
   deletion: 'Deletes something that cannot be brought back.',
   untrusted_tool: 'Not on the trusted list.',
-  unlisted:
-    'Only questions, plan approvals, tool installs from the trusted list and retries are routine.',
+  unlisted: 'Only questions, plan approvals, tool installs from the trusted list and retries are routine.',
   unreadable: 'Could not tell what this changes, so it is treated as needing your passkey.',
 };
 
@@ -91,10 +90,7 @@ export const levelOfReason = (r: DeskLevelReason): DeskLevel =>
   ROUTINE_REASONS.has(r) ? 'routine' : 'passkey';
 
 /** Approvals that grant rights or access: approving one needs a fresh "Confirm it's you" (R5); rejecting does not. */
-export const STEP_UP_APPROVALS: ReadonlySet<string> = new Set([
-  'devops',
-  PLATFORM_DESK_SUBKIND.grantRequest,
-]);
+export const STEP_UP_APPROVALS: ReadonlySet<string> = new Set(['devops', PLATFORM_DESK_SUBKIND.grantRequest]);
 
 /** The Desk item kind of a tool install (B2). Kept as a string so the rows exist before the kind is in DeskItemKind. */
 export const DESK_TOOL_KIND = 'tool';

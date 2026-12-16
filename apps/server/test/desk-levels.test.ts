@@ -14,8 +14,8 @@ import {
   DismissDeskItemRequestSchema,
   deskLevelOf,
   PLATFORM_DESK_SUBKIND,
-  ResolveDeskItemRequestSchema,
   RELEASE_SIGNATURE_SUBKIND,
+  ResolveDeskItemRequestSchema,
   STEP_UP_APPROVALS,
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -49,7 +49,8 @@ function knownSubkinds(): Set<string> {
   ];
   for (const file of sourceFiles(SRC)) {
     const text = readFileSync(file, 'utf8');
-    for (const re of patterns) for (const m of text.matchAll(re)) if (m[1] !== 'string') out.add(m[1]);
+    for (const re of patterns)
+      for (const m of text.matchAll(re)) if (m[1] && m[1] !== 'string') out.add(m[1]);
   }
   return out;
 }
@@ -249,7 +250,14 @@ describe('Desk levels on the item DTO', () => {
   });
 
   it('levelOf never throws on a broken row', () => {
-    const bad = new Proxy({}, { get: () => { throw new Error('x'); } });
+    const bad = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('x');
+        },
+      },
+    );
     expect(levelOf(bad as never)).toEqual({
       level: 'passkey',
       levelReason: 'unreadable',
@@ -274,7 +282,12 @@ describe('Desk levels on the item DTO', () => {
 
   it('a level or target fields sent by a client do not reach the level', () => {
     // The request schemas drop every field that could decide the level.
-    const forged = { level: 'routine', levelReason: 'question', data: { onList: true, design: {} }, subkind: 'x' };
+    const forged = {
+      level: 'routine',
+      levelReason: 'question',
+      data: { onList: true, design: {} },
+      subkind: 'x',
+    };
     const resolve = ResolveDeskItemRequestSchema.parse({ resolution: 'rejected', ...forged });
     const answer = AnswerDeskItemRequestSchema.safeParse({ optionId: 'o1', ...forged });
     const dismiss = DismissDeskItemRequestSchema.safeParse({ ...forged });
@@ -283,7 +296,11 @@ describe('Desk levels on the item DTO', () => {
       for (const k of Object.keys(forged)) expect(parsed).not.toHaveProperty(k);
     // A merge row stays passkey whatever the client sent: the DTO is built from the stored row only.
     const dto = toDeskDto(
-      row({ kind: 'approval', subkind: 'large_merge', ...{ level: 'routine', levelReason: 'question' } }) as never,
+      row({
+        kind: 'approval',
+        subkind: 'large_merge',
+        ...{ level: 'routine', levelReason: 'question' },
+      }) as never,
       'u',
       new Map(),
       new Map(),
