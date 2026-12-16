@@ -4,6 +4,24 @@ The runner installs the tools a starter needs into its own private folder (`<hom
 
 The list is `apps/runner/src/toolbox/trusted-list.ts`. It is kept small on purpose: it holds only the tools the twelve starters in `packages/shared/src/stacks/catalogue.ts` declare, at the exact versions they declare. `apps/runner/test/trusted-list.test.ts` checks this both ways (every starter tool is on the list, every list entry is declared by a starter) and checks that each platform has a pinned https file with a 64-hex sha256, or a reason why not.
 
+## What is on the list
+
+Revision `2026-12-a` (`TRUSTED_LIST_REVISION`), 9 entries:
+
+| id | Label | Version |
+| --- | --- | --- |
+| `node` | Node.js 22 | 22.23.5 |
+| `python` | Python 3.13 | 3.13.9 |
+| `python-uv` | uv | 0.13.9 |
+| `ruby` | Ruby 3.4 | 3.4.7 |
+| `bundler` | Bundler | 2.6.9 |
+| `php` | PHP 8.4 | 8.4.15 |
+| `composer` | Composer | 2.9.2 |
+| `dotnet-sdk` | .NET SDK 10 | 10.0.100 |
+| `go` | Go 1.25 | 1.25.5 |
+
+No platform file is pinned yet: every entry gives each platform the reason "No checksum is pinned for this platform yet." Until a file is pinned, a trusted tool that the policy lets through is installed by that tool's own checksum-verified installer (see [RUNNER.md](RUNNER.md), "Stack tools"), as before the list existed. A tool whose installer needs a system package (Ruby, PHP, Composer) is still reported as failed with the command for the machine owner. With no pinned file, a relayed Desk yes on a Strict computer is not enough: such a request needs a passkey or a local yes.
+
 An entry serves a project only by id and version: the version the project needs (for example from `.nvmrc`, `engines` or `go.mod`) must be the entry's exact version or its leading segments (`22` and `22.23` match `22.23.5`; `24` does not). A project that needs another version of a listed tool is treated as off the list, so it is asked for on the Desk. A tool that was installed earlier but no longer passes the runner's check (wrong version, missing files) is not taken as installed: it goes through the policy and the install again.
 
 ## Who may install
@@ -15,7 +33,7 @@ The organization has a tool policy: `trusted` (install from the trusted list, as
 | Balanced | on list: install; off list: ask | ask | refuse |
 | Strict or not set up | ask | ask | refuse |
 
-A request outside the policy is a Desk item of kind `tool`.
+A request outside the policy is a Desk item of kind `tool`. Owners and Admins change the policy in **Settings, Tools** (`PUT /api/tools/policy`); until one of them chooses, the policy is `trusted`.
 
 ## Adding a tool
 
