@@ -79,7 +79,7 @@ A push notification for a decision shows buttons that depend on its level (see t
 
 **Answer from notifications** is in **Settings > Notifications**. It is on once you add a phone, and one switch turns it off for all your devices. When it is off, or you are signed out on that device, a button opens a small page that shows the item and waits for you to press the button, as before: opening the link changes nothing.
 
-A button works **once**, for **15 minutes**, and only for you. If it cannot answer, a notification says why: **This button expired**, **Already used**, **Already decided**, **Needs your passkey**, or **Not answered** (for example when you are offline: nothing is answered later). One-tap answers work in Chrome on Android and on a computer; other browsers open the page as before. There are no buttons on code approvals (you see the diff first) or on items that need more from you. Every tap, undo, delivery, refusal and Not now is on the audit log (Organization, Audit log).
+A button works **once**, for **15 minutes**, and only for you. If it cannot answer, a notification says why: **This button expired**, **Already used**, **Already decided**, **Needs your passkey**, or **Not answered** (for example when you are offline: nothing is answered later). One-tap answers work in Chrome on Android and on a computer; other browsers open the page as before. Code approvals show **Review** and **Not now** only, so you see the diff first. Every tap, undo, delivery, refusal and Not now is on the audit log (Organization, Audit log).
 
 ## Reminders {#reminders}
 
