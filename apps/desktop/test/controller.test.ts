@@ -4,11 +4,13 @@ import { AppApiClient, appLinkPath, parseAppLink } from '../src/core/app-api-cli
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
 import type { Command, Elevated } from '../src/core/elevate.ts';
 import {
+  autostartEntry,
   installCommand,
   installerUrl,
   installLines,
   parseProgress,
   progressName,
+  progressPath,
 } from '../src/core/installer.ts';
 import { codePairing, codeRoute, normalizePairInput, pickPairing } from '../src/core/pairing.ts';
 import { WORDS } from '../src/core/words.ts';
@@ -78,7 +80,13 @@ function setup(
     elevate,
     readService: vi.fn(async () => ({ state: 'running' as const })),
     api: () => api,
-    prepareInstall: vi.fn(async () => ({ file: '/bin/bash', args: ['/tmp/x/linux.sh', '--app'] })),
+    prepareInstall: vi.fn(async () => ({
+      command: { file: '/bin/bash', args: ['/tmp/x/linux.sh', '--app'] },
+      progress: 'abcdefghij0123456789abcd',
+    })),
+    readProgress: vi.fn(async () => ''),
+    onInstalled: vi.fn(),
+    progressEveryMs: 1,
   };
   const c = new Controller(deps);
   return {
@@ -180,6 +188,75 @@ describe('controller: runner, install and pairing', () => {
     });
   });
 
+  it('a refused or failed install does not set up the login item; a finished one does', async () => {
+    const t = setup({ elevate: { ok: false, reason: 'failed', detail: 'exit 1' } });
+    (t.deps.readService as ReturnType<typeof vi.fn>).mockResolvedValue({ state: 'not-installed' });
+    await t.c.install('https://gw.example');
+    expect(t.deps.onInstalled).not.toHaveBeenCalled();
+    const ok = setup();
+    await ok.c.install('https://gw.example');
+    expect(ok.deps.onInstalled).toHaveBeenCalledTimes(1);
+  });
+
+  it('an installer that cannot be fetched shows the install-failed callout with a retry, and no prompt', async () => {
+    const t = setup();
+    (t.deps.readService as ReturnType<typeof vi.fn>).mockResolvedValue({ state: 'not-installed' });
+    (t.deps.prepareInstall as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new TypeError('fetch failed'));
+    await t.c.install('https://gw.example');
+    expect(t.elevate).not.toHaveBeenCalled();
+    expect(t.c.get()).toMatchObject({
+      phase: 'not-installed',
+      busy: false,
+      install: null,
+      banner: { title: WORDS.installFailed, body: WORDS.installNoServer, retry: 'install' },
+    });
+    // the button works again: the next press runs the install
+    await t.c.install('https://gw.example');
+    expect(t.elevate).toHaveBeenCalledTimes(1);
+  });
+
+  it('the six lines move as the installer writes its progress, and a refresh during the install changes nothing', async () => {
+    const t = setup();
+    let text = '';
+    (t.deps.readProgress as ReturnType<typeof vi.fn>).mockImplementation(async () => text);
+    const seen: string[] = [];
+    t.c.subscribe((s) => {
+      if (s.phase === 'installing') seen.push(s.view.steps.map((l) => l.state).join(','));
+    });
+    let finish: (e: Elevated) => void = () => {};
+    t.elevate.mockImplementationOnce(() => new Promise<Elevated>((r) => (finish = r)));
+    const done = t.c.install('https://gw.example');
+    await vi.waitFor(() => expect(t.elevate).toHaveBeenCalled());
+    expect(t.c.get().view.steps.every((s) => s.state === 'waiting')).toBe(true);
+    text = `${JSON.stringify({ step: 'system', status: 'ok', detail: '' })}\n${JSON.stringify({ step: 'user', status: 'running', detail: '' })}\n`;
+    await vi.waitFor(() => expect(t.c.get().view.steps[1]?.state).toBe('running'));
+    expect(t.c.get().view.steps[0]?.state).toBe('ok');
+    expect(t.deps.readProgress).toHaveBeenCalledWith('abcdefghij0123456789abcd');
+    await t.c.refresh();
+    expect(t.deps.readService).not.toHaveBeenCalled();
+    expect(t.c.get().phase).toBe('installing');
+    text += `${JSON.stringify({ step: 'pair', status: 'failed', detail: 'The code ran out.' })}\n`;
+    finish({ ok: true, stdout: '' });
+    await done;
+    expect(seen.some((s) => s.startsWith('ok,running'))).toBe(true);
+    expect(t.c.get()).toMatchObject({ phase: 'ready', install: null });
+  });
+
+  it('a failed install step shows the installer detail on its line', async () => {
+    const t = setup();
+    (t.deps.readProgress as ReturnType<typeof vi.fn>).mockResolvedValue(
+      `${JSON.stringify({ step: 'pair', status: 'failed', detail: 'The code ran out.' })}\n`,
+    );
+    let finish: (e: Elevated) => void = () => {};
+    t.elevate.mockImplementationOnce(() => new Promise<Elevated>((r) => (finish = r)));
+    const done = t.c.install('https://gw.example');
+    await vi.waitFor(() => expect(t.c.get().view.steps[5]?.state).toBe('failed'));
+    expect(t.c.get().view.steps[5]).toMatchObject({ detail: 'The code ran out.', stateLabel: 'failed' });
+    expect(t.c.get().view.fixAll).toBe(false);
+    finish({ ok: true, stdout: '' });
+    await done;
+  });
+
   it('Start/Stop/Restart: one elevated guildwise-admin service <verb> each; a failure shows the failed callout', async () => {
     const t = setup({ elevate: { ok: false, reason: 'failed', detail: 'Job failed.' } });
     await t.c.service('restart');
@@ -269,6 +346,13 @@ describe('installer', () => {
     expect(installCommand('win32', { script: 'C:\\t\\windows.ps1', forUser: 'a', progress: 'x' }).file).toBe(
       'powershell.exe',
     );
+  });
+
+  it('reads progress from the root-owned folder and writes a quoted Linux login item that opens hidden', () => {
+    expect(progressPath('abcdefghij0123456789')).toBe('/var/run/guildwise-app/abcdefghij0123456789.jsonl');
+    const entry = autostartEntry('/home/a b/Guild"wise$.AppImage');
+    expect(entry).toContain('Exec="/home/a b/Guild\\"wise\\$.AppImage" --hidden\n');
+    expect(entry.startsWith('[Desktop Entry]\nType=Application\n')).toBe(true);
   });
 
   it('progress names use only a-z0-9 and are 24 long', () => {

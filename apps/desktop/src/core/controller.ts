@@ -1,6 +1,7 @@
 import type { AppChecks, AppStatus, FixResult } from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
 import { planFixes, runPlan } from './fix-plan.ts';
+import { installView, type ProgressRecord, parseProgress } from './installer.ts';
 import { codeRoute, normalizePairInput, type PairOutcome } from './pairing.ts';
 import type { ServiceState } from './service.ts';
 import { type FixMemory, type SetupView, setupView } from './setup-steps.ts';
@@ -18,6 +19,8 @@ export interface ControllerState {
   /** A failed install, service action or pairing: the callout over the list. */
   banner: { title: string; body?: string; retry: 'install' | 'service' | 'pair' } | null;
   busy: boolean;
+  /** What the installer reported so far, while it runs (null otherwise): the six lines move by it. */
+  install: ProgressRecord[] | null;
 }
 
 export interface ControllerDeps {
@@ -32,8 +35,20 @@ export interface ControllerDeps {
     fix(ids: string[]): Promise<FixResult[]>;
     pair(r: { server: string; code: string }): Promise<{ ok: boolean; detail: string }>;
   } | null;
-  /** Fetches the app-mode installer and returns the elevated command that runs it. */
-  prepareInstall(o: { server: string; pairingCode?: string }): Promise<Command>;
+  /**
+   * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it
+   * writes (empty when the installer writes none, as on Windows).
+   */
+  prepareInstall(o: {
+    server: string;
+    pairingCode?: string;
+  }): Promise<{ command: Command; progress: string }>;
+  /** The progress file's text so far ('' while it does not exist). */
+  readProgress(name: string): Promise<string>;
+  /** After a successful install (the login item). */
+  onInstalled?(): void | Promise<void>;
+  /** How often the progress file is read while the installer runs (default 1 s). */
+  progressEveryMs?: number;
 }
 
 const EMPTY: FixMemory = { results: {}, refused: [], inFlight: [] };
@@ -53,6 +68,7 @@ export class Controller {
       view: setupView(null, {}, d.os),
       banner: null,
       busy: false,
+      install: null,
     };
   }
 
@@ -74,12 +90,15 @@ export class Controller {
       next.memory,
       next.status?.organizations[0]?.name,
     );
+    if (next.install) next.view = installView(next.view, next.install);
     this.state = next;
     for (const fn of this.listeners) fn(next);
   }
 
   /** Reads the service state and, when the runner answers, its status and checks. */
   async refresh(): Promise<void> {
+    // while the installer runs, the service comes and goes: the install sets the phase when it ends
+    if (this.state.phase === 'installing') return;
     const service = await this.d.readService();
     if (service.state === 'not-installed') return this.set({ service, phase: 'not-installed' });
     const api = this.d.api();
@@ -140,13 +159,33 @@ export class Controller {
   /** Not installed: ONE prompt runs the installer in app mode (with the pairing code when one was typed). */
   async install(server: string, code?: string): Promise<void> {
     const input = code ? normalizePairInput(server, code) : null;
-    this.set({ phase: 'installing', busy: true, banner: null });
-    const cmd = await this.d.prepareInstall({ server, ...(input ? { pairingCode: input.code } : {}) });
-    const r = await this.d.elevate(cmd, WORDS.installPromptMac);
+    if (this.state.phase === 'installing') return;
+    this.set({ phase: 'installing', busy: true, banner: null, install: [] });
+    let prepared: { command: Command; progress: string };
+    try {
+      prepared = await this.d.prepareInstall({ server, ...(input ? { pairingCode: input.code } : {}) });
+    } catch {
+      // no network, a wrong address or a server error: nothing ran, the button stays to try again
+      this.set({
+        phase: 'not-installed',
+        busy: false,
+        install: null,
+        banner: { title: WORDS.installFailed, body: WORDS.installNoServer, retry: 'install' },
+      });
+      return;
+    }
+    const watch = this.watchProgress(prepared.progress);
+    let r: Elevated;
+    try {
+      r = await this.d.elevate(prepared.command, WORDS.installPromptMac);
+    } finally {
+      await watch.stop();
+    }
     if (!r.ok) {
       this.set({
         phase: 'not-installed',
         busy: false,
+        install: null,
         banner:
           r.reason === 'refused'
             ? { title: WORDS.refusedTitle, body: WORDS.refusedBody, retry: 'install' }
@@ -154,8 +193,36 @@ export class Controller {
       });
       return;
     }
-    this.set({ busy: false, phase: 'loading' });
+    this.set({ busy: false, phase: 'loading', install: null });
+    try {
+      await this.d.onInstalled?.();
+    } catch {
+      // the login item is a convenience: the install itself is done
+    }
     await this.refresh();
+  }
+
+  /** Reads the installer's progress file every second while it runs, and once more when it ends. */
+  private watchProgress(name: string): { stop(): Promise<void> } {
+    if (!name) return { stop: async () => {} };
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      const text = await this.d.readProgress(name).catch(() => '');
+      if (this.state.phase === 'installing') this.set({ install: parseProgress(text) });
+    };
+    const tick = async () => {
+      await read();
+      if (!stopped) timer = setTimeout(tick, this.d.progressEveryMs ?? 1000);
+    };
+    timer = setTimeout(tick, 0);
+    return {
+      stop: async () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        await read();
+      },
+    };
   }
 
   /** Pairs with the 6-character code: through the install, the app API or an elevated `guildwise-admin pair`. */

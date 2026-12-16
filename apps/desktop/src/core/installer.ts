@@ -1,5 +1,6 @@
 import type { PreflightStepId } from '@aom/shared';
 import type { Command, OsKind } from './elevate.ts';
+import { type SetupView, STATE_LABELS } from './setup-steps.ts';
 
 /** The installer files the server serves for the app (`GET /install/app/:file`). */
 export function installerFile(os: OsKind): 'linux.sh' | 'macos.sh' | 'windows.ps1' {
@@ -98,4 +99,57 @@ export function installLines(records: readonly ProgressRecord[]): Record<Preflig
     lines[step] = r.status === 'failed' ? 'failed' : r.status === 'ok' ? 'ok' : 'running';
   }
   return lines;
+}
+
+/** The progress file of an install, in the root-owned folder the installer writes it to. */
+export function progressPath(name: string): string {
+  return `${PROGRESS_DIR}/${name}.jsonl`;
+}
+
+/**
+ * The six lines while the installer runs: each step takes its install state, and a failed step shows the installer's
+ * own detail. Steps the installer does not report on (yet) stay waiting.
+ */
+export function installView(view: SetupView, records: readonly ProgressRecord[]): SetupView {
+  const lines = installLines(records);
+  const failedDetail: Partial<Record<PreflightStepId, string>> = {};
+  for (const r of records) {
+    const step = STEP_OF[r.step];
+    if (step && r.status === 'failed' && !(step in failedDetail)) failedDetail[step] = r.detail;
+  }
+  return {
+    ...view,
+    steps: view.steps.map((s) => {
+      const state = lines[s.step];
+      return {
+        ...s,
+        state,
+        stateLabel: STATE_LABELS[state],
+        detail: state === 'failed' ? (failedDetail[s.step] ?? '') : '',
+        open: false,
+        checks: [],
+      };
+    }),
+    more: [],
+    moreOpen: false,
+    fixAll: false,
+    connected: false,
+  };
+}
+
+/**
+ * The Linux login item (`~/.config/autostart/guildwise.desktop`): the app opens hidden in the tray. `Exec` is quoted
+ * as the Desktop Entry spec asks, so a path with spaces or quotes stays one argument.
+ */
+export function autostartEntry(exe: string): string {
+  const quoted = `"${exe.replace(/[\\"`$]/g, (c) => `\\${c}`)}"`;
+  return [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=Guildwise',
+    `Exec=${quoted} --hidden`,
+    'X-GNOME-Autostart-enabled=true',
+    'NoDisplay=true',
+    '',
+  ].join('\n');
 }

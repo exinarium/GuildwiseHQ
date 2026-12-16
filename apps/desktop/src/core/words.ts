@@ -26,6 +26,7 @@ export const WORDS = {
   failedStartup: 'It stopped itself at start-up because a check failed. Open the list below.', // undrawn
   failedOther: 'It stopped with an error.', // undrawn
   installFailed: 'Setting up this computer did not finish.', // undrawn
+  installNoServer: 'The server did not answer. Check the server address and try again.', // undrawn
   badCode: 'Check the server address and the pairing code.', // undrawn
   runnerNoAnswer: 'The runner did not answer.', // undrawn
   trayNoteLinux: 'Closing this window keeps Guildwise running in the system tray.', // undrawn

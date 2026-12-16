@@ -1,13 +1,20 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron';
 import { AppApiClient, appLinkPath, parseAppLink } from '../core/app-api-client.ts';
 import { Controller, type ControllerState } from '../core/controller.ts';
 import { type Command, elevate, type OsKind } from '../core/elevate.ts';
-import { installCommand, installerUrl, progressName } from '../core/installer.ts';
+import {
+  autostartEntry,
+  installCommand,
+  installerUrl,
+  progressName,
+  progressPath,
+} from '../core/installer.ts';
 import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState } from '../core/service.ts';
 import { trayModel } from '../core/tray-model.ts';
 import { WORDS } from '../core/words.ts';
@@ -53,19 +60,36 @@ async function readService(): Promise<ServiceState> {
   return parseSystemctlShow(r.stdout, answers);
 }
 
-async function prepareInstall(o: { server: string; pairingCode?: string }): Promise<Command> {
+async function prepareInstall(o: {
+  server: string;
+  pairingCode?: string;
+}): Promise<{ command: Command; progress: string }> {
   const res = await fetch(installerUrl(o.server, os));
   if (!res.ok) throw new Error(`the server answered ${res.status}`);
   const dir = mkdtempSync(join(tmpdir(), 'guildwise-'));
   const script = join(dir, os === 'win32' ? 'windows.ps1' : 'install.sh');
   writeFileSync(script, await res.text(), { mode: 0o600 });
-  return installCommand(os, {
+  // windows.ps1 writes no progress file: its lines wait until the runner answers
+  const progress = os === 'win32' ? '' : progressName((n) => randomBytes(n));
+  const command = installCommand(os, {
     script,
     forUser: userInfo().username,
-    progress: progressName((n) => randomBytes(n)),
+    progress,
     server: o.server,
     ...(o.pairingCode ? { pairingCode: o.pairingCode } : {}),
   });
+  return { command, progress };
+}
+
+/** Opens the app at login, hidden in the tray, once the runner is installed. */
+function startAtLogin(): void {
+  if (os === 'linux') {
+    const dir = join(homedir(), '.config', 'autostart');
+    mkdirSync(dir, { recursive: true });
+    // an AppImage runs from a mount that changes each start: APPIMAGE is the file itself
+    const exe = process.env.APPIMAGE || process.execPath;
+    writeFileSync(join(dir, 'guildwise.desktop'), autostartEntry(exe), { mode: 0o644 });
+  } else app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
 }
 
 const controller = new Controller({
@@ -75,11 +99,16 @@ const controller = new Controller({
   readService,
   api: apiClient,
   prepareInstall,
+  readProgress: (name) => readFile(progressPath(name), 'utf8').catch(() => ''),
+  onInstalled: startAtLogin,
 });
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+let startHidden =
+  process.argv.includes('--hidden') ||
+  (os === 'darwin' && app.getLoginItemSettings().wasOpenedAsHidden === true);
 
 function showWindow(): void {
   if (!win) createWindow();
@@ -107,7 +136,11 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   void win.loadFile(join(__dirname, '../renderer/index.html'));
-  win.once('ready-to-show', () => win?.show());
+  // opened at login: stay in the tray until the person opens the window
+  win.once('ready-to-show', () => {
+    if (startHidden) startHidden = false;
+    else win?.show();
+  });
   // closing the window keeps the app in the tray or menu bar
   win.on('close', (e) => {
     if (quitting) return;
@@ -182,6 +215,5 @@ else {
     const poll = () => controller.refresh().catch(() => {});
     setInterval(() => (win?.isVisible() ? poll() : undefined), 5_000);
     setInterval(() => (win?.isVisible() ? undefined : poll()), 30_000);
-    if (os !== 'linux') app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true });
   });
 }
