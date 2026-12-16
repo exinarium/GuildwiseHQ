@@ -3,7 +3,9 @@ import {
   type ActionClass,
   type CeoActionName,
   type CeoInverse,
+  CrewIdSchema,
   ceoLimitText,
+  crewPreset,
   effortBelowRoleMinimum,
   modelTier,
   rewordForOrg,
@@ -21,6 +23,7 @@ import {
 import { baIntakeIn, completeDraft as completeDraftIn } from '../commands/ba-intake.ts';
 import { cancelCard, specifyCardIn } from '../commands/cards.ts';
 import { cardMessage, orgScope, userActor } from '../commands/common.ts';
+import { defaultCrewWorkstation, hireCrew } from '../commands/crews.ts';
 import { isNearDuplicate } from '../commands/ledger-checks.ts';
 import { retireLedgerEntryAs } from '../commands/ledger-retire.ts';
 import { cardMissing } from '../commands/spec-card.ts';
@@ -478,6 +481,8 @@ export async function hireChecks(
   projectIds: string[],
   count: number,
   model?: string,
+  /** Agents the whole action hires, for the org-wide limits (a crew hires several roles at once). Default: `count`. */
+  total: number = count,
 ): Promise<{ refuse?: string; limit?: string }> {
   const role = await loadRole(env.ctx.pool, env.orgId, roleKey);
   if (!role || roleKey === 'ceo' || role.definition.key === 'devops')
@@ -498,12 +503,12 @@ export async function hireChecks(
     };
   const lim = env.ceo.policy.limits;
   const hiredToday = await countHiredToday(env);
-  if (hiredToday + count > lim.maxHiresPerDay)
+  if (hiredToday + total > lim.maxHiresPerDay)
     return {
       limit: ceoLimitText('maxHiresPerDay', lim.maxHiresPerDay, { n: hiredToday, window: 'today' }),
     };
   const hiredActive = await ceoHiredActive(env);
-  if (hiredActive + count > lim.maxCeoHiredActive)
+  if (hiredActive + total > lim.maxCeoHiredActive)
     return {
       limit: ceoLimitText('maxCeoHiredActive', lim.maxCeoHiredActive, { n: hiredActive, window: 'now' }),
     };
@@ -594,6 +599,84 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
         preconditions: { active: true },
         label: `Retire ${h.name} (benched if it has already worked)`,
       },
+    };
+  },
+};
+
+const HireCrewP = z.object({
+  crew: CrewIdSchema,
+  projects: csv,
+  workstation: z.string().min(1).max(120).optional(),
+});
+
+/** The terminal's one-step crew hire: the same command as the Team screen's "Hire a crew". */
+const hireCrewAction: ActionDef<z.infer<typeof HireCrewP>> = {
+  cls: 'agent.hire',
+  schema: HireCrewP,
+  describe: (p) => `Hire the ${crewPreset(p.crew).name} for ${p.projects.join(', ')}`,
+  async prepare(env, p) {
+    const preset = crewPreset(p.crew);
+    const base = {
+      subjectKind: 'crew',
+      subjectId: `${p.crew}:${p.projects.join(',')}`,
+      subjectLabel: `${preset.name} for ${p.projects.join(', ')}`,
+    };
+    if (p.projects.length !== 1) return { ...base, refuse: 'a crew is hired for exactly one project' };
+    const ps = await projectsByKey(env.ctx.pool, env.orgId, p.projects);
+    if (typeof ps === 'string') return { ...base, refuse: ps };
+    const ws = p.workstation
+      ? await one(
+          env.ctx.pool,
+          `SELECT id, name FROM workstations WHERE status='active' AND (lower(name)=lower($2) OR id::text=$2) AND (user_id=$3 OR simulation_org_id=$1)`,
+          [env.orgId, p.workstation, env.owner.id],
+        )
+      : await one(env.ctx.pool, `SELECT id, name FROM workstations WHERE id=$1`, [
+          await defaultCrewWorkstation(env.ctx.pool, env.owner.id, env.orgId),
+        ]);
+    if (!ws)
+      return {
+        ...base,
+        refuse: p.workstation
+          ? `no workstation named ${p.workstation} of yours`
+          : 'no workstation of yours is connected',
+      };
+    const counts = new Map<string, number>();
+    for (const s of preset.slots) counts.set(s.roleKey, (counts.get(s.roleKey) ?? 0) + 1);
+    let limit: string | undefined;
+    for (const [roleKey, n] of counts) {
+      const c = await hireChecks(env, roleKey, [ps[0]!.id], n, undefined, preset.slots.length);
+      if (c.refuse) return { ...base, refuse: c.refuse };
+      limit ??= c.limit;
+    }
+    return { ...base, limitReached: limit, data: { ws, projectId: ps[0]!.id } };
+  },
+  async execute(env, p, pr) {
+    const ws = pr.data?.ws as Row;
+    const out = await hireCrew(
+      env.ctx,
+      env.owner,
+      { id: env.orgId },
+      {
+        crewId: p.crew,
+        projectId: pr.data?.projectId as string,
+        workstationId: ws.id,
+      },
+    );
+    const byId = new Map(
+      (
+        await rows<{ id: string; name: string }>(
+          env.ctx.pool,
+          'SELECT id, name FROM agents WHERE id = ANY($1::uuid[])',
+          [out.agentIds],
+        )
+      ).map((r) => [r.id, r.name]),
+    );
+    const names = out.agentIds.map((id) => byId.get(id) ?? '');
+    const preset = crewPreset(p.crew);
+    const list = names.map((n, i) => `${n} (${preset.slots[i]?.title})`).join(', ');
+    return {
+      message: `${preset.name} is hired: ${list}.`,
+      result: { agentIds: out.agentIds, names },
     };
   },
 };
@@ -1032,6 +1115,7 @@ export const ACTIONS2: Partial<Record<CeoActionName, ActionDef>> = {
   bench,
   retire,
   hire,
+  'hire-crew': hireCrewAction,
   scale,
   'apply-rec': applyRec,
   'propose-order': proposeOrder,

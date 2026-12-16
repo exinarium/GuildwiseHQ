@@ -99,6 +99,7 @@ import { chatRoutes } from './routes/chats.ts';
 import { cloudRoutes } from './routes/cloud.ts';
 import { commitAsRoutes } from './routes/commit-as.ts';
 import { costRoutes } from './routes/costs.ts';
+import { crewRoutes } from './routes/crews.ts';
 import { delegationRoutes } from './routes/delegation.ts';
 import { deliveryRoutes } from './routes/delivery.ts';
 import { designerRoutes } from './routes/designer.ts';
@@ -626,6 +627,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cardRoutes(ctx));
   await app.register(qaRoutes(ctx));
   await app.register(agentRoutes(ctx));
+  await app.register(crewRoutes(ctx));
   await app.register(catalogueRoutes(ctx));
   await app.register(shiftRoutes(ctx));
   await app.register(deskRoutes(ctx));
