@@ -119,6 +119,8 @@ const config = defineConfig({
     { name: 'toolbox', testMatch: 'toolbox.spec.ts', dependencies: ['auth'] },
     // "Sign in to your AI" (/start/ai): the runner's answers are played at the API edge.
     { name: 'ai-signin', testMatch: 'ai-signin.spec.ts', dependencies: ['auth'] },
+    // Connect GitHub with no keys: its own owner and mock runner whose own gh is a stand-in for GitHub's device approval.
+    { name: 'github-signin', testMatch: 'github-signin.spec.ts', dependencies: ['auth'] },
     // The vault folder of Storage connections: needs the owner's local approval for a new vault on its own test runner, which the
     // runner refuses from an agent session, so it is left out of tester shifts (LOCAL_APPROVAL_PROJECTS). Own user and runner.
     { name: 'storage-vault', testMatch: 'storage-vault.spec.ts', dependencies: ['auth'] },
