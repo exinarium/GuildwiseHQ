@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { GitHubAccessFacts } from '@aom/shared';
 import { z } from 'zod';
 
 /**
@@ -197,4 +198,67 @@ export function profileCommitAs(p: {
     name: p.name?.trim() || p.login,
     email: p.email?.trim() || `${p.id}+${p.login}@users.noreply.github.com`,
   };
+}
+
+/** The facts the computer reports for a connected host (no token, no path): what the screens show. */
+export function accessFacts(read: AccessRead, host = 'github.com'): GitHubAccessFacts | undefined {
+  if (read.kind !== 'ok') return undefined;
+  const h = read.access.hosts[normHost(host)];
+  if (!h) return undefined;
+  return {
+    limit: { mode: h.limit.mode, repos: h.limit.repos.map((r) => r.fullName).slice(0, 200) },
+    createdCount: h.created.length,
+    ...(h.defaultOwner ? { defaultOwner: h.defaultOwner } : {}),
+    owners: (h.owners ?? []).slice(0, 50),
+    ...(h.commitAs ? { commitAs: h.commitAs } : {}),
+    connectedVia: 'private',
+  };
+}
+
+/** True when the change lets the team reach more than before (logged). */
+export function widensLimit(before: RepoLimit, after: RepoLimit): boolean {
+  const rank = { created: 0, chosen: 1, all: 2 } as const;
+  if (rank[after.mode] !== rank[before.mode]) return rank[after.mode] > rank[before.mode];
+  return after.repos.some((r) => !before.repos.some((b) => sameRepo(b.fullName, r.fullName)));
+}
+
+/**
+ * `github.access`: a new limit and/or default owner. Refused when the host is not connected or the owner is not one the
+ * sign-in can see. Repositories keep their known GitHub ids when they stay chosen.
+ */
+export function applyAccessChange(
+  store: AccessStore,
+  host: string,
+  change: { limit?: { mode: LimitMode; repos: string[] }; defaultOwner?: string },
+): { ok: true; entry: HostAccess; widened: boolean } | { ok: false; error: string } {
+  const r = store.read();
+  if (r.kind === 'unreadable') return { ok: false, error: `the GitHub limit could not be read: ${r.error}` };
+  const h = r.kind === 'ok' ? r.access.hosts[normHost(host)] : undefined;
+  if (!h?.connected) return { ok: false, error: 'GitHub is not connected on this computer.' };
+  if (
+    change.defaultOwner &&
+    !(h.owners ?? []).some((o) => o.toLowerCase() === change.defaultOwner?.toLowerCase())
+  )
+    return { ok: false, error: `${change.defaultOwner} is not an account or organisation this sign-in can see.` };
+  let widened = false;
+  const entry = updateHost(store, host, (cur) => {
+    const limit: RepoLimit | undefined = change.limit
+      ? {
+          mode: change.limit.mode,
+          repos:
+            change.limit.mode === 'chosen'
+              ? change.limit.repos.map(
+                  (n) => cur.limit.repos.find((x) => sameRepo(x.fullName, n)) ?? { fullName: n },
+                )
+              : [],
+        }
+      : undefined;
+    if (limit) widened = widensLimit(cur.limit, limit);
+    return {
+      ...cur,
+      ...(limit ? { limit } : {}),
+      ...(change.defaultOwner ? { defaultOwner: change.defaultOwner } : {}),
+    };
+  });
+  return { ok: true, entry, widened };
 }

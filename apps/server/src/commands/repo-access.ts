@@ -1,4 +1,4 @@
-import { type GitAccessMethod, type GitSshPayload, streamId } from '@aom/shared';
+import { type GitAccessMethod, type GitHubAccessPayload, type GitSshPayload, streamId } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
@@ -87,5 +87,25 @@ export async function requestGitSsh(
   );
   if (!w) throw notFound('workstation not found');
   await enqueueRunnerCommand(ctx.pool, workstationId, 'git.ssh', body as unknown as Record<string, unknown>);
+  void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
+}
+
+/**
+ * GWP-247: where the team may work on GitHub and the default owner, changed on the computer that holds the sign-in
+ * (`github.access`). Nothing is stored here; the answer is the next `git.report` (facts only, never a token).
+ */
+export async function requestGitHubAccess(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  workstationId: string,
+  body: GitHubAccessPayload,
+): Promise<void> {
+  const w = await one(
+    ctx.pool,
+    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
+    [workstationId, user.id],
+  );
+  if (!w) throw notFound('workstation not found');
+  await enqueueRunnerCommand(ctx.pool, workstationId, 'github.access', body as unknown as Record<string, unknown>);
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
 }

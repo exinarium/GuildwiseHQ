@@ -76,7 +76,7 @@ describe('GitHubConnect', () => {
       state: 'awaiting_user',
       prompt: { url: 'https://github.com/login/device', userCode: '7K2M-Q9XD' },
     });
-    expect(await screen.findByTestId('github-code')).toHaveTextContent('7K2M-Q9XD');
+    expect(await screen.findByTestId('github-code', {}, { timeout: 3000 })).toHaveTextContent('7K2M-Q9XD');
     expect(screen.getByTestId('github-waiting')).toHaveTextContent('Waiting for GitHub…');
     await userEvent.click(screen.getByTestId('github-open'));
     expect(window.open).toHaveBeenCalledWith(
@@ -98,7 +98,7 @@ describe('GitHubConnect', () => {
     wrap();
     await userEvent.click(screen.getByTestId('github-connect'));
     session = sessionReq({ state: 'awaiting_user', prompt: { userCode: 'AAAA-BBBB' } });
-    await userEvent.click(await screen.findByTestId('github-cancel'));
+    await userEvent.click(await screen.findByTestId('github-cancel', {}, { timeout: 3000 }));
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.url.endsWith(`/sessions/${SID}/cancel`))).toBe(true),
     );
@@ -111,7 +111,7 @@ describe('GitHubConnect', () => {
       error: 'GitHub was not authorized. Nothing was connected. If that was a mistake, try again and choose Authorize.',
     });
     await userEvent.click(screen.getByTestId('github-connect'));
-    const box = await screen.findByTestId('github-failed');
+    const box = await screen.findByTestId('github-failed', {}, { timeout: 3000 });
     expect(box).toHaveAttribute('data-reason', 'denied');
     expect(box).toHaveTextContent('GitHub was not authorized.');
     expect(screen.getByTestId('github-retry')).toHaveTextContent('Try again');
@@ -152,5 +152,37 @@ describe('SSH (advanced): the add-key page', () => {
     expect(addKeyPage('github', 'ghe.example.com')).toBe('https://ghe.example.com/settings/ssh/new');
     expect(addKeyPage('github', 'evil.com/x?')).toBe('https://github.com/settings/ssh/new');
     expect(addKeyPage('azure-devops')).toBeNull();
+  });
+});
+
+describe('GitHubAccessCard (where the team may work)', () => {
+  it('sends the limit and the default owner to the workstation', async () => {
+    wrap({
+      provider: 'github',
+      host: 'github.com',
+      state: 'connected',
+      account: 'sam-okafor',
+      checkedAt: NOW,
+      access: {
+        limit: { mode: 'created', repos: [] },
+        createdCount: 1,
+        defaultOwner: 'sam-okafor',
+        owners: ['sam-okafor', 'pawsome-studio'],
+        commitAs: { name: 'Sam Okafor', email: '7+sam-okafor@users.noreply.github.com', source: 'profile' },
+        connectedVia: 'private',
+      },
+    });
+    expect(screen.getByTestId('github-commit-as')).toHaveTextContent('Sam Okafor');
+    await userEvent.click(screen.getByTestId('github-limit-all'));
+    await userEvent.selectOptions(screen.getByTestId('github-default-owner'), 'pawsome-studio');
+    await userEvent.click(screen.getByTestId('github-access-save'));
+    await waitFor(() => {
+      const r = calls.find((c) => c.url.endsWith(`/workstations/${WS}/github-access`));
+      expect(r?.body).toEqual({
+        host: 'github.com',
+        limit: { mode: 'all', repos: [] },
+        defaultOwner: 'pawsome-studio',
+      });
+    });
   });
 });

@@ -2,7 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { memoryAccessStore, recordDisconnect, recordSignIn } from '../src/forge/github-access.ts';
+import {
+  accessFacts,
+  applyAccessChange,
+  memoryAccessStore,
+  recordDisconnect,
+  recordSignIn,
+  widensLimit,
+} from '../src/forge/github-access.ts';
 import { githubDoctorLine, privateGhPaths } from '../src/forge/private-gh.ts';
 import { boundCommitAs } from '../src/forge/repo-limit.ts';
 import { resolveCommitIdentity, setGitHubIdentity } from '../src/git/identity.ts';
@@ -126,5 +133,54 @@ describe('doctor GitHub line', () => {
 
   it('reports the old way in legacy mode', async () => {
     expect((await githubDoctorLine(tmp('gh-doc-'), ok, { mode: 'legacy', connected: false })).ok).toBe(true);
+  });
+});
+
+describe('github.access changes (limit and default owner)', () => {
+  const signedIn = () => {
+    const store = memoryAccessStore();
+    recordSignIn(store, 'github.com', { login: 'samlee', id: 42 }, ['samlee', 'pawsome'], PROFILE);
+    return store;
+  };
+
+  it('sets the limit and an owner the sign-in can see, and reports the facts', () => {
+    const store = signedIn();
+    const r = applyAccessChange(store, 'github.com', {
+      limit: { mode: 'chosen', repos: ['samlee/app'] },
+      defaultOwner: 'pawsome',
+    });
+    expect(r).toMatchObject({ ok: true, widened: true });
+    expect(accessFacts(store.read())).toEqual({
+      limit: { mode: 'chosen', repos: ['samlee/app'] },
+      createdCount: 0,
+      defaultOwner: 'pawsome',
+      owners: ['samlee', 'pawsome'],
+      commitAs: { ...PROFILE, source: 'profile' },
+      connectedVia: 'private',
+    });
+    expect(JSON.stringify(accessFacts(store.read()))).not.toMatch(/token/i);
+  });
+
+  it('refuses an owner outside the sign-in and any change while not connected', () => {
+    const store = signedIn();
+    expect(applyAccessChange(store, 'github.com', { defaultOwner: 'someone-else' })).toMatchObject({ ok: false });
+    recordDisconnect(store, 'github.com');
+    expect(applyAccessChange(store, 'github.com', { limit: { mode: 'all', repos: [] } })).toEqual({
+      ok: false,
+      error: 'GitHub is not connected on this computer.',
+    });
+    expect(applyAccessChange(memoryAccessStore(), 'github.com', { limit: { mode: 'all', repos: [] } }).ok).toBe(false);
+  });
+
+  it('narrowing is not widening', () => {
+    expect(widensLimit({ mode: 'all', repos: [] }, { mode: 'created', repos: [] })).toBe(false);
+    expect(widensLimit({ mode: 'chosen', repos: [{ fullName: 'a/b' }] }, { mode: 'chosen', repos: [{ fullName: 'A/B' }] })).toBe(
+      false,
+    );
+    expect(widensLimit({ mode: 'chosen', repos: [] }, { mode: 'chosen', repos: [{ fullName: 'a/c' }] })).toBe(true);
+  });
+
+  it('no record means no facts (legacy mode)', () => {
+    expect(accessFacts({ kind: 'none' })).toBeUndefined();
   });
 });

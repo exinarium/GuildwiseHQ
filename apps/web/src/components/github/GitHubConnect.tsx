@@ -10,6 +10,7 @@ import {
 import { useRecheckGit } from '../../api/queries/forges.ts';
 import { copyText, newId } from '../../lib/secure.ts';
 import { Badge, Button, ErrorBox, useToast } from '../ui.tsx';
+import { GitHubAccessCard } from './GitHubAccessCard.tsx';
 
 export type GitHubFailure = 'expired' | 'denied' | 'cancelled' | 'gh_missing' | 'network' | 'other';
 
@@ -133,6 +134,7 @@ export function GitHubConnect({ w, c }: { w: Pick<WorkstationDto, 'id' | 'name' 
         <p className="mt-1 text-xs text-subtle">
           Signed in on {w.name} with GitHub's own sign-in tool. Keys: None.
         </p>
+        {c?.access && <GitHubAccessCard workstationId={w.id} host={host} access={c.access} />}
         <div className="mt-2">
           <Button
             size="sm"

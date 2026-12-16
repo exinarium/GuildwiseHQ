@@ -261,7 +261,7 @@ import {
 import { appRepos } from './forge/app-repos.ts';
 import { LiveOnce, postCommitStatus } from './forge/commit-status.ts';
 import { recheckFile, touchRecheck } from './forge/connect.ts';
-import { fileAccessStore } from './forge/github-access.ts';
+import { accessFacts, applyAccessChange, fileAccessStore } from './forge/github-access.ts';
 import {
   branchRulesFor,
   FileStatusTokenStore,
@@ -3040,7 +3040,11 @@ export class Runner {
           hosts[p.repo.kind] = list;
         }
       }
-      const connections = await gitConnections(this.forgeEnv, hosts);
+      const access = fileAccessStore(this.paths.root).read();
+      const connections = (await gitConnections(this.forgeEnv, hosts)).map((c) => {
+        const facts = c.provider === 'github' ? accessFacts(access, c.host) : undefined;
+        return facts ? { ...c, access: facts } : c;
+      });
       const statusTokens = (this.forgeEnv.statusTokens?.list() ?? []).map((t) => t.key).sort();
       const key = JSON.stringify([connections.map(({ checkedAt: _c, ...c }) => c), statusTokens]);
       if (!force && key === this.lastGit) return;
@@ -6222,6 +6226,19 @@ export class Runner {
       } else if (command === 'repo.access') {
         // The origin of the clone follows the repository's access method; a failure is an answer, not a command error.
         done(true, await this.repoAccess.run(CommandPayloadSchemas['repo.access'].parse(payload)));
+      } else if (command === 'github.access') {
+        // GWP-247: where the team may work on GitHub and the default owner, kept on this computer
+        const p = CommandPayloadSchemas['github.access'].parse(payload);
+        const host = p.host ?? 'github.com';
+        const r = applyAccessChange(fileAccessStore(this.paths.root), host, {
+          ...(p.limit ? { limit: p.limit } : {}),
+          ...(p.defaultOwner ? { defaultOwner: p.defaultOwner } : {}),
+        });
+        if (!r.ok) throw new Error(r.error);
+        if (r.widened) this.log.info(`GitHub limit on ${host} widened to "${r.entry.limit.mode}"`);
+        this.lastGit = '';
+        await this.reportGit(true);
+        done(true, { ok: true });
       } else if (command === 'git.ssh') {
         const p = CommandPayloadSchemas['git.ssh'].parse(payload);
         const ssh = this.forgeEnv.ssh;
