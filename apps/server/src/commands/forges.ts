@@ -17,7 +17,7 @@ import { exec, one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { forbidden, notFound } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
-import { projectScope, userActor } from './common.ts';
+import { projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 
 /**
  * Git hosts (docs/design/cloud-workstations-and-forges.md Part 2). Credentials live on the workstation only. The
@@ -31,9 +31,16 @@ export async function applyGitReport(
   workstationId: string,
   connections: unknown,
   statusTokens?: readonly string[],
+  /** The workstation's owner: when given, a change of sign-ins is announced to them. */
+  ownerUserId?: string,
 ): Promise<void> {
   const parsed = GitConnectionsSchema.safeParse(connections);
   if (!parsed.success) return;
+  const before = await one<{ g: unknown }>(
+    ctx.pool,
+    'SELECT git_connections AS g FROM workstations WHERE id=$1',
+    [workstationId],
+  );
   await exec(ctx.pool, 'UPDATE workstations SET git_connections=$2, git_checked_at=$3 WHERE id=$1', [
     workstationId,
     JSON.stringify(parsed.data),
@@ -46,6 +53,39 @@ export async function applyGitReport(
       workstationId,
       JSON.stringify(statusTokens.map((k) => k.toLowerCase())),
     ]);
+  // Tell the owner's open pages (the setup hub) when a code host was signed in or out; facts only, never a token.
+  const now = gitBrief(parsed.data);
+  if (ownerUserId && JSON.stringify(gitBrief(before?.g)) !== JSON.stringify(now)) {
+    await ctx.store.append([
+      {
+        streamId: streamId.workstation(workstationId),
+        event: {
+          type: 'WorkstationGitConnectionsChanged',
+          payload: {
+            workstationId,
+            connections: now.map(({ provider, host, state }) => ({ provider, host, state })),
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: userScope(ownerUserId),
+      },
+    ]);
+  }
+}
+
+/** What the live refresh cares about in a git report: which host is signed in, as whom. */
+export function gitBrief(
+  connections: unknown,
+): { provider: string; host: string; state: string; account: string }[] {
+  if (!Array.isArray(connections)) return [];
+  return connections
+    .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object')
+    .map((c) => ({
+      provider: String(c.provider ?? ''),
+      host: String(c.host ?? ''),
+      state: String(c.state ?? ''),
+      account: String(c.account ?? ''),
+    }));
 }
 
 /** `jira.report`: whether the runner holds Jira credentials and whether Jira accepts them (facts only, never the token). */

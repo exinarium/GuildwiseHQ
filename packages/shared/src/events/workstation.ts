@@ -68,6 +68,14 @@ export const workstationEvents = [
     }),
   ),
   defineEvent('WorkstationConnected', z.object({ workstationId: Id, runnerVersion: z.string().optional() })),
+  /** A runner's git report changed which code hosts are signed in (drives live refresh; no projection). Facts only. */
+  defineEvent(
+    'WorkstationGitConnectionsChanged',
+    z.object({
+      workstationId: Id,
+      connections: z.array(z.object({ provider: z.string(), host: z.string(), state: z.string() })),
+    }),
+  ),
   /** A runner re-probe changed a runtime's availability or sandbox state (drives live refresh; no projection). */
   defineEvent(
     'WorkstationRuntimesChanged',

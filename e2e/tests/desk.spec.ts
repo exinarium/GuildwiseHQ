@@ -315,7 +315,8 @@ test('AC6: owner_only - a member sees the item read-only and cannot answer; no n
     await p.getByLabel('Email').fill(OTHER.email);
     await p.getByLabel('Password').fill(OTHER.password);
     await p.getByRole('button', { name: 'Sign in' }).click();
-    await expect(p.getByRole('navigation', { name: 'Main' })).toBeVisible();
+    // OTHER's own organization has no project: sign-in lands on the bare setup page, so open the Desk directly
+    await p.waitForURL((u) => u.pathname !== '/login');
     await p.goto('/desk');
     const card = p.getByRole('article', { name: item.title });
     await expect(card).toBeVisible();

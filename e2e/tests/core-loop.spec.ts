@@ -410,7 +410,8 @@ test("AC9: a second user sees none of the first user's projects, cards or agents
   await p.getByLabel('Email').fill(OTHER.email);
   await p.getByLabel('Password').fill(OTHER.password);
   await p.getByRole('button', { name: 'Sign in' }).click();
-  await expect(p.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  // a new organization with no project lands on the bare setup page; open the screens directly
+  await p.waitForURL((u) => u.pathname !== '/login');
   await p.goto('/projects');
   await expect(p.getByText('TOY')).toHaveCount(0);
   await p.goto('/agents');

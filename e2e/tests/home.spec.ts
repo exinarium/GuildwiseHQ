@@ -19,25 +19,17 @@ test.beforeAll(async ({ browser }) => {
   page = await (await browser.newContext({ storageState: await api.storageState() })).newPage();
 });
 
-test('an organization with no project: / shows the empty Home and no stats, projects or live section', async () => {
+test('an organization with no project and setup open: / goes to the setup hub, not Home', async () => {
   await page.goto('/');
-  await expect(page.getByTestId('home')).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe('/');
-  await expect(page.getByTestId('home-empty')).toBeVisible();
-  await expect(page.getByText('Your organization is empty, for now')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Start your first project' })).toBeVisible();
+  await expect(page).toHaveURL(/\/start$/);
+  await expect(page.getByTestId('hub-step-computer')).toBeVisible();
   await expect(page.getByTestId('home-stat')).toHaveCount(0);
-  await expect(page.getByTestId('home-projects')).toHaveCount(0);
-  await expect(page.getByTestId('home-live')).toHaveCount(0);
   await expect(page.getByTestId('home-hero')).toHaveCount(0);
-  // the greeting names the signed-in user
-  await expect(page.getByTestId('home')).toContainText(/Good (morning|afternoon|evening), E2E/);
 });
 
-test('/home lands on /', async () => {
+test('/home follows the same landing as /', async () => {
   await page.goto('/home');
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByTestId('home')).toBeVisible();
+  await expect(page).toHaveURL(/\/start$/);
 });
 
 test('the summary of a new organization has no agent working and no card done', async () => {

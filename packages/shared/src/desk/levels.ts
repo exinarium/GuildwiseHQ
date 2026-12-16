@@ -274,7 +274,7 @@ const KIND_LEVEL: Record<DeskItemKind, DeskLevelReason> = {
   rating: 'notice',
   approval: 'unlisted',
   alert: 'unlisted',
-  // Never read: a tool install is graded by toolReason before this table.
+  // Read by toolReason before this table; the row keeps the fail-safe answer.
   tool: 'untrusted_tool',
 };
 
