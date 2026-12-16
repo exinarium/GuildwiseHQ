@@ -107,8 +107,9 @@ async function sendPlanRequest(ctx: Ctx, db: Queryable, draft: Row): Promise<voi
   await exec(
     db,
     `UPDATE project_plan_drafts SET state='drafting', phase=NULL, failure=NULL, question=NULL, plan=NULL,
-       attempt=$2, request_id=$3, command_id=NULL, sent_at=now(), version=version+1, updated_at=now() WHERE id=$1`,
-    [draft.id, attempt, requestId],
+       attempt=$2, request_id=$3, command_id=NULL, sent_at=$4, version=version+1, updated_at=now() WHERE id=$1`,
+    // sent_at is compared with the server clock when the draft is read, so it is written from the same clock.
+    [draft.id, attempt, requestId, ctx.clock.now()],
   );
   if (!ada) return setFailed(db, draft.id as string, 'error');
   if (ada.status === 'paused') return setFailed(db, draft.id as string, 'ada_paused');

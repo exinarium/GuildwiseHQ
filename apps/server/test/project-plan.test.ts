@@ -101,6 +101,16 @@ describe('project plan draft', () => {
     expect(res.status).toBe(204);
   });
 
+  it('keeps a new draft waiting when the server clock is ahead of the database clock', async () => {
+    w.t.clock.advance(3 * 24 * 3600_000);
+    const cmd = await startDraft();
+    const res = await owner('GET', '/api/project-plan');
+    expect(res.body).toMatchObject({ state: 'drafting' });
+    expect(res.body.failure ?? null).toBeNull();
+    await answer(cmd, { outcome: 'plan', requestId: cmd.payload.requestId, plan: planFor(cmd.payload) });
+    expect((await owner('GET', '/api/project-plan')).body).toMatchObject({ state: 'ready' });
+  });
+
   it('sends the request to the computer, keeps the plan, saves edits, and creates nothing', async () => {
     const before = await counts();
     const cmd = await startDraft();
