@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/board.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -292,15 +292,16 @@ test('record the board video', async ({ browser }) => {
 
   const { page, narrate, chapter, finish } = await startRecording(prepared, browser, api);
 
-  // ---- the walk-through: starts on Projects, opens the Board from the sidebar ----------------------------------------
+  // ---- the walk-through: starts on Projects, opens the Board from Projects ----------------------------------------
   const nav = page.getByRole('navigation', { name: 'Main' });
   await page.goto('/projects');
-  await expect(nav.getByRole('link', { name: 'Board', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Projects', exact: true })).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, nav.getByRole('link', { name: 'Board', exact: true }));
+    await click(page, nav.getByRole('link', { name: 'Projects', exact: true }));
+    await click(page, page.getByRole('link', { name: /Web shop/ }).first());
     await expect(page.getByTestId('board')).toBeVisible();
     await expect(page.getByTestId(`card-tile-${rework.ref}`)).toBeVisible();
     await pause(1200);

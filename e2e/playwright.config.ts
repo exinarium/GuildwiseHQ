@@ -191,12 +191,14 @@ const config = defineConfig({
       use: mobileUse(),
     },
     { name: 'mobile-board', testMatch: 'mobile-board.spec.ts', dependencies: ['pairing'], use: mobileUse() },
-    // The phone shell (bottom tab bar, More menu, PWA files): needs no other spec.
+    // The phone shell (bottom tab bar, full menu, PWA files): needs no other spec.
     {
       name: 'mobile-shell',
       testMatch: 'mobile-nav.spec.ts',
       use: mobileUse(),
     },
+    // The 2.0 navigation shell on desktop, tablet and phone: needs only the seeded accounts.
+    { name: 'navigation-shell', testMatch: 'navigation-shell.spec.ts' },
     // The screenshot run for docs/guide (never part of `pnpm e2e`): AOM_E2E_GUIDE=1 playwright test --project=guide
     ...(process.env.AOM_E2E_GUIDE === '1'
       ? [

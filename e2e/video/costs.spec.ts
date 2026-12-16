@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/costs.ts';
 import { demoApi } from './seed.ts';
@@ -51,13 +51,13 @@ test('record the costs video', async ({ browser }) => {
 
   // ---- the walk-through: starts on the Board, then opens Costs from the sidebar ----------------------------------------
   await page.goto('/p/SHOP/board');
-  const nav = page.getByTestId('nav-costs');
+  const nav = page.getByTestId('nav-settings');
   await expect(nav).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, nav);
+    await openFromSettings(page, 'costs');
     await expect(page.getByTestId('costs-total')).toBeVisible();
     await pause(500);
     const range = page.getByRole('group', { name: 'Range' });
