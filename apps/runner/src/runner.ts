@@ -236,6 +236,7 @@ import {
 } from './devops/request-folders.ts';
 import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
+import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
@@ -4959,6 +4960,20 @@ export class Runner {
   }
 
   /** The DevOps requests waiting for a switch of this workstation (Approvals on this computer). */
+  /** Office work only: the local AI key page's calls (null in full mode). The key is sealed here and never sent to the server. */
+  officeWindow(): import('./window/server.ts').OfficeWindowDeps | null {
+    if (this.opts.config.mode !== 'office') return null;
+    return {
+      enterKey: (input) => enterOfficeKey({ store: this.providers, publicKey: this.keys.publicKey }, input),
+      state: () => ({
+        pc: hostname(),
+        connected: this.client.isReady,
+        keyStored: this.providers.configured().length > 0,
+        officeReason: this.opts.config.officeReason ?? null,
+      }),
+    };
+  }
+
   blockedDevops(): import('./window/server.ts').BlockedDevops[] {
     const now = Date.now();
     for (const [k, b] of this.blocked) if (now - Date.parse(b.at) > 24 * 3_600_000) this.blocked.delete(k);

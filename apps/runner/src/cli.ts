@@ -115,7 +115,7 @@ import { RUNNER_VERSION } from './version.ts';
 import { localWindowOffers } from './window/api.ts';
 import { audit } from './window/audit.ts';
 import { registerApprovalsCommands } from './window/cli.ts';
-import { startApprovalsWindow } from './window/server.ts';
+import { type OfficeWindowDeps, startApprovalsWindow } from './window/server.ts';
 
 const dataDirOpt = [
   '--data-dir <path>',
@@ -403,6 +403,23 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           log,
           decide: (id, state, extra, expectedVersion) =>
             new HeldStore(policyDir()).decide(id, state, 'local', extra, expectedVersion),
+          ...(officePaired(paths.root)
+            ? {
+                office: {
+                  enterKey: async (input) => {
+                    const o = officeRunner(hostRef);
+                    return o ? o.enterKey(input) : { state: 'failed' as const, message: 'This PC did not connect.' };
+                  },
+                  state: () =>
+                    officeRunner(hostRef)?.state() ?? {
+                      pc: hostname(),
+                      connected: false,
+                      keyStored: false,
+                      officeReason: null,
+                    },
+                },
+              }
+            : {}),
         }).catch((err: unknown) => {
           log.warn(`approvals page not started: ${err instanceof Error ? err.message : String(err)}`);
           return undefined;
@@ -2037,3 +2054,26 @@ buildProgram()
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
+
+/** Is a pairing of this computer in office-work-only mode (setup --office)? Then the local AI key page is served. */
+function officePaired(root: string): boolean {
+  try {
+    return loadIndex(root).pairings.some((e) => {
+      try {
+        return loadConfig(entryConfigPath(root, e)).mode === 'office';
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+function officeRunner(host: RunnerHost | undefined): OfficeWindowDeps | null {
+  for (const r of host?.running.values() ?? []) {
+    const o = r.runner.officeWindow();
+    if (o) return o;
+  }
+  return null;
+}
