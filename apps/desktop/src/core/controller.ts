@@ -1,4 +1,4 @@
-import type { AppChecks, AppStatus, FixResult, PairRequest, PairResult } from '@aom/shared';
+import type { AppChecks, AppStatus, FixResult, LinkPairRequest, PairRequest, PairResult } from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
 import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
@@ -36,7 +36,7 @@ export interface ControllerDeps {
     status(): Promise<AppStatus>;
     checks(): Promise<AppChecks>;
     fix(ids: string[]): Promise<FixResult[]>;
-    pair(r: PairRequest): Promise<PairResult>;
+    pair(r: PairRequest | LinkPairRequest): Promise<PairResult>;
   } | null;
   /**
    * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it

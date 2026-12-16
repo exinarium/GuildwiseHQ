@@ -33,7 +33,9 @@ export interface DesktopRelease {
   file: string;
 }
 
-export function desktopReleaseDir(config: Pick<Config, 'runnerReleaseDir' | 'desktopReleaseDir'>): string | null {
+export function desktopReleaseDir(
+  config: Pick<Config, 'runnerReleaseDir' | 'desktopReleaseDir'>,
+): string | null {
   if (config.desktopReleaseDir) return resolve(config.desktopReleaseDir);
   const runner = releaseDir(config);
   return runner ? join(runner, 'desktop') : null;

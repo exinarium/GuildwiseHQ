@@ -1,5 +1,5 @@
 import { hostname, platform } from 'node:os';
-import { type PairRequest, type PairResult, RunnerPairRequestSchema } from '@aom/shared';
+import { type AppPairRequest, type PairResult, RunnerPairRequestSchema } from '@aom/shared';
 import {
   PairingLinkRefusedError,
   pairWithServer,
@@ -18,7 +18,7 @@ import { RUNNER_VERSION } from '../version.ts';
  */
 export async function pairForApp(
   root: string,
-  req: PairRequest,
+  req: AppPairRequest,
   opts: { fetch?: typeof fetch } = {},
 ): Promise<PairResult> {
   const name = req.name ?? hostname();

@@ -497,6 +497,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           )
         ).results,
       pair: (req) => pairForApp(paths.root, req),
+      pairLink: (req) => pairForApp(paths.root, req),
       log: (l) => log.info(l),
     });
   const host = new RunnerHost({

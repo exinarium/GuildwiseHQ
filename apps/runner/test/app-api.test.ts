@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { request, type Server } from 'node:http';
-import { AppChecksSchema, type FixResult, type PairRequest } from '@aom/shared';
+import { AppChecksSchema, type FixResult, type LinkPairRequest, type PairRequest } from '@aom/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startAppApi } from '../src/app-api/server.ts';
 import { renderFixJson, runRunnerFixes } from '../src/preflight/fixes.ts';
@@ -160,13 +160,20 @@ describe('app API endpoints', () => {
     expect(logs.join('\n')).not.toContain(TOKEN);
   });
   it('pairs with a download link and logs only that it did, never the token', async () => {
-    const { pair, logs } = await start();
+    const pairLink = vi.fn(async (_r: LinkPairRequest) => ({ ok: true, detail: 'Connected.' }));
+    const { pair, logs } = await start({ pairLink });
     const linkToken = `gwpl_${'k'.repeat(43)}`;
     const r = await call('POST', '/app/v1/pair', {
       body: JSON.stringify({ server: 'https://hq.example.com', linkToken }),
     });
     expect(r.status).toBe(200);
-    expect(pair).toHaveBeenCalledWith({ server: 'https://hq.example.com', linkToken });
+    expect(pairLink).toHaveBeenCalledWith({ server: 'https://hq.example.com', linkToken });
+    expect(pair).not.toHaveBeenCalled();
+    // both, or a link to a runner without link pairing: refused
+    const both = await call('POST', '/app/v1/pair', {
+      body: JSON.stringify({ server: 'https://hq.example.com', linkToken, code: 'ABCD-EF' }),
+    });
+    expect(both.status).toBe(400);
     expect(logs).toContain('app: pairing with a link');
     expect(logs.join('\n')).not.toContain(linkToken);
   });

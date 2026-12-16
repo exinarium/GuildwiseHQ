@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { PairingLinkTokenSchema } from './desktop-link.ts';
 import { RightsReportSchema } from '../devops/environment.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { ConnectableForgeSchema, GitConnectionSchema, RepoRefSchema } from '../forge/index.ts';
@@ -20,6 +19,7 @@ import { HeldItemSchema, LocalStepSchema, SetupOffersWireSchema } from '../proto
 import { SignedReleaseProofSchema } from '../security/index.ts';
 import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
+import { PairingLinkTokenSchema } from './desktop-link.ts';
 
 /** Where a repository's working branch stands against origin on one workstation (the runner's last check). */
 export const RepoSyncDtoSchema = RepoSyncStatusSchema.omit({ repoId: true });

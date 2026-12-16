@@ -46,10 +46,11 @@ export async function createDesktopLink(
     );
     const ids = prior.rows.flatMap((r) => [r.pairing_code_id, r.fallback_code_id]).filter(Boolean);
     if (ids.length)
-      await exec(tx, `UPDATE pairing_codes SET expires_at=$2 WHERE id = ANY($1::uuid[]) AND used_at IS NULL`, [
-        ids,
-        now,
-      ]);
+      await exec(
+        tx,
+        `UPDATE pairing_codes SET expires_at=$2 WHERE id = ANY($1::uuid[]) AND used_at IS NULL`,
+        [ids, now],
+      );
     if (prior.rows.length)
       await exec(tx, `UPDATE installer_sessions SET expires_at=$2 WHERE id = ANY($1::uuid[])`, [
         prior.rows.map((r) => r.id),

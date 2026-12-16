@@ -11,8 +11,7 @@ import { ok } from './helpers/world.ts';
 let t: TestApp;
 let dir: string;
 const runner = { name: 'Laptop', platform: 'linux', hostname: 'h', runnerVersion: '0.1.0' };
-const pairLink = (linkToken: string) =>
-  t.req('POST', '/api/runner/pair', { body: { ...runner, linkToken } });
+const pairLink = (linkToken: string) => t.req('POST', '/api/runner/pair', { body: { ...runner, linkToken } });
 const pairCode = (code: string) => t.req('POST', '/api/runner/pair', { body: { ...runner, code } });
 const tokenOf = (s: { downloadUrl: string }) => new URL(s.downloadUrl).searchParams.get('token') ?? '';
 
@@ -52,10 +51,12 @@ describe('desktop download links', () => {
     expect(open.searchParams.get('server')).toBe('http://aom.test');
     expect(open.searchParams.get('token')).toBe(token);
     // the app accepts plain http only for this computer: a real server's link is https
-    expect(parseDesktopOpenUrl(s.openUrl.replace('http%3A%2F%2Faom.test', 'https%3A%2F%2Faom.test'))).toEqual({
-      server: 'https://aom.test',
-      token,
-    });
+    expect(parseDesktopOpenUrl(s.openUrl.replace('http%3A%2F%2Faom.test', 'https%3A%2F%2Faom.test'))).toEqual(
+      {
+        server: 'https://aom.test',
+        token,
+      },
+    );
     expect(s.code.code).toMatch(PAIRING_CODE_PATTERN);
     expect(s.release).toEqual({ version: '0.2.0', size: 14 });
     const ttl = new Date(s.expiresAt).getTime() - t.clock.now().getTime();
@@ -94,7 +95,9 @@ describe('desktop download links', () => {
     // the fallback code of the same download no longer pairs
     expect((await pairCode(s.code.code)).status).toBe(401);
     // the page follows along
-    const status = await ok<any>(t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }));
+    const status = await ok<any>(
+      t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }),
+    );
     expect(status).toMatchObject({ channel: 'desktop', state: 'paired', workstationConnected: false });
     await q(`UPDATE workstations SET connected=true WHERE id=$1`, [first.body.workstationId]);
     const now = await ok<any>(t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }));
@@ -110,7 +113,9 @@ describe('desktop download links', () => {
     const link = await pairLink(tokenOf(s));
     expect(link.status).toBe(401);
     expect(link.body.error.details.reason).toBe('expired');
-    const status = await ok<any>(t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }));
+    const status = await ok<any>(
+      t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }),
+    );
     expect(status.state).toBe('paired');
   });
 
@@ -127,7 +132,10 @@ describe('desktop download links', () => {
     }
     const unknown = await pairLink(`gwpl_${'A'.repeat(43)}`);
     expect(unknown.status).toBe(401);
-    expect(unknown.body.error).toMatchObject({ code: 'pairing_link_refused', details: { reason: 'unknown' } });
+    expect(unknown.body.error).toMatchObject({
+      code: 'pairing_link_refused',
+      details: { reason: 'unknown' },
+    });
   });
 
   it('wants exactly one of code and link token; a link token sent as a code never matches', async () => {
@@ -154,7 +162,9 @@ describe('desktop download links', () => {
     const second = await mint(user.cookie);
     expect((await pairLink(tokenOf(first))).body.error?.details?.reason).toBe('expired');
     expect((await pairCode(first.code.code)).status).toBe(401);
-    const old = await ok<any>(t.req('GET', `/api/workstations/installers/${first.id}`, { cookie: user.cookie }));
+    const old = await ok<any>(
+      t.req('GET', `/api/workstations/installers/${first.id}`, { cookie: user.cookie }),
+    );
     expect(old.state).toBe('expired');
     const scriptStatus = await ok<any>(
       t.req('GET', `/api/workstations/installers/${script.id}`, { cookie: user.cookie }),
@@ -168,15 +178,18 @@ describe('desktop download links', () => {
     await mint(user.cookie);
     await ok(t.req('POST', '/api/workstations/pairing-codes', { cookie: user.cookie }), 201);
     await ok(t.req('POST', '/api/workstations/pairing-codes', { cookie: user.cookie }), 201);
-    expect((await t.req('POST', '/api/workstations/pairing-codes', { cookie: user.cookie })).status).toBe(429);
+    expect((await t.req('POST', '/api/workstations/pairing-codes', { cookie: user.cookie })).status).toBe(
+      429,
+    );
   });
 
   it('a desktop session never serves a terminal script', async () => {
     const user = await t.userSession(uniqueEmail('dl'));
     await mint(user.cookie);
-    const rows = await q(`SELECT count(*)::int AS n FROM installer_sessions WHERE user_id=$1 AND channel='script'`, [
-      user.id,
-    ]);
+    const rows = await q(
+      `SELECT count(*)::int AS n FROM installer_sessions WHERE user_id=$1 AND channel='script'`,
+      [user.id],
+    );
     expect(rows[0]!.n).toBe(0);
   });
 });
@@ -191,7 +204,9 @@ describe('the desktop download', () => {
     expect(r.headers.location).toBe('/api/desktop/releases/Guildwise-0.2.0.AppImage');
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.headers['referrer-policy']).toBe('no-referrer');
-    const status = await ok<any>(t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }));
+    const status = await ok<any>(
+      t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }),
+    );
     expect(status.downloadedAt).toBeTruthy();
     expect(status.state).toBe('waiting');
     const file = await t.app.inject({ method: 'GET', url: r.headers.location as string });
@@ -201,7 +216,10 @@ describe('the desktop download', () => {
   });
 
   it('serves the file for an unknown token too, and 404 for a system without a release', async () => {
-    const r = await t.app.inject({ method: 'GET', url: `/desktop/download/linux?token=gwpl_${'B'.repeat(43)}` });
+    const r = await t.app.inject({
+      method: 'GET',
+      url: `/desktop/download/linux?token=gwpl_${'B'.repeat(43)}`,
+    });
     expect(r.statusCode).toBe(302);
     const none = await t.app.inject({ method: 'GET', url: '/desktop/download/windows' });
     expect(none.statusCode).toBe(404);
@@ -212,9 +230,9 @@ describe('the desktop download', () => {
       size: 14,
     });
     expect((await ok<any>(t.req('GET', '/api/desktop/release/macos'))).available).toBe(false);
-    expect((await t.app.inject({ method: 'GET', url: '/api/desktop/releases/..%2Flatest.json' })).statusCode).toBe(
-      404,
-    );
+    expect(
+      (await t.app.inject({ method: 'GET', url: '/api/desktop/releases/..%2Flatest.json' })).statusCode,
+    ).toBe(404);
   });
 });
 

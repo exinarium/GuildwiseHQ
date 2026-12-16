@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AppPairRequestSchema,
   buildDesktopOpenUrl,
   desktopLinkServer,
+  LinkPairRequestSchema,
   PairRequestSchema,
   PairResultSchema,
   parseDesktopOpenUrl,
@@ -40,14 +42,23 @@ describe('the desktop app link', () => {
   });
 
   it('pair requests take a code or a link token; results may say why they failed', () => {
-    expect(PairRequestSchema.safeParse({ server: 'https://a.example', linkToken: token }).success).toBe(true);
-    expect(PairRequestSchema.safeParse({ server: 'https://a.example', linkToken: 'nope' }).success).toBe(false);
-    expect(PairRequestSchema.safeParse({ server: 'https://a.example', code: 'ABCD-EFGH' }).success).toBe(true);
+    const A = AppPairRequestSchema;
+    expect(A.safeParse({ server: 'https://a.example', linkToken: token }).success).toBe(true);
+    expect(A.safeParse({ server: 'https://a.example', linkToken: 'nope' }).success).toBe(false);
+    expect(A.safeParse({ server: 'https://a.example', code: 'ABCD-EFGH' }).success).toBe(true);
+    expect(LinkPairRequestSchema.safeParse({ server: 'https://a.example', linkToken: token }).success).toBe(
+      true,
+    );
+    // the code request is unchanged: it still needs the code
+    expect(PairRequestSchema.safeParse({ server: 'https://a.example', linkToken: token }).success).toBe(
+      false,
+    );
     const base = { name: 'n', platform: 'linux', hostname: 'h', runnerVersion: '1' };
     expect(RunnerPairRequestSchema.safeParse({ ...base, linkToken: token }).success).toBe(true);
     expect(RunnerPairRequestSchema.safeParse({ ...base, code: 'X' }).success).toBe(true);
     expect(
-      PairResultSchema.parse({ ok: false, detail: 'x', error: 'pairing_link_refused', reason: 'used' }).reason,
+      PairResultSchema.parse({ ok: false, detail: 'x', error: 'pairing_link_refused', reason: 'used' })
+        .reason,
     ).toBe('used');
     expect(PairResultSchema.parse({ ok: true, detail: 'x' }).error).toBeUndefined();
   });
