@@ -4425,6 +4425,30 @@ one place each (`claude-code.ts`, `mcp.ts`, `github.ts`) and a version bump shou
 
 The runner command `journey.webhook.call` (`apps/runner/src/outbound-delivery/journey-webhook.ts`) sends the outbound call of a journey `webhook_call` step. Header values and signing secrets are not in the journey: the step names a credential and the runner reads it from the sealed file `secrets/webhooks.json` on the workstation. The server never holds them. The call has a timeout, follows no redirects and answers the status and a short error to the server, never the response body. There is no screen yet that writes `secrets/webhooks.json`.
 
+### AI sign-in from the app (no terminal)
+
+The **Sign in to your AI** page drives these runner paths. None of them opens, copies, links or writes the logged-in user's
+`~/.claude` or `~/.codex`:
+
+- **Found sign-ins.** In `current` runner-user mode the runner runs `claude auth status --json` and `codex login status` as
+  the user (login variables removed) and reports provider, e-mail and plan on the main account's status (`found`). In
+  `dedicated` mode it reads `<data>/found-sign-ins.json`, written by a process of the logged-in user (the terminal installer
+  now, the Guildwise app later): a JSON list of `{provider: "claude-code"|"codex", label?, plan?, checkedAt, source}`. The
+  file is untrusted: at most 4 KB and 4 entries, labels of at most 120 printable characters, entries older than 30 days
+  dropped, other fields ignored.
+- **The runner's own main sign-in.** `dedicated`: Claude `claude auth login --claudeai` in the runner user's own home (its
+  `~/.claude`); Codex `codex login --device-auth` in the runner's `~/.codex`. `current`: Claude `claude setup-token` (the
+  token goes to `secrets/claude.json`); Codex logs in to the runner-owned folder `<data>/accounts/codex-main` (owner marker),
+  saved as `runtimes.codex.loginDir`. Before a Codex login the runner writes `cli_auth_credentials_store = "file"` into that
+  folder's `config.toml`, only in a folder it owns. The status names the method (`signInMethod`).
+- **Install** (`integration.install`, Claude Code or Codex, main account only): `npm install -g --prefix ~/.local <package>`
+  with the npm next to the runner's own Node, as the runner user, 10-minute limit, one at a time. Codex is pinned to the
+  version the runner was verified with; Claude Code is installed unpinned, as the terminal installer does. Never under the
+  toolchains root. Afterwards `runtimes.<runtime>.bin` points at the new program and Codex is registered at once (no
+  restart). The status of a missing runtime says `installable`.
+- **Codex API key** (`api_key`): `codex login --with-api-key` in the runner's own Codex folder, the key on stdin only. Only
+  the last 4 characters (`keyEnding`) leave the runner; Claude API keys report the same.
+
 ## Credentials and secrets
 
 **Credentials stay on the machine:**
