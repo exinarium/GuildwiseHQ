@@ -46,6 +46,7 @@ import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import {
   Badge,
   Button,
+  ButtonLink,
   Dialog,
   Disclosure,
   EmptyState,
@@ -63,6 +64,7 @@ import {
   OfficeRefusalNotice,
 } from '../components/workstations/OfficeOnly.tsx';
 import { departmentsOf, inDepartment } from '../lib/designer.ts';
+import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 
@@ -193,12 +195,12 @@ export function Projects() {
         {!showArchived && projects.data?.length === 0 && (
           <EmptyState
             icon={FolderKanban}
-            title="No projects yet"
-            description="A project is where the work happens: a board, a team of agents and, for code, its repositories. Create your first one to start."
+            title={W_EMPTY_TITLE}
+            description={W_EMPTY_LINE}
             action={
-              <Button variant="primary" onClick={() => setOpen(true)}>
-                Create your first project
-              </Button>
+              <ButtonLink to="/new" variant="primary" data-testid="start-first-project">
+                {W_EMPTY_ACTION}
+              </ButtonLink>
             }
           />
         )}

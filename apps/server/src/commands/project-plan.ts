@@ -157,6 +157,20 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<PlanDraftDto> {
     await setFailed(db, d.id as string, 'timeout');
     d = (await one(db, 'SELECT * FROM project_plan_drafts WHERE id=$1', [d.id])) ?? d;
   }
+  // The queue marks a command 'sent' once it went out on the computer's live connection: the computer has it.
+  if (d.state === 'drafting' && d.phase === 'sent' && d.command_id) {
+    const c = await one<{ status: string }>(db, 'SELECT status FROM runner_commands WHERE id=$1', [
+      d.command_id,
+    ]);
+    if (c?.status === 'sent') {
+      await exec(
+        db,
+        `UPDATE project_plan_drafts SET phase='received' WHERE id=$1 AND state='drafting' AND phase='sent'`,
+        [d.id],
+      );
+      d = { ...d, phase: 'received' };
+    }
+  }
   const computers = await userComputers(db, d.user_id as string, d.org_id as string);
   const ws = d.workstation_id as string | null;
   const w = ws
@@ -429,15 +443,6 @@ export async function applyPlanResult(
   }
   if (d.command_id)
     await exec(ctx.pool, `UPDATE runner_commands SET payload='{}'::jsonb WHERE id=$1`, [d.command_id]);
-}
-
-/** The computer took the request: the waiting view moves to its next step. */
-export async function markPlanReceived(db: Queryable, commandId: string): Promise<void> {
-  await exec(
-    db,
-    `UPDATE project_plan_drafts SET phase='received', updated_at=now() WHERE command_id=$1 AND state='drafting'`,
-    [commandId],
-  );
 }
 
 /** The computer went offline: its drafts still waiting for Ada fail as `offline`. */

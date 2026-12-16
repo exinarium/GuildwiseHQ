@@ -1,0 +1,346 @@
+import { completePlan, type PlanDraftDto, type ProjectPlan } from '@aom/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../components/ui.tsx';
+import { checkPlan } from '../pages/new-project/check.ts';
+import { NewProject } from '../pages/new-project/NewProject.tsx';
+
+const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const WS = ID(10);
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function bookingPlan(): ProjectPlan {
+  const r = completePlan(
+    {
+      kind: 'plan',
+      name: 'Pawsome Booking',
+      key: 'PAW',
+      builtWith: {
+        pick: { id: 'nextjs', reason: 'Bookings need pages, sign-in, payments and a database.' },
+        alternatives: [
+          { id: 'astro', reason: 'Best when the site is mostly pages.' },
+          { id: 'django', reason: 'A good fit if you know Python.' },
+        ],
+      },
+      repository: 'new',
+      crew: { preset: 'product', reason: 'A site with accounts and payments.' },
+      firstCards: [
+        { title: 'Book a slot: service, groomer, time', description: '' },
+        { title: 'Deposit at booking', description: '' },
+      ],
+    },
+    { workstationId: WS, computerName: 'Sam’s PC', repoOwner: 'sam-okafor', takenKeys: [], seats: null },
+  );
+  if (!r.ok) throw new Error(r.reason);
+  return r.plan;
+}
+
+const draft = (over: Partial<PlanDraftDto> = {}): PlanDraftDto => ({
+  id: ID(1),
+  version: 3,
+  state: 'ready',
+  phase: null,
+  source: {
+    kind: 'sentence',
+    text: 'A booking site for my dog-grooming salon, with text reminders and a deposit at booking.',
+  },
+  exchanges: [],
+  question: null,
+  plan: bookingPlan(),
+  failure: null,
+  computer: { id: WS, name: 'Sam’s PC' },
+  computers: [{ id: WS, name: 'Sam’s PC' }],
+  repoOwner: 'sam-okafor',
+  offlineSince: null,
+  projectId: null,
+  updatedAt: new Date(0).toISOString(),
+  ...over,
+});
+
+let current: PlanDraftDto | null = null;
+let projects: { key: string }[] = [];
+let putResponse: ((body: { version: number; plan: ProjectPlan }) => Response) | null = null;
+const fetchMock = vi.fn();
+const calls = (method: string, part: string) =>
+  fetchMock.mock.calls.filter(
+    ([u, i]) => ((i as RequestInit)?.method ?? 'GET') === method && String(u).split('?')[0] === part,
+  );
+const bodyOf = (method: string, part: string) =>
+  JSON.parse(String((calls(method, part).at(-1)?.[1] as RequestInit | undefined)?.body ?? '{}'));
+
+beforeEach(() => {
+  current = null;
+  projects = [];
+  putResponse = null;
+  fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = url.split('?')[0] as string;
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (path === '/api/project-plan' && method === 'GET')
+      return current ? json(current) : new Response(null, { status: 204 });
+    if (path === '/api/project-plan' && method === 'POST') {
+      current = draft({ state: 'drafting', plan: null, source: body.source, phase: 'sent' });
+      return json(current, 201);
+    }
+    if (path === '/api/project-plan' && method === 'PUT') {
+      if (putResponse) return putResponse(body);
+      current = draft({ ...current, version: (current?.version ?? 0) + 1, plan: body.plan });
+      return json(current);
+    }
+    if (path === '/api/project-plan/answer' || path === '/api/project-plan/retry') {
+      current = draft({ state: 'drafting', plan: null, phase: 'sent' });
+      return json(current);
+    }
+    if (path === '/api/projects') return json({ projects });
+    if (path === '/api/workstations') return json({ workstations: [] });
+    return json({});
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function mount() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/new']}>
+          <NewProject />
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('new project: empty (np-01)', () => {
+  it('asks what to build with the drawn words and sends the sentence', async () => {
+    mount();
+    expect(await screen.findByRole('heading', { name: 'What do you want to build?' })).toBeInTheDocument();
+    expect(screen.getByText(/One sentence is enough\. Ada, your chief of staff/)).toBeInTheDocument();
+    const tiles = screen.getByTestId('plan-tiles');
+    for (const t of ['A website', 'An online shop', 'A phone app', 'Research, no code', 'Office work, no code'])
+      expect(within(tiles).getByText(t)).toBeInTheDocument();
+    expect(screen.getByText('Or start from')).toBeInTheDocument();
+    await userEvent.type(screen.getByTestId('plan-sentence'), 'A booking site for my salon');
+    await userEvent.click(screen.getByRole('button', { name: 'Draft the plan' }));
+    await waitFor(() => expect(calls('POST', '/api/project-plan')).toHaveLength(1));
+    expect(bodyOf('POST', '/api/project-plan')).toEqual({
+      source: { kind: 'sentence', text: 'A booking site for my salon' },
+    });
+    expect(await screen.findByText('Ada is drafting the plan')).toBeInTheDocument();
+  });
+
+  it('starts from a picked starting point', async () => {
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-tile-phone_app'));
+    await waitFor(() =>
+      expect(bodyOf('POST', '/api/project-plan')).toEqual({
+        source: { kind: 'starting_point', point: 'phone_app' },
+      }),
+    );
+  });
+});
+
+describe('new project: waiting, question and failed', () => {
+  it('shows the waiting steps following real events', async () => {
+    current = draft({ state: 'drafting', plan: null, phase: 'received' });
+    mount();
+    const view = await screen.findByTestId('plan-waiting');
+    const steps = within(view).getAllByRole('listitem');
+    expect(steps.map((s) => s.dataset.state)).toEqual(['done', 'done', 'running']);
+    expect(view).toHaveTextContent('Checking what Sam’s PC can run');
+  });
+
+  it('shows the step for the computer as running until the computer has the request', async () => {
+    current = draft({ state: 'drafting', plan: null, phase: 'sent' });
+    mount();
+    const steps = within(await screen.findByTestId('plan-waiting')).getAllByRole('listitem');
+    expect(steps.map((s) => s.dataset.state)).toEqual(['done', 'running', 'todo']);
+  });
+
+  it('shows Ada’s "I need to know" question and sends the answer', async () => {
+    current = draft({
+      state: 'question',
+      plan: null,
+      question: 'I need to know who will use it and what they should be able to do.',
+    });
+    mount();
+    expect(await screen.findByTestId('plan-question-text')).toHaveTextContent(/^I need to know/);
+    await userEvent.type(screen.getByTestId('plan-answer'), 'Dog owners booking a grooming slot');
+    await userEvent.click(screen.getByTestId('plan-answer-send'));
+    await waitFor(() =>
+      expect(bodyOf('POST', '/api/project-plan/answer')).toEqual({
+        version: 3,
+        answer: 'Dog owners booking a grooming slot',
+      }),
+    );
+  });
+
+  it('shows the offline failure with Try again', async () => {
+    current = draft({ state: 'failed', plan: null, failure: 'offline' });
+    mount();
+    const view = await screen.findByTestId('plan-failed');
+    expect(view).toHaveTextContent('Ada could not reach Sam’s PC.');
+    expect(view).toHaveTextContent('Your sentence is saved.');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(calls('POST', '/api/project-plan/retry')).toHaveLength(1));
+  });
+
+  it('shows an invalid result as a failure and no plan', async () => {
+    current = draft({ state: 'failed', plan: null, failure: 'bad_output' });
+    mount();
+    const view = await screen.findByTestId('plan-failed');
+    expect(view).toHaveTextContent('Ada could not draft the plan.');
+    expect(view).toHaveTextContent('Her answer was not a complete plan, so nothing is shown.');
+    expect(screen.queryByTestId('plan-view')).toBeNull();
+  });
+});
+
+describe('new project: the plan (np-02 to np-05)', () => {
+  it('shows six sections with their summaries', async () => {
+    current = draft();
+    mount();
+    expect(await screen.findByText('Here is the plan for Pawsome Booking')).toBeInTheDocument();
+    for (const id of ['built', 'code', 'team', 'tools', 'runs', 'cards'])
+      expect(screen.getByTestId(`plan-section-${id}`)).toBeInTheDocument();
+    expect(screen.getByTestId('plan-summary-code')).toHaveTextContent(
+      'New private repository, sam-okafor/pawsome-booking',
+    );
+    expect(screen.getByTestId('plan-summary-runs')).toHaveTextContent(
+      'A test copy on Sam’s PC now. A live site when you are ready.',
+    );
+    expect(screen.getByTestId('plan-summary-team')).toHaveTextContent('Product crew');
+    expect(screen.getByText('Tools to install on Sam’s PC')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start the project' })).toBeInTheDocument();
+    expect(screen.getByText('About 3 minutes. You can keep using this computer.')).toBeInTheDocument();
+  });
+
+  it('opens each section to edit, one at a time', async () => {
+    current = draft();
+    mount();
+    await screen.findByTestId('plan-view');
+    for (const id of ['built', 'code', 'team', 'tools', 'runs', 'cards']) {
+      await userEvent.click(screen.getByTestId(`plan-toggle-${id}`));
+      expect(screen.getByTestId(`plan-toggle-${id}`)).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getAllByRole('button', { expanded: true })).toHaveLength(1);
+    }
+    expect(calls('PUT', '/api/project-plan')).toHaveLength(0);
+  });
+
+  it('saves a changed name on Close and shows it', async () => {
+    current = draft();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-toggle-code'));
+    const name = screen.getByTestId('plan-name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Happy Paws');
+    expect(screen.getByTestId('plan-key')).toHaveValue('HAPPYPAWS');
+    await userEvent.click(screen.getByTestId('plan-toggle-code'));
+    await waitFor(() => expect(calls('PUT', '/api/project-plan')).toHaveLength(1));
+    const sent = bodyOf('PUT', '/api/project-plan');
+    expect(sent.version).toBe(3);
+    expect(sent.plan.name).toBe('Happy Paws');
+    expect(sent.plan.repository).toMatchObject({ kind: 'new', name: 'happy-paws' });
+    expect(await screen.findByText('Here is the plan for Happy Paws')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-toggle-code')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('changes the stack and the tools follow it', async () => {
+    current = draft();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-toggle-built'));
+    expect(screen.getByText('Ada’s pick')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('plan-built-django'));
+    await userEvent.click(screen.getByTestId('plan-toggle-built'));
+    await waitFor(() => expect(calls('PUT', '/api/project-plan')).toHaveLength(1));
+    const sent = bodyOf('PUT', '/api/project-plan');
+    expect(sent.plan.builtWith.chosen).toBe('django');
+    expect(sent.plan.tools.length).toBeGreaterThan(0);
+  });
+
+  it('edits the first cards', async () => {
+    current = draft();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-toggle-cards'));
+    await userEvent.click(screen.getByTestId('plan-card-remove-1'));
+    const title = screen.getByTestId('plan-card-title-0');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Book a grooming slot');
+    await userEvent.click(screen.getByTestId('plan-toggle-cards'));
+    await waitFor(() => expect(calls('PUT', '/api/project-plan')).toHaveLength(1));
+    expect(bodyOf('PUT', '/api/project-plan').plan.firstCards).toEqual([
+      { title: 'Book a grooming slot', description: '' },
+    ]);
+  });
+
+  it('refuses an empty name with the field message and keeps the section open', async () => {
+    current = draft();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-toggle-code'));
+    await userEvent.clear(screen.getByTestId('plan-name'));
+    await userEvent.click(screen.getByTestId('plan-toggle-code'));
+    expect(await screen.findByText('Name is required')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-toggle-code')).toHaveAttribute('aria-expanded', 'true');
+    expect(calls('PUT', '/api/project-plan')).toHaveLength(0);
+  });
+
+  it('refuses a malformed key', async () => {
+    current = draft();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-toggle-code'));
+    const key = screen.getByTestId('plan-key');
+    await userEvent.clear(key);
+    await userEvent.type(key, '1X');
+    await userEvent.click(screen.getByTestId('plan-toggle-code'));
+    expect(
+      await screen.findByText('Key is 2-10 characters: A-Z and 0-9, starting with a letter'),
+    ).toBeInTheDocument();
+    expect(calls('PUT', '/api/project-plan')).toHaveLength(0);
+  });
+
+  it('refuses a key another project already uses', async () => {
+    current = draft();
+    projects = [{ key: 'SHOP' }];
+    mount();
+    await screen.findByTestId('plan-view');
+    await waitFor(() => expect(calls('GET', '/api/projects')).toHaveLength(1));
+    await userEvent.click(screen.getByTestId('plan-toggle-code'));
+    const key = screen.getByTestId('plan-key');
+    await userEvent.clear(key);
+    await userEvent.type(key, 'SHOP');
+    await userEvent.click(screen.getByTestId('plan-toggle-code'));
+    expect(await screen.findByText('This key is already used by another project.')).toBeInTheDocument();
+    expect(calls('PUT', '/api/project-plan')).toHaveLength(0);
+  });
+
+  it('shows the server’s key-taken refusal on the Key field', async () => {
+    current = draft();
+    putResponse = () =>
+      json({ error: { code: 'project_key_taken', message: 'project key already exists' } }, 409);
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-toggle-code'));
+    const key = screen.getByTestId('plan-key');
+    await userEvent.clear(key);
+    await userEvent.type(key, 'PAWS');
+    await userEvent.click(screen.getByTestId('plan-toggle-code'));
+    expect(await screen.findByText('This key is already used by another project.')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-toggle-code')).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('checkPlan', () => {
+  it('passes a whole plan and names the field of a bad one', () => {
+    const p = bookingPlan();
+    expect(checkPlan(p, [])).toBeNull();
+    expect(checkPlan({ ...p, name: ' ' }, [])).toEqual({ name: 'Name is required' });
+    expect(checkPlan({ ...p, key: 'paw' }, [])?.key).toBe(
+      'Key is 2-10 characters: A-Z and 0-9, starting with a letter',
+    );
+    expect(checkPlan(p, ['paw'])?.key).toBe('This key is already used by another project.');
+    expect(checkPlan({ ...p, firstCards: [] }, [])?.firstCards).toBeDefined();
+  });
+});
