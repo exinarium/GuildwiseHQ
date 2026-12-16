@@ -3,13 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { doneLine, failedLine, waitingLine } from '../components/setup/hubCopy.ts';
 import { FinishSetupCardView } from '../components/setup/FinishSetupCard.tsx';
-import { RootRedirect } from '../router.tsx';
+import { doneLine, failedLine, waitingLine } from '../components/setup/hubCopy.ts';
 import { SetupHub as SetupHubPage } from '../pages/SetupHub.tsx';
+import { RootRedirect } from '../router.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
 
-const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+const json = (b: unknown) =>
+  new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
 
 const s = (id: SetupHubStep['id'], over: Partial<SetupHubStep> = {}): SetupHubStep => ({
   id,
@@ -30,7 +31,9 @@ const hub = (steps: SetupHubStep[], over: Partial<SetupHub> = {}): SetupHub => {
     doneCount,
     requiredCount: required.length,
     allRequiredDone: doneCount === required.length,
-    resumeAt: (required.find((x) => x.state !== 'done') ?? steps.find((x) => x.optional && x.state !== 'done'))?.id ?? null,
+    resumeAt:
+      (required.find((x) => x.state !== 'done') ?? steps.find((x) => x.optional && x.state !== 'done'))?.id ??
+      null,
     landOnStart: doneCount === 0,
     ...over,
   };
@@ -39,7 +42,10 @@ const hub = (steps: SetupHubStep[], over: Partial<SetupHub> = {}): SetupHub => {
 const fresh = () => hub([s('computer'), s('ai'), s('code'), s('project'), s('devices')]);
 const allDone = () =>
   hub([
-    s('computer', { state: 'done', values: { computerName: 'Sam’s PC', checksPassed: 6, computerOnline: true } }),
+    s('computer', {
+      state: 'done',
+      values: { computerName: 'Sam’s PC', checksPassed: 6, computerOnline: true },
+    }),
     s('ai', { state: 'done', values: { provider: 'Claude', account: 'sam@pawsome.studio' } }),
     s('code', { state: 'done', values: { provider: 'GitHub', account: 'sam-okafor' } }),
     s('project', { state: 'done', values: { projectName: 'Pawsome Booking', agentsHired: 5 } }),
@@ -90,8 +96,12 @@ describe('hub copy', () => {
     expect(doneLine(s('ai', { values: { provider: 'Claude', computerName: 'Sam’s PC' } }))).toBe(
       'Claude, signed in on Sam’s PC.',
     );
-    expect(doneLine(s('code', { values: { provider: 'GitLab', repository: 'acme/web' } }))).toBe('GitLab, acme/web.');
-    expect(doneLine(s('project', { values: { projectName: 'X', agentsHired: 1 } }))).toBe('X is running. 1 agent hired.');
+    expect(doneLine(s('code', { values: { provider: 'GitLab', repository: 'acme/web' } }))).toBe(
+      'GitLab, acme/web.',
+    );
+    expect(doneLine(s('project', { values: { projectName: 'X', agentsHired: 1 } }))).toBe(
+      'X is running. 1 agent hired.',
+    );
     expect(doneLine(s('project', { values: { projectName: 'X', agentsHired: 0 } }))).toBe('X is running.');
     expect(doneLine(s('devices', { values: { devices: ['Sam’s phone and watch'] } }))).toBe(
       'Sam’s phone and watch gets approvals.',
@@ -99,14 +109,18 @@ describe('hub copy', () => {
   });
 
   it('waiting and failed lines say what is going on and what to do', () => {
-    expect(waitingLine(s('computer', { state: 'waiting', reason: 'installer_running' }))).toContain('Setting up this computer');
-    expect(failedLine(s('ai', { reason: 'signin_expired', values: { provider: 'Claude', computerName: 'PC' } }))).toBe(
-      'Claude’s sign-in on PC has expired. Sign in again.',
+    expect(waitingLine(s('computer', { state: 'waiting', reason: 'installer_running' }))).toContain(
+      'Setting up this computer',
     );
-    expect(failedLine(s('code', { reason: 'git_refused', values: { provider: 'GitHub', detail: 'Refused.' } }))).toBe(
-      'GitHub: Refused.',
-    );
-    expect(failedLine(s('computer', { reason: 'installer_failed', values: { detail: 'No WSL.' } }))).toContain('No WSL.');
+    expect(
+      failedLine(s('ai', { reason: 'signin_expired', values: { provider: 'Claude', computerName: 'PC' } })),
+    ).toBe('Claude’s sign-in on PC has expired. Sign in again.');
+    expect(
+      failedLine(s('code', { reason: 'git_refused', values: { provider: 'GitHub', detail: 'Refused.' } })),
+    ).toBe('GitHub: Refused.');
+    expect(
+      failedLine(s('computer', { reason: 'installer_failed', values: { detail: 'No WSL.' } })),
+    ).toContain('No WSL.');
   });
 });
 
@@ -116,7 +130,13 @@ describe('the setup hub page', () => {
     renderAt('/start-test', <SetupHubPage />);
     expect(await screen.findByText('Four steps to a working team')).toBeInTheDocument();
     const ids = screen.getAllByTestId(/^hub-step-/).map((el) => el.getAttribute('data-testid'));
-    expect(ids).toEqual(['hub-step-computer', 'hub-step-ai', 'hub-step-code', 'hub-step-project', 'hub-step-devices']);
+    expect(ids).toEqual([
+      'hub-step-computer',
+      'hub-step-ai',
+      'hub-step-code',
+      'hub-step-project',
+      'hub-step-devices',
+    ]);
     const first = screen.getByTestId('hub-step-computer');
     expect(first).toHaveAttribute('data-current', 'true');
     expect(first).toHaveAttribute('href', '/go/computer');
@@ -150,8 +170,16 @@ describe('the setup hub page', () => {
   it('waiting and failed rows, and a step the viewer may not do', async () => {
     mockFetch(() =>
       hub([
-        s('computer', { state: 'waiting', reason: 'installer_running', values: { computerName: 'Sam’s PC' } }),
-        s('ai', { state: 'failed', reason: 'signin_expired', values: { provider: 'Claude', computerName: 'Sam’s PC' } }),
+        s('computer', {
+          state: 'waiting',
+          reason: 'installer_running',
+          values: { computerName: 'Sam’s PC' },
+        }),
+        s('ai', {
+          state: 'failed',
+          reason: 'signin_expired',
+          values: { provider: 'Claude', computerName: 'Sam’s PC' },
+        }),
         s('code'),
         s('project', { actionable: false, link: null }),
       ]),
@@ -164,7 +192,9 @@ describe('the setup hub page', () => {
     const failed = screen.getByTestId('hub-step-ai');
     expect(within(failed).getByText('Failed')).toBeInTheDocument();
     expect(within(failed).getByText('Fix')).toBeInTheDocument();
-    expect(within(failed).getByText('Claude’s sign-in on Sam’s PC has expired. Sign in again.')).toBeInTheDocument();
+    expect(
+      within(failed).getByText('Claude’s sign-in on Sam’s PC has expired. Sign in again.'),
+    ).toBeInTheDocument();
     const project = screen.getByTestId('hub-step-project');
     expect(project.tagName).not.toBe('A');
     expect(within(project).getByText(/An Owner or Admin does this step\./)).toBeInTheDocument();
@@ -190,9 +220,15 @@ describe('the setup hub page', () => {
       s('code'),
       s('project'),
     ]);
-    for (const key of keysForEvent({ type: 'WorkstationConnected', streamId: 'workstation-1', projectId: null }))
+    for (const key of keysForEvent({
+      type: 'WorkstationConnected',
+      streamId: 'workstation-1',
+      projectId: null,
+    }))
       await qc.invalidateQueries({ queryKey: key });
-    await waitFor(() => expect(screen.getByTestId('hub-step-computer')).toHaveAttribute('data-state', 'done'));
+    await waitFor(() =>
+      expect(screen.getByTestId('hub-step-computer')).toHaveAttribute('data-state', 'done'),
+    );
     expect(screen.getByTestId('hub-step-ai')).toHaveAttribute('data-current', 'true');
   });
 });
@@ -202,7 +238,12 @@ describe('Finish setting up', () => {
     render(
       <MemoryRouter>
         <FinishSetupCardView
-          hub={hub([s('computer', { state: 'done' }), s('ai', { state: 'done' }), s('code', { state: 'done' }), s('project')])}
+          hub={hub([
+            s('computer', { state: 'done' }),
+            s('ai', { state: 'done' }),
+            s('code', { state: 'done' }),
+            s('project'),
+          ])}
         />
       </MemoryRouter>,
     );

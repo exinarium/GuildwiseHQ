@@ -37,7 +37,13 @@ const claude = {
   available: true,
   capabilities: [],
   accounts: [
-    { key: 'main', main: true, source: 'config_dir', configDir: '~/.claude-secret-dir', email: 'sam@pawsome.studio' },
+    {
+      key: 'main',
+      main: true,
+      source: 'config_dir',
+      configDir: '~/.claude-secret-dir',
+      email: 'sam@pawsome.studio',
+    },
   ],
 };
 const github = {
@@ -90,8 +96,14 @@ describe('buildSetupHub', () => {
     });
     expect(hub.resumeAt).toBe('code');
 
-    hub = buildSetupHub(facts({ computers: [computer({ runtimes: [claude], gitConnections: [github] })] }), viewer);
-    expect(step(hub, 'code')).toMatchObject({ state: 'done', values: { provider: 'GitHub', account: 'sam-okafor' } });
+    hub = buildSetupHub(
+      facts({ computers: [computer({ runtimes: [claude], gitConnections: [github] })] }),
+      viewer,
+    );
+    expect(step(hub, 'code')).toMatchObject({
+      state: 'done',
+      values: { provider: 'GitHub', account: 'sam-okafor' },
+    });
     expect(hub.resumeAt).toBe('project');
     expect(hub.landOnStart).toBe(true);
 
@@ -107,7 +119,12 @@ describe('buildSetupHub', () => {
       state: 'done',
       values: { projectName: 'Pawsome Booking', projectKey: 'PAW', agentsHired: 5 },
     });
-    expect(hub).toMatchObject({ doneCount: 4, allRequiredDone: true, resumeAt: 'devices', landOnStart: false });
+    expect(hub).toMatchObject({
+      doneCount: 4,
+      allRequiredDone: true,
+      resumeAt: 'devices',
+      landOnStart: false,
+    });
   });
 
   it('all four done with the phone added: nothing left to resume', () => {
@@ -119,12 +136,18 @@ describe('buildSetupHub', () => {
       }),
       viewer,
     );
-    expect(step(hub, 'devices')).toMatchObject({ state: 'done', values: { devices: ['Sam’s phone and watch'] } });
+    expect(step(hub, 'devices')).toMatchObject({
+      state: 'done',
+      values: { devices: ['Sam’s phone and watch'] },
+    });
     expect(hub).toMatchObject({ doneCount: 4, allRequiredDone: true, resumeAt: null });
   });
 
   it('the optional step never counts: three required done and the phone added is not done', () => {
-    const hub = buildSetupHub(facts({ computers: [computer({ runtimes: [claude] })], devices: ['Phone'] }), viewer);
+    const hub = buildSetupHub(
+      facts({ computers: [computer({ runtimes: [claude] })], devices: ['Phone'] }),
+      viewer,
+    );
     expect(hub.doneCount).toBe(2);
     expect(hub.allRequiredDone).toBe(false);
   });
@@ -142,7 +165,9 @@ describe('buildSetupHub', () => {
     expect(hub.resumeAt).toBe('computer');
 
     hub = buildSetupHub(
-      facts({ installer: { state: 'done', failed: true, detail: 'WSL is not turned on', computerName: null } }),
+      facts({
+        installer: { state: 'done', failed: true, detail: 'WSL is not turned on', computerName: null },
+      }),
       viewer,
     );
     expect(step(hub, 'computer')).toMatchObject({
@@ -152,13 +177,18 @@ describe('buildSetupHub', () => {
     });
 
     // An expired session that never started leaves the step to do.
-    hub = buildSetupHub(facts({ installer: { state: 'expired', failed: false, detail: null, computerName: null } }), viewer);
+    hub = buildSetupHub(
+      facts({ installer: { state: 'expired', failed: false, detail: null, computerName: null } }),
+      viewer,
+    );
     expect(step(hub, 'computer').state).toBe('todo');
   });
 
   it('an expired AI sign-in fails the AI step', () => {
     const hub = buildSetupHub(
-      facts({ computers: [computer({ runtimes: [{ id: 'claude-code', available: false, auth: 'expired' }] })] }),
+      facts({
+        computers: [computer({ runtimes: [{ id: 'claude-code', available: false, auth: 'expired' }] })],
+      }),
       viewer,
     );
     expect(step(hub, 'ai')).toMatchObject({
@@ -171,18 +201,33 @@ describe('buildSetupHub', () => {
   it('a limited but signed-in AI counts as done; ChatGPT and Gemini get their labels', () => {
     expect(
       step(
-        buildSetupHub(facts({ computers: [computer({ runtimes: [{ id: 'codex', available: false, usage: 'limited' }] })] }), viewer),
+        buildSetupHub(
+          facts({
+            computers: [computer({ runtimes: [{ id: 'codex', available: false, usage: 'limited' }] })],
+          }),
+          viewer,
+        ),
         'ai',
       ).values.provider,
     ).toBe('ChatGPT');
     expect(
-      step(buildSetupHub(facts({ computers: [computer({ runtimes: [{ id: 'gemini-cli', available: true }] })] }), viewer), 'ai')
-        .values.provider,
+      step(
+        buildSetupHub(
+          facts({ computers: [computer({ runtimes: [{ id: 'gemini-cli', available: true }] })] }),
+          viewer,
+        ),
+        'ai',
+      ).values.provider,
     ).toBe('Gemini');
   });
 
   it('a refused or unreachable code host fails the code step with the runner sentence', () => {
-    const refused = { ...github, state: 'not_connected', problem: 'token_refused', detail: 'GitHub refused the sign-in.' };
+    const refused = {
+      ...github,
+      state: 'not_connected',
+      problem: 'token_refused',
+      detail: 'GitHub refused the sign-in.',
+    };
     let hub = buildSetupHub(facts({ computers: [computer({ gitConnections: [refused] })] }), viewer);
     expect(step(hub, 'code')).toMatchObject({
       state: 'failed',
@@ -190,15 +235,25 @@ describe('buildSetupHub', () => {
       values: { provider: 'GitHub', detail: 'GitHub refused the sign-in.' },
     });
     hub = buildSetupHub(
-      facts({ computers: [computer({ gitConnections: [{ ...github, state: 'unavailable', problem: 'unreachable' }] })] }),
+      facts({
+        computers: [
+          computer({ gitConnections: [{ ...github, state: 'unavailable', problem: 'unreachable' }] }),
+        ],
+      }),
       viewer,
     );
     expect(step(hub, 'code').reason).toBe('git_unreachable');
   });
 
   it('the old way counts: an existing project repository marks the code step done', () => {
-    const hub = buildSetupHub(facts({ repository: { host: 'gitlab.example.com', fullName: 'acme/web' } }), viewer);
-    expect(step(hub, 'code')).toMatchObject({ state: 'done', values: { provider: 'GitLab', repository: 'acme/web' } });
+    const hub = buildSetupHub(
+      facts({ repository: { host: 'gitlab.example.com', fullName: 'acme/web' } }),
+      viewer,
+    );
+    expect(step(hub, 'code')).toMatchObject({
+      state: 'done',
+      values: { provider: 'GitLab', repository: 'acme/web' },
+    });
   });
 
   it('the AI e-mail and git account go only to the owner of the computer', () => {
@@ -236,9 +291,16 @@ describe('buildSetupHub', () => {
       facts({
         computers: [
           computer({
-            runtimes: [{ ...claude, keys: [{ provider: 'anthropic', token: 'sk-ant-SECRET' }], apiKey: 'sk-SECRET2' }],
+            runtimes: [
+              { ...claude, keys: [{ provider: 'anthropic', token: 'sk-ant-SECRET' }], apiKey: 'sk-SECRET2' },
+            ],
             gitConnections: [
-              { ...github, token: 'ghp_SECRET3', cloneUrl: 'https://x:ghp_SECRET4@github.com/a/b.git', ssh: { key: 'KEYDATA' } },
+              {
+                ...github,
+                token: 'ghp_SECRET3',
+                cloneUrl: 'https://x:ghp_SECRET4@github.com/a/b.git',
+                ssh: { key: 'KEYDATA' },
+              },
             ],
           }),
         ],
