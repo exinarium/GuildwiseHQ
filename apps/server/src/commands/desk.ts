@@ -51,6 +51,12 @@ import { cardMessage, orgScope, projectScope, userActor } from './common.ts';
 import { plannedVaultPath } from './decisions.ts';
 import { needsSplitQuestionAnswered } from './design-size.ts';
 import { resolveDefinitionIn } from './designer.ts';
+import {
+  assertBoundVersion,
+  type PasskeyProof,
+  passkeyApprovedEvents,
+  requiresPasskey,
+} from './desk-passkey.ts';
 import { resolveDevOpsApprovalIn } from './devops.ts';
 import { environmentQuestionAnswered } from './env-questions.ts';
 import { mergedAnswerNotes } from './escalation.ts';
@@ -325,8 +331,10 @@ export async function resolveDeskItem(
   id: string,
   req: ResolveDeskItemRequest,
   hooks: DeskTxHooks = {},
+  proof?: PasskeyProof,
 ): Promise<void> {
   await closeItem(ctx, user, id, req.resolution, {
+    proof,
     withinTx: hooks.withinTx,
     note: req.note,
     editedBody: req.editedBody,
@@ -373,7 +381,18 @@ interface CloseOptions {
   scope?: 'once' | 'always' | undefined;
   /** Dismissed as read (Dismiss on an FYI item, Mark all as read): the item may be restored. */
   read?: boolean | undefined;
+  /** The verified passkey assertion that approves a merge or a release (GWP-259). */
+  proof?: PasskeyProof | undefined;
   withinTx?: DeskTxHooks['withinTx'];
+}
+
+/** A desk item the person may see, for the passkey challenge (the same visibility and rules as resolving it). */
+export async function deskItemForPasskey(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  id: string,
+): Promise<{ item: Row; mayAct: boolean }> {
+  return withAppendTx(ctx.pool, (tx) => lockItem(tx, user, id));
 }
 
 /** Work a caller runs inside the answer's own transaction, right before it commits; a throw rolls the answer back. */
@@ -438,6 +457,10 @@ async function closeLockedItemIn(
   if (item.kind === 'question' && resolution !== 'dismissed')
     throw badRequest('wrong_kind', 'questions are answered (POST /api/desk/:id/answer) or dismissed');
   if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can do this');
+  // A merge or a release that needs a passkey: approved only with the proof, and only at the version it was signed for
+  // (checked here, under the item's lock, so a push cannot slip in between). An approval step is decided on its card.
+  const passkeyApproval = item.subkind !== 'approval_step' && requiresPasskey(item, resolution);
+  if (passkeyApproval) await assertBoundVersion(tx, item, opts.proof, release);
   // The CEO's recommendations are the Owner's to accept (docs/design/ceo-agent-v2.md: Admins read only).
   if (item.subkind === 'ceo_recommendation') {
     if ((await orgRoleOf(tx, user.id, item.org_id)) !== 'owner')
@@ -514,7 +537,12 @@ async function closeLockedItemIn(
     if (resolution === 'acknowledged')
       throw badRequest('wrong_resolution', 'a merge approval is approved or rejected');
     after.workstationToDeliver =
-      (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+      (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note, {
+        expectedSha:
+          passkeyApproval && typeof opts.proof?.versionInput.headSha === 'string'
+            ? opts.proof.versionInput.headSha
+            : undefined,
+      })) ?? undefined;
   } else if (item.kind === 'approval' && item.subkind === DESK_SUBKIND.requirementGap) {
     // The owner decides: Finish anyway (approved) or Keep it open (rejected). Never dismissed, so the card is not left waiting.
     if (resolution === 'dismissed' || resolution === 'acknowledged')
@@ -655,6 +683,7 @@ async function closeLockedItemIn(
       [
         ...batchEvents,
         ...orderEvents,
+        ...(passkeyApproval && opts.proof ? passkeyApprovedEvents(user.id, item, opts.proof) : []),
         {
           streamId: streamId.desk(item.id),
           event: {
@@ -662,6 +691,16 @@ async function closeLockedItemIn(
             payload: {
               deskItemId: item.id,
               resolution,
+              ...(passkeyApproval && opts.proof
+                ? {
+                    passkey: {
+                      versionHash: opts.proof.versionHash,
+                      versionLabel: opts.proof.versionLabel,
+                      passkeyId: opts.proof.passkeyId,
+                      challengeId: opts.proof.challengeId,
+                    },
+                  }
+                : {}),
               ...(note ? { note } : {}),
               ...(editedBody ? { editedBody } : {}),
               by: { kind: 'user', userId: user.id },

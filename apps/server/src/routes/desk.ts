@@ -4,6 +4,7 @@ import {
   CorrectCeoDecisionRequestSchema,
   DeskIdsRequestSchema,
   DeskItemParamsSchema,
+  DeskPasskeyChallengeRequestSchema,
   DeskQuerySchema,
   DirectAnswerRequestSchema,
   DismissDeskItemRequestSchema,
@@ -23,26 +24,36 @@ import { requireStepUp } from '../auth/step-up.ts';
 import { acknowledgeAllCeoDecisions, acknowledgeCeoDecision, correctCeoDecision } from '../ceo/decisions.ts';
 import {
   answerDeskItem,
+  deskItemForPasskey,
   dismissDeskItem,
   markDeskItemsRead,
   resolveDeskItem,
   restoreDeskItems,
 } from '../commands/desk.ts';
+import {
+  auditPasskeyRefusal,
+  issueDeskPasskeyChallenge,
+  myApprovalPasskeys,
+  refusalReasonOf,
+  requiresPasskey,
+  verifyDeskPasskeyAssertion,
+} from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
-import { one } from '../db/sql.ts';
+import { one, type Row } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
 import { applyDeskAction, previewDeskAction } from '../push/desk-actions.ts';
 import { applyDirectAnswer, notNow, undoDirectAnswer } from '../push/direct-answers.ts';
 import { getDeskDto, listDesk } from '../queries/desk.ts';
 import { typed } from './util.ts';
 
+/**
+ * A merge or a release that needs a passkey never asks for the password or code: the passkey proof takes its place
+ * (`resolveDeskItem` refuses an approval without it). Every other approval keeps its step-up.
+ */
 async function requireStepUpToApprove(ctx: Ctx, s: AuthSession, itemId: string, resolution: string) {
   if (resolution !== 'approved') return;
-  const item = await one<{ kind: string; subkind: string | null }>(
-    ctx.pool,
-    'SELECT kind, subkind FROM desk_items WHERE id=$1',
-    [itemId],
-  );
+  const item = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [itemId]);
+  if (item && requiresPasskey(item, resolution)) return;
   if (item?.kind === 'approval' && item.subkind && STEP_UP_APPROVALS.has(item.subkind)) requireStepUp(ctx, s);
 }
 
@@ -190,10 +201,42 @@ export function deskRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         await requireStepUpToApprove(ctx, s, req.params.id, req.body.resolution);
-        await resolveDeskItem(ctx, s.user, req.params.id, req.body);
+        const item = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [req.params.id]);
+        const bound =
+          !!item && item.subkind !== 'approval_step' && requiresPasskey(item, req.body.resolution);
+        const proof =
+          bound && req.body.passkey
+            ? await verifyDeskPasskeyAssertion(ctx, s.user, item as Row, req.body.passkey)
+            : undefined;
+        try {
+          await resolveDeskItem(ctx, s.user, req.params.id, req.body, {}, proof);
+        } catch (err) {
+          // the refusal of a passkey approval is audited with the item, the person and the reason
+          const reason = refusalReasonOf(err);
+          if (bound && item && reason && (proof || reason === 'passkey_required'))
+            await auditPasskeyRefusal(ctx, s.user.id, item, reason, proof);
+          throw err;
+        }
         return dto(s.user.id, req.params.id);
       },
     );
+
+    // The challenge a passkey signs to approve this item: bound to the exact version it shows now.
+    app.post(
+      '/api/desk/:id/passkey/challenge',
+      { schema: { params: DeskItemParamsSchema, body: DeskPasskeyChallengeRequestSchema.optional() } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        const { item, mayAct } = await deskItemForPasskey(ctx, s.user, req.params.id);
+        return issueDeskPasskeyChallenge(ctx, s.user, item, mayAct, req.body ?? {});
+      },
+    );
+
+    // The person's own passkeys that can approve a Desk item.
+    app.get('/api/me/approval-passkeys', async (req) => {
+      const s = await requireUser(ctx, req);
+      return myApprovalPasskeys(ctx.pool, s.user.id);
+    });
 
     app.post(
       '/api/desk/:id/dismiss',

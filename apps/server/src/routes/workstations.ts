@@ -1,5 +1,6 @@
 import {
   ForgeRepoListRequestSchema,
+  GitHubAccessPayloadSchema,
   GitSshPayloadSchema,
   IdParamsSchema,
   PairingCodeResponseSchema,
@@ -17,7 +18,7 @@ import { whoOf } from '../auth/org-context.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import { readRepoList, requestGitRecheck, requestRepoList } from '../commands/forges.ts';
 import { requestOrgFolder } from '../commands/org-folders.ts';
-import { requestGitSsh } from '../commands/repo-access.ts';
+import { requestGitHubAccess, requestGitSsh } from '../commands/repo-access.ts';
 import { requestRepoSync } from '../commands/repo-sync.ts';
 import { requestToolchainRemove } from '../commands/toolchains.ts';
 import { requestUpdateCheck } from '../commands/update-check.ts';
@@ -172,6 +173,18 @@ export function workstationRoutes(ctx: Ctx) {
       async (req, reply) => {
         const s = await requireUser(ctx, req);
         await requestGitSsh(ctx, s.user, req.params.id, req.body);
+        reply.code(202);
+        return { ok: true };
+      },
+    );
+
+    /** GitHub: where the team may work and the default owner, kept on the workstation (answered by the next report). */
+    app.post(
+      '/api/workstations/:id/github-access',
+      { schema: { params: IdParamsSchema, body: GitHubAccessPayloadSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        await requestGitHubAccess(ctx, s.user, req.params.id, req.body);
         reply.code(202);
         return { ok: true };
       },

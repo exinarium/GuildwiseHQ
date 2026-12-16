@@ -8,7 +8,9 @@ import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { declaredPorts, readShmContainers, shmSockets } from '../box/test-service-shm.ts';
 import { loadConfig, type RunnerConfig } from '../config.ts';
+import { fileAccessStore } from '../forge/github-access.ts';
 import { defaultHost, gitConnections } from '../forge/index.ts';
+import { privateGitHubDoctorState } from '../forge/private-gh.ts';
 import { checkSsh } from '../forge/ssh.ts';
 import { gitVersion } from '../git/git.ts';
 import { scanAllRepos } from '../git/repo-scan.ts';
@@ -154,6 +156,22 @@ export function realDoctorProbes(o: {
       const provider = CONNECTABLE_FORGES.find((f) => defaultHost(f) === host);
       return (await checkSsh(forge.exec, forge.ssh, { provider, host })).state;
     },
+    github: () =>
+      privateGitHubDoctorState(
+        paths.root,
+        async (bin, args, env) => {
+          const r = await execa(bin, args, {
+            reject: false,
+            stdin: 'ignore',
+            timeout: 15_000,
+            env,
+            extendEnv: false,
+            all: true,
+          });
+          return { exitCode: r.exitCode ?? 1, output: String(r.all ?? '') };
+        },
+        fileAccessStore(paths.root).read(),
+      ),
     ai: {
       runtimes: aiRuntimesOf(tryConfig(paths.config)),
       status: async (kind) => {

@@ -163,6 +163,15 @@ export const deskEvents = [
       scope: z.enum(['once', 'always']).optional(),
       /** Dismissed as read (Dismiss on an FYI item, Mark all as read): the item may be restored. */
       read: z.literal(true).optional(),
+      /** Approved with a passkey: the version it was signed against. */
+      passkey: z
+        .object({
+          versionHash: z.string(),
+          versionLabel: z.string().nullable(),
+          passkeyId: Id,
+          challengeId: Id,
+        })
+        .optional(),
     }),
   ),
   /** A dismissed-as-read item put back on the Desk (Restore, Undo). */
