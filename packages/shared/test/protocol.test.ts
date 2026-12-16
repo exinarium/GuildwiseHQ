@@ -106,6 +106,31 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
       },
     ],
   },
+  'tool.request': {
+    ...env('tool.request'),
+    requestId: U.a,
+    projectId: U.b,
+    orgId: U.c,
+    toolId: 'yt-dlp',
+    label: 'yt-dlp',
+    version: '2026.10.01',
+    sizeBytes: 3_000_000,
+    onList: true,
+    needsPasskey: false,
+  },
+  'tools.report': {
+    ...env('tools.report'),
+    tools: [
+      {
+        toolId: 'yt-dlp',
+        label: 'yt-dlp',
+        version: '2026.10.01',
+        source: 'trusted',
+        projectIds: [U.b],
+        state: 'installed',
+      },
+    ],
+  },
   'mcp.servers': {
     ...env('mcp.servers'),
     servers: [
