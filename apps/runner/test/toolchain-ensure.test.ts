@@ -948,6 +948,72 @@ describe('the tool manager decides tool installs (organization policy)', () => {
     expect(t.store.report()).toHaveLength(1);
   });
 
+  /** Node.js 22.23.5 (the trusted version) installed through the manager for the first project. */
+  const nodeRecorded = async () => {
+    const t = twoProjects();
+    const raised: string[] = [];
+    const manager = new ToolManager({
+      store: t.store,
+      installer: t.installer,
+      root: toolchainsRoot(),
+      platform: 'linux',
+      arch: 'x64',
+      level: () => 'balanced',
+      raise: async (r) => {
+        raised.push(`${r.need.id}@${r.version}`);
+      },
+    });
+    const run = () =>
+      ensureEnvironment(t.payload(access()), {
+        ...t.deps,
+        toolManager: { manager, ctx: { projectId: PROJECT, orgId: PROJECT, policy: 'trusted' } },
+      });
+    t.installer.effects.set('node', { answers: ownNode('v22.23.5') });
+    expect((await run()).state).toBe('ready');
+    expect(t.store.list()).toMatchObject([{ id: 'node', version: '22.23.5' }]);
+    return { ...t, manager, raised, run };
+  };
+
+  it('a project that needs a newer Node.js than the recorded one asks first, then the resolver installs it', async () => {
+    const t = await nodeRecorded();
+    writeFileSync(join(t.repoDir, '.nvmrc'), '24\n');
+    const held = await t.run();
+    // Node.js 24 is not the trusted entry (22.23.5): one Desk item, nothing installed, not a failure
+    expect(held.state).toBe('needs_access');
+    expect(held.tools[0]).toMatchObject({ status: 'needs_access' });
+    expect(held.tools[0]?.detail).toContain('Waiting for your answer on the Desk');
+    expect(t.raised).toEqual(['node@24']);
+    expect(t.installer.calls).toEqual(['node']);
+    await t.run();
+    expect(t.raised).toEqual(['node@24']);
+    // the owner says yes: the next check installs it with the tool's own resolver
+    const req = t.store.requests().find((r) => r.state === 'waiting');
+    expect(req).toBeDefined();
+    expect(t.manager.accept(req?.requestId ?? '', 'local')).toMatchObject({ status: 'approved' });
+    t.installer.effects.set('node', { answers: ownNode('v24.11.0') });
+    const done = await t.run();
+    expect(done.state).toBe('ready');
+    expect(done.tools[0]).toMatchObject({ status: 'installed', version: '24.11.0' });
+    expect(t.installer.calls).toEqual(['node', 'node']);
+    expect(t.store.list().map((x) => [x.id, x.version, x.source])).toEqual(
+      expect.arrayContaining([
+        ['node', '22.23.5', 'trusted'],
+        ['node', '24.11.0', 'approved'],
+      ]),
+    );
+  });
+
+  it('a recorded tool that is broken (npm gone beside Node.js) is installed again, not reported failed', async () => {
+    const t = await nodeRecorded();
+    t.m.answers.set(TC_NPM + ' --version', fail());
+    t.installer.effects.set('node', { answers: ownNode('v22.23.5') });
+    const r = await t.run();
+    expect(r.state).toBe('ready');
+    expect(r.tools[0]).toMatchObject({ status: 'installed' });
+    expect(t.installer.calls).toEqual(['node', 'node']);
+    expect(t.raised).toEqual([]);
+  });
+
   it('without a policy the install runs as before', async () => {
     const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
     answerAll(t.m, ownNode('v18.19.0'));

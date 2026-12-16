@@ -1165,10 +1165,15 @@ async function ensureTool(
   if (deps.toolsOnly && !resolver) return { ...base, status: 'needs_access', detail: TOOLS_ONLY_DEFERRED };
 
   // The tool manager decides who may install this tool (organization policy, capped by this computer's own level).
+  // The version the project needs decides whether the trusted entry serves it (id and version, never the id alone); the
+  // probe above failed, so a stored record of the tool is not taken as proof that it is there.
   let approvedOffList = false;
+  let approvedRequestId: string | undefined;
+  const wanted = spec.minVersion?.(params);
   if (deps.toolManager && resolver) {
     const tm = deps.toolManager;
-    const out = (await tm.manager.ensure([{ id: spec.id }], tm.ctx))[0];
+    const need = { id: spec.id, missing: true, ...(wanted ? { version: wanted } : {}) };
+    const out = (await tm.manager.ensure([need], tm.ctx))[0];
     if (out?.status === 'held')
       return {
         ...base,
@@ -1200,6 +1205,7 @@ async function ensureTool(
         : { ...base, status: 'failed', detail: done.output || 'still not found after installing' };
     }
     approvedOffList = out?.status === 'approved';
+    if (out?.status === 'approved' && out.requestId) approvedRequestId = out.requestId;
   }
 
   if (!access.allowInstall && !approvedOffList)
@@ -1254,7 +1260,7 @@ async function ensureTool(
   const noteFailed = (detail: string) => {
     if (!approvedOffList || !deps.toolManager) return;
     try {
-      deps.toolManager.manager.noteFailed(spec.id, detail, deps.toolManager.ctx);
+      deps.toolManager.manager.noteFailed(spec.id, detail, deps.toolManager.ctx, wanted);
     } catch (err) {
       log(`${spec.name}: could not record the failure: ${(err as Error).message}`);
     }
@@ -1295,6 +1301,7 @@ async function ensureTool(
         after.version ?? '',
         rootOf(deps),
         deps.toolManager.ctx.projectId,
+        approvedRequestId,
       );
     return {
       ...base,

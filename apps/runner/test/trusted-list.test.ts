@@ -5,6 +5,7 @@ import {
   TRUSTED_PLATFORMS,
   TRUSTED_TOOLS,
   trustedEntry,
+  trustedEntryFor,
   trustedFileFor,
   trustedPlatform,
   trustedUnsupported,
@@ -68,5 +69,20 @@ describe('trusted list', () => {
     if (!trustedFileFor(node, 'linux', 'x64'))
       expect(trustedUnsupported(node, 'linux', 'x64')).toMatch(/pinned/);
     expect(trustedUnsupported(node, 'win32', 'x64')).toMatch(/not installed on win32/);
+  });
+
+  it('serves a needed version only when the entry is that version or starts with it', () => {
+    const node = trustedEntry('node');
+    if (!node) throw new Error('node is on the list');
+    const [major, minor] = node.version.split('.');
+    expect(trustedEntryFor('node', undefined)).toBe(node);
+    expect(trustedEntryFor('node', node.version)).toBe(node);
+    expect(trustedEntryFor('node', `v${node.version}`)).toBe(node);
+    expect(trustedEntryFor('node', major)).toBe(node);
+    expect(trustedEntryFor('node', `${major}.${minor}`)).toBe(node);
+    expect(trustedEntryFor('node', String(Number(major) + 2))).toBeNull();
+    // segment by segment: 2 is not 22
+    expect(trustedEntryFor('node', major?.slice(0, 1))).toBeNull();
+    expect(trustedEntryFor('nope', undefined)).toBeNull();
   });
 });

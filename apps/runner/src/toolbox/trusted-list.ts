@@ -74,6 +74,21 @@ export function trustedEntry(
   return list.find((t) => t.id === id && (version === undefined || t.version === version)) ?? null;
 }
 
+/**
+ * The entry that serves the version a project needs. No version: the tool's entry. Otherwise the entry's exact version
+ * must be that version, or start with it segment by segment (`22` and `22.23` match `22.23.5`; `24` and `22.2` do not).
+ * A project that needs any other version is off the list for that tool.
+ */
+export function trustedEntryFor(
+  id: string,
+  wanted: string | undefined,
+  list: readonly TrustedTool[] = TRUSTED_TOOLS,
+): TrustedTool | null {
+  const w = wanted?.trim().replace(/^v/i, '');
+  if (!w) return trustedEntry(id, undefined, list);
+  return list.find((t) => t.id === id && (t.version === w || t.version.startsWith(`${w}.`))) ?? null;
+}
+
 export function trustedPlatform(platform: Platform, arch: string): TrustedPlatform | null {
   const os = platform === 'win32' ? null : platform;
   const cpu = arch === 'x64' || arch === 'arm64' ? arch : null;

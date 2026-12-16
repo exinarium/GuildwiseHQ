@@ -7,6 +7,7 @@ import type { InstalledStore } from './installed.ts';
 import {
   type TrustedTool,
   trustedEntry,
+  trustedEntryFor,
   trustedFileFor,
   trustedPlatform,
   trustedUnsupported,
@@ -26,8 +27,14 @@ export type ToolDecision = 'install' | 'ask' | 'refuse';
 
 export interface ToolNeed {
   id: string;
+  /** The version the project needs (exact, or its leading segments). Only an entry with that version is on the list. */
   version?: string;
   why?: string;
+  /**
+   * The caller's own check found the tool missing or broken (wrong version, npm missing beside Node.js, folder removed):
+   * a stored record is then not reused, the tool goes through the decision and the install again.
+   */
+  missing?: boolean;
 }
 
 export interface EnsureCtx {
@@ -117,11 +124,11 @@ export class ToolManager {
   }
 
   private async one(need: ToolNeed, ctx: EnsureCtx): Promise<ToolOutcome> {
-    const entry = trustedEntry(need.id, need.version, this.d.list);
+    const entry = trustedEntryFor(need.id, need.version, this.d.list);
     const version = entry?.version ?? need.version ?? '';
     const onList = entry !== null;
     const now = (this.d.now ?? (() => new Date().toISOString()))();
-    const have = version ? this.d.store.find(need.id, version) : undefined;
+    const have = version && !need.missing ? this.d.store.find(need.id, version) : undefined;
     if (have && existsSync(have.path)) {
       this.d.store.record(
         { id: have.id, label: have.label, version, path: have.path, source: have.source },
@@ -134,9 +141,10 @@ export class ToolManager {
     const decision = decide(level, ctx.policy, onList);
     if (decision === 'refuse') return { id: need.id, status: 'refused', reason: 'policy_never' };
     if (!entry) {
-      const ok = this.d.store.approvedFor(need.id, ctx.projectId);
+      // Only an answer for this very version counts: a yes for Node.js 22 does not install Node.js 24.
+      const ok = this.d.store.approvedFor(need.id, ctx.projectId, version);
       if (ok) return { id: need.id, status: 'approved', requestId: ok.requestId };
-      const declined = this.d.store.declinedFor(need.id, ctx.projectId);
+      const declined = this.d.store.declinedFor(need.id, ctx.projectId, version);
       if (declined) return { id: need.id, status: 'declined', requestId: declined.requestId };
       // An off-list tool has no pinned file: it can only be asked for, never installed by the manager.
       return decision === 'ask'
@@ -144,16 +152,15 @@ export class ToolManager {
         : this.notAllowed(need.id);
     }
     const file = trustedFileFor(entry, this.d.platform, this.d.arch);
-    const approvedReq = this.d.store.approvedFor(need.id, ctx.projectId);
-    if (approvedReq && approvedReq.version === entry.version) {
+    const approvedReq = this.d.store.approvedFor(need.id, ctx.projectId, entry.version);
+    if (approvedReq) {
       // No pinned file for this platform: the tool's own checksum-verified resolver installs it, as before the list.
       return file
         ? this.install(entry, ctx, 'approved', approvedReq.requestId)
         : { id: need.id, status: 'approved', requestId: approvedReq.requestId };
     }
-    const declinedReq = this.d.store.declinedFor(need.id, ctx.projectId);
-    if (declinedReq && declinedReq.version === entry.version)
-      return { id: need.id, status: 'declined', requestId: declinedReq.requestId };
+    const declinedReq = this.d.store.declinedFor(need.id, ctx.projectId, entry.version);
+    if (declinedReq) return { id: need.id, status: 'declined', requestId: declinedReq.requestId };
     if (decision === 'ask')
       return this.ask(
         need,
@@ -241,9 +248,17 @@ export class ToolManager {
   }
 
   /** An off-list tool installed by its own resolver after approval: records it and closes the request. */
-  noteInstalled(id: string, label: string, version: string, path: string, projectId: string): void {
+  noteInstalled(
+    id: string,
+    label: string,
+    version: string,
+    path: string,
+    projectId: string,
+    requestId?: string,
+  ): void {
     const now = (this.d.now ?? (() => new Date().toISOString()))();
-    const req = this.d.store.approvedFor(id, projectId);
+    const byId = requestId ? this.d.store.request(requestId) : undefined;
+    const req = byId?.state === 'approved' ? byId : this.d.store.approvedFor(id, projectId);
     this.d.store.record({ id, label, version, path, source: req ? 'approved' : 'trusted' }, projectId, now);
     if (req) this.d.store.setRequest(req.requestId, { state: 'installed' });
     this.d.store.clearFailed(id, projectId);
@@ -282,9 +297,16 @@ export class ToolManager {
    * failure is recorded, so Settings > Tools shows the failed state. An approved request stays approved, so the next
    * check tries again without a new question.
    */
-  noteFailed(id: string, detail: string, ctx: EnsureCtx): void {
-    const entry = trustedEntry(id, undefined, this.d.list);
-    this.recordFailure(id, entry?.label, entry?.version ?? '', entry !== null, failureCode(detail), ctx);
+  noteFailed(id: string, detail: string, ctx: EnsureCtx, wanted?: string): void {
+    const entry = trustedEntryFor(id, wanted, this.d.list);
+    this.recordFailure(
+      id,
+      entry?.label,
+      entry?.version ?? wanted ?? '',
+      entry !== null,
+      failureCode(detail),
+      ctx,
+    );
   }
 
   private recordFailure(

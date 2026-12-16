@@ -4,6 +4,8 @@ The runner installs the tools a starter needs into its own private folder (`<hom
 
 The list is `apps/runner/src/toolbox/trusted-list.ts`. It is kept small on purpose: it holds only the tools the twelve starters in `packages/shared/src/stacks/catalogue.ts` declare, at the exact versions they declare. `apps/runner/test/trusted-list.test.ts` checks this both ways (every starter tool is on the list, every list entry is declared by a starter) and checks that each platform has a pinned https file with a 64-hex sha256, or a reason why not.
 
+An entry serves a project only by id and version: the version the project needs (for example from `.nvmrc`, `engines` or `go.mod`) must be the entry's exact version or its leading segments (`22` and `22.23` match `22.23.5`; `24` does not). A project that needs another version of a listed tool is treated as off the list, so it is asked for on the Desk. A tool that was installed earlier but no longer passes the runner's check (wrong version, missing files) is not taken as installed: it goes through the policy and the install again.
+
 ## Who may install
 
 The organization has a tool policy: `trusted` (install from the trusted list, ask for the rest), `ask` (always ask) or `never`. The runner applies the stricter of that policy and its own level (Balanced is the Standard profile, Strict is Strict):

@@ -133,6 +133,48 @@ describe('ToolManager', () => {
     expect(s.mgr.list()[0]?.projects).toEqual(['p2', 'p1']);
   });
 
+  it('matches the trusted entry on id and version: leading segments match, another version is off the list', async () => {
+    const s = setup(GOOD);
+    const [byMajor] = await s.mgr.ensure([{ id: 'demo', version: '1' }], ctx('trusted'));
+    expect(byMajor).toEqual({ id: 'demo', status: 'installed', version: '1.2.3' });
+    expect(s.raised).toEqual([]);
+    // version 2 of the same tool is not the trusted entry: it is asked for on the Desk and not installed
+    const [other] = await s.mgr.ensure([{ id: 'demo', version: '2' }], ctx('trusted'));
+    expect(other?.status).toBe('held');
+    expect(s.raised).toHaveLength(1);
+    expect(s.downloads).toHaveLength(1);
+    expect(s.store.request(s.raised[0] ?? '')).toMatchObject({ id: 'demo', version: '2', onList: false });
+    // nor is a stored record of version 1.2.3 reused for it
+    expect(s.mgr.list()).toMatchObject([{ id: 'demo', version: '1.2.3', projects: ['p1'] }]);
+  });
+
+  it('an answer for one version does not count for another', async () => {
+    const s = setup(GOOD);
+    const [held] = await s.mgr.ensure([{ id: 'demo', version: '2' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    s.mgr.accept(held.requestId, 'relay');
+    expect((await s.mgr.ensure([{ id: 'demo', version: '2' }], ctx('trusted')))[0]).toMatchObject({
+      status: 'approved',
+      requestId: held.requestId,
+    });
+    const [three] = await s.mgr.ensure([{ id: 'demo', version: '3' }], ctx('trusted'));
+    expect(three?.status).toBe('held');
+    expect(s.raised).toHaveLength(2);
+  });
+
+  it('a tool the caller found missing is not reused from its record: it goes through the decision again', async () => {
+    const s = setup(GOOD);
+    await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    const [again] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3', missing: true }], ctx('trusted'));
+    // not 'reused': the installer ran again (it keeps its own checksum-verified folder)
+    expect(again).toEqual({ id: 'demo', status: 'installed', version: '1.2.3' });
+    const downloads = s.downloads.length;
+    // under never nothing is installed again, even though a record exists
+    const [never] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3', missing: true }], ctx('never'));
+    expect(never).toEqual({ id: 'demo', status: 'refused', reason: 'policy_never' });
+    expect(s.downloads).toHaveLength(downloads);
+  });
+
   it('rejects a checksum mismatch and leaves nothing behind', async () => {
     const s = setup('0'.repeat(63) + '1');
     const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));

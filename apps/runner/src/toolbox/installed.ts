@@ -162,13 +162,25 @@ export class InstalledStore {
     );
   }
 
-  /** An approved request for an off-list tool that has not been installed yet. */
-  approvedFor(id: string, projectId: string): ToolRequestRecord | undefined {
-    return this.doc.requests.find((r) => r.id === id && r.projectId === projectId && r.state === 'approved');
+  /** An approved request that has not been installed yet (of this version, when given). */
+  approvedFor(id: string, projectId: string, version?: string): ToolRequestRecord | undefined {
+    return this.doc.requests.find(
+      (r) =>
+        r.id === id &&
+        r.projectId === projectId &&
+        r.state === 'approved' &&
+        (version === undefined || r.version === version),
+    );
   }
 
-  declinedFor(id: string, projectId: string): ToolRequestRecord | undefined {
-    return this.doc.requests.find((r) => r.id === id && r.projectId === projectId && r.state === 'declined');
+  declinedFor(id: string, projectId: string, version?: string): ToolRequestRecord | undefined {
+    return this.doc.requests.find(
+      (r) =>
+        r.id === id &&
+        r.projectId === projectId &&
+        r.state === 'declined' &&
+        (version === undefined || r.version === version),
+    );
   }
 
   /** Drops the declined requests of this tool and project, so the next check may ask again. Returns how many. */
