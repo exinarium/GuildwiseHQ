@@ -319,9 +319,19 @@ test('not installed: the six drawn lines wait, with the code fields and "Set up 
     'Connect to your organization',
   ];
   await expect(page.locator('li.step .title')).toHaveText(titles);
-  for (const t of titles) {
+  // fr-04/fr-11: the drawn sentence under each waiting step (Linux words); the first step draws the computer's
+  // figures, which are not known before the runner answers
+  const sentences = [
+    'Not checked yet.',
+    'Agents cannot see your documents or your own account.',
+    'A locked room on this computer for code and tools.',
+    'One choice now. You can change the details later.',
+    'Your passkey signs your approvals.',
+    'Signed, outgoing connection. No ports opened on this computer.',
+  ];
+  for (const [i, t] of titles.entries()) {
     await expect(step(t).getByRole('img')).toHaveAttribute('aria-label', 'not checked yet');
-    await expect(step(t)).toContainText('Not checked yet.');
+    await expect(step(t)).toContainText(sentences[i] as string);
   }
   await expect(page.getByLabel('Server address')).toHaveValue(BASE_URL);
   await expect(page.getByLabel('Pairing code')).toBeVisible();
@@ -581,6 +591,9 @@ test('fr-08 and fr-04/fr-11: the connected screen once every line passes; the dr
   await expect
     .soft(page.getByText('Six checks passed. The app sits in your system tray and keeps itself up to date.'))
     .toBeVisible({ timeout: 1000 });
+  // paired in the test above, so the organization is online; the runner bar stays under the screen
+  await expect.soft(page.getByText('Online', { exact: true })).toBeVisible({ timeout: 1000 });
+  await expect.soft(page.locator('footer.runner')).toContainText('Guildwise is running');
 
   // back to a computer without the runner: the six lines wait, as on the boards
   installed = false;
