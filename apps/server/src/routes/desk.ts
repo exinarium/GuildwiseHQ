@@ -2,6 +2,8 @@ import {
   AcknowledgeAllCeoDecisionsResponseSchema,
   AnswerDeskItemRequestSchema,
   CorrectCeoDecisionRequestSchema,
+  DeskHistoryQuerySchema,
+  DeskHistoryResponseSchema,
   DeskIdsRequestSchema,
   DeskItemParamsSchema,
   DeskQuerySchema,
@@ -27,9 +29,10 @@ import {
 } from '../commands/desk.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
+import { withDecisionDevice } from '../desk/decision-device.ts';
 import { notFound } from '../errors.ts';
 import { applyDeskAction, previewDeskAction } from '../push/desk-actions.ts';
-import { getDeskDto, listDesk } from '../queries/desk.ts';
+import { getDeskDto, listDesk, listDeskHistory } from '../queries/desk.ts';
 import { typed } from './util.ts';
 
 async function requireStepUpToApprove(ctx: Ctx, s: AuthSession, itemId: string, resolution: string) {
@@ -63,6 +66,17 @@ export function deskRoutes(ctx: Ctx) {
         { runners: ctx.services.runners, now: ctx.clock.now() },
       );
     });
+
+    // What you decided: the closed items the caller could act on, newest first, a page at a time.
+    app.get(
+      '/api/desk/history',
+      { schema: { querystring: DeskHistoryQuerySchema, response: { 200: DeskHistoryResponseSchema } } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        const orgId = await resolveOrgId(ctx, s, requestedOrgId(req));
+        return listDeskHistory(ctx.pool, s.user.id, orgId, req.query);
+      },
+    );
 
     // The CEO's own decisions, for the Owner and Admins to acknowledge or correct (informational items).
     app.post(
@@ -112,7 +126,7 @@ export function deskRoutes(ctx: Ctx) {
       const preview = await previewDeskAction(ctx, s.user, req.params.token).catch(() => null);
       if (preview?.state === 'ready' && preview.action === 'approve')
         await requireStepUpToApprove(ctx, s, preview.deskItemId, 'approved');
-      return applyDeskAction(ctx, s.user, req.params.token);
+      return withDecisionDevice('one_tap_link', () => applyDeskAction(ctx, s.user, req.params.token));
     });
 
     // Mark all as read (and the one-click Dismiss of an FYI item): the ids shown; the server skips what is waiting.

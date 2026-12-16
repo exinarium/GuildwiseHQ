@@ -1,3 +1,4 @@
+import { createDecisionDeviceInterceptor, deviceHint, withDecisionDevice } from './desk/decision-device.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -476,6 +477,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   store.intercept(createOrgStatusInterceptor(ctx));
   // Prices are stamped on shift events when they are appended, so a price-table change never reprices history on rebuild.
   store.intercept(createCostStampInterceptor());
+  // The coarse device a person decided a Desk item on (never the user-agent or address).
+  store.intercept(createDecisionDeviceInterceptor());
   // Backlog items linked to a card drop when it finishes (and are unlinked when it is cancelled), whichever path ended it.
   store.react(createBacklogLinkReactor(ctx));
   store.react(createDevopsClosedReactor(ctx));
@@ -561,6 +564,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cookie);
   if (config.rateLimit) await app.register(rateLimit, { global: false, hook: 'preHandler' });
 
+  // Each request runs with its coarse device class, so the Desk decisions it makes record where they were made.
+  app.addHook('onRequest', (req, _reply, done) => withDecisionDevice(deviceHint(req.headers), done));
   app.addHook('onRequest', async (req) => {
     checkOrigin(config, req, originExempt);
     checkContentType(req, formPostPaths);
