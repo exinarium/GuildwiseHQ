@@ -1,4 +1,4 @@
-import type { EventOf } from '@aom/shared';
+import { type EventOf, scrubRemoteUrl } from '@aom/shared';
 import { exec } from '../db/sql.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
 
@@ -9,7 +9,10 @@ const ev = <
     | 'RepoCreateRetried'
     | 'RepoCreateRejected'
     | 'RepoCreateCompleted'
-    | 'RepoCreateFailed',
+    | 'RepoCreateFailed'
+    | 'RepoMoveRequested'
+    | 'RepoMoveStatusSet'
+    | 'RepoMovedToHost',
 >(
   e: StoredEvent,
 ) => e.event as EventOf<T>;
@@ -74,6 +77,47 @@ export const repoProjectors: Record<string, Projector> = {
     await exec(tx, `UPDATE repo_requests SET status='failed', error=$2, updated_at=$3 WHERE id=$1`, [
       p.requestId,
       p.error,
+      e.createdAt,
+    ]);
+  },
+  RepoMoveRequested: async (tx, e) => {
+    const p = ev<'RepoMoveRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO repo_moves (id, project_repo_id, project_id, workstation_id, provider, target_name, visibility, status, requested_by, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)`,
+      [
+        p.moveId,
+        p.projectRepoId,
+        p.projectId,
+        p.workstationId,
+        p.provider,
+        p.targetName,
+        p.visibility,
+        p.status,
+        p.requestedBy,
+        e.createdAt,
+      ],
+    );
+  },
+  RepoMoveStatusSet: async (tx, e) => {
+    const p = ev<'RepoMoveStatusSet'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE repo_moves SET status=$2, error=$3, alert_desk_item_id=COALESCE($4, alert_desk_item_id), updated_at=$5 WHERE id=$1`,
+      [p.moveId, p.status, p.error ?? null, p.alertDeskItemId ?? null, e.createdAt],
+    );
+  },
+  RepoMovedToHost: async (tx, e) => {
+    const p = ev<'RepoMovedToHost'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE project_repos SET remote_url=$2, remote_url_normalized=$3, forge_kind=$4, local_workstation_id=NULL WHERE id=$1`,
+      [p.projectRepoId, scrubRemoteUrl(p.remoteUrl), p.remoteUrlNormalized, p.forge],
+    );
+    await exec(tx, `UPDATE repo_moves SET status='moved', error=NULL, remote_url=$2, updated_at=$3 WHERE id=$1`, [
+      p.moveId,
+      scrubRemoteUrl(p.remoteUrl),
       e.createdAt,
     ]);
   },

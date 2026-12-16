@@ -8,6 +8,7 @@ import {
   FullSuiteRequestSchema,
   IdParamsSchema,
   InitialCommitRequestSchema,
+  MoveRepoToHostRequestSchema,
   MarkFindingRequestSchema,
   PatchProjectRequestSchema,
   PatchRepoRequestSchema,
@@ -52,6 +53,7 @@ import { setRepoSignOff } from '../commands/commit-as.ts';
 import { setRepoComponentRules, setRepoReleaseName } from '../commands/component-rules.ts';
 import { cancelConversion, convertPreview, convertProject } from '../commands/convert.ts';
 import { setProjectDesignGate } from '../commands/design-gate.ts';
+import { moveRepoToHost } from '../commands/local-repo.ts';
 import { setRepoForge, setRepoMainBranch, setRepoProjectPath } from '../commands/forges.ts';
 import { setRepoWorkingBranch } from '../commands/hygiene.ts';
 import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../commands/lean-project.ts';
@@ -803,6 +805,16 @@ export function projectRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         await createInitialCommit(ctx, s.user, req.params.id, req.params.repoId, req.body.workstationId);
         return { queued: true };
+      },
+    );
+
+    /** "Connect GitHub" on code kept on a computer: push the whole history to GitHub, then switch the project over. */
+    app.post(
+      '/api/projects/:id/repos/:repoId/move-to-host',
+      { schema: { params: RepoParamsSchema, body: MoveRepoToHostRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return moveRepoToHost(ctx, s.user, req.params.id, req.params.repoId, req.body);
       },
     );
 

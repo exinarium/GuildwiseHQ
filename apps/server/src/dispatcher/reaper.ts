@@ -1,3 +1,4 @@
+import { sweepRepoMoves } from '../commands/local-repo.ts';
 import { getStage, streamId } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { endCeoShift } from '../ceo/shift.ts';
@@ -43,6 +44,7 @@ export class Reaper {
       await this.releaseUnaccepted();
       await this.releaseExpiredLeases();
       await this.stopOverrunShifts();
+      await sweepRepoMoves(this.ctx).catch((err) => this.ctx.log.error({ err }, 'repo move sweep failed'));
       await expirePackRequests(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'could not expire stale pack requests'),
       );

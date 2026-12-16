@@ -103,6 +103,7 @@ import {
   RELEASE_FACTS_CAPABILITY,
   RELEASE_PUBLISH_CAPABILITY,
   RELEASE_REF_CLEANUP_CAPABILITY,
+  LOCAL_REPO_CAPABILITY,
   RELEASE_SHIP_CAPABILITY,
   REPLAY_CAPABILITY,
   type ReleasePreparePayload,
@@ -2863,6 +2864,7 @@ export class Runner {
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
         RELEASE_SHIP_CAPABILITY,
+        LOCAL_REPO_CAPABILITY,
         RELEASE_REF_CLEANUP_CAPABILITY,
         // The runner runs the project's confirmed checks (lint, format, typecheck) at `aom handoff`
         CHECKS_CAPABILITY,

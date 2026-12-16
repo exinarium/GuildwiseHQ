@@ -96,6 +96,7 @@ import { syncProviderAccountNotices } from '../commands/provider-account-notices
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';
 import { questionStatus } from '../commands/question-flow.ts';
 import { applyReleasePrResult } from '../commands/release-pr.ts';
+import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
 import { applyRepoCreateResult, repoCreateRpc } from '../commands/repo-create.ts';
 import { applyRepoSyncStatus, seedRepoSync } from '../commands/repo-sync.ts';
 import { riskTierRpc } from '../commands/risk.ts';
@@ -706,6 +707,26 @@ export class RunnerHandlers {
         this.ctx,
         conn.workstationId,
         cmd.payload.requestId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'repo.create_local') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyLocalRepoCreateResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.requestId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'repo.move_to_host') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRepoMoveResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.moveId,
         msg.ok,
         msg.result,
         msg.error,

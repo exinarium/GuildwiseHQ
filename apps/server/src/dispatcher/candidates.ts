@@ -147,6 +147,10 @@ export function eligibility(A: AgentRefs) {
         OR EXISTS (SELECT 1 FROM run_environments re
                     WHERE re.card_id = c.id AND re.purpose = 'test' AND re.verdict_at IS NULL AND re.state = 'healthy'
                       AND re.workstation_id = ${A.workstationId})))`,
+    // While a project's code is moving to a git host, no new shift is claimed: running cards finish their step, waiting
+    // cards pause until the move is moved or failed (nobody re-creates anything).
+    moveHold: `NOT EXISTS (SELECT 1 FROM repo_moves rm
+        WHERE rm.project_id = c.project_id AND rm.status IN ('waiting_for_team','moving'))`,
     // Office work only (no files, no shell): such a workstation takes only cards with no repository, no worktree, no
     // environment and no required capability (the business prepare stage). Code work is never dispatched there.
     office: `(NOT EXISTS (SELECT 1 FROM workstations ow WHERE ow.id = ${A.workstationId} AND ow.mode = 'office')
@@ -204,6 +208,7 @@ WHERE c.status = 'queued'
   AND ${E.home}
   AND ${E.repo}
   AND ${E.env}
+  AND ${E.moveHold}
   AND ${E.office}
   AND ${E.vault}
   AND ${E.worktree}

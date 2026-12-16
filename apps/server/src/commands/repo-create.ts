@@ -23,6 +23,7 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { loadCommitAs } from './commit-as.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { settleConversionIn } from './convert.ts';
+import { retryLocalRepoIn } from './local-repo.ts';
 import { addRepoIn } from './projects.ts';
 import { projectWorkstations, repoSetupEvents } from './workstation-setup.ts';
 
@@ -581,6 +582,7 @@ export async function retryRepoCreateIn(ctx: Ctx, tx: Tx, user: { id: string }, 
     );
   if (req.status !== 'failed')
     throw conflict('not_failed', `this request is ${req.status}, only a failed request can be retried`);
+  if (req.provider === 'local') return retryLocalRepoIn(ctx, tx, user, req);
   const ws = await connectedWorkstation(tx, user.id);
   if (!ws)
     throw conflict(
