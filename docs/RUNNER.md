@@ -1210,6 +1210,78 @@ Checks prerequisites and connectivity:
 - Repos found under repoRoots
 - Server is reachable
 
+After those lines it adds five checks: `disk space`, `code hosting`, `AI account`, `approval passkey` and, on Windows
+and WSL only, `virtualization`. The lines it printed before stay exactly as they were (same text, same order); the new
+lines follow them in the same `ok    ` / `warn  ` / `FAIL  ` format. Exit code 1 when any line is `FAIL`.
+
+### `doctor --json`
+
+```sh
+guildwise-runner doctor --json [--data-dir <path>]
+```
+
+Prints one JSON document on stdout and nothing else (anything a check logs goes to stderr). The exit code is the same as
+in text mode. The setup screens, the desktop app and the Settings health page read this list.
+
+```json
+{
+  "version": 1,
+  "checks": [
+    { "id": "node", "title": "Node.js", "detail": "v22.11.0", "state": "ok" },
+    { "id": "ai-runtime-sign-in", "title": "AI account", "detail": "Claude is not signed in.", "state": "needs_you", "fixId": "sign-in-ai" }
+  ]
+}
+```
+
+The record type is `PreflightCheck` in `@aom/shared` (`packages/shared/src/preflight`), the document `PreflightReport`.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<check-id>` or `<check-id>:<instance>` (kebab-case; the instance names a test service, repository, pairing, ...). Unique within one run: a repeat gets `-2`, `-3`, ... The check ids never change. |
+| `title` | Short name, in the words of the screens. |
+| `detail` | One or two plain sentences. Never a token, key, password or file content (every detail is passed through the secret redaction). |
+| `state` | `ok`, `running`, `needs_you`, `failed` or `waiting`. |
+| `fixId` | The fix the UI can offer; absent when there is none. |
+
+States and their text lines: `ok` prints `ok`, `failed` prints `FAIL` (and sets exit code 1), `needs_you`, `waiting`
+and `running` print `warn`. `waiting` means no answer could be had (a check timed out or a host could not be reached):
+check again. Doctor never emits `running`; it is for live consumers. A check line that printed `warn` before is
+`needs_you`, one that printed `FAIL` is `failed`.
+
+Check ids: `node`, `git`, `config`, `upload-scanner`, `pdf-renderer`, `pdf-renderer-old-folder`, `server-connection`,
+`claude-cli`, `sandbox`, `sandbox-windows-steps` (the seven `windows` lines are one record), `test-service:<project>-<name>`,
+`test-services`, `handoff-check:<project>-<name>`, `handoff-check-socat`, `test-service-shm:<project>-<name>`,
+`docker-cli`, `pinned-fetch`, `yt-dlp`, `yt-dlp-unused:<n>`, `docker-daemon`, `devops-box`, `docker-server-stack`,
+`sealing-key`, `repos`, `repo-broken:<path>`, `server-ca`, `server-health`, `pairing-config:<id>`,
+`pairing-server:<id>`, and the new `free-disk`, `git-host-sign-in`, `ai-runtime-sign-in`, `approval-passkey`,
+`virtualization`.
+
+Fix ids: `install-pdf-renderer`, `install-wsl2`, `install-yt-dlp`, `free-disk-space`, `connect-code-hosting`,
+`add-ssh-key`, `sign-in-ai`, `install-ai-runtime`, `create-approval-passkey`, `trust-approval-passkey`,
+`turn-on-virtualization`, `turn-on-windows-feature`, `upgrade-to-wsl2`.
+
+The new checks (all run on this computer; none sends a credential anywhere):
+
+- **`free-disk`** (`disk space`): free space on the volume of the runner's data folder. `failed` below 1 GB (no
+  shift starts then), `needs_you` below 10 GB, else `ok`. 5 s timeout.
+- **`git-host-sign-in`** (`code hosting`): the git hosts the runner uses (its clones' remotes, saved tokens, SSH
+  settings, connected logins). `ok` when each is connected (gh/glab/az login or a token) or SSH works for it; a runner
+  set up the old way with SSH keys is `ok` (a live `ssh -T git@<host>` when no SSH check was recorded). Not connected:
+  `needs_you` with `connect-code-hosting`, or `add-ssh-key` when the host refused or found no SSH key. A changed SSH host
+  key is `failed`; an unreachable host `waiting`. 30 s timeout.
+- **`ai-runtime-sign-in`** (`AI account`): Claude, and Codex and Gemini when configured, through the Integrations
+  page status (no model call, the token is never read). Not signed in or expired: `needs_you` with `sign-in-ai`; no
+  runtime installed: `install-ai-runtime`. 20 s timeout.
+- **`approval-passkey`** (`approval passkey`): a passkey trusted for this workstation in the policy. None:
+  `needs_you` with `create-approval-passkey`, or `trust-approval-passkey` when an offered one waits for
+  `guildwise-runner passkey trust`. 5 s timeout.
+- **`virtualization`** (`virtualization`, Windows and WSL only): WSL 2 is `ok`, WSL 1 `needs_you`
+  (`upgrade-to-wsl2`). On native Windows: hypervisor and WSL present is `ok`; virtualization switched off in the
+  firmware is `needs_you` (`turn-on-virtualization`), the Windows feature missing `turn-on-windows-feature`. 20 s timeout.
+
+A new check that does not answer in time is `waiting` and prints `warn`, never `FAIL`, so a slow network cannot fail an
+installer run.
+
 ## Environment variables
 
 The runner respects these environment variables:
