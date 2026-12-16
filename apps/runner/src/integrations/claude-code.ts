@@ -339,6 +339,8 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
    * `current` mode the main `~/.claude` is the user's own and is never logged in from here: the app uses `setup_token`.
    */
   private beginMainLogin(): LoginSpec | IntegrationFailure {
+    // no runner-user mode known (an older setup): as before, the main account has no subscription login from here
+    if (!this.env.runnerUserMode) return { error: 'Sign in needs an account key.', code: 'unsupported' };
     if (this.mainSignInMethod() !== 'claude_login')
       return {
         error:
