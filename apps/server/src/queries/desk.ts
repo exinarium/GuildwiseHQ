@@ -307,9 +307,9 @@ const TOOL_TEXT_KEYS = [
 export function toolDeskData(data: Record<string, unknown>): Record<string, unknown> {
   return {
     ...Object.fromEntries(
-      TOOL_TEXT_KEYS.filter(([k, max]) => typeof data[k] === 'string' && (data[k] as string).length <= max).map(
-        ([k]) => [k, data[k]],
-      ),
+      TOOL_TEXT_KEYS.filter(
+        ([k, max]) => typeof data[k] === 'string' && (data[k] as string).length <= max,
+      ).map(([k]) => [k, data[k]]),
     ),
     ...(Number.isInteger(data.toolSizeBytes) ? { toolSizeBytes: data.toolSizeBytes } : {}),
     ...(typeof data.onList === 'boolean' ? { onList: data.onList } : {}),
