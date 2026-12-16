@@ -106,6 +106,31 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
       },
     ],
   },
+  'tool.request': {
+    ...env('tool.request'),
+    requestId: '11111111-1111-4111-8111-111111111111',
+    projectId: U.a,
+    orgId: '0192f3a0-0000-7000-8000-000000000900',
+    toolId: 'ripgrep',
+    label: 'ripgrep',
+    version: '14.1.0',
+    sizeBytes: 1024,
+    onList: true,
+    needsPasskey: false,
+  },
+  'tools.report': {
+    ...env('tools.report'),
+    tools: [
+      {
+        toolId: 'ripgrep',
+        label: 'ripgrep',
+        version: '14.1.0',
+        source: 'trusted',
+        projectIds: [],
+        state: 'installed',
+      },
+    ],
+  },
   'mcp.servers': {
     ...env('mcp.servers'),
     servers: [
