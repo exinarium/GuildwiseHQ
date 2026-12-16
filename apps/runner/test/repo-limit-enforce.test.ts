@@ -279,6 +279,51 @@ describe('entry points refuse before any network call (clone, push, create × ea
     all: null,
   };
 
+  it('"Create new" with a bare name takes the default owner; a repository Guildwise created is probed and cloned', async () => {
+    bind('created');
+    const root = mkdtempSync(join(tmpdir(), 'limit-create-'));
+    const calls: string[] = [];
+    const exec: Executor = {
+      run: async (cmd, args) => {
+        calls.push(`${cmd} ${args.join(' ')}`);
+        return { exitCode: 128, stdout: '', stderr: 'remote: Repository not found.' } as ExecResult;
+      },
+    };
+    const creator = { run: vi.fn(async () => ({ ok: true })) };
+    const cloner = new RepoCloner({
+      repoRoots: () => [root],
+      exec,
+      findExisting: async () => undefined,
+      creator,
+    });
+    const base = {
+      repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789d2',
+      projectId: '019e3f6a-7b1c-7a2d-8c3e-0123456789d3',
+      projectKey: 'TOY',
+      projectName: 'Toy',
+    };
+    const bare = await cloner.run({
+      ...base,
+      requestId: '019e3f6a-7b1c-7a2d-8c3e-0123456789d1',
+      name: 'new-one',
+      remoteUrl: 'https://github.com/sam/new-one.git',
+      create: { name: 'new-one', visibility: 'private' },
+    });
+    expect(bare).toMatchObject({ ok: true, state: 'created' });
+    expect(calls).toEqual([]);
+    // a retry for a repository already on the created list goes through the probe as before
+    const again = await cloner.run({
+      ...base,
+      requestId: '019e3f6a-7b1c-7a2d-8c3e-0123456789d4',
+      name: 'made-here',
+      remoteUrl: 'https://github.com/sam/made-here.git',
+      create: { name: 'sam/made-here', visibility: 'private' },
+    });
+    expect(again).toMatchObject({ ok: true, state: 'created' });
+    expect(calls.some((c) => c.includes('ls-remote -- https://github.com/sam/made-here.git'))).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   for (const mode of ['created', 'chosen', 'all'] as const) {
     it(`limit ${mode}: RepoCloner.clone refuses a repository outside it with no process`, async () => {
       if (OUTSIDE[mode]) bind(mode);
@@ -306,6 +351,71 @@ describe('entry points refuse before any network call (clone, push, create × ea
           : "GitHub is not connected on Sam's PC",
       );
       expect(exec.calls).toEqual([]);
+    });
+
+    it(`limit ${mode}: RepoCloner "Create new" under the default owner reaches the creator`, async () => {
+      bind(mode);
+      const root = mkdtempSync(join(tmpdir(), 'limit-create-'));
+      // the repository does not exist yet: a probe (only where the clone limit already allows it) finds nothing
+      const calls: string[] = [];
+      const exec: Executor = {
+        run: async (cmd, args) => {
+          calls.push(`${cmd} ${args.join(' ')}`);
+          return { exitCode: 128, stdout: '', stderr: 'remote: Repository not found.' } as ExecResult;
+        },
+      };
+      const creator = { run: vi.fn(async () => ({ ok: true, localPath: join(root, 'new-one') })) };
+      const cloner = new RepoCloner({
+        repoRoots: () => [root],
+        exec,
+        findExisting: async () => undefined,
+        creator,
+      });
+      const r = await cloner.run({
+        requestId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b1',
+        repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b2',
+        projectId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b3',
+        projectKey: 'TOY',
+        projectName: 'Toy',
+        name: 'new-one',
+        remoteUrl: 'https://github.com/sam/new-one.git',
+        create: { name: 'sam/new-one', visibility: 'private' },
+      });
+      expect(r).toMatchObject({ ok: true, state: 'created' });
+      expect(creator.run).toHaveBeenCalledWith(expect.objectContaining({ name: 'sam/new-one' }));
+      // not on the created list yet: under created and chosen the repository is not probed before it is made
+      if (mode !== 'all') expect(calls).toEqual([]);
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it(`limit ${mode}: RepoCloner "Create new" for an owner outside it is refused with no process`, async () => {
+      bind(mode, mode === 'all' ? { owners: ['sam'] } : {});
+      const root = mkdtempSync(join(tmpdir(), 'limit-create-'));
+      const exec = new NoSpawn();
+      const creator = { run: vi.fn(async () => ({ ok: false, error: 'must not create' })) };
+      const cloner = new RepoCloner({
+        repoRoots: () => [root],
+        exec,
+        findExisting: async () => undefined,
+        creator,
+      });
+      const r = await cloner.run({
+        requestId: '019e3f6a-7b1c-7a2d-8c3e-0123456789c1',
+        repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789c2',
+        projectId: '019e3f6a-7b1c-7a2d-8c3e-0123456789c3',
+        projectKey: 'TOY',
+        projectName: 'Toy',
+        name: 'made-outside',
+        remoteUrl: 'https://github.com/someone-else/made-outside.git',
+        create: { name: 'someone-else/made-outside', visibility: 'private' },
+      });
+      expect(r).toMatchObject({ ok: false, state: 'failed' });
+      expect(r.error).toContain(
+        `someone-else/made-outside cannot be created: someone-else is outside where the team may work on GitHub: ${LIMIT_LABELS[mode]}`,
+      );
+      expect(creator.run).not.toHaveBeenCalled();
+      expect(exec.calls).toEqual([]);
+      rmSync(root, { recursive: true, force: true });
     });
 
     it(`limit ${mode}: pushFrom refuses before git push runs`, async () => {
