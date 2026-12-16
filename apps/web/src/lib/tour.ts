@@ -222,7 +222,7 @@ const navStep = (nav: keyof typeof NAV_STEPS & string): TourStep => {
 const VIDEO: TourStep = {
   id: 'video',
   title: 'Watch the 3-minute getting-started video',
-  body: 'A short voice-over goes from an empty organization to a team at work: the Get started checklist, a workstation, a project and its repository, a lean team, a first card and a talk with the business analyst, an answer on the Desk, and the board moving by itself. Watch it now, or any time from Help, then take the tour.',
+  body: 'A short voice-over goes from an empty organization to a team at work: the setup page, a workstation, a project and its repository, a lean team, a first card and a talk with the business analyst, an answer on the Desk, and the board moving by itself. Watch it now, or any time from Help, then take the tour.',
   more: 'getting-started#training-video',
   video: true,
   nextLabel: 'Next: take the tour',
@@ -271,7 +271,7 @@ const HELP: TourStep = {
 const DONE: TourStep = {
   id: 'done',
   title: 'You are set',
-  body: 'That is the tour. While your organization is being set up, the Get started button at the bottom of the sidebar lists what is left (project, repository, workstation, team, business analyst) and ticks each step off by itself. Press ? at any time for the shortcuts, or open Help to replay this.',
+  body: 'That is the tour. While your organization is being set up, Setup not finished at the bottom of the sidebar takes you back to the setup page, which shows what is left (this computer, your AI, your code, your first project) and ticks each step off by itself. Press ? at any time for the shortcuts, or open Help to replay this.',
 };
 
 const PLATFORM_STEPS: TourStep[] = [

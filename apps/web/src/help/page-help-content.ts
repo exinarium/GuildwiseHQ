@@ -1577,8 +1577,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'A spoken tutorial of under three minutes, from an empty organization to a team at work, with captions (CC). Each chapter under the video jumps to that part. The same video is the first step of the guided tour.',
       },
       {
-        name: 'Get started checklist',
-        text: 'Shows how far your organization is set up (project, repository, workstation, team, business analyst). Open it, or bring it back if you hid it.',
+        name: 'Finish setting up',
+        text: 'Shows how many of the four setup steps (this computer, your AI, your code, your first project) are done, while any is left. Continue opens the setup page.',
       },
       {
         name: 'Blog tab',

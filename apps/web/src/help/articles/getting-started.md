@@ -1,7 +1,7 @@
 ---
 title: Getting started
-summary: The training video, signing up or in, the guided tour, the Get started checklist, the sidebar, the command palette and keyboard shortcuts.
-keywords: [video, tutorial, training, sign up, login, password, tour, get started, checklist, setup, sidebar, command palette, keyboard shortcuts, help panel, ask devops, privacy, terms, legal]
+summary: The training video, signing up or in, the guided tour, the setup page, the sidebar, the command palette and keyboard shortcuts.
+keywords: [video, tutorial, training, sign up, login, password, tour, get started, setup hub, setup page, setup, sidebar, command palette, keyboard shortcuts, help panel, ask devops, privacy, terms, legal]
 order: 1
 ---
 
@@ -15,7 +15,7 @@ If you want the whole picture first, the **Overview** video is a tour of about t
 
 On the **Help** page, the **Getting started** video is a spoken tutorial of under three minutes. A friendly voice takes you from an empty organization to a team of agents at work while you watch it happen on screen:
 
-1. **The Get started checklist:** a new organization shows **Get started** in the sidebar, with what is left to do. Each step ticks itself off.
+1. **The setup page:** a new organization opens on the setup page, with what is left to do. Each step ticks itself off.
 2. **Add a workstation:** on **Workstations**, **Add a workstation** asks where your agents run, gives you one command to copy and shows the progress live.
 3. **Create a project:** on **Projects**, **New project** with a name and a short key; then add the repository in the project settings.
 4. **Hire a lean team:** on **Agents**, **Hire agent** for each role, with the project selected under **Where may this agent work**. A lean team has seven roles: a business analyst, a planner, an architect, a builder, a pre-reviewer, a reviewer and a tester.
@@ -41,7 +41,7 @@ There are two ways in:
 - **Start your own organization.** If you use a hosted service, click its sign-up button on the website and fill in your organization name, your name, email and a password (12 or more characters), then open the link in the confirmation email. If you run Guildwise HQ yourself, the platform account invites people to start an organization (see the self-hosting guide).
 - **Join with an invitation.** Open the invitation email. It comes from the Owner or an Admin of the organization you join (or from the platform administrator for a new organization). Click the link and choose your name and a password. If you already have an account, sign in instead and confirm.
 
-After you sign in you land in the app, and the guided tour starts. For a new sign-up that is right after the card is saved: until then the tour, the Get started checklist and What's new wait.
+After you sign in you land in the app, and the guided tour starts. For a new sign-up that is right after the card is saved: until then the tour, the setup page and What's new wait.
 
 ## Forgot your password {#forgot-password}
 
@@ -55,21 +55,20 @@ The first time you sign in, Guildwise HQ starts a guided tour. Its **first step 
 
 You can play the tour again any time: open **Help** in the sidebar and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once, and you can watch the video again any time from **Help**. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
 
-## The Get started checklist {#get-started}
+## The setup page {#get-started}
 
-Until your organization is set up, the sidebar shows a **Get started** button with your progress (for example 2/5). Click it for the list:
+A new organization opens on the setup page (`/start`). It takes you through four steps, in order, and remembers where you stopped: leave at any time, and when you come back (or reload) it carries on at the first step that is not done.
 
-1. **Create your first project.**
-2. **Add its repository** (the code repository the agents work in).
-3. **Add a workstation**: the machine that runs your agents. It can be your own computer, a server (VPS) or a GitHub Codespace (see [Workstations and the installer](/help/workstations-and-installer#add-a-workstation) and [Cloud workstations](/help/cloud-workstations)). Its DevOps engineer is hired for you.
-4. **Hire your team**: a business analyst, a builder, a reviewer and a tester (see [Agents](/help/agents#hiring)).
-5. **Talk to the business analyst**: describe something you need, in a chat or an intake, and it turns it into cards (see [Chat with agents](/help/chat-with-agents#asking-the-ba)).
+1. **Connect this computer**: install one app; it checks and fixes everything it needs (see [Workstations and the installer](/help/workstations-and-installer#add-a-workstation)). The terminal installer and the other ways to add a workstation still work.
+2. **Sign in to your AI**: use the Claude, ChatGPT or Gemini plan you already pay for. The sign-in stays on your computer.
+3. **Connect your code**: sign in to GitHub (or another code host) once on your computer. SSH keys and repositories you already added count too.
+4. **Start your first project**: Owners and Admins do this step; for Members it shows "An Owner or Admin does this step."
 
-Each step has a button that opens the right page, with the form already open where there is one. The first two steps are for Owners and Admins; anyone can do the others. You never tick anything yourself: a step shows as done as soon as it is true, whoever did it and wherever. When all five are done the button disappears.
+**Add your phone and watch** is optional: it lets you approve from your phone or wrist, and it never holds the setup up.
 
-Everyone in the organization sees the same progress. Members cannot create projects or add repositories, so those two steps show "An Owner or Admin does this step" for them. Click **Hide this checklist** to put it away; it stays hidden for you on every device. To bring it back, open **Help** and click **Show the checklist**.
+Each step opens the screen that completes it. You never tick anything yourself: a step shows as done as soon as it is true, whoever did it and wherever, with a line of what was set up (for example "Sam’s PC is connected and passed 6 checks."). The page follows along while your computer installs or signs in, so it updates without a reload. A step that is under way shows **Waiting**; a step that went wrong shows **Failed** with what happened and a **Fix** button that opens the screen to try again.
 
-The guided tour mentions the checklist at its last step, so the two do not compete: the tour shows you around, the checklist tells you what is still left to set up.
+When the four are done the page says **You are set up.** and offers **Go to Home**. Until then, **Home** shows a **Finish setting up** card with your progress and **Continue**, and the bottom of the sidebar shows **Setup not finished**; both lead back to the setup page. They disappear once the four steps are done (the optional phone and watch does not count).
 
 ## The sidebar {#the-sidebar}
 
@@ -78,7 +77,7 @@ The left side of the app is split into areas. Each area groups related pages. Fr
 - **Work**: Board (the current project's cards), Backlog (ideas not yet cards), Environments (where a code project's app runs), Research (only on projects with research notes), Desk (questions waiting for you), Intake (tickets from Jira and GitHub; Owner and Admin), Automations (automatic actions), and Projects.
 - **Organization**: Agents, Org chart, CEO (Owner and Admin), Roles & workflows (custom organization design), Workstations (the computers where your agents run), Releases, Integrations, Metrics and Costs (Costs is for Owner and Admin).
 - **Knowledge**: Interests (topics you watch, when switched on), Ledger (decisions and standing orders) and Vaults (Owner and Admin).
-- **Bottom of the sidebar**: the **Get started** button while your organization is being set up, **Settings** (your own account), **Organization** (members, plan, billing and security of the organization) and **Help**. Your name there opens the user menu with theme, **Your settings**, **Help**, **Contact us**, **My requests** and **Log out**.
+- **Bottom of the sidebar**: **Setup not finished** (back to the setup page) while your organization is being set up, **Settings** (your own account), **Organization** (members, plan, billing and security of the organization) and **Help**. Your name there opens the user menu with theme, **Your settings**, **Help**, **Contact us**, **My requests** and **Log out**.
 
 The bar at the top of every page has the search box (the command palette), the **?** button (what is on this page), **Ask DevOps** (see [DevOps and repository hygiene](/help/devops-and-hygiene#devops-engineer)) and **Chat** (see [Chat with agents](/help/chat-with-agents)).
 
