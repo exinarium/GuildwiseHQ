@@ -40,7 +40,11 @@ test.afterAll(async () => {
 });
 
 test('the list API returns the level and its sentence', async () => {
-  const items = (await (await api.get('/api/desk')).json()).items as Array<Record<string, string>>;
+  const items = (await (await api.get('/api/desk')).json()).items as Array<{
+    id: string;
+    level: string;
+    levelText: string;
+  }>;
   const q1 = items.find((i) => i.id === ids.question)!;
   const m = items.find((i) => i.id === ids.merge)!;
   expect(q1.level).toBe('routine');
@@ -83,8 +87,13 @@ for (const [name, size] of [
 }
 
 test('a forged level in an answer does not change the level', async () => {
-  await api.post(`/api/desk/${ids.merge}/dismiss`, { data: { level: 'routine', subkind: 'x', levelText: 'Routine' } });
-  const items = (await (await api.get('/api/desk?status=all')).json()).items as Array<Record<string, string>>;
+  await api.post(`/api/desk/${ids.merge}/dismiss`, {
+    data: { level: 'routine', subkind: 'x', levelText: 'Routine' },
+  });
+  const items = (await (await api.get('/api/desk?status=all')).json()).items as Array<{
+    id: string;
+    level: string;
+  }>;
   const m = items.find((i) => i.id === ids.merge);
   if (m) expect(m.level).toBe('passkey');
 });
