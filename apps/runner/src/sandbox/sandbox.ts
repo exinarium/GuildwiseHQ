@@ -286,12 +286,6 @@ export function sandboxFor(paths: RunnerPaths, agentId: string, account?: string
 }
 
 /**
- * Creates `agents/<id>/{home,claude,scratch,tmp}` and the agent's `.gitconfig` (idempotent; rewritten every time).
- * Commits made in the sandbox carry `identity`, the one the runner resolved for the project (backlog #65: the owner's
- * own name, never the agent's or the product's). Without an identity the file has no `[user]` section, so git refuses
- * to commit. `_agentName` is kept for callers; it is not written anywhere a client could see.
- */
-/**
  * An empty or half-made `.git` folder at the root of an agent folder makes Claude Code's sandbox fail every Bash call
  * (it binds `.git` read-only and must create a `.git/hooks` mount point inside it). Best effort, never throws:
  * a `.git` without HEAD is removed when empty or moved aside; a repository without `hooks` gets an empty one.
@@ -328,6 +322,12 @@ async function repairBrokenGit(roots: string[], log?: Logger): Promise<void> {
   }
 }
 
+/**
+ * Creates `agents/<id>/{home,claude,scratch,tmp}` and the agent's `.gitconfig` (idempotent; rewritten every time).
+ * Commits made in the sandbox carry `identity`, the one the runner resolved for the project (backlog #65: the owner's
+ * own name, never the agent's or the product's). Without an identity the file has no `[user]` section, so git refuses
+ * to commit. `_agentName` is kept for callers; it is not written anywhere a client could see.
+ */
 export async function ensureSandbox(
   paths: RunnerPaths,
   agentId: string,
