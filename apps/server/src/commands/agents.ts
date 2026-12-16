@@ -189,16 +189,28 @@ export async function suggestNames(
     ),
   );
   const pool = NAMES[(theme ?? 'default').toLowerCase()] ?? NAMES.default ?? [];
-  const out = pool.filter((n) => !used.has(n.toLowerCase())).slice(0, count);
-  // Out of fresh names: derive numbered variants.
-  for (let i = 2; out.length < count; i++) {
-    for (const base of pool) {
-      const candidate = `${base} ${i}`;
-      if (!used.has(candidate.toLowerCase())) out.push(candidate);
-      if (out.length >= count) break;
+  const out: string[] = [];
+  while (out.length < count) out.push(nextFreeName(used, pool));
+  return out;
+}
+
+/** The next name of the pool not in `taken` (lower case), else a numbered variant; the pick is added to `taken`. */
+export function nextFreeName(taken: Set<string>, pool: string[] = NAMES.default ?? []): string {
+  for (const n of pool) {
+    if (!taken.has(n.toLowerCase())) {
+      taken.add(n.toLowerCase());
+      return n;
     }
   }
-  return out;
+  for (let i = 2; ; i++) {
+    for (const base of pool) {
+      const candidate = `${base} ${i}`;
+      if (!taken.has(candidate.toLowerCase())) {
+        taken.add(candidate.toLowerCase());
+        return candidate;
+      }
+    }
+  }
 }
 
 /** Roles a role-less check still knows to be refused (the DevOps engineer, the CEO): no permissions needed. */
