@@ -176,7 +176,7 @@ describe('the app shell on a phone', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/desk');
     expect(screen.getByTestId('tab-desk')).toHaveAttribute('aria-current', 'page');
     await user.click(screen.getByTestId('tab-team'));
-    expect(screen.getByTestId('where')).toHaveTextContent('/agents');
+    expect(screen.getByTestId('where')).toHaveTextContent('/team');
     expect(screen.getByTestId('tab-team')).toHaveAttribute('aria-current', 'page');
     await user.click(screen.getByTestId('tab-projects'));
     expect(screen.getByTestId('where')).toHaveTextContent('/projects');
@@ -223,7 +223,7 @@ describe('the app shell on a phone', () => {
     expect(within(menu).getByTestId('health-line')).toBeInTheDocument();
     expect(within(menu).getByRole('button', { name: /sign out/i })).toBeInTheDocument();
     await user.click(within(menu).getByRole('link', { name: 'Team' }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/agents');
+    expect(screen.getByTestId('where')).toHaveTextContent('/team');
     expect(screen.queryByRole('dialog', { name: 'Main menu' })).not.toBeInTheDocument();
   });
 
@@ -282,7 +282,7 @@ describe('the phone app frame', () => {
     expect(screen.getByTestId('mobile-topbar')).not.toHaveClass('sticky');
   });
 
-  it.each(['/desk', '/projects', '/cards/TOY-3', '/agents'])(
+  it.each(['/desk', '/projects', '/cards/TOY-3', '/agents', '/team'])(
     'has the same structure on %s, with no padding for the tab bar',
     async (path) => {
       mount(path);

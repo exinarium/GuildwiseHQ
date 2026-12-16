@@ -274,6 +274,8 @@ const KIND_LEVEL: Record<DeskItemKind, DeskLevelReason> = {
   rating: 'notice',
   approval: 'unlisted',
   alert: 'unlisted',
+  // a tool install is read by `toolReason` before this table; the row only keeps the Record whole
+  tool: 'untrusted_tool',
 };
 
 /** What the server knows about an item, read from its own row (never from a request). */

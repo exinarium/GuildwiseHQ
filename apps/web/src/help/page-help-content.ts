@@ -630,6 +630,22 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'projects#creating-a-project',
   },
+  '/team': {
+    title: 'Team',
+    intro:
+      'What each agent is doing now, what Ada suggests and whether your AI plan can carry more. Hire an agent with a role, a name and a project.',
+    controls: [
+      {
+        name: 'Hire',
+        text: 'Pick a role, a name and the project it works on. Under Model, effort, computer you can change the model, the effort and the computer; otherwise Ada picks them.',
+      },
+      {
+        name: 'Manage the team',
+        text: 'Open the full agent board: fire, pause, move, change roles and models, and hire from a pack.',
+      },
+    ],
+    article: 'agents#hiring',
+  },
   '/agents': {
     title: 'Agents',
     intro:

@@ -259,3 +259,4 @@ export function aiSeatsOf(
   const labels = new Set(all.map((a) => a.label));
   return { state: 'known', seats, label: labels.size === 1 ? [...labels][0]! : 'AI' };
 }
+export * from './capacity.ts';
