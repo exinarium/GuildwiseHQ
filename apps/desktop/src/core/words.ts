@@ -25,6 +25,10 @@ export const WORDS = {
   notInstalled: 'Guildwise is not set up yet.', // undrawn
   failedStartup: 'It stopped itself at start-up because a check failed. Open the list below.', // undrawn
   failedOther: 'It stopped with an error.', // undrawn
+  installFailed: 'Setting up this computer did not finish.', // undrawn
+  badCode: 'Check the server address and the pairing code.', // undrawn
+  runnerNoAnswer: 'The runner did not answer.', // undrawn
+  trayNoteLinux: 'Closing this window keeps Guildwise running in the system tray.', // undrawn
   start: 'Start',
   stop: 'Stop',
   restart: 'Restart',
