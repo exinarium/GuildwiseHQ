@@ -1,4 +1,9 @@
-import { type RunnerPairResponse, RunnerPairResponseSchema } from '@aom/shared';
+import {
+  type OfficeReason,
+  OfficeReasonSchema,
+  type RunnerPairResponse,
+  RunnerPairResponseSchema,
+} from '@aom/shared';
 import { loadConfig } from './config.ts';
 import {
   type AddPairingResult,
@@ -27,6 +32,27 @@ export class RelinkRefusedError extends Error {
   }
 }
 
+/** The pair request's office fields (`mode`, `officeReason`); nothing for a full pairing, so older servers see no change. */
+export function officePairFields(office?: { reason?: OfficeReason }): {
+  mode?: 'office';
+  officeReason?: OfficeReason;
+} {
+  return office ? { mode: 'office', ...(office.reason ? { officeReason: office.reason } : {}) } : {};
+}
+
+/** Reads `--office` and `--office-reason` of `pair`: undefined for a full pairing; a reason without `--office` is refused. */
+export function parseOfficeFlags(o: { office?: boolean; officeReason?: string }): { reason?: OfficeReason } | undefined {
+  if (!o.office) {
+    if (o.officeReason) throw new Error('--office-reason needs --office');
+    return undefined;
+  }
+  if (o.officeReason === undefined) return {};
+  const r = OfficeReasonSchema.safeParse(o.officeReason);
+  if (!r.success)
+    throw new Error(`--office-reason must be one of ${OfficeReasonSchema.options.join(', ')}`);
+  return { reason: r.data };
+}
+
 /** What a new workstation means, in the words the installer and the CLI show before asking. */
 export const NEW_WORKSTATION_CONSEQUENCES =
   "A NEW workstation is created: it gets its own new DevOps engineer with every DevOps switch off, and this computer's DevOps grant has to be given again. The old workstation stops working on this computer; when you unlink it on the Workstations page its DevOps engineer is retired.";
@@ -40,6 +66,8 @@ export interface PairInput {
   mock?: boolean;
   newWorkstation?: boolean;
   fetch?: typeof fetch;
+  /** Office work only: told to the server in the body and written to the config. */
+  office?: { reason?: OfficeReason };
 }
 
 export interface PairOutput {
@@ -72,6 +100,7 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       ...input.body,
+      ...officePairFields(input.office),
       ...(previous ? { previous } : {}),
       ...(input.newWorkstation ? { newWorkstation: true } : {}),
     }),
@@ -102,6 +131,7 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
     workstationId: paired.workstationId,
     runnerToken: paired.runnerToken,
     mock: !!input.mock,
+    ...(input.office ? { mode: 'office' as const, ...(input.office.reason ? { officeReason: input.office.reason } : {}) } : {}),
   });
   return { paired, added, ...(prev ? { previous: prev } : {}) };
 }

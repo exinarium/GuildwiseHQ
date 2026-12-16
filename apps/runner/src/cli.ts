@@ -59,7 +59,12 @@ import { JiraIntegration } from './integrations/jira.ts';
 import { isFailure, type Outcome } from './integrations/types.ts';
 import { createLogger } from './log.ts';
 import { changeOrgFolder, ORG_ID_RE } from './org-folder.ts';
-import { NEW_WORKSTATION_CONSEQUENCES, pairWithServer, RelinkRefusedError } from './pair-request.ts';
+import {
+  NEW_WORKSTATION_CONSEQUENCES,
+  pairWithServer,
+  parseOfficeFlags,
+  RelinkRefusedError,
+} from './pair-request.ts';
 import {
   entryConfigPath,
   entryDir,
@@ -154,9 +159,14 @@ async function pair(opts: {
   dataDir?: string;
   mock?: boolean;
   newWorkstation?: boolean;
+  office?: boolean;
+  officeReason?: string;
 }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   const name = opts.name ?? hostname();
+  const office = parseOfficeFlags(opts);
+  if (office && platform() !== 'win32')
+    throw new Error('Office work only is for Windows PCs that cannot run the Linux feature.');
   const body = RunnerPairRequestSchema.parse({
     code: opts.code,
     name,
@@ -179,6 +189,7 @@ async function pair(opts: {
       body,
       mock: mockEnabled(opts.mock),
       ...(opts.newWorkstation ? { newWorkstation: true } : {}),
+      ...(office ? { office } : {}),
     });
   } catch (err) {
     if (err instanceof RelinkRefusedError) {
@@ -211,7 +222,9 @@ async function pair(opts: {
       `${r.replaced ? 'Replaced the earlier pairing for' : 'Added next to the existing pairings:'} ${r.entry.id} (${r.count} pairing${r.count === 1 ? '' : 's'} on this machine; the others are untouched). A running runner starts it within a few seconds.`,
     );
   console.log(
-    'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
+    office
+      ? 'Office work only: business agents on an AI API key, no files and no shell. Next: `guildwise-runner start`, then enter the key on the page it opens.'
+      : 'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
   );
 }
 
@@ -1665,6 +1678,11 @@ export function buildProgram(): Command {
       '--new-workstation',
       'pair as a NEW workstation even when the link cannot re-link the one this computer is paired as (another account, or it was unlinked)',
     )
+    .option(
+      '--office',
+      'office work only (Windows without the Linux feature): business agents on an AI API key, no files, no shell, no code work',
+    )
+    .option('--office-reason <reason>', 'why the Linux feature cannot run: no_admin, virtualization_off or linux_feature_failed')
     .option(...dataDirOpt)
     .action(pair);
   program

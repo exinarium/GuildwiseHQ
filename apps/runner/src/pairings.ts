@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import type { OfficeReason } from '@aom/shared';
 import { z } from 'zod';
 import { loadConfig, type RunnerConfig, RunnerConfigSchema, saveConfig } from './config.ts';
 import { clearUnpairedState } from './unpaired.ts';
@@ -161,6 +162,9 @@ export interface AddPairingInput {
   workstationId: string;
   runnerToken: string;
   mock?: boolean;
+  /** Office work only (native Windows, no Linux feature). Absent: full, which also ends an earlier office mode (the upgrade). */
+  mode?: 'full' | 'office';
+  officeReason?: OfficeReason;
 }
 
 export interface AddPairingResult {
@@ -210,8 +214,11 @@ export function addPairing(root: string, input: AddPairingInput): AddPairingResu
     previous = first ? readLegacyConfig(root) : inheritedSettings(root, index);
     index.pairings.push(entry);
   }
+  const { officeReason: _oldReason, ...kept } = previous;
   const config = RunnerConfigSchema.parse({
-    ...previous,
+    ...kept,
+    mode: input.mode ?? 'full',
+    ...(input.mode === 'office' && input.officeReason ? { officeReason: input.officeReason } : {}),
     serverUrl,
     workstationId: input.workstationId,
     runnerToken: input.runnerToken,
