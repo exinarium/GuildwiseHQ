@@ -64,7 +64,7 @@ describe('code kept on a computer', () => {
     const repo = (
       await q('SELECT local_workstation_id, remote_url FROM project_repos WHERE project_id=$1', [projectId])
     )[0];
-    expect(repo.local_workstation_id).toBe(w.workstationId);
+    expect(repo?.local_workstation_id).toBe(w.workstationId);
 
     // a pull request is never how this work lands
     const done = await effectiveCompletion(w.t.app.ctx.pool, {
