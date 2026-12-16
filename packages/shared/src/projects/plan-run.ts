@@ -3,7 +3,13 @@
  * model runs on the user's computer; the runner answers with a checked plan, a question, or a failure.
  */
 import { z } from 'zod';
-import { PlanExchangeSchema, PlanFactsSchema, PlanQuestionSchema, PLAN_STARTING_POINTS, ProjectPlanSchema } from './plan.ts';
+import {
+  PLAN_STARTING_POINTS,
+  PlanExchangeSchema,
+  PlanFactsSchema,
+  PlanQuestionSchema,
+  ProjectPlanSchema,
+} from './plan.ts';
 
 /** Announced by a runner that can draft a project plan. */
 export const PROJECT_PLAN_CAPABILITY = 'project-plan:1';

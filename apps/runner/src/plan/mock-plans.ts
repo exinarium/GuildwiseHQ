@@ -57,7 +57,10 @@ const RESEARCH: Proposal = {
   name: 'Weekly research digest',
   key: 'DIGEST',
   builtWith: {
-    pick: { id: 'no-code-research', reason: 'Research cards answer each question with sources; no code needed.' },
+    pick: {
+      id: 'no-code-research',
+      reason: 'Research cards answer each question with sources; no code needed.',
+    },
     alternatives: [
       { id: 'no-code-feed', reason: 'Choose it if you only want what is new, on a schedule.' },
       { id: 'astro', reason: 'Choose it if you want to publish the digest as a website.' },

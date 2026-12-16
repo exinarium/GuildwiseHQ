@@ -45,7 +45,10 @@ export type AnswerPlanQuestionRequest = z.infer<typeof AnswerPlanQuestionRequest
 export const EditPlanRequestSchema = z.strictObject({ version: z.number().int(), plan: ProjectPlanSchema });
 export type EditPlanRequest = z.infer<typeof EditPlanRequestSchema>;
 
-export const RedraftPlanRequestSchema = z.strictObject({ version: z.number().int(), source: PlanSourceSchema });
+export const RedraftPlanRequestSchema = z.strictObject({
+  version: z.number().int(),
+  source: PlanSourceSchema,
+});
 export type RedraftPlanRequest = z.infer<typeof RedraftPlanRequestSchema>;
 
 export const StartFromPlanRequestSchema = z.strictObject({ version: z.number().int() });

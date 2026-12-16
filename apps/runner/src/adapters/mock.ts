@@ -95,7 +95,9 @@ export class MockAdapter implements RuntimeAdapter {
       : (scriptedReply(input.message, input.agent.name) ??
         `[mock] ${input.agent.name} heard: ${input.message} (turn ${turn})`);
     const firstMs =
-      planning && input.message.includes('[mock:slow]') ? Number(process.env.AOM_MOCK_STEP_MS ?? 1000) * 3 : 0;
+      planning && input.message.includes('[mock:slow]')
+        ? Number(process.env.AOM_MOCK_STEP_MS ?? 1000) * 3
+        : 0;
     const tokenMs = planning ? 0 : Number(process.env.AOM_MOCK_CHAT_TOKEN_MS ?? 40);
     const usage: Usage = {
       inputTokens: input.message.length,
@@ -111,7 +113,8 @@ export class MockAdapter implements RuntimeAdapter {
     async function* gen(): AsyncGenerator<RuntimeEvent> {
       try {
         yield { kind: 'session', runtimeSessionId: sessionId };
-        for (let waited = 0; waited < firstMs && !stopped; waited += 50) await new Promise((r) => setTimeout(r, 50));
+        for (let waited = 0; waited < firstMs && !stopped; waited += 50)
+          await new Promise((r) => setTimeout(r, 50));
         for (const word of reply.split(/(?<= )/)) {
           if (stopped) break;
           await new Promise((r) => setTimeout(r, tokenMs));

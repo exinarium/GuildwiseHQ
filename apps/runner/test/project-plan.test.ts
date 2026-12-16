@@ -7,7 +7,7 @@ import { MockRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { renderPlanPrompt } from '../src/plan/instructions.ts';
 import { MOCK_PLAN_QUESTION } from '../src/plan/mock-plans.ts';
-import { parsePlanAnswer, PlanRuns, planResultFromText, runPlan } from '../src/plan/plan.ts';
+import { PlanRuns, parsePlanAnswer, planResultFromText, runPlan } from '../src/plan/plan.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -76,7 +76,10 @@ describe('project.plan with the mock runtime', () => {
   });
 
   it('an answer that is not a plan is a failure, never part of a plan', async () => {
-    const r = await runPlan(setup(), payload({ source: { kind: 'sentence', text: 'A booking site [mock:bad-plan]' } }));
+    const r = await runPlan(
+      setup(),
+      payload({ source: { kind: 'sentence', text: 'A booking site [mock:bad-plan]' } }),
+    );
     expect(r).toMatchObject({ outcome: 'failed', code: 'bad_output' });
     expect('plan' in r).toBe(false);
   });
@@ -126,14 +129,17 @@ describe('project.plan with the mock runtime', () => {
   });
 });
 
-describe('parsing Ada\'s answer', () => {
+describe("parsing Ada's answer", () => {
   it('needs the marker, JSON and the right shape', () => {
     expect(parsePlanAnswer('no marker')).toBeNull();
     expect(parsePlanAnswer('===PLAN-JSON===\n{not json')).toBeNull();
     expect(parsePlanAnswer('===PLAN-JSON===\n{"kind":"plan","name":"x"}')).toBeNull();
-    expect(parsePlanAnswer('===PLAN-JSON===\n```json\n{"kind":"question","question":"I need to know more."}\n```'))
-      .toEqual({ kind: 'question', question: 'I need to know more.' });
-    expect(planResultFromText(payload(), '===PLAN-JSON===\n{"kind":"question","question":"What?"}')).toMatchObject({
+    expect(
+      parsePlanAnswer('===PLAN-JSON===\n```json\n{"kind":"question","question":"I need to know more."}\n```'),
+    ).toEqual({ kind: 'question', question: 'I need to know more.' });
+    expect(
+      planResultFromText(payload(), '===PLAN-JSON===\n{"kind":"question","question":"What?"}'),
+    ).toMatchObject({
       outcome: 'failed',
       code: 'bad_output',
     });
@@ -143,7 +149,13 @@ describe('parsing Ada\'s answer', () => {
     const text = renderPlanPrompt(
       payload({
         exchanges: [{ question: 'I need to know who uses it.', answer: 'Customers' }],
-        facts: { workstationId: WS, computerName: 'Studio', repoOwner: null, takenKeys: ['WEB'], seats: null },
+        facts: {
+          workstationId: WS,
+          computerName: 'Studio',
+          repoOwner: null,
+          takenKeys: ['WEB'],
+          seats: null,
+        },
       }),
     );
     expect(text).toContain('<!--project-plan-->');

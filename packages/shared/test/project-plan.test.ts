@@ -19,7 +19,13 @@ import {
 
 const WS = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d01';
 const REQ = '5b1c3a77-0d0e-4c41-9e83-6b3f0f2a1c22';
-const facts: PlanFacts = { workstationId: WS, computerName: 'Studio', repoOwner: 'acme', takenKeys: [], seats: 3 };
+const facts: PlanFacts = {
+  workstationId: WS,
+  computerName: 'Studio',
+  repoOwner: 'acme',
+  takenKeys: [],
+  seats: 3,
+};
 
 const booking: AdaPlanProposal = {
   kind: 'plan',
@@ -64,7 +70,10 @@ describe('ProjectPlanSchema', () => {
     const one = { ...p, builtWith: { ...p.builtWith, alternatives: [p.builtWith.alternatives[0]] } };
     const three = {
       ...p,
-      builtWith: { ...p.builtWith, alternatives: [...p.builtWith.alternatives, { id: 'rails', reason: 'x' }] },
+      builtWith: {
+        ...p.builtWith,
+        alternatives: [...p.builtWith.alternatives, { id: 'rails', reason: 'x' }],
+      },
     };
     expect(ProjectPlanSchema.safeParse(one).success).toBe(false);
     expect(ProjectPlanSchema.safeParse(three).success).toBe(false);
@@ -93,13 +102,17 @@ describe('ProjectPlanSchema', () => {
   it('rejects tools that do not match the stack', () => {
     const p = plan();
     expect(ProjectPlanSchema.safeParse({ ...p, tools: [] }).success).toBe(false);
-    expect(ProjectPlanSchema.safeParse({ ...p, tools: [{ id: 'python', install: true }] }).success).toBe(false);
+    expect(ProjectPlanSchema.safeParse({ ...p, tools: [{ id: 'python', install: true }] }).success).toBe(
+      false,
+    );
   });
 
   it('rejects an extra field such as a token', () => {
     expect(ProjectPlanSchema.safeParse({ ...plan(), token: 'abc' }).success).toBe(false);
     const p = plan();
-    expect(ProjectPlanSchema.safeParse({ ...p, repository: { ...p.repository, password: 'x' } }).success).toBe(false);
+    expect(
+      ProjectPlanSchema.safeParse({ ...p, repository: { ...p.repository, password: 'x' } }).success,
+    ).toBe(false);
   });
 
   it('rejects text that looks like a secret', () => {
@@ -135,7 +148,9 @@ describe('ProjectPlanSchema', () => {
 
   it('edits are checked with the same schema', () => {
     expect(EditPlanRequestSchema.safeParse({ version: 1, plan: plan() }).success).toBe(true);
-    expect(EditPlanRequestSchema.safeParse({ version: 1, plan: { ...plan(), key: '1AB' } }).success).toBe(false);
+    expect(EditPlanRequestSchema.safeParse({ version: 1, plan: { ...plan(), key: '1AB' } }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -146,8 +161,11 @@ describe('the question', () => {
     expect(PlanQuestionSchema.safeParse('I need to know').success).toBe(false);
     expect(AdaPlanAnswerSchema.safeParse({ kind: 'question', question: 'What is it?' }).success).toBe(false);
     expect(
-      ProjectPlanRunResultSchema.safeParse({ outcome: 'question', requestId: REQ, question: 'I need to know more.' })
-        .success,
+      ProjectPlanRunResultSchema.safeParse({
+        outcome: 'question',
+        requestId: REQ,
+        question: 'I need to know more.',
+      }).success,
     ).toBe(true);
   });
 });
@@ -179,7 +197,10 @@ describe('completePlan', () => {
   it('refuses an unknown crew, an unknown stack and an invalid key', () => {
     expect(completePlan({ ...booking, crew: { preset: 'army', reason: 'x' } }, facts).ok).toBe(false);
     expect(
-      completePlan({ ...booking, builtWith: { ...booking.builtWith, pick: { id: 'cobol', reason: 'x' } } }, facts).ok,
+      completePlan(
+        { ...booking, builtWith: { ...booking.builtWith, pick: { id: 'cobol', reason: 'x' } } },
+        facts,
+      ).ok,
     ).toBe(false);
     expect(completePlan({ ...booking, key: '9' }, facts).ok).toBe(false);
   });

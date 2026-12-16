@@ -71,7 +71,11 @@ export const PlanBuiltWithSchema = z.strictObject({
 export const PlanRepoNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/);
 export const PlanRepositorySchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('new'), owner: z.string().max(100).nullable(), name: PlanRepoNameSchema }),
-  z.strictObject({ kind: z.literal('existing'), remote: z.string().min(1).max(300), name: z.string().min(1).max(200) }),
+  z.strictObject({
+    kind: z.literal('existing'),
+    remote: z.string().min(1).max(300),
+    name: z.string().min(1).max(200),
+  }),
   z.strictObject({ kind: z.literal('local'), name: PlanRepoNameSchema }),
   /** A project with no code. */
   z.strictObject({ kind: z.literal('none') }),
@@ -102,7 +106,12 @@ type PlanShape = z.infer<typeof ProjectPlanShape>;
 
 /** Text fields of a plan, for the secret check. */
 function planTexts(p: PlanShape): string[] {
-  const out = [p.name, p.builtWith.pick.reason, ...p.builtWith.alternatives.map((a) => a.reason), p.crew.reason];
+  const out = [
+    p.name,
+    p.builtWith.pick.reason,
+    ...p.builtWith.alternatives.map((a) => a.reason),
+    p.crew.reason,
+  ];
   for (const c of p.firstCards) out.push(c.title, c.description);
   if (p.repository.kind === 'existing') out.push(p.repository.remote, p.repository.name);
   return out;
@@ -115,21 +124,29 @@ export function planTextHasSecret(text: string): boolean {
 
 /** The rules every plan (Ada's and each edit) must pass beyond its shape. */
 export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
-  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+  const issue = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: 'custom', path, message });
   const bw = p.builtWith;
   const ids = [bw.pick.id, ...bw.alternatives.map((a) => a.id)];
   ids.forEach((id, i) => {
     if (!builtWithOption(id))
-      issue(['builtWith', i === 0 ? 'pick' : 'alternatives', ...(i === 0 ? [] : [i - 1]), 'id'], 'unknown stack');
+      issue(
+        ['builtWith', i === 0 ? 'pick' : 'alternatives', ...(i === 0 ? [] : [i - 1]), 'id'],
+        'unknown stack',
+      );
   });
   if (new Set(ids).size !== ids.length) issue(['builtWith', 'alternatives'], 'the alternatives must differ');
   const chosen = builtWithOption(bw.chosen);
   if (!chosen) issue(['builtWith', 'chosen'], 'unknown stack');
   if (chosen && chosen.noCode !== (p.repository.kind === 'none'))
-    issue(['repository'], chosen.noCode ? 'a project with no code has no repository' : 'a repository is needed');
+    issue(
+      ['repository'],
+      chosen.noCode ? 'a project with no code has no repository' : 'a repository is needed',
+    );
   if (p.repository.kind === 'existing') {
     const err = remoteUrlError(p.repository.remote, false);
-    if (err || /\/\/[^/@]*@/.test(p.repository.remote)) issue(['repository', 'remote'], err ?? 'no sign-in in the address');
+    if (err || /\/\/[^/@]*@/.test(p.repository.remote))
+      issue(['repository', 'remote'], err ?? 'no sign-in in the address');
   }
   const want = toolsForBuiltWith(bw.chosen).map((t) => t.id);
   if (p.tools.length !== want.length || p.tools.some((t, i) => t.id !== want[i]))
@@ -236,7 +253,11 @@ export function completePlan(answer: AdaPlanProposal, facts: PlanFacts): Complet
  * Changes the Built with choice and keeps the rest consistent: the tools follow the stack, and the repository switches
  * to or from "none" when the stack has no code.
  */
-export function withBuiltWith(plan: ProjectPlan, id: string, facts?: { repoOwner: string | null }): ProjectPlan {
+export function withBuiltWith(
+  plan: ProjectPlan,
+  id: string,
+  facts?: { repoOwner: string | null },
+): ProjectPlan {
   const opt = builtWithOption(id);
   if (!opt) return plan;
   const keepInstall = new Map(plan.tools.map((t) => [t.id, t.install]));
