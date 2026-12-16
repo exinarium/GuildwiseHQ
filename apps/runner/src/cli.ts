@@ -25,7 +25,6 @@ import {
   unregisterAccount,
 } from './adapters/claude-account-provision.ts';
 import { displayDir, expandHome } from './adapters/claude-accounts.ts';
-import { sandboxDoctorLines, sandboxState } from './adapters/claude-policy.ts';
 import {
   type AppsConnectOptions,
   appProviderOf,
@@ -34,12 +33,11 @@ import {
   readAppKey,
   readHiddenPem,
 } from './apps/cli.ts';
-import { probeBwrap } from './box/bwrap.ts';
-import { t12Warning } from './box/t12.ts';
-import { declaredPorts, readShmContainers, shmDoctorLines, shmSockets } from './box/test-service-shm.ts';
-import { loadConfig, type RunnerConfig, RunnerConfigSchema, saveConfig } from './config.ts';
+import { loadConfig, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { requestRotatedToken } from './connection/rotate.ts';
+import { realDoctorProbes } from './doctor/probes.ts';
+import { evaluateDoctor, exitCodeOf, renderJson, renderText } from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
 import { AzureDevOpsForge, defaultHost, FileTokenStore, gitConnections } from './forge/index.ts';
@@ -50,10 +48,7 @@ import {
   statusTokenStatusLines,
 } from './forge/status-token-cli.ts';
 import { FileStatusTokenStore } from './forge/status-tokens.ts';
-import { gitVersion } from './git/git.ts';
 import { scanAllRepos, withRemote } from './git/repo-scan.ts';
-import { connectionLine } from './health/connection.ts';
-import { caLine, healthFetch, loadInstanceCa, tlsHint } from './health/instance-ca.ts';
 import { readReadiness, SETTLE_DEFAULTS, waitReady } from './health/readiness.ts';
 import { installErrorHandlers } from './health/runner-error.ts';
 import { RunnerHost } from './host.ts';
@@ -80,7 +75,6 @@ import { defaultAuthority } from './policy/authority.ts';
 import { ceoTurn, defaultCliDeps, registerPolicyCommands } from './policy/cli.ts';
 import {
   applyDockerEnv,
-  daemonSocket,
   dockerChoiceNotice,
   missingDockerSocket,
   readDockerChoice,
@@ -88,19 +82,12 @@ import {
 } from './policy/docker-env.ts';
 import { HeldStore } from './policy/held.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
-import {
-  daemonIsRootless,
-  decideStartup,
-  probeHost,
-  STARTUP_REFUSED_EXIT,
-  trustedDockerCli,
-} from './policy/startup.ts';
+import { decideStartup, probeHost, STARTUP_REFUSED_EXIT } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
 import { addRelayIntegration, removeRelayIntegration } from './relay/config.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-token-cli.ts';
 import { FileReviewerTokenStore } from './review/reviewer-tokens.ts';
-import { probeLocalPort, type TestServicesSeen } from './sandbox/test-services.ts';
 import { fileKeyOf, RunnerKeys } from './secrets/keys.ts';
 import { legacyDockerNote, removeLegacySudoVault } from './secrets/legacy-sudo.ts';
 import { registerSecret } from './secrets/redact.ts';
@@ -114,12 +101,10 @@ import {
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import { writeOffers } from './setup/offers.ts';
 import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
-import { clamdClient } from './storage/scan.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
 import { realExecutor } from './toolchain/exec.ts';
-import { EXTRAS, installExtra, isExtraId, keepingToolPin, ytDlpDoctorLines } from './toolchain/extras.ts';
-import { PgpTool } from './toolchain/pgp-verify.ts';
+import { EXTRAS, installExtra, isExtraId, keepingToolPin } from './toolchain/extras.ts';
 import { preparePairing } from './up.ts';
 import { detectServiceMode, scheduleRestart } from './update/apply.ts';
 import { readInstalledBuild } from './update/build.ts';
@@ -604,18 +589,6 @@ function unpair(selector: string, opts: { dataDir?: string; purge?: boolean }): 
   );
 }
 
-/** The local test services the running runner recorded in its status file (none: an old or stopped runner). */
-function recordedTestServices(statusFile: string): Record<string, TestServicesSeen> | undefined {
-  try {
-    const s = JSON.parse(readFileSync(statusFile, 'utf8')) as {
-      testServices?: Record<string, TestServicesSeen>;
-    };
-    return s.testServices && typeof s.testServices === 'object' ? s.testServices : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Whether the runner of this status file is alive and connected. */
 export function runnerConnected(statusFile: string): boolean {
   try {
@@ -665,7 +638,7 @@ async function ready(opts: {
   process.exitCode = code;
 }
 
-async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<void> {
+async function doctor(opts: { dataDir?: string; pairing?: string; json?: boolean }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   let paths = runnerPaths(root);
   let others: PairingEntry[] = [];
@@ -676,224 +649,27 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
   } catch {
     // not paired: the config check below reports it
   }
-  let failed = false;
-  const line = (ok: boolean | 'warn', name: string, detail: string) => {
-    if (ok === false) failed = true;
-    console.log(`${ok === true ? 'ok  ' : ok === 'warn' ? 'warn' : 'FAIL'}  ${name}: ${detail}`);
-  };
-  const nodeMajor = Number(process.versions.node.split('.')[0]);
-  line(nodeMajor >= 22, 'node', process.version);
-  const g = await gitVersion();
-  line(
-    !!g && (g.major > 2 || (g.major === 2 && g.minor >= 40)),
-    'git',
-    g ? `${g.raw} (need >= 2.40)` : 'not found',
-  );
-
-  let config: RunnerConfig | undefined;
+  const probes = realDoctorProbes({ root, paths, others });
+  if (!opts.json) {
+    const evals = await evaluateDoctor(probes);
+    for (const l of renderText(evals)) console.log(l);
+    if (exitCodeOf(evals) === 1) process.exitCode = 1;
+    return;
+  }
+  // --json: one JSON document on stdout; anything the checks print on the way goes to stderr
+  const saved = { log: console.log, info: console.info, debug: console.debug };
+  const toStderr = (...a: unknown[]) => console.error(...a);
+  console.log = toStderr;
+  console.info = toStderr;
+  console.debug = toStderr;
+  let evals: Awaited<ReturnType<typeof evaluateDoctor>>;
   try {
-    config = loadConfig(paths.config);
-    line(true, 'config', paths.config);
-  } catch (err) {
-    line(false, 'config', err instanceof Error ? err.message : String(err));
+    evals = await evaluateDoctor(probes);
+  } finally {
+    Object.assign(console, saved);
   }
-  if (config?.uploadScan.enabled) {
-    const addr = config.uploadScan.clamd;
-    let up = false;
-    try {
-      up = await clamdClient(addr).ping(3000);
-    } catch {
-      // an address that does not parse is reported as not reachable
-    }
-    line(up, 'clamd', up ? `clamd reachable at ${addr}` : `clamd not reachable at ${addr}`);
-  }
-  {
-    const r = chromiumPdfRenderer();
-    const st = await r.status();
-    await r.close();
-    line(st.ready ? true : 'warn', 'PDF renderer', pdfStatusText(st));
-    const old = join(paths.root, 'browsers');
-    if (existsSync(old)) line(true, 'PDF renderer', `${old} is no longer used and can be removed`);
-  }
-  {
-    const conn = connectionLine(paths.status);
-    if (conn) line(conn.ok, 'server connection', conn.detail);
-  }
-  const claudeBin = config?.runtimes['claude-code'].bin ?? 'claude';
-  const c = await execa(claudeBin, ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
-  );
-  line(
-    c && c.exitCode === 0 ? true : 'warn',
-    'claude',
-    c && c.exitCode === 0
-      ? String(c.stdout).trim()
-      : `\`${claudeBin}\` not found (only needed for the claude-code runtime)`,
-  );
-  const sbCfg = config?.runtimes['claude-code'] ?? RunnerConfigSchema.shape.runtimes.parse({})['claude-code'];
-  // Handoff checks (GWP-248): probe each declared loopback service now, from outside any sandbox (1 s each).
-  const recorded = recordedTestServices(paths.status);
-  const live = recorded
-    ? Object.fromEntries(
-        await Promise.all(
-          Object.entries(recorded).map(async ([k, v]) => [
-            k,
-            {
-              ...v,
-              decisions: await Promise.all(
-                (v.decisions ?? []).map(async (d) => ({
-                  ...d,
-                  answering: await probeLocalPort(d.host, d.port).catch(() => false),
-                })),
-              ),
-            },
-          ]),
-        ),
-      )
-    : undefined;
-  const socat = await execa('socat', ['-V'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
-  );
-  for (const l of sandboxDoctorLines(sandboxState(sbCfg), platform(), live, {
-    socat: !!socat && socat.exitCode === 0,
-  }))
-    line(l.ok, l.name, l.detail);
-  // Shared memory of a Postgres test service (docs/RUNNER.md "Local test services"): read-only, 2 s per request.
-  if (recorded && process.platform !== 'win32') {
-    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-    let policySocket: string | null = null;
-    try {
-      policySocket = daemonSocket(new PolicyStore().get(), uid);
-    } catch {
-      // no policy: the operator's sockets only
-    }
-    const sockets = shmSockets({ policySocket, env: process.env, uid });
-    const containers = await readShmContainers(sockets, declaredPorts(recorded), 2000).catch(() => null);
-    for (const l of shmDoctorLines(recorded, containers)) line(l.ok, l.name, l.detail);
-  }
-  const d = await execa('docker', ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
-  );
-  line(
-    d && d.exitCode === 0 ? true : 'warn',
-    'docker',
-    d && d.exitCode === 0 ? String(d.stdout).trim() : 'not found (optional)',
-  );
-  // `aom fetch-pinned` checks OpenPGP signatures with the host's gpg and gpgv (minisign needs no binary)
-  line(
-    PgpTool.discover() ? true : 'warn',
-    'pinned fetch',
-    PgpTool.discover()
-      ? 'gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)'
-      : 'gpg/gpgv not found: OpenPGP checks of aom fetch-pinned are refused (apt install gnupg gpgv / brew install gnupg)',
-  );
-  // [S5] the toolchains yt-dlp only (never PATH); leftover copies on PATH are named as not used.
-  for (const l of await ytDlpDoctorLines()) line(l.ok, l.name, l.detail);
-  // The runner's Docker (deps-without-sudo §4): its own rootless daemon, the accepted installed or shared one, or none.
-  if (process.platform !== 'win32') {
-    const pol = new PolicyStore().get();
-    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-    if (pol.docker === 'rootless' && uid !== null) {
-      const sockPath = `/run/user/${uid}/docker.sock`;
-      (await daemonIsRootless(
-        sockPath,
-        trustedDockerCli([
-          join(adminDirOf(instanceOfUser(currentUser())), 'docker', 'docker'),
-          '/usr/bin/docker',
-        ]),
-      ))
-        ? line(true, 'docker', `the runner's own rootless daemon (${sockPath})`)
-        : line(
-            'warn',
-            'docker',
-            `the runner's rootless daemon is not running: as this user run \`systemctl --user start docker\`, or run the installer again`,
-          );
-    } else if (pol.docker === 'shared')
-      line(
-        'warn',
-        'docker',
-        `the shared rootless daemon ${pol.sharedDocker?.socket ?? pol.dockerHost ?? '?'} (accepted at install: runners that share it can each control the other's containers)`,
-      );
-    else if (pol.docker === 'host')
-      line('warn', 'docker', 'the installed Docker daemon (root-equivalent, accepted)');
-    else line(true, 'docker', 'none for this runner');
-    // quiet-approvals Rework 1 (REVIEW S4): DevOps needs its safety box; say plainly when it cannot start here
-    if (process.platform === 'linux') {
-      const bw = probeBwrap();
-      line(
-        bw.ok ? true : 'warn',
-        'devops box',
-        bw.ok
-          ? `${bw.reason} (the DevOps safety box can start)`
-          : `DevOps cannot work on this computer yet: ${bw.reason}`,
-      );
-    }
-    // quiet-approvals T12: the runner's daemon also runs a Guildwise server stack (accepted for a local UAT only)
-    if (pol.docker !== 'none') {
-      const t12 = t12Warning({
-        ...process.env,
-        ...(pol.dockerHost ? { DOCKER_HOST: pol.dockerHost } : {}),
-      });
-      if (t12) line('warn', 'docker', t12);
-    }
-  }
-  // The workstation sealing key (provider keys, target secrets are sealed with it): the Workstations page shows its id.
-  try {
-    const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
-    line(true, 'sealing key', `${keys.publicKey.keyId} (the Workstations page shows the same id)`);
-  } catch (err) {
-    line('warn', 'sealing key', err instanceof Error ? err.message : String(err));
-  }
-  if (config) {
-    const scanned = await scanAllRepos(config.repoRoots);
-    const repos = withRemote(scanned);
-    line(
-      repos.length > 0 ? true : 'warn',
-      'repos',
-      `${repos.length} found under ${config.repoRoots.length} root(s)`,
-    );
-    for (const b of scanned.filter((r) => r.broken))
-      line(
-        false,
-        'repo',
-        `${b.localPath} is broken: ${b.broken} (remove the empty placeholder files in its .git, or re-clone it)`,
-      );
-    // runner-bare-bin: a hand run has no NODE_EXTRA_CA_CERTS; the instance CA the unit passes is trusted for these fetches only
-    const ca = loadInstanceCa();
-    const caPem = ca.kind === 'ok' ? ca.pem : undefined;
-    const cl = caLine(ca);
-    if (cl) line(cl.ok, 'server CA', cl.detail);
-    try {
-      const res = await healthFetch(new URL('/api/health', config.serverUrl), caPem);
-      line(res.ok, 'server', `${config.serverUrl} /api/health -> HTTP ${res.status}`);
-    } catch (err) {
-      line(false, 'server', `${config.serverUrl} unreachable: ${tlsHint(err, ca)}`);
-    }
-    for (const o of others) {
-      const oc = (() => {
-        try {
-          return loadConfig(entryConfigPath(root, o));
-        } catch {
-          return undefined;
-        }
-      })();
-      if (!oc) {
-        line(false, `pairing ${o.id}`, `no readable config in ${entryDir(root, o)}`);
-        continue;
-      }
-      try {
-        const res = await healthFetch(new URL('/api/health', oc.serverUrl), caPem);
-        line(
-          res.ok,
-          `server (${o.label})`,
-          `${oc.serverUrl} /api/health -> HTTP ${res.status}${o.disabled ? `; ${o.disabled} by the server` : ''}`,
-        );
-      } catch (err) {
-        line(false, `server (${o.label})`, `${oc.serverUrl} unreachable: ${tlsHint(err, ca)}`);
-      }
-    }
-  }
-  if (failed) process.exitCode = 1;
+  process.stdout.write(renderJson(evals));
+  if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }
 
 function runnerAlive(statusFile: string): boolean {
@@ -1923,6 +1699,7 @@ export function buildProgram(): Command {
     .description('check git, node, claude, docker and server connectivity')
     .option(...pairingOpt)
     .option(...dataDirOpt)
+    .option('--json', 'print the checks as one JSON document (version 1)')
     .action(doctor);
   program
     .command('ready')
