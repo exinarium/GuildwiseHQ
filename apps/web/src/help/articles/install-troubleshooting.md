@@ -44,6 +44,8 @@ Some Windows PCs cannot run the Linux feature (WSL2): you have no administrator 
 - **Your key stays on the PC.** The runner stores it on the PC only. Guildwise never receives or stores it and never calls a model for your organization.
 - On the **Workstations** page the PC shows **Office work only**, with the reason and a link to the fix.
 
+**How to choose it:** the Windows installer checks the PC before it asks for administrator rights. When the Linux feature cannot run, it does not stop: it lists numbered choices (ask your IT person, use another computer or a server, or check again), with **Start with office work only** last. Nothing is chosen for you; type the number. The Add a workstation page shows the same choices and the reason while it waits. Office work only installs a runner for your Windows user only (no administrator rights, no WSL), starts it when you sign in, and opens a page on this PC where you paste your AI API key. If the page says the key was refused, paste another and try again; no agent is made until a key works. Then the Add a workstation page offers **Meet your office agent**. If the option says it is not available, this server's runner release cannot install office work only yet: ask your administrator to update it.
+
 **Moving to full setup later:** get administrator rights, or turn virtualization on in the BIOS/UEFI (see [virtualization is off](#windows-virtualization)), then run setup again on the same PC. When it finishes, the same workstation is no longer office only, and it gets its DevOps engineer. The API key stays in the old office runner: add it again under Model providers if you want it.
 
 ## git is too old {#git-too-old}

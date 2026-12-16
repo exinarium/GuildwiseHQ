@@ -22,7 +22,8 @@ export const OFFICE_NODE_PINS: OfficeNodePins = {
 };
 
 const SHA256 = /^[0-9a-f]{64}$/;
-const NODE_WIN_ZIP = /^https:\/\/nodejs\.org\/dist\/v\d+\.\d+\.\d+\/node-v\d+\.\d+\.\d+-win-(x64|arm64)\.zip$/;
+const NODE_WIN_ZIP =
+  /^https:\/\/nodejs\.org\/dist\/v\d+\.\d+\.\d+\/node-v\d+\.\d+\.\d+-win-(x64|arm64)\.zip$/;
 
 /** A pin the installer may use: an https nodejs.org Windows zip and a real sha256; anything else counts as none. */
 export function usableOfficeNode(pin: OfficeNodePin | null | undefined): OfficeNodePin | null {

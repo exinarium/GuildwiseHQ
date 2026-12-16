@@ -13,9 +13,15 @@ describe('installer progress: needs_you with a reason', () => {
   });
 
   it('keeps old reports (no reason) valid and refuses an unknown reason', () => {
-    expect(InstallerProgressRequestSchema.safeParse({ step: 'installer', status: 'start' }).success).toBe(true);
+    expect(InstallerProgressRequestSchema.safeParse({ step: 'installer', status: 'start' }).success).toBe(
+      true,
+    );
     expect(
-      InstallerProgressRequestSchema.safeParse({ step: 'linux-feature', status: 'needs_you', reason: 'other' }).success,
+      InstallerProgressRequestSchema.safeParse({
+        step: 'linux-feature',
+        status: 'needs_you',
+        reason: 'other',
+      }).success,
     ).toBe(false);
   });
 

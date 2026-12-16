@@ -28,7 +28,9 @@ describe('office work only: the Windows installer render', () => {
     expect(ps).toContain("$OfficeNodeX64Url = ''");
     expect(ps).toContain("$OfficeNodeX64Sha256 = ''");
     expect(ps).toContain("$OfficeNodeArm64Url = ''");
-    expect(fn(ps, 'Show-NeedsYou')).toContain("This server's runner release cannot install office work only yet.");
+    expect(fn(ps, 'Show-NeedsYou')).toContain(
+      "This server's runner release cannot install office work only yet.",
+    );
   });
 
   it('carries a pinned Node zip and its digest per CPU', () => {
@@ -41,15 +43,20 @@ describe('office work only: the Windows installer render', () => {
   it('drops a pin that is not a nodejs.org Windows zip with a 64-hex digest', () => {
     expect(usableOfficeNode({ url: X64.url, sha256: '' })).toBeNull();
     expect(usableOfficeNode({ url: X64.url, sha256: 'A'.repeat(64) })).toBeNull();
-    expect(usableOfficeNode({ url: 'http://nodejs.org/dist/v22.23.4/node-v22.23.4-win-x64.zip', sha256: DIGEST })).toBeNull();
-    expect(usableOfficeNode({ url: 'https://evil.example/node-v22.23.4-win-x64.zip', sha256: DIGEST })).toBeNull();
+    expect(
+      usableOfficeNode({ url: 'http://nodejs.org/dist/v22.23.4/node-v22.23.4-win-x64.zip', sha256: DIGEST }),
+    ).toBeNull();
+    expect(
+      usableOfficeNode({ url: 'https://evil.example/node-v22.23.4-win-x64.zip', sha256: DIGEST }),
+    ).toBeNull();
     expect(usableOfficeNode(X64)).toEqual(X64);
     const ps = render({ x64: { url: 'https://evil.example/node.zip', sha256: DIGEST }, arm64: null });
     expect(ps).toContain("$OfficeNodeX64Url = ''");
   });
 
   it('ships no unverified pin: every shipped pin is usable or null', () => {
-    for (const pin of Object.values(OFFICE_NODE_PINS)) expect(pin === null || usableOfficeNode(pin) !== null).toBe(true);
+    for (const pin of Object.values(OFFICE_NODE_PINS))
+      expect(pin === null || usableOfficeNode(pin) !== null).toBe(true);
   });
 
   it('gives the office branch the pairing code and the release key', () => {
@@ -64,7 +71,7 @@ describe('office work only: the Windows installer script', () => {
 
   it('checks the PC before asking for administrator rights', () => {
     const check = ps.indexOf('$officeReason = Get-OfficeReason');
-    const elevate = ps.indexOf("-Verb RunAs");
+    const elevate = ps.indexOf('-Verb RunAs');
     expect(check).toBeGreaterThan(0);
     expect(check).toBeLessThan(elevate);
   });

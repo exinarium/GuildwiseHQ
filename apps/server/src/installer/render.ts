@@ -172,7 +172,10 @@ export function renderPowerShell(p: WindowsParams): string {
     ...(['x64', 'arm64'] as const).flatMap((arch) => {
       const pin = usableOfficeNode(p.officeNode?.[arch]);
       const Arch = arch === 'x64' ? 'X64' : 'Arm64';
-      return [`$OfficeNode${Arch}Url = ${psq(pin?.url ?? '')}`, `$OfficeNode${Arch}Sha256 = ${psq(pin?.sha256 ?? '')}`];
+      return [
+        `$OfficeNode${Arch}Url = ${psq(pin?.url ?? '')}`,
+        `$OfficeNode${Arch}Sha256 = ${psq(pin?.sha256 ?? '')}`,
+      ];
     }),
     '',
   ].join('\n')}\n${template('windows.ps1')}`.replace(/\r?\n/g, '\r\n');
