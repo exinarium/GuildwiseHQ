@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DeskItemDtoSchema } from '../api/desk.ts';
+import { DeskItemDtoSchema } from '../src/api/desk.ts';
 import {
   DESK_LEVEL_LABEL,
   DESK_LEVEL_TEXT,
   DeskLevelReason,
   deskLevelFields,
   levelOfReason,
-} from './levels.ts';
+} from '../src/desk/levels.ts';
 
 describe('desk levels', () => {
   it('routine is only questions, plans, trusted tools, retries and notices', () => {
