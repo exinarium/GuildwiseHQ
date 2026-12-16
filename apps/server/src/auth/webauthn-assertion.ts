@@ -52,7 +52,8 @@ export function checkAssertion(i: AssertionInput): AssertionResult {
 
   const auth = Buffer.from(i.authenticatorData, 'base64url');
   if (auth.length < 37) return fail('malformed');
-  if (!auth.subarray(0, 32).equals(createHash('sha256').update(i.rpId, 'utf8').digest())) return fail('bad_rp');
+  if (!auth.subarray(0, 32).equals(createHash('sha256').update(i.rpId, 'utf8').digest()))
+    return fail('bad_rp');
   const flags = auth[32] as number;
   if (!(flags & 0x01)) return fail('no_user_presence');
   if (!(flags & 0x04)) return fail('no_user_verification');

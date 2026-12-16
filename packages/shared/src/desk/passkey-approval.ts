@@ -61,19 +61,20 @@ export function deskApprovalPreimage(b: DeskApprovalBinding): string {
 }
 
 /** Fixed vectors: the server and web tests check that each side hashes the same bytes. */
-export const DESK_APPROVAL_CHALLENGE_VECTORS: readonly { binding: DeskApprovalBinding; challenge: string }[] = [
-  {
-    binding: {
-      userId: '0190a000-0000-7000-8000-0000000000aa',
-      itemId: '0190a000-0000-7000-8000-0000000000bb',
-      kind: 'large_merge',
-      versionHash: 'a'.repeat(64),
-      nonce: 'bm9uY2Utbm9uY2Utbm9uY2Ut',
-      expiresAt: '2026-12-16T10:05:00.000Z',
+export const DESK_APPROVAL_CHALLENGE_VECTORS: readonly { binding: DeskApprovalBinding; challenge: string }[] =
+  [
+    {
+      binding: {
+        userId: '0190a000-0000-7000-8000-0000000000aa',
+        itemId: '0190a000-0000-7000-8000-0000000000bb',
+        kind: 'large_merge',
+        versionHash: 'a'.repeat(64),
+        nonce: 'bm9uY2Utbm9uY2Utbm9uY2Ut',
+        expiresAt: '2026-12-16T10:05:00.000Z',
+      },
+      challenge: 'ZIEoZuhp1KL9NrFb8nonXv3PafUL65y-9b2TyzR5GJo',
     },
-    challenge: 'ZIEoZuhp1KL9NrFb8nonXv3PafUL65y-9b2TyzR5GJo',
-  },
-];
+  ];
 
 const B64Url = z.string().regex(/^[A-Za-z0-9_-]+$/);
 

@@ -51,13 +51,13 @@ import { cardMessage, orgScope, projectScope, userActor } from './common.ts';
 import { plannedVaultPath } from './decisions.ts';
 import { needsSplitQuestionAnswered } from './design-size.ts';
 import { resolveDefinitionIn } from './designer.ts';
-import { resolveDevOpsApprovalIn } from './devops.ts';
 import {
   assertBoundVersion,
   type PasskeyProof,
   passkeyApprovedEvents,
   requiresPasskey,
 } from './desk-passkey.ts';
+import { resolveDevOpsApprovalIn } from './devops.ts';
 import { environmentQuestionAnswered } from './env-questions.ts';
 import { mergedAnswerNotes } from './escalation.ts';
 import { resolveLargeMergeIn, resolveRequirementGapIn } from './finalize.ts';

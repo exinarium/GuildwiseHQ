@@ -28,11 +28,11 @@ import {
   type WaitingOnYou,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
+import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
 import { userAvatarOf } from '../dto.ts';
-import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
 import { releaseViewFor } from '../release/approve.ts';
 import type { RunnerRegistry } from '../runner-gateway/registry.ts';
 import {

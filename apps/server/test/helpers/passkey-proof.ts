@@ -17,8 +17,8 @@ export async function approvalAuthenticator(
   cookie = w.owner.cookie,
   workstationId = w.workstationId,
 ): Promise<SoftAuthenticator> {
-  let byCookie = authenticators.get(w);
-  if (!byCookie) authenticators.set(w, (byCookie = new Map()));
+  const byCookie = authenticators.get(w) ?? new Map<string, SoftAuthenticator>();
+  authenticators.set(w, byCookie);
   const have = byCookie.get(cookie);
   // a test may have wiped the projections since: the passkey is registered again when the server no longer has it
   if (have) {
@@ -53,7 +53,11 @@ export interface SignedApproval {
 }
 
 /** The challenge of an item, as the browser asks for it. */
-export async function passkeyChallenge(w: World, itemId: string, opts: { cookie?: string; release?: unknown; workstationId?: string } = {}) {
+export async function passkeyChallenge(
+  w: World,
+  itemId: string,
+  opts: { cookie?: string; release?: unknown; workstationId?: string } = {},
+) {
   const cookie = opts.cookie ?? w.owner.cookie;
   await approvalAuthenticator(w, cookie, opts.workstationId);
   return ok<any>(
@@ -97,7 +101,9 @@ export async function approvalStepBody(
   workstationId?: string,
 ): Promise<Record<string, unknown>> {
   const item = (
-    await q(`SELECT id FROM desk_items WHERE card_id=$1 AND subkind='approval_step' AND status='open'`, [cardId])
+    await q(`SELECT id FROM desk_items WHERE card_id=$1 AND subkind='approval_step' AND status='open'`, [
+      cardId,
+    ])
   )[0];
   if (!item) return body;
   try {

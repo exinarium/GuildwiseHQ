@@ -34,8 +34,12 @@ describe('desk approval challenge', () => {
     const b = DESK_APPROVAL_CHALLENGE_VECTORS[0]!.binding;
     const base = hash(deskApprovalPreimage(b));
     expect(hash(deskApprovalPreimage({ ...b, versionHash: 'b'.repeat(64) }))).not.toBe(base);
-    expect(hash(deskApprovalPreimage({ ...b, itemId: '0190a000-0000-7000-8000-0000000000cc' }))).not.toBe(base);
-    expect(hash(deskApprovalPreimage({ ...b, userId: '0190a000-0000-7000-8000-0000000000cc' }))).not.toBe(base);
+    expect(hash(deskApprovalPreimage({ ...b, itemId: '0190a000-0000-7000-8000-0000000000cc' }))).not.toBe(
+      base,
+    );
+    expect(hash(deskApprovalPreimage({ ...b, userId: '0190a000-0000-7000-8000-0000000000cc' }))).not.toBe(
+      base,
+    );
   });
 
   it('refuses a field that could carry a line break or the wrong shape', () => {

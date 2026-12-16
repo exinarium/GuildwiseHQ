@@ -32,7 +32,10 @@ describe('checkAssertion', () => {
 
   it('refuses another challenge, another origin, another rp and another type', () => {
     const auth = new SoftAuthenticator();
-    expect(checkAssertion(input(auth, { challenge: 'other' }))).toEqual({ ok: false, reason: 'bad_challenge' });
+    expect(checkAssertion(input(auth, { challenge: 'other' }))).toEqual({
+      ok: false,
+      reason: 'bad_challenge',
+    });
     expect(checkAssertion(input(auth, { origin: 'https://evil.test' }))).toEqual({
       ok: false,
       reason: 'bad_origin',
@@ -69,7 +72,10 @@ describe('checkAssertion', () => {
     ] as const) {
       const d = Buffer.from(data);
       d[32] = flags;
-      expect(checkAssertion({ ...i, authenticatorData: d.toString('base64url') })).toEqual({ ok: false, reason });
+      expect(checkAssertion({ ...i, authenticatorData: d.toString('base64url') })).toEqual({
+        ok: false,
+        reason,
+      });
     }
   });
 
@@ -84,10 +90,15 @@ describe('checkAssertion', () => {
 
   it('refuses malformed input', () => {
     const auth = new SoftAuthenticator();
-    expect(checkAssertion(input(auth, { clientDataJSON: Buffer.from('nope').toString('base64url') }))).toEqual({
+    expect(
+      checkAssertion(input(auth, { clientDataJSON: Buffer.from('nope').toString('base64url') })),
+    ).toEqual({
       ok: false,
       reason: 'malformed',
     });
-    expect(checkAssertion(input(auth, { authenticatorData: 'AAAA' }))).toEqual({ ok: false, reason: 'malformed' });
+    expect(checkAssertion(input(auth, { authenticatorData: 'AAAA' }))).toEqual({
+      ok: false,
+      reason: 'malformed',
+    });
   });
 });

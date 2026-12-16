@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import {
   cardRow,
   DIFF_LARGE,
@@ -10,7 +11,6 @@ import {
   pipeline,
   testPass,
 } from './helpers/pipeline.ts';
-import { passkeyFor } from './helpers/passkey-proof.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 

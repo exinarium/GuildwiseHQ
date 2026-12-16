@@ -136,7 +136,10 @@ const act = async (cookie: string, id: string, path: string, body: Record<string
   w.t.req('POST', `/api/cards/${id}/${path}`, {
     cookie,
     // an approval is made with a passkey (the approver's own workstation holds it)
-    body: path === 'approval/approve' ? await approvalStepBody(w, id, cookie, body, workstationOf.get(cookie)) : body,
+    body:
+      path === 'approval/approve'
+        ? await approvalStepBody(w, id, cookie, body, workstationOf.get(cookie))
+        : body,
   });
 /** The workstation of a person other than the owner (their passkey is registered there). */
 const workstationOf = new Map<string, string>();

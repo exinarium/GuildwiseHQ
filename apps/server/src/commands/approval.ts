@@ -588,7 +588,9 @@ export async function cardApprovalDto(
     ['queued', 'claimed', 'waiting'].includes(card.status);
   const approver = users.get(ap.approverUserId);
   const passkeyApproval =
-    open && ap.deskItemId ? await passkeyApprovalOf(db, await one(db, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId])) : null;
+    open && ap.deskItemId
+      ? await passkeyApprovalOf(db, await one(db, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId]))
+      : null;
   return {
     state: ap.state,
     ...(passkeyApproval ? { passkeyApproval } : {}),

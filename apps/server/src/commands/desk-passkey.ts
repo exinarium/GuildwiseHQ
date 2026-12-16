@@ -11,14 +11,14 @@ import {
   type ShipReleaseApproval,
   streamId,
 } from '@aom/shared';
-import { checkAssertion } from '../auth/webauthn-assertion.ts';
 import type { AuthSession } from '../auth/sessions.ts';
+import { checkAssertion } from '../auth/webauthn-assertion.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, forbidden, gone, HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { loadFacts } from '../release/facts.ts';
 import { levelOf } from '../queries/desk.ts';
+import { loadFacts } from '../release/facts.ts';
 import { orgScope, userActor } from './common.ts';
 import { passkeyRp, passkeyUserHandle } from './passkeys.ts';
 
@@ -75,7 +75,9 @@ const shortSha = (sha: unknown): string | null => (typeof sha === 'string' && sh
 
 const releaseBody = (r: ShipReleaseApproval) => ({
   version: r.version,
-  components: [...r.components].map((c) => ({ name: c.name, level: c.level })).sort((a, b) => a.name.localeCompare(b.name)),
+  components: [...r.components]
+    .map((c) => ({ name: c.name, level: c.level }))
+    .sort((a, b) => a.name.localeCompare(b.name)),
   notes: r.notes?.trim() || null,
 });
 

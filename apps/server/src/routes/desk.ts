@@ -3,8 +3,8 @@ import {
   AnswerDeskItemRequestSchema,
   CorrectCeoDecisionRequestSchema,
   DeskIdsRequestSchema,
-  DeskPasskeyChallengeRequestSchema,
   DeskItemParamsSchema,
+  DeskPasskeyChallengeRequestSchema,
   DeskQuerySchema,
   DismissDeskItemRequestSchema,
   MarkDeskItemsReadResponseSchema,
@@ -165,7 +165,8 @@ export function deskRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         await requireStepUpToApprove(ctx, s, req.params.id, req.body.resolution);
         const item = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [req.params.id]);
-        const bound = !!item && item.subkind !== 'approval_step' && requiresPasskey(item, req.body.resolution);
+        const bound =
+          !!item && item.subkind !== 'approval_step' && requiresPasskey(item, req.body.resolution);
         const proof =
           bound && req.body.passkey
             ? await verifyDeskPasskeyAssertion(ctx, s.user, item as Row, req.body.passkey)

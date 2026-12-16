@@ -102,14 +102,20 @@ describe('passkey approval of a merge', () => {
     expect(again.versionHash).not.toBe(ch.versionHash);
     const ok2 = await resolve(itemId, { resolution: 'approved', ...(await signChallenge(w, again)) });
     expect(ok2.status).toBe(200);
-    expect(((await q(`SELECT payload FROM runner_commands WHERE type='finalize.execute'`))[0]!.payload as any).expectedSha).toBe(SHA2);
+    expect(
+      ((await q(`SELECT payload FROM runner_commands WHERE type='finalize.execute'`))[0]!.payload as any)
+        .expectedSha,
+    ).toBe(SHA2);
   });
 
   it('refuses a replayed challenge and records it', async () => {
     const { itemId } = await mergeItem('Replay');
     const ch = await passkeyChallenge(w, itemId);
     const signed = await signChallenge(w, ch);
-    await q('UPDATE cards SET head_sha=$2 WHERE id=(SELECT card_id FROM desk_items WHERE id=$1)', [itemId, SHA2]);
+    await q('UPDATE cards SET head_sha=$2 WHERE id=(SELECT card_id FROM desk_items WHERE id=$1)', [
+      itemId,
+      SHA2,
+    ]);
     expect((await resolve(itemId, { resolution: 'approved', ...signed })).status).toBe(409);
     const replay = await resolve(itemId, { resolution: 'approved', ...signed });
     expect(replay.status).toBe(409);
@@ -121,7 +127,9 @@ describe('passkey approval of a merge', () => {
     const { itemId } = await mergeItem('Expired');
     const ch = await passkeyChallenge(w, itemId);
     const signed = await signChallenge(w, ch);
-    await q(`UPDATE desk_passkey_challenges SET expires_at = now() - interval '1 minute' WHERE id=$1`, [ch.challengeId]);
+    await q(`UPDATE desk_passkey_challenges SET expires_at = now() - interval '1 minute' WHERE id=$1`, [
+      ch.challengeId,
+    ]);
     const res = await resolve(itemId, { resolution: 'approved', ...signed });
     expect(res.status).toBe(410);
     expect(res.body.error.code).toBe('passkey_challenge_expired');
@@ -143,13 +151,20 @@ describe('passkey approval of a merge', () => {
     const m = await addMember(w, 'other');
     const other = await resolve(b.itemId, { resolution: 'approved', ...signedB }, m.cookie);
     expect(other.status).toBe(403);
-    expect((await audit(b.itemId)).at(-1)).toMatchObject({ outcome: 'refused', reason: 'wrong_user', userId: m.id });
+    expect((await audit(b.itemId)).at(-1)).toMatchObject({
+      outcome: 'refused',
+      reason: 'wrong_user',
+      userId: m.id,
+    });
   });
 
   it('refuses a challenge when the person has no passkey', async () => {
     const { itemId } = await mergeItem('No passkey');
     const m = await w.t.userSession(uniqueEmail('nopasskey'));
-    const res = await w.t.req('POST', `/api/desk/${itemId}/passkey/challenge`, { cookie: m.cookie, body: {} });
+    const res = await w.t.req('POST', `/api/desk/${itemId}/passkey/challenge`, {
+      cookie: m.cookie,
+      body: {},
+    });
     expect([403, 404]).toContain(res.status);
     const mine = await ok<any>(w.t.req('GET', '/api/me/approval-passkeys', { cookie: m.cookie }));
     expect(mine.passkeys).toEqual([]);
