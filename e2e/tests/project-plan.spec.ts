@@ -377,6 +377,54 @@ test('no sign-in, token or key is kept in a draft', async () => {
   await discard();
 });
 
+test('an edited draft is kept over a projection rebuild; throwing it away afterwards leaves nothing', async () => {
+  await describeIt(RESEARCH);
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await open('code');
+  await page.getByTestId('plan-name').fill('Battery papers');
+  await page.getByTestId('plan-key').fill('BATT');
+  await close('code');
+  await open('cards');
+  await page.getByTestId('plan-card-title-0').fill('Collect the feeds');
+  await close('cards');
+  await expect(page.getByTestId('plan-summary-cards')).toContainText('BATT-1 Collect the feeds');
+  const openDraft = async () =>
+    (
+      await q<{ plan: any; state: string }>(
+        "SELECT plan, state FROM project_plan_drafts WHERE org_id=$1 AND state <> 'started'",
+        [orgId],
+      )
+    )[0];
+  await expect.poll(async () => (await openDraft())?.plan?.key).toBe('BATT');
+  const before = await counts();
+
+  const out = execFileSync('pnpm', ['--filter', '@aom/server', 'run', 'projections:rebuild'], {
+    cwd: ROOT,
+    env: { ...process.env, DATABASE_URL },
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+  expect(out).toMatch(/replayed \d+ events/);
+
+  const row = await openDraft();
+  expect(row?.state).toBe('ready');
+  expect(row?.plan).toMatchObject({ name: 'Battery papers', key: 'BATT' });
+  await page.reload();
+  await expect(page.getByTestId('plan-view')).toBeVisible();
+  await expect(page.getByTestId('plan-heading')).toContainText('Battery papers');
+  await expect(page.getByTestId('plan-summary-cards')).toContainText('BATT-1 Collect the feeds');
+  expect(await counts()).toEqual(before);
+
+  await discard();
+  expect(await counts()).toEqual(before);
+  expect(
+    Number(
+      (await q<{ n: string }>("SELECT count(*) n FROM projects WHERE org_id=$1 AND key='BATT'", [orgId]))[0]
+        ?.n,
+    ),
+  ).toBe(0);
+});
+
 test('regression: the Projects "New project" dialog still creates a project', async () => {
   await page.goto('/projects');
   await page.getByRole('button', { name: 'New project' }).first().click();
