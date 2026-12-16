@@ -12,9 +12,9 @@ import { ClaudeAccountRegistry } from '../src/adapters/claude-accounts.ts';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { loadConfig, RunnerConfigSchema, saveConfig } from '../src/config.ts';
 import { JiraCredentialStore, jiraFile } from '../src/external/jira-store.ts';
-import { fileAccessStore } from '../src/forge/github-access.ts';
+import { fileAccessStore, recordSignIn } from '../src/forge/github-access.ts';
 import { MemoryTokenStore } from '../src/forge/index.ts';
-import { privateGhPaths } from '../src/forge/private-gh.ts';
+import { NO_KEYRING_BUS, privateGhPaths } from '../src/forge/private-gh.ts';
 import {
   ClaudeCredentialStore,
   claudeFile,
@@ -859,6 +859,33 @@ describe('interactive sign-ins', () => {
       account: { login: 'octo', id: 7 },
       limit: { mode: 'created' },
     });
+    // off the OS keyring a user-wide gh shares
+    expect(proc.spec.env?.DBUS_SESSION_BUS_ADDRESS).toBe(NO_KEYRING_BUS);
+  });
+
+  it("GitHub disconnect on github.com: removes only the runner's own sign-in, never runs gh auth logout", async () => {
+    const t = setup({});
+    const own = privateGhPaths(t.paths.root);
+    mkdirSync(own.configDir, { recursive: true });
+    writeFileSync(join(own.configDir, 'hosts.yml'), 'github.com:\n  user: octo\n  oauth_token: gho_x\n');
+    writeFileSync(join(own.configDir, 'config.yml'), 'version: 1\n');
+    recordSignIn(fileAccessStore(t.paths.root), 'github.com', { login: 'octo', id: 7 }, ['octo']);
+    // a user-wide gh login beside it (the keyring is never reached: no `gh auth logout` runs at all)
+    const userGh = join(t.paths.root, 'home', '.config', 'gh');
+    mkdirSync(userGh, { recursive: true });
+    const userHosts = 'github.com:\n  user: me\n  git_protocol: ssh\n';
+    writeFileSync(join(userGh, 'hosts.yml'), userHosts);
+    await t.service.handle('integration.remove', {
+      requestId: 'q-gh',
+      kind: 'github',
+      instance: 'github.com',
+    });
+    expect(t.ex.calls.some((c) => c.args.includes('logout'))).toBe(false);
+    expect(existsSync(join(own.configDir, 'hosts.yml'))).toBe(false);
+    expect(existsSync(join(own.configDir, 'config.yml'))).toBe(true);
+    expect(readFileSync(join(userGh, 'hosts.yml'), 'utf8')).toBe(userHosts);
+    const rec = fileAccessStore(t.paths.root).read();
+    expect(rec.kind === 'ok' && rec.access.hosts['github.com']?.connected).toBe(false);
   });
 
   it('one sign-in per kind and instance, and a new one needs the old one finished', async () => {

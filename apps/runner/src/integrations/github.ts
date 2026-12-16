@@ -1,15 +1,14 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
 import { defaultHost, type IntegrationScope, type IntegrationStatus } from '@aom/shared';
 import { GitHubForge } from '../forge/github.ts';
 import { fileAccessStore, profileCommitAs, recordDisconnect, recordSignIn } from '../forge/github-access.ts';
 import {
   ensurePrivateGh,
   ghLoginArgs,
-  ghLogoutArgs,
   privateGhEnv,
   privateGhPaths,
+  privateGhSignOut,
 } from '../forge/private-gh.ts';
 import { privateGhFor } from '../forge/repo-limit.ts';
 import { registerSecret, unregisterSecret } from '../secrets/redact.ts';
@@ -256,13 +255,9 @@ export class GitHubIntegration implements IntegrationAdapter {
     if (!HOST_RE.test(host)) return { error: 'That is not a host name.', code: 'failed' };
     const store = fileAccessStore(this.env.paths.root);
     if (store.read().kind !== 'none') {
-      // private mode: sign the runner's own gh out (only its config); the user-wide gh is never named
-      const paths = privateGhPaths(this.env.paths.root);
-      await this.env.exec.run(paths.bin, ghLogoutArgs(host), {
-        timeoutMs: 30_000,
-        env: privateGhEnv(paths.configDir),
-      });
-      rmSync(join(paths.configDir, 'hosts.yml'), { force: true });
+      // private mode: sign the runner's own gh out by removing its own hosts.yml. Never `gh auth logout`: it deletes the
+      // shared OS keyring entries, which hold a user-wide gh's token.
+      privateGhSignOut(privateGhPaths(this.env.paths.root).configDir);
       recordDisconnect(store, host);
       this.scopes.delete(host);
       this.env.touchRecheck();

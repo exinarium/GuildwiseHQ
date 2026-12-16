@@ -2,6 +2,7 @@ import { parseRemote } from '@aom/shared';
 import {
   type AccessRead,
   type AccessStore,
+  type GuardGitHubLimit,
   type HostAccess,
   type LimitMode,
   normHost,
@@ -175,6 +176,22 @@ export function bindRepoLimit(
 /** The bound record (none when unbound). */
 export function boundAccess(): AccessRead {
   return bound ? bound.store.read() : { kind: 'none' };
+}
+
+/**
+ * The limit section of a session's DevOps guard configuration (the hook runs in its own process, where nothing is
+ * bound). Undefined in legacy mode (no record): the guard then has no rule, as before. An unreadable record still gives
+ * a section (snapshot null), so the hook refuses.
+ */
+export function guardGitHubLimit(): GuardGitHubLimit | undefined {
+  if (!bound) return undefined;
+  const r = bound.store.read();
+  if (r.kind === 'none') return undefined;
+  return {
+    ...(bound.store.file ? { file: bound.store.file } : {}),
+    snapshot: r.kind === 'ok' ? r.access : null,
+    ...(bound.computer ? { computer: bound.computer } : {}),
+  };
 }
 
 /** The "Commit as" kept for a connected host (from the GitHub profile or set by the user); null when none. */

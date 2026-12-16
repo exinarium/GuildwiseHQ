@@ -59,6 +59,51 @@ export type AccessRead =
 export interface AccessStore {
   read(): AccessRead;
   write(access: GitHubAccess): void;
+  /** The record's file, for a store kept on disk. */
+  readonly file?: string;
+}
+
+/**
+ * The limit as a session's DevOps guard receives it (`GuardConfig.githubLimit`): the hook runs in its own process, where
+ * nothing is bound, so the runner writes the record's file and a snapshot of it into the guard configuration. Present
+ * only when the runner keeps a record (absent: legacy mode, no rule).
+ */
+export interface GuardGitHubLimit {
+  /** The record's file: read fresh on every command when the hook can read it. */
+  file?: string;
+  /** The record when the session started (`null` when it could not be read then: refuse). */
+  snapshot: unknown;
+  /** The computer's name, for the not-connected message. */
+  computer?: string;
+}
+
+/**
+ * What the guard decides with: the record read fresh from its file, else the snapshot. Fails closed: a section that is
+ * not an object, a file that is there but not a valid record, or a snapshot that is not a valid record is `unreadable`.
+ * A config section always means a record exists, so it is never `none`.
+ */
+export function readGuardLimit(section: unknown, readText: (file: string) => string = readUtf8): AccessRead {
+  if (!section || typeof section !== 'object')
+    return { kind: 'unreadable', error: 'the guard configuration holds no valid GitHub limit' };
+  const s = section as Partial<GuardGitHubLimit>;
+  if (typeof s.file === 'string' && s.file) {
+    let text: string | null = null;
+    try {
+      text = readText(s.file);
+    } catch {
+      // the hook may not see the runner's data folder: the snapshot decides
+      text = null;
+    }
+    if (text !== null) return parseAccess(text);
+  }
+  const r = GitHubAccessSchema.safeParse(s.snapshot);
+  if (!r.success)
+    return { kind: 'unreadable', error: 'the GitHub limit in the guard configuration is not valid' };
+  return { kind: 'ok', access: r.data };
+}
+
+function readUtf8(file: string): string {
+  return readFileSync(file, 'utf8');
 }
 
 export function accessFile(dataDir: string): string {
@@ -80,6 +125,7 @@ export function parseAccess(text: string): AccessRead {
 export function fileAccessStore(dataDir: string): AccessStore {
   const file = accessFile(dataDir);
   return {
+    file,
     read() {
       if (!existsSync(file)) return { kind: 'none' };
       try {

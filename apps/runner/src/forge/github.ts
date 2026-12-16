@@ -79,7 +79,11 @@ export class GitHubForge implements Forge {
   private get ownEnv(): Record<string, string> {
     const own = privateGhFor(this.host);
     if (!own) return {};
-    const env: Record<string, string> = { GH_CONFIG_DIR: own.env.GH_CONFIG_DIR as string };
+    const env: Record<string, string> = {
+      GH_CONFIG_DIR: own.env.GH_CONFIG_DIR as string,
+      // off the OS keyring a user-wide gh shares (see NO_KEYRING_BUS)
+      DBUS_SESSION_BUS_ADDRESS: own.env.DBUS_SESSION_BUS_ADDRESS as string,
+    };
     for (const k of STRIPPED_GH_ENV) if (k !== 'GH_CONFIG_DIR') env[k] = '';
     return env;
   }

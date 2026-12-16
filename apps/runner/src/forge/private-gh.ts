@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { GH_CLI_PIN, type GhPin, ghAsset, ghAssetUrl } from '@aom/shared';
 import {
@@ -35,6 +35,15 @@ export const STRIPPED_GH_ENV = [
   'GH_CONFIG_DIR',
 ] as const;
 
+/**
+ * A session bus address nothing listens on. gh reaches the OS keyring on Linux through the D-Bus session bus (Secret
+ * Service), and that keyring entry (`gh:<host>`) is shared with a user-wide gh: its login deletes the entry's active
+ * slot even with `--insecure-storage`, and its logout deletes the user's token. With this address every keyring call of
+ * the private gh fails (gh ignores those failures), so it keeps to its own config. Set, never just removed: with no
+ * address the D-Bus client falls back to `$XDG_RUNTIME_DIR/bus`.
+ */
+export const NO_KEYRING_BUS = 'unix:path=/dev/null';
+
 /** The environment of every private gh process. */
 export function privateGhEnv(
   configDir: string,
@@ -45,6 +54,7 @@ export function privateGhEnv(
     if (v === undefined || (STRIPPED_GH_ENV as readonly string[]).includes(k)) continue;
     env[k] = v;
   }
+  env.DBUS_SESSION_BUS_ADDRESS = NO_KEYRING_BUS;
   env.GH_CONFIG_DIR = configDir;
   env.GH_PROMPT_DISABLED = '1';
   env.GH_NO_UPDATE_NOTIFIER = '1';
@@ -68,8 +78,18 @@ export function ghLoginArgs(host: string): string[] {
   ];
 }
 
-export function ghLogoutArgs(host: string): string[] {
-  return ['auth', 'logout', '--hostname', host];
+/**
+ * Signs the private gh out of a host without running `gh auth logout`: that command deletes the shared OS keyring
+ * entries `gh:<host>` (the active slot and the user's), which hold a user-wide gh's token on macOS and Linux desktops.
+ * The private sign-in lives only in `<configDir>/hosts.yml` (`--insecure-storage`), so removing that file is the whole
+ * sign-out: `gh auth status` then reports no host logged in. Never touches anything outside the private config.
+ */
+export function privateGhSignOut(configDir: string, rm: (file: string) => void = rmFile): void {
+  rm(join(configDir, 'hosts.yml'));
+}
+
+function rmFile(file: string): void {
+  rmSync(file, { force: true });
 }
 
 /**
@@ -81,7 +101,7 @@ export function privateCredentialHelper(p: PrivateGhPaths, runner?: string[]): s
   // with the runner's own command: `guildwise-runner git-credential` checks the limit first, then asks the private gh
   if (runner?.length)
     return `!${[...runner, 'git-credential', '--data-dir', dirname(dirname(p.configDir))].map(q).join(' ')}`;
-  return `!GH_CONFIG_DIR=${q(p.configDir)} GH_TOKEN= GITHUB_TOKEN= ${q(p.bin)} auth git-credential`;
+  return `!GH_CONFIG_DIR=${q(p.configDir)} GH_TOKEN= GITHUB_TOKEN= DBUS_SESSION_BUS_ADDRESS=${q(NO_KEYRING_BUS)} ${q(p.bin)} auth git-credential`;
 }
 
 /** Parses git's credential request (`key=value` lines). */

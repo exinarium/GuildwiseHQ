@@ -8,12 +8,12 @@ import { GitHubForge } from '../src/forge/github.ts';
 import { type HostAccess, memoryAccessStore } from '../src/forge/github-access.ts';
 import {
   ghLoginArgs,
-  ghLogoutArgs,
   ghPlan,
   privateCredentialHelper,
   privateGhDoctorLine,
   privateGhEnv,
   privateGhPaths,
+  privateGhSignOut,
 } from '../src/forge/private-gh.ts';
 import {
   bindRepoLimit,
@@ -184,9 +184,11 @@ describe('the private gh', () => {
       GITHUB_ENTERPRISE_TOKEN: 't',
       GH_HOST: 'x',
       GH_CONFIG_DIR: '/home/u/.config/gh',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
     });
     expect(env).toEqual({
       PATH: '/usr/bin',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/dev/null',
       GH_CONFIG_DIR: '/d/secrets/gh',
       GH_PROMPT_DISABLED: '1',
       GH_NO_UPDATE_NOTIFIER: '1',
@@ -194,12 +196,14 @@ describe('the private gh', () => {
     });
   });
 
-  it('logs in with the token kept in its own config and logs out of that host only', () => {
+  it('logs in with the token kept in its own config, off the shared keyring, and signs out by its own file only', () => {
     expect(ghLoginArgs('github.com')).toContain('--insecure-storage');
     expect(ghLoginArgs('github.com')).not.toContain('setup-git');
-    expect(ghLogoutArgs('github.com')).toEqual(['auth', 'logout', '--hostname', 'github.com']);
+    const removed: string[] = [];
+    privateGhSignOut('/d/secrets/gh', (f) => removed.push(f));
+    expect(removed).toEqual(['/d/secrets/gh/hosts.yml']);
     expect(privateCredentialHelper(privateGhPaths("/d/it's"))).toBe(
-      `!GH_CONFIG_DIR='/d/it'\\''s/secrets/gh' GH_TOKEN= GITHUB_TOKEN= '/d/it'\\''s/tools/gh/2.107.0/bin/gh' auth git-credential`,
+      `!GH_CONFIG_DIR='/d/it'\\''s/secrets/gh' GH_TOKEN= GITHUB_TOKEN= DBUS_SESSION_BUS_ADDRESS='unix:path=/dev/null' '/d/it'\\''s/tools/gh/2.107.0/bin/gh' auth git-credential`,
     );
   });
 

@@ -9,7 +9,8 @@ import {
   normalizeRemoteUrl,
   SWITCH_PLACES,
 } from '@aom/shared';
-import { boundAccess, type RepoOp, type RepoTarget, repoLimit } from '../forge/repo-limit.ts';
+import { type AccessRead, type GuardGitHubLimit, readGuardLimit } from '../forge/github-access.ts';
+import { boundAccess, checkGitHubRepo, type RepoOp, type RepoTarget } from '../forge/repo-limit.ts';
 import { redactSecrets } from '../redact.ts';
 import { HOME_SECRET_ENTRIES } from './home-secrets.ts';
 
@@ -56,6 +57,12 @@ export interface GuardConfig {
   appRepos?: Array<{ remote: string; label: string; botEmail: string }>;
   /** The commit e-mail of the session's environment (the bot's on a card request for an app repository). */
   identityEmail?: string;
+  /**
+   * GWP-247: where the team may work on GitHub, kept on this computer (the record's file and a snapshot). The hook runs
+   * in its own process, so the limit comes from here. Present: git and gh commands that reach a GitHub repository
+   * outside it are refused (`repo_limit`), and a section that cannot be read refuses them all. Absent: legacy, no rule.
+   */
+  githubLimit?: GuardGitHubLimit;
   /**
    * uat-runner-fixes-3 finding 2: the card worktrees folder (`<runner root>/worktrees`). The DevOps engineer never writes
    * or commits there and never moves a card branch, whatever a request, a prompt or an approval says: a command that runs
@@ -129,6 +136,8 @@ export interface GuardDeps {
   headBranch?: (dir: string) => string | null | 'unknown';
   /** The normalized origin URL of the repository a directory is in; null when none or not a repository. */
   originUrl?: (dir: string) => string | null;
+  /** Reads the record's file for `githubLimit` (tests); the file system by default. */
+  readLimitFile?: (file: string) => string;
 }
 
 export interface GuardVerdict {
@@ -1274,14 +1283,34 @@ function remoteUrlIn(dir: string, name: string, c: Ctx): string | null {
 }
 
 /**
+ * The GitHub record the guard decides with. The hook process has nothing bound: the configuration's `githubLimit`
+ * (written by the runner at session start) decides, failing closed when it is there but cannot be read. Without it, the
+ * record bound in this process (the runner's own in-process checks), which is none in the hook: legacy.
+ */
+function guardAccess(c: Ctx): AccessRead {
+  if (c.cfg.githubLimit !== undefined) return readGuardLimit(c.cfg.githubLimit, c.deps.readLimitFile);
+  return boundAccess();
+}
+
+/**
  * `repo_limit` (GWP-247): where the team may work on GitHub, kept on this computer. A git or gh command that reaches a
  * GitHub repository outside the limit is refused before it runs, with the same message as the runner's own git; when
  * a GitHub limit is kept and the repository cannot be named, it is refused (fail closed). Legacy mode: no rule.
  */
 function limitGit(cmd: string, words: string[], c: Ctx): GuardVerdict | null {
-  if (boundAccess().kind === 'none') return null;
+  const read = guardAccess(c);
+  if (read.kind === 'none') return null;
+  const computer =
+    c.cfg.githubLimit &&
+    typeof c.cfg.githubLimit === 'object' &&
+    typeof c.cfg.githubLimit.computer === 'string'
+      ? c.cfg.githubLimit.computer
+      : undefined;
   const check = (op: RepoOp, target: RepoTarget | null): GuardVerdict | null => {
-    const v = repoLimit(op, target ?? '', { defaultHost: 'github.com' });
+    const v = checkGitHubRepo(read, op, target ?? '', {
+      defaultHost: 'github.com',
+      ...(computer ? { computer } : {}),
+    });
     if (v.ok) return null;
     return refuse('repo_limit', v.message);
   };
