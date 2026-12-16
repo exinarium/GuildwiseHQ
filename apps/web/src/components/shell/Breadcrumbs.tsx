@@ -63,8 +63,8 @@ export function crumbsFor(
         { label: 'Settings' },
       ],
     ],
-    ['/agents', () => [{ label: 'Organization' }, { label: 'Agents' }]],
-    ['/hr', () => [{ label: 'Organization' }, { label: 'Agents' }]],
+    ['/agents', () => [{ label: 'Team' }]],
+    ['/hr', () => [{ label: 'Team' }]],
     ['/org/ceo', () => [{ label: 'Organization' }, { label: 'CEO' }]],
     ['/org', () => [{ label: 'Organization' }, { label: 'Roles & workflows' }]],
     [
@@ -78,21 +78,21 @@ export function crumbsFor(
     [
       '/workstations/:id/integrations',
       () => [
-        { label: 'Organization' },
-        { label: 'Workstations', to: '/workstations' },
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/workstations' },
         { label: 'Integrations' },
       ],
     ],
     [
       '/workstations/:id/approvals',
       () => [
-        { label: 'Organization' },
-        { label: 'Workstations', to: '/workstations' },
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/workstations' },
         { label: 'Approvals' },
       ],
     ],
     ['/integrations', () => [{ label: 'Organization' }, { label: 'Integrations' }]],
-    ['/workstations', () => [{ label: 'Organization' }, { label: 'Workstations' }]],
+    ['/workstations', () => [{ label: 'Settings', to: '/settings' }, { label: 'Computers' }]],
     [RELEASES_PATH, () => [{ label: 'Organization' }, { label: 'Releases' }]],
     ['/metrics', () => [{ label: 'Organization' }, { label: 'Metrics' }]],
     ['/ledger', () => [{ label: 'Knowledge' }, { label: terms.ledger }]],

@@ -13,8 +13,10 @@ import {
   MessageCircleQuestion,
   MessageSquare,
   Moon,
+  FolderPlus,
   PlusCircle,
   Search,
+  Sparkles,
   Sun,
   Wrench,
 } from 'lucide-react';
@@ -27,13 +29,19 @@ import { useCardSearch } from '../../api/queries/search.ts';
 import { canUseIntake } from '../../lib/intake.ts';
 import { useTheme } from '../../lib/useTheme.ts';
 import { AgentAvatar } from '../Face.tsx';
-import type { NavSection } from '../shell/nav-config.ts';
+import { MOVED_GROUP_LABEL, type MovedEntry, type NavSection } from '../shell/nav-config.ts';
 import { useTour } from '../tour/TourContext.tsx';
 import { cx } from '../ui/cx.ts';
 
 export interface PaletteContext {
   sections: NavSection[];
   footer: NavSection['items'];
+  /** The pages that are not in the main menu (Settings > More pages). */
+  moved?: MovedEntry[];
+  /** The Owner's chat with the CEO (Ada), when the Owner has one. */
+  ada?: { to: string };
+  /** Owner or Admin: offer New project. */
+  canCreateProject?: boolean;
   projects: Array<{ id: string; key: string; name: string }>;
   projectKey: string | null;
   onChat: () => void;
@@ -147,6 +155,16 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
           >
             New card
           </Item>
+          {ctx.canCreateProject && (
+            <Item
+              value="action new project"
+              keywords={['create', 'add', 'project', 'start']}
+              icon={FolderPlus}
+              onSelect={go('/projects?new=1')}
+            >
+              New project
+            </Item>
+          )}
           {canUseIntake(me.data?.activeOrg) && (
             <Item
               value="action start intake"
@@ -242,10 +260,38 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
         </Command.Group>
 
         <Command.Group heading={<GroupHeading>Pages</GroupHeading>}>
-          {[...ctx.sections.flatMap((s) => s.items), ...ctx.footer]
+          {[...ctx.sections.flatMap((s) => s.items), ...ctx.footer].map((e) => (
+            <Item
+              key={e.id}
+              value={`page ${e.id} ${e.label}`}
+              keywords={e.aliases ?? []}
+              icon={e.icon}
+              onSelect={go(e.to)}
+            >
+              {e.label}
+            </Item>
+          ))}
+          {ctx.ada && (
+            <Item
+              value="page ada"
+              keywords={['CEO', 'chief of staff', 'chat']}
+              icon={Sparkles}
+              onSelect={go(ctx.ada.to)}
+            >
+              Ada
+            </Item>
+          )}
+          {(ctx.moved ?? [])
             .filter((e) => e.id !== 'help')
             .map((e) => (
-              <Item key={e.id} value={`page ${e.label}`} icon={e.icon} onSelect={go(e.to)}>
+              <Item
+                key={e.id}
+                value={`page ${e.id} ${e.label}`}
+                keywords={[...(e.aliases ?? []), MOVED_GROUP_LABEL[e.group]]}
+                icon={e.icon}
+                hint={e.project ? ctx.projectKey : 'Settings'}
+                onSelect={go(e.to)}
+              >
                 {e.label}
               </Item>
             ))}

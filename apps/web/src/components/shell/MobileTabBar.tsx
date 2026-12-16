@@ -1,8 +1,20 @@
-import { Ellipsis, FolderKanban, Inbox, MessageSquare, MessagesSquare, Plus, SquarePen } from 'lucide-react';
+import {
+  FolderKanban,
+  FolderPlus,
+  House,
+  Inbox,
+  type LucideIcon,
+  MessageSquare,
+  MessagesSquare,
+  Plus,
+  Sparkles,
+  SquarePen,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { isTurnInFlight, TURN_IN_FLIGHT_TEXT, useCeoStatus, useStartCeoChat } from '../../api/queries/ceo.ts';
-import { useUnreadChatTotal } from '../../api/queries/chats.ts';
+import { useChats, useUnreadChatTotal } from '../../api/queries/chats.ts';
 import { ceoChatPath } from '../../lib/openCeoChat.ts';
 import { useActiveOrgRole } from '../../lib/orgRole.ts';
 import { useKeyboardOpen } from '../../lib/viewport.ts';
@@ -12,7 +24,7 @@ import type { DeskCounts } from './Sidebar.tsx';
 
 const tabClass = (active: boolean) =>
   cx(
-    'relative flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-medium leading-none transition-colors',
+    'relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-medium leading-none transition-colors',
     active ? 'text-brand-text' : 'text-muted',
   );
 
@@ -58,186 +70,228 @@ function Badge({ counts }: { counts: DeskCounts }) {
   );
 }
 
+/** A tab of the phone's bar. */
+function Tab({
+  to,
+  active,
+  testId,
+  icon: Icon,
+  label,
+  children,
+}: {
+  to: string;
+  active: boolean;
+  testId: string;
+  icon: LucideIcon;
+  label: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <li className="contents">
+      <Link to={to} aria-current={active ? 'page' : undefined} data-testid={testId} className={tabClass(active)}>
+        <span className="relative">
+          <Icon aria-hidden="true" className="size-6" strokeWidth={active ? 2.25 : 1.75} />
+          {children}
+        </span>
+        {label}
+      </Link>
+    </li>
+  );
+}
+
+const chooserRow =
+  'flex min-h-14 w-full items-center gap-3 rounded-card border border-line px-4 py-3 text-left hover:bg-sunken disabled:opacity-60';
+
+function ChooserText({ title, sub }: { title: string; sub: string }) {
+  return (
+    <span>
+      <span className="block text-base font-medium text-fg">{title}</span>
+      <span className="block text-sm text-muted">{sub}</span>
+    </span>
+  );
+}
+
 /**
- * The phone's navigation: Desk, Chats, the Intake/New button in the middle, Projects and More. The last child of the phone app frame
- * (AppShell), under the scrolling content, so it never moves with the page. Safe-area aware; `--app-bottom-inset` (index.css)
- * is its height for fixed elements.
+ * The phone's navigation: Home, Projects, Ada (the Owner's CEO chat; Chats for everyone else), Desk and Team in a
+ * rounded bar, and the lime plus button that opens "Start something". The last child of the phone app frame
+ * (AppShell), under the scrolling content, so it never moves with the page. Safe-area aware; `--app-bottom-inset`
+ * (index.css) is its height for fixed elements.
  */
 export function MobileTabBar({
   counts,
   intake,
   chatsOpen,
-  moreOpen,
+  menuOpen = false,
+  canCreateProject = false,
   onChats,
-  onMore,
 }: {
   counts: DeskCounts;
-  /** Where the centre button goes: the intake page for managers, a new card for everyone else. */
+  /** The card option of the plus sheet: the intake page for managers, a new card for everyone else. */
   intake: { to: string; label: string };
   chatsOpen: boolean;
-  moreOpen: boolean;
+  /** The full-screen menu is open: no tab is highlighted. */
+  menuOpen?: boolean;
+  /** Owner or Admin: the plus sheet offers New project. */
+  canCreateProject?: boolean;
   onChats: () => void;
-  onMore: () => void;
 }) {
   const { pathname } = useLocation();
   const nav = useNavigate();
   const owner = useActiveOrgRole() === 'owner';
   const ceoStatus = useCeoStatus(owner);
   const newCeoChat = useStartCeoChat();
+  const chats = useChats();
   const [chooser, setChooser] = useState(false);
   const cs = ceoStatus.data;
-  /** The CEO's name when the Owner has an active CEO: the middle button then offers a choice (Intake or a new CEO chat). */
+  /** The CEO's name when the Owner has an active CEO: Ada opens its chat and the sheet offers a new chat with it. */
   const ceoName =
     owner && cs?.hired && cs.agent && cs.state !== 'disabled' && cs.state !== 'none' ? cs.agent.name : null;
-  /** Intake is only there with integrations on; otherwise the button writes a card. */
+  const ceoId = ceoName ? cs?.agent?.id : undefined;
+  const adaUnread = ceoId
+    ? (chats.data ?? [])
+        .filter((c) => !c.archived && c.agentId === ceoId)
+        .reduce((n, c) => n + (c.unreadCount ?? 0), 0)
+    : 0;
+  const adaWorking = !!ceoName && !!cs?.running;
+  /** Intake is only there with integrations on; otherwise the option writes a card. */
   const isIntake = intake.to.startsWith('/intake');
   const unreadChats = useUnreadChatTotal();
   const keyboard = useKeyboardOpen();
-  const overlay = chatsOpen || moreOpen;
-  const deskActive = !overlay && (pathname === '/desk' || pathname.startsWith('/desk/'));
-  const projectsActive =
-    !overlay &&
-    (pathname.startsWith('/projects') || pathname.startsWith('/p/') || pathname.startsWith('/cards/'));
-  const intakeActive = !overlay && (pathname === intake.to.split('?')[0] || pathname.startsWith('/intake'));
+  const overlay = chatsOpen || menuOpen;
+  const on = (test: boolean) => !overlay && test;
+  const homeActive = on(pathname === '/');
+  const projectsActive = on(
+    pathname.startsWith('/projects') || pathname.startsWith('/p/') || pathname.startsWith('/cards/'),
+  );
+  const adaActive = on(pathname.startsWith('/ceo-chat') || pathname === '/org/ceo');
+  const deskActive = on(pathname === '/desk' || pathname.startsWith('/desk/'));
+  const teamActive = on(pathname === '/agents' || pathname.startsWith('/agents/') || pathname === '/hr');
   if (keyboard) return null;
   return (
     <nav
       aria-label="Primary"
       data-testid="mobile-tabbar"
-      className="relative z-40 shrink-0 border-t border-line bg-surface/95 pb-(--safe-bottom) pl-(--safe-left) pr-(--safe-right) backdrop-blur md:hidden"
+      className="relative z-40 shrink-0 border-t border-line bg-canvas/95 pb-(--safe-bottom) pl-(--safe-left) pr-(--safe-right) backdrop-blur md:hidden"
     >
-      <ul className="grid h-14 grid-cols-5 items-stretch">
-        <li className="contents">
-          <Link
-            to="/desk"
-            aria-current={deskActive ? 'page' : undefined}
-            data-testid="tab-desk"
-            className={tabClass(deskActive)}
+      {/* 3.5rem high, as --app-tabbar-h (index.css) promises */}
+      <div className="flex h-14 items-center gap-2 px-2 py-1">
+      <ul className="grid h-12 min-w-0 flex-1 grid-cols-5 items-stretch rounded-full border border-line bg-surface shadow-sm">
+        <Tab to="/" active={homeActive} testId="tab-home" icon={House} label="Home" />
+        <Tab to="/projects" active={projectsActive} testId="tab-projects" icon={FolderKanban} label="Projects" />
+        {owner ? (
+          <Tab
+            to={ceoName ? '/ceo-chat' : '/org/ceo'}
+            active={adaActive}
+            testId="tab-ada"
+            icon={Sparkles}
+            label="Ada"
           >
-            <span className="relative">
-              <Inbox aria-hidden="true" className="size-6" strokeWidth={deskActive ? 2.25 : 1.75} />
-              <Badge counts={counts} />
-            </span>
-            Desk
-          </Link>
-        </li>
-        <li className="contents">
-          <button
-            type="button"
-            onClick={onChats}
-            aria-haspopup="dialog"
-            aria-expanded={chatsOpen}
-            data-testid="tab-chats"
-            className={tabClass(chatsOpen)}
-          >
-            <span className="relative">
-              <MessageSquare aria-hidden="true" className="size-6" strokeWidth={chatsOpen ? 2.25 : 1.75} />
-              <UnreadBadge count={unreadChats} testId="tab-chats-badge" />
-            </span>
-            Chats
-          </button>
-        </li>
-        <li className="contents">
-          {ceoName ? (
+            <UnreadBadge count={adaUnread} testId="tab-ada-badge" />
+            {adaWorking && adaUnread <= 0 && (
+              <span
+                role="img"
+                aria-label="Ada is working"
+                data-testid="tab-ada-working"
+                className="absolute -top-1 left-full -ml-2 size-2.5 animate-pulse-soft rounded-full bg-accent ring-2 ring-surface"
+              />
+            )}
+          </Tab>
+        ) : (
+          <li className="contents">
             <button
               type="button"
-              onClick={() => setChooser(true)}
+              onClick={onChats}
               aria-haspopup="dialog"
-              aria-expanded={chooser}
-              data-testid="tab-intake"
-              className="relative flex min-h-14 flex-col items-center justify-end gap-0.5 pb-1.5 text-[11px] font-medium leading-none text-muted"
+              aria-expanded={chatsOpen}
+              data-testid="tab-chats"
+              className={tabClass(chatsOpen)}
             >
-              <span className="absolute -top-4 inline-flex size-12 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md ring-4 ring-surface">
-                <Plus aria-hidden="true" className="size-6" strokeWidth={2.5} />
+              <span className="relative">
+                <MessageSquare aria-hidden="true" className="size-6" strokeWidth={chatsOpen ? 2.25 : 1.75} />
+                <UnreadBadge count={unreadChats} testId="tab-chats-badge" />
               </span>
-              <span className={intakeActive ? 'text-brand-text' : undefined}>New</span>
+              Chats
             </button>
-          ) : (
-            <Link
-              to={intake.to}
-              aria-current={intakeActive ? 'page' : undefined}
-              data-testid="tab-intake"
-              className="relative flex min-h-14 flex-col items-center justify-end gap-0.5 pb-1.5 text-[11px] font-medium leading-none text-muted"
-            >
-              <span
-                className={cx(
-                  'absolute -top-4 inline-flex size-12 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md ring-4 ring-surface',
-                  intakeActive && 'brightness-95',
-                )}
-              >
-                <Plus aria-hidden="true" className="size-6" strokeWidth={2.5} />
-              </span>
-              <span className={intakeActive ? 'text-brand-text' : undefined}>{intake.label}</span>
-            </Link>
-          )}
-        </li>
-        <li className="contents">
-          <Link
-            to="/projects"
-            aria-current={projectsActive ? 'page' : undefined}
-            data-testid="tab-projects"
-            className={tabClass(projectsActive)}
-          >
-            <FolderKanban aria-hidden="true" className="size-6" strokeWidth={projectsActive ? 2.25 : 1.75} />
-            Projects
-          </Link>
-        </li>
-        <li className="contents">
-          <button
-            type="button"
-            onClick={onMore}
-            aria-haspopup="dialog"
-            aria-expanded={moreOpen}
-            data-testid="tab-more"
-            className={tabClass(moreOpen)}
-          >
-            <Ellipsis aria-hidden="true" className="size-6" strokeWidth={moreOpen ? 2.25 : 1.75} />
-            More
-          </button>
-        </li>
+          </li>
+        )}
+        <Tab to="/desk" active={deskActive} testId="tab-desk" icon={Inbox} label="Desk">
+          <Badge counts={counts} />
+        </Tab>
+        <Tab to="/agents" active={teamActive} testId="tab-team" icon={Users} label="Team" />
       </ul>
+      <button
+        type="button"
+        onClick={() => setChooser(true)}
+        aria-haspopup="dialog"
+        aria-expanded={chooser}
+        aria-label="Start something"
+        data-testid="tab-new"
+        className="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md hover:brightness-95"
+      >
+        <Plus aria-hidden="true" className="size-6" strokeWidth={2.5} />
+      </button>
+      </div>
       <BottomSheet open={chooser} onOpenChange={setChooser} title="Start something" testId="new-chooser">
         <ul className="flex flex-col gap-2 pb-2">
+          {canCreateProject && (
+            <li>
+              <Link
+                to="/projects?new=1"
+                onClick={() => setChooser(false)}
+                data-testid="chooser-new-project"
+                className={chooserRow}
+              >
+                <FolderPlus aria-hidden="true" className="size-5 shrink-0 text-muted" />
+                <ChooserText title="New project" sub="Start a project with its own board and team." />
+              </Link>
+            </li>
+          )}
           <li>
-            <Link
-              to={intake.to}
-              onClick={() => setChooser(false)}
-              data-testid="chooser-intake"
-              className="flex min-h-14 items-center gap-3 rounded-card border border-line px-4 py-3 text-left hover:bg-sunken"
-            >
+            <Link to={intake.to} onClick={() => setChooser(false)} data-testid="chooser-intake" className={chooserRow}>
               <SquarePen aria-hidden="true" className="size-5 shrink-0 text-muted" />
-              <span>
-                <span className="block text-base font-medium text-fg">
-                  {isIntake ? 'Intake' : 'New card'}
-                </span>
-                <span className="block text-sm text-muted">
-                  {isIntake
+              <ChooserText
+                title={isIntake ? 'Intake' : 'New card'}
+                sub={
+                  isIntake
                     ? 'Describe the work and let the team plan it.'
-                    : 'Write up a piece of work for the team.'}
-                </span>
-              </span>
+                    : 'Write up a piece of work for the team.'
+                }
+              />
             </Link>
           </li>
+          {ceoName && (
+            <li>
+              <button
+                type="button"
+                disabled={newCeoChat.isPending}
+                data-testid="chooser-ceo-chat"
+                onClick={() =>
+                  newCeoChat.mutate(undefined, {
+                    onSuccess: (r) => {
+                      setChooser(false);
+                      nav(ceoChatPath(r.threadId));
+                    },
+                  })
+                }
+                className={chooserRow}
+              >
+                <MessagesSquare aria-hidden="true" className="size-5 shrink-0 text-muted" />
+                <ChooserText title={`New chat with ${ceoName}`} sub="Ask or tell your CEO something." />
+              </button>
+            </li>
+          )}
           <li>
             <button
               type="button"
-              disabled={newCeoChat.isPending}
-              data-testid="chooser-ceo-chat"
-              onClick={() =>
-                newCeoChat.mutate(undefined, {
-                  onSuccess: (r) => {
-                    setChooser(false);
-                    nav(ceoChatPath(r.threadId));
-                  },
-                })
-              }
-              className="flex min-h-14 w-full items-center gap-3 rounded-card border border-line px-4 py-3 text-left hover:bg-sunken disabled:opacity-60"
+              data-testid="chooser-chat"
+              onClick={() => {
+                setChooser(false);
+                onChats();
+              }}
+              className={chooserRow}
             >
-              <MessagesSquare aria-hidden="true" className="size-5 shrink-0 text-muted" />
-              <span>
-                <span className="block text-base font-medium text-fg">New chat with {ceoName}</span>
-                <span className="block text-sm text-muted">Ask or tell your CEO something.</span>
-              </span>
+              <MessageSquare aria-hidden="true" className="size-5 shrink-0 text-muted" />
+              <ChooserText title="Chat with an agent" sub="Open your chats with the team." />
             </button>
           </li>
           {newCeoChat.error && (

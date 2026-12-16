@@ -6,6 +6,7 @@ import { BriefingToggle } from '../components/BriefingToggle.tsx';
 import { UserAvatar } from '../components/Face.tsx';
 import { AvatarPicker } from '../components/profile/AvatarPicker.tsx';
 import { TwoFactorPanel } from '../components/security/TwoFactorPanel.tsx';
+import { MorePagesPanel } from '../components/settings/MorePagesPanel.tsx';
 import { NotificationSettings } from '../components/settings/NotificationSettings.tsx';
 import { Button, ErrorBox, PageHeader, PageSkeleton, Panel, Select, useToast } from '../components/ui.tsx';
 import { browserTimeZone, timeZoneOptions } from '../lib/timezone.ts';
@@ -35,7 +36,11 @@ export function Settings() {
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-5">
-      <PageHeader title="Settings" sub="Your picture, notifications, time zone and security." />
+      <PageHeader
+        title="Settings"
+        sub="Your picture, notifications, time zone and security, and every page that is not in the main menu."
+      />
+      <MorePagesPanel />
       <ErrorBox error={setZone.error} />
 
       {me.data?.user && (
