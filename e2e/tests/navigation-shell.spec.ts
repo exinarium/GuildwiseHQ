@@ -107,7 +107,7 @@ test('Settings > More pages opens every page that left the sidebar, and each old
   const page = await signedIn(browser, { width: 1280, height: 800 });
   const crashed = page.getByText('Something went wrong');
   for (const { id, url } of MOVED_PAGES) {
-    await page.goto('/settings');
+    await page.goto('/settings/more');
     const link = page.getByTestId(`settings-link-${id}`);
     await expect(link, id).toBeVisible();
     await link.click();
@@ -128,7 +128,7 @@ test('Settings > More pages opens every page that left the sidebar, and each old
     await expect(page.getByText('Page not found'), url).toHaveCount(0);
   }
   // Workstations is called Computers, first among the pages of its group
-  await page.goto('/settings');
+  await page.goto('/settings/more');
   await expect(page.getByTestId('settings-link-workstations')).toContainText('Computers');
   await page.context().close();
 });
@@ -198,6 +198,7 @@ test('a failed computers fetch shows the failed health state, and navigation kee
   await page.locator('[data-tour="nav-projects"]').click();
   await expect(page).toHaveURL(/\/projects/);
   await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
   await expect(page.getByTestId('more-pages')).toBeVisible();
   await page.context().close();
 });

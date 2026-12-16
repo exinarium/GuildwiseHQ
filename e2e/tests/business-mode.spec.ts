@@ -84,7 +84,7 @@ test('setup: a new organization defaults to the Software view; project BIZ with 
   repoId = (await add.json()).repos[0].id;
   const h = await hire('Kenji', 'builder');
   expect(h.status(), await h.text()).toBe(201);
-  await page.goto('/settings');
+  await page.goto('/settings/more');
   await expect(page.getByTestId('settings-link-releases')).toBeVisible();
 });
 
@@ -106,7 +106,7 @@ test('the default view switches to Business at once although a repository and a 
 });
 
 test('in the Business view test environments and releases are tucked away with a gentle note; workstations and Ask for technical help stay', async () => {
-  await page.goto('/settings');
+  await page.goto('/settings/more');
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(page.getByTestId('settings-link-releases')).toHaveCount(0);
   await expect(page.getByTestId('settings-link-organization')).toBeVisible();
@@ -157,6 +157,7 @@ test('a member override beats the organization default, from the user menu, and 
   await page.goto('/projects');
   await pickView('dev');
   await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
   await expect(page.getByTestId('settings-link-releases')).toBeVisible();
   await page.goto('/delivery/releases');
   await expect(page.getByTestId('not-available-business')).toHaveCount(0);
@@ -165,6 +166,7 @@ test('a member override beats the organization default, from the user menu, and 
   const types = await q<{ type: string }>('SELECT type FROM events WHERE seq > $1', [seq]);
   expect(types.map((t) => t.type)).toEqual(['OrgMemberViewSet']);
   await pickView('default');
+  await page.goto('/settings/more');
   await expect(page.getByTestId('settings-link-releases')).toHaveCount(0);
   expect((await viewEvents()).length).toBe(2);
 });
@@ -176,7 +178,7 @@ test('switching the default back to the Software view always works and shows eve
   expect((await (await api.get('/api/org')).json()).mode).toBe('dev');
   expect((await modeEvents()).at(-1)?.payload).toMatchObject({ mode: 'dev', previous: 'business' });
 
-  await page.goto('/settings');
+  await page.goto('/settings/more');
   await expect(page.getByTestId('settings-link-releases')).toBeVisible();
   await page.goto('/delivery/releases');
   await expect(page.getByTestId('not-available-business')).toHaveCount(0);

@@ -69,6 +69,12 @@ test('the menu button opens the full menu, and every page that left the sidebar 
   await menu.getByRole('link', { name: 'Settings' }).click();
   await expect(menu).toHaveCount(0);
   await expect(page).toHaveURL(/\/settings/);
+  await expect(page.getByRole('heading', { name: 'Is everything working?' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Settings sections on a phone' })
+    .getByRole('link', { name: 'More pages' })
+    .click();
+  await expect(page).toHaveURL(/\/settings\/more/);
   const panel = page.getByTestId('more-pages');
   await expect(panel).toBeVisible();
   const hrefs = await panel
@@ -77,7 +83,7 @@ test('the menu button opens the full menu, and every page that left the sidebar 
   expect(hrefs.length).toBeGreaterThan(8);
   const targets = [...new Set(hrefs)].filter((h) => h.startsWith('/'));
   for (const href of targets) {
-    await page.goto('/settings');
+    await page.goto('/settings/more');
     await page.getByTestId('more-pages').locator(`a[href="${href}"]`).first().click();
     await expect(page.locator('main')).toBeVisible();
     // the page rendered (no crash screen) and the phone layout still has its bar

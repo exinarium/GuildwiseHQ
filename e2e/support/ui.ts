@@ -39,6 +39,12 @@ export async function openFromSettings(page: Page, id: string): Promise<void> {
   const link = page.getByTestId(`settings-link-${id}`);
   if (!(await link.isVisible())) {
     await page.getByTestId('nav-settings').click();
+    // Settings opens on "Is everything working?"; the pages that left the sidebar are under "More pages"
+    await page
+      .getByRole('navigation', { name: /^Settings sections/ })
+      .getByRole('link', { name: 'More pages' })
+      .first()
+      .click();
   }
   await link.click();
 }

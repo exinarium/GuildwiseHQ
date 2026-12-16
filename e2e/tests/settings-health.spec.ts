@@ -1,0 +1,173 @@
+import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { apiAs, inviteAndAccept } from '../support/api.ts';
+import { pool, q } from '../support/db.ts';
+import { ADMIN, BASE_URL, paths } from '../support/env.ts';
+import { pairRunner } from '../support/runner.ts';
+
+// Settings opens on "Is everything working?": one list for the whole organization, a fix on every line that is not
+// green, the six sections in order, and an offline computer that says since when, what waits for it, and offers
+// "Try to reconnect" and "Move its work". Standalone: one Owner with two paired mock computers (no runner process).
+test.describe.configure({ mode: 'serial' });
+
+const HEALTHY = { email: 'healthy@e2e.test', name: 'E2E Healthy', password: 'healthy-password-12345' };
+
+let page: Page;
+let api: APIRequestContext;
+const ws = {} as Record<'down' | 'up', string>;
+
+async function pair(as: APIRequestContext, name: string): Promise<string> {
+  const code = (await (await as.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
+  pairRunner(BASE_URL, code, name, paths.runnerHome(`health-${name.replace(/\W+/g, '-').toLowerCase()}`));
+  const list = (await (await as.get('/api/workstations')).json()).workstations as Array<{
+    id: string;
+    name: string;
+  }>;
+  const id = list.find((w) => w.name === name)?.id;
+  expect(id, `paired ${name}`).toBeTruthy();
+  return id as string;
+}
+
+test.beforeAll(async ({ browser }) => {
+  const admin = await apiAs(ADMIN.email, ADMIN.password);
+  await inviteAndAccept(admin, HEALTHY);
+  api = await apiAs(HEALTHY.email, HEALTHY.password);
+  page = await (await browser.newContext({ storageState: await api.storageState() })).newPage();
+});
+test.afterAll(async () => {
+  await pool.end();
+});
+
+test('with no computer the overview shows the "not set up" lines, each with one button', async () => {
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Is everything working?' })).toBeVisible();
+  await expect(page.getByText('Each line that is not green has a button that fixes it.')).toBeVisible();
+  await expect(page.getByText('This page replaces the Workstations box in the sidebar')).toBeVisible();
+  await expect(page.getByText('No computer connected')).toBeVisible();
+  const lines = page.getByTestId('health-lines').locator('li');
+  const n = await lines.count();
+  expect(n).toBeGreaterThanOrEqual(5);
+  for (let i = 0; i < n; i++) {
+    const li = lines.nth(i);
+    const tone = await li.getAttribute('data-tone');
+    const buttons = await li.getByRole('link').count();
+    const chevrons = await li.getByRole('link', { name: /^Open / }).count();
+    if (tone === 'failing' || tone === 'waiting') {
+      // exactly one fix, no chevron
+      expect(chevrons, `line ${i}`).toBe(0);
+      expect(buttons + (await li.getByRole('button').count()), `line ${i}`).toBe(1);
+    } else {
+      expect(buttons + (await li.getByRole('button').count()), `line ${i}`).toBe(chevrons);
+    }
+  }
+});
+
+test('the six sections are in the Settings navigation, in order', async () => {
+  await page.goto('/settings');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav).toBeVisible();
+  const names = (await nav.getByRole('link').allTextContents()).map((t) => t.trim());
+  expect(names.slice(0, 7)).toEqual([
+    'Overview',
+    'Computers',
+    'AI accounts',
+    'Code hosting',
+    'Tools',
+    'Phones and watches',
+    'Organization',
+  ]);
+  expect(names).toContain('Your account');
+  expect(names).toContain('More pages');
+});
+
+test('Computers with no computer shows the empty card', async () => {
+  await page.goto('/settings/computers');
+  await expect(page.getByRole('heading', { name: 'Computers', exact: true })).toBeVisible();
+  await expect(page.getByTestId('computers-empty')).toContainText('No computer yet');
+  await expect(page.getByTestId('computers-empty')).toContainText('Agents need one to work on.');
+});
+
+test('a computer that is offline says since when, what waits for it, and offers both actions', async () => {
+  ws.down = await pair(api, 'Hlt Down');
+  ws.up = await pair(api, 'Hlt Up');
+  for (const name of ['Alder', 'Aspen']) {
+    const r = await api.post('/api/agents', {
+      data: { name, roleKey: 'builder', seniority: 'junior', workstationId: ws.down, runtime: 'mock' },
+    });
+    expect(r.status(), await r.text()).toBe(201);
+  }
+  await q(`UPDATE workstations SET connected=false, last_seen_at = now() - interval '2 days' WHERE id=$1`, [
+    ws.down,
+  ]);
+  await q(`UPDATE workstations SET connected=true, last_seen_at = now() WHERE id=$1`, [ws.up]);
+
+  await page.goto('/settings');
+  const line = page.getByTestId('health-lines').locator('li', { hasText: 'Hlt Down' });
+  await expect(line).toContainText('Offline for 2 days');
+  await expect(line.getByRole('link')).toHaveCount(1); // exactly one fix
+  await line.getByRole('link').click();
+  await expect(page).toHaveURL(/\/settings\/computers/);
+
+  const offline = page.getByTestId(`offline-${ws.down}`);
+  await expect(offline).toBeVisible();
+  await expect(offline).toContainText('stopped answering');
+  await expect(offline).toContainText('Most often it was restarted and Guildwise did not start again.');
+  await expect(offline).toContainText('Alder, Aspen work here.');
+  await expect(offline.getByRole('button', { name: 'Try to reconnect' })).toBeVisible();
+  await expect(offline.getByRole('button', { name: 'Move its work to Hlt Up' })).toBeVisible();
+});
+
+test('Move its work moves the agents to the other computer and the line updates', async () => {
+  await page.goto('/settings/computers');
+  const offline = page.getByTestId(`offline-${ws.down}`);
+  await offline.getByRole('button', { name: 'Move its work to Hlt Up' }).click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg.getByTestId('move-all-preview')).toBeVisible();
+  await dlg.getByRole('button', { name: 'Move 2 agents' }).click();
+  await expect(dlg.getByTestId('move-all-result')).toContainText('2 moved to Hlt Up');
+  const left = await q<{ n: number }>(
+    `SELECT count(*)::int AS n FROM agents WHERE workstation_id=$1 AND status <> 'retired' AND NOT is_builtin`,
+    [ws.down],
+  );
+  expect(left[0]!.n).toBe(0);
+  const there = await q<{ n: number }>(
+    `SELECT count(*)::int AS n FROM agents WHERE workstation_id=$1 AND status <> 'retired' AND NOT is_builtin`,
+    [ws.up],
+  );
+  expect(there[0]!.n).toBe(2);
+  await dlg
+    .getByRole('button', { name: /Close|Done/ })
+    .first()
+    .click();
+  await page.goto('/settings');
+  await expect(page.getByTestId('health-lines').locator('li', { hasText: 'Hlt Down' })).toContainText(
+    'Nothing waits for it.',
+  );
+});
+
+test('Check again answers with a toast and the org health read lists this organization computers only', async () => {
+  const r = await api.get('/api/org/health');
+  expect(r.status(), await r.text()).toBe(200);
+  const body = await r.json();
+  const names = (body.computers as Array<{ name: string }>).map((c) => c.name).sort();
+  expect(names).toEqual(['Hlt Down', 'Hlt Up']);
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Check again' }).first().click();
+  await expect(page.getByText(/Checked \d+ things just now|No computer is online to check\./)).toBeVisible();
+});
+
+test('the personal settings live on /settings/account and More pages on /settings/more', async () => {
+  await page.goto('/settings/account');
+  await expect(page.getByTestId('change-picture')).toBeVisible();
+  await page.goto('/settings/more');
+  await expect(page.getByTestId('more-pages')).toBeVisible();
+});
+
+test('/settings/org shows one Organization header and keeps its tabs', async () => {
+  await page.goto('/settings/org?tab=members');
+  await expect(page.getByRole('heading', { name: 'Organization', exact: true })).toHaveCount(1);
+});
+
+test('Computers shows a card for each computer', async () => {
+  await page.goto('/settings/computers');
+  await expect(page.getByTestId(`computer-${ws.down}`)).toBeVisible();
+});
