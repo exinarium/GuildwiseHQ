@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Organization in the sidebar. General shows the name of the organization, its Owner, and your role. Here, you are the Owner.',
+        text: 'Open Organization from Settings, under More pages. General shows the name of the organization, its Owner, and your role. Here, you are the Owner.',
       },
     ],
   },

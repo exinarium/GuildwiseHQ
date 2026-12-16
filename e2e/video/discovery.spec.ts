@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/discovery.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -64,7 +64,7 @@ test('record the discovery video', async ({ browser }) => {
     await expect(card.getByTestId('question-answer')).toBeVisible({ timeout: 30_000 });
   };
 
-  // ---- the walk-through: starts on the board, opens Discovery from the sidebar ----------------------------------------
+  // ---- the walk-through: starts on the board, opens Discovery from Settings ----------------------------------------
   await page.goto('/p/SHOP/board');
   await expect(page.getByTestId('board')).toBeVisible();
   await narrate('intro-1');
@@ -72,7 +72,7 @@ test('record the discovery video', async ({ browser }) => {
   await chapter(1);
   const dialog = page.getByRole('dialog');
   await narrate('c1-a', async () => {
-    await click(page, page.getByRole('link', { name: 'Discovery', exact: true }));
+    await openFromSettings(page, 'discovery');
     await expect(page.getByText('No discovery sessions yet')).toBeVisible();
     await click(page, page.getByTestId('new-discovery'));
     await type(page, dialog.getByLabel('Title'), 'Invoicing for freelancers');

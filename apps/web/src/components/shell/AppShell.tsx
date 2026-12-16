@@ -1,4 +1,4 @@
-import { isBusinessView, ORG_ROLE_LABEL } from '@aom/shared';
+import { ORG_ROLE_LABEL } from '@aom/shared';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { ChevronLeft, CircleHelp, Menu, MessageSquare, Search, Wrench, X } from 'lucide-react';
@@ -6,8 +6,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router';
 import { useLogout, useMe } from '../../api/queries/auth.ts';
 import { useCard } from '../../api/queries/cards.ts';
+import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { useUnreadChatTotal } from '../../api/queries/chats.ts';
-import { useReleaseBadgeCounts } from '../../api/queries/delivery.ts';
 import { useDesk } from '../../api/queries/desk.ts';
 import { useRelayOfflineNotice } from '../../api/queries/relay.ts';
 import { BRAND } from '../../brand.ts';
@@ -27,18 +27,18 @@ import { PageHelpPanel } from '../help/PageHelpPanel.tsx';
 import { CommandPalette } from '../palette/CommandPalette.tsx';
 import { ShortcutsDialog } from '../palette/ShortcutsDialog.tsx';
 import { PushPrompt } from '../push/PushPrompt.tsx';
-import { SetupChecklistProvider, SetupWidget } from '../setup/SetupChecklist.tsx';
+import { SetupChecklistProvider } from '../setup/SetupChecklist.tsx';
 import { TourProvider } from '../tour/Tour.tsx';
 import { useTour } from '../tour/TourContext.tsx';
 import { cx } from '../ui/cx.ts';
 import { WhatsNewHost } from '../whatsnew/WhatsNew.tsx';
 import { Breadcrumbs, crumbsFor } from './Breadcrumbs.tsx';
 import { MobileTabBar, UnreadBadge } from './MobileTabBar.tsx';
-import { buildNav } from './nav-config.ts';
 import { OrgBanner } from './OrgBanner.tsx';
 import { OrgSwitcher } from './OrgSwitcher.tsx';
 import { CollapseButton, SidebarBody } from './Sidebar.tsx';
 import { useCurrentProject } from './useCurrentProject.ts';
+import { useNav } from './useNav.ts';
 
 const SIDEBAR_KEY = `${BRAND.storagePrefix}-sidebar`;
 const readCollapsed = (): boolean => {
@@ -127,28 +127,20 @@ function Shell({ name, live }: { name: string; live: string }) {
   useViewportSync(!isTabletUp);
 
   const org = me.data?.activeOrg ?? null;
-  // Business view has no Releases link, so it makes no release-queue request either.
-  const releases = useReleaseBadgeCounts(!isBusinessView(org));
   const counts = {
     open: desk.data?.counts.open ?? 0,
     blocking: desk.data?.counts.blocking ?? 0,
-    workstationHolds: desk.data?.counts.workstationHolds ?? 0,
-    releases: { waiting: releases.waiting, ship: releases.ship },
   };
+  // The holds waiting for approval on the user's computers: counted by the health line (unknown while the desk loads).
+  const holds = desk.data?.counts.workstationHolds;
   const relayOffline = useRelayOfflineNotice(org);
-  const canManage = org?.role === 'owner' || org?.role === 'admin';
   const terms = useOrgTerms();
-  const { sections, footer } = buildNav({
-    projectKey: project?.key ?? null,
-    hasEnvironments: !!project && project.workflowKey !== 'research',
-    hasResearch:
-      !!project &&
-      ((project.publishedNotes ?? 0) > 0 || (project.startedAs ?? project.workflowKey) === 'research'),
-    canManage,
-    features: org?.features ?? {},
-    business: isBusinessView(org),
-    terms,
-  });
+  const { sections, footer, moved, canManage } = useNav();
+  const owner = org?.role === 'owner';
+  const ceoStatus = useCeoStatus(owner);
+  const cs = ceoStatus.data;
+  const ceoLive = owner && !!cs?.hired && !!cs.agent && cs.state !== 'disabled' && cs.state !== 'none';
+  const ada = owner ? { to: ceoLive ? '/ceo-chat' : '/org/ceo' } : undefined;
   const intakeOn = canUseIntake(org);
   const intake = intakeOn
     ? { to: '/intake', label: 'Intake' }
@@ -261,7 +253,8 @@ function Shell({ name, live }: { name: string; live: string }) {
     if (desk.data) setAppBadge(deskOpen);
   }, [desk.data, deskOpen]);
 
-  const navIds = new Set([...sections.flatMap((s) => s.items), ...footer].map((e) => e.id));
+  // The tour lights up the entries on screen (the main menu, the health line and Settings).
+  const navIds = new Set([...[...sections.flatMap((s) => s.items), ...footer].map((e) => e.id), 'health']);
   const cardParam = matchPath('/cards/:ref', pathname)?.params.ref;
   const shownCard = useCard(cardParam && cardParam !== 'new' ? cardParam : undefined);
   const shownCardRef = shownCard.data?.card;
@@ -304,12 +297,13 @@ function Shell({ name, live }: { name: string; live: string }) {
                   footer={footer}
                   collapsed={collapsed}
                   counts={counts}
+                  holds={holds}
                   project={project}
-                  projects={projects}
+                  canCreateProject={canManage}
                   user={user}
                   onSignOut={signOut}
+                  onSearch={() => setPalette(true)}
                   orgSlot={collapsed ? orgSlotCollapsed : orgSlot}
-                  setupSlot={<SetupWidget collapsed={collapsed} />}
                   headerSlot={
                     isDesktop && !collapsed ? (
                       <CollapseButton collapsed={false} onToggle={toggle} />
@@ -398,11 +392,21 @@ function Shell({ name, live }: { name: string; live: string }) {
                     </p>
                     {project && <p className="truncate text-xs text-subtle">{project.name}</p>}
                   </div>
-                  {!pathname.startsWith('/ceo-chat') && <AskCeoButton mobile />}
                   <PageHelpButton onClick={() => setPageHelp(true)} mobile />
-                  <span className="pr-2 pl-1">
+                  <span className="pr-1 pl-1">
                     <LiveIndicator live={live} compact />
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setDrawer(true)}
+                    aria-label="Menu"
+                    aria-haspopup="dialog"
+                    aria-expanded={drawer}
+                    data-testid="mobile-menu"
+                    className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-fg hover:bg-sunken"
+                  >
+                    <Menu aria-hidden="true" className="size-6" />
+                  </button>
                 </header>
               )}
               <main
@@ -441,12 +445,12 @@ function Shell({ name, live }: { name: string; live: string }) {
                   counts={counts}
                   intake={intake}
                   chatsOpen={chat}
-                  moreOpen={drawer}
+                  menuOpen={drawer}
+                  canCreateProject={canManage}
                   onChats={() => {
                     setDrawer(false);
                     setChat(true);
                   }}
-                  onMore={() => setDrawer(true)}
                 />
               )}
             </div>
@@ -468,15 +472,16 @@ function Shell({ name, live }: { name: string; live: string }) {
                     sections={sections}
                     footer={footer}
                     counts={counts}
+                    holds={holds}
                     project={project}
-                    projects={projects}
+                    canCreateProject={canManage}
                     user={user}
                     onSignOut={signOut}
                     onNavigate={() => setDrawer(false)}
+                    onSearch={() => setPalette(true)}
                     orgSlot={
                       me.data ? <OrgSwitcher me={me.data} onNavigate={() => setDrawer(false)} /> : null
                     }
-                    setupSlot={<SetupWidget />}
                     headerSlot={
                       <RadixDialog.Close
                         aria-label="Close menu"
@@ -497,6 +502,9 @@ function Shell({ name, live }: { name: string; live: string }) {
             ctx={{
               sections,
               footer,
+              moved,
+              ...(ada ? { ada } : {}),
+              canCreateProject: canManage,
               projects,
               projectKey: project?.key ?? null,
               onChat: () => setChat(true),

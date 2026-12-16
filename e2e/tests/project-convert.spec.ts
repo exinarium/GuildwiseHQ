@@ -183,7 +183,8 @@ test('AC1: a research-first project has a Research tab, refuses repositories and
     90_000,
   );
   await page.goto('/p/RLD/board');
-  const nav = page.getByTestId('nav-research');
+  await page.getByTestId('nav-settings').click();
+  const nav = page.getByTestId('settings-link-research');
   await expect(nav).toBeVisible();
   await nav.click();
   await expect(page).toHaveURL(/\/p\/RLD\/research$/);
@@ -280,7 +281,8 @@ test('AC2: convert to Code with an existing repository: keep one card, cancel on
   await expect(page.getByTestId('stage-current')).toContainText('Code project');
   await expect(page.getByRole('form', { name: 'Add repository' })).toBeVisible();
   await page.goto('/p/RLD/board');
-  await expect(page.getByTestId('nav-research')).toBeVisible();
+  await page.getByTestId('nav-settings').click();
+  await expect(page.getByTestId('settings-link-research')).toBeVisible();
 });
 
 // It works on the card that AC2 keeps.

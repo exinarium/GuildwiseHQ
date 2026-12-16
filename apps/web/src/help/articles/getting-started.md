@@ -15,14 +15,14 @@ If you want the whole picture first, the **Overview** video is a tour of about t
 
 On the **Help** page, the **Getting started** video is a spoken tutorial of under three minutes. A friendly voice takes you from an empty organization to a team of agents at work while you watch it happen on screen:
 
-1. **The Get started checklist:** a new organization shows **Get started** in the sidebar, with what is left to do. Each step ticks itself off.
+1. **The Get started checklist:** a new organization shows **Setup not finished** at the bottom of the sidebar; click it for what is left to do. Each step ticks itself off.
 2. **Add a workstation:** on **Workstations**, **Add a workstation** asks where your agents run, gives you one command to copy and shows the progress live.
 3. **Create a project:** on **Projects**, **New project** with a name and a short key; then add the repository in the project settings.
 4. **Hire a lean team:** on **Agents**, **Hire agent** for each role, with the project selected under **Where may this agent work**. A lean team has seven roles: a business analyst, a planner, an architect, a builder, a pre-reviewer, a reviewer and a tester.
 5. **Create a card and talk to the BA:** **New card** at the top of the sidebar, then **Specify**; or open the chat, pick the business analyst and ask in plain words. The analyst can turn the conversation into cards.
 6. **Answer on the Desk:** when an agent needs a decision it lands on the **Desk**, and the number in the sidebar tells you. Pick an option and choose **Answer**.
 7. **Watch the board:** the card moves from column to column by itself as the agents plan, design, build, review and test.
-8. **Help and shortcuts:** **Help** at the bottom of the sidebar, the guided tour, and Ctrl K to jump anywhere.
+8. **Help and shortcuts:** **Help** under Settings, the guided tour, and Ctrl K to jump anywhere.
 
 The captions show everything the voice says and are on by default; use the **CC** button on the player to turn them off. Under the video, each step is a button that jumps to that part.
 
@@ -32,7 +32,7 @@ There are 30 short videos, one per screen, in the Help centre and on the website
 
 ## Your settings {#your-settings}
 
-**Settings** (sidebar, bottom) is your own account: your picture, your time zone, **Notifications** (push notifications on your devices, with quiet hours), the **Monday briefing**, **Two-factor login** (**Set up**), the weekly blog digest and expert mode for code changes. The time of the CEO's daily report is not here: the Owner sets it on the CEO's **Reporting & alerts** tab. Organization-wide settings are on **Organization**, next to it.
+**Settings** (sidebar, bottom) lists every page that is not in the main menu under **More pages**, and is your own account: your picture, your time zone, **Notifications** (push notifications on your devices, with quiet hours), the **Monday briefing**, **Two-factor login** (**Set up**), the weekly blog digest and expert mode for code changes. The time of the CEO's daily report is not here: the Owner sets it on the CEO's **Reporting & alerts** tab. Organization-wide settings are on **Organization**, under More pages.
 
 ## First login {#first-login}
 
@@ -53,11 +53,11 @@ Every account belongs to an organization. There are no standalone accounts excep
 
 The first time you sign in, Guildwise HQ starts a guided tour. Its **first step is the getting-started video** described above, right in the tour card, with captions and the chapter buttons; press **Next: take the tour** (or **Skip tour**) when you are done, and the video pauses. If the video is not available the step shows a short text instead. The rest of the tour covers the main pages: the board where your cards live, the desk where you answer questions, intake from external systems, **Ask DevOps** for help with your workstation, and more. The tour takes you to each area, shows you what is there and what you can do.
 
-You can play the tour again any time: open **Help** in the sidebar and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once, and you can watch the video again any time from **Help**. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
+You can play the tour again any time: open **Help** (Settings > More pages, or Ctrl K) and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once, and you can watch the video again any time from **Help**. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
 
 ## The Get started checklist {#get-started}
 
-Until your organization is set up, the sidebar shows a **Get started** button with your progress (for example 2/5). Click it for the list:
+Until your organization is set up, the health line at the bottom of the sidebar says **Setup not finished**. Click it for the Get started list:
 
 1. **Create your first project.**
 2. **Add its repository** (the code repository the agents work in).
@@ -65,7 +65,7 @@ Until your organization is set up, the sidebar shows a **Get started** button wi
 4. **Hire your team**: a business analyst, a builder, a reviewer and a tester (see [Agents](/help/agents#hiring)).
 5. **Talk to the business analyst**: describe something you need, in a chat or an intake, and it turns it into cards (see [Chat with agents](/help/chat-with-agents#asking-the-ba)).
 
-Each step has a button that opens the right page, with the form already open where there is one. The first two steps are for Owners and Admins; anyone can do the others. You never tick anything yourself: a step shows as done as soon as it is true, whoever did it and wherever. When all five are done the button disappears.
+Each step has a button that opens the right page, with the form already open where there is one. The first two steps are for Owners and Admins; anyone can do the others. You never tick anything yourself: a step shows as done as soon as it is true, whoever did it and wherever. When all five are done the health line no longer mentions the setup.
 
 Everyone in the organization sees the same progress. Members cannot create projects or add repositories, so those two steps show "An Owner or Admin does this step" for them. Click **Hide this checklist** to put it away; it stays hidden for you on every device. To bring it back, open **Help** and click **Show the checklist**.
 
@@ -73,24 +73,26 @@ The guided tour mentions the checklist at its last step, so the two do not compe
 
 ## The sidebar {#the-sidebar}
 
-The left side of the app is split into areas. Each area groups related pages. From the top:
+The left side of the app holds the main menu. From the top:
 
-- **Work**: Board (the current project's cards), Backlog (ideas not yet cards), Environments (where a code project's app runs), Research (only on projects with research notes), Desk (questions waiting for you), Intake (tickets from Jira and GitHub; Owner and Admin), Automations (automatic actions), and Projects.
-- **Organization**: Agents, Org chart, CEO (Owner and Admin), Roles & workflows (custom organization design), Workstations (the computers where your agents run), Releases, Integrations, Metrics and Costs (Costs is for Owner and Admin).
-- **Knowledge**: Interests (topics you watch, when switched on), Ledger (decisions and standing orders) and Vaults (Owner and Admin).
-- **Bottom of the sidebar**: the **Get started** button while your organization is being set up, **Settings** (your own account), **Organization** (members, plan, billing and security of the organization) and **Help**. Your name there opens the user menu with theme, **Your settings**, **Help**, **Contact us**, **My requests** and **Log out**.
+- The organization switcher, which lets you change organizations if you belong to several.
+- **Ask Ada or search**: opens the command palette (Ctrl K).
+- **New project** (Owner and Admin) or **New card** (everyone else).
+- **Home**, **Desk** (questions waiting for you, with their number), **Projects** (every project, with its board, backlog and settings) and **Team** (your agents: hire one at a time, by role).
+- **Business**: **Journeys** and **Apps & forms**.
+- The **health line**: one line that says whether everything works. **Everything is running**; **1 thing to check** (or more) when a computer is offline or an approval waits on one of your computers, which opens Computers; or **Setup not finished**, which opens the Get started list.
+- **Settings**: your own account, and under **More pages** every page that is not in the main menu: the current project's Board, Backlog, Environments and Research; Intake, Discovery, Boardroom and Automations; Computers (where your agents run, with the terminal installer and SSH keys), Org chart, CEO, Roles & workflows, Releases, Integrations, Metrics, Costs and Organization; Interests, Ledger, Documents, Vaults and Capabilities; and Help. Pages for Owners and Admins only are listed only for them.
+- Your name opens the user menu with theme, **Your settings**, **Help**, **Contact us**, **My requests** and **Log out**.
 
 The bar at the top of every page has the search box (the command palette), the **?** button (what is on this page), **Ask DevOps** (see [DevOps and repository hygiene](/help/devops-and-hygiene#devops-engineer)) and **Chat** (see [Chat with agents](/help/chat-with-agents)).
 
-At the top of the sidebar, the organization switcher lets you change organizations if you belong to several.
-
-On a phone, press the menu button at the top left to open and close the sidebar.
+On a phone, the bar at the bottom has **Home**, **Projects**, **Ada** (the Owner's chat with the CEO; **Chats** for everyone else), **Desk** and **Team**, and the round **+** button, which offers a new project, a card or intake, and a chat. The **Menu** button at the top right opens the whole sidebar, with the health line, Settings and Log out.
 
 ## Command palette {#command-palette}
 
 Press **Ctrl K** (Windows, Linux) or **Cmd K** (macOS) anywhere in the app to open the command palette: a search box that finds pages, actions and help topics.
 
-Type what you are looking for: "board", "new card", "contact", or the name of a project, card or agent. Results appear as you type and include actions, pages, projects, cards, agents and desk items. Press Enter to go to the first result, or use the arrow keys to pick one.
+Type what you are looking for: "board", "new card", "contact", or the name of a project, card or agent. It finds every page, also the ones under Settings > More pages, by its new and its old name: "Workstations" finds Computers, "Agents" finds Team and "Forms" finds Apps & forms. Results appear as you type and include actions, pages, projects, cards, agents and desk items. Press Enter to go to the first result, or use the arrow keys to pick one.
 
 ## Keyboard shortcuts {#keyboard-shortcuts}
 

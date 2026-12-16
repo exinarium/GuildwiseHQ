@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Integrations in the sidebar. With more than one workstation, you first choose which one. A badge says when something there needs attention.',
+        text: 'Open Integrations from Settings, under More pages. With more than one workstation, you first choose which one. A badge says when something there needs attention.',
       },
     ],
   },

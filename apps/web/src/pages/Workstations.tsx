@@ -58,6 +58,7 @@ import { useCanManageOrg } from '../lib/orgRole.ts';
 import { unavailableRuntimes, unsandboxedConsequence, unsandboxedRuntimes } from '../lib/sandbox.ts';
 import { copyText } from '../lib/secure.ts';
 import { formatDateTime } from '../lib/time.ts';
+import { offlineNotice } from '../lib/workstations.ts';
 
 /** Which workstation rows the user has expanded, remembered per user in this browser (never required: storage may be blocked). */
 function useOpenRows(userId: string | undefined): [Set<string>, (id: string, open: boolean) => void] {
@@ -92,27 +93,7 @@ function useOpenRows(userId: string | undefined): [Set<string>, (id: string, ope
   return [open, set];
 }
 
-/** Offline this long and the card says so plainly (UAT 1.10.0 finding 4: a runner offline all day looked like a grey dot). */
-export const OFFLINE_NOTICE_MS = 5 * 60_000;
-
-/** The plain offline line of a workstation card, or null while connected or only briefly offline. */
-export function offlineNotice(
-  w: Pick<WorkstationDto, 'connected' | 'lastSeenAt'>,
-  now: number = Date.now(),
-): string | null {
-  if (w.connected) return null;
-  if (!w.lastSeenAt) return null;
-  const ms = now - Date.parse(w.lastSeenAt);
-  if (!(ms >= OFFLINE_NOTICE_MS)) return null;
-  const mins = Math.floor(ms / 60_000);
-  const span =
-    mins < 120
-      ? `${mins} minutes`
-      : mins < 48 * 60
-        ? `${Math.floor(mins / 60)} hours`
-        : `${Math.floor(mins / 1440)} days`;
-  return `Not connected for ${span}. The runner on this computer is not reaching the server, so nothing runs here. On the computer, run \`guildwise-runner doctor\` to see why; restarting the computer also restarts the runner.`;
-}
+export { OFFLINE_NOTICE_MS, offlineNotice } from '../lib/workstations.ts';
 
 export function pairCommand(code: string, origin: string = location.origin): string {
   return `guildwise-runner pair --server ${origin} --code ${code} --name "My workstation"`;
