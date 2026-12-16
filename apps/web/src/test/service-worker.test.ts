@@ -441,4 +441,35 @@ describe('answering from a notification', () => {
     });
     expect(sw.shown[0]?.options.actions).toBeUndefined();
   });
+
+  it('a test notification button only opens the devices page and posts nothing', async () => {
+    const { sw, calls } = await shownFor({
+      title: 'Test notification',
+      body: 'Push notifications work on this device.',
+      tag: 'test',
+      url: '/settings',
+      actions: [
+        { action: 'test-approve', title: 'Approve', url: '/settings/devices', mode: 'test' },
+        { action: 'test-notnow', title: 'Not now', url: '/settings/devices', mode: 'test' },
+      ],
+    });
+    expect(sw.shown[0]?.options.actions.map((a: { title: string }) => a.title)).toEqual([
+      'Approve',
+      'Not now',
+    ]);
+    await click(sw, 'test-approve');
+    expect(calls).toEqual([]);
+    expect(sw.openWindow).toHaveBeenCalledWith('/settings/devices');
+  });
+
+  it('a test button may point nowhere but the devices page', async () => {
+    const { sw } = await shownFor({
+      ...routine,
+      actions: [
+        { action: 'test-approve', title: 'Approve', url: '/m/desk/tok1', mode: 'test' },
+        { action: 'test-review', title: 'Review', url: '/desk', mode: 'test' },
+      ],
+    });
+    expect(sw.shown[0]?.options.actions).toBeUndefined();
+  });
 });

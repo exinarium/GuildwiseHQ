@@ -81,6 +81,7 @@ import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { SettingsTools } from './pages/SettingsTools.tsx';
 import { SetupHub } from './pages/SetupHub.tsx';
+import { Devices } from './pages/settings/Devices.tsx';
 import { Team } from './pages/Team.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
@@ -185,6 +186,7 @@ export const routes = [
       { path: '/settings', element: <Settings /> },
       { path: '/settings/vaults', element: <Vaults /> },
       { path: '/settings/tools', element: <SettingsTools /> },
+      { path: '/settings/devices', element: <Devices /> },
       { path: '/settings/capabilities', element: <Capabilities /> },
       { path: '/persona-chats/:id', element: <PersonaChat /> },
       { path: '/settings/providers', element: <OrgProviders /> },
