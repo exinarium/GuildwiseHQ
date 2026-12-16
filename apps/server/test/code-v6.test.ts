@@ -17,6 +17,7 @@ import {
   SHA2,
   verdict,
 } from './helpers/lean.ts';
+import { approvalStepBody } from './helpers/passkey-proof.ts';
 import { cardRow, eventsOfType, testPass } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -43,8 +44,15 @@ afterAll(async () => {
   await closeAdminPool();
 });
 
-const call = (method: string, url: string, body?: unknown, status = 200, cookie = w.owner.cookie) =>
-  ok<any>(w.t.req(method, url, { cookie, ...(body !== undefined ? { body } : {}) }), status);
+const call = async (method: string, url: string, body?: unknown, status = 200, cookie = w.owner.cookie) => {
+  // an owner approval is made with a passkey (the card's open approval, at the commit it shows)
+  const approving = method === 'POST' ? /\/api\/cards\/([^/]+)\/approval\/approve$/.exec(url) : null;
+  const sent =
+    approving && body !== undefined && typeof body === 'object'
+      ? await approvalStepBody(w, approving[1] as string, cookie, body as Record<string, unknown>)
+      : body;
+  return ok<any>(w.t.req(method, url, { cookie, ...(sent !== undefined ? { body: sent } : {}) }), status);
+};
 const sweep = () => sweepSubworkflows(w.t.app.ctx);
 const dispatcher = () => w.t.app.ctx.services.dispatcher;
 

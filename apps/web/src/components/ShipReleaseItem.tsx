@@ -18,6 +18,8 @@ import { ApiError } from '../api/client.ts';
 import { useResolveDeskItem } from '../api/queries/desk.ts';
 import { usePrepareRelease } from '../api/queries/forges.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
+import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
+import { PasskeyApprove } from './desk/PasskeyApprove.tsx';
 import { Button, Callout, ErrorBox, TextArea, TextInput } from './ui.tsx';
 
 const LEVELS: BumpLevel[] = ['patch', 'minor', 'major'];
@@ -109,19 +111,15 @@ export function ShipReleaseItem({ item }: { item: DeskItemDto }) {
     resolve.error instanceof Error && !gateErr && !pointerErr ? resolve.error.message : undefined;
   const reading = rel.factsState === 'pending';
 
+  // what the owner chose: the passkey signs exactly this version, these components and these notes
+  const releaseBody = {
+    version: version.trim(),
+    components: bumps.filter((b) => b.state === 'bump').map((b) => ({ name: b.name, level: b.level })),
+    ...(rel.notesEditable ? { notes: noteText } : {}),
+    factsHeadSha: rel.headSha,
+  };
   const approve = () =>
-    resolve.mutate({
-      id: item.id,
-      body: {
-        resolution: 'approved',
-        release: {
-          version: version.trim(),
-          components: bumps.filter((b) => b.state === 'bump').map((b) => ({ name: b.name, level: b.level })),
-          ...(rel.notesEditable ? { notes: noteText } : {}),
-          factsHeadSha: rel.headSha,
-        },
-      },
-    });
+    resolve.mutate({ id: item.id, body: { resolution: 'approved', release: releaseBody } });
 
   return (
     <div className="mt-3 flex flex-col gap-4" data-testid="ship-release">
@@ -281,15 +279,33 @@ export function ShipReleaseItem({ item }: { item: DeskItemDto }) {
         branch. Nothing is tagged or published yet.
       </p>
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap [&>button]:max-sm:w-full">
-        <Button
-          variant="primary"
-          className="min-h-11 sm:min-h-0"
-          disabled={!check.ok || reading || rel.docsPrep?.blocked === true || pointer.blocked}
-          loading={resolve.isPending}
-          onClick={approve}
-        >
-          Approve release {check.ok ? check.version : ''}
-        </Button>
+        {item.passkeyApproval ? (
+          <PasskeyApprove
+            itemId={item.id}
+            title={item.title}
+            label={PASSKEY_WORDS.approveRelease}
+            versionLabel={item.passkeyApproval.versionLabel}
+            release={releaseBody}
+            disabled={!check.ok || reading || rel.docsPrep?.blocked === true || pointer.blocked}
+            submit={(passkey) =>
+              resolve.mutateAsync({
+                id: item.id,
+                body: { resolution: 'approved', release: releaseBody, passkey },
+              })
+            }
+            testId="ship-approve"
+          />
+        ) : (
+          <Button
+            variant="primary"
+            className="min-h-11 sm:min-h-0"
+            disabled={!check.ok || reading || rel.docsPrep?.blocked === true || pointer.blocked}
+            loading={resolve.isPending}
+            onClick={approve}
+          >
+            Approve release {check.ok ? check.version : ''}
+          </Button>
+        )}
         <Button
           className="min-h-11 sm:min-h-0"
           disabled={resolve.isPending}

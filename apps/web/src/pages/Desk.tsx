@@ -52,6 +52,7 @@ import { CI_BLOCKED_SUBKIND, CiBlockedBlock } from '../components/desk/CiBlocked
 import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
+import { PasskeyApprove } from '../components/desk/PasskeyApprove.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
 import { VideoManualPostBlock } from '../components/desk/VideoManualPostBlock.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
@@ -105,6 +106,7 @@ import {
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
@@ -1513,7 +1515,21 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
                     : 'Reject'}
             </Button>
             {/* gate-fixes-3 (d): a DevOps switch item answers with its own Allow once / Always allow, never a plain Approve */}
-            {devopsAllowShown(item) ? null : (
+            {devopsAllowShown(item) ? null : item.subkind === 'large_merge' && item.passkeyApproval ? (
+              // a merge that needs a passkey: the passkey sheet takes the place of the confirmation (never a password or code)
+              <PasskeyApprove
+                className="max-sm:order-first max-sm:col-span-2 [&>button]:max-sm:w-full"
+                itemId={item.id}
+                title={item.title}
+                label={PASSKEY_WORDS.approveMerge}
+                versionLabel={item.passkeyApproval.versionLabel}
+                disabled={resolve.isPending}
+                submit={(passkey) =>
+                  resolve.mutateAsync({ id: item.id, body: { resolution: 'approved', passkey } })
+                }
+                testId="desk-approve"
+              />
+            ) : (
               <Button
                 variant="primary"
                 className="max-sm:order-first max-sm:col-span-2"
