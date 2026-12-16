@@ -62,6 +62,25 @@ describe('guildwise-admin fix (the administrator half of the one fix registry)',
     expect(code).toBe(1);
   });
 
+  it('takes exactly the argv the desktop app sends (--json): one result line per fix, exit 0 once all ran', async () => {
+    const f = machine();
+    mkdirSync(join(f.root, '/proc/sys/kernel'), { recursive: true });
+    writeFileSync(join(f.root, '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'), '1\n');
+    // no /usr/bin/bwrap: userns-bwrap fails, set-up-docker runs
+    const code = await admin.main(['fix', 'userns-bwrap', 'set-up-docker', '--json'], f.sys);
+    expect(f.err.join('\n')).not.toContain('ERR_PARSE_ARGS');
+    expect(code).toBe(0);
+    const results = parseResults(f.out);
+    expect(results.map((r) => r.id)).toEqual(['userns-bwrap', 'set-up-docker']);
+    expect(results[0]).toMatchObject({ ok: false, detail: 'bubblewrap is not installed at /usr/bin/bwrap.' });
+  });
+
+  it('--json still refuses an unknown id with exit 64', async () => {
+    const f = machine();
+    expect(await admin.main(['fix', 'set-up-docker', 'rm-rf', '--json'], f.sys)).toBe(64);
+    expect(f.calls).toEqual([]);
+  });
+
   it('--needed: runs the doctor as the runner user and only the admin fixes failing lines name', async () => {
     const report = {
       version: 1,
@@ -187,6 +206,21 @@ describe('guildwise-admin app-link', () => {
     const g = machine({ users: [RUNNER, ALICE, { name: 'root', uid: 0, gid: 0, home: '/root' }] });
     expect(await admin.main(['app-link', '--for-user', 'root', '--port', '47712'], g.sys)).not.toBe(0);
     expect(await admin.main(['app-link', '--for-user', 'alice', '--port', '8080'], g.sys)).toBe(64);
+  });
+
+  it('--stdout (the Windows app through wsl -u root): prints the link once, writes no person file', async () => {
+    const f = machine();
+    expect(await admin.main(['app-link', '--stdout', '--port', '47712'], f.sys)).toBe(0);
+    const line = f.out.filter((l) => l.startsWith('{')).pop() ?? '';
+    const link = JSON.parse(line);
+    expect(link).toMatchObject({ version: 1, port: 47712, instance: null });
+    const runner = JSON.parse(readFileSync(join(f.root, RUNNER.home, '.aom-runner/app-link.json'), 'utf8'));
+    expect(runner).toMatchObject({ operator: 'windows', port: 47712 });
+    expect(runner.tokenSha256).toBe(createHash('sha256').update(link.token).digest('hex'));
+    expect(existsSync(join(f.root, ALICE.home, '.config/guildwise'))).toBe(false);
+    expect(f.calls).toContainEqual({ cmd: 'systemctl', args: ['restart', 'guildwise-runner'] });
+    const g = machine();
+    expect(await admin.main(['app-link', '--stdout', '--for-user', 'alice', '--port', '47712'], g.sys)).toBe(64);
   });
 
   it('picks a free port in 47700-47799 when none is given', async () => {

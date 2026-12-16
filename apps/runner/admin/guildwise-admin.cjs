@@ -2120,8 +2120,11 @@ async function freePort(sys) {
 async function appLink(sys, opts = {}) {
   const L = opts.L || DEFAULT_LAYOUT;
   const u = requireUser(sys, L.user);
-  const op = requireUser(sys, checkUserName(opts.forUser));
-  if (op.uid === 0) throw new AdminError('--for-user must be a person, not root');
+  if (opts.stdout && opts.forUser) throw new AdminError('give --for-user or --stdout, not both', 64);
+  // --stdout: the Windows app, which runs this through `wsl.exe -u root` and keeps the link in its own Windows profile
+  // (the person has no account inside the runner's distribution)
+  const op = opts.stdout ? null : requireUser(sys, checkUserName(opts.forUser));
+  if (op && op.uid === 0) throw new AdminError('--for-user must be a person, not root');
   let port = opts.port === undefined ? undefined : Number(opts.port);
   if (port !== undefined && !(Number.isInteger(port) && port >= 47700 && port <= 47799))
     throw new AdminError('--port must be between 47700 and 47799', 64);
@@ -2130,14 +2133,19 @@ async function appLink(sys, opts = {}) {
   const tokenSha256 = crypto.createHash('sha256').update(token).digest('hex');
   const dataRoot = runnerDataRoot(u, opts.dataDir);
   ensureUserDirs(sys, u, dataRoot);
-  const runnerFile = { version: 1, tokenSha256, operator: op.name, port, createdAt: sys.now().toISOString() };
+  const operator = op ? op.name : 'windows';
+  const runnerFile = { version: 1, tokenSha256, operator, port, createdAt: sys.now().toISOString() };
   writeUserFile(sys, u, path.posix.join(dataRoot, 'app-link.json'), `${JSON.stringify(runnerFile)}\n`, 0o600);
-  const linkPath = operatorLinkPath(sys, op, L);
-  ensureUserDirs(sys, op, path.posix.dirname(linkPath));
   const opFile = { version: 1, port, token, instance: L.instance };
-  writeUserFile(sys, op, linkPath, `${JSON.stringify(opFile)}\n`, 0o600);
-  note(sys, `Linked the Guildwise app of ${op.name} to the runner (port ${port}).`);
+  if (op) {
+    const linkPath = operatorLinkPath(sys, op, L);
+    ensureUserDirs(sys, op, path.posix.dirname(linkPath));
+    writeUserFile(sys, op, linkPath, `${JSON.stringify(opFile)}\n`, 0o600);
+  }
+  note(sys, `Linked the Guildwise app of ${operator} to the runner (port ${port}).`);
   if (opts.restart !== false) serviceControl(sys, 'restart', { L });
+  // the one line the Windows app reads (only to the pipe of the process that asked)
+  if (!op) sys.out(JSON.stringify(opFile));
 }
 
 /** `pair --server <url> --code <code>`: the runner's own pairing, run as the runner user. The code is never printed. */
@@ -2171,9 +2179,9 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
         [--accept-shared-daemon --docker-socket <path>] [--desktop-socket <path>] [--runner-root <dir>]
         [--ca-file <pem>] [--start]
   verify
-  fix <id...> | fix --needed       (administrator fixes: userns-bwrap, set-up-docker)
+  fix <id...> [--json] | fix --needed   (administrator fixes: userns-bwrap, set-up-docker; --json: exit 0 once all ran)
   service start|stop|restart
-  app-link --for-user <name> [--port <n>] [--data-dir <dir>]
+  app-link --for-user <name> | --stdout (the Windows app, inside WSL) [--port <n>] [--data-dir <dir>]
   pair --server <url> --code <code>
 desktop app: --progress-file <name> on fix and service start|stop|restart (/var/run/guildwise-app/<name>.jsonl)
 every command: --dry-run (print what would change; changes nothing)
@@ -2208,6 +2216,8 @@ const OPTIONS = {
   // the desktop app
   'progress-file': { type: 'string' },
   needed: { type: 'boolean' },
+  json: { type: 'boolean' },
+  stdout: { type: 'boolean' },
   'for-user': { type: 'string' },
   port: { type: 'string' },
   server: { type: 'string' },
@@ -2259,9 +2269,17 @@ async function main(argv, sys = realSystem()) {
       const ids = pos.slice(1);
       if (o.needed && ids.length) throw new AdminError('give fix ids or --needed, not both', 64);
       const results = o.needed ? adminFixNeeded(sys, { L, progress }) : adminFix(sys, ids, { L, progress });
-      return results.every((r) => r.ok) ? 0 : 1;
+      // --json (the desktop app): every fix ran and its own result line says how it went, so exit 0; a failed fix
+      // must not hide the result lines behind an error (the macOS dialog drops stdout on a non-zero exit)
+      return o.json || results.every((r) => r.ok) ? 0 : 1;
     } else if (cmd === 'app-link')
-      await appLink(sys, { L, forUser: o['for-user'], port: o.port, dataDir: o['data-dir'] });
+      await appLink(sys, {
+        L,
+        forUser: o['for-user'],
+        stdout: o.stdout,
+        port: o.port,
+        dataDir: o['data-dir'],
+      });
     else if (cmd === 'pair') adminPair(sys, { L, server: o.server, code: o.code });
     else if (cmd === 'docker' && sub)
       dockerSet(sys, sub, {
