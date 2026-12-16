@@ -30,7 +30,6 @@ export const PAGE_HELP_ALIAS: Record<string, string> = {
   '/settings/computers': '/settings',
   '/settings/ai': '/settings',
   '/settings/code': '/settings',
-  '/settings/tools': '/settings',
   '/settings/devices': '/settings',
   '/settings/more': '/settings',
   '/ceo-chat/:threadId': '/ceo-chat',

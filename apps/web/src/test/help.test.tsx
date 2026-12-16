@@ -229,6 +229,9 @@ describe('what is on this page', () => {
   it('explains the Settings overview on /settings and the personal items on /settings/account', () => {
     expect(pageHelpFor('/settings')?.help.title).toBe('Is everything working?');
     expect(pageHelpFor('/settings/computers')?.pattern).toBe('/settings');
+    const tools = pageHelpFor('/settings/tools');
+    expect(tools?.pattern).toBe('/settings/tools');
+    expect(tools?.help.title).toBe('Tools');
     const account = pageHelpFor('/settings/account');
     expect(account?.pattern).toBe('/settings/account');
     expect(account?.help.controls.map((c) => c.name)).toContain('Two-factor login');

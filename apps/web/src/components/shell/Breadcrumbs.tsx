@@ -122,7 +122,6 @@ export function crumbsFor(
     ['/settings/computers', () => [{ label: 'Settings', to: '/settings' }, { label: 'Computers' }]],
     ['/settings/ai', () => [{ label: 'Settings', to: '/settings' }, { label: 'AI accounts' }]],
     ['/settings/code', () => [{ label: 'Settings', to: '/settings' }, { label: 'Code hosting' }]],
-    ['/settings/tools', () => [{ label: 'Settings', to: '/settings' }, { label: 'Tools' }]],
     ['/settings/devices', () => [{ label: 'Settings', to: '/settings' }, { label: 'Phones and watches' }]],
     ['/settings/account', () => [{ label: 'Settings', to: '/settings' }, { label: 'Your account' }]],
     ['/settings/more', () => [{ label: 'Settings', to: '/settings' }, { label: 'More pages' }]],
