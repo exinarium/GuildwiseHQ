@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { OFFICE_ONLY_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { directCardProblemFor } from '../src/ceo/actions6.ts';
+import { officeDefaultModel } from '../src/commands/agents.ts';
 import { officeFromHello, syncWorkstationMode } from '../src/commands/workstations.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { FakeRunner } from './helpers/fake-runner.ts';
@@ -96,6 +97,62 @@ describe('office-only workstations', () => {
       },
     });
     expect(hired.status).toBe(201);
+  });
+
+  it('hires a business role with no runtime named on the PC key\'s first model, as a provider:model id', async () => {
+    const { t, owner } = w;
+    const p = await pairOffice('win32-x64', 'Office PC 3');
+    const noKey = await t.req('POST', '/api/agents', {
+      cookie: owner.cookie,
+      body: { name: 'Nora', roleKey: 'front_desk', seniority: 'junior', workstationId: p.workstationId },
+    });
+    expect(noKey.status).toBe(400);
+    expect(noKey.body.error.code).toBe('model_not_direct');
+    expect(Number((await q('SELECT count(*)::int AS n FROM agents WHERE name=$1', ['Nora']))[0]?.n)).toBe(0);
+    await q('UPDATE workstations SET runtimes=$2::jsonb WHERE id=$1', [
+      p.workstationId,
+      JSON.stringify([
+        {
+          id: 'direct-model',
+          available: true,
+          providers: [
+            { id: 'openai', label: 'OpenAI', models: [{ id: 'gpt-5-mini', label: 'GPT-5 mini' }], problem: 'rejected' },
+            { id: 'anthropic', label: 'Anthropic', models: [{ id: 'claude-haiku-5-5', label: 'Haiku' }] },
+          ],
+        },
+      ]),
+    ]);
+    const hired = await t.req('POST', '/api/agents', {
+      cookie: owner.cookie,
+      body: { name: 'Olive', roleKey: 'front_desk', seniority: 'junior', workstationId: p.workstationId },
+    });
+    expect(hired.status).toBe(201);
+    const row = (await q('SELECT runtime, model FROM agents WHERE name=$1', ['Olive']))[0];
+    expect(row?.runtime).toBe('direct-model');
+    expect(row?.model).toBe('anthropic:claude-haiku-5-5');
+    const bare = await t.req('POST', '/api/agents', {
+      cookie: owner.cookie,
+      body: {
+        name: 'Bea',
+        roleKey: 'front_desk',
+        seniority: 'junior',
+        workstationId: p.workstationId,
+        runtime: 'direct-model',
+        model: 'claude-haiku-5-5',
+      },
+    });
+    expect(bare.status).toBe(400);
+    expect(bare.body.error.code).toBe('model_not_direct');
+  });
+
+  it('picks the office default model from the reported providers', () => {
+    expect(officeDefaultModel(undefined)).toBeUndefined();
+    expect(officeDefaultModel([{ id: 'direct-model', available: true, providers: [] }])).toBeUndefined();
+    expect(
+      officeDefaultModel([
+        { id: 'direct-model', available: true, providers: [{ id: 'anthropic', label: 'A', models: [{ id: 'm1', label: 'M1' }] }] },
+      ]),
+    ).toBe('anthropic:m1');
   });
 
   it('still refuses the model-only runtime for a code role on a full workstation', async () => {

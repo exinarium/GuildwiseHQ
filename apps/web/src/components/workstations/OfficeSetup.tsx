@@ -1,4 +1,5 @@
 import {
+  directModelId,
   type InstallerStatus,
   OFFICE_HELP_HREF,
   OFFICE_REASON_TEXT,
@@ -84,7 +85,10 @@ function MeetAgent({ workstationId }: { workstationId: string }) {
   const hire = useHire();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
-  const model = providers.data?.providers.find((p) => !p.problem && p.models.length > 0)?.models[0]?.id;
+  // The model-only runtime names a model `<provider>:<model>`; the runner reports bare model ids per provider.
+  const provider = providers.data?.providers.find((p) => !p.problem && p.models.length > 0);
+  const first = provider?.models[0];
+  const model = provider && first ? directModelId(provider.id, first.id) : undefined;
   const ready = !!providers.data?.online && !!model;
   return (
     <span className="flex flex-col gap-1">

@@ -1,12 +1,20 @@
 import type { InstallerStatus, InstallerStep } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { OfficeProgress, officeView } from '../components/workstations/OfficeSetup.tsx';
 
+const fake = vi.hoisted(() => ({
+  providers: { online: true, providers: [] as unknown[] },
+  hireMutate: vi.fn(),
+}));
 vi.mock('../api/queries/providers.ts', () => ({
-  useWorkstationProviders: () => ({ data: { online: true, providers: [] } }),
+  useWorkstationProviders: () => ({ data: fake.providers }),
+}));
+vi.mock('../api/queries/agents.ts', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useHire: () => ({ mutate: fake.hireMutate, isPending: false }),
 }));
 
 const at = '2026-12-16T10:00:00.000Z';
@@ -117,5 +125,33 @@ describe('office work only in the install progress', () => {
     // no key reported yet (no provider with a model): the hire waits, so a rejected key leaves no agent behind
     expect(screen.getByTestId('office-meet-agent')).toBeDisabled();
     expect(screen.getByText('Meet your office agent')).toBeInTheDocument();
+  });
+
+  it('hires the office agent on a provider:model id of the PC key', () => {
+    fake.providers.providers = [
+      { id: 'openai', label: 'OpenAI', models: [{ id: 'gpt-5-mini', label: 'mini' }], problem: 'rejected' },
+      { id: 'anthropic', label: 'Anthropic', models: [{ id: 'claude-haiku-5-5', label: 'Haiku' }] },
+    ];
+    try {
+      show(
+        status([step({ step: 'office', status: 'start' })], {
+          state: 'done',
+          result: 'success',
+          workstationId: '00000000-0000-4000-8000-000000000002',
+          workstationName: 'Desk PC',
+        }),
+      );
+      const button = screen.getByTestId('office-meet-agent');
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+      expect(fake.hireMutate).toHaveBeenCalledTimes(1);
+      expect(fake.hireMutate.mock.calls[0]?.[0]).toMatchObject({
+        runtime: 'direct-model',
+        model: 'anthropic:claude-haiku-5-5',
+        roleKey: 'personal_assistant',
+      });
+    } finally {
+      fake.providers.providers = [];
+    }
   });
 });
