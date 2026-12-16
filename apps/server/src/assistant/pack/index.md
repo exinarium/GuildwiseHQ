@@ -139,6 +139,7 @@ The in-app help articles. The ones that match the visitor's question are attache
 - Testing and finalization: The test stage, how finished work lands, the main and working branch, expert mode, the full suite, regression runs and unit suites after…
 - Boardroom: Put a question to personas and agents, run by a Chair. Interject, keep a whiteboard, and turn the minutes into a PRD.
 - Phases and follow-ups: Creating phases, adding cards, when a phase is done, follow-ups, deploy and regression.
+- Phones and watches: Adding a phone by scanning a code, what each device may decide, what your wrist may decide, quiet hours and Send a test.
 - The daily report and what is watched: What your CEO triages, the signals the server watches for, the daily report, scheduled tasks and the time zone.
 - Interests: Topics you watch, who can see them, creating and editing, run and delivery schedules, taste rules.
 - Automations and integrations: Creating automations (formerly schedules), triggers and actions, feeds, how scans work, integrations and webhooks.
