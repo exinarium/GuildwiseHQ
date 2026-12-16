@@ -63,6 +63,7 @@ import {
   type IpcRpcResponse,
   isKeyScope,
   LOCAL_VAULT_CAPABILITY,
+  MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
   normalizeRemoteUrl,
@@ -132,6 +133,7 @@ import {
   STORAGE_DELETE_CAPABILITY,
   shiftLimitSourceOf,
   TOOL_MANAGER_CAPABILITY,
+  TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
@@ -1579,6 +1581,7 @@ export class Runner {
       void this.reportOrgFolders();
       this.reportMcpServers(true);
       this.reportToolchains(true);
+      this.reportTools();
       this.reportUpdate();
       this.runs.reportAll();
       opts.onConnected?.();
@@ -3422,10 +3425,28 @@ export class Runner {
     return profileOf(policy) === 'strict' ? 'strict' : 'balanced';
   }
 
+  private toolStoreInst: InstalledStore | undefined;
+
+  /** The one store of installed tools and tool requests of this runner (one instance, so writes never race). */
+  private toolStore(): InstalledStore {
+    if (!this.toolStoreInst) {
+      const store = new InstalledStore(join(this.paths.root, 'tools.json'));
+      store.onChange = () => this.reportTools();
+      this.toolStoreInst = store;
+    }
+    return this.toolStoreInst;
+  }
+
+  /** `tools.report`: what is installed, installing or failed, for Settings > Tools. Ids and versions only. */
+  private reportTools(): void {
+    if (!this.serverFeatures.has(TOOL_POLICY_FEATURE)) return;
+    this.client.send('tools.report', { tools: this.toolStore().report(MAX_TOOLS_REPORTED) });
+  }
+
   /** The tool manager over the one installer of this run; its records live in `tools.json` in the runner's folder. */
   private toolManager(installer: UserInstaller, root: string): ToolManager {
     return new ToolManager({
-      store: new InstalledStore(join(this.paths.root, 'tools.json')),
+      store: this.toolStore(),
       installer,
       root,
       platform: this.platform(),
@@ -3447,6 +3468,29 @@ export class Runner {
           needsPasskey: req.needsPasskey,
           ...(req.need.why ? { why: req.need.why.slice(0, 300) } : {}),
         });
+        // A tool the computer's level does not let the Desk relay approve waits for a passkey or a local yes: the same
+        // held item as every other local approval (`guildwise-runner approve <id>`, or the approvals page).
+        if (req.needsPasskey) {
+          try {
+            this.approvals.hold({
+              decision: {
+                action: 'hold',
+                kind: 'tool.approve',
+                summary:
+                  `install ${req.label} ${req.version} for the project, in the runner's own folder`.slice(
+                    0,
+                    300,
+                  ),
+                detail: `Tool: ${req.label} ${req.version}\nNot on the trusted list. Approving lets the tool's own resolver install it, checksum-checked, into the runner's own folder (never system-wide).`,
+                commandHash: createHash('sha256').update(`tool.approve:${req.requestId}`).digest('hex'),
+              },
+              commandId: req.requestId,
+              replay: { type: 'tool.approve', body: { requestId: req.requestId } },
+            });
+          } catch (err) {
+            this.log.warn(`could not hold the tool request for a local answer: ${String(err)}`);
+          }
+        }
       },
       log: (l) => this.log.info(l),
     });
@@ -5262,6 +5306,15 @@ export class Runner {
       this.log.info(`internet approved for exactly this test-services recipe of ${b.projectId}`);
       return;
     }
+    if (r.replay.type === 'tool.approve') {
+      const { requestId } = r.replay.body as { requestId: string };
+      const out = this.toolManager(
+        createUserInstaller(),
+        this.opts.toolchainsRoot ?? toolchainsRoot(),
+      ).accept(requestId, r.decidedBy === 'passkey' ? 'passkey' : 'local');
+      this.log.info(`tool request ${requestId} answered ${r.decidedBy ?? 'locally'}: ${out.status}`);
+      return;
+    }
     if (r.replay.type === 'ci.secret') {
       const b = r.replay.body as CiSecretRelease;
       new CiSecretApprovals(this.opts.policyDir ?? policyDir()).approve(b);
@@ -5347,6 +5400,13 @@ export class Runner {
   private refuseHeld(r: HeldRecord, reason: string, opts: { denied?: boolean } = {}): void {
     if (r.replay.type === 'chat.start') {
       this.chat.refuseStart(r.replay.body as Extract<ServerToRunner, { type: 'chat.start' }>, reason);
+      return;
+    }
+    if (r.replay.type === 'tool.approve') {
+      const { requestId } = r.replay.body as { requestId: string };
+      this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot()).decline(
+        requestId,
+      );
       return;
     }
     if (r.replay.type === 'shift.start') {

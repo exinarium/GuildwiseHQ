@@ -88,15 +88,23 @@ export async function applyToolRequest(
   const p = ToolRequestBody.safeParse(raw);
   if (!p.success) return null;
   const q = p.data;
-  const ws = await one<{ name: string }>(
+  const ws = await one<{ name: string; user_id: string | null }>(
     ctx.pool,
-    `SELECT name FROM workstations WHERE id=$1 AND status='active'`,
+    `SELECT name, user_id FROM workstations WHERE id=$1 AND status='active'`,
     [workstationId],
   );
   const project = await one<{ org_id: string }>(ctx.pool, 'SELECT org_id FROM projects WHERE id=$1', [
     q.projectId,
   ]);
   if (!ws || !project || project.org_id !== q.orgId) return null;
+  // the computer must serve this organization: its owner is a member, or the organization is switched on for it
+  const serves =
+    !!(await one<{ x: number }>(
+      ctx.pool,
+      'SELECT 1 AS x FROM workstation_org_serving WHERE workstation_id=$1 AND org_id=$2 AND serving',
+      [workstationId, q.orgId],
+    )) || (ws.user_id ? !!(await orgRoleOf(ctx.pool, ws.user_id, q.orgId)) : false);
+  if (!serves) return null;
   const agent = q.agentId
     ? await one<{ name: string }>(ctx.pool, 'SELECT name FROM agents WHERE id=$1 AND org_id=$2', [
         q.agentId,

@@ -40,8 +40,23 @@ interface Doc {
 const MAX_PROJECTS = 50;
 const MAX_REQUESTS = 200;
 
+/** One line of the report the server shows in Settings > Tools. */
+export interface ReportedTool {
+  toolId: string;
+  label: string;
+  version: string;
+  source: 'trusted' | 'approved' | 'found';
+  projectIds: string[];
+  state: 'installed' | 'installing' | 'failed';
+  failure?: { code: 'download_failed' | 'checksum_failed' | 'unsupported'; percent?: number };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class InstalledStore {
   private doc: Doc = { tools: [], requests: [] };
+  /** Called after every change that was written (the runner reports the list to the server). */
+  onChange?: () => void;
 
   constructor(private readonly file: string) {
     if (existsSync(file)) {
@@ -134,11 +149,55 @@ export class InstalledStore {
     this.save();
   }
 
+  /** The installed tools plus the installs that are running or failed, as the server shows them (ids only, no paths). */
+  report(max = 100): ReportedTool[] {
+    const out: ReportedTool[] = this.doc.tools.map((t) => ({
+      toolId: t.id,
+      label: t.label,
+      version: t.version,
+      source: t.source,
+      projectIds: t.projects.filter((p) => UUID.test(p)),
+      state: 'installed',
+    }));
+    for (const r of this.doc.requests) {
+      if (
+        r.state !== 'installing' &&
+        !(r.state === 'failed' && r.failure && r.failure.code !== 'not_allowed')
+      )
+        continue;
+      if (!UUID.test(r.projectId)) continue;
+      const have = out.find((t) => t.toolId === r.id && t.version === r.version && t.state !== 'installed');
+      if (have) {
+        if (!have.projectIds.includes(r.projectId)) have.projectIds.push(r.projectId);
+        continue;
+      }
+      if (out.some((t) => t.toolId === r.id && t.version === r.version && t.state === 'installed')) continue;
+      const code = r.failure?.code;
+      out.push({
+        toolId: r.id,
+        label: this.doc.tools.find((t) => t.id === r.id)?.label ?? r.id,
+        version: r.version,
+        source: r.onList ? 'trusted' : 'approved',
+        projectIds: [r.projectId],
+        state: r.state === 'installing' ? 'installing' : 'failed',
+        ...(r.state === 'failed' && code && code !== 'not_allowed'
+          ? { failure: { code, ...(r.failure?.percent !== undefined ? { percent: r.failure.percent } : {}) } }
+          : {}),
+      });
+    }
+    return out.slice(0, max);
+  }
+
   private save(): void {
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(this.doc, null, 2)}\n`, { mode: 0o600 });
     chmodSync(tmp, 0o600);
     renameSync(tmp, this.file);
+    try {
+      this.onChange?.();
+    } catch {
+      // a report that cannot be sent never undoes a write
+    }
   }
 }

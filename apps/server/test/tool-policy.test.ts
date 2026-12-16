@@ -134,6 +134,31 @@ describe('tool Desk items', () => {
   });
 });
 
+describe('a computer that does not serve the organization', () => {
+  it('raises no tool item', async () => {
+    const id = w.workstationId;
+    const owner = (await q(`SELECT user_id FROM workstations WHERE id=$1`, [id]))[0]?.user_id;
+    const served = await q(`SELECT org_id, serving FROM workstation_org_serving WHERE workstation_id=$1`, [
+      id,
+    ]);
+    await q(`UPDATE workstation_org_serving SET serving=false WHERE workstation_id=$1`, [id]);
+    await q(`UPDATE org_members SET status='removed' WHERE user_id=$1 AND org_id=$2`, [owner, orgId]);
+    try {
+      r.send('tool.request', request({ toolId: 'php', label: 'PHP 8.4' }));
+      await new Promise((res) => setTimeout(res, 300));
+      expect((await deskTools()).filter((d) => /PHP/.test(d.title))).toHaveLength(0);
+    } finally {
+      await q(`UPDATE org_members SET status='active' WHERE user_id=$1 AND org_id=$2`, [owner, orgId]);
+      for (const s of served)
+        await q(`UPDATE workstation_org_serving SET serving=$3 WHERE workstation_id=$1 AND org_id=$2`, [
+          id,
+          s.org_id,
+          s.serving,
+        ]);
+    }
+  });
+});
+
 describe('tools report', () => {
   it("stores the report and shows only this organization's projects", async () => {
     r.send('tools.report', {
