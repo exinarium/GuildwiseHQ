@@ -4,10 +4,14 @@ import {
   CEO_PERMISSION_SUBKIND,
   canAnswerCardDeskItem,
   canRunCiManually,
+  DESK_LEVEL_TEXT,
   type DeskCiBlockedRepo,
   type DeskItemDto,
+  type DeskLevel,
+  type DeskLevelReason,
   type DeskListResponse,
   type DigestItemDto,
+  deskLevelFields,
   isOrgManager,
   isPhaseDeskSubkind,
   isProjectMember,
@@ -591,9 +595,27 @@ export function toDeskDto(
       : {}),
     canAnswer: r.status === 'open' && canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null),
     ...attentionOf(r),
+    ...levelOf(r),
     ...readFlagsOf(r, () => canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null)),
     createdAt: iso(r.created_at) as string,
   };
+}
+
+/**
+ * The item's decision level, why, and the sentence the Desk shows (GWP-261). Worked out from the database row on every
+ * read, never stored and never taken from a request. A row that cannot be read is passkey.
+ */
+export function levelOf(r: Row): { level: DeskLevel; levelReason: DeskLevelReason; levelText: string } {
+  try {
+    return deskLevelFields({
+      kind: r.kind,
+      subkind: r.subkind ?? null,
+      data: r.data ?? null,
+      dismissOnlyCloses: dismissOnlyCloses(r),
+    });
+  } catch {
+    return { level: 'passkey', levelReason: 'unreadable', levelText: DESK_LEVEL_TEXT.unreadable };
+  }
 }
 
 /** The item's attention fields (DESK_WAITING_SQL, selected as `attention_waiting`). */
