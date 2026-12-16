@@ -314,6 +314,7 @@ describe('the server refuses (each audited with its reason)', () => {
       });
       const r = await direct(token, owner.cookie);
       expect(r.status).toBe(403);
+      expect(r.body.error.code).toBe('passkey_level');
       expect(await itemStatus(id)).toBe('open');
       expect(await q('SELECT 1 FROM desk_pending_answers WHERE desk_item_id=$1', [id])).toHaveLength(0);
       expect((await q('SELECT used_at FROM desk_action_tokens WHERE desk_item_id=$1', [id]))[0]?.used_at).not.toBe(

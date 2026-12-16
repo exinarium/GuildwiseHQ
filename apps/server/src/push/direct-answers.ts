@@ -167,10 +167,13 @@ export async function applyDirectAnswer(
     if (item.status !== 'open')
       return no('already_answered', conflict('already_answered', 'somebody decided this already'));
     if (!(await mayAct(ctx, user.id, item)))
-      return no('not_allowed', forbidden('you can no longer answer this item'));
+      return no('not_allowed', new HttpError(403, 'not_allowed', 'you can no longer answer this item'));
     const refusal = directRefusal(item, t.action);
     if (refusal === 'passkey_level')
-      return no('passkey_level', forbidden('this decision needs your passkey: open it on your phone or computer'));
+      return no(
+        'passkey_level',
+        new HttpError(403, 'passkey_level', 'this decision needs your passkey: open it on your phone or computer'),
+      );
     if (refusal) return no(refusal, conflict(refusal, 'this answer cannot be given from a notification'));
     const held = await one(tx, `SELECT 1 FROM desk_pending_answers WHERE desk_item_id=$1 AND state='pending'`, [
       item.id,
