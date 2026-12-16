@@ -19,6 +19,7 @@ import { useWorkstations } from '../api/queries/workstations.ts';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { ConnectHelper, ConnectionBadge, connectionOf } from './GitConnections.tsx';
 import { Button, ErrorBox, Select, TextInput, useToast } from './ui.tsx';
+import { isOfficeOnly, isOfficeRefusalError, OfficeRefusalNotice } from './workstations/OfficeOnly.tsx';
 
 const isConnectable = (k: ForgeKind): k is ConnectableForge =>
   (CONNECTABLE_FORGES as readonly string[]).includes(k);
@@ -56,6 +57,9 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
   // The workstation that answers for this user: the first one that is connected.
   const list = workstations.data ?? [];
   const ws = list.find((w) => w.connected) ?? list[0];
+  // Office work only: when every computer is office only, a repository cannot go anywhere: explain what is needed.
+  const active = list.filter((w) => w.status === 'active');
+  const officeOnly = active.length > 0 && active.every((w) => isOfficeOnly(w));
   const conn = isConnectable(kind) ? connectionOf(ws, kind) : undefined;
   const [pickerProvider, setPickerProvider] = useState<ConnectableForge>('github');
   const pickProvider: ConnectableForge = isConnectable(kind) ? kind : pickerProvider;
@@ -72,6 +76,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (officeOnly) return;
     const next: Record<string, string> = {};
     const creating = mode === 'create';
     let fullName = '';
@@ -129,6 +134,11 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
       aria-label="Add repository"
       className="grid gap-4 border-t border-line pt-4 sm:grid-cols-3"
     >
+      {officeOnly && (
+        <div className="sm:col-span-3">
+          <OfficeRefusalNotice kind="repository" reason={active[0]?.officeReason} />
+        </div>
+      )}
       <fieldset className="flex flex-wrap gap-4 text-sm sm:col-span-3">
         <legend className="mb-1 font-medium">What to add</legend>
         <label className="flex items-center gap-2">
@@ -354,13 +364,18 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
         />
       )}
       <div className="sm:col-span-3">
-        <ErrorBox error={addRepo.error} />
+        {isOfficeRefusalError(addRepo.error) ? (
+          <OfficeRefusalNotice kind="repository" reason={active[0]?.officeReason} />
+        ) : (
+          <ErrorBox error={addRepo.error} />
+        )}
       </div>
       <Button
         type="submit"
         variant="primary"
         className="justify-self-start sm:col-span-3"
         loading={addRepo.isPending}
+        disabled={officeOnly}
       >
         Add repository
       </Button>

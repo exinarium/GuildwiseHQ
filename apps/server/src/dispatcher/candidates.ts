@@ -147,7 +147,13 @@ export function eligibility(A: AgentRefs) {
         OR EXISTS (SELECT 1 FROM run_environments re
                     WHERE re.card_id = c.id AND re.purpose = 'test' AND re.verdict_at IS NULL AND re.state = 'healthy'
                       AND re.workstation_id = ${A.workstationId})))`,
-    vault: `(c.repo_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM vaults v WHERE ${vaultOfCard}) OR EXISTS (
+    // Office work only (no files, no shell): such a workstation takes only cards with no repository, no worktree, no
+    // environment and no required capability (the business prepare stage). Code work is never dispatched there.
+    office: `(NOT EXISTS (SELECT 1 FROM workstations ow WHERE ow.id = ${A.workstationId} AND ow.mode = 'office')
+      OR (c.repo_id IS NULL AND c.worktree_card_id IS NULL AND st.environment = 'none' AND c.required_capabilities = '{}'))`,
+    // An office-only workstation holds no vault clone (no git, no files): its office cards work from the brief alone.
+    vault: `(c.repo_id IS NOT NULL OR EXISTS (SELECT 1 FROM workstations ow WHERE ow.id = ${A.workstationId} AND ow.mode = 'office')
+      OR NOT EXISTS (SELECT 1 FROM vaults v WHERE ${vaultOfCard}) OR EXISTS (
         SELECT 1 FROM vaults v JOIN workstation_vaults wv ON wv.vault_id = v.id AND wv.workstation_id = ${A.workstationId}
          WHERE ${vaultOfCard}))`,
     worktree: `(c.worktree_card_id IS NULL OR EXISTS (
@@ -198,6 +204,7 @@ WHERE c.status = 'queued'
   AND ${E.home}
   AND ${E.repo}
   AND ${E.env}
+  AND ${E.office}
   AND ${E.vault}
   AND ${E.worktree}
   AND ${E.envReady}

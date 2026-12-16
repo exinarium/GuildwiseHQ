@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Office work only: a Windows workstation that cannot run the Linux feature (no administrator rights, or virtualization off) can run in office mode. Only the API-key, model-only runtime runs there (no coding CLI, no sandbox, no files, no shell); the workstation is marked **Office work only** with its reason, gets no DevOps engineer, and code roles, repositories and code cards are refused with an explanation instead of failing. Rerunning setup with the Linux feature makes it a full workstation again. Operator note: an additive migration (3048) adds the workstation mode.
+
 ## [1.12.2] - 2026-12-10
 
 ### Added

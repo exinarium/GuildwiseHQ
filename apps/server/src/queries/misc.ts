@@ -807,6 +807,8 @@ export async function workstationDtos(
     runnerBuild: w.runner_build ?? null,
     runnerBuiltAt: w.runner_build_stamp ? new Date(Number(w.runner_build_stamp)).toISOString() : null,
     runnerUpdate: w.runner_update ?? null,
+    mode: w.mode === 'office' ? ('office' as const) : ('full' as const),
+    officeReason: w.mode === 'office' ? (w.office_reason ?? null) : null,
     updateCheck: updateCheckDto(
       w.runner_update_check,
       caps.get(w.id)

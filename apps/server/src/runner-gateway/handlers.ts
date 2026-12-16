@@ -158,6 +158,7 @@ import {
   deliver,
   environmentRequestEvents,
 } from '../commands/workstation-setup.ts';
+import { officeFromHello, syncWorkstationMode } from '../commands/workstations.ts';
 import { liveWorktreePaths } from '../commands/worktree-sweep.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
@@ -1277,6 +1278,9 @@ export class RunnerHandlers {
          max_run_environments=EXCLUDED.max_run_environments, updated_at=EXCLUDED.updated_at`,
       [conn.workstationId, msg.capabilities ?? [], msg.maxRunEnvironments ?? null, now],
     );
+    // Office work only (or full again after setup was rerun): the hello is authoritative after pairing. Only a Windows
+    // runner can be office only (the same rule as pairing): any other platform is always full.
+    await syncWorkstationMode(ctx, conn.workstationId, officeFromHello(msg));
     ctx.services.browser.resendRunFollows(conn.workstationId);
     // `welcome` carries the shift limit: an older, unanswered `shifts.limit` must not be replayed over it.
     await dropStaleShiftLimitCommands(ctx.pool, conn.workstationId);
@@ -1673,9 +1677,14 @@ export class RunnerHandlers {
     );
     const matched = new Set<string>();
     const brokenHits: BrokenCloneHit[] = [];
+    // An office-only workstation is never linked to a repository (no git, no files there), whatever it reports.
+    const office =
+      (await one(ctx.pool, 'SELECT mode FROM workstations WHERE id=$1', [conn.workstationId]))?.mode ===
+      'office';
+    const reported = office ? [] : conn.lastRepos;
     await withAppendTx(ctx.pool, async (tx) => {
       await exec(tx, 'DELETE FROM workstation_repos WHERE workstation_id=$1', [conn.workstationId]);
-      for (const r of conn.lastRepos) {
+      for (const r of reported) {
         const n = normalizeRemoteUrl(r.remoteUrl);
         const matches = await rows(
           tx,
