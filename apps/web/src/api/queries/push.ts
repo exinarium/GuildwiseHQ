@@ -1,4 +1,6 @@
 import {
+  type AnswerSetting,
+  AnswerSettingSchema,
   type PushConfig,
   PushConfigSchema,
   type PushDevices,
@@ -65,3 +67,21 @@ export function useSavePushPreferences() {
 
 export const useSendPushTest = () =>
   useMutation({ mutationFn: () => post<PushTestResult>('/push/test', {}, PushTestResultSchema) });
+
+const answerKey = ['push', 'answer-setting'] as const;
+
+/** "Answer from notifications": per person, on by default once a phone is added. */
+export const useAnswerSetting = () =>
+  useQuery({
+    queryKey: answerKey,
+    queryFn: () => get<AnswerSetting>('/push/answer-setting', AnswerSettingSchema),
+  });
+
+export function useSaveAnswerSetting() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      put<AnswerSetting>('/push/answer-setting', { enabled }, AnswerSettingSchema),
+    onSuccess: (data) => qc.setQueryData(answerKey, data),
+  });
+}
