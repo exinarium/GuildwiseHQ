@@ -68,6 +68,7 @@ import {
   applyIntegrationsReport,
 } from '../commands/integrations.ts';
 import { investigationRecordRpc } from '../commands/investigation.ts';
+import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';
@@ -706,6 +707,26 @@ export class RunnerHandlers {
         this.ctx,
         conn.workstationId,
         cmd.payload.requestId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'repo.create_local') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyLocalRepoCreateResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.requestId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'repo.move_to_host') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRepoMoveResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.moveId,
         msg.ok,
         msg.result,
         msg.error,

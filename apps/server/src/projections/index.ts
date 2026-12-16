@@ -347,6 +347,7 @@ export const PROJECTION_TABLES = [
   'hr_applied',
   'outbound_drafts',
   'repo_requests',
+  'repo_moves',
   'release_proposals',
   'release_ships',
   'release_artefacts',

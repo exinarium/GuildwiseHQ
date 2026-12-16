@@ -41,6 +41,7 @@ import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { assertNotLocalProject } from './local-repo.ts';
 import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
 import { qaOpenEvents } from './qa.ts';
 import { finalizeNext, qaAssignee } from './qa-flow.ts';
@@ -590,6 +591,8 @@ export async function requestFinalize(
     const inherited = await effectiveCompletionAction(tx, card);
     const action: CompletionAction | null = req.action ?? inherited;
     if (!action) throw conflict('no_completion_action', 'the card has no completion action');
+    // code kept on a computer has no pull requests: never queue one against the local origin
+    if (action === 'pr') await assertNotLocalProject(tx, card.project_id);
     const lapse = await ownerApprovalLapse(tx, card);
     if (lapse) {
       await ctx.store.append(ownerApprovalLapsedEvents(card, lapse), { tx });

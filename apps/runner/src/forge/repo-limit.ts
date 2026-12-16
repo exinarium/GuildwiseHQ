@@ -1,4 +1,5 @@
 import { parseRemote } from '@aom/shared';
+import { isRunnerLocalOrigin } from '../git/local-origin.ts';
 import {
   type AccessRead,
   type AccessStore,
@@ -249,6 +250,8 @@ export function resolveCreateName(
 /** The check against the bound record. */
 export function repoLimit(op: RepoOp, target: RepoTarget, o: CheckOptions = {}): LimitVerdict {
   if (!bound) return { ok: true, legacy: true };
+  // the runner's own local origin is not a GitHub target, whatever the access record says
+  if (typeof target === 'string' && isRunnerLocalOrigin(target)) return { ok: true, legacy: true };
   return checkGitHubRepo(bound.store.read(), op, target, {
     ...(bound.computer ? { computer: bound.computer } : {}),
     ...o,

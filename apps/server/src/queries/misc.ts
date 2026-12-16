@@ -411,6 +411,22 @@ export async function getProjectDetail(
     ctx.pool,
     repos.filter((r) => r.pr_only).map((r) => r.id as string),
   );
+  const localNames = new Map<string, string>(
+    (
+      await rows(ctx.pool, 'SELECT id, name FROM workstations WHERE id = ANY($1::uuid[])', [
+        repos.map((r) => r.local_workstation_id).filter(Boolean),
+      ])
+    ).map((w) => [w.id as string, w.name as string]),
+  );
+  const moves = new Map<string, Row>();
+  for (const r of repos) {
+    const m = await one(
+      ctx.pool,
+      'SELECT id, status, error, target_name, updated_at FROM repo_moves WHERE project_repo_id=$1 ORDER BY created_at DESC LIMIT 1',
+      [r.id],
+    );
+    if (m) moves.set(r.id as string, m);
+  }
   return {
     project: {
       ...toProjectDto(p, p.my_role),
@@ -431,6 +447,21 @@ export async function getProjectDetail(
       projectPath: r.project_path ?? null,
       accessMethod: r.access_method ?? null,
       prOnly: r.pr_only ?? false,
+      local: r.local_workstation_id
+        ? {
+            workstationId: r.local_workstation_id,
+            workstationName: localNames.get(r.local_workstation_id) ?? '',
+          }
+        : null,
+      move: moves.get(r.id)
+        ? {
+            id: moves.get(r.id)?.id,
+            status: moves.get(r.id)?.status,
+            error: moves.get(r.id)?.error ?? null,
+            targetName: moves.get(r.id)?.target_name ?? null,
+            at: iso(moves.get(r.id)?.updated_at) ?? '',
+          }
+        : null,
       signOff: r.sign_off ?? null,
       signOffEffective: effectiveSignOff(!!p.sign_off, r.sign_off),
       prReview: r.pr_only
@@ -837,6 +868,7 @@ export async function workstationDtos(
     devopsAccess: w.devops_access,
     devopsAgentId: w.devops_agent_id ?? null,
     hygiene: hygiene.get(w.id),
+    keepsCode: ((caps.get(w.id)?.capabilities ?? []) as string[]).includes('local-repo:1'),
     runs: {
       capable: ((caps.get(w.id)?.capabilities ?? []) as string[]).includes('runs:1'),
       maxEnvironments:

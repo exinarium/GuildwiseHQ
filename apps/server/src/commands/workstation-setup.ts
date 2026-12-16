@@ -92,7 +92,11 @@ export async function repoSetupEvents(
   const events: AppendInput[] = [];
   // An office-only workstation never gets a repository: it has no git and no files.
   const stations = (await projectWorkstations(tx, project.id)).filter(
-    (w) => w.mode !== 'office' && (!opts.only || opts.only.includes(w.id)),
+    (w) =>
+      w.mode !== 'office' &&
+      (!opts.only || opts.only.includes(w.id)) &&
+      // code kept on a computer exists on that computer only: no other computer ever tries to clone its path
+      (!repo.local_workstation_id || repo.local_workstation_id === w.id),
   );
   const scope = projectScope(project.org_id, project.id);
   let creatorGiven = false;

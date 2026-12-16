@@ -141,3 +141,46 @@ export const RepoCreateResultSchema = z.object({
 });
 export type RepoCreateResult = z.infer<typeof RepoCreateResultSchema>;
 export * from './component-rules.ts';
+
+/** The capability a runner announces when it can keep a project's code in a local repository and move it to a host. */
+export const LOCAL_REPO_CAPABILITY = 'local-repo:1';
+
+/** Payload of the `repo.create_local` runner command: a bare local origin plus its clone, no network, no git host. */
+export const RepoCreateLocalPayloadSchema = z
+  .object({
+    requestId: z.uuid(),
+    /** The folder name of the clone (a slug of the project name). */
+    name: z.string().min(1).max(100),
+    projectKey: z.string(),
+    projectName: z.string(),
+    branch: z.string().default('main'),
+    commitAs: CommitAsSchema.nullable().optional(),
+  })
+  .strict();
+export type RepoCreateLocalPayload = z.infer<typeof RepoCreateLocalPayloadSchema>;
+
+/** Payload of the `repo.move_to_host` runner command: push the whole history to GitHub, then switch origin. */
+export const RepoMoveToHostPayloadSchema = z
+  .object({
+    requestId: z.uuid(),
+    moveId: z.uuid(),
+    /** The local origin's normalized URL (how the runner finds its clone). */
+    remoteUrlNormalized: z.string().min(1),
+    provider: z.literal('github'),
+    /** `owner/repo` or a bare name; the runner fills the owner from the computer's default owner. */
+    name: z.string().min(1).max(200),
+    visibility: RepoVisibilitySchema,
+    workingBranch: z.string().default('main'),
+    branchPrefix: z.string().default('guildwise/'),
+  })
+  .strict();
+export type RepoMoveToHostPayload = z.infer<typeof RepoMoveToHostPayloadSchema>;
+
+export const RepoMoveToHostResultSchema = z.object({
+  ok: z.boolean(),
+  remoteUrl: z.string().optional(),
+  pushed: z.object({ branches: z.array(z.string()), tags: z.number() }).optional(),
+  step: z.enum(['create', 'push', 'verify', 'switch']).optional(),
+  error: z.string().optional(),
+});
+export type RepoMoveToHostResult = z.infer<typeof RepoMoveToHostResultSchema>;
