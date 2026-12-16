@@ -60,6 +60,7 @@ import { isFailure, type Outcome } from './integrations/types.ts';
 import { createLogger } from './log.ts';
 import { changeOrgFolder, ORG_ID_RE } from './org-folder.ts';
 import {
+  exportPairingProof,
   NEW_WORKSTATION_CONSEQUENCES,
   pairWithServer,
   parseOfficeFlags,
@@ -161,6 +162,7 @@ async function pair(opts: {
   newWorkstation?: boolean;
   office?: boolean;
   officeReason?: string;
+  previousFile?: string;
 }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   const name = opts.name ?? hostname();
@@ -190,6 +192,7 @@ async function pair(opts: {
       mock: mockEnabled(opts.mock),
       ...(opts.newWorkstation ? { newWorkstation: true } : {}),
       ...(office ? { office } : {}),
+      ...(opts.previousFile ? { previousFile: opts.previousFile } : {}),
     });
   } catch (err) {
     if (err instanceof RelinkRefusedError) {
@@ -1688,8 +1691,28 @@ export function buildProgram(): Command {
       '--office-reason <reason>',
       'why the Linux feature cannot run: no_admin, virtualization_off or linux_feature_failed',
     )
+    .option(
+      '--previous-file <path>',
+      'a pairing proof written by `pairing-proof` on this computer (the upgrade from office work only): re-links that workstation; the file is deleted once read',
+    )
     .option(...dataDirOpt)
     .action(pair);
+  program
+    .command('pairing-proof')
+    .description(
+      "write this computer's pairing with a server to a file only you can read, for another runner on this computer to re-link the same workstation (`pair --previous-file`)",
+    )
+    .requiredOption('--server <url>', 'server URL')
+    .requiredOption('--out <path>', 'the file to write')
+    .option('--name <name>', 'workstation name (default: hostname)')
+    .option(...dataDirOpt)
+    .action((o: { server: string; out: string; name?: string; dataDir?: string }) => {
+      const ok = exportPairingProof(resolveDataDir(o.dataDir), o.server, o.name ?? hostname(), o.out);
+      if (!ok) {
+        console.error(`This computer has no pairing with ${o.server} to hand over.`);
+        process.exitCode = 3;
+      }
+    });
   program
     .command('up')
     .description(

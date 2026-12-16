@@ -390,6 +390,41 @@ function Install-Office([string]$Reason) {
   Stop-Office 'No key was entered in time. Run the same command again to carry on.'
 }
 
+# The office runner's command line (node + the newest unpacked release), or $null when this PC never ran office work only.
+function Get-OfficeCli {
+  $nodeExe = Join-Path $OfficeDir 'node\node.exe'
+  if (-not (Test-Path $nodeExe)) { return $null }
+  $cli = Get-ChildItem (Join-Path $OfficeDir 'runner') -Directory -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending |
+    ForEach-Object { Join-Path $_.FullName 'aom-runner\dist\aom-runner.mjs' } |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $cli) { return $null }
+  return @{ Node = $nodeExe; Cli = $cli }
+}
+
+# The upgrade from office work only: the office runner writes its pairing proof (workstation and token) to a file in this
+# user's own folder, never on a command line. The Linux runner pairs with it as `previous`, so the SAME workstation is
+# re-linked (its agents stay) and its first hello without office-only makes it a full one. Returns the file, or ''.
+function Export-OfficePairing {
+  $office = Get-OfficeCli
+  if (-not $office) { return '' }
+  $proof = Join-Path $WorkDir 'office-pairing.json'
+  Remove-Item -Force $proof -ErrorAction SilentlyContinue
+  $name = if ($DefaultName) { $DefaultName } else { $env:COMPUTERNAME }
+  & $office.Node $office.Cli pairing-proof --server $ServerUrl --name $name --out $proof 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $proof)) { Remove-Item -Force $proof -ErrorAction SilentlyContinue; return '' }
+  return $proof
+}
+
+# After the Linux runner took the workstation over: the office runner forgets its pairing (its token is no longer valid
+# anyway). Its folder stays for one release as a way back.
+function Remove-OfficePairing {
+  $office = Get-OfficeCli
+  if (-not $office) { return }
+  $name = if ($DefaultName) { $DefaultName } else { $env:COMPUTERNAME }
+  & $office.Node $office.Cli unpair $name 2>&1 | Out-Null
+}
+
 # The normal setup on a PC that ran office work only before (the upgrade): the native runner stops at sign-in. Its folder
 # stays for one release as a way back.
 function Remove-OfficeAutostart {
@@ -921,11 +956,23 @@ $env:GUILDWISE_SCRIPT = $LinuxScriptPath
 $env:GUILDWISE_WSL_DISTRO_NAME = $Distro
 # Your choices travel with it (WSLENV); GUILDWISE_RUNNER_USER too, since here the runner may run as you or as its own user.
 $env:WSLENV = (@('GUILDWISE_NAME/u', 'GUILDWISE_SCRIPT/p', 'GUILDWISE_RUNNER_USER/u') + @($ForwardedVars | ForEach-Object { "$_/u" })) -join ':'
+# The upgrade from office work only: the office runner's workstation is handed over (a proof file, its path only in WSLENV)
+$OfficeProof = Export-OfficePairing
+if ($OfficeProof) {
+  $env:GUILDWISE_PREVIOUS_FILE = $OfficeProof
+  $env:WSLENV = "$($env:WSLENV):GUILDWISE_PREVIOUS_FILE/p"
+}
 # The command carries no quote characters of its own (Windows PowerShell 5.1 strips embedded double quotes from native
 # arguments, which would split a path with spaces such as C:\Users\Jane Doe): the line to run travels as base64.
 $runB64 = ConvertTo-Base64Unix 'exec bash "$GUILDWISE_SCRIPT"'
 & wsl.exe -d $Distro -u $LinuxUser --cd '~' -- bash -c "echo $runB64 | base64 -d | bash"
 $code = $LASTEXITCODE
+if ($OfficeProof) {
+  # the token never stays on disk, whatever happened inside Ubuntu
+  Remove-Item -Force $OfficeProof -ErrorAction SilentlyContinue
+  Remove-Item Env:GUILDWISE_PREVIOUS_FILE -ErrorAction SilentlyContinue
+  if ($code -eq 0) { Remove-OfficePairing }
+}
 
 # ---- 8. summary -------------------------------------------------------------------------------------------------------------
 Start-Step 'Finishing'

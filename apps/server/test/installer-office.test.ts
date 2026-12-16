@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_NODE_PINS, usableOfficeNode } from '../src/installer/office-node.ts';
-import { renderPowerShell } from '../src/installer/render.ts';
+import { renderBash, renderPowerShell } from '../src/installer/render.ts';
 import { shParams } from './helpers/installer-sh.ts';
 
 /** Office work only on Windows: the checks before elevation, the drawn choices and the native office install. */
@@ -141,5 +141,36 @@ describe('office work only: the Windows installer script', () => {
     expect(wslOn).toBeGreaterThan(0);
     expect(remove).toBeGreaterThan(wslOn);
     expect(remove).toBeLessThan(ps.indexOf("Start-Step 'Looking for an older runner'"));
+  });
+
+  it('hands the office workstation over to the Linux runner, so the same workstation becomes a full one', () => {
+    // the office runner writes its proof to a file in this user's folder; the token is never on a command line
+    const exportFn = fn(ps, 'Export-OfficePairing');
+    expect(exportFn).toContain('pairing-proof --server $ServerUrl --name $name --out $proof');
+    expect(exportFn).toContain("Join-Path $WorkDir 'office-pairing.json'");
+    expect(exportFn).not.toMatch(/runnerToken|--token/);
+    // its path travels to Ubuntu in WSLENV (translated), before the Linux installer runs
+    const handOver = ps.indexOf('$OfficeProof = Export-OfficePairing');
+    const linux = ps.indexOf("& wsl.exe -d $Distro -u $LinuxUser --cd '~' -- bash -c \"echo $runB64");
+    expect(handOver).toBeGreaterThan(ps.indexOf("Start-Step 'Running the Linux installer inside Ubuntu'"));
+    expect(handOver).toBeLessThan(linux);
+    const between = ps.slice(handOver, linux);
+    expect(between).toContain('$env:GUILDWISE_PREVIOUS_FILE = $OfficeProof');
+    expect(between).toContain('$env:WSLENV = "$($env:WSLENV):GUILDWISE_PREVIOUS_FILE/p"');
+    // afterwards the file is deleted whatever happened, and the office pairing is forgotten only on success
+    const after = ps.slice(linux, ps.lastIndexOf("Start-Step 'Finishing'"));
+    expect(after).toContain('Remove-Item -Force $OfficeProof');
+    expect(after).toContain('if ($code -eq 0) { Remove-OfficePairing }');
+    expect(fn(ps, 'Remove-OfficePairing')).toContain('unpair $name');
+  });
+
+  it('passes the handed-over proof to the pair of the Linux installer', () => {
+    const sh = renderBash('linux', shParams);
+    const pair = sh.slice(sh.indexOf('pair_runner() {'), sh.indexOf('pair_runner() {') + 3000);
+    expect(pair).toContain(
+      'if [ -n "${GUILDWISE_PREVIOUS_FILE:-}" ] && [ -f "${GUILDWISE_PREVIOUS_FILE}" ]; then',
+    );
+    expect(pair).toContain('extra+=(--previous-file "${GUILDWISE_PREVIOUS_FILE}")');
+    expect(pair.indexOf('--previous-file')).toBeLessThan(pair.indexOf('out="$(runner pair'));
   });
 });

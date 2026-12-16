@@ -996,6 +996,12 @@ pair_runner() {
   local extra=()
   [ "${GUILDWISE_MOCK:-}" = 1 ] && extra+=(--mock)
   [ "${OPT_NEW_WORKSTATION}" = 1 ] && extra+=(--new-workstation)
+  # The Windows installer's upgrade from office work only hands over the office runner's workstation (a proof file only
+  # this Windows user can read): the runner re-links that same workstation and deletes the file once read.
+  if [ -n "${GUILDWISE_PREVIOUS_FILE:-}" ] && [ -f "${GUILDWISE_PREVIOUS_FILE}" ]; then
+    extra+=(--previous-file "${GUILDWISE_PREVIOUS_FILE}")
+    note "This PC ran office work only: the same workstation becomes a full one."
+  fi
   local out
   out="$(runner pair --server "${SERVER_URL}" --code "${PAIRING_CODE}" --name "${name}" ${extra[@]+"${extra[@]}"} 2>&1)"
   local rc=$?

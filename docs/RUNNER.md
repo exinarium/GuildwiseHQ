@@ -129,8 +129,11 @@ office mode: `"mode": "office"` in `config.json`, with `"officeReason"` one of `
   DevOps engineer for it, refuses code roles and the coding runtimes there with `409 office_only_workstation`, and the
   dispatcher gives it only cards with no repository, no environment and no required capability.
 - The provider key is stored by the runner on the PC only (its provider store); it never goes to the server.
-- Upgrade: run setup again in full mode once WSL2 works. The hello without `office-only` sets the workstation back to
-  `full` and hires its DevOps engineer.
+- Upgrade: run setup again in full mode once WSL2 works. The Windows installer asks the office runner for its pairing
+  (`aom-runner pairing-proof --server <url> --out <file>`, a file only this Windows user can read; the token is never on
+  a command line) and the Linux runner pairs with it (`pair --previous-file <file>`, which deletes the file once read).
+  So the SAME workstation is re-linked, with its agents, and the office runner forgets its pairing. The hello without
+  `office-only` then sets the workstation back to `full` and hires its DevOps engineer.
 
 ### Native Windows (unsandboxed, not recommended)
 
