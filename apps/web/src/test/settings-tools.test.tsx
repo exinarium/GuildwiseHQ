@@ -88,7 +88,7 @@ describe('Settings > Tools', () => {
     page(<SettingsTools />);
     const waiting = await screen.findByTestId('tools-waiting');
     expect(waiting).toHaveTextContent('Waiting for you');
-    expect(screen.getByRole('link', { name: 'Decide' })).toHaveAttribute('href', `/desk/${ID(20)}`);
+    expect(screen.getByRole('link', { name: 'Decide' })).toHaveAttribute('href', `/desk#desk-item-${ID(20)}`);
     expect(screen.getByTestId('tool-go')).toHaveTextContent('Installing');
   });
 

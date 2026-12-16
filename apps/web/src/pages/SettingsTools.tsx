@@ -140,7 +140,7 @@ export function SettingsTools() {
                     <Box className="h-4 w-4 shrink-0 text-muted" aria-hidden />
                     <span className="min-w-0 flex-1 text-sm">{w.title}</span>
                     <Badge tone="warning">{TOOLS_WORDS.waiting}</Badge>
-                    <Link className="text-sm underline" to={`/desk/${w.deskItemId}`}>
+                    <Link className="text-sm underline" to={`/desk#desk-item-${w.deskItemId}`}>
                       {TOOLS_WORDS.decide}
                     </Link>
                   </li>
