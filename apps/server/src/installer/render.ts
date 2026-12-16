@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseMinisignPublicKey } from '@aom/shared';
+import { GH_CLI_PIN, GH_PLATFORMS, type GhPin, isPinnedDigest, parseMinisignPublicKey } from '@aom/shared';
 import { BRAND_NAME } from './brand.ts';
 import { type OfficeNodePins, usableOfficeNode } from './office-node.ts';
 
@@ -41,6 +41,19 @@ export interface InstallerParams {
    * `AOM_RUNNER_RELEASE_PUBKEY`); null or anything that is not a public key line: none. Public data, never a secret.
    */
   releasePubkey?: string | null;
+  /** GitHub's command-line tool the scripts install into the runner's own folder; default: the shared pin. */
+  gh?: GhPin;
+}
+
+/** `GH_VERSION` and, per platform, the pinned file and its sha256 (empty while not pinned: the step then skips it). */
+function ghLines(pin: GhPin): string[] {
+  const lines = [`GH_VERSION=${shq(pin.version)}`];
+  for (const k of GH_PLATFORMS) {
+    const f = pin.files[k];
+    const v = k.toUpperCase().replace('-', '_');
+    lines.push(`GH_FILE_${v}=${shq(f.file)}`, `GH_SHA256_${v}=${shq(isPinnedDigest(f.sha256) ? f.sha256 : '')}`);
+  }
+  return lines;
 }
 
 /** The release key as the scripts carry it: a valid minisign public key line, or empty. */
@@ -133,6 +146,7 @@ function bashHeader(os: string, p: InstallerParams): string {
     `EXPERT_MODE=${p.expertMode ? '1' : '0'}`,
     `REQUIRE_SIGNED_RUNNERS=${p.requireSignedRunners ? '1' : '0'}`,
     `RELEASE_PUBKEY=${shq(pubkeyLine(p.releasePubkey))}`,
+    ...ghLines(p.gh ?? GH_CLI_PIN),
     'CURRENT_STEP=installer',
     'DOCTOR_FAILED=0',
     '',
