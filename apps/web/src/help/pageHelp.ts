@@ -7,6 +7,7 @@ import type { PageHelp } from './types.ts';
 export const NO_PAGE_HELP = [
   '*',
   '/',
+  '/home',
   '/admin',
   '/p/:projectKey/feed',
   '/schedules',
