@@ -163,6 +163,7 @@ import { storageRoutes } from './routes/storage.ts';
 import { testingRoutes } from './routes/testing.ts';
 import { threadRoutes } from './routes/threads.ts';
 import { tiktokPlatformRoutes } from './routes/tiktok-platform.ts';
+import { toolRoutes } from './routes/tools.ts';
 import { twoFactorRecoveryRoutes } from './routes/two-factor-recovery.ts';
 import { vaultRoutes } from './routes/vaults.ts';
 import { videoPlatformRoutes } from './routes/video-platform.ts';
@@ -698,6 +699,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
         : null;
   await app.register(assistantRoutes(ctx, assistantClient));
   await app.register(costRoutes(ctx));
+  await app.register(toolRoutes(ctx));
   await app.register(orgChartRoutes(ctx));
   await app.register(blogPlatformRoutes(ctx));
   await app.register(videoPlatformRoutes(ctx));

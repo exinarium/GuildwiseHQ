@@ -39,7 +39,7 @@ describe('the navigation model', () => {
     expect(ids(false)).toEqual(ids(true));
   });
 
-  it('keeps every other page in `moved`, with the old gating: Members have no Intake, CEO, Costs or Vaults', () => {
+  it('keeps every other page in `moved`, with the old gating: Members have no Intake, CEO, Tools, Costs or Vaults', () => {
     const owner = full(true).moved.map((e) => e.id);
     expect(owner).toEqual([
       'board',
@@ -56,6 +56,7 @@ describe('the navigation model', () => {
       'org',
       'releases',
       'integrations',
+      'tools',
       'metrics',
       'costs',
       'organization',
@@ -67,7 +68,7 @@ describe('the navigation model', () => {
       'help',
     ]);
     const member = full(false).moved.map((e) => e.id);
-    expect(owner.filter((id) => !member.includes(id))).toEqual(['intake', 'ceo', 'costs', 'vaults']);
+    expect(owner.filter((id) => !member.includes(id))).toEqual(['intake', 'ceo', 'tools', 'costs', 'vaults']);
     expect(
       full(true, { features: { interests: false, integrations: false } }).moved.map((e) => e.id),
     ).not.toEqual(expect.arrayContaining(['interests']));

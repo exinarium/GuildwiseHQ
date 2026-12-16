@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
+import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
 import { DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
 import { LedgerScope } from '../events/ledger.ts';
 import { EscalationStepSchema } from '../intake/index.ts';
@@ -166,6 +167,15 @@ export const DeskItemDtoSchema = z.object({
       key: z.string().optional(),
       /** A `playbook_input_needed` notice: the guided session that waits for the owner's answers. */
       threadId: z.uuid().optional(),
+      /** A `tool` item (install a tool on a computer): what is asked and whether it is on the trusted list. */
+      toolId: z.string().max(80).optional(),
+      toolLabel: z.string().max(80).optional(),
+      toolVersion: z.string().max(40).optional(),
+      toolSizeBytes: z.number().int().optional(),
+      onList: z.boolean().optional(),
+      needsPasskey: z.boolean().optional(),
+      toolWhy: z.string().max(300).optional(),
+      agentName: z.string().max(120).optional(),
       /** `ceo_permission` items ("authorize this execution"): what the runtime wants to run, and until when it waits. */
       askId: z.string().optional(),
       turnId: z.string().optional(),
@@ -396,6 +406,13 @@ export const DeskItemDtoSchema = z.object({
   markReadable: z.boolean().optional(),
   /** Closed item that was dismissed as read: Restore puts it back on the Desk. */
   restorable: z.boolean().optional(),
+  /**
+   * The decision level the server worked out from its own row on read (never from a request), why, and the sentence the
+   * Desk shows. The server always sets all three; an item without them is shown as needing a passkey.
+   */
+  level: DeskLevel.optional(),
+  levelReason: DeskLevelReason.optional(),
+  levelText: z.string().optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;

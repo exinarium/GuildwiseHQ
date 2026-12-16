@@ -23,6 +23,7 @@ import { canonicalJson, sha256Hex } from '../policy/deploy-pin.ts';
 import { actionHash, type HeldAction } from '../policy/held.ts';
 import { allowScriptsHint, planInstall } from '../policy/installs.ts';
 import { redact } from '../secrets/redact.ts';
+import type { EnsureCtx, ToolManager } from '../toolbox/manager.ts';
 import { detectStacks, viewOf } from './detect.ts';
 import {
   type DotnetSelection,
@@ -151,6 +152,11 @@ export interface EnsureDeps {
    * user install runs, and each tool says so. Default true.
    */
   allowInstalls?: boolean;
+  /**
+   * The tool manager and what it needs to decide (the organization's policy and the project). Absent (an older server
+   * sent no policy, or no manager): a tool is installed exactly as before.
+   */
+  toolManager?: { manager: ToolManager; ctx: EnsureCtx };
   /** tool-pin-lib S6: why a user-space install (unboxed) may not run now (an approved outside run is active), or null. */
   userInstallBlocked?: () => string | null;
   /**
@@ -1096,6 +1102,14 @@ async function ensureTool(
     log(
       `${spec.name}: ok${before.version ? ` ${before.version}` : ''}${before.detail ? ` ${before.detail}` : ''}`,
     );
+    // Another project using a tool the manager installed: Settings > Tools lists every project that uses it.
+    if (deps.toolManager) {
+      try {
+        deps.toolManager.manager.noteUsed(spec.id, before.version, deps.toolManager.ctx.projectId);
+      } catch (err) {
+        log(`${spec.name}: could not record the project: ${(err as Error).message}`);
+      }
+    }
     return {
       ...base,
       status: 'ok',
@@ -1150,7 +1164,51 @@ async function ensureTool(
   // quiet-approvals [D3]: a tools-only run downloads only through a checksum-verified resolver
   if (deps.toolsOnly && !resolver) return { ...base, status: 'needs_access', detail: TOOLS_ONLY_DEFERRED };
 
-  if (!access.allowInstall)
+  // The tool manager decides who may install this tool (organization policy, capped by this computer's own level).
+  // The version the project needs decides whether the trusted entry serves it (id and version, never the id alone); the
+  // probe above failed, so a stored record of the tool is not taken as proof that it is there.
+  let approvedOffList = false;
+  let approvedRequestId: string | undefined;
+  const wanted = spec.minVersion?.(params);
+  if (deps.toolManager && resolver) {
+    const tm = deps.toolManager;
+    const need = { id: spec.id, missing: true, ...(wanted ? { version: wanted } : {}) };
+    const out = (await tm.manager.ensure([need], tm.ctx))[0];
+    if (out?.status === 'held')
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `Waiting for your answer on the Desk: install ${spec.name}`,
+      };
+    if (out?.status === 'declined')
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `You said no to installing ${spec.name} on the Desk.`,
+      };
+    if (out?.status === 'refused')
+      return {
+        ...base,
+        status: 'failed',
+        detail:
+          "Not installed: your organization's tool policy is Never install. Agents work with what is there.",
+      };
+    if (out?.status === 'failed') return { ...base, status: 'failed', detail: out.detail };
+    if (out?.status === 'installed' || out?.status === 'reused') {
+      const done = await probe(spec, params, deps);
+      return done.ok
+        ? {
+            ...base,
+            status: out.status === 'installed' ? 'installed' : 'ok',
+            ...(done.version ? { version: done.version } : {}),
+          }
+        : { ...base, status: 'failed', detail: done.output || 'still not found after installing' };
+    }
+    approvedOffList = out?.status === 'approved';
+    if (out?.status === 'approved' && out.requestId) approvedRequestId = out.requestId;
+  }
+
+  if (!access.allowInstall && !approvedOffList)
     return needsAccess(
       before.output,
       `Turn on "Install packages and tools" for this workstation's DevOps engineer (website, Workstations page), then check again.`,
@@ -1198,10 +1256,21 @@ async function ensureTool(
       return changed;
     }
   }
+  // An install the manager let through that fails is recorded, so Settings > Tools shows its failed state.
+  const noteFailed = (detail: string) => {
+    if (!approvedOffList || !deps.toolManager) return;
+    try {
+      deps.toolManager.manager.noteFailed(spec.id, detail, deps.toolManager.ctx, wanted);
+    } catch (err) {
+      log(`${spec.name}: could not record the failure: ${(err as Error).message}`);
+    }
+  };
   const result = resolver ? await installer.install(spec.id, resolver, params, log) : null;
   if (result) {
-    if (!result.ok)
+    if (!result.ok) {
+      noteFailed(result.detail);
       return { ...base, status: 'failed', detail: result.detail, ...(manual ? { fix: manual } : {}) };
+    }
     how = "a checksum-verified download into the runner's toolchains folder";
   } else if (steps?.length && !deps.toolsOnly) {
     if (deps.approvedActions && !deps.approvedActions.has(recipeToolAction(spec, params, steps).hash))
@@ -1225,6 +1294,15 @@ async function ensureTool(
   const after = await probe(spec, params, deps);
   if (after.ok) {
     log(`${spec.name}: installed${after.version ? ` ${after.version}` : ''}`);
+    if (approvedOffList && deps.toolManager)
+      deps.toolManager.manager.noteInstalled(
+        spec.id,
+        spec.name,
+        after.version ?? '',
+        rootOf(deps),
+        deps.toolManager.ctx.projectId,
+        approvedRequestId,
+      );
     return {
       ...base,
       status: 'installed',
@@ -1232,10 +1310,12 @@ async function ensureTool(
       detail: `installed with ${how}`,
     };
   }
+  const failed = lastErr || after.output || 'still not found after installing';
+  noteFailed(failed);
   return {
     ...base,
     status: 'failed',
-    detail: lastErr || after.output || 'still not found after installing',
+    detail: failed,
     ...(isNoDns(lastErr) ? { fix: NO_DNS_FIX } : manual ? { fix: manual } : {}),
   };
 }

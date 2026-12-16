@@ -24,6 +24,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { orgToolPolicy, runnerHasToolManager } from './tools.ts';
 
 /** The rights check of a runner that never connected (it announces its key when it does): it has not started yet. */
 export const RUNNER_NOT_STARTED =
@@ -308,7 +309,7 @@ export async function environmentRequestEvents(
   tx: Tx,
   projectId: string,
   workstationId: string,
-  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed',
+  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed' | 'tool_approved',
 ): Promise<AppendInput[]> {
   const project = await one(tx, `SELECT id, org_id FROM projects WHERE id=$1 AND status='active'`, [
     projectId,
@@ -332,6 +333,7 @@ export async function environmentRequestEvents(
   if (
     current?.state === 'preparing' &&
     reason !== 'manual' &&
+    reason !== 'tool_approved' &&
     Date.now() - new Date(current.updated_at).getTime() < PREPARE_STALE_MS
   )
     return [];
@@ -355,6 +357,10 @@ export async function environmentRequestEvents(
     })),
     access,
     ...(tester ? { testerRole: true } : {}),
+    // The organization's tool policy travels with the request, only to a runner that has the tool manager.
+    ...((await runnerHasToolManager(tx, workstationId))
+      ? { toolPolicy: await orgToolPolicy(tx, project.org_id), orgId: project.org_id }
+      : {}),
   });
   return [
     {

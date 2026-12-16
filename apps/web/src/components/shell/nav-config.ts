@@ -30,6 +30,7 @@ import {
   Users,
   Vault,
   Workflow,
+  Wrench,
 } from 'lucide-react';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 
@@ -218,18 +219,25 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
       testId: 'nav-releases',
       group: 'organization',
     });
-  moved.push(
-    {
-      id: 'integrations',
-      label: 'Integrations',
-      to: '/integrations',
-      icon: Plug,
-      match: (p) => p.startsWith('/integrations') || WORKSTATION_INTEGRATIONS.test(p),
-      testId: 'nav-integrations',
+  moved.push({
+    id: 'integrations',
+    label: 'Integrations',
+    to: '/integrations',
+    icon: Plug,
+    match: (p) => p.startsWith('/integrations') || WORKSTATION_INTEGRATIONS.test(p),
+    testId: 'nav-integrations',
+    group: 'organization',
+  });
+  if (canManage)
+    moved.push({
+      id: 'tools',
+      label: 'Tools',
+      to: '/settings/tools',
+      icon: Wrench,
+      testId: 'nav-tools',
       group: 'organization',
-    },
-    { id: 'metrics', label: 'Metrics', to: '/metrics', icon: ChartColumn, group: 'organization' },
-  );
+    });
+  moved.push({ id: 'metrics', label: 'Metrics', to: '/metrics', icon: ChartColumn, group: 'organization' });
   if (canManage)
     moved.push({
       id: 'costs',

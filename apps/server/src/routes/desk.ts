@@ -7,9 +7,9 @@ import {
   DeskQuerySchema,
   DismissDeskItemRequestSchema,
   MarkDeskItemsReadResponseSchema,
-  PLATFORM_DESK_SUBKIND,
   ResolveDeskItemRequestSchema,
   RestoreDeskItemsResponseSchema,
+  STEP_UP_APPROVALS,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -31,9 +31,6 @@ import { notFound } from '../errors.ts';
 import { applyDeskAction, previewDeskAction } from '../push/desk-actions.ts';
 import { getDeskDto, listDesk } from '../queries/desk.ts';
 import { typed } from './util.ts';
-
-/** Approvals that grant rights or access: approving one needs a fresh "Confirm it's you" (R5); rejecting does not. */
-const STEP_UP_APPROVALS: ReadonlySet<string> = new Set(['devops', PLATFORM_DESK_SUBKIND.grantRequest]);
 
 async function requireStepUpToApprove(ctx: Ctx, s: AuthSession, itemId: string, resolution: string) {
   if (resolution !== 'approved') return;

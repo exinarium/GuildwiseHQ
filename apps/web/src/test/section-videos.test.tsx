@@ -32,7 +32,7 @@ const unpublish = (...slugs: string[]) => {
   for (const s of slugs) (SECTION_VIDEOS[s] as { published: boolean }).published = false;
 };
 /** Registered but not recorded yet (published: false); empty while every registered video is recorded. */
-const waiting = new Set<string>();
+const waiting = new Set<string>(['tools']);
 let before: Record<string, boolean>;
 beforeEach(() => {
   resetVideoManifest();
@@ -44,9 +44,9 @@ afterEach(() => {
 });
 
 describe('the video registry', () => {
-  it('has 35 videos: the overview, Getting started, one per section and two cross-cutting ones, with unique kebab-case slugs', () => {
+  it('has 36 videos: the overview, Getting started, one per section and two cross-cutting ones, with unique kebab-case slugs', () => {
     const slugs = Object.keys(SECTION_VIDEOS);
-    expect(slugs).toHaveLength(35);
+    expect(slugs).toHaveLength(36);
     for (const s of slugs) expect(s).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
   });
 
