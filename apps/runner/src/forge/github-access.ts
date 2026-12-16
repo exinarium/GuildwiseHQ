@@ -1,0 +1,189 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { z } from 'zod';
+
+/**
+ * Where the team may work on GitHub, kept on this computer (`<dataDir>/github-access.json`, mode 0600). It is not a
+ * credential and not a GitHub-side permission: the runner checks every GitHub git operation against it
+ * (`repo-limit.ts`). With no record for a host the runner stays in legacy mode (behaviour as before).
+ */
+
+export const GITHUB_ACCESS_FILE = 'github-access.json';
+
+export const RepoIdSchema = z.object({
+  /** owner/name as GitHub spells it. */
+  fullName: z.string().min(3),
+  /** GitHub's repository id, when known (recognises a renamed repository). */
+  id: z.number().int().optional(),
+});
+export type RepoId = z.infer<typeof RepoIdSchema>;
+
+export const LIMIT_MODES = ['created', 'chosen', 'all'] as const;
+export type LimitMode = (typeof LIMIT_MODES)[number];
+
+export const RepoLimitSchema = z.object({
+  mode: z.enum(LIMIT_MODES),
+  repos: z.array(RepoIdSchema),
+});
+export type RepoLimit = z.infer<typeof RepoLimitSchema>;
+
+export const DEFAULT_LIMIT: RepoLimit = { mode: 'created', repos: [] };
+
+export const HostAccessSchema = z.object({
+  connected: z.boolean(),
+  account: z.object({ login: z.string(), id: z.number().int() }).optional(),
+  limit: RepoLimitSchema,
+  /** Repositories Guildwise created on this host; kept across disconnect. */
+  created: z.array(RepoIdSchema),
+  /** The account login and the organisations gh can see (for "Create new repositories in"). */
+  owners: z.array(z.string()).optional(),
+  defaultOwner: z.string().optional(),
+  commitAs: z
+    .object({ name: z.string(), email: z.string(), source: z.enum(['profile', 'user']) })
+    .optional(),
+  updatedAt: z.string(),
+});
+export type HostAccess = z.infer<typeof HostAccessSchema>;
+
+export const GitHubAccessSchema = z.object({
+  version: z.literal(1),
+  hosts: z.record(z.string(), HostAccessSchema),
+});
+export type GitHubAccess = z.infer<typeof GitHubAccessSchema>;
+
+/** What reading the record gave: no file (legacy), a record, or a file that could not be read (refuse everything). */
+export type AccessRead = { kind: 'none' } | { kind: 'ok'; access: GitHubAccess } | { kind: 'unreadable'; error: string };
+
+export interface AccessStore {
+  read(): AccessRead;
+  write(access: GitHubAccess): void;
+}
+
+export function accessFile(dataDir: string): string {
+  return join(dataDir, GITHUB_ACCESS_FILE);
+}
+
+/** Parses the record text; anything that is not a valid record is `unreadable` (fail closed). */
+export function parseAccess(text: string): AccessRead {
+  try {
+    const r = GitHubAccessSchema.safeParse(JSON.parse(text));
+    if (!r.success) return { kind: 'unreadable', error: r.error.issues[0]?.message ?? 'invalid record' };
+    return { kind: 'ok', access: r.data };
+  } catch (err) {
+    return { kind: 'unreadable', error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** The file store: atomic write, mode 0600. */
+export function fileAccessStore(dataDir: string): AccessStore {
+  const file = accessFile(dataDir);
+  return {
+    read() {
+      if (!existsSync(file)) return { kind: 'none' };
+      try {
+        return parseAccess(readFileSync(file, 'utf8'));
+      } catch (err) {
+        return { kind: 'unreadable', error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    write(access) {
+      mkdirSync(dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(GitHubAccessSchema.parse(access), null, 2)}\n`, { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      renameSync(tmp, file);
+    },
+  };
+}
+
+/** An in-memory store (tests). */
+export function memoryAccessStore(initial: AccessRead = { kind: 'none' }): AccessStore & { current: AccessRead } {
+  const s = {
+    current: initial,
+    read: () => s.current,
+    write(access: GitHubAccess) {
+      s.current = { kind: 'ok', access: GitHubAccessSchema.parse(access) };
+    },
+  };
+  return s;
+}
+
+export const normHost = (host: string): string => host.trim().toLowerCase();
+export const sameRepo = (a: string, b: string): boolean =>
+  a.replace(/\.git$/i, '').toLowerCase() === b.replace(/\.git$/i, '').toLowerCase();
+
+function emptyHost(now: string): HostAccess {
+  return { connected: false, limit: { ...DEFAULT_LIMIT, repos: [] }, created: [], updatedAt: now };
+}
+
+/** Reads, changes and writes one host's entry. Refuses (throws) when the record is unreadable. */
+export function updateHost(
+  store: AccessStore,
+  host: string,
+  change: (h: HostAccess) => HostAccess,
+  now: () => string = () => new Date().toISOString(),
+): HostAccess {
+  const r = store.read();
+  if (r.kind === 'unreadable') throw new Error(`the GitHub limit could not be read: ${r.error}`);
+  const access: GitHubAccess = r.kind === 'ok' ? r.access : { version: 1, hosts: {} };
+  const key = normHost(host);
+  const next = { ...change(access.hosts[key] ?? emptyHost(now())), updatedAt: now() };
+  store.write({ ...access, hosts: { ...access.hosts, [key]: next } });
+  return next;
+}
+
+/** Records a repository Guildwise created (limit "only repositories Guildwise creates" recognises it). */
+export function recordCreated(store: AccessStore, host: string, repo: RepoId): void {
+  const r = store.read();
+  if (r.kind !== 'ok' || !r.access.hosts[normHost(host)]) return; // legacy: nothing to keep
+  updateHost(store, host, (h) => {
+    const created = h.created.filter((c) => !(sameRepo(c.fullName, repo.fullName) || (repo.id && c.id === repo.id)));
+    return { ...h, created: [...created, repo] };
+  });
+}
+
+/** Sign-in finished: connected, account, the default limit when new, the default owner when none. */
+export function recordSignIn(
+  store: AccessStore,
+  host: string,
+  account: { login: string; id: number },
+  owners: string[],
+  commitAs?: { name: string; email: string },
+): HostAccess {
+  return updateHost(store, host, (h) => ({
+    ...h,
+    connected: true,
+    account,
+    owners,
+    defaultOwner: h.defaultOwner && owners.some((o) => o.toLowerCase() === h.defaultOwner?.toLowerCase())
+      ? h.defaultOwner
+      : account.login,
+    ...(h.commitAs ? {} : commitAs ? { commitAs: { ...commitAs, source: 'profile' as const } } : {}),
+  }));
+}
+
+/** Disconnect: not connected, the limit back to the default, no default owner; a profile identity is dropped. */
+export function recordDisconnect(store: AccessStore, host: string): HostAccess | null {
+  const r = store.read();
+  if (r.kind === 'none' || (r.kind === 'ok' && !r.access.hosts[normHost(host)])) return null;
+  return updateHost(store, host, (h) => {
+    const { defaultOwner: _o, account: _a, commitAs, ...rest } = h;
+    return {
+      ...rest,
+      connected: false,
+      limit: { ...DEFAULT_LIMIT, repos: [] },
+      ...(commitAs && commitAs.source === 'user' ? { commitAs } : {}),
+    };
+  });
+}
+
+/** "Commit as" from the GitHub profile: name (or login), email (or the noreply address when it is private). */
+export function profileCommitAs(p: { login: string; id: number; name?: string | null; email?: string | null }): {
+  name: string;
+  email: string;
+} {
+  return {
+    name: p.name?.trim() || p.login,
+    email: p.email?.trim() || `${p.id}+${p.login}@users.noreply.github.com`,
+  };
+}

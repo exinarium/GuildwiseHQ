@@ -29,6 +29,7 @@ export * from './documents/index.ts';
 export * from './events/index.ts';
 export * from './external/index.ts';
 export * from './feed/index.ts';
+export * from './forge/gh-pin.ts';
 export * from './forge/index.ts';
 export * from './forge/remote-url.ts';
 export * from './forms/index.ts';
