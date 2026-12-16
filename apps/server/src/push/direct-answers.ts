@@ -409,7 +409,11 @@ async function deliverOne(ctx: Ctx, p: PendingRow): Promise<void> {
           ctx,
           user,
           item.id,
-          { answer: p.answer_label, optionId: p.action.slice('option:'.length), ledger: { scope: 'decision' } },
+          {
+            answer: p.answer_label,
+            optionId: p.action.slice('option:'.length),
+            ledger: { scope: 'decision' },
+          },
           { withinTx },
         );
     });
