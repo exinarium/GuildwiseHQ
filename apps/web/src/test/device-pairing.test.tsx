@@ -103,7 +103,10 @@ describe('the phone side (/pair)', () => {
     expect(screen.getByText(W.scanHint)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: W.usePasskey }));
     await screen.findByText(W.connected('Pieter’s phone'));
-    expect(calls.find((c) => c.url === '/api/pair/complete')?.body).toMatchObject({ token: TOKEN, state: 's' });
+    expect(calls.find((c) => c.url === '/api/pair/complete')?.body).toMatchObject({
+      token: TOKEN,
+      state: 's',
+    });
     expect(screen.getByTestId('pair-install')).toBeTruthy();
     expect(screen.getByRole('button', { name: W.allowNotifications })).toBeTruthy();
   });
@@ -149,7 +152,9 @@ describe('the computer side (/start/devices)', () => {
     await screen.findByRole('img', { name: W.codeLabel });
     await screen.findByText(W.connected('Pieter’s phone'), {}, { timeout: 5000 });
     // the device list is asked again once the phone is connected
-    await waitFor(() => expect(calls.filter((c) => c.url === '/api/push/subscriptions').length).toBeGreaterThan(1));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === '/api/push/subscriptions').length).toBeGreaterThan(1),
+    );
     expect(screen.getByText(W.watchTitle)).toBeTruthy();
     expect(screen.getByText(W.policyTitle)).toBeTruthy();
   });

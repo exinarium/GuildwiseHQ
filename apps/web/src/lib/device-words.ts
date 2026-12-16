@@ -35,7 +35,8 @@ export const DEVICE_WORDS = {
   setupTitle: 'Decide from your phone and your wrist',
   setupSub: 'The team stops only when a decision is yours. Answer it wherever you are and they carry on.',
   scanTitle: '1. Scan with your phone',
-  scanHint: 'Opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications.',
+  scanHint:
+    'Opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications.',
   connected: (name: string) => `${name} is connected.`,
   watchTitle: '2. Approve from your watch',
   watchHint:
@@ -45,7 +46,8 @@ export const DEVICE_WORDS = {
   turnOn: 'Turn on',
   on: 'On',
   appleWatch: 'Apple Watch',
-  appleWatchHint: 'Shows each decision. A tap opens it on your iPhone. Buttons on the watch itself come later.',
+  appleWatchHint:
+    'Shows each decision. A tap opens it on your iPhone. Buttons on the watch itself come later.',
   appleWatchChip: 'Shows, tap to open',
   skip: 'Skip for now',
   testWrist: 'Send a test to my wrist',
@@ -69,7 +71,8 @@ export const DEVICE_WORDS = {
   allowHint: 'Then allow notifications.',
   allowNotifications: 'Allow notifications',
   installApp: 'Add to Home Screen',
-  iosInstall: 'To get notifications on iPhone, tap Share, then “Add to Home Screen”, and open Guildwise from there.',
+  iosInstall:
+    'To get notifications on iPhone, tap Share, then “Add to Home Screen”, and open Guildwise from there.',
   codeFailed: 'This code has expired or was already used. Show a new code on your computer.',
   newCode: 'Show a new code',
   passkeyCancelled: 'The passkey prompt was cancelled or timed out.',

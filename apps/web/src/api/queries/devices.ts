@@ -66,7 +66,11 @@ export async function pairWithPasskey(token: string): Promise<PairCompleteRespon
 
 /** Signs in with a passkey made while adding a phone. */
 export async function signInWithPasskey(): Promise<MeResponse> {
-  const o = await post<PasskeySignInOptionsResponse>('/auth/passkey/options', {}, PasskeySignInOptionsResponseSchema);
+  const o = await post<PasskeySignInOptionsResponse>(
+    '/auth/passkey/options',
+    {},
+    PasskeySignInOptionsResponseSchema,
+  );
   const a = await startAuthentication({
     optionsJSON: o.options as unknown as PublicKeyCredentialRequestOptionsJSON,
   });

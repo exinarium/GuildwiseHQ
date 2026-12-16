@@ -84,7 +84,10 @@ function openState(p: PairingRow, now: Date): 'open' | 'expired' | 'used' {
 
 /** What the computer shows while its code is on screen. Own codes only. */
 export async function pairingState(ctx: Ctx, userId: string, id: string): Promise<DevicePairingState> {
-  const p = await one<PairingRow>(ctx.pool, 'SELECT * FROM device_pairings WHERE id=$1 AND user_id=$2', [id, userId]);
+  const p = await one<PairingRow>(ctx.pool, 'SELECT * FROM device_pairings WHERE id=$1 AND user_id=$2', [
+    id,
+    userId,
+  ]);
   if (!p) throw notFound();
   if (p.used_at && p.passkey_id) {
     const d = await one(
@@ -318,7 +321,10 @@ export async function passkeySignIn(
  */
 export async function revokeDevicePasskey(db: Queryable, userId: string, passkeyId: string, at: Date) {
   if (
-    await one(db, 'SELECT 1 FROM push_subscriptions WHERE user_id=$1 AND passkey_id=$2 LIMIT 1', [userId, passkeyId])
+    await one(db, 'SELECT 1 FROM push_subscriptions WHERE user_id=$1 AND passkey_id=$2 LIMIT 1', [
+      userId,
+      passkeyId,
+    ])
   )
     return;
   await exec(db, 'UPDATE user_passkeys SET removed_at=$3 WHERE id=$1 AND user_id=$2 AND removed_at IS NULL', [

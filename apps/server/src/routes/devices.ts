@@ -2,8 +2,8 @@ import { PairCompleteRequestSchema, PairOptionsRequestSchema, PasskeySignInReque
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireUser } from '../auth/guards.ts';
-import { requestedOrgId } from '../auth/org-context.ts';
 import { SlidingLimit } from '../auth/limits.ts';
+import { requestedOrgId } from '../auth/org-context.ts';
 import {
   completePairing,
   createPairing,

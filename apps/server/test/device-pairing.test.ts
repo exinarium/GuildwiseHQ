@@ -55,7 +55,7 @@ describe('pairing codes', () => {
     expect(code.url.startsWith(`${ORIGIN}/pair#`)).toBe(true);
     expect(code.token.length).toBeGreaterThanOrEqual(43);
     const rows = await q('SELECT token_hash FROM device_pairings WHERE id=$1', [code.id]);
-    expect(rows[0].token_hash).not.toContain(code.token);
+    expect(rows[0]?.token_hash).not.toContain(code.token);
     const s = await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie });
     expect(s.body).toEqual({ state: 'waiting' });
   });
@@ -85,13 +85,15 @@ describe('pairing codes', () => {
     expect(r.cookie).toMatch(/^aom_sid=/);
     const keys = await q('SELECT user_id, name FROM user_passkeys');
     expect(keys).toHaveLength(1);
-    expect(keys[0].user_id).toBe(owner.id);
-    const session = await q('SELECT method, passkey_id, second_factor_at FROM auth_sessions WHERE passkey_id IS NOT NULL');
+    expect(keys[0]?.user_id).toBe(owner.id);
+    const session = await q(
+      'SELECT method, passkey_id, second_factor_at FROM auth_sessions WHERE passkey_id IS NOT NULL',
+    );
     expect(session[0]).toMatchObject({ method: 'passkey', second_factor_at: null });
 
-    expect((await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie })).body.state).toBe(
-      'signed_in',
-    );
+    expect(
+      (await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie })).body.state,
+    ).toBe('signed_in');
     const sub = await t.req('POST', '/api/push/subscriptions', {
       cookie: r.cookie as string,
       body: { endpoint: `https://push.example.com/send/${randomUUID()}`, keys: { p256dh: 'p', auth: 'a' } },
@@ -137,16 +139,19 @@ describe('pairing codes', () => {
     expect(r.status).toBe(410);
     expect(r.body.error.code).toBe('pairing_expired');
     expect(await q('SELECT 1 FROM user_passkeys')).toHaveLength(0);
-    expect((await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie })).body.state).toBe(
-      'expired',
-    );
+    expect(
+      (await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie })).body.state,
+    ).toBe('expired');
   });
 
   it('refuses an unknown code and a passkey made without user verification', async () => {
     expect((await pair('A'.repeat(43))).status).toBe(410);
     const code = await newCode();
     const o = await t.req('POST', '/api/pair/options', { body: { token: code.token } });
-    expect(o.body.options.authenticatorSelection).toMatchObject({ userVerification: 'required', residentKey: 'required' });
+    expect(o.body.options.authenticatorSelection).toMatchObject({
+      userVerification: 'required',
+      residentKey: 'required',
+    });
     const r = await t.req('POST', '/api/pair/complete', {
       body: {
         token: code.token,
@@ -161,9 +166,9 @@ describe('pairing codes', () => {
     });
     expect(r.status).toBe(400);
     // the code is not spent by a refused passkey
-    expect((await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie })).body.state).toBe(
-      'waiting',
-    );
+    expect(
+      (await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie })).body.state,
+    ).toBe('waiting');
   });
 });
 
@@ -207,7 +212,7 @@ describe('passkey sign-in', () => {
     const code = await newCode();
     const p = await pair(code.token);
     const phoneCookie = p.cookie as string;
-    const passkeyId = (await q('SELECT id FROM user_passkeys'))[0].id;
+    const passkeyId = (await q('SELECT id FROM user_passkeys'))[0]?.id;
     const subId = randomUUID();
     await q(
       `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, kind, passkey_id, paired_at)
@@ -218,7 +223,9 @@ describe('passkey sign-in', () => {
     expect(list.body.devices[0]).toMatchObject({ passkey: true, mayDecide: 'everything' });
     const del = await t.req('DELETE', `/api/push/subscriptions/${subId}`, { cookie: owner.cookie });
     expect(del.status).toBe(204);
-    expect((await q('SELECT removed_at FROM user_passkeys WHERE id=$1', [passkeyId]))[0].removed_at).not.toBeNull();
+    expect(
+      (await q('SELECT removed_at FROM user_passkeys WHERE id=$1', [passkeyId]))[0]?.removed_at,
+    ).not.toBeNull();
     expect((await t.req('GET', '/api/auth/me', { cookie: phoneCookie })).status).toBe(401);
     expect((await signIn(p.auth)).status).toBe(401);
   });

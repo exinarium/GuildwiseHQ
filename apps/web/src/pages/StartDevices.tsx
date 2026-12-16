@@ -5,7 +5,16 @@ import { errorMessage } from '../api/client.ts';
 import { useCreatePairing, useDevicePairing } from '../api/queries/devices.ts';
 import { usePushDevices, useSendPushTest, useUpdatePushDevice } from '../api/queries/push.ts';
 import { QrCode } from '../components/security/QrCode.tsx';
-import { Badge, Button, ButtonLink, ErrorBox, PageHeader, Panel, Skeleton, useToast } from '../components/ui.tsx';
+import {
+  Badge,
+  Button,
+  ButtonLink,
+  ErrorBox,
+  PageHeader,
+  Panel,
+  Skeleton,
+  useToast,
+} from '../components/ui.tsx';
 import { DEVICE_WORDS as W } from '../lib/device-words.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
 import { WristPolicyCard } from './settings/Devices.tsx';
@@ -26,11 +35,11 @@ export function StartDevices() {
       onSuccess: (p) => setPairingId(p.id),
     });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one code when the page opens
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     newCode();
-    // biome-ignore lint/correctness/useExhaustiveDependencies: one code when the page opens
   }, []);
 
   const s = state.data?.state;
@@ -136,7 +145,13 @@ function WatchStep({ phone }: { phone: PushDevice | undefined }) {
           <Badge tone="neutral">{W.appleWatchChip}</Badge>
         </li>
       </ul>
-      <Button className="mt-3" variant="secondary" disabled={!target} loading={test.isPending} onClick={sendTest}>
+      <Button
+        className="mt-3"
+        variant="secondary"
+        disabled={!target}
+        loading={test.isPending}
+        onClick={sendTest}
+      >
         {W.testWrist}
       </Button>
     </Panel>
