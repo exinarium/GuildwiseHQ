@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   type IntegrationCommandResult,
   type IntegrationKindId,
@@ -12,7 +12,9 @@ import { ClaudeAccountRegistry } from '../src/adapters/claude-accounts.ts';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { loadConfig, RunnerConfigSchema, saveConfig } from '../src/config.ts';
 import { JiraCredentialStore, jiraFile } from '../src/external/jira-store.ts';
+import { fileAccessStore } from '../src/forge/github-access.ts';
 import { MemoryTokenStore } from '../src/forge/index.ts';
+import { privateGhPaths } from '../src/forge/private-gh.ts';
 import {
   ClaudeCredentialStore,
   claudeFile,
@@ -787,33 +789,76 @@ describe('interactive sign-ins', () => {
   });
 
   it('GitHub device: the code and link go out, exit 0 runs setup-git and reports connected', async () => {
+    // github.com signs in with the runner's own gh (next test); an enterprise host keeps the system gh as before
     const sp = scriptedSpawner();
     const t = setup({
       spawn: sp.spawn,
       exec: [
         {
           match: (c, a) => c === 'gh' && a[0] === 'auth' && a[1] === 'status',
-          result: { stdout: 'Logged in to github.com account octo' },
+          result: { stdout: 'Logged in to ghe.example.com account octo' },
         },
       ],
     });
     await t.service.handle('integration.begin', {
       sessionId: 'sess-gh',
       kind: 'github',
-      instance: 'github.com',
+      instance: 'ghe.example.com',
       method: 'device',
     });
     const proc = sp.procs[0];
     if (!proc) throw new Error('no process');
     expect(proc.spec).toMatchObject({ cmd: 'gh', pty: false });
-    proc.feed(fixture('s3.raw.txt'));
+    proc.feed(fixture('s3.raw.txt').replaceAll('github.com', 'ghe.example.com'));
     await until(() => t.sessions().some((s) => s.state === 'awaiting_user'), 'awaiting_user');
     const p = t.sessions().find((s) => s.state === 'awaiting_user')?.prompt;
-    expect(p).toMatchObject({ url: 'https://github.com/login/device', inputKind: 'none' });
+    expect(p).toMatchObject({ url: 'https://ghe.example.com/login/device', inputKind: 'none' });
     expect(p?.userCode).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
     proc.exit(0);
     await until(() => t.sessions().some((s) => s.state === 'connected'), 'connected');
     expect(t.ex.calls.some((c) => c.args[0] === 'auth' && c.args[1] === 'setup-git')).toBe(true);
+  });
+
+  it("GitHub device on github.com: the runner's own gh and config, no setup-git, the sign-in recorded", async () => {
+    const sp = scriptedSpawner();
+    const t = setup({
+      spawn: sp.spawn,
+      exec: [
+        {
+          match: (_c, a) => a[0] === 'auth' && a[1] === 'status',
+          result: { stdout: 'Logged in to github.com account octo' },
+        },
+        {
+          match: (_c, a) => a[0] === 'api' && a.at(-1) === 'user',
+          result: { stdout: JSON.stringify({ login: 'octo', id: 7, name: 'Octo Cat', email: null }) },
+        },
+      ],
+    });
+    const own = privateGhPaths(t.paths.root);
+    mkdirSync(dirname(own.bin), { recursive: true });
+    writeFileSync(own.bin, '');
+    await t.service.handle('integration.begin', {
+      sessionId: 'sess-gh-own',
+      kind: 'github',
+      instance: 'github.com',
+      method: 'device',
+    });
+    const proc = sp.procs[0];
+    if (!proc) throw new Error('no process');
+    expect(proc.spec).toMatchObject({ cmd: own.bin, pty: false });
+    expect(proc.spec.args).toContain('--insecure-storage');
+    expect(proc.spec.env?.GH_CONFIG_DIR).toBe(own.configDir);
+    proc.feed(fixture('s3.raw.txt'));
+    await until(() => t.sessions().some((s) => s.state === 'awaiting_user'), 'awaiting_user');
+    proc.exit(0);
+    await until(() => t.sessions().some((s) => s.state === 'connected'), 'connected');
+    expect(t.ex.calls.some((c) => c.args[0] === 'auth' && c.args[1] === 'setup-git')).toBe(false);
+    const rec = fileAccessStore(t.paths.root).read();
+    expect(rec.kind === 'ok' && rec.access.hosts['github.com']).toMatchObject({
+      connected: true,
+      account: { login: 'octo', id: 7 },
+      limit: { mode: 'created' },
+    });
   });
 
   it('one sign-in per kind and instance, and a new one needs the old one finished', async () => {
