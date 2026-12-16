@@ -78,7 +78,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     restricted ??= p.usernsRestricted?.() ?? false;
     return restricted ? 'userns-bwrap' : undefined;
   };
-  const line =(ok: LegacyOk, name: string, detail: string, id: string, title: string, fixId?: string) => {
+  const line = (ok: LegacyOk, name: string, detail: string, id: string, title: string, fixId?: string) => {
     evals.push({
       record: { id, title, detail: clip(detail), state: stateOfLegacy(ok), ...(fixId ? { fixId } : {}) },
       lines: [{ ok, name, detail }],

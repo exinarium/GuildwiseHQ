@@ -318,7 +318,9 @@ describe('administrator fixes on the legacy records', () => {
     expect(await fixOf({ ...noBox }, 'devops-box')).toBeUndefined();
     expect(await fixOf({ usernsRestricted: () => true }, 'sandbox')).toBeUndefined();
     expect(await fixOf({ usernsRestricted: () => true }, 'devops-box')).toBeUndefined();
-    expect(await fixOf({ ...noBox, platform: 'darwin', usernsRestricted: () => true }, 'sandbox')).toBeUndefined();
+    expect(
+      await fixOf({ ...noBox, platform: 'darwin', usernsRestricted: () => true }, 'sandbox'),
+    ).toBeUndefined();
   });
 
   it('a rootless policy whose daemon is not running gets set-up-docker; a running daemon gets none', async () => {
