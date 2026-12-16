@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
@@ -184,6 +184,35 @@ describe('code kept on this computer: repo.move_to_host', () => {
     expect(r.ok).toBe(false);
     expect(r.error).toContain('not an empty repository');
     expect(git(clone, 'remote', 'get-url', 'origin')).toBe(made.remoteUrl);
+  });
+
+  it('a retry after a partial move reuses the repository the first try filled, and then switches', async () => {
+    const { gh, made, clone, mover, body } = await prepared();
+    const target = gh.origin('octo_toy');
+    execFileSync('git', ['init', '--bare', '-q', target]);
+    // the host takes the main branch but refuses the card branch
+    const hook = join(target, 'hooks', 'pre-receive');
+    mkdirSync(join(target, 'hooks'), { recursive: true });
+    writeFileSync(
+      hook,
+      '#!/bin/sh\nwhile read o n ref; do case "$ref" in refs/heads/guildwise/*) echo "remote: denied" >&2; exit 1;; esac; done\n',
+    );
+    chmodSync(hook, 0o755);
+    const first = await mover.run(body);
+    expect(first.ok).toBe(false);
+    expect(git(clone, 'remote', 'get-url', 'origin')).toBe(made.remoteUrl);
+    expect(git(target, 'rev-parse', 'main')).toBeTruthy();
+
+    rmSync(hook);
+    const retry = await mover.run({
+      ...(body as object),
+      moveId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b2',
+    } as never);
+    expect(retry).toMatchObject({ ok: true });
+    expect(git(clone, 'remote', 'get-url', 'origin')).toBe(target);
+    expect(git(target, 'rev-parse', 'guildwise/gwp-1-work')).toBe(
+      git(clone, 'rev-parse', 'guildwise/gwp-1-work'),
+    );
   });
 
   it('refuses a clone whose origin is not a local origin of this runner', async () => {

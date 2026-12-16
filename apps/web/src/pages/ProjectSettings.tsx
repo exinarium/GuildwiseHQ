@@ -242,7 +242,7 @@ export function ProjectSettings() {
                 onChange={(e) => setLanding(e.target.value as 'merge' | 'pr')}
               >
                 <option value="merge">{COMPLETION_ACTION_LABELS.merge.label} (no pull request)</option>
-                <option value="pr">Pull request I approve</option>
+                {!activeRepos.some((r) => r.local) && <option value="pr">Pull request I approve</option>}
               </Select>
             )}
             {repoUi && (

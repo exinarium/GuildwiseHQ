@@ -30,6 +30,7 @@ import {
   useSpecifyCard,
 } from '../api/queries/cards.ts';
 import { useDecisionPolicy, useRehomeCard } from '../api/queries/members.ts';
+import { useProject } from '../api/queries/projects.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { ApprovalPanel } from '../components/ApprovalPanel.tsx';
 import { AttachmentsPanel } from '../components/AttachmentsPanel.tsx';
@@ -225,6 +226,8 @@ export function CardDetailView({
   const policy = useDecisionPolicy(card.id);
   const rehome = useRehomeCard(card.id);
   const me = useMe();
+  const projectDetail = useProject(card.projectId);
+  const localCode = !!projectDetail.data?.repos?.some((r) => !r.removedAt && r.local);
   const expert = me.data?.user?.gitExpert === true;
   const business = isBusinessView(me.data?.activeOrg);
   const [dialog, setDialog] = useState<'move' | 'moveto' | 'cancel' | 'edit' | 'risk' | 'reopen' | null>(
@@ -663,6 +666,7 @@ export function CardDetailView({
                   finalize={data.testing.finalize}
                   completionAction={card.effectiveCompletionAction}
                   canAct={permissions.canMove}
+                  localCode={localCode}
                 />
               )}
               {data.testing && <SuiteResultsPanel cardId={card.id} testing={data.testing} />}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -51,6 +52,32 @@ export class RepoMover {
 
   private say(e: unknown): string {
     return (e instanceof Error ? e.message : String(e)).slice(0, 500);
+  }
+
+  private targetFile(normalized: string): string {
+    return join(
+      this.deps.dir,
+      `move-target-${createHash('sha1').update(normalized).digest('hex').slice(0, 16)}.json`,
+    );
+  }
+
+  /** The repository this project's move has used (made now, or an empty one), so a retry reuses it. */
+  private rememberTarget(normalized: string, fullName: string): void {
+    try {
+      mkdirSync(this.deps.dir, { recursive: true });
+      writeFileSync(this.targetFile(normalized), `${JSON.stringify({ fullName: fullName.toLowerCase() })}\n`);
+    } catch {
+      /* the retry then needs an empty repository again */
+    }
+  }
+
+  private ourTarget(normalized: string): string | undefined {
+    try {
+      return (JSON.parse(readFileSync(this.targetFile(normalized), 'utf8')) as { fullName?: string })
+        .fullName;
+    } catch {
+      return undefined;
+    }
   }
 
   private file(id: string): string {
@@ -147,7 +174,9 @@ export class RepoMover {
         isEmpty?: boolean;
         owner?: { login?: string };
       };
-      if (!(v.isEmpty && v.owner?.login?.toLowerCase() === login.toLowerCase()))
+      // empty, or left by an earlier try of this same move (pushes are never forced, so a diverged ref still fails)
+      const ours = v.owner?.login?.toLowerCase() === login.toLowerCase();
+      if (!(ours && (v.isEmpty || this.ourTarget(p.remoteUrlNormalized) === fullName.toLowerCase())))
         return {
           ok: false,
           step: 'create',
@@ -155,6 +184,7 @@ export class RepoMover {
         };
       url = v.url;
       sshUrl = v.sshUrl;
+      this.rememberTarget(p.remoteUrlNormalized, fullName);
     } else if (!/could not resolve|not found|404/i.test(String(view.stderr))) {
       return { ok: false, step: 'create', error: `could not check ${fullName}: ${this.reason(view)}` };
     } else {
@@ -191,6 +221,7 @@ export class RepoMover {
       };
       url = m.url;
       sshUrl = m.sshUrl;
+      this.rememberTarget(p.remoteUrlNormalized, fullName);
       noteCreated('github.com', {
         fullName: m.nameWithOwner ?? fullName,
         ...(typeof m.databaseId === 'number' ? { id: m.databaseId } : {}),

@@ -286,4 +286,19 @@ describe('moving the code to a git host', () => {
     const prOnly = await w.t.req('PATCH', base, { cookie: w.owner.cookie, body: { prOnly: true } });
     expect(prOnly.status).toBe(409);
   });
+
+  it('refuses to finalize a card of a local project as a pull request', async () => {
+    const p = await localProject();
+    const card = await w.card();
+    await q(
+      `UPDATE cards SET project_id=$2, stage='finalize', status='queued', claim_id=NULL, completion_action=NULL WHERE id=$1`,
+      [card.id, p.projectId],
+    );
+    const res = await w.t.req('POST', `/api/cards/${card.id}/finalize`, {
+      cookie: w.owner.cookie,
+      body: { action: 'pr' },
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.error?.code ?? res.body.code).toBe('local_repo');
+  });
 });
