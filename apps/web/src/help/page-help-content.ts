@@ -1443,6 +1443,42 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'organizations-and-roles#roles',
   },
+  '/home': {
+    title: 'Home',
+    intro:
+      'Your starting point: the day, the "Finish setting up" card while the organization is being set up, and your projects.',
+    controls: [
+      {
+        name: 'Finish setting up',
+        text: 'How many of the four setup steps are done. Continue opens the setup page; the card goes away once the four are done.',
+      },
+      {
+        name: 'Start your first project',
+        text: 'Shown while there is no project yet (Owners and Admins): opens the new project form.',
+      },
+    ],
+    article: 'getting-started#get-started',
+  },
+  '/start': {
+    title: 'Setup',
+    intro:
+      'Four steps to a working team: connect this computer, sign in to your AI, connect your code and start your first project. It remembers where you stopped.',
+    controls: [
+      {
+        name: 'Step rows',
+        text: 'Each row opens the screen that completes the step. A finished step shows Done with what was set up; Waiting means it is under way, Failed says what to do.',
+      },
+      {
+        name: 'Add your phone and watch',
+        text: 'Optional: approve from your phone or wrist. It never holds the setup up.',
+      },
+      {
+        name: 'Go to Home',
+        text: 'Shown once the four steps are done.',
+      },
+    ],
+    article: 'getting-started#get-started',
+  },
   '/desk': {
     title: 'Your desk',
     intro:
