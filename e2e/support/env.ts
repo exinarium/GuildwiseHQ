@@ -353,3 +353,10 @@ export const OFFICER = {
   name: 'E2E Officer',
   password: 'officer-password-12345',
 };
+
+/** Project plan spec (2.0 B4): own user, a paired mock runner and an organization with its built-in CEO (Ada). */
+export const PLANNER = {
+  email: 'planner@e2e.test',
+  name: 'E2E Planner',
+  password: 'planner-password-12345',
+};

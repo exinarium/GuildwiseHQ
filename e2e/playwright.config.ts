@@ -90,6 +90,8 @@ const config = defineConfig({
     { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
     { name: 'public-analytics', testMatch: 'public-analytics.spec.ts' },
     { name: 'crews', testMatch: 'crews.spec.ts', dependencies: ['auth'] },
+    // A project from one sentence (2.0 B4): its own user, organization with its CEO, and a paired mock runner.
+    { name: 'project-plan', testMatch: 'project-plan.spec.ts', dependencies: ['auth'] },
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },
     { name: 'phases', testMatch: 'phases.spec.ts', dependencies: ['intake'] },
