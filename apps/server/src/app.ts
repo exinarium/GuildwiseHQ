@@ -112,11 +112,8 @@ import { formRoutes } from './routes/forms.ts';
 import { formsOfflineRoutes } from './routes/forms-offline.ts';
 import { governanceRoutes } from './routes/governance.ts';
 import { graphRoutes } from './routes/graph.ts';
-<<<<<<< HEAD
 import { healthRoutes } from './routes/health.ts';
-=======
 import { homeRoutes } from './routes/home.ts';
->>>>>>> origin/development
 import { hookRoutes } from './routes/hooks.ts';
 import { hrRoutes } from './routes/hr.ts';
 import { inboundRoutes } from './routes/inbound.ts';
