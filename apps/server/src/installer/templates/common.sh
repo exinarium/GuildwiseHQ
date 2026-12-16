@@ -1085,6 +1085,68 @@ install_claude_for_runner() {
   step_ok "Claude Code installed for ${RUNNER_NAME}"
 }
 
+# ---- GitHub's sign-in tool (gh) ----------------------------------------------------------------------------------------
+# gh_asset: "<file> <sha256>" of the pinned gh for this computer; fails when there is none.
+gh_asset() {
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64 | Linux-amd64) printf '%s %s' "${GH_FILE_LINUX_X64:-}" "${GH_SHA256_LINUX_X64:-}" ;;
+    Linux-aarch64 | Linux-arm64) printf '%s %s' "${GH_FILE_LINUX_ARM64:-}" "${GH_SHA256_LINUX_ARM64:-}" ;;
+    Darwin-x86_64) printf '%s %s' "${GH_FILE_DARWIN_X64:-}" "${GH_SHA256_DARWIN_X64:-}" ;;
+    Darwin-arm64) printf '%s %s' "${GH_FILE_DARWIN_ARM64:-}" "${GH_SHA256_DARWIN_ARM64:-}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# install_gh: the pinned gh into the runner's own folder (<data dir>/tools/gh/<version>), checked against its pinned
+# sha256, with its config folder <data dir>/secrets/gh (mode 700). It is never put on PATH and never reads or changes a
+# user-wide gh or ~/.config/gh. Fail-soft: a failure is one line and the install goes on (the runner retries it before
+# GitHub sign-in).
+install_gh() {
+  local asset file sum dest
+  if ! asset="$(gh_asset)"; then
+    step_warn "GitHub's sign-in tool is not available for this computer; you can still connect GitHub with an SSH key"
+    return 0
+  fi
+  file="${asset% *}"
+  sum="${asset#* }"
+  if [ -z "${GH_VERSION:-}" ] || [ -z "${file}" ] || ! [[ "${sum}" =~ ^[0-9a-f]{64}$ ]]; then
+    step_warn "GitHub's sign-in tool is not pinned in this release; ${APP_NAME} installs it when you connect GitHub"
+    return 0
+  fi
+  dest="${DATA_DIR}/tools/gh/${GH_VERSION}"
+  if as_runner test -x "${dest}/bin/gh"; then
+    step_ok "GitHub's sign-in tool is already installed"
+    return 0
+  fi
+  note "Installing GitHub's sign-in tool (gh ${GH_VERSION}) for ${APP_NAME} only ..."
+  # shellcheck disable=SC2016
+  if as_runner sh -c '
+    set -e
+    url=$1; sum=$2; dest=$3; cfg=$4; file=$5
+    tmp=$(mktemp -d)
+    trap "rm -rf \"$tmp\"" EXIT
+    curl -fsSL --proto "=https" -o "$tmp/$file" "$url"
+    if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$file" | cut -d" " -f1)
+    else got=$(shasum -a 256 "$tmp/$file" | cut -d" " -f1); fi
+    [ "$got" = "$sum" ] || exit 3
+    mkdir -p "$tmp/x"
+    case "$file" in *.zip) unzip -q "$tmp/$file" -d "$tmp/x" ;; *) tar -xzf "$tmp/$file" -C "$tmp/x" ;; esac
+    top=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+    [ -n "$top" ] && [ -x "$top/bin/gh" ] || exit 4
+    mkdir -p "$(dirname "$dest")"
+    rm -rf "$dest"
+    mv "$top" "$dest"
+    mkdir -p "$cfg"
+    chmod 700 "$cfg"
+  ' guildwise "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${file}" "${sum}" "${dest}" \
+    "${DATA_DIR}/secrets/gh" "${file}" >/dev/null 2>&1; then
+    step_ok "GitHub's sign-in tool installed (only for ${APP_NAME}, not on PATH)"
+  else
+    step_warn "Could not install GitHub's sign-in tool now; ${APP_NAME} tries again when you connect GitHub"
+  fi
+  return 0
+}
+
 # ---- Claude sign-in ------------------------------------------------------------------------------------------------------
 claude_signed_in() {
   # A dedicated runner user (card 17): its own sign-in, checked as that user (the file's existence only, or the key

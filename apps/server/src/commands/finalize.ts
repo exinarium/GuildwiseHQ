@@ -212,7 +212,12 @@ export function finalizeNaming(
 }
 
 /** `finalize.execute` for the card's home workstation (the runner executes the completion action; no agent). */
-export async function queueExecute(tx: Tx, card: Row, action: CompletionAction): Promise<string> {
+export async function queueExecute(
+  tx: Tx,
+  card: Row,
+  action: CompletionAction,
+  opts: { expectedSha?: string | undefined } = {},
+): Promise<string> {
   if (!card.home_workstation_id || !card.repo_id || !card.branch_name)
     throw conflict('no_worktree', 'the card has no worktree on a workstation to finalize from');
   const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [card.repo_id])) as Row;
@@ -254,7 +259,12 @@ export async function queueExecute(tx: Tx, card: Row, action: CompletionAction):
     ...(repo.forge_kind ? { forge: repo.forge_kind } : {}),
     ...(await identityFieldsFor(tx, project.id, card.home_workstation_id)),
     // lean team: the runner lands only the commit that was reviewed (and approved).
-    ...(card.head_sha && card.build_evidence ? { expectedSha: card.head_sha as string } : {}),
+    // A passkey approval is for one commit: the runner lands that one and no other.
+    ...(opts.expectedSha
+      ? { expectedSha: opts.expectedSha }
+      : card.head_sha && card.build_evidence
+        ? { expectedSha: card.head_sha as string }
+        : {}),
   };
   await enqueueRunnerCommand(tx, card.home_workstation_id, 'finalize.execute', payload as never);
   return card.home_workstation_id;
@@ -644,13 +654,14 @@ export async function resolveLargeMergeIn(
   item: Row,
   resolution: 'approved' | 'rejected' | 'acknowledged' | 'dismissed',
   note?: string,
+  opts: { expectedSha?: string | undefined } = {},
 ): Promise<string | null> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
   if (!card || card.status !== 'waiting' || card.finalize_state !== 'awaiting_approval') return null;
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const scope = projectScope(card.org_id, card.project_id);
   if (resolution === 'approved') {
-    const ws = await queueExecute(tx, card, action);
+    const ws = await queueExecute(tx, card, action, opts);
     await ctx.store.append(
       [
         {

@@ -110,7 +110,7 @@ describe('decision device interceptor', () => {
 
 describe('migration', () => {
   it('adds only the enum-checked device columns', () => {
-    const sql = readFileSync(join(import.meta.dirname, '../migrations/3049_desk_decision_device.sql'), 'utf8')
+    const sql = readFileSync(join(import.meta.dirname, '../migrations/3050_desk_decision_device.sql'), 'utf8')
       .split('\n')
       .filter((l) => !l.startsWith('--'))
       .join('\n');

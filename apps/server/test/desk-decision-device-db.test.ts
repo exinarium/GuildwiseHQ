@@ -196,7 +196,11 @@ describe('the one-tap link', () => {
       }),
       201,
     );
-    const id = await createItem({ projectId: undefined }, { orgId, projectId: null, audience: 'org' });
+    // a routine kind: only routine items carry one-tap links in a notification
+    const id = await createItem(
+      { projectId: undefined, subkind: 'taste_rule' },
+      { orgId, projectId: null, audience: 'org' },
+    );
     const payload = send.mock.calls.map((c) => JSON.parse(c[1] as string)).at(-1);
     const url = payload.actions.find((a: any) => a.action === 'approve').url as string;
     const token = decodeURIComponent(url.replace('/m/desk/', ''));

@@ -178,6 +178,15 @@ export const deskEvents = [
       read: z.literal(true).optional(),
       /** Additive: where a person made the decision (absent on older events and on system closes). */
       device: DeskDecisionDevice.optional(),
+      /** Approved with a passkey: the version it was signed against. */
+      passkey: z
+        .object({
+          versionHash: z.string(),
+          versionLabel: z.string().nullable(),
+          passkeyId: Id,
+          challengeId: Id,
+        })
+        .optional(),
     }),
   ),
   /** A dismissed-as-read item put back on the Desk (Restore, Undo). */
