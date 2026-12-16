@@ -126,7 +126,7 @@ export function Projects() {
   const projects = useProjects();
   const archived = useArchivedProjects();
   const [showArchived, setShowArchived] = useState(false);
-  // `/projects?new=1` (the Get started checklist) opens the New project form.
+  // `/projects?new=1` (the setup hub) opens the New project form.
   const [params] = useSearchParams();
   const [open, setOpen] = useState(() => params.get('new') === '1' && canCreate);
   const [department, setDepartment] = useState('');

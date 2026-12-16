@@ -170,7 +170,9 @@ export function MobileTabBar({
   );
   const adaActive = on(pathname.startsWith('/ceo-chat') || pathname === '/org/ceo');
   const deskActive = on(pathname === '/desk' || pathname.startsWith('/desk/'));
-  const teamActive = on(pathname === '/agents' || pathname.startsWith('/agents/') || pathname === '/hr');
+  const teamActive = on(
+    pathname === '/team' || pathname === '/agents' || pathname.startsWith('/agents/') || pathname === '/hr',
+  );
   if (keyboard) return null;
   return (
     <nav
@@ -232,7 +234,7 @@ export function MobileTabBar({
           <Tab to="/desk" active={deskActive} testId="tab-desk" icon={Inbox} label="Desk">
             <Badge counts={counts} />
           </Tab>
-          <Tab to="/agents" active={teamActive} testId="tab-team" icon={Users} label="Team" />
+          <Tab to="/team" active={teamActive} testId="tab-team" icon={Users} label="Team" />
         </ul>
         <button
           type="button"

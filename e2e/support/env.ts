@@ -347,6 +347,13 @@ export const CREWER = {
   password: 'crewer-password-12345',
 };
 
+/** Team spec: own user, a paired mock runner and project TMS. */
+export const TEAMER = {
+  email: 'teamer@e2e.test',
+  name: 'E2E Teamer',
+  password: 'teamer-password-12345',
+};
+
 /** Office work only spec (GWP-244): an owner whose only computer is a Windows PC without the Linux feature. */
 export const OFFICER = {
   email: 'officer@e2e.test',
