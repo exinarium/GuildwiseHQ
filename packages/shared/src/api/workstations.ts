@@ -44,6 +44,10 @@ export const WorkstationDtoSchema = z.object({
   platform: z.string().nullable(),
   hostname: z.string().nullable(),
   runnerVersion: z.string().nullable(),
+  /** Office work only (native Windows with no Linux feature): business agents on an API key, no code work. */
+  mode: WorkstationModeSchema.optional(),
+  /** Why the Linux feature cannot run there (office mode only). */
+  officeReason: OfficeReasonSchema.nullable().optional(),
   /** First 8 hex of the sha256 of the runner build (null: the runner does not report it). */
   runnerBuild: z.string().nullable().optional(),
   /** When that build was packaged (ISO time), when known. */
