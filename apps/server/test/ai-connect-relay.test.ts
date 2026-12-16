@@ -16,7 +16,14 @@ let r: FakeRunner;
 const KEY = { keyId: 'abcd1234abcd1234', publicKey: 'AAAA' };
 const CIPHER = 'Y2lwaGVydGV4dC1vZi10aGUta2V5LW1hcmtlcg';
 const PLAIN_KEY = 'sk-proj-PLAINKEYMARKER0123456789wxyz';
-const envelope = () => ({ v: 1, alg: 'RSA-OAEP-256+A256GCM', keyId: KEY.keyId, wrappedKey: CIPHER, iv: 'aXY', ct: CIPHER });
+const envelope = () => ({
+  v: 1,
+  alg: 'RSA-OAEP-256+A256GCM',
+  keyId: KEY.keyId,
+  wrappedKey: CIPHER,
+  iv: 'aXY',
+  ct: CIPHER,
+});
 
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
@@ -37,14 +44,17 @@ afterAll(async () => {
 });
 
 const qa = (sql: string, params?: unknown[]) => q(sql, params) as unknown as Promise<any[]>;
-const owner = (method: string, url: string, body?: unknown) => w.t.req(method, url, { cookie: w.owner.cookie, body });
+const owner = (method: string, url: string, body?: unknown) =>
+  w.t.req(method, url, { cookie: w.owner.cookie, body });
 const base = () => `/api/workstations/${w.workstationId}/integrations`;
 const settle = async () => {
   await r.barrier();
   await w.t.app.ctx.notifier.flush();
 };
-const nextCommand = (type: string, from: number) => r.waitFor('command', (c) => c.command === type, 5000, from);
-const answer = (commandId: string, result: unknown) => r.send('command.result', { commandId, ok: true, result });
+const nextCommand = (type: string, from: number) =>
+  r.waitFor('command', (c) => c.command === type, 5000, from);
+const answer = (commandId: string, result: unknown) =>
+  r.send('command.result', { commandId, ok: true, result });
 const now = () => new Date().toISOString();
 
 /** Every row of every table of this workstation's integration records, as text. */
@@ -52,7 +62,9 @@ async function everything(): Promise<string> {
   const parts = await Promise.all([
     qa('SELECT * FROM integration_requests WHERE workstation_id=$1', [w.workstationId]),
     qa('SELECT * FROM workstation_integrations WHERE workstation_id=$1', [w.workstationId]),
-    qa(`SELECT * FROM runner_commands WHERE workstation_id=$1 AND type LIKE 'integration.%'`, [w.workstationId]),
+    qa(`SELECT * FROM runner_commands WHERE workstation_id=$1 AND type LIKE 'integration.%'`, [
+      w.workstationId,
+    ]),
     qa('SELECT * FROM events ORDER BY 1 DESC LIMIT 200').catch(() => []),
   ]);
   return JSON.stringify(parts);
@@ -117,7 +129,10 @@ describe('connect an AI provider from the app: relay only', () => {
     const claude = (list.integrations ?? list.workstation?.integrations ?? []).find(
       (s: any) => s.kind === 'claude-code' && s.instance === '',
     );
-    expect(claude).toMatchObject({ signInMethod: 'claude_login', found: { label: 'me@x.test', plan: 'max' } });
+    expect(claude).toMatchObject({
+      signInMethod: 'claude_login',
+      found: { label: 'me@x.test', plan: 'max' },
+    });
   });
 
   it('install: relayed as integration.install; a failure keeps the one-sentence reason', async () => {

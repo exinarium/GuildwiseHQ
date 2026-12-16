@@ -38,7 +38,9 @@ interface Call {
   args: string[];
   opts: ExecOptions;
 }
-function scriptedExec(answer: (cmd: string, args: string[], o: ExecOptions) => Partial<ExecResult> = () => ({})) {
+function scriptedExec(
+  answer: (cmd: string, args: string[], o: ExecOptions) => Partial<ExecResult> = () => ({}),
+) {
   const calls: Call[] = [];
   const exec: Executor = {
     async run(cmd, args, opts = {}) {
@@ -62,13 +64,24 @@ describe('readFoundHint (dedicated mode: the file the installer or the app wrote
     const f = write(
       JSON.stringify({
         found: [
-          { provider: 'claude-code', label: 'me@x.test', plan: 'max', checkedAt: '2026-12-15T10:00:00Z', source: 'installer' },
+          {
+            provider: 'claude-code',
+            label: 'me@x.test',
+            plan: 'max',
+            checkedAt: '2026-12-15T10:00:00Z',
+            source: 'installer',
+          },
           { provider: 'codex', checkedAt: '2026-12-15T10:00:00Z', source: 'app' },
         ],
       }),
     );
     expect(readFoundHint(f, NOW)).toEqual({
-      'claude-code': { label: 'me@x.test', plan: 'max', source: 'installer', checkedAt: '2026-12-15T10:00:00.000Z' },
+      'claude-code': {
+        label: 'me@x.test',
+        plan: 'max',
+        source: 'installer',
+        checkedAt: '2026-12-15T10:00:00.000Z',
+      },
       codex: { source: 'app', checkedAt: '2026-12-15T10:00:00.000Z' },
     });
   });
@@ -78,7 +91,12 @@ describe('readFoundHint (dedicated mode: the file the installer or the app wrote
       JSON.stringify([
         { provider: 'gemini', checkedAt: '2026-12-15T10:00:00Z' },
         { provider: 'codex', checkedAt: '2026-10-01T10:00:00Z' },
-        { provider: 'claude-code', label: 'a\u001b[31mb', token: 'sk-ant-secret', checkedAt: '2026-12-15T10:00:00Z' },
+        {
+          provider: 'claude-code',
+          label: 'a\u001b[31mb',
+          token: 'sk-ant-secret',
+          checkedAt: '2026-12-15T10:00:00Z',
+        },
       ]),
     );
     const r = readFoundHint(f, NOW);
@@ -94,8 +112,13 @@ describe('readFoundHint (dedicated mode: the file the installer or the app wrote
   });
 
   it('a label that is too long is dropped', () => {
-    const f = write(JSON.stringify([{ provider: 'codex', label: 'x'.repeat(121), checkedAt: '2026-12-15T10:00:00Z' }]));
-    expect(readFoundHint(f, NOW).codex).toEqual({ source: 'installer', checkedAt: '2026-12-15T10:00:00.000Z' });
+    const f = write(
+      JSON.stringify([{ provider: 'codex', label: 'x'.repeat(121), checkedAt: '2026-12-15T10:00:00Z' }]),
+    );
+    expect(readFoundHint(f, NOW).codex).toEqual({
+      source: 'installer',
+      checkedAt: '2026-12-15T10:00:00.000Z',
+    });
   });
 });
 
@@ -111,7 +134,12 @@ describe('detectOwnSignIns (current mode: the CLIs’ own status commands)', () 
       ANTHROPIC_API_KEY: 'k',
       CLAUDE_CONFIG_DIR: '/elsewhere',
     });
-    expect(r['claude-code']).toEqual({ label: 'me@x.test', plan: 'pro', source: 'runner', checkedAt: NOW.toISOString() });
+    expect(r['claude-code']).toEqual({
+      label: 'me@x.test',
+      plan: 'pro',
+      source: 'runner',
+      checkedAt: NOW.toISOString(),
+    });
     expect(r.codex).toEqual({ source: 'runner', checkedAt: NOW.toISOString() });
     expect(x.calls.map((c) => [c.cmd, ...c.args])).toEqual([
       ['claude', 'auth', 'status', '--json'],
@@ -126,7 +154,9 @@ describe('detectOwnSignIns (current mode: the CLIs’ own status commands)', () 
 
   it('absent or expired: nothing found', async () => {
     const x = scriptedExec((cmd) =>
-      cmd === 'claude' ? { stdout: JSON.stringify({ loggedIn: false }) } : { exitCode: 1, stdout: 'Not logged in' },
+      cmd === 'claude'
+        ? { stdout: JSON.stringify({ loggedIn: false }) }
+        : { exitCode: 1, stdout: 'Not logged in' },
     );
     expect(await detectOwnSignIns(x.exec, { claude: 'claude', codex: 'codex' }, NOW, {})).toEqual({});
     const y = scriptedExec(() => ({ exitCode: 127 }));
@@ -187,9 +217,15 @@ describe('installRuntime', () => {
   });
 
   it('a failure gives one sentence, never npm’s output', async () => {
-    const x = scriptedExec(() => ({ exitCode: 1, stderr: 'npm ERR! code ENOTFOUND registry.npmjs.org token=abc' }));
+    const x = scriptedExec(() => ({
+      exitCode: 1,
+      stderr: 'npm ERR! code ENOTFOUND registry.npmjs.org token=abc',
+    }));
     const r = await installRuntime('claude-code', deps(x.exec));
-    expect(r).toEqual({ ok: false, reason: 'The package registry could not be reached. Check the internet connection.' });
+    expect(r).toEqual({
+      ok: false,
+      reason: 'The package registry could not be reached. Check the internet connection.',
+    });
     expect(installFailureReason({ exitCode: 1, stderr: '', timedOut: true })).toMatch(/10 minutes/);
     expect(installFailureReason({ exitCode: 1, stderr: 'ENOSPC' })).toBe('The disk is full.');
   });
@@ -200,7 +236,9 @@ describe('installRuntime', () => {
     expect(r.ok).toBe(false);
     expect(x.calls).toHaveLength(0);
     expect((await installRuntime('codex', deps(x.exec, false))).ok).toBe(false);
-    expect(manualInstallCommand('claude-code')).toBe('npm install -g --prefix ~/.local @anthropic-ai/claude-code');
+    expect(manualInstallCommand('claude-code')).toBe(
+      'npm install -g --prefix ~/.local @anthropic-ai/claude-code',
+    );
   });
 });
 
@@ -213,7 +251,10 @@ function setup(over: { mode?: 'dedicated' | 'current'; installed?: boolean; inst
   const paths = runnerPaths(join(dir, 'runner-data'));
   mkdirSync(paths.secrets, { recursive: true, mode: 0o700 });
   mkdirSync(paths.logs, { recursive: true });
-  saveConfig(paths.config, RunnerConfigSchema.parse({ serverUrl: 'http://x', workstationId: WS, runnerToken: 'aomr_x' }));
+  saveConfig(
+    paths.config,
+    RunnerConfigSchema.parse({ serverUrl: 'http://x', workstationId: WS, runnerToken: 'aomr_x' }),
+  );
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const config = () => loadConfig(paths.config);
   const codex = new LoginAccountRegistry({
@@ -237,7 +278,8 @@ function setup(over: { mode?: 'dedicated' | 'current'; installed?: boolean; inst
         writeFileSync(join(folder, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: (o.input ?? '').trim() }));
       else return { exitCode: 1 };
     }
-    if (cmd === 'claude' && args.join(' ') === 'auth status --json') return { stdout: '{"loggedIn":false}', exitCode: 1 };
+    if (cmd === 'claude' && args.join(' ') === 'auth status --json')
+      return { stdout: '{"loggedIn":false}', exitCode: 1 };
     return {};
   });
   const env: AdapterEnv = {
@@ -257,7 +299,11 @@ function setup(over: { mode?: 'dedicated' | 'current'; installed?: boolean; inst
       afterChange: async () => undefined,
     },
     loginRuntimes: {
-      codex: { registry: codex, bin: () => (installed ? '/fake/codex' : undefined), afterChange: () => undefined },
+      codex: {
+        registry: codex,
+        bin: () => (installed ? '/fake/codex' : undefined),
+        afterChange: () => undefined,
+      },
       gemini: { registry: gemini, bin: () => undefined, afterChange: () => undefined },
     },
     mcp: { discover: () => [], authOf: () => () => 'needs_sign_in' },
@@ -321,7 +367,9 @@ function userFiles(home: string) {
 describe('connect an AI provider from the app', () => {
   it('Claude, not signed in: the status carries the found sign-in and the route for the runner', async () => {
     const t = setup({ mode: 'dedicated' });
-    const s = IntegrationStatusSchema.parse(await buildIntegrationAdapters(t.env).get('claude-code')?.status(''));
+    const s = IntegrationStatusSchema.parse(
+      await buildIntegrationAdapters(t.env).get('claude-code')?.status(''),
+    );
     expect(s).toMatchObject({
       state: 'not_connected',
       signInMethod: 'claude_login',
@@ -365,8 +413,17 @@ describe('connect an AI provider from the app', () => {
     const snap = userFiles(t.home);
     const before = snap();
     const s = await buildIntegrationAdapters(t.env).get('codex')?.status('');
-    expect(s).toMatchObject({ state: 'not_connected', signInMethod: 'codex_login', found: { source: 'runner' } });
-    await t.service.handle('integration.begin', { sessionId: 's2', kind: 'codex', instance: '', method: 'codex_login' });
+    expect(s).toMatchObject({
+      state: 'not_connected',
+      signInMethod: 'codex_login',
+      found: { source: 'runner' },
+    });
+    await t.service.handle('integration.begin', {
+      sessionId: 's2',
+      kind: 'codex',
+      instance: '',
+      method: 'codex_login',
+    });
     const own = codexMainOwnedDir(t.paths.root);
     expect(t.sp.procs[0]?.spec.env?.CODEX_HOME).toBe(own);
     expect(loadConfig(t.paths.config).runtimes.codex?.loginDir).toBe(own);
@@ -377,7 +434,12 @@ describe('connect an AI provider from the app', () => {
 
   it('Codex in dedicated mode: the runner’s own ~/.codex', async () => {
     const t = setup({ mode: 'dedicated' });
-    await t.service.handle('integration.begin', { sessionId: 's3', kind: 'codex', instance: '', method: 'codex_login' });
+    await t.service.handle('integration.begin', {
+      sessionId: 's3',
+      kind: 'codex',
+      instance: '',
+      method: 'codex_login',
+    });
     expect(t.sp.procs[0]?.spec.env?.CODEX_HOME).toBe(join(t.home, '.codex'));
   });
 
@@ -436,7 +498,11 @@ describe('connect an AI provider from the app', () => {
 
   it('a failed install answers with the reason', async () => {
     const t = setup();
-    const r = await t.service.handle('integration.install', { requestId: 'i2', kind: 'claude-code', instance: '' });
+    const r = await t.service.handle('integration.install', {
+      requestId: 'i2',
+      kind: 'claude-code',
+      instance: '',
+    });
     expect(r).toMatchObject({ error: 'The disk is full.', code: 'failed' });
   });
 

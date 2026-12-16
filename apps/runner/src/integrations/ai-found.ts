@@ -78,7 +78,12 @@ export function readFoundHint(file: string, now: Date): FoundSignIns {
 
 /** The environment the status commands get: the user's own, minus anything that would stand in for the login. */
 export function statusEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const drop = new Set(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'OPENAI_API_KEY']);
+  const drop = new Set([
+    'ANTHROPIC_API_KEY',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'CLAUDE_CONFIG_DIR',
+    'OPENAI_API_KEY',
+  ]);
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) if (v !== undefined && !drop.has(k)) env[k] = v;
   return env;
@@ -98,7 +103,11 @@ export async function detectOwnSignIns(
   const env = statusEnv(baseEnv);
   const checkedAt = now.toISOString();
   if (bins.claude) {
-    const r = await exec.run(bins.claude, ['auth', 'status', '--json'], { timeoutMs: 15_000, env, exactEnv: true });
+    const r = await exec.run(bins.claude, ['auth', 'status', '--json'], {
+      timeoutMs: 15_000,
+      env,
+      exactEnv: true,
+    });
     if (r.exitCode === 0) {
       try {
         const j = JSON.parse(r.stdout) as { loggedIn?: unknown; email?: unknown; subscriptionType?: unknown };

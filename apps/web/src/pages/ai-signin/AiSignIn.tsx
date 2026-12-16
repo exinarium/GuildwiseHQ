@@ -18,8 +18,8 @@ import {
   foundOffer,
   mainStatus,
   needsInstall,
-  PROVIDER_KIND,
   type Phase,
+  PROVIDER_KIND,
   reduce,
   signInMethodOf,
 } from './flow.ts';
@@ -52,7 +52,10 @@ export function AiSignIn() {
     <div className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
       <header className="flex items-center justify-between">
         <span className="font-semibold">Guildwise</span>
-        <Button variant="secondary" onClick={() => navigate(wsId ? `/workstations/${wsId}/integrations` : '/')}>
+        <Button
+          variant="secondary"
+          onClick={() => navigate(wsId ? `/workstations/${wsId}/integrations` : '/')}
+        >
           {DRAWN.saveAndClose}
         </Button>
       </header>
@@ -258,7 +261,10 @@ function Idle({
       </ul>
       {error && <p role="alert">{error}</p>}
       <p className="text-sm">
-        {DRAWN.rules} <Link to="/help/ai-runtimes" className="underline">{DRAWN.seePlans}</Link>
+        {DRAWN.rules}{' '}
+        <Link to="/help/ai-runtimes" className="underline">
+          {DRAWN.seePlans}
+        </Link>
       </p>
     </section>
   );

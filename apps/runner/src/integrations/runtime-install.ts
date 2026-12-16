@@ -25,7 +25,10 @@ export const RUNTIME_PINS: Record<InstallableRuntime, string | undefined> = {
 };
 
 export const RUNTIME_BINS: Record<InstallableRuntime, string> = { 'claude-code': 'claude', codex: 'codex' };
-export const RUNTIME_LABELS: Record<InstallableRuntime, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+export const RUNTIME_LABELS: Record<InstallableRuntime, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+};
 
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
 
@@ -89,7 +92,8 @@ export async function installRuntime(kind: InstallableRuntime, deps: InstallDeps
     });
     if (r.exitCode !== 0 || r.timedOut) return { ok: false, reason: installFailureReason(r) };
     const bin = join(prefix, 'bin', RUNTIME_BINS[kind]);
-    if (!exists(bin)) return { ok: false, reason: 'npm finished, but the program was not where it should be.' };
+    if (!exists(bin))
+      return { ok: false, reason: 'npm finished, but the program was not where it should be.' };
     return { ok: true, bin };
   } catch {
     return { ok: false, reason: 'npm could not install the package.' };

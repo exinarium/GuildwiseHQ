@@ -58,6 +58,7 @@ import {
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
+  type InstallableRuntime,
   type IntegrationKindId,
   type IpcRpcResponse,
   isKeyScope,
@@ -135,7 +136,6 @@ import {
   uuidv7,
   type VaultWriteCommand,
   type WorktreeSweepResult,
-  type InstallableRuntime,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
 import { ClaudeAccountRegistry } from './adapters/claude-accounts.ts';
@@ -301,12 +301,17 @@ import { GraphService } from './graph/service.ts';
 import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
+import {
+  detectOwnSignIns,
+  FOUND_HINT_FILE,
+  type FoundSignIns,
+  readFoundHint,
+} from './integrations/ai-found.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './integrations/claude-store.ts';
-import { detectOwnSignIns, FOUND_HINT_FILE, type FoundSignIns, readFoundHint } from './integrations/ai-found.ts';
 import { type AdapterEnv, type IntegrationAdapter, IntegrationService } from './integrations/index.ts';
-import { type InstallResult, installRuntime } from './integrations/runtime-install.ts';
 import { IntegrationPoller } from './integrations/poll.ts';
 import type { LoginSpawner } from './integrations/pty.ts';
+import { type InstallResult, installRuntime } from './integrations/runtime-install.ts';
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
@@ -1722,15 +1727,26 @@ export class Runner {
         };
         saveConfig(this.paths.config, next);
         if (!this.adapters.has('codex')) {
-          const late = buildAdapters(next, this.paths, undefined, undefined, undefined, undefined, {
-            store: this.providers,
-            onModelsChanged: () => void this.reportRuntimes(),
-          }, { codex: this.codexAccounts }).get('codex');
+          const late = buildAdapters(
+            next,
+            this.paths,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {
+              store: this.providers,
+              onModelsChanged: () => void this.reportRuntimes(),
+            },
+            { codex: this.codexAccounts },
+          ).get('codex');
           if (late) this.adapters.set('codex', late);
         }
       }
     } catch (err) {
-      this.log.warn(`runtime install of ${kind}: could not register the program (${err instanceof Error ? err.message : String(err)})`);
+      this.log.warn(
+        `runtime install of ${kind}: could not register the program (${err instanceof Error ? err.message : String(err)})`,
+      );
     }
     await this.reportRuntimes();
     return r;

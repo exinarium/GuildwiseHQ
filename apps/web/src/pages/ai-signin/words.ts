@@ -6,7 +6,11 @@
 
 export type ProviderId = 'claude' | 'chatgpt' | 'gemini';
 
-export const PROVIDER_NAMES: Record<ProviderId, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini' };
+export const PROVIDER_NAMES: Record<ProviderId, string> = {
+  claude: 'Claude',
+  chatgpt: 'ChatGPT',
+  gemini: 'Gemini',
+};
 export const RUNTIME_NAMES: Record<ProviderId, string> = {
   claude: 'Claude Code',
   chatgpt: 'Codex',
@@ -20,7 +24,9 @@ export const DRAWN = {
   lead: 'Agents think with the AI plan you already have. Guildwise adds no AI charge of its own.',
   found: (runtime: string) => `Found on this computer: ${runtime}, signed in`,
   foundAccount: (label?: string, plan?: string) =>
-    [label, plan ? `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan` : undefined].filter(Boolean).join(' · '),
+    [label, plan ? `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan` : undefined]
+      .filter(Boolean)
+      .join(' · '),
   useThis: 'Use this',
   foundNote: (runtime: string) =>
     `The agents get their own copy of this sign-in inside their private space. Your own ${runtime} keeps working as before.`,
@@ -40,7 +46,8 @@ export const DRAWN = {
   waitingFor: (p: string) => `Waiting for ${p}…`,
   // fr-14
   signedInTitle: (p: string) => `${p} is signed in`,
-  storedOn: (computer: string) => `Your sign-in is stored on ${computer} and nowhere else. Guildwise never sees it.`,
+  storedOn: (computer: string) =>
+    `Your sign-in is stored on ${computer} and nowhere else. Guildwise never sees it.`,
   accountOn: (account: string, computer: string) => `${account} · on ${computer}`,
   keyEnding: (last4: string) => `Key ending ${last4}`,
   signedIn: 'Signed in',

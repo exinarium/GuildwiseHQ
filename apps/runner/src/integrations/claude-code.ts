@@ -8,6 +8,7 @@ import {
   unregisterAccount,
 } from '../adapters/claude-account-provision.ts';
 import { type ClaudeAccount, readProfile } from '../adapters/claude-accounts.ts';
+import { keyEnding, signInRoute } from './ai-connect.ts';
 import {
   ClaudeCredentialStore,
   claudeAccountFile,
@@ -15,7 +16,6 @@ import {
   SETUP_TOKEN_DAYS,
 } from './claude-store.ts';
 import type { LoginSpec, ParseResult, Transcript } from './session.ts';
-import { keyEnding, signInRoute } from './ai-connect.ts';
 import { findUrl } from './terminal.ts';
 import {
   type AdapterEnv,
@@ -341,7 +341,8 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
   private beginMainLogin(): LoginSpec | IntegrationFailure {
     if (this.mainSignInMethod() !== 'claude_login')
       return {
-        error: 'On this computer the runner signs in with a token: use "Sign in with your Claude subscription (1-year token)".',
+        error:
+          'On this computer the runner signs in with a token: use "Sign in with your Claude subscription (1-year token)".',
         code: 'unsupported',
       };
     mkdirSync(this.env.sessionCwd, { recursive: true });

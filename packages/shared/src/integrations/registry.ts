@@ -213,7 +213,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
             link: { href: 'https://platform.openai.com/api-keys', label: 'OpenAI platform, API keys' },
           },
           {
-            text: "Paste it here. The workstation signs Codex in with it (codex login --with-api-key); the key stays on that machine.",
+            text: 'Paste it here. The workstation signs Codex in with it (codex login --with-api-key); the key stays on that machine.',
           },
         ],
       },

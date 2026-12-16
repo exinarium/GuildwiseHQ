@@ -20,8 +20,11 @@ const board = (id: string) => {
   return SCREENS.slice(at, SCREENS.indexOf('\n### ', at + 5));
 };
 
-const st = (kind: IntegrationStatus['kind'], state: IntegrationStatus['state'], over: Partial<IntegrationStatus> = {}) =>
-  ({ kind, instance: '', state, scope: 'machine', checkedAt: NOW, ...over }) as IntegrationStatus;
+const st = (
+  kind: IntegrationStatus['kind'],
+  state: IntegrationStatus['state'],
+  over: Partial<IntegrationStatus> = {},
+) => ({ kind, instance: '', state, scope: 'machine', checkedAt: NOW, ...over }) as IntegrationStatus;
 
 const data = (integrations: IntegrationStatus[], connected = true): WorkstationIntegrationsResponse => ({
   workstation: { id: WS, name: 'Sam’s PC' },
@@ -41,13 +44,15 @@ beforeEach(() => {
   requests = {};
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     const u = String(url);
-    if (init?.method === 'POST' && u.endsWith('/sessions')) return json({ id: 'sess-1', state: 'pending' }, 202);
+    if (init?.method === 'POST' && u.endsWith('/sessions'))
+      return json({ id: 'sess-1', state: 'pending' }, 202);
     if (init?.method === 'POST' && u.endsWith('/install')) {
       const b = JSON.parse(String(init.body)) as { requestId: string };
       return json({ id: b.requestId, state: 'pending' }, 202);
     }
     const m = /\/requests\/([^/]+)$/.exec(u);
-    if (m?.[1]) return json(requests[m[1]] ?? { id: m[1], state: 'pending', prompt: null, status: null, error: null });
+    if (m?.[1])
+      return json(requests[m[1]] ?? { id: m[1], state: 'pending', prompt: null, status: null, error: null });
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -84,7 +89,14 @@ function show(d: WorkstationIntegrationsResponse) {
 describe('the drawn words are the board words', () => {
   it('every fr-12, fr-13 and fr-14 text used is on the board', () => {
     const f12 = board('fr-12-ai');
-    for (const t of [DRAWN.title, DRAWN.lead, DRAWN.useThis, DRAWN.foundNote('Claude Code'), DRAWN.rules, DRAWN.seePlans])
+    for (const t of [
+      DRAWN.title,
+      DRAWN.lead,
+      DRAWN.useThis,
+      DRAWN.foundNote('Claude Code'),
+      DRAWN.rules,
+      DRAWN.seePlans,
+    ])
       expect(f12).toContain(t);
     expect(f12).toContain(DRAWN.found('Claude Code'));
     expect(f12).toContain(DRAWN.foundAccount('sam@pawsome.studio', 'max'));
@@ -111,9 +123,18 @@ describe('flow', () => {
   it('session end states map to done and the failed states', () => {
     const b = { name: 'browser', provider: 'claude', sessionId: 's' } as const;
     expect(reduce(b, { type: 'request', state: 'connected', status: null })).toMatchObject({ name: 'done' });
-    expect(reduce(b, { type: 'request', state: 'expired' })).toMatchObject({ name: 'failed', why: 'expired' });
-    expect(reduce(b, { type: 'request', state: 'cancelled' })).toMatchObject({ name: 'failed', why: 'cancelled' });
-    expect(reduce(b, { type: 'request', state: 'failed', error: 'x' })).toMatchObject({ why: 'signin', reason: 'x' });
+    expect(reduce(b, { type: 'request', state: 'expired' })).toMatchObject({
+      name: 'failed',
+      why: 'expired',
+    });
+    expect(reduce(b, { type: 'request', state: 'cancelled' })).toMatchObject({
+      name: 'failed',
+      why: 'cancelled',
+    });
+    expect(reduce(b, { type: 'request', state: 'failed', error: 'x' })).toMatchObject({
+      why: 'signin',
+      reason: 'x',
+    });
     const i = { name: 'installing', provider: 'chatgpt', requestId: 'r' } as const;
     expect(reduce(i, { type: 'request', state: 'failed', error: 'The disk is full.' })).toMatchObject({
       name: 'failed',
@@ -127,9 +148,9 @@ describe('flow', () => {
     const found = { label: 'me@x.test', source: 'runner' as const, checkedAt: NOW };
     expect(foundOffer([st('claude-code', 'not_connected', { found })])?.provider).toBe('claude');
     expect(foundOffer([st('claude-code', 'connected', { found })])).toBeNull();
-    expect(signInMethodOf(st('claude-code', 'not_connected', { signInMethod: 'claude_login' }), 'claude')).toBe(
-      'claude_login',
-    );
+    expect(
+      signInMethodOf(st('claude-code', 'not_connected', { signInMethod: 'claude_login' }), 'claude'),
+    ).toBe('claude_login');
     expect(signInMethodOf(undefined, 'chatgpt')).toBe('codex_login');
   });
 });
@@ -160,7 +181,7 @@ describe('Sign in to your AI', () => {
     await screen.findByText(DRAWN.finishIn('Claude'));
     expect(screen.getByText(DRAWN.waitingFor('Claude'))).toBeInTheDocument();
     const post = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/sessions'));
-    expect(JSON.parse(String((post?.[1] as RequestInit).body))).toEqual({
+    expect(JSON.parse(String((post?.[1] as RequestInit | undefined)?.body))).toEqual({
       kind: 'claude-code',
       instance: '',
       method: 'claude_login',
@@ -170,7 +191,11 @@ describe('Sign in to your AI', () => {
   it('Codex sign-in: shows the host and the code, then connected', async () => {
     requests['sess-1'] = req('sess-1', {
       state: 'awaiting_user',
-      prompt: { url: 'https://auth.openai.com/codex/device', urlHost: 'auth.openai.com', userCode: 'AB12-CD345' },
+      prompt: {
+        url: 'https://auth.openai.com/codex/device',
+        urlHost: 'auth.openai.com',
+        userCode: 'AB12-CD345',
+      },
     });
     show(data([st('codex', 'not_connected', { signInMethod: 'codex_login' })]));
     await userEvent.click(screen.getByRole('button', { name: 'Sign in: ChatGPT' }));
@@ -180,7 +205,9 @@ describe('Sign in to your AI', () => {
       state: 'connected',
       status: st('codex', 'connected', { account: 'sam@pawsome.studio' }),
     });
-    expect(await screen.findByText(DRAWN.signedInTitle('ChatGPT'), {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(
+      await screen.findByText(DRAWN.signedInTitle('ChatGPT'), {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
     expect(screen.getByText(DRAWN.accountOn('sam@pawsome.studio', 'Sam’s PC'))).toBeInTheDocument();
   });
 
@@ -197,7 +224,11 @@ describe('Sign in to your AI', () => {
       const u = String(url);
       if (init?.method === 'POST' && u.endsWith('/install')) {
         const b = JSON.parse(String(init.body)) as { requestId: string };
-        requests[b.requestId] = req(b.requestId, { op: 'install', state: 'failed', error: 'The disk is full.' });
+        requests[b.requestId] = req(b.requestId, {
+          op: 'install',
+          state: 'failed',
+          error: 'The disk is full.',
+        });
         return json({ id: b.requestId, state: 'pending' }, 202);
       }
       const m = /\/requests\/([^/]+)$/.exec(u);
@@ -209,7 +240,7 @@ describe('Sign in to your AI', () => {
     expect(screen.getByText('The disk is full.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: UNDRAWN.tryAgain })).toBeInTheDocument();
     const post = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/install'));
-    expect(JSON.parse(String((post?.[1] as RequestInit).body))).toMatchObject({ kind: 'codex' });
+    expect(JSON.parse(String((post?.[1] as RequestInit | undefined)?.body))).toMatchObject({ kind: 'codex' });
   });
 
   it('install success goes on to the sign-in', async () => {
@@ -220,7 +251,8 @@ describe('Sign in to your AI', () => {
         requests[b.requestId] = req(b.requestId, { op: 'install', state: 'done' });
         return json({ id: b.requestId, state: 'pending' }, 202);
       }
-      if (init?.method === 'POST' && u.endsWith('/sessions')) return json({ id: 'sess-1', state: 'pending' }, 202);
+      if (init?.method === 'POST' && u.endsWith('/sessions'))
+        return json({ id: 'sess-1', state: 'pending' }, 202);
       const m = /\/requests\/([^/]+)$/.exec(u);
       return json(m?.[1] ? (requests[m[1]] ?? req(m[1], { state: 'pending' })) : {});
     });
@@ -258,4 +290,3 @@ describe('Sign in to your AI', () => {
     expect(screen.getByText(DRAWN.signedIn)).toBeInTheDocument();
   });
 });
-

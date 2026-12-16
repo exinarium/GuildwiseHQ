@@ -2,9 +2,9 @@ import {
   INTEGRATION_KINDS,
   INTEGRATIONS_REGISTRY_VERSION,
   IntegrationActionRequestSchema,
-  IntegrationInstallRequestSchema,
   IntegrationConnectRequestSchema,
   IntegrationInputRequestSchema,
+  IntegrationInstallRequestSchema,
   IntegrationSessionRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';

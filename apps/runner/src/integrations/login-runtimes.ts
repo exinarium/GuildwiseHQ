@@ -162,7 +162,9 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     const login = a.auth.state;
     if (login === 'none') {
       const found =
-        this.def.runtime === 'codex' && instance === '' ? (await this.env.foundSignIns?.())?.codex : undefined;
+        this.def.runtime === 'codex' && instance === ''
+          ? (await this.env.foundSignIns?.())?.codex
+          : undefined;
       return baseStatus(this.kind, instance, 'machine', now, 'not_connected', {
         method,
         ...(instance === '' && this.env.runnerUserMode ? { signInMethod: method } : {}),
@@ -189,7 +191,9 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
    * `~/.codex`. When it does not yet, the runner-owned `codex-main` folder is created and saved as `loginDir`. Returns the
    * folder to log in to, or why not.
    */
-  private mainLoginFolder(h: LoginRuntimeHandle): { ok: true; folder: string } | { ok: false; error: string } {
+  private mainLoginFolder(
+    h: LoginRuntimeHandle,
+  ): { ok: true; folder: string } | { ok: false; error: string } {
     const current = h.registry.main.folder;
     // no mode known (an older setup): the main login stays where it is, as before
     const mode = this.env.runnerUserMode?.();
@@ -229,10 +233,14 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     const h = this.handle;
     if (!h) return { error: `This runner cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
     const bin = h.bin();
-    if (!bin) return { error: `${this.def.label} is not installed on this workstation.`, code: 'unavailable' };
+    if (!bin)
+      return { error: `${this.def.label} is not installed on this workstation.`, code: 'unavailable' };
     const where = this.mainLoginFolder(h);
     if (!where.ok) return { error: where.error, code: 'failed' };
-    writeCodexFileStore(where.folder, runnerOwned(where.folder, this.env.paths.root) || this.isRunnerHome(where.folder));
+    writeCodexFileStore(
+      where.folder,
+      runnerOwned(where.folder, this.env.paths.root) || this.isRunnerHome(where.folder),
+    );
     const r = await this.env.exec.run(bin, ['login', '--with-api-key'], {
       timeoutMs: 30_000,
       input: `${key}\n`,
@@ -242,7 +250,10 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     h.registry.poll();
     const account = this.account('');
     if (r.exitCode !== 0 || !account?.hasLogin())
-      return { error: 'Codex did not accept the key. Check that it is complete and not revoked.', code: 'refused' };
+      return {
+        error: 'Codex did not accept the key. Check that it is complete and not revoked.',
+        code: 'refused',
+      };
     account.auth.markOk();
     await h.afterChange();
     return this.status('');

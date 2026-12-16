@@ -53,7 +53,12 @@ export function reduce(p: Phase, e: Event): Phase {
       if (p.name === 'installing') {
         // a finished install goes on to the sign-in (the page starts it); a failed one shows the reason and a retry
         if (e.state === 'failed' || e.state === 'expired')
-          return { name: 'failed', provider: p.provider, why: 'install', ...(e.error ? { reason: e.error } : {}) };
+          return {
+            name: 'failed',
+            provider: p.provider,
+            why: 'install',
+            ...(e.error ? { reason: e.error } : {}),
+          };
         return p;
       }
       if (p.name === 'browser' || p.name === 'saving_key') {
@@ -62,7 +67,12 @@ export function reduce(p: Phase, e: Event): Phase {
         if (e.state === 'expired') return { name: 'failed', provider: p.provider, why: 'expired' };
         if (e.state === 'cancelled') return { name: 'failed', provider: p.provider, why: 'cancelled' };
         if (e.state === 'failed')
-          return { name: 'failed', provider: p.provider, why: 'signin', ...(e.error ? { reason: e.error } : {}) };
+          return {
+            name: 'failed',
+            provider: p.provider,
+            why: 'signin',
+            ...(e.error ? { reason: e.error } : {}),
+          };
       }
       return p;
     }
@@ -82,7 +92,9 @@ export const needsInstall = (s: IntegrationStatus | undefined): boolean =>
   s?.state === 'unavailable' && s.installable === true;
 
 /** "Found on this computer": shown only while the runner itself is not signed in. */
-export function foundOffer(all: IntegrationStatus[]): { provider: ProviderId; status: IntegrationStatus } | null {
+export function foundOffer(
+  all: IntegrationStatus[],
+): { provider: ProviderId; status: IntegrationStatus } | null {
   for (const provider of ['claude', 'chatgpt'] as const) {
     const s = mainStatus(all, provider);
     if (s?.found && s.state !== 'connected') return { provider, status: s };

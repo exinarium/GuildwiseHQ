@@ -1,9 +1,9 @@
 import type {
   GitConnection,
+  InstallableRuntime,
   IntegrationKindId,
   IntegrationScope,
   IntegrationState,
-  InstallableRuntime,
   IntegrationStatus,
   McpAuthState,
 } from '@aom/shared';
