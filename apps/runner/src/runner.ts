@@ -6384,6 +6384,8 @@ export const OFFICE_REFUSED_COMMANDS: readonly string[] = [
   'pr_review.',
   'release.',
   'toolchain.',
+  // the tool manager's answers and retries (`tool.install`, `tool.decline`, `tool.retry`): no toolchains here
+  'tool.',
   'deploy.',
   'recipe.',
   'ci.',
