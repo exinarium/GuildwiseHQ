@@ -5,6 +5,8 @@ import {
   DevOpsAccessSchema,
   EnvironmentReportSchema,
   effectiveSignOff,
+  type OfficeReason,
+  officeRefusal,
   parseRemote,
   type RepoCloneResult,
   RepoCloneResultSchema,
@@ -42,13 +44,25 @@ const PREPARE_STALE_MS = 45 * 60_000;
 export async function projectWorkstations(db: Queryable, projectId: string): Promise<Row[]> {
   return rows(
     db,
-    `SELECT DISTINCT w.id, w.name, w.user_id, w.connected, w.last_seen_at, w.devops_access
+    `SELECT DISTINCT w.id, w.name, w.user_id, w.connected, w.last_seen_at, w.devops_access, w.mode, w.office_reason
        FROM workstations w
        JOIN project_members pm ON pm.user_id = w.user_id AND pm.project_id = $1 AND pm.status = 'active'
       WHERE w.status = 'active'
       ORDER BY w.connected DESC, w.last_seen_at DESC NULLS LAST, w.id`,
     [projectId],
   );
+}
+
+/**
+ * Office work only: a project whose workstations are all office only cannot hold a repository (no git, no files there).
+ * Refuses with the explanation (409 `office_only_workstation`) instead of queuing a clone that can never run. A project
+ * with at least one full workstation (or none yet) goes on: the office ones are skipped by `repoSetupEvents`.
+ */
+export async function assertRepoWorkstations(db: Queryable, projectId: string): Promise<void> {
+  const stations = await projectWorkstations(db, projectId);
+  if (!stations.length || stations.some((w) => w.mode !== 'office')) return;
+  const r = officeRefusal('repository', (stations[0]?.office_reason as OfficeReason | null) ?? null);
+  throw conflict(r.code, `${r.title}. ${r.body} ${r.fix}`);
 }
 
 // ----------------------------------------------------------------------------------------- repository clone
@@ -75,8 +89,9 @@ export async function repoSetupEvents(
   opts: { create?: CreateChoice | undefined; requestedBy?: string | undefined; only?: string[] } = {},
 ): Promise<AppendInput[]> {
   const events: AppendInput[] = [];
+  // An office-only workstation never gets a repository: it has no git and no files.
   const stations = (await projectWorkstations(tx, project.id)).filter(
-    (w) => !opts.only || opts.only.includes(w.id),
+    (w) => w.mode !== 'office' && (!opts.only || opts.only.includes(w.id)),
   );
   const scope = projectScope(project.org_id, project.id);
   let creatorGiven = false;
@@ -180,7 +195,7 @@ export async function existingRepoCloneEvents(
 ): Promise<AppendInput[]> {
   const ws = await one(
     tx,
-    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active' AND simulation_org_id IS NULL`,
+    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active' AND simulation_org_id IS NULL AND mode <> 'office'`,
     [workstationId, userId],
   );
   if (!ws) return [];

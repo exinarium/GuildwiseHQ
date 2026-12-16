@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type Actor,
   canUnlinkWorkstation,
+  OFFICE_ONLY_CAPABILITY,
   type OfficeReason,
   type ShiftLimitSetting,
   type SignedReleaseProof,
@@ -86,6 +87,10 @@ export class PairingError extends HttpError {
 /** Office mode is accepted only from a Windows runner (the only platform where the Linux feature can be missing). */
 export const isOfficePairing = (input: { mode?: WorkstationMode | undefined; platform: string }): boolean =>
   input.mode === 'office' && input.platform.startsWith('win32');
+
+/** A hello makes the workstation office only when it announces `office-only` from a Windows runner. */
+export const officeFromHello = (msg: { capabilities?: readonly string[] | undefined; platform: string }): boolean =>
+  (msg.capabilities ?? []).includes(OFFICE_ONLY_CAPABILITY) && msg.platform.startsWith('win32');
 
 export async function pairRunner(
   ctx: Ctx,
