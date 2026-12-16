@@ -10,6 +10,7 @@ import {
 } from '@aom/shared';
 import {
   Bell,
+  Box,
   CheckCheck,
   ChevronRight,
   CircleHelp,
@@ -123,7 +124,7 @@ const FILTERS: Array<{ key: FilterKey; label: string; test: (i: DeskItemDto) => 
   {
     key: 'approvals',
     label: 'Approvals',
-    test: (i) => i.kind === 'approval' || i.subkind === DESK_SUBKIND.workstationHold,
+    test: (i) => i.kind === 'approval' || i.kind === 'tool' || i.subkind === DESK_SUBKIND.workstationHold,
   },
   { key: 'notices', label: 'Notices', test: (i) => i.kind === 'alert' || i.kind === 'rating' },
   { key: 'ceo', label: 'Handled by CEO', test: (i) => !!i.ceo?.actionId },
@@ -138,6 +139,7 @@ const KIND_ICON: Record<string, LucideIcon> = {
   escalation: CornerRightUp,
   alert: Bell,
   rating: Star,
+  tool: Box,
 };
 
 function DeskSkeleton() {
@@ -836,6 +838,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         <OutboundApproval item={item} />
       ) : isShipReleaseItem(item) ? (
         <ShipReleaseItem item={item} />
+      ) : item.kind === 'tool' ? (
+        <ToolDeskItem item={item} />
       ) : item.subkind === WORKING_BRANCH_SUBKIND ? (
         <WorkingBranchQuestion item={item} />
       ) : item.kind === 'question' || (item.kind === 'escalation' && item.subkind !== 'vault_conflict') ? (
@@ -1301,6 +1305,67 @@ function PlaybookWorkstationActions({ item }: { item: DeskItemDto }) {
         Decline
       </Button>
       <ErrorBox error={resolve.error} />
+    </div>
+  );
+}
+
+/**
+ * A tool an agent needs installed on a computer (board w-05). Approving relays the answer; the computer checks it again
+ * and installs only the tool and version it asked for. A request that needs the passkey is approved on the computer.
+ */
+export function ToolDeskItem({ item }: { item: DeskItemDto }) {
+  const resolve = useResolveDeskItem();
+  const toast = useToast();
+  const data = item.data ?? {};
+  const onList = data.onList === true;
+  const needsPasskey = data.needsPasskey === true;
+  const decide = (resolution: 'approved' | 'rejected') =>
+    resolve.mutate(
+      { id: item.id, body: { resolution } },
+      {
+        onSuccess: () => toast.success(resolution === 'approved' ? 'Approved' : 'Not now'),
+        onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not answer this item'),
+      },
+    );
+  return (
+    <div className="mt-4 flex flex-col gap-3" data-testid="desk-tool">
+      <div className="text-xs font-medium uppercase tracking-wide text-subtle">Tool install</div>
+      {onList && (
+        <div className="rounded border border-border p-3 text-sm" data-testid="desk-tool-recommendation">
+          <div className="font-medium">Ada recommends: approve</div>
+          <div className="text-subtle">It is on the trusted list and stays inside the agents’ private space.</div>
+        </div>
+      )}
+      <div className="text-sm" data-testid="desk-tool-level">
+        {needsPasskey ? (
+          <>
+            <span className="font-medium">Needs your passkey</span>
+            <span className="text-subtle"> Approve it on the computer with your passkey.</span>
+          </>
+        ) : (
+          <>
+            <span className="font-medium">Routine</span>
+            <span className="text-subtle">
+              {' '}
+              Easy to undo and stays inside the sandbox. Can be decided on: watch, phone or computer.
+            </span>
+          </>
+        )}
+      </div>
+      <ErrorBox error={resolve.error} />
+      <div className="flex gap-2">
+        <Button
+          variant="primary"
+          disabled={needsPasskey}
+          loading={resolve.isPending}
+          onClick={() => decide('approved')}
+        >
+          Approve
+        </Button>
+        <Button variant="secondary" disabled={resolve.isPending} onClick={() => decide('rejected')}>
+          Not now
+        </Button>
+      </div>
     </div>
   );
 }

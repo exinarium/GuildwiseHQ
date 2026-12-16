@@ -77,6 +77,7 @@ import { Releases } from './pages/Releases.tsx';
 import { ResearchTab } from './pages/ResearchTab.tsx';
 import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
+import { SettingsTools } from './pages/SettingsTools.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
 import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
@@ -175,6 +176,7 @@ export const routes = [
       { path: '/start/ai', element: <AiSignIn /> },
       { path: '/settings', element: <Settings /> },
       { path: '/settings/vaults', element: <Vaults /> },
+      { path: '/settings/tools', element: <SettingsTools /> },
       { path: '/settings/capabilities', element: <Capabilities /> },
       { path: '/persona-chats/:id', element: <PersonaChat /> },
       { path: '/settings/providers', element: <OrgProviders /> },

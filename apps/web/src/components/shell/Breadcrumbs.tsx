@@ -98,6 +98,7 @@ export function crumbsFor(
     ['/ledger', () => [{ label: 'Knowledge' }, { label: terms.ledger }]],
     ['/interests', () => [{ label: 'Knowledge' }, { label: 'Interests' }]],
     ['/settings/vaults', () => [{ label: 'Knowledge' }, { label: terms.vaultsPage }]],
+    ['/settings/tools', () => [{ label: 'Settings', to: '/settings' }, { label: 'Tools' }]],
     ['/settings', () => [{ label: 'Settings' }]],
     ['/help/contact', () => [{ label: 'Help', to: '/help' }, { label: 'Contact us' }]],
     [
