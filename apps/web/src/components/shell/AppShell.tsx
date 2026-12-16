@@ -269,7 +269,13 @@ function Shell({ name, live }: { name: string; live: string }) {
   const backTo = backTargetFor(pathname, crumbs);
 
   return (
-    <TourProvider navIds={navIds} mobile={!isTabletUp} onDrawer={setDrawer} onActive={setTourOn}>
+    <TourProvider
+      navIds={navIds}
+      mobile={!isTabletUp}
+      onDrawer={setDrawer}
+      onActive={setTourOn}
+      hold={pathname === '/'}
+    >
       <Tooltip.Provider delayDuration={300} skipDelayDuration={100}>
         <a
           href="#main"
