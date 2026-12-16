@@ -398,13 +398,10 @@ describe('research tab', () => {
 
 describe('navigation and board', () => {
   it('the Research entry shows for a project with notes or one that started as research', () => {
-    const labels = (o: Parameters<typeof buildNav>[0]) =>
-      buildNav(o).sections.flatMap((s) => s.items.map((i) => i.label));
+    const labels = (o: Parameters<typeof buildNav>[0]) => buildNav(o).moved.map((i) => i.label);
     expect(labels({ projectKey: 'RLD', hasResearch: true })).toContain('Research');
     expect(labels({ projectKey: 'RLD' })).not.toContain('Research');
-    const item = buildNav({ projectKey: 'RLD', hasResearch: true })
-      .sections.flatMap((s) => s.items)
-      .find((i) => i.id === 'research');
+    const item = buildNav({ projectKey: 'RLD', hasResearch: true }).moved.find((i) => i.id === 'research');
     expect(item?.to).toBe('/p/RLD/research');
   });
   it('repository events refresh the project and the desk', () => {

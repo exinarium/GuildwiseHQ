@@ -30,7 +30,7 @@ export function MorePagesPanel() {
   const desk = useDesk();
   // Business view has no Releases page, so it makes no release-queue request either.
   const releases = useReleaseBadgeCounts(!business);
-  const holds = desk.data?.counts.workstationHolds ?? 0;
+  const holds = desk.data?.counts?.workstationHolds ?? 0;
   const badgeOf = (e: MovedEntry) => {
     if (e.id === 'workstations')
       return (
