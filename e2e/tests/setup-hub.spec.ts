@@ -171,9 +171,10 @@ test('all four done: the all-done state, no Finish setting up card, no redirect 
   await expect(page).not.toHaveURL(/\/start/);
   await expect(page.getByTestId('finish-setup-card')).toBeVisible();
   await expect(page.getByTestId('finish-setup-count')).toContainText('3 of 4 steps done');
-  await expect(
-    page.getByTestId('health-line').filter({ hasText: 'Setup not finished' }).first(),
-  ).toBeVisible();
+  const setupLine = page.getByTestId('health-line').filter({ hasText: 'Setup not finished' }).first();
+  await expect(setupLine).toBeVisible();
+  // while setup is not finished the health line opens the setup hub, not the Settings overview
+  await expect(setupLine).toHaveAttribute('href', '/start');
   await q(
     `UPDATE workstations SET git_connections = $2::jsonb WHERE user_id = (SELECT id FROM users WHERE email = $1)`,
     [
@@ -197,6 +198,8 @@ test('all four done: the all-done state, no Finish setting up card, no redirect 
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId('finish-setup-card')).toHaveCount(0);
   await expect(page.getByTestId('health-line').filter({ hasText: 'Setup not finished' })).toHaveCount(0);
+  // set up: the health line opens the "Is everything working?" overview
+  await expect(page.getByTestId('health-line').first()).toHaveAttribute('href', '/settings');
   // the optional phone-and-watch step never keeps the card up; `/` goes to the board, not the hub
   await page.goto('/');
   await expect(page).not.toHaveURL(/\/start/);

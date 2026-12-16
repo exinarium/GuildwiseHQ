@@ -144,6 +144,28 @@ test('Move its work moves the agents to the other computer and the line updates'
   );
 });
 
+test('with a computer offline the sidebar health line opens the overview, not the old Workstations page', async () => {
+  await page.goto('/desk');
+  const health = page.getByTestId('health-line').first();
+  await expect(health).toHaveAttribute('data-state', 'check', { timeout: 30_000 });
+  await expect(health).toHaveAttribute('href', '/settings');
+  await health.click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole('heading', { name: 'Is everything working?' })).toBeVisible();
+  await expect(page.getByTestId('health-lines').locator('li', { hasText: 'Hlt Down' })).toBeVisible();
+});
+
+test('Settings > Phones and watches is the notification sign-up the setup hub step points at', async () => {
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'Phones and watches' }).first().click();
+  await expect(page).toHaveURL(/\/settings\/devices$/);
+  await expect(page.getByRole('heading', { name: 'Phones and watches', exact: true })).toBeVisible();
+  await expect(page.getByText('Where decisions reach you, and what each device may decide.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
+  // this server has no Web Push keys: the sign-up says so instead of offering the button
+  await expect(page.getByTestId('push-disabled')).toBeVisible();
+});
+
 test('Check again answers with a toast and the org health read lists this organization computers only', async () => {
   const r = await api.get('/api/org/health');
   expect(r.status(), await r.text()).toBe(200);
