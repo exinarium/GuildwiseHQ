@@ -209,6 +209,8 @@ main() {
   run_doctor || DOCTOR_FAILED=1
   app_finish
   summary
+  # The app lists and fixes the failing checks itself, so app mode ends here as a success.
+  [ "${OPT_APP}" = 1 ] && exit 0
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
 }
 

@@ -156,6 +156,70 @@ describe('installer --app', () => {
     expect(r.log).toBe('admin app-link --for-user alice\nadmin fix --needed\n');
   });
 
+  /** Every step of `main` stubbed, a doctor that fails and an admin stub: what is left is how `main` ends. */
+  function mainWithFailingDoctor(s: ShSetup, os: 'linux' | 'macos', args: string[]) {
+    const admin = join(s.home, 'admin');
+    writeFileSync(admin, '#!/bin/bash\necho "admin $*" >> "$STUB_LOG"\n');
+    chmodSync(admin, 0o755);
+    const steps = [
+      'detect_system',
+      'handle_legacy',
+      'choose_runner_user',
+      'authorize_once',
+      'install_baseline',
+      'install_node',
+      'install_xcode_clt',
+      'install_homebrew',
+      'install_tools',
+      'wait_for_docker_desktop',
+      'stage_runner_release',
+      'setup_runner_user',
+      'place_runner_release',
+      'install_claude_for_runner',
+      'install_claude_code',
+      'pair_runner',
+      'install_pdf_renderer',
+      'add_repo_folders',
+      'sign_in_to_claude',
+      'set_local_permissions',
+      'install_service',
+      'open_approvals_page',
+    ];
+    const script = [
+      ...steps.map((f) => `${f}() { :; }`),
+      'wait_until_connected() { return 1; }',
+      'run_doctor() { echo "doctor failed"; return 1; }',
+      'wait_for_projects() { echo "projects waited"; }',
+      `ADMIN=${JSON.stringify(admin)}`,
+      'main "$@"',
+    ].join('\n');
+    return runSh(s, withRunDir(script), { os, args });
+  }
+
+  it('a failing doctor does not fail an app-mode install: the app lists and fixes those checks (Linux)', () => {
+    setup = shHome();
+    fakeRoot(setup);
+    const r = mainWithFailingDoctor(setup, 'linux', ['--app', '--for-user', 'alice']);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.log).toContain('admin app-link --for-user alice');
+    expect(r.stdout).not.toContain('projects waited');
+  });
+
+  it('a failing doctor does not fail an app-mode install (macOS)', () => {
+    setup = shHome();
+    fakeRoot(setup);
+    const r = mainWithFailingDoctor(setup, 'macos', ['--app', '--for-user', 'alice']);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.log).toContain('admin app-link --for-user alice');
+  });
+
+  it('without --app a failing doctor still ends the install with exit 2', () => {
+    setup = shHome();
+    const r = mainWithFailingDoctor(setup, 'linux', []);
+    expect(r.status).toBe(2);
+    expect(r.log).not.toContain('admin app-link');
+  });
+
   it('app_finish does nothing without --app', () => {
     setup = shHome();
     const r = runSh(setup, 'parse_flags "$@"; app_finish; echo done', {});
