@@ -80,7 +80,10 @@ test('the hire sheet shows only role, name and project; three fields hire with d
   await expect(sheet.getByText('Works on')).toBeVisible();
   await expect(sheet.getByTestId('hire-more')).not.toHaveAttribute('open', '');
   await expect(sheet.getByLabel('Effort')).toBeHidden();
-  await sheet.getByRole('radio', { name: /Tester/ }).first().check({ force: true });
+  await sheet
+    .getByRole('radio', { name: /Tester/ })
+    .first()
+    .check({ force: true });
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -95,7 +98,10 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   await page.goto('/team');
   await page.getByRole('button', { name: 'Hire', exact: true }).first().click();
   const sheet = page.getByRole('form', { name: 'Hire an agent' });
-  await sheet.getByRole('radio', { name: /Builder/ }).first().check({ force: true });
+  await sheet
+    .getByRole('radio', { name: /Builder/ })
+    .first()
+    .check({ force: true });
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByText('Model, effort, computer').click();
   await sheet.getByLabel('Effort').selectOption('high');
