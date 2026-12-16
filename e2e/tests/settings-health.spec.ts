@@ -171,3 +171,76 @@ test('Computers shows a card for each computer', async () => {
   await page.goto('/settings/computers');
   await expect(page.getByTestId(`computer-${ws.down}`)).toBeVisible();
 });
+
+test('a failing check shows its one fix, the fix opens the right screen, and passing lines only open their section', async () => {
+  // The runner's last preflight report, as the server stores it: code hosting needs the user, the rest is fine.
+  const checks = [
+    { id: 'sandbox', title: 'Private space', detail: 'The private space is ready.', state: 'ok' },
+    { id: 'ai-runtime-sign-in', title: 'Claude', detail: 'Signed in.', state: 'ok' },
+    {
+      id: 'git-host-sign-in',
+      title: 'Code hosting sign-in',
+      detail: 'GitHub is not signed in on this computer.',
+      state: 'needs_you',
+      fixId: 'connect-code-hosting',
+    },
+    { id: 'docker-cli', title: 'Docker', detail: 'Docker is installed.', state: 'ok' },
+  ];
+  await q(
+    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=now(), preflight_requested_at=NULL,
+            connected=true, last_seen_at=now() WHERE id=$1`,
+    [ws.up, JSON.stringify(checks)],
+  );
+  await page.goto('/settings');
+  const lines = page.getByTestId('health-lines');
+  const code = lines.locator('li', { hasText: 'Code hosting' });
+  await expect(code).toContainText('Not connected');
+  await expect(code).toHaveAttribute('data-tone', 'failing');
+  await expect(code.getByRole('link', { name: /^Open / })).toHaveCount(0);
+  await expect(code.getByRole('link')).toHaveCount(1);
+  await expect(code.getByRole('link')).toHaveText(/Connect/);
+
+  const ai = lines.locator('li', { hasText: 'AI account' });
+  await expect(ai).toContainText('Claude signed in');
+  await expect(ai).toHaveAttribute('data-tone', 'ok');
+  await expect(ai.getByRole('link')).toHaveCount(1);
+  await expect(ai.getByRole('link', { name: 'Open AI account' })).toBeVisible();
+
+  const tools = lines.locator('li', { hasText: 'Tools' });
+  await expect(tools).toContainText('All tools your projects need are installed');
+  await expect(tools.getByRole('link', { name: 'Open Tools' })).toBeVisible();
+
+  await code.getByRole('link').click();
+  await expect(page).toHaveURL(/\/settings\/code$/);
+  await expect(page.getByRole('heading', { name: 'Code hosting', exact: true })).toBeVisible();
+});
+
+test('/settings/tools shows the Tools help and one Settings > Tools breadcrumb', async () => {
+  await page.goto('/settings/tools');
+  const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' }).locator('li');
+  await expect(crumbs).toHaveText(['Settings', 'Tools']);
+  await page.getByTestId('page-help-button').click();
+  const panel = page.getByTestId('page-help');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Tools', exact: true }).first()).toBeVisible();
+  await expect(panel).not.toContainText('Is everything working?');
+  await page.keyboard.press('Escape');
+});
+
+test('the personal settings on /settings/account still save', async () => {
+  await page.goto('/settings/account');
+  const zone = page.getByTestId('timezone');
+  await expect(zone).toBeVisible();
+  const target = (await zone.inputValue()) === 'Europe/Amsterdam' ? 'Asia/Tokyo' : 'Europe/Amsterdam';
+  await zone.selectOption(target);
+  await expect(page.getByText('Time zone saved').first()).toBeVisible();
+  const expert = page.getByTestId('git-expert');
+  await expect(expert).toBeEnabled();
+  const was = await expert.isChecked();
+  await expert.click();
+  await expect(expert).toBeChecked({ checked: !was });
+  await expect(expert).toBeEnabled();
+  await page.reload();
+  await expect(page.getByTestId('timezone')).toHaveValue(target);
+  await expect(page.getByTestId('git-expert')).toBeChecked({ checked: !was });
+});
