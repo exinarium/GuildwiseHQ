@@ -77,6 +77,7 @@ import { createOrgStatusInterceptor } from './orgs/guard.ts';
 import { reportServerError } from './platform-team/detectors.ts';
 import { buildProjectors } from './projections/index.ts';
 import { publicFormRoutes } from './public-forms/routes.ts';
+import { startPendingAnswerWorker } from './push/direct-answers.ts';
 import { registerPushNotifier } from './push/notifier.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { agentUxRoutes } from './routes/agent-ux.ts';
@@ -916,6 +917,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     scheduler.start();
     signals.start();
   }
+  // Answers given from a notification button reach the team once their undo window closes (also after a restart).
+  const heldAnswers = opts.background ? startPendingAnswerWorker(ctx) : undefined;
 
   app.addHook('onClose', async () => {
     unhookDecisions();
@@ -932,6 +935,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     unhookDevopsQuestions();
     unhookCeoReview();
     ctx.services.push?.stop();
+    heldAnswers?.stop();
     await simulation?.stop();
     await signals.stop();
     await scheduler.stop();

@@ -9,8 +9,9 @@ import {
   parseDiscoveryConfig,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
-import { exec, one, rows } from '../db/sql.ts';
+import { exec, one, type Row, rows } from '../db/sql.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
+import { levelOf as deskItemLevel } from '../queries/desk.ts';
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { boardTime, discoveryTime } from '../sessions/time.ts';
 import { pushActionsFor } from './desk-actions.ts';
@@ -38,6 +39,8 @@ export interface PushNotice {
   actorUserId?: string | null | undefined;
   /** S-B1: notification buttons for one person (a one-tap confirm link each); called only when the notice is really sent. */
   actionsFor?: ((userId: string) => Promise<PushAction[]>) | undefined;
+  /** A desk notification: the item and its level (display only), for Not now and the answered notification. */
+  desk?: { deskItemId: string; level: 'routine' | 'passkey' } | undefined;
 }
 
 export { safeBody };
@@ -90,6 +93,7 @@ export async function notifyUsers(ctx: Ctx, userIds: string[], notice: PushNotic
         tag: `${notice.category}:${notice.subject}`.slice(0, 120),
         badge: await badgeCountFor(ctx, userId),
         ...(actions.length ? { actions } : {}),
+        ...(notice.desk ?? {}),
       };
       const r = await sendToUser(ctx, userId, payload, {
         urgency: notice.priority === 'blocking' ? 'high' : 'normal',
@@ -231,10 +235,26 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
     ).map((r) => r.user_id);
   }
   if (who.length === 0) who = await orgManagers(ctx, d.org_id);
-  // A question's text is its title and it can be long: the notification says who asks about what, the text is the body.
-  const isQuestion = d.kind === 'question';
   await notifyUsers(ctx, who, {
     ...base,
+    ...deskNoticeText(d),
+    desk: { deskItemId: d.id, level: deskItemLevel(d).level },
+    category: 'desk_blocking',
+    subject: d.id,
+    state: openState,
+    priority: 'blocking',
+    // S-B1: Approve / Reject (or the quick options of a question) on the notification itself
+    actionsFor: (userId) => pushActionsFor(ctx, userId, d.id),
+  });
+}
+
+/**
+ * The words of a decision notification. A question's text is its title and it can be long: the notification says who
+ * asks about what, the text is the body. Also used to show the notification again after an Undo.
+ */
+export function deskNoticeText(d: Row): { title: string; body: string } {
+  const isQuestion = d.kind === 'question';
+  return {
     title: isQuestion
       ? d.card_ref
         ? `Question on ${d.card_ref}`
@@ -243,13 +263,7 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
         ? `${d.card_ref}: ${d.title}`
         : d.title,
     body: isQuestion ? d.title : d.body || d.title,
-    category: 'desk_blocking',
-    subject: d.id,
-    state: openState,
-    priority: 'blocking',
-    // S-B1: Approve / Reject (or the quick options of a question) on the notification itself
-    actionsFor: (userId) => pushActionsFor(ctx, userId, d.id),
-  });
+  };
 }
 
 /** A merged question re-armed its released survivor (a `waiting_again` trail entry of this event): push it once. */

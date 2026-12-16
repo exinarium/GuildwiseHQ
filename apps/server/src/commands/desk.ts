@@ -108,6 +108,7 @@ export async function answerDeskItem(
   user: AuthSession['user'],
   id: string,
   req: AnswerDeskItemRequest,
+  hooks: DeskTxHooks = {},
 ): Promise<{ ledgerEntryId: string; unblockedCardIds: string[] }> {
   const after: {
     mapped?: { intake: Row; projectKey: string };
@@ -293,6 +294,7 @@ export async function answerDeskItem(
       req.keepBlockedUntil ? [] : blocked.map((b) => b.card_id),
     );
     after.item = item;
+    if (hooks.withinTx) await hooks.withinTx(tx);
     return { ledgerEntryId: entryId, unblockedCardIds: blocked.map((b) => b.card_id) };
   });
   if (after.mapped) continueIntake(ctx, after.mapped.intake, after.mapped.projectKey);
@@ -322,8 +324,10 @@ export async function resolveDeskItem(
   user: AuthSession['user'],
   id: string,
   req: ResolveDeskItemRequest,
+  hooks: DeskTxHooks = {},
 ): Promise<void> {
   await closeItem(ctx, user, id, req.resolution, {
+    withinTx: hooks.withinTx,
     note: req.note,
     editedBody: req.editedBody,
     onDuplicate: req.onDuplicate,
@@ -369,6 +373,12 @@ interface CloseOptions {
   scope?: 'once' | 'always' | undefined;
   /** Dismissed as read (Dismiss on an FYI item, Mark all as read): the item may be restored. */
   read?: boolean | undefined;
+  withinTx?: DeskTxHooks['withinTx'];
+}
+
+/** Work a caller runs inside the answer's own transaction, right before it commits; a throw rolls the answer back. */
+export interface DeskTxHooks {
+  withinTx?: ((tx: Tx) => Promise<void>) | undefined;
 }
 
 async function closeItem(
@@ -380,7 +390,9 @@ async function closeItem(
 ) {
   const after = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
-    return closeLockedItemIn(ctx, tx, user, item, mayAct, resolution, opts);
+    const out = await closeLockedItemIn(ctx, tx, user, item, mayAct, resolution, opts);
+    if (opts.withinTx) await opts.withinTx(tx);
+    return out;
   });
   await afterClose(ctx, user, resolution, opts, after);
 }

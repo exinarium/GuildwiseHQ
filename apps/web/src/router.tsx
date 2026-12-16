@@ -89,6 +89,7 @@ import {
   SettingsMore,
   SettingsOrg,
 } from './pages/settings/SettingsSections.tsx';
+import { Team } from './pages/Team.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
 import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
@@ -174,6 +175,7 @@ export const routes = [
       { path: '/cards/:ref', element: <CardDetail /> },
       { path: '/projects', element: <Projects /> },
       { path: '/projects/:id/settings', element: <ProjectSettings /> },
+      { path: '/team', element: <Team /> },
       { path: '/agents', element: <Agents /> },
       { path: '/hr', element: <Agents /> },
       { path: '/metrics', element: <Metrics /> },
