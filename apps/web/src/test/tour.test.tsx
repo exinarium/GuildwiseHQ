@@ -304,6 +304,32 @@ describe('the first-login tour', () => {
     expect(await screen.findByTestId('tour-progress')).toHaveTextContent(/Step 1 of/);
   });
 
+  it('waits while held (the shell on `/` before the redirect) and opens, recorded as started, once released', async () => {
+    me = makeMe({ status: 'new', step: 0 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (hold: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <TourProvider navIds={NAV} mobile={false} hold={hold}>
+            <a href="/x" data-tour="nav-board">
+              Board
+            </a>
+            <Replay />
+          </TourProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree(true));
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('new:0'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(puts).toEqual([]);
+
+    view.rerender(tree(false));
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(puts[0]).toEqual({ status: 'in_progress', step: 0 }));
+  });
+
   it('does not open for a user who completed or skipped it, nor when the server sends no tour state', async () => {
     for (const tour of [{ status: 'completed', step: 5 }, { status: 'dismissed', step: 1 }, null]) {
       me = makeMe(tour);

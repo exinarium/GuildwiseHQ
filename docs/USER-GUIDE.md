@@ -248,7 +248,7 @@ By the end of this chapter you have: a working login with two-factor protection,
 
 If the link says the invitation is no longer valid, it has expired, was used already, or was withdrawn. Ask the person who invited you to send a new one.
 
-**No invitation? Sign up yourself.** On a hosted service, its website may let you sign up yourself: click its sign-up button and enter your organization name, your name, email and a password. Open the link in the confirmation email to confirm your email and you are signed in, with the tour and the Get started checklist. You are the Owner of the new organization.
+**No invitation? Sign up yourself.** On a hosted service, its website may let you sign up yourself: click its sign-up button and enter your organization name, your name, email and a password. Open the link in the confirmation email to confirm your email and you are signed in and land on the setup page. You are the Owner of the new organization.
 
 ![An invitation link that no longer works](guide/assets/invite-invalid.jpg)
 
@@ -294,7 +294,7 @@ The first time you sign in, a short guided tour highlights the main areas and te
 
 The tour walks down the sidebar in order, one step for every entry you have (Board, Backlog, Environments, Research, Desk, Intake, Automations, Projects, Agents, Org chart, CEO, Roles & workflows, Workstations, Releases, Integrations, Metrics, Costs, Interests, Ledger, Vaults, Settings and Organization), then shows the search, the page help, **Ask DevOps** and Help. It takes about three minutes. Appendix A lists the tour step of every section.
 
-The tour starts with the training video: its first step is **Watch the 3-minute getting-started video**, with the player (captions and chapter buttons) in the tour card; press **Next: take the tour** to carry on (the video pauses). The same video is on the **Help** page as **Getting started**, a spoken tutorial of under three minutes: the Get started checklist, adding a workstation, a project and its repository, hiring a lean team, a first card and a talk with the business analyst, answering on the Desk, the board moving by itself, and where Help and Ctrl K are. If the video file is missing, the first step shows a short text instead.
+The tour starts with the training video: its first step is **Watch the 3-minute getting-started video**, with the player (captions and chapter buttons) in the tour card; press **Next: take the tour** to carry on (the video pauses). The same video is on the **Help** page as **Getting started**, a spoken tutorial of under three minutes: the setup page, adding a workstation, a project and its repository, hiring a lean team, a first card and a talk with the business analyst, answering on the Desk, the board moving by itself, and where Help and Ctrl K are. If the video file is missing, the first step shows a short text instead.
 
 ![The first step of the tour](guide/assets/tour-1.jpg)
 
@@ -308,7 +308,7 @@ Three things worth knowing from the start:
 
 ![The command palette](guide/assets/palette.jpg)
 
-> **Your checklist.** The **Get started** button at the bottom of the sidebar lists the five things this chapter walks through (project, repository, workstation, team, talking to the business analyst) and ticks each one by itself as it becomes true. Each step opens the right page. Hide it with **Hide this checklist**; bring it back from **Help**.
+> **The setup page.** A new organization opens on the setup page (`/start`): four steps (connect this computer, sign in to your AI, connect your code, start your first project) and the optional **Add your phone and watch**. Each step opens the screen that does it and ticks itself as soon as it is true, with a line of what was set up; a step under way shows **Waiting**, one that went wrong **Failed** with what to do. Leave any time: it carries on at the first step not done. Until the four are done, **Home** shows **Finish setting up** and the sidebar **Setup not finished**, both leading back. The terminal installer, SSH keys and hiring one agent at a time work as before.
 
 ### 3.4 Add a workstation (5 minutes)
 
@@ -2522,7 +2522,7 @@ Yes: the board, the desk, cards, chat and most pages work on a phone. Open the m
 ![A card on a phone](guide/assets/m-card.jpg)
 
 **Where do I find help?**
-**Help** in the sidebar: the getting-started training video, searchable articles, the glossary, the **Blog**, **See what's new**, the guided tour again (**Resume the tour** when you stopped part-way), the Get started checklist (bring it back from here), **Contact us** and **My requests**. The **?** hints open the matching article. Press **Ctrl+K** to search the app.
+**Help** in the sidebar: the getting-started training video, searchable articles, the glossary, the **Blog**, **See what's new**, the guided tour again (**Resume the tour** when you stopped part-way), the **Finish setting up** card while setup is open, **Contact us** and **My requests**. The **?** hints open the matching article. Press **Ctrl+K** to search the app.
 
 ![The Help centre](guide/assets/help-centre.jpg)
 

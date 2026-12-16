@@ -10,8 +10,11 @@ import { getSocket, useSocketState } from '../ws/socket.ts';
 import { AppShell } from './shell/AppShell.tsx';
 import { PageSkeleton } from './ui.tsx';
 
-/** The signed-in frame. `platform` is the platform administrator's area; everyone else gets the work shell. */
-export function RequireAuth({ platform = false }: { platform?: boolean } = {}) {
+/**
+ * The signed-in frame. `platform` is the platform administrator's area; everyone else gets the work shell. `bare` runs
+ * every check but renders the page on its own, without the shell (the setup hub's first-run frame).
+ */
+export function RequireAuth({ platform = false, bare = false }: { platform?: boolean; bare?: boolean } = {}) {
   const me = useMe();
   const loc = useLocation();
   const socketState = useSocketState();
@@ -70,5 +73,15 @@ export function RequireAuth({ platform = false }: { platform?: boolean } = {}) {
     return Providers ? <Providers>{screen}</Providers> : screen;
   }
   if (gatePath && loc.pathname === gatePath) return <Navigate to="/" replace />;
+  if (bare) {
+    const Providers = ext.AppProviders;
+    return Providers ? (
+      <Providers>
+        <Outlet />
+      </Providers>
+    ) : (
+      <Outlet />
+    );
+  }
   return <AppShell name={me.data.user.displayName} live={socketState} />;
 }

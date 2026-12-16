@@ -259,6 +259,7 @@ export function TourProvider({
   mobile,
   onDrawer,
   onActive,
+  hold = false,
   children,
 }: {
   /** The sidebar entries this user has (a role-limited or switched-off page is not in the tour either). */
@@ -267,6 +268,11 @@ export function TourProvider({
   onDrawer?: (open: boolean) => void;
   /** Told when the tour opens or closes (the drawer lets go of its focus trap while it runs). */
   onActive?: (active: boolean) => void;
+  /**
+   * Do not open the first-login tour yet: the screen is only a waypoint (`/` deciding between the board and the bare
+   * setup page). The tour opens, and is recorded as started, on the first screen that keeps the shell.
+   */
+  hold?: boolean;
   children?: ReactNode;
 }) {
   const me = useMe();
@@ -299,7 +305,7 @@ export function TourProvider({
   // mid-tour, say) does not show it again; an unfinished tour is resumed from Help.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per load, when the saved state arrives
   useEffect(() => {
-    if (auto.current || !saved || total === 0) return;
+    if (auto.current || hold || !saved || total === 0) return;
     if (saved.status === 'new') {
       auto.current = true;
       setMissing(new Set());
@@ -308,7 +314,7 @@ export function TourProvider({
       setActive(true);
       persist('in_progress', 0);
     }
-  }, [saved?.status, total]);
+  }, [saved?.status, total, hold]);
 
   const step = steps[Math.min(index, total - 1)];
   useEffect(() => {
