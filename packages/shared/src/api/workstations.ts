@@ -17,6 +17,7 @@ import {
 } from '../protocol/runner.ts';
 import { HeldItemSchema, LocalStepSchema, SetupOffersWireSchema } from '../protocol/security.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
+import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
 
 /** Where a repository's working branch stands against origin on one workstation (the runner's last check). */
@@ -321,6 +322,10 @@ export const RunnerPairRequestSchema = z.object({
     .object({ workstationId: z.uuid(), runnerToken: z.string().startsWith('aomr_').max(200) })
     .optional(),
   newWorkstation: z.boolean().optional(),
+  /** Office work only (native Windows, no Linux feature): business agents on an API key, no files and no shell. Absent = full. */
+  mode: WorkstationModeSchema.optional(),
+  /** Why the Linux feature cannot run on this PC (office mode only). */
+  officeReason: OfficeReasonSchema.optional(),
 });
 export type RunnerPairRequest = z.infer<typeof RunnerPairRequestSchema>;
 export const RunnerPairResponseSchema = z.object({
