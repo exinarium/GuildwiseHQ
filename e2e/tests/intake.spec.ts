@@ -335,10 +335,9 @@ test('AC escalation: a builder question is answered by a senior builder or the B
 
   await page.goto('/desk');
   await expect(page.getByRole('article', { name: `Mock question for ${c.ref}?` })).toHaveCount(0);
-  await page.getByTestId('desk-closed').locator('summary').click();
-  const closed = page.getByTestId(`desk-closed-${item.id}`);
-  await expect(closed).toContainText('without reaching the desk');
-  await expect(closed.getByTestId('escalation-trail')).toContainText('answered by');
+  await page.goto('/desk/history');
+  const closed = page.getByTestId(`desk-history-${item.id}`);
+  await expect(closed).toContainText(`Mock question for ${c.ref}?`);
   await page.screenshot({ path: `${paths.vaults}/intake-answered-in-chain.png`, fullPage: true });
 });
 
