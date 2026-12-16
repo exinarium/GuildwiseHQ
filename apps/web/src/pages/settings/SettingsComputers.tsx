@@ -221,14 +221,17 @@ export function OfflinePanel({ c }: { c: HealthComputer }) {
             ) : null)}
         </div>
       )}
-      <MoveAllAgentsDialog
-        source={moving ? { id: c.id, name: c.name } : null}
-        initialTargetId={first?.id}
-        onClose={() => {
-          setMoving(false);
-          void qc.invalidateQueries({ queryKey: ['org-health'] });
-        }}
-      />
+      {moving && (
+        // mounted on open, so the target chosen here is the one the dialog starts with
+        <MoveAllAgentsDialog
+          source={{ id: c.id, name: c.name }}
+          initialTargetId={first?.id}
+          onClose={() => {
+            setMoving(false);
+            void qc.invalidateQueries({ queryKey: ['org-health'] });
+          }}
+        />
+      )}
     </div>
   );
 }

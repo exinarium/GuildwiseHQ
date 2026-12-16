@@ -278,4 +278,71 @@ describe('Settings > Computers', () => {
     expect(within(panel).getByRole('button', { name: 'Try to reconnect' })).toBeInTheDocument();
     await waitFor(() => expect(panel).toHaveTextContent('Connect another computer to move its work.'));
   });
+
+  it('Move its work to <name> opens the existing move dialog with that computer chosen, and the line updates', async () => {
+    const LAPTOP = U(9);
+    const offline = computer({
+      connected: false,
+      lastSeenAt: iso(2 * 86_400_000),
+      waiting: { agents: [{ id: U(3), name: 'Dana' }], cards: [], places: [] },
+    });
+    reply = data([offline]);
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    const moveResult = (dryRun: boolean) => ({
+      dryRun,
+      scope: 'all',
+      source: { id: U(1), name: 'Studio', status: 'active', connected: false },
+      target: { id: LAPTOP, name: 'Laptop' },
+      moved: [{ agentId: U(3), name: 'Dana', releasedClaims: [] }],
+      blocked: [],
+    });
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes('/move-targets'))
+        return json({
+          current: { id: U(1), name: 'Studio', state: 'offline' },
+          workstations: [
+            {
+              id: LAPTOP,
+              name: 'Laptop',
+              ownerUserId: U(7),
+              ownerName: 'Mia',
+              mine: true,
+              connected: true,
+              runtimes: [],
+            },
+          ],
+        });
+      if (u.includes('/move-agents/preview')) return json(moveResult(true));
+      if (u.includes('/move-agents') && init?.method === 'POST') {
+        reply = data([{ ...offline, agentCount: 0, waiting: { agents: [], cards: [], places: [] } }]);
+        return json(moveResult(false));
+      }
+      return base?.(url, init) as Promise<Response>;
+    });
+    renderAt('/settings/computers');
+    const panel = await screen.findByTestId(`offline-${U(1)}`);
+    const move = await within(panel).findByRole('button', { name: 'Move its work to Laptop' });
+    move.click();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Move to')).toHaveValue(LAPTOP);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes(`targetWorkstationId=${LAPTOP}`))).toBe(
+        true,
+      ),
+    );
+    (await within(dialog).findByRole('button', { name: 'Move 1 agent' })).click();
+    expect(await within(dialog).findByTestId('move-all-result')).toHaveTextContent('1 moved to Laptop');
+    const post = fetchMock.mock.calls.find(
+      ([u, i]) => String(u).includes('/move-agents') && (i as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(JSON.parse(String((post?.[1] as RequestInit | undefined)?.body))).toEqual({
+      targetWorkstationId: LAPTOP,
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(`offline-${U(1)}`)).not.toHaveTextContent('Dana work here.'),
+    );
+  });
 });

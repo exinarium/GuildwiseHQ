@@ -103,7 +103,7 @@ export function pushRoutes(ctx: Ctx) {
       const payload: PushPayload = {
         title: 'Test notification',
         body: 'Push notifications work on this device.',
-        url: '/settings',
+        url: '/settings/account',
         tag: 'test',
         badge: await badgeCountFor(ctx, s.user.id),
       };

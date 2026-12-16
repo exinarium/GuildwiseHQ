@@ -14,14 +14,15 @@ export interface PreflightReporterDeps {
   log?: { warn: (m: string) => void };
 }
 
-/** One evaluation at a time for the whole process: a pairing that asks while one runs gets the same result. */
-let running: Promise<PreflightReport> | undefined;
-function evaluateOnce(evaluate: () => Promise<PreflightReport>): Promise<PreflightReport> {
-  if (!running)
-    running = evaluate().finally(() => {
-      running = undefined;
-    });
-  return running;
+/**
+ * Process-wide queue: the pairings of one runner never run their (heavy) checks at the same time. Each pairing still
+ * runs its own evaluation, because its paths, server and passkey differ from the other pairings'.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  const next = queue.then(task, task);
+  queue = next.catch(() => undefined);
+  return next;
 }
 
 /**
@@ -31,6 +32,8 @@ function evaluateOnce(evaluate: () => Promise<PreflightReport>): Promise<Preflig
 export class PreflightReporter {
   private first: NodeJS.Timeout | undefined;
   private every: NodeJS.Timeout | undefined;
+  /** This pairing's run in progress: a second ask on the same pairing joins it. */
+  private running: Promise<PreflightReport> | undefined;
 
   constructor(private readonly deps: PreflightReporterDeps) {}
 
@@ -52,10 +55,18 @@ export class PreflightReporter {
     this.every = undefined;
   }
 
+  private evaluateOnce(): Promise<PreflightReport> {
+    if (!this.running)
+      this.running = serialized(this.deps.evaluate).finally(() => {
+        this.running = undefined;
+      });
+    return this.running;
+  }
+
   /** Runs the checks (joining a run in progress) and sends the report; never throws. */
   async runOnce(): Promise<boolean> {
     try {
-      const report = await evaluateOnce(this.deps.evaluate);
+      const report = await this.evaluateOnce();
       this.deps.send({ ...report, checkedAt: (this.deps.now?.() ?? new Date()).toISOString() });
       return true;
     } catch (err) {

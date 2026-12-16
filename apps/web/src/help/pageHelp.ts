@@ -31,7 +31,6 @@ export const PAGE_HELP_ALIAS: Record<string, string> = {
   '/settings/code': '/settings',
   '/settings/tools': '/settings',
   '/settings/devices': '/settings',
-  '/settings/account': '/settings',
   '/settings/more': '/settings',
   '/ceo-chat/:threadId': '/ceo-chat',
   '/help/glossary': '/help',

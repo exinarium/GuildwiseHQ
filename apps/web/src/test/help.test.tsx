@@ -225,6 +225,14 @@ describe('what is on this page', () => {
     expect(pageHelpFor('/cards/new')?.pattern).toBe('/cards/new');
     expect(pageHelpFor('/platform/orgs/1')?.pattern).toBe('/platform/orgs/:id');
   });
+
+  it('explains the Settings overview on /settings and the personal items on /settings/account', () => {
+    expect(pageHelpFor('/settings')?.help.title).toBe('Is everything working?');
+    expect(pageHelpFor('/settings/computers')?.pattern).toBe('/settings');
+    const account = pageHelpFor('/settings/account');
+    expect(account?.pattern).toBe('/settings/account');
+    expect(account?.help.controls.map((c) => c.name)).toContain('Two-factor login');
+  });
 });
 
 // ---------------------------------------------------------------- screens
