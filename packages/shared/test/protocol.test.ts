@@ -99,19 +99,6 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     checkedAt: '2026-12-16T10:00:00.000Z',
     checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' }],
   },
-  'toolchains.report': {
-    ...env('toolchains.report'),
-    toolchains: [
-      {
-        name: 'dotnet',
-        source: 'detected',
-        version: '8.0.425, 10.0.401 (~/.dotnet)',
-        binDirs: ['/home/me/.dotnet'],
-        readDirs: ['/home/me/.dotnet'],
-        envKeys: ['DOTNET_ROOT'],
-      },
-    ],
-  },
   'tool.request': {
     ...env('tool.request'),
     requestId: U.a,
@@ -134,6 +121,19 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
         source: 'trusted',
         projectIds: [U.b],
         state: 'installed',
+      },
+    ],
+  },
+  'toolchains.report': {
+    ...env('toolchains.report'),
+    toolchains: [
+      {
+        name: 'dotnet',
+        source: 'detected',
+        version: '8.0.425, 10.0.401 (~/.dotnet)',
+        binDirs: ['/home/me/.dotnet'],
+        readDirs: ['/home/me/.dotnet'],
+        envKeys: ['DOTNET_ROOT'],
       },
     ],
   },

@@ -469,7 +469,18 @@ logs/
 merge/
   <key>.git                     the runner's private repository of one clone (see below)
   <key>.wt/                     its throwaway worktrees
+tools/gh/<version>/bin/gh       GitHub's command-line tool, pinned and checksum-checked; only the runner uses it (never on PATH)
+secrets/gh/                     that gh's own config and GitHub sign-in (mode 0700; never ~/.config/gh or the OS keyring)
+github-access.json              where the team may work on GitHub, the repositories Guildwise created, the default owner and Commit as (mode 0600)
 ```
+
+### GitHub sign-in with the runner's own gh
+
+**Connect GitHub** (web, Workstations > Git hosts) runs `gh auth login --web --insecure-storage` with the runner's own gh and `GH_CONFIG_DIR=<data dir>/secrets/gh`. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` from the environment are never passed on, and `gh auth setup-git` is never run, so a `gh` you installed yourself and its login (in `~/.config/gh` or the keyring) stay exactly as they were, after connect and after disconnect. The installer puts the pinned release in `tools/gh/<version>` (a failure there is one warning; the runner installs it at start and before sign-in). While a platform has no pinned digest nothing is downloaded and the sign-in shows that the tool is missing.
+
+With no `github-access.json` (or no github.com entry in it) the runner works as before: the system `gh` and the old `git-connect github`. Once GitHub is connected this way, every create, clone, fetch and push to github.com (the runner's own, and agent and DevOps shell commands such as `git push` or `gh repo clone`) is checked against the limit first, without a network call, and refused when the repository is outside it or the limit file cannot be read. `guildwise-runner doctor` prints a `github` line: signed in, not installed, not signed in or sign-in expired.
+
+`gh auth login` clears the active slot of the OS keyring entry `gh:<host>` even with `--insecure-storage`, and that slot can hold a user-wide gh's token. On Linux the private gh gets no D-Bus session (`DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null`), so it cannot reach the keyring. On macOS the runner reads the login Keychain's `gh:<host>` slot before the sign-in and puts it back after it ends, whatever the outcome (connected, failed, cancelled or expired). It writes the same value back, or removes a slot that was not there before. The value goes through `security -i` on stdin, never on argv or into a log. **Disconnect** never runs `gh auth logout`, which would delete those keyring entries. It removes the private gh's own `hosts.yml`, marks the host not connected in `github-access.json` (the limit back to *Only repositories Guildwise creates*, no default owner, the profile Commit as dropped) and keeps the list of repositories Guildwise created. Clone and push are then refused with "GitHub is not connected" before gh is asked. Git fetches and pushes through the private sign-in use `guildwise-runner git-credential`, which checks the limit before it asks the private gh for a credential.
 
 ### The runner's private repository
 

@@ -24,6 +24,8 @@ export interface NewCheckProbes {
   freeBytes(): number;
   gitConnections(): Promise<GitHostInput['connections']>;
   liveSsh: GitHostInput['liveSsh'];
+  /** github.com through the runner's own gh (signed in from the web page); absent or null: the old way. */
+  github?: GitHostInput['github'];
   ai: AiSignInInput;
   passkey: PasskeyInput;
   virtualization: VirtualizationInput;
@@ -69,7 +71,13 @@ export async function evaluateDoctor(p: DoctorProbes): Promise<Evaluated[]> {
       timedOut('free-disk', FREE_DISK_TITLE, 'disk space', t(DISK_TIMEOUT_MS)),
     ),
     withTimeout(
-      async () => gitHostCheck({ connections: await p.gitConnections(), remotes, liveSsh: p.liveSsh }),
+      async () =>
+        gitHostCheck({
+          connections: await p.gitConnections(),
+          remotes,
+          liveSsh: p.liveSsh,
+          ...(p.github ? { github: p.github } : {}),
+        }),
       t(GIT_HOST_TIMEOUT_MS),
       timedOut('git-host-sign-in', GIT_HOST_TITLE, 'code hosting', t(GIT_HOST_TIMEOUT_MS)),
     ),

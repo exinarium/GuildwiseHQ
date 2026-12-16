@@ -7,6 +7,7 @@ import { closeAdminPool, q } from './helpers/db.ts';
 import { designer, roleInput } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { addMember, type Member } from './helpers/members.ts';
+import { approvalStepBody } from './helpers/passkey-proof.ts';
 import { pipeline } from './helpers/pipeline.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -131,8 +132,17 @@ const newCard = async (workflowKey: string) =>
 const detail = (id: string, cookie = w.owner.cookie) =>
   ok<any>(w.t.req('GET', `/api/cards/${id}`, { cookie }));
 const row = async (id: string) => (await q('SELECT * FROM cards WHERE id=$1', [id]))[0] as any;
-const act = (cookie: string, id: string, path: string, body: unknown = {}) =>
-  w.t.req('POST', `/api/cards/${id}/${path}`, { cookie, body });
+const act = async (cookie: string, id: string, path: string, body: Record<string, unknown> = {}) =>
+  w.t.req('POST', `/api/cards/${id}/${path}`, {
+    cookie,
+    // an approval is made with a passkey (the approver's own workstation holds it)
+    body:
+      path === 'approval/approve'
+        ? await approvalStepBody(w, id, cookie, body, workstationOf.get(cookie))
+        : body,
+  });
+/** The workstation of a person other than the owner (their passkey is registered there). */
+const workstationOf = new Map<string, string>();
 const desk = async (cookie = w.owner.cookie) =>
   (await ok<any>(w.t.req('GET', '/api/desk', { cookie }))).items as any[];
 /** The agent finishes `work` for the one card that is queued there. */
@@ -159,6 +169,7 @@ beforeAll(async () => {
     ),
   );
   member = await addMember(w, 'approver');
+  workstationOf.set(member.cookie, member.workstationId);
   other = await addMember(w, 'bystander');
   r = await w.connectRunner();
   p = pipeline(w, r);

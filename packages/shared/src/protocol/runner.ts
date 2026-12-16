@@ -84,6 +84,7 @@ import {
   ForgeKindSchema,
   ForgeReposPayloadSchema,
   GitConnectionsSchema,
+  GitHubAccessPayloadSchema,
   GitSshPayloadSchema,
   RepoAccessPayloadSchema,
 } from '../forge/index.ts';
@@ -1525,6 +1526,7 @@ export const RunnerCommandNameSchema = z.enum([
   'git.status',
   'forge.repos',
   'git.ssh',
+  'github.access',
   'repo.access',
   'repo.open_pr',
   'repo.release_facts',
@@ -1674,6 +1676,7 @@ export const CommandPayloadSchemas = {
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
+  'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,
   'repo.open_pr': RepoOpenPrPayloadSchema,
   'repo.release_facts': RepoReleaseFactsPayloadSchema,

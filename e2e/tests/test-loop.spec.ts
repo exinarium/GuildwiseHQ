@@ -5,6 +5,7 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, paths, TESTER } from '../support/env.ts';
+import { addPasskeyInPage, addVirtualAuthenticator } from '../support/passkey.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 
 // M4: tester and bug loop (docs/PLAN.md M4 AC). One user, one runner (mock runtime), project TST on the toy repo.
@@ -385,7 +386,14 @@ test('AC finalize merge (large): waits for the manager on the desk; approving me
   const item = page.getByRole('article', { name: /Approve merge of TST-5/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Merge approval');
-  await item.getByTestId('desk-approve').click();
+  // a merge needs the person's passkey (no password or code): a virtual platform authenticator, registered on the
+  // workstation's approvals page, signs the exact version in the sheet
+  await addVirtualAuthenticator(page);
+  await addPasskeyInPage(page, workstationId);
+  await page.goto('/desk');
+  const passkeyItem = page.getByRole('article', { name: /Approve merge of TST-5/ });
+  await passkeyItem.getByTestId('desk-approve').click();
+  await page.getByTestId('passkey-use').click();
   await waitCard(ref, 'done', (c) => c?.status === 'done');
   expect(originMain()).not.toBe(before);
   expect(originLog().split('\n')[0]).toMatch(/^Merge A large change/);

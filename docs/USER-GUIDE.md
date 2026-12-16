@@ -420,7 +420,7 @@ Once the workstation is paired, open **Integrations** in the sidebar (or the **I
 What you type is **sealed in your browser** with a key that belongs to that workstation (the page shows the key id; `guildwise-runner doctor` shows the same id) and only the workstation can open it. Guildwise relays it and cannot read it; it is checked with the provider on the workstation and saved there only when the provider accepts it. If you would rather never send a credential from the browser, run `guildwise-runner integrations allow-web off` on the workstation: the page then says it is turned off there and you use the terminal commands.
 
 - **Claude Code.** *Sign in with your Claude subscription*: **Connect**, open the link, sign in at claude.ai, copy the code the page shows and paste it back. The workstation keeps a year-long token and switches to it by itself; agents wait no longer for a login that expired. Or paste an **Anthropic API key** (best for a cloud workstation), or a token made elsewhere with `claude setup-token`. A subscription is for your own use. There is one Claude tile for each account of the workstation: the main account and one for every project account (4.24a). Add another with **Connect another account**.
-- **GitHub.** *Sign in with a code*: the page shows a code and a link; enter the code at GitHub and approve. Or paste a classic personal access token (`repo`, `read:org`, `gist`).
+- **GitHub.** Use **Connect GitHub** on the workstation's Git hosts (below, *Connect GitHub*). The older ways still work: *Sign in with a code* on this page, or paste a classic personal access token (`repo`, `read:org`, `gist`).
 - **GitLab, Azure DevOps.** Paste a personal access token (GitLab: `api` and `write_repository`; Azure DevOps: an organization-scoped token with Code read and write and Project and Team read). GitLab shows the expiry.
 - **Bitbucket Cloud.** Your Atlassian e-mail and an API token with the five Bitbucket scopes the tile lists. A refusal names the missing scope.
 - **Jira.** The base URL, your Atlassian e-mail and a classic API token ("Create API token", not "with scopes"). Leave the e-mail empty for a Data Center personal access token.
@@ -433,7 +433,40 @@ Some logins belong to the whole computer (the `gh` login, `~/.claude`, MCP sign-
 
 > **In the app:** watch the videos "Workstations" (Help, "Workstations and the installer", `/help/workstations-and-installer#add-a-workstation`) and "Integrations" (Help, "Integrations", `/help/integrations#connect`). The page's own help panel (**?** in the top bar) has each too, under **Watch the video**.
 
+#### Connect GitHub
+
+You connect GitHub by approving a code on GitHub's own page. No SSH key, no token and no terminal.
+
+1. Open **Workstations**, then **Git hosts** on the workstation's card, and choose **Connect** next to GitHub.
+2. Choose **Connect GitHub**. The workstation starts GitHub's own sign-in tool and the page shows **YOUR CODE**.
+3. Choose **Open GitHub**. GitHub's device page opens and the code is copied, so you can paste it if GitHub does not fill it in. Check that it matches and choose **Authorize**. GitHub names the tool "GitHub CLI".
+4. The page turns to **GitHub is connected** by itself; you do not need to reload.
+
+If it does not finish, the page says why and offers a retry: the code ran out (**Get a new code**), GitHub was not authorized (**Try again**), you cancelled (**Connect GitHub**), the sign-in tool is not on the computer yet (**Install it and try again**), or the computer could not reach GitHub (**Try again**).
+
+**Where the sign-in lives.** The installer puts GitHub's command-line tool (`gh`, a pinned release checked against its published digest) in the runner's own folder (`~/.aom-runner/tools/gh`), with its own settings in `~/.aom-runner/secrets/gh`. It is not added to your PATH and it never reads or changes a `gh` you installed yourself or its login. A runner that was installed earlier gets the tool when it starts, or at the latest when you choose **Connect GitHub**. The GitHub access stays on that computer: Guildwise relays only the code and whether it is connected, never a token. Agents never hold this access; the computer pushes for them after review.
+
+**Where may the team work?** Your GitHub sign-in can reach all your repositories, so the computer keeps a limit on which ones Guildwise lets the team touch. Change it any time under **Manage** next to GitHub, then **Finish**.
+
+- **Only repositories Guildwise creates** (the default, recommended). Your existing code is untouched.
+- **Repositories I choose.** Pick them from your GitHub repositories.
+- **All my repositories.** Includes ones you create later.
+
+A create, clone, fetch or push outside the limit is refused on the computer before anything reaches GitHub, also when an agent runs `git push` or `gh repo clone`. The message names the repository and the limit, for example: *"sam/website is outside where the team may work on GitHub: Only repositories Guildwise creates. Change it in Settings > Code hosting > Guildwise keeps to."* GitHub itself does not enforce this limit.
+
+**Create new repositories in.** Pick your own account or one of your organizations. New repositories go there unless a request names another owner, and that owner must still be inside the limit. Some organizations ask an owner to approve GitHub's sign-in tool once.
+
+**Commit as.** If no commit identity is set anywhere (project setting, repository or workstation git config), commits use your GitHub profile name and e-mail, or your GitHub *noreply* address when your e-mail is private. An identity you set yourself is never replaced.
+
+**Disconnect** (under **Manage**) signs the workstation's own GitHub tool out and removes the stored sign-in. A GitHub tool you installed and signed in yourself is not touched: the workstation's own tool keeps its sign-in in its own folder, never in the system keychain or keyring. The page shows *not connected*; a later clone or push through that sign-in is refused with "GitHub is not connected". Your clones stay where they are, the limit goes back to **Only repositories Guildwise creates** and the default owner is cleared. Disconnect does not revoke the approval on GitHub: you can also switch it off on GitHub under **Settings > Applications**. `guildwise-runner doctor` shows a **github** line: green when signed in, red with the reason (not installed, not signed in, sign-in expired) when not.
+
+**SSH keys (advanced).** If your company requires SSH keys or its own git server, choose **SSH (advanced)** next to GitHub. The workstation makes the key for you; **Add the key on GitHub** copies the public key and opens GitHub's *New SSH key* page, where you paste it. Existing SSH connections keep working as before.
+
+GitLab, Bitbucket and Azure DevOps connect as before (tokens or SSH).
+
 ### 3.4b Add a GitHub App for your organization
+
+Optional and separate from **Connect GitHub**: an app is only needed if your agents should commit as their own bot.
 
 A GitHub App gives your agents their own bot identity (`<app>[bot]`) instead of your personal GitHub user. Only the organization **Owner** can add, test, rename or remove one; everyone else sees the app and its state but no buttons.
 

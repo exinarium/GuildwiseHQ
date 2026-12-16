@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { addMember } from './helpers/members.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { cardRow, DIFF_LARGE, eventsOfType, hireTeam, pipeline, testPass } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -145,7 +146,7 @@ describe('project setting: merge large changes without the manager', () => {
     await ok(
       w.t.req('POST', `/api/desk/${out.deskItemId}/resolve`, {
         cookie: w.owner.cookie,
-        body: { resolution: 'approved' },
+        body: { resolution: 'approved', ...(await passkeyFor(w, out.deskItemId)) },
       }),
     );
     const cmd = await r.waitFor('command', (f) => f.command === 'finalize.execute', 5000, from);

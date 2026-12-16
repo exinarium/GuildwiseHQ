@@ -265,6 +265,7 @@ import {
 import { appRepos } from './forge/app-repos.ts';
 import { LiveOnce, postCommitStatus } from './forge/commit-status.ts';
 import { recheckFile, touchRecheck } from './forge/connect.ts';
+import { accessFacts, applyAccessChange, fileAccessStore } from './forge/github-access.ts';
 import {
   branchRulesFor,
   FileStatusTokenStore,
@@ -275,6 +276,8 @@ import {
   gitConnections,
 } from './forge/index.ts';
 import { listMergedPrs, listOpenPrs } from './forge/list-prs.ts';
+import { ensurePrivateGh, privateGhPaths } from './forge/private-gh.ts';
+import { bindRepoLimit, boundCommitAs } from './forge/repo-limit.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
@@ -291,6 +294,7 @@ import {
   appIdentityWire,
   NO_IDENTITY_WIRE,
   resolveCommitIdentity,
+  setGitHubIdentity,
 } from './git/identity.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
@@ -407,7 +411,7 @@ import {
   ShiftSupervisor,
   type SupervisorDeps,
 } from './shifts/supervisor.ts';
-import { writeShims } from './shims.ts';
+import { selfCommand, writeShims } from './shims.ts';
 import { insideRoot, type PrepareExec, prepareRelease, RELEASE_PREP_DIR } from './signing/release-prepare.ts';
 import {
   ArtefactIndex,
@@ -869,6 +873,14 @@ export class Runner {
     setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
     // D1: the runner's private merge repositories (the only place it merges and pushes from)
     setMergeRepoRoot(join(this.paths.root, MERGE_REPO_DIR));
+    // GWP-247: where the team may work on GitHub (kept on this computer) and the runner's own gh
+    bindRepoLimit(
+      fileAccessStore(this.paths.root),
+      hostname(),
+      privateGhPaths(this.paths.root),
+      process.env.VITEST ? undefined : selfCommand('aom-runner'),
+    );
+    setGitHubIdentity(() => boundCommitAs());
     // the merge repository's ssh command (lazy: forgeEnv is assigned further down)
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
@@ -2099,6 +2111,13 @@ export class Runner {
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
     if (this.opts.pdfRepair ?? !process.env.VITEST) this.repairPdfRenderer();
+    // GWP-247: an installed runner without the pinned gh gets it in the background (sign-in retries it too)
+    if (!process.env.VITEST)
+      void ensurePrivateGh(this.paths.root, {}, (l) => this.log.info(l))
+        .then((r) => {
+          if (!r.ok) this.log.info(`GitHub sign-in tool not installed yet: ${r.detail}`);
+        })
+        .catch((err) => this.log.warn(`could not install GitHub's sign-in tool: ${String(err)}`));
     // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
     // (an empty .git/commondir would make the scan drop the clone)
     if (!this.office)
@@ -3044,7 +3063,11 @@ export class Runner {
           hosts[p.repo.kind] = list;
         }
       }
-      const connections = await gitConnections(this.forgeEnv, hosts);
+      const access = fileAccessStore(this.paths.root).read();
+      const connections = (await gitConnections(this.forgeEnv, hosts)).map((c) => {
+        const facts = c.provider === 'github' ? accessFacts(access, c.host) : undefined;
+        return facts ? { ...c, access: facts } : c;
+      });
       const statusTokens = (this.forgeEnv.statusTokens?.list() ?? []).map((t) => t.key).sort();
       const key = JSON.stringify([connections.map(({ checkedAt: _c, ...c }) => c), statusTokens]);
       if (!force && key === this.lastGit) return;
@@ -6231,6 +6254,19 @@ export class Runner {
       } else if (command === 'repo.access') {
         // The origin of the clone follows the repository's access method; a failure is an answer, not a command error.
         done(true, await this.repoAccess.run(CommandPayloadSchemas['repo.access'].parse(payload)));
+      } else if (command === 'github.access') {
+        // GWP-247: where the team may work on GitHub and the default owner, kept on this computer
+        const p = CommandPayloadSchemas['github.access'].parse(payload);
+        const host = p.host ?? 'github.com';
+        const r = applyAccessChange(fileAccessStore(this.paths.root), host, {
+          ...(p.limit ? { limit: p.limit } : {}),
+          ...(p.defaultOwner ? { defaultOwner: p.defaultOwner } : {}),
+        });
+        if (!r.ok) throw new Error(r.error);
+        if (r.widened) this.log.info(`GitHub limit on ${host} widened to "${r.entry.limit.mode}"`);
+        this.lastGit = '';
+        await this.reportGit(true);
+        done(true, { ok: true });
       } else if (command === 'git.ssh') {
         const p = CommandPayloadSchemas['git.ssh'].parse(payload);
         const ssh = this.forgeEnv.ssh;
