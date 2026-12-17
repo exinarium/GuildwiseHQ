@@ -57,3 +57,59 @@ export const SafetyRequestPayloadSchema = z
   })
   .strict();
 export type SafetyRequestPayload = z.infer<typeof SafetyRequestPayloadSchema>;
+
+/** Words of the states drawn for the safety choice on a computer (GW2-02 fr-06). */
+export const SAFETY_STATE_WORDS = {
+  empty: 'Nothing chosen yet. Pick Balanced or Strict.',
+  waiting: 'Waiting for you to touch the approval passkey on this computer. Nothing has changed yet.',
+  failed:
+    'The change was not made. The approval passkey was refused, cancelled or not available. Nothing changed.',
+  offline: 'This computer is offline. Nothing changed.',
+  sent: 'Sent to this computer. It asks for the approval passkey there.',
+} as const;
+
+/** The twelve settings behind the choice, with what Balanced and Strict set (null: this choice does not change it). */
+export const SAFETY_SETTING_ROWS: ReadonlyArray<{
+  n: string;
+  label: string;
+  balanced: string | null;
+  strict: string | null;
+}> = [
+  { n: '0', label: 'How much DevOps may do without asking', balanced: 'Balanced', strict: 'Strict' },
+  {
+    n: '1',
+    label: 'DevOps helpers that may work outside the safety box',
+    balanced: 'Yes for every helper',
+    strict: 'As you set it',
+  },
+  { n: '2', label: 'When the website asks a DevOps helper for something', balanced: null, strict: null },
+  { n: '3', label: 'Docker, for apps your agents build and test', balanced: null, strict: null },
+  { n: '4', label: 'Publishing your apps', balanced: null, strict: null },
+  {
+    n: '5',
+    label: 'Install scripts that come with your code projects',
+    balanced: 'Yes for the projects listed',
+    strict: 'No',
+  },
+  { n: '6', label: 'Video transcripts (yt-dlp)', balanced: null, strict: null },
+  {
+    n: '7',
+    label: 'DevOps helpers may install the tools projects need',
+    balanced: 'Yes',
+    strict: 'As you set it',
+  },
+  {
+    n: '8',
+    label: 'DevOps may download the tools projects need (checksum-checked)',
+    balanced: null,
+    strict: null,
+  },
+  { n: '9', label: 'Tidy the code folders every day', balanced: null, strict: null },
+  {
+    n: '10',
+    label: 'The most DevOps may get from a click (Docker, internet for test containers)',
+    balanced: null,
+    strict: null,
+  },
+  { n: '11', label: 'Browser for end-to-end tests', balanced: null, strict: null },
+];
