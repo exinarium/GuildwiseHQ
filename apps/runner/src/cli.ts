@@ -117,6 +117,7 @@ import {
   instanceStartupPaths,
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
+import { type ConnectTarget, runTerminalLogin } from './setup/connect-terminal.ts';
 import { writeOffers } from './setup/offers.ts';
 import { safetyService } from './setup/safety-service.ts';
 import { pairingDirsOf } from './setup/setup.ts';
@@ -1489,6 +1490,41 @@ async function gitConnectSsh(
 }
 
 /** `aom-runner integrations`: every integration of this workstation, as the Integrations page shows them. */
+/** `connect <ai|github> --terminal`: the sign-in for a computer with no screen (the installer's last two steps). */
+async function connectCommand(
+  target: string,
+  opts: { dataDir?: string; pairing?: string; terminal?: boolean; host?: string; timeout?: string },
+): Promise<void> {
+  if (target !== 'ai' && target !== 'github')
+    throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
+  if (!opts.terminal)
+    throw new Error('Add --terminal: the sign-in shows a link and a code in this terminal.');
+  const { adapters } = headlessAdapters(pairingPaths(opts));
+  const kind = target === 'ai' ? 'claude-code' : 'github';
+  const adapter = adapters.get(kind);
+  if (!adapter?.begin) throw new Error('This runner cannot sign in to that from the terminal.');
+  const begin = adapter.begin.bind(adapter);
+  const instance = target === 'ai' ? '' : (opts.host ?? 'github.com');
+  const { spawnLoginProcess } = await import('./integrations/pty.ts');
+  const seconds = Number(opts.timeout ?? '600');
+  const { terminalPrompter } = await import('./setup/prompt.ts');
+  process.exitCode = await runTerminalLogin({
+    target: target as ConnectTarget,
+    status: () => adapter.status(instance),
+    begin: async () => {
+      if (target === 'github') return begin(instance, 'device', {});
+      const main = await begin('', 'claude_login', {});
+      return 'error' in main ? begin('', 'setup_token', {}) : main;
+    },
+    spawn: spawnLoginProcess,
+    out: (l) => console.log(l),
+    interactive: Boolean(process.stdin.isTTY),
+    confirm: (q, d) => terminalPrompter.confirm(q, d),
+    secret: (q) => terminalPrompter.secret(q),
+    ...(Number.isFinite(seconds) && seconds > 0 ? { limitMs: seconds * 1000 } : {}),
+  });
+}
+
 async function integrationsList(opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const { root, entries } = selectPairings(opts);
   const index = loadIndex(root);
@@ -1997,6 +2033,17 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(gitConnect);
+  program
+    .command('connect <target>')
+    .description(
+      'sign in to your AI (ai) or connect your code (github) from this terminal: a link and a code to approve in any browser; the sign-in stays on this machine',
+    )
+    .option('--terminal', 'show the link and the code here (for a computer with no screen)')
+    .option('--host <host>', 'github: the host (default github.com)')
+    .option('--timeout <seconds>', 'how long to wait for the approval (default 600)')
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(connectCommand);
   program
     .command('reviewer-token <action> [remote-url]')
     .description(

@@ -321,3 +321,54 @@ describe('a used install link on a computer with no runner (link_preflight)', ()
     expect(kept.stdout).toContain('YES');
   });
 });
+
+describe('the sign-ins in the terminal (connect ai|github --terminal)', () => {
+  const HELP = (withConnect: boolean) =>
+    `runner() { if [ "$1 $2" = "connect --help" ]; then ${withConnect ? 'echo "  --terminal  show the link and the code here";' : 'return 1;'} return 0; fi; echo "runner $*" >> "$STUB_LOG"; return 0; }`;
+  const REPORT = 'report() { echo "report $1|$2|$3" >> "$STUB_LOG"; }\napp_install() { return 1; }';
+
+  it('connect_supported reads the runner help: a new runner has connect --terminal, an old one does not', () => {
+    setup = shHome();
+    expect(runSh(setup, `${HELP(true)}\nconnect_supported && echo NEW || echo OLD`).stdout).toContain('NEW');
+    expect(runSh(setup, `${HELP(false)}\nconnect_supported && echo NEW || echo OLD`).stdout).toContain('OLD');
+  });
+
+  it('an old runner: the code host is left to Settings > Code hosting, nothing is started', () => {
+    setup = shHome();
+    const r = runSh(setup, `${REPORT}\n${HELP(false)}\ninteractive() { return 0; }\nconnect_code`);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Settings > Code hosting');
+    expect(r.log).not.toContain('runner connect');
+  });
+
+  it('no keyboard: waits for a later sign-in and starts nothing', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `${REPORT}\n${HELP(true)}\ninteractive() { return 1; }\nCURRENT_STEP="Connect your code"\nconnect_code`,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.log).not.toMatch(/^runner connect/m);
+    expect(r.log).toContain(
+      'report Connect your code|warn|No keyboard to ask on. Later: guildwise-runner connect github --terminal',
+    );
+  });
+
+  it('the install page hears only fixed sentences, never the link or the code', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `${REPORT}\n${HELP(true)}\ninteractive() { return 0; }\nCURRENT_STEP="Connect your code"\nconnect_code < /dev/null 2>&1 | cat`,
+    );
+    const reports = r.log.split('\n').filter((l) => l.startsWith('report '));
+    expect(reports.length).toBeGreaterThan(0);
+    for (const l of reports) expect(l).not.toMatch(/https?:\/\/|[A-Z0-9]{4}-[A-Z0-9]{4}/);
+  });
+
+  it('the Linux and macOS steps use the screen words for both sign-ins', () => {
+    setup = shHome();
+    const r = runSh(setup, 'declare -f connect_code sign_in_runner_user');
+    expect(r.stdout).toContain('runner connect github --terminal');
+    expect(r.stdout).toContain('runner connect ai --terminal');
+  });
+});

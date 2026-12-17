@@ -1344,6 +1344,13 @@ sign_in_runner_user() {
     step_warn "No keyboard to ask on. Sign in later as ${RUNNER_NAME}: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude"
     return
   fi
+  # a runner that signs in itself: a link to open in any browser and the code it shows pasted back, nothing else asked.
+  # The link and the code stay in this terminal; the install page only hears "signed in" or "not signed in".
+  if [ "${GUILDWISE_AI:-}" != api-key ] && connect_supported; then
+    if runner connect ai --terminal </dev/tty; then step_ok "Signed in to your AI"
+    else step_warn "Not signed in to your AI yet. Later, as ${RUNNER_NAME}: guildwise-runner connect ai --terminal"; fi
+    return
+  fi
   say ""
   say "    Your agents run on Claude. The runner has its own account on this computer (${RUNNER_NAME}), so it signs in once:"
   say "      1) Claude subscription (Pro, Max, Team or Enterprise): you sign in with your Claude account in a browser."
@@ -1690,6 +1697,30 @@ lines_supported() {
   h="$(runner doctor --help 2>/dev/null)" || true
   case "${h}" in *"--lines"*) return 0 ;; esac
   return 1
+}
+
+# The runner signs in to the AI and the code host itself (`connect <ai|github> --terminal`); an older runner keeps the
+# old Claude sign-in and leaves the code host to the Workstations page.
+connect_supported() {
+  local h
+  h="$(runner connect --help 2>/dev/null)" || true
+  case "${h}" in *"--terminal"*) return 0 ;; esac
+  return 1
+}
+
+# connect_code: GitHub by a device code approved in any browser. Only with a keyboard and a runner that has `connect`;
+# otherwise the old way (Settings > Code hosting, or `guildwise-runner git-connect github`). The code never leaves this
+# terminal.
+connect_code() {
+  if app_install; then note "Skipped: connect your code from the Guildwise app later."; return 0; fi
+  if [ "${GUILDWISE_SKIP_GITHUB:-}" = 1 ]; then note "Skipped (GUILDWISE_SKIP_GITHUB=1)."; return 0; fi
+  if ! connect_supported; then note "Skipped: connect your code under Settings > Code hosting."; return 0; fi
+  if ! interactive; then
+    step_warn "No keyboard to ask on. Later: guildwise-runner connect github --terminal"
+    return 0
+  fi
+  if runner connect github --terminal </dev/tty; then step_ok "Your code is connected"
+  else step_warn "Your code is not connected yet. Later: guildwise-runner connect github --terminal"; fi
 }
 
 # report_check <id> <state> <title> <fixId> <detail>: one check result for the install page (no secret ever goes in it).
