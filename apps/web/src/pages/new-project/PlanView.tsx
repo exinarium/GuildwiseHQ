@@ -17,7 +17,7 @@ import {
   withBuiltWith,
 } from '@aom/shared';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../api/client.ts';
 import { useAiSeats } from '../../api/queries/crews.ts';
@@ -83,6 +83,20 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
   const savedCrew = planCrewPreset(plan.crew.preset);
   const crewOver = savedCrew ? seatCheck(savedCrew, seats) === 'over' : false;
   const summaries = sectionSummaries(plan, computer, crewOver);
+  // A second click lands before the button re-renders as disabled: only the first one may send.
+  const starting = useRef(false);
+  const onStart = async () => {
+    if (starting.current) return;
+    starting.current = true;
+    const key = plan.key;
+    try {
+      await start.mutateAsync({ version: draft.version });
+    } catch {
+      starting.current = false; // start.error shows the refusal; the user may try again
+      return;
+    }
+    navigate(`/p/${key}/board`);
+  };
 
   /** Checks and saves the open copy. True when the section may close. */
   const save = async (): Promise<boolean> => {
@@ -369,9 +383,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             variant="primary"
             size="lg"
             disabled={open !== null || start.isPending}
-            onClick={() =>
-              start.mutate({ version: draft.version }, { onSuccess: () => navigate(`/p/${plan.key}/board`) })
-            }
+            onClick={onStart}
             data-testid="plan-start"
           >
             {W.W_START}

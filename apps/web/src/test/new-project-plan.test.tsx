@@ -1,8 +1,8 @@
 import { completePlan, type PlanDraftDto, type ProjectPlan } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { checkPlan } from '../pages/new-project/check.ts';
@@ -335,6 +335,78 @@ describe('new project: the plan (np-02 to np-05)', () => {
     await userEvent.click(screen.getByTestId('plan-toggle-code'));
     expect(await screen.findByText('This key is already used by another project.')).toBeInTheDocument();
     expect(screen.getByTestId('plan-toggle-code')).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('new project: Start the project', () => {
+  function mountWithBoard() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/new']}>
+            <Routes>
+              <Route path="/new" element={<NewProject />} />
+              <Route path="/p/:key/board" element={<p data-testid="board">board</p>} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  /** The first Start answers when released; any later one is refused as the server does. */
+  function holdStart() {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let n = 0;
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.split('?')[0] !== '/api/project-plan/start') return base(url, init);
+      n += 1;
+      if (n > 1) return json({ error: { code: 'conflict', message: 'draft already started' } }, 409);
+      await gate;
+      current = null;
+      return json({ projectId: ID(99) }, 201);
+    });
+    return () => release();
+  }
+
+  it('sends one request on a double click and opens the new project’s board', async () => {
+    current = draft();
+    const release = holdStart();
+    mountWithBoard();
+    const button = await screen.findByTestId('plan-start');
+    // Both clicks land before React re-renders the button as disabled.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    release();
+    expect(await screen.findByTestId('board')).toBeInTheDocument();
+    expect(calls('POST', '/api/project-plan/start')).toHaveLength(1);
+    expect(bodyOf('POST', '/api/project-plan/start')).toEqual({ version: 3 });
+  });
+
+  it('shows a refused start and lets the user try again', async () => {
+    current = draft();
+    let n = 0;
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.split('?')[0] !== '/api/project-plan/start') return base(url, init);
+      n += 1;
+      if (n === 1) return json({ error: { code: 'internal', message: 'boom' } }, 500);
+      current = null;
+      return json({ projectId: ID(99) }, 201);
+    });
+    mountWithBoard();
+    await userEvent.click(await screen.findByTestId('plan-start'));
+    await waitFor(() => expect(calls('POST', '/api/project-plan/start')).toHaveLength(1));
+    expect(screen.queryByTestId('board')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('plan-start')).toBeEnabled());
+    await userEvent.click(screen.getByTestId('plan-start'));
+    expect(await screen.findByTestId('board')).toBeInTheDocument();
+    expect(calls('POST', '/api/project-plan/start')).toHaveLength(2);
   });
 });
 
