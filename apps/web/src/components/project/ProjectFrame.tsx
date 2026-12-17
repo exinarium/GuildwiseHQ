@@ -3,13 +3,13 @@ import { type ReactNode, useEffect } from 'react';
 import { Navigate } from 'react-router';
 import { setLastProjectKey } from '../../lib/lastProject.ts';
 import { W } from '../../pages/project/words.ts';
-import { PlatformPauseBanner } from '../platform/PlatformPauseBanner.tsx';
 import { ProjectPausedBanner } from '../ProjectPause.tsx';
 import { type ProjectMainTab, ProjectTabs } from '../ProjectTabs.tsx';
+import { PlatformPauseBanner } from '../platform/PlatformPauseBanner.tsx';
 import { KeyChip, projectTypeLabel } from '../shell/ProjectSwitcher.tsx';
 import { UsageLimitBanner } from '../UsageLimitBanner.tsx';
-import { ButtonLink, EmptyState, ErrorBox, PageHeader, PageSkeleton } from '../ui.tsx';
 import { panelId, tabId } from '../ui/Tabs.tsx';
+import { ButtonLink, EmptyState, ErrorBox, PageHeader, PageSkeleton } from '../ui.tsx';
 import { type ProjectByKey, useProjectByKey } from './useProjectByKey.ts';
 
 export type FrameProject = Extract<ProjectByKey, { state: 'ok' }>['project'];

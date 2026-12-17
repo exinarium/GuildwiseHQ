@@ -38,9 +38,13 @@ export function ProjectTabs({
     ...nav.moved
       .filter((m) => m.group === 'project' && m.id !== 'board')
       .map((m) => ({ id: m.id, label: m.label, to: m.to })),
-    ...(showPrs ? [{ id: 'pull-requests', label: 'Pull requests', to: `/p/${projectKey}/pull-requests` }] : []),
+    ...(showPrs
+      ? [{ id: 'pull-requests', label: 'Pull requests', to: `/p/${projectKey}/pull-requests` }]
+      : []),
     { id: 'archive', label: 'Archive', to: `/p/${projectKey}/archive` },
-    ...(projectId ? [{ id: 'settings', label: 'Project settings', to: `/projects/${projectId}/settings` }] : []),
+    ...(projectId
+      ? [{ id: 'settings', label: 'Project settings', to: `/projects/${projectId}/settings` }]
+      : []),
   ];
   // useNav reads the project from the address; make sure each entry points at this project
   const fixed = more.filter((m) => m.id !== 'backlog' || m.to.includes(`/p/${projectKey}/`));

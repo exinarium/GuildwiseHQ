@@ -28,19 +28,19 @@ function PlaceCard({ card, children }: { card: PlaceCardVm; children?: React.Rea
       </div>
       <p className="text-sm text-muted">{card.text}</p>
       {card.link && (
-        <a href={card.link.href} target="_blank" rel="noopener" className="text-sm text-brand-text hover:underline">
+        <a
+          href={card.link.href}
+          target="_blank"
+          rel="noopener"
+          className="text-sm text-brand-text hover:underline"
+        >
           {card.link.label}
         </a>
       )}
       {card.rows && card.rows.length > 0 && (
         <ul className="grid gap-2 border-t border-line pt-2">
-          {card.rows.map((r, i) => (
-            <li
-              key={`${r.ref ?? 'starter'}-${i}`}
-              data-testid="where-copy-row"
-              data-state={r.state}
-              className="grid gap-1 text-sm"
-            >
+          {card.rows.map((r) => (
+            <li key={r.key} data-testid="where-copy-row" data-state={r.state} className="grid gap-1 text-sm">
               <div className="flex items-center gap-2">
                 {r.ref ? (
                   <Link to={`/cards/${r.ref}`} className="tnum font-medium hover:underline">
@@ -84,8 +84,7 @@ function WhereBody({ project }: { project: FrameProject }) {
   const status = useEnvStatus(project.id);
   const copies = useCopyAddresses(project.id, useIsOwnerCached());
 
-  if (!traits.usesRepos)
-    return <EmptyState data-testid="where-no-code" title={W.noCodeWhere} />;
+  if (!traits.usesRepos) return <EmptyState data-testid="where-no-code" title={W.noCodeWhere} />;
   if (runs.isPending || setup.isPending)
     return (
       <div role="status" aria-live="polite" className="grid gap-4 md:grid-cols-3">
@@ -111,7 +110,8 @@ function WhereBody({ project }: { project: FrameProject }) {
             url,
             health: st?.health ?? 'unknown',
             version: st?.version ?? null,
-            failure: st?.lastRun?.status === 'failed' ? (st.lastRun.reason ?? st.lastRun.summary ?? null) : null,
+            failure:
+              st?.lastRun?.status === 'failed' ? (st.lastRun.reason ?? st.lastRun.summary ?? null) : null,
           };
         })
     : [];
@@ -124,6 +124,7 @@ function WhereBody({ project }: { project: FrameProject }) {
       expiresAt: r.expiresAt,
       lastError: r.lastError,
       createdAt: r.createdAt,
+      id: r.id,
     })),
     hasStartSteps: !!plan.data?.projectPlan,
     sites,
@@ -158,8 +159,8 @@ function WhereBody({ project }: { project: FrameProject }) {
       {!vm.everLive && !setup.isError && (
         <div data-testid="where-not-yet" className="rounded-card bg-sunken p-4 text-sm">
           <p>
-            You do not need to decide hosting today. The team builds and tests on this computer until you say “go
-            live”.
+            You do not need to decide hosting today. The team builds and tests on this computer until you say
+            “go live”.
           </p>
           {canGoLive && !stepOpen && (
             <Button

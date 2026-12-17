@@ -15,6 +15,7 @@ export interface WhereRun {
   expiresAt: string | null;
   lastError: string | null;
   createdAt?: string;
+  id?: string;
 }
 
 /** A site of the project (an environment with the role test or live), flattened by the page from the setup and status. */
@@ -28,6 +29,7 @@ export interface WhereSite {
 }
 
 export interface CopyRowVm {
+  key: string;
   ref: string | null;
   state: 'starting' | 'running' | 'failed';
   reason: string | null;
@@ -77,7 +79,14 @@ function copyRows(runs: WhereRun[], copies: CopyAddressDto[]): CopyRowVm[] {
         : state === 'starting'
           ? W.copyStarting
           : null;
-    rows.push({ ref: r.cardRef, state, reason, stopsAt: W.stops(time(r.expiresAt)), address });
+    rows.push({
+      key: r.id ?? `${r.cardRef ?? 'starter'}-${r.createdAt ?? rows.length}`,
+      ref: r.cardRef,
+      state,
+      reason,
+      stopsAt: W.stops(time(r.expiresAt)),
+      address,
+    });
   }
   return rows;
 }
@@ -157,9 +166,7 @@ export function whereItRuns(i: {
         id: 'live-site',
         title: 'Live site',
         chip:
-          live.health === 'healthy' && live.version
-            ? { label: live.version, tone: 'green' }
-            : siteChip(live),
+          live.health === 'healthy' && live.version ? { label: live.version, tone: 'green' } : siteChip(live),
         text:
           live.health === 'unhealthy' && live.failure
             ? live.failure

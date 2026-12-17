@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router';
-import { useMe } from '../../api/queries/auth.ts';
 import { useAgents } from '../../api/queries/agents.ts';
+import { useMe } from '../../api/queries/auth.ts';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { useProject } from '../../api/queries/projects.ts';
 import { type FrameProject, ProjectFrame } from '../../components/project/ProjectFrame.tsx';
