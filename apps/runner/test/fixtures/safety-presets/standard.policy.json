@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "devops": {
+    "agents": {
+      "11111111-1111-4111-8111-111111111111": "33333333-3333-4333-8333-333333333333"
+    }
+  },
+  "deploy": "ask",
+  "deployPins": [],
+  "deployPinCommitTargets": [],
+  "devopsRequests": "ask",
+  "allowUnsignedUpdatesFrom": [],
+  "docker": "rootless",
+  "setupDone": true,
+  "installScripts": {},
+  "installRegistries": [],
+  "installNetworkConfig": false,
+  "vaultRemotes": [],
+  "formatterPins": [],
+  "devopsAgentRequests": "ask",
+  "devopsInstall": true,
+  "ceo": {
+    "fullPower": false
+  },
+  "acceptRootEquivalent": false,
+  "startupRefusal": true,
+  "passkeys": [],
+  "signingKeys": [],
+  "toolchainPins": [],
+  "toolInstall": true,
+  "trustProfile": "standard",
+  "dependencyInstallRepos": {
+    "github.com/acme/api": true,
+    "github.com/acme/website": true
+  },
+  "hygiene": "run",
+  "ceiling": {
+    "docker": true,
+    "mountRoots": ["<ROOT>/src"],
+    "containerEgress": false
+  }
+}

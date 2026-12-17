@@ -83,6 +83,7 @@ export * from './review/reviewer-run.ts';
 export * from './roles/index.ts';
 export * from './runs/index.ts';
 export * from './safe.ts';
+export * from './safety.ts';
 export * from './schedules/index.ts';
 export * from './secure-context.ts';
 export * from './security/index.ts';

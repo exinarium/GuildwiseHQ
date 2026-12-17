@@ -139,8 +139,13 @@ test('[B1] approved locally, the run stops at the switch: one approvals-page ent
   expect((await shiftsOfRequest(installReq)).length).toBe(shiftsBefore);
   await page.deny((await waitingFor(() => true))[0]?.id as string);
   await waitRequest(sentinel, 'refused', (r) => TERMINAL(r?.status), 60_000);
-  // the owner turns Install on at the machine (the page's own switch): the request goes back in the queue by itself
-  expect((await page.change({ action: 'devops.install', on: true })).status).toBe(200);
+  // the owner turns Install on at the machine (the page's own switch). It is a safety setting: a paired browser alone is
+  // refused, the touch of this computer's approval passkey turns it on, and the request goes back in the queue by itself
+  const plain = await page.change({ action: 'devops.install', on: true });
+  expect(plain.status, JSON.stringify(plain.json)).toBe(403);
+  expect(JSON.stringify(plain.json)).toContain('Confirm this with your approval passkey.');
+  expect((await page.state()).allows.devopsInstall).toBe(false);
+  expect((await page.changeWithPasskey({ action: 'devops.install', on: true })).status).toBe(200);
   const resumed = await waitFor(
     'a new shift of the same request is held, once',
     () => waitingFor(() => true),
@@ -221,7 +226,7 @@ const deskItemsOpenAbout = async (what: string): Promise<number> =>
 
 test('[B1] with the box available an install request asks ONCE to leave the box; then Install off shows as one approvals-page entry and one Desk item, and turning Install on resumes it', async () => {
   setBoxState(host, 'ok');
-  expect((await page.change({ action: 'devops.install', on: false })).status).toBe(200);
+  expect((await page.changeWithPasskey({ action: 'devops.install', on: false })).status).toBe(200);
   await waitFor(
     'the Install switch follows (off)',
     async () => (await (await api.get('/api/workstations')).json()).workstations[0].devopsAccess.allowInstall,
@@ -264,9 +269,9 @@ test('[B1] with the box available an install request asks ONCE to leave the box;
   expect((await waitRequest(newer, 'done', (r) => TERMINAL(r?.status), 120_000))?.status).toBe('done');
   expect((await page.state()).blocked.filter((b) => b.requestId === req)).toHaveLength(1);
   expect((await shiftsOfRequest(req)).length).toBe(shiftsBefore);
-  // Install on from this machine's own page: the request goes back in the queue by itself (a yes for the changed job is asked
-  // for if the runner needs one)
-  expect((await page.change({ action: 'devops.install', on: true })).status).toBe(200);
+  // Install on from this machine's own page (with the passkey touch): the request goes back in the queue by itself (a yes for
+  // the changed job is asked for if the runner needs one)
+  expect((await page.changeWithPasskey({ action: 'devops.install', on: true })).status).toBe(200);
   const deadline = Date.now() + 120_000;
   let status = '';
   while (Date.now() < deadline) {

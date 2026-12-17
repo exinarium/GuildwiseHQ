@@ -50,6 +50,7 @@ import { OfficeOnlyBadge } from '../components/workstations/OfficeOnly.tsx';
 import { OrgSourceFolder } from '../components/workstations/OrgSourceFolder.tsx';
 import { RetireWorkstationDialog } from '../components/workstations/RetireWorkstationDialog.tsx';
 import { RunnerUpdateBadge } from '../components/workstations/RunnerUpdateBadge.tsx';
+import { SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
 import { ShiftLimit, ShiftLimitStatus } from '../components/workstations/ShiftLimit.tsx';
 import { ReinstallRequired } from '../components/workstations/SignedRunners.tsx';
 import { NotServedNotice, WorksFor } from '../components/workstations/WorksFor.tsx';
@@ -562,6 +563,11 @@ export function WorkstationCard({
                   <GitConnectionsPanel w={w} />
                   <DevOpsPanel w={w} />
                 </div>
+              </Disclosure>
+            )}
+            {!admin && (
+              <Disclosure summary="Safety settings" data-testid="safety-fold">
+                <SafetyChoice workstationId={w.id} name={w.name} online={w.connected} />
               </Disclosure>
             )}
             {!admin && <WorkstationRuns workstationId={w.id} />}

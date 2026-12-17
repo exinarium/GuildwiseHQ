@@ -44,6 +44,12 @@ export interface AppApiDeps {
   passkeyStart?(name: string | undefined): PasskeyStart | Promise<PasskeyStart>;
   /** Where a registration started by `passkeyStart` stands. */
   passkeyState?(id: string): PasskeyRegistration | Promise<PasskeyRegistration>;
+  /** The safety choice as the app shows it (absent: 404). Reading changes nothing. */
+  safety?(): unknown | Promise<unknown>;
+  /** The first safety choice: the body is exactly what the app posted; the answer carries its own status. */
+  safetyChoose?(
+    body: unknown,
+  ): { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
   log?: (line: string) => void;
   now?: () => number;
   host?: string;
@@ -207,6 +213,13 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
       if (req.method === 'GET' && pm?.[1] && deps.passkeyState) {
         if (!PASSKEY_REGISTRATION_ID.test(pm[1])) return send(res, 400, { error: 'bad request' });
         return send(res, 200, await deps.passkeyState(pm[1]));
+      }
+      if (req.method === 'GET' && path === 'safety' && deps.safety)
+        return send(res, 200, await deps.safety());
+      if (req.method === 'POST' && path === 'safety/choose' && deps.safetyChoose) {
+        const r = await deps.safetyChoose(body);
+        log(`app: safety choice answered ${r.status}`);
+        return send(res, r.status, r.body);
       }
       return send(res, 404, { error: 'not found' });
     } catch {

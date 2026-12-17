@@ -126,6 +126,7 @@ import {
   type RunnerUpdateCheckResult,
   type RunnerUpdateState,
   type RuntimeInfo,
+  SAFETY_STATE_FEATURE,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
   SESSION_VERBS_CAPABILITY,
@@ -347,7 +348,7 @@ import {
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
-import { type RunnerPaths, runnerPaths } from './paths.ts';
+import { type RunnerPaths, resolveDataDir, runnerPaths } from './paths.ts';
 import { PlanRuns } from './plan/plan.ts';
 import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
@@ -415,6 +416,16 @@ import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
+import { firstChoiceOpen } from './setup/first-choice.ts';
+import {
+  applySafetyChange,
+  SafetyChangeRefused,
+  SafetyChangeStale,
+  type SafetyInputs,
+  safetyHash,
+} from './setup/safety-apply.ts';
+import { safetyState } from './setup/safety-rows.ts';
+import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
@@ -477,6 +488,7 @@ import {
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { audit } from './window/audit.ts';
+import { LocalPasskeyStore } from './window/local-passkeys.ts';
 import { DeviceStore, DevicesFileSchema } from './window/pairing.ts';
 
 export interface RunnerOptions {
@@ -836,6 +848,8 @@ export class Runner {
   private sentInstall: boolean | undefined;
   /** A20: the last `devops.state` sent on this connection (serialised), the organisations this server named, the box probe. */
   private sentDevopsState: string | undefined;
+  /** A6: the last `safety.state` sent on this connection (serialised). */
+  private sentSafetyState: string | undefined;
   private readonly devopsOrgsSeen = new Set<string>();
   private devopsBoxProbe: { at: number; boxes: { runtime: string; missing: string | null }[] } | undefined;
   private devopsWasBlocked = new Set<string>();
@@ -950,6 +964,7 @@ export class Runner {
       onTick: () => {
         this.reportInstallChoice();
         this.reportDevopsState();
+        this.reportSafetyState();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -1706,6 +1721,8 @@ export class Runner {
       this.serverFeatures = new Set(w.features ?? []);
       // office work only: no DevOps engineer, git, toolchains, run environments, worktree sweep or role smoke test here
       if (!this.office) this.reportDevopsState();
+      this.sentSafetyState = undefined;
+      this.reportSafetyState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -4120,6 +4137,8 @@ export class Runner {
       if (dp.success) this.deployTargetsSeen.record(dp.data);
     }
     const policy = this.authority.policy();
+    // A6: the settings as they are now; a later approval applies the change only if they are still these
+    if (command === 'safety.request') payload = { ...payload, base: safetyHash(policy) };
     const d = gateCommand(policy, command, payload, {
       remoteOf: (id) => this.remoteOfRepo(id),
       codeRoots: this.freshConfig().repoRoots,
@@ -5466,6 +5485,50 @@ export class Runner {
     this.client.send('devops.state', state);
   }
 
+  /**
+   * A6: what the settings of this computer are, for this server's Settings > Computers. Rows 1 and 5 use only this
+   * pairing's offers, so another organisation on this computer is never named. Display only on the server.
+   */
+  private safetyInputs(which: 'all' | 'this', policyFile: string): SafetyInputs {
+    const root = resolveDataDir();
+    return {
+      pairingDirs: which === 'all' ? pairingDirsOf(root) : [this.paths.root],
+      home: homedir(),
+      runnerRoot: root,
+      policyFile,
+      platform: process.platform,
+    };
+  }
+
+  private reportSafetyState(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(SAFETY_STATE_FEATURE)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const store = new PolicyStore(dir);
+      const policy = this.authority.policy();
+      const local = new LocalPasskeyStore(dir).list().length;
+      const choiceOpen = firstChoiceOpen(
+        {
+          root: resolveDataDir(),
+          store,
+          inputs: () => this.safetyInputs('all', store.file),
+          localPasskeys: () => local,
+        },
+        policy,
+      );
+      const state = safetyState(policy, this.safetyInputs('this', store.file), {
+        choiceOpen,
+        canChange: local > 0 ? 'passkey' : 'terminal',
+      });
+      const text = JSON.stringify(state);
+      if (text === this.sentSafetyState) return;
+      this.sentSafetyState = text;
+      this.client.send('safety.state', state);
+    } catch (err) {
+      this.log.warn(`could not report the safety settings: ${String(err).slice(0, 200)}`);
+    }
+  }
+
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
     const on = this.authority.policy().devopsInstall;
@@ -6546,6 +6609,39 @@ export class Runner {
         this.providers.clearPayload(CommandPayloadSchemas['provider.key.clear'].parse(payload));
         void this.reportRuntimes();
         done(true, { cleared: true });
+      } else if (command === 'safety.request') {
+        // A6: approved with the passkey of this computer (or in the terminal): applied through the same code as setup
+        const p = CommandPayloadSchemas['safety.request'].parse(payload);
+        const store = new PolicyStore(this.opts.policyDir ?? policyDir());
+        if (store.read().error) {
+          done(true, { ok: false, state: 'failed', reason: 'The local policy file is not valid.' });
+        } else {
+          try {
+            // compare-and-set: the base is checked against the file update() reads, in the same call that writes it
+            store.update((cur) => {
+              if (p.base !== safetyHash(cur)) throw new SafetyChangeStale();
+              return applySafetyChange(cur, p.change, this.safetyInputs('all', store.file));
+            });
+            this.log.info(`audit safety.change ${JSON.stringify({ change: p.change, via: 'approval' })}`);
+            done(true, { ok: true, state: 'applied' });
+            this.reportSafetyState();
+          } catch (err) {
+            if (err instanceof SafetyChangeStale) {
+              done(true, {
+                ok: false,
+                state: 'stale',
+                reason: 'The settings changed after this was asked. Nothing changed.',
+              });
+            } else {
+              const reason =
+                err instanceof SafetyChangeRefused
+                  ? `${err.message}. Nothing changed.`
+                  : 'The computer could not write its settings. Nothing changed.';
+              done(true, { ok: false, state: 'failed', reason: reason.slice(0, 300) });
+              this.reportSafetyState();
+            }
+          }
+        }
       } else if (command === 'provider.endpoints.set') {
         // Exact host:port entries of private endpoints this workstation may reach (not secret); reported back with the runtimes.
         const r = this.providers.setEndpoints(

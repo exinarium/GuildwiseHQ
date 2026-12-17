@@ -1,10 +1,11 @@
 import type { HealthComputer } from '@aom/shared';
-import { checkIdOf } from '@aom/shared';
+import { checkIdOf, SAFETY_CHOICE_WORDS, SAFETY_STATE_WORDS, safetySettingsValue } from '@aom/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useBulkMoveTargets } from '../../api/queries/agent-move.ts';
 import { useOrgHealth } from '../../api/queries/health.ts';
+import { useWorkstationSafety } from '../../api/queries/safety.ts';
 import { MoveAllAgentsDialog } from '../../components/agents/MoveAllAgentsDialog.tsx';
 import { isOffline } from '../../components/health/lines.ts';
 import { HEALTH_WORDS as W } from '../../components/health/words.ts';
@@ -17,6 +18,7 @@ import {
   PageSkeleton,
   useToast,
 } from '../../components/ui.tsx';
+import { SafetyChoice } from '../../components/workstations/SafetyChoice.tsx';
 
 const OS: Record<string, string> = { linux: 'Linux', darwin: 'macOS', win32: 'Windows' };
 const osOf = (p: string | null) => (p ? (OS[p] ?? p) : 'Computer');
@@ -107,6 +109,7 @@ function ComputerCard({ c }: { c: HealthComputer }) {
             label={W.privateSpace}
             value={sandbox ? (sandbox.state === 'ok' ? W.healthy : sandbox.detail) : W.checking}
           />
+          {c.mine && <SafetyRow c={c} />}
           {c.runnerVersion && <Row label={W.app} value={c.runnerVersion} />}
           {disk && <Row label={W.disk} value={disk.detail} />}
         </dl>
@@ -129,18 +132,49 @@ function ComputerCard({ c }: { c: HealthComputer }) {
       )}
       {c.canManage && !offline && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <ButtonLink to={`/workstations/${c.id}/approvals`} size="sm">
-            {W.safety}
-          </ButtonLink>
+          {c.mine ? (
+            // the settings live on this computer and change only with its approval passkey: its owner asks for it
+            <SafetyChoice
+              workstationId={c.id}
+              name={c.name}
+              online={c.connected && !offline}
+              summary={false}
+            />
+          ) : (
+            <ButtonLink to={`/workstations/${c.id}/approvals`} size="sm">
+              {W.safety}
+            </ButtonLink>
+          )}
         </div>
       )}
     </section>
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+/** Board s-03 "Careful by default": the preset this computer last reported, or that it has not reported yet. */
+function SafetyRow({ c }: { c: HealthComputer }) {
+  const q = useWorkstationSafety(c.id);
+  const state = q.data?.state ?? null;
   return (
-    <div className="flex justify-between gap-2">
+    <Row
+      testId={`safety-preset-${c.id}`}
+      label={SAFETY_CHOICE_WORDS.settingsRow}
+      value={
+        q.isPending
+          ? W.checking
+          : q.isError
+            ? W.couldNotCheck
+            : state
+              ? safetySettingsValue(state.preset)
+              : SAFETY_STATE_WORDS.empty(c.name)
+      }
+    />
+  );
+}
+
+function Row({ label, value, testId }: { label: string; value: string; testId?: string }) {
+  return (
+    <div className="flex justify-between gap-2" data-testid={testId}>
       <dt className="text-subtle">{label}</dt>
       <dd>{value}</dd>
     </div>

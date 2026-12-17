@@ -156,6 +156,21 @@ describe('installer --app', () => {
     expect(r.log).toBe('admin app-link --for-user alice\nadmin fix --needed\n');
   });
 
+  it('a new computer (no policy.json before setup) gets the one safety choice with its app link; a re-run does not', () => {
+    setup = shHome();
+    fakeRoot(setup);
+    const admin = join(setup.home, 'admin');
+    writeFileSync(admin, '#!/bin/bash\necho "admin $*" >> "$STUB_LOG"\n');
+    chmodSync(admin, 0o755);
+    const fresh = runSh(
+      setup,
+      withRunDir(`parse_flags "$@"; ADMIN=${JSON.stringify(admin)}; FRESH_POLICY=1; app_finish`),
+      { args: ['--app', '--for-user', 'alice'] },
+    );
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(fresh.log).toContain('admin app-link --for-user alice --first-choice\n');
+  });
+
   /** Every step of `main` stubbed, a doctor that fails and an admin stub: what is left is how `main` ends. */
   function mainWithFailingDoctor(s: ShSetup, os: 'linux' | 'macos', args: string[]) {
     const admin = join(s.home, 'admin');

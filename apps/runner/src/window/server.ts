@@ -102,6 +102,8 @@ export interface ApprovalsWindowDeps {
   policy: PolicyStore;
   passkeys: PasskeyStore;
   offers: () => WindowOffers;
+  /** What setup reads (offers, code folders): lets the page's Balanced write exactly what setup's Standard writes. */
+  safetyInputs?: () => import('../setup/safety-apply.ts').SafetyInputs;
   /** The deploy targets seen on this computer (default: `deploy-targets.json` beside the policy). */
   deployTargets?: () => SeenTarget[];
   log: Logger;
@@ -660,7 +662,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
         );
         return send(res, 403, { error: v.reason });
       }
-      const r = await applyChange(ctx, device, parsed.data);
+      const r = await applyChange(ctx, device, parsed.data, 'passkey');
       if (r.status === 409)
         audit(
           dir,

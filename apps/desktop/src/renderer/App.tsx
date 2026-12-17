@@ -3,11 +3,13 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type { ControllerState } from '../core/controller.ts';
 import type { OsKind } from '../core/elevate.ts';
 import type { LinkView } from '../core/link-pairing.ts';
+import type { SafetyStepView } from '../core/safety-step.ts';
 import type { CheckLine, StepLine } from '../core/setup-steps.ts';
 import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import type { WinSetupView } from '../core/windows-flow.ts';
 import { connectedWords, linkWords, passkeyWords, stepTitle, updateWords, WORDS } from '../core/words.ts';
+import { SafetyChoice } from './SafetyChoice.tsx';
 
 export interface Bridge {
   getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string; version?: string }>;
@@ -15,6 +17,8 @@ export interface Bridge {
   fix(selection: string): Promise<void>;
   /** Creates the approval passkey (the runner's link opens in the default browser). */
   passkey?(): Promise<void>;
+  /** A6: the one safety choice, the clicked preset only. */
+  safety?(preset: 'balanced' | 'strict'): Promise<void>;
   runner(verb: 'start' | 'stop' | 'restart'): Promise<void>;
   install(server: string, code?: string): Promise<void>;
   pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
@@ -80,11 +84,15 @@ export function Step({
   onFix,
   onPasskey = () => {},
   os = 'linux',
+  safety,
+  onSafety = () => {},
 }: {
   step: StepLine;
   onFix: (id: string) => void;
   onPasskey?: () => void;
   os?: OsKind;
+  safety?: SafetyStepView;
+  onSafety?: (preset: 'balanced' | 'strict') => void;
 }) {
   return (
     <li className={`step line-${step.state}`}>
@@ -107,6 +115,7 @@ export function Step({
           <strong>{step.callout.title}</strong> {step.callout.body}
         </div>
       )}
+      {step.step === 'safety' && safety && <SafetyChoice view={safety} onChoose={onSafety} />}
       {(step.button === 'create-passkey' || (step.step === 'passkey' && step.button === 'try-again')) && (
         <button type="button" className="primary" onClick={onPasskey}>
           {step.button === 'create-passkey' ? passkeyWords.create(os) : passkeyWords.retry}
@@ -456,7 +465,15 @@ export function SetupWindow({
           )}
           <ul className="steps">
             {view.steps.map((s) => (
-              <Step key={s.id} step={s} onFix={fix} os={os} onPasskey={() => void bridge.passkey?.()} />
+              <Step
+                key={s.id}
+                step={s}
+                onFix={fix}
+                os={os}
+                onPasskey={() => void bridge.passkey?.()}
+                safety={state.safety}
+                onSafety={(p) => void bridge.safety?.(p)}
+              />
             ))}
           </ul>
         </>

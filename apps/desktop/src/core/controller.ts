@@ -7,6 +7,7 @@ import type {
   PairResult,
   PasskeyRegistration,
   PasskeyStart,
+  SafetyPreset,
 } from '@aom/shared';
 import { OFFICE_TEXT } from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
@@ -23,6 +24,14 @@ import {
   passkeyAfter,
   withPasskey,
 } from './passkey-setup.ts';
+import {
+  type AppSafety,
+  chooseFailure,
+  SAFETY_UNKNOWN,
+  type SafetyStepView,
+  safetyViewOf,
+  withSafety,
+} from './safety-step.ts';
 import type { ServiceState } from './service.ts';
 import { type FixMemory, type SetupView, setupView } from './setup-steps.ts';
 import type { WindowsAdminFix } from './windows-admin.ts';
@@ -48,6 +57,8 @@ export interface ControllerState {
   link: LinkView | null;
   /** The approval passkey row: empty, waiting, failed or done. */
   passkey: PasskeyView;
+  /** A6: the safety line: unknown (older runner), waiting for pairing, choose, saving, failed or done. */
+  safety: SafetyStepView;
   /** Windows setup in the app (fr-04, fr-05, fr-09, fr-10): null on Linux and macOS and when it is not running. */
   windows: WinSetupView | null;
   /** Office work only is installing from the Windows problem screens (the waiting line instead of the prompt note). */
@@ -75,6 +86,11 @@ export interface ControllerDeps {
     /** The runner, as its own account, starts the approval passkey registration (older runners: absent or 404). */
     passkeyStart?(name?: string): Promise<PasskeyStart>;
     passkeyState?(id: string): Promise<PasskeyRegistration>;
+    /** A6: the safety choice (older runners: absent or 404). */
+    safety?(): Promise<AppSafety>;
+    safetyChoose?(
+      preset: SafetyPreset,
+    ): Promise<{ ok: true } | { ok: false; reason?: string; detail?: string }>;
   } | null;
   /**
    * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it
@@ -144,6 +160,7 @@ export class Controller {
       install: null,
       link: null,
       passkey: PASSKEY_EMPTY,
+      safety: SAFETY_UNKNOWN,
       windows: null,
     };
   }
@@ -167,7 +184,7 @@ export class Controller {
       next.status?.organizations[0]?.name,
     );
     if (next.install) next.view = installView(next.view, next.install);
-    else next.view = withPasskey(next.view, next.passkey);
+    else next.view = withSafety(withPasskey(next.view, next.passkey), next.safety);
     this.state = next;
     for (const fn of this.listeners) fn(next);
   }
@@ -183,7 +200,7 @@ export class Controller {
     if (!api || service.state !== 'running') return this.set({ service, phase: 'ready' });
     try {
       const [status, checks] = await Promise.all([api.status(), api.checks()]);
-      this.set({ service, status, checks, phase: 'ready' });
+      this.set({ service, status, checks, phase: 'ready', ...(await this.readSafety(api)) });
       return await this.pairByLink();
     } catch (e) {
       // a stale link (the runner's own link was replaced, for example by a reinstall): make a new one and read again
@@ -198,6 +215,40 @@ export class Controller {
       }
       this.set({ service, phase: 'ready' });
     }
+  }
+
+  /** A6: what the runner says about the safety choice. A save in flight keeps its line; an older runner stays unknown. */
+  private async readSafety(
+    api: NonNullable<ReturnType<ControllerDeps['api']>>,
+  ): Promise<Partial<ControllerState>> {
+    if (!api.safety || this.state.safety.state === 'saving') return {};
+    try {
+      const s = await api.safety();
+      // a failed save stays on screen with its reason while the choice is still open
+      if (this.state.safety.state === 'failed' && s.choiceOpen) return {};
+      return { safety: safetyViewOf(s) };
+    } catch {
+      return { safety: SAFETY_UNKNOWN };
+    }
+  }
+
+  /** A6: the one click. Only the preset the person clicked is sent; there is no default. */
+  async chooseSafety(preset: SafetyPreset): Promise<void> {
+    const api = this.d.api();
+    const cur = this.state.safety;
+    if (!api?.safetyChoose || (cur.state !== 'choose' && cur.state !== 'failed')) return;
+    const safety = cur.safety;
+    this.set({ safety: { state: 'saving', safety } });
+    const r = await api.safetyChoose(preset).catch(() => ({ ok: false as const }));
+    if (!r.ok) {
+      const detail = chooseFailure(
+        'reason' in r ? r.reason : undefined,
+        'detail' in r ? r.detail : undefined,
+      );
+      return this.set({ safety: { state: 'failed', safety, detail } });
+    }
+    this.set({ safety: { state: 'done', preset } });
+    void this.refresh();
   }
 
   /**

@@ -15,7 +15,7 @@ import {
   type PasskeyStart,
   resolveFixes,
 } from '@aom/shared';
-import { startAppApi } from './server.ts';
+import { type AppApiDeps, startAppApi } from './server.ts';
 
 /** The runner's copy of the app link, written by `guildwise-admin app-link` inside a batch the person approved. */
 export const APP_LINK_FILE = 'app-link.json';
@@ -62,6 +62,8 @@ export interface AppApiFromLinkDeps {
   pairLink?(req: LinkPairRequest): Promise<PairResult>;
   passkeyStart?(name: string | undefined): PasskeyStart | Promise<PasskeyStart>;
   passkeyState?(id: string): PasskeyRegistration | Promise<PasskeyRegistration>;
+  safety?: AppApiDeps['safety'];
+  safetyChoose?: AppApiDeps['safetyChoose'];
   log: (line: string) => void;
 }
 
@@ -83,6 +85,8 @@ export async function startAppApiFromLink(d: AppApiFromLinkDeps): Promise<Server
       ...(d.pairLink ? { pairLink: d.pairLink } : {}),
       ...(d.passkeyStart ? { passkeyStart: d.passkeyStart } : {}),
       ...(d.passkeyState ? { passkeyState: d.passkeyState } : {}),
+      ...(d.safety ? { safety: d.safety } : {}),
+      ...(d.safetyChoose ? { safetyChoose: d.safetyChoose } : {}),
       log: d.log,
     });
   } catch (err) {

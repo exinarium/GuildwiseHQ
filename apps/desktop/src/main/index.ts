@@ -156,7 +156,10 @@ function startAtLogin(): void {
  * 0600 where Windows honours it. Other systems get theirs from the installer's `app-link --for-user`.
  */
 async function windowsLink(): Promise<boolean> {
-  const r = await run(wslRootCommand({ file: ADMIN_TOOL, args: ['app-link', '--stdout'] }));
+  // A6: the admin tool opens the one safety choice only on the runner's first link; an older one without the flag
+  // refuses it, so the link is made again without it (that runner has no safety choice in the app)
+  let r = await run(wslRootCommand({ file: ADMIN_TOOL, args: ['app-link', '--stdout', '--first-choice'] }));
+  if (r.exitCode !== 0) r = await run(wslRootCommand({ file: ADMIN_TOOL, args: ['app-link', '--stdout'] }));
   const link = r.exitCode === 0 ? pickAppLink(r.stdout) : null;
   if (!link) return false;
   const file = appLinkPath(os, homedir());
@@ -532,6 +535,10 @@ function wireIpc(): void {
     typeof server === 'string' && typeof code === 'string' ? controller.pair(server, code) : undefined,
   );
   ipcMain.handle('passkey', () => controller.createPasskey());
+  // A6: only a preset the window names; anything else is ignored (no default)
+  ipcMain.handle('safety', (_e, preset: unknown) =>
+    preset === 'balanced' || preset === 'strict' ? controller.chooseSafety(preset) : undefined,
+  );
   ipcMain.handle('refresh', () => controller.refresh());
   ipcMain.handle('update', (_e, a: unknown) =>
     a === 'restart' ? applyUpdate() : a === 'check' ? checkUpdate() : updateView,

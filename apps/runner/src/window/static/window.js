@@ -10,8 +10,6 @@
     hello: null,
     state: null,
     dialogOpen: false,
-    // the typed acceptance sentence for Standard: kept here so the 5 s refresh does not empty the field mid-typing
-    trustPhrase: '',
     timer: null,
     pairTimer: null,
     // true while signed in with the approval passkey (an approval then needs a touch of its own)
@@ -227,9 +225,34 @@
     return true;
   }
 
+  const SAFETY_ACTIONS = [
+    'trust.profile',
+    'trust.depsRepo.remove',
+    'devops.grant',
+    'devops.revoke',
+    'devops.requests',
+    'devops.install',
+    'devops.toolInstall',
+    'devops.hygiene',
+    'ceiling.set',
+    'repo.scripts',
+    'deploy.mode',
+  ];
+
   /** Posts one change. On a passkey session everything but a refusal needs a fresh touch bound to this exact change. */
   async function postChange(change) {
     const free = ['held.deny', 'held.denyGroup', 'localPasskey.remove'].includes(change.action);
+    // A6: the safety settings need the approval passkey of this computer; a paired browser signs in with it first
+    if (!S.passkeySession && SAFETY_ACTIONS.includes(change.action)) {
+      if (!(await signInPasskey()))
+        return {
+          status: 403,
+          data: {
+            error:
+              'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal: guildwise-runner setup',
+          },
+        };
+    }
     if (!S.passkeySession || free) return api('POST', '/api/change', change);
     const c = await api('POST', '/api/passkey/change-challenge', { change });
     if (c.status !== 200) return c;
@@ -666,61 +689,33 @@
     const standard = a.trustProfile === 'standard';
     const list = h('ul', null, ...(a.trustProfileContents || []).map((t) => h('li', { text: t })));
     const note = h('p', { class: 'muted', text: '' });
-    if (standard) S.trustPhrase = '';
-    const field = h('input', {
-      id: 'trust-phrase',
-      type: 'text',
-      placeholder: a.trustProfilePhrase,
-      'aria-label': 'Sentence to type',
-    });
-    field.value = S.trustPhrase;
-    const widen = h('button', {
-      class: 'btn',
-      type: 'button',
-      text: 'Switch to Standard',
-      onclick: async () => {
-        const err = await send({ action: 'trust.profile', profile: 'standard', accept: field.value });
-        if (err) note.textContent = err;
-        else {
-          S.trustPhrase = '';
-          refresh();
-        }
-      },
-    });
-    widen.disabled = S.trustPhrase !== a.trustProfilePhrase;
-    field.addEventListener('input', () => {
-      S.trustPhrase = field.value;
-      widen.disabled = field.value !== a.trustProfilePhrase;
-    });
+    // A6: no typed sentence; either switch asks for this computer's approval passkey (see postChange)
+    const switchTo = (profile, text) =>
+      h('button', {
+        class: 'btn',
+        type: 'button',
+        text,
+        onclick: async () => {
+          const err = await send({ action: 'trust.profile', profile });
+          if (err) note.textContent = err;
+          else refresh();
+        },
+      });
     return h(
       'div',
       { id: 'trust-profile', class: 'card linked' },
-      h('h3', { text: `Trust profile: ${standard ? 'Standard' : 'Strict'}` }),
+      h('h3', { text: `Careful by default: ${standard ? 'Balanced' : 'Strict'}` }),
       h('p', {
         text: standard
-          ? 'Standard: these routine jobs run without asking you. Anything else still asks, and says what is beyond the profile.'
-          : 'Strict: every DevOps action asks you first. Standard would let these routine jobs run without asking:',
+          ? 'Balanced: these routine jobs run without asking you. Anything else still asks, and says what is beyond the choice.'
+          : 'Strict: every DevOps action asks you first. Balanced would let these routine jobs run without asking:',
       }),
       list,
       standard ? depsReposBlock(a, note) : null,
+      h('p', { class: 'muted', text: 'Changing this asks for your approval passkey.' }),
       standard
-        ? h('button', {
-            class: 'btn',
-            type: 'button',
-            text: 'Switch to Strict (ask for everything)',
-            onclick: async () => {
-              const err = await send({ action: 'trust.profile', profile: 'strict' });
-              if (err) note.textContent = err;
-              else refresh();
-            },
-          })
-        : h(
-            'div',
-            null,
-            h('p', { class: 'muted', text: `To switch to Standard, type exactly: ${a.trustProfilePhrase}` }),
-            field,
-            widen,
-          ),
+        ? switchTo('strict', 'Switch to Strict (ask for everything)')
+        : switchTo('standard', 'Switch to Balanced'),
       note,
     );
   }
@@ -1334,17 +1329,12 @@
   }
 
   // ------------------------------------------------------------ refresh
-  /** True while the owner is typing the Standard acceptance sentence: a re-render would take the focus away. */
-  function typingTrustPhrase() {
-    const el = typeof document.activeElement === 'undefined' ? null : document.activeElement;
-    return !!el && el.id === 'trust-phrase';
-  }
   async function refresh() {
-    if (S.dialogOpen || typingTrustPhrase()) return;
+    if (S.dialogOpen) return;
     let r = await api('GET', '/api/state');
     if (r.status === 401 && (await signIn())) r = await api('GET', '/api/state');
     if (r.status === 401) return showSignIn('This browser is not signed in any more. Pair it again.');
-    if (r.status !== 200 || typingTrustPhrase()) return;
+    if (r.status !== 200) return;
     S.state = r.data;
     S.passkeySession = r.data.status?.session === 'setup-passkey';
     renderHeader(r.data.header);
@@ -1415,6 +1405,6 @@
   }
 
   // for the rendering test (a minimal DOM): the renderers, without starting anything
-  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren, typingTrustPhrase };
+  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren };
   if (typeof document.getElementById === 'function' && document.getElementById('app')) start();
 })();
