@@ -941,6 +941,8 @@ On the setup screen, the former lines 7 and 8 are one line 7, **Tools your proje
 
 ### Trust profile (Standard / Strict)
 
+**One safety choice (A6).** In the Guildwise app the profile is chosen with one click on **Balanced** (today's Standard) or **Strict**; neither is preselected and there is no typed sentence. The choice writes exactly the policy the terminal's Standard or Strict writes (Strict on a new computer writes nothing). It is allowed once, under a ticket (`safety-first-choice.json`) that `guildwise-admin app-link --first-choice` made as root; the ticket ends when used, after 7 days, when any approval passkey exists, or when the policy already holds a profile. After that, the safety settings change only with a touch of this computer's approval passkey on the approvals page, or in the terminal (`guildwise-runner setup`). A paired browser alone is refused (403), and the page no longer asks for the Standard sentence. The twelve settings stay visible in the app (`GET /app/v1/safety`) and on the approvals page.
+
 `trustProfile` in the sealed `policy.json` says how many routine DevOps actions ask for a local yes. Two values:
 
 - **Strict** (the default, and what a policy without the field means): every gated action asks, exactly as in 1.10.x.

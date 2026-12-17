@@ -55,8 +55,9 @@ async function up(e: Env): Promise<ApprovalsWindow> {
  * A6: the safety settings change only with the touch of this computer's approval passkey, so the tests of what each
  * setting writes make that touch; every other change stays on the paired browser session.
  */
-async function change(port: number, token: string, body: Record<string, unknown>) {
-  if (!lastEnv || typeof body.action !== 'string' || !SAFETY_ACTIONS.has(body.action))
+async function change(port: number, token: string, body: unknown) {
+  const action = (body as { action?: unknown } | null)?.action;
+  if (!lastEnv || typeof action !== 'string' || !SAFETY_ACTIONS.has(action))
     return pairedChange(port, token, body);
   const e = lastEnv;
   let k = passkeys.get(e);
