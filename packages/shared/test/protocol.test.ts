@@ -318,6 +318,22 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   'vault.conflict': { ...env('vault.conflict'), vaultId: 'v1', files: ['standing-orders.md'] },
   'devops.install.local': { ...env('devops.install.local'), on: true },
   'devops.state': { ...env('devops.state'), grants: [], boxes: [] },
+  'safety.state': {
+    ...env('safety.state'),
+    preset: 'balanced',
+    choiceOpen: false,
+    canChange: 'passkey',
+    settings: [{ id: 'profile', value: 'Balanced' }],
+    switches: {
+      devopsRequests: 'ask',
+      deploy: 'ask',
+      devopsInstall: true,
+      toolInstall: true,
+      hygiene: 'run',
+      ceilingDocker: true,
+      containerEgress: false,
+    },
+  },
   'approvals.held': {
     ...env('approvals.held'),
     items: [
