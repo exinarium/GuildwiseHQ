@@ -1,13 +1,13 @@
 /**
  * The project plan draft (2.0 B4). Ada drafts the plan on the user's own computer (runner command `project.plan`); the
  * server only keeps the draft, relays the request and checks the result. It makes no model call and stores no git, AI
- * or database sign-in. Nothing is created until "Start the project" (`startFromPlan`, the only `createProject` call).
+ * or database sign-in. Nothing is created until "Start the project" (`startFromPlan`, which starts the bootstrap job).
  */
 import { randomUUID } from 'node:crypto';
 import {
-  builtWithOption,
+  BOOTSTRAP_CAPABILITY,
+  BOOTSTRAP_STEPS,
   CEO_ROLE_KEY,
-  CreateProjectRequestSchema,
   canCreateProject,
   freeKey,
   type OrgRole,
@@ -23,6 +23,10 @@ import {
   ProjectPlanRunResultSchema,
   ProjectPlanSchema,
   planTextHasSecret,
+  STEP_WHERE,
+  specFromPlan,
+  stepsNotApplicable,
+  streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
@@ -30,7 +34,10 @@ import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
-import { createProject } from './projects.ts';
+import { advanceBootstrap } from '../bootstrap/engine.ts';
+import { assertWithinLimit } from '../orgs/limits.ts';
+import { withAppendTx } from '../db/tx.ts';
+import { orgScope, userActor } from './common.ts';
 
 type User = AuthSession['user'];
 export type PlanOrg = { id: string; role: OrgRole | null };
@@ -391,32 +398,79 @@ export async function discardPlanDraft(ctx: Ctx, user: User, org: PlanOrg): Prom
 }
 
 /**
- * "Start the project": the hand-over. The final plan is checked again, then the project is created, and the draft
- * keeps the frozen plan with the new project id. Only this function creates anything.
+ * "Start the project": the hand-over. The final plan is checked again and becomes one bootstrap job (its own eight steps
+ * make the project, the code, the tools, the team and the first cards). The draft keeps the new project id, and a
+ * second click or a concurrent request answers with the same job.
  */
 export async function startFromPlan(
   ctx: Ctx,
   user: User,
   org: PlanOrg,
   input: { version: number },
-): Promise<{ projectId: string }> {
+): Promise<{ projectId: string; jobId: string }> {
   assertManager(org);
-  const d = await openDraft(ctx.pool, user, org, input.version);
-  if (d.state !== 'ready') throw conflict('plan_not_ready', 'the plan is not ready');
-  const p = await checkPlan(ctx.pool, user, org, d.plan);
-  const workflowKey = builtWithOption(p.builtWith.chosen)?.workflowKey ?? undefined;
-  const projectId = await createProject(
-    ctx,
-    user,
-    org,
-    CreateProjectRequestSchema.parse({ key: p.key, name: p.name, ...(workflowKey ? { workflowKey } : {}) }),
-  );
-  await exec(
-    ctx.pool,
-    `UPDATE project_plan_drafts SET state='started', project_id=$2, version=version+1, updated_at=now() WHERE id=$1`,
-    [d.id, projectId],
-  );
-  return { projectId };
+  const out = await withAppendTx(ctx.pool, async (tx) => {
+    const d = await oneOrNull(
+      tx,
+      `SELECT * FROM project_plan_drafts WHERE org_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+      [org.id, user.id],
+    );
+    if (!d) throw notFound('there is no plan draft', 'no_plan_draft');
+    if (d.state === 'started') {
+      const job = await one(tx, 'SELECT id, project_id FROM bootstrap_jobs WHERE draft_id=$1', [d.id]);
+      if (job && input.version === (d.version as number) - 1)
+        return { projectId: job.project_id as string, jobId: job.id as string, fresh: false };
+      throw notFound('there is no plan draft', 'no_plan_draft');
+    }
+    if (d.version !== input.version) throw conflict('plan_changed', 'the plan changed; reload it');
+    if (d.state !== 'ready') throw conflict('plan_not_ready', 'the plan is not ready');
+    const p = await checkPlan(tx, user, org, d.plan);
+    const spec = specFromPlan(p);
+    await assertWithinLimit(ctx, tx, org.id, 'projects');
+    const notApplicable = stepsNotApplicable(spec);
+    const needsRunner = BOOTSTRAP_STEPS.some((k) => STEP_WHERE[k] === 'runner' && !notApplicable.includes(k));
+    if (needsRunner) {
+      const caps = await one(
+        tx,
+        `SELECT 1 FROM workstation_capabilities c WHERE c.workstation_id=$1 AND $2 = ANY(c.capabilities)`,
+        [spec.workstationId, BOOTSTRAP_CAPABILITY],
+      );
+      if (!caps) throw conflict('runner_too_old', 'the Guildwise app on that computer is too old: update it first');
+    }
+    const jobId = randomUUID();
+    const projectId = randomUUID();
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.bootstrap(jobId),
+          event: {
+            type: 'BootstrapJobStarted',
+            payload: {
+              jobId,
+              orgId: org.id,
+              projectId,
+              startedBy: user.id,
+              workstationId: spec.workstationId,
+              draftId: d.id as string,
+              spec,
+              notApplicable,
+            },
+          },
+          actor: userActor(user.id),
+          scope: orgScope(org.id),
+        },
+      ],
+      { tx },
+    );
+    await exec(
+      tx,
+      `UPDATE project_plan_drafts SET state='started', project_id=$2, version=version+1, updated_at=now() WHERE id=$1`,
+      [d.id, projectId],
+    );
+    return { projectId, jobId, fresh: true };
+  });
+  if (out.fresh) await advanceBootstrap(ctx, out.jobId);
+  return { projectId: out.projectId, jobId: out.jobId };
 }
 
 /** Applies a `project.plan` result. A late result (an older request) is ignored; anything not valid is `bad_output`. */

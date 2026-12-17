@@ -5,6 +5,7 @@ import { appIntegrationProjectors } from './app-integrations.ts';
 import { backlogProjectors } from './backlog.ts';
 import { blogProjectors } from './blog.ts';
 import { boardProjectors } from './board.ts';
+import { bootstrapProjectors } from './bootstrap.ts';
 import { capabilityProjectors } from './capabilities.ts';
 import { cardProjectors, releaseHeldDesigns } from './cards.ts';
 import { catalogueProjectors } from './catalogue.ts';
@@ -94,6 +95,7 @@ const domains: Array<Record<string, Projector>> = [
   workstationProjectors,
   workstationServingProjectors,
   projectProjectors,
+  bootstrapProjectors,
   prReviewRunProjectors,
   prSizeCheckProjectors,
   sizeExceptionProjectors,
@@ -277,6 +279,8 @@ export const PROJECTION_TABLES = [
   'journey_hook_triggers',
   'owner_pending_timers',
   'pr_size_exceptions',
+  'bootstrap_jobs',
+  'bootstrap_steps',
   'card_handoffs',
   'card_transitions',
   'card_activity',
