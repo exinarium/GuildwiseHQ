@@ -73,60 +73,78 @@ export async function createProject(
   const projectId = randomUUID();
   let holder: string | undefined;
   await withAppendTx(ctx.pool, async (tx) => {
-    await assertWithinLimit(ctx, tx, org.id, 'projects');
-    const workflowKey = input.workflowKey ?? ctx.config.defaultWorkflow;
-    if (!(await resolveWorkflow(tx, org.id, workflowKey))) {
-      throw badRequest('unknown_workflow', `workflow '${workflowKey}' does not exist`);
-    }
-    if (await one(tx, 'SELECT 1 FROM projects WHERE org_id=$1 AND key=$2', [org.id, input.key])) {
-      throw conflict('project_key_taken', `project key ${input.key} is already in use`);
-    }
-    // "Commit as" asked up front (uat-runner-fixes-3 finding 6) is its own event, as when it is set in the settings.
-    const { commitAs, code, ...created } = input;
-    const wfDef = code ? await resolveWorkflow(tx, org.id, workflowKey) : undefined;
-    if (code && wfDef && !workflowUsesRepos(wfDef.definition))
-      throw badRequest('no_repositories', 'this workflow has no code to keep on a computer');
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.project(projectId),
-          event: {
-            type: 'ProjectCreated',
-            payload: { projectId, orgId: org.id, createdByUserId: user.id, ...created, workflowKey },
-          },
-          actor: userActor(user.id),
-          scope: projectScope(org.id, projectId),
-        },
-        ...(commitAs
-          ? [
-              {
-                streamId: streamId.project(projectId),
-                event: {
-                  type: 'ProjectCommitAsSet' as const,
-                  payload: { projectId, commitAs, setBy: user.id },
-                },
-                actor: userActor(user.id),
-                scope: projectScope(org.id, projectId),
-              },
-            ]
-          : []),
-      ],
-      { tx },
-    );
-    // Every project always has a vault (docs/design/project-graphs.md section 3): a local one if the owner gave none.
-    await ensureProjectVaultIn(ctx, tx, projectId, 'created');
-    // Every project offers the business card types from the start, whatever the organization's view.
-    await ensureBusinessWorkflows(ctx, tx, org.id);
-    // "Keep it on {computer} for now": the runner makes the local repository (no git host, no terminal).
-    if (code) {
-      const proj = await one(tx, 'SELECT id, org_id, key, name, working_branch FROM projects WHERE id=$1', [
-        projectId,
-      ]);
-      if (proj) holder = await addLocalRepoIn(ctx, tx, proj as never, code.workstationId, user);
-    }
+    holder = await createProjectIn(ctx, tx, user, org.id, input, projectId);
   });
   if (holder) deliver(ctx, [holder]);
   return projectId;
+}
+
+/**
+ * The body of `createProject`, in the caller's transaction and with the project id chosen by the caller (the bootstrap
+ * job reserves it at the start, so a re-run finds the project instead of making a second one). Returns the computer to
+ * deliver to when a local repository was queued.
+ */
+export async function createProjectIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: AuthSession['user'],
+  orgId: string,
+  input: CreateProjectRequest,
+  projectId: string,
+): Promise<string | undefined> {
+  let holder: string | undefined;
+  await assertWithinLimit(ctx, tx, orgId, 'projects');
+  const workflowKey = input.workflowKey ?? ctx.config.defaultWorkflow;
+  if (!(await resolveWorkflow(tx, orgId, workflowKey))) {
+    throw badRequest('unknown_workflow', `workflow '${workflowKey}' does not exist`);
+  }
+  if (await one(tx, 'SELECT 1 FROM projects WHERE org_id=$1 AND key=$2', [orgId, input.key])) {
+    throw conflict('project_key_taken', `project key ${input.key} is already in use`);
+  }
+  // "Commit as" asked up front (uat-runner-fixes-3 finding 6) is its own event, as when it is set in the settings.
+  const { commitAs, code, ...created } = input;
+  const wfDef = code ? await resolveWorkflow(tx, orgId, workflowKey) : undefined;
+  if (code && wfDef && !workflowUsesRepos(wfDef.definition))
+    throw badRequest('no_repositories', 'this workflow has no code to keep on a computer');
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.project(projectId),
+        event: {
+          type: 'ProjectCreated',
+          payload: { projectId, orgId, createdByUserId: user.id, ...created, workflowKey },
+        },
+        actor: userActor(user.id),
+        scope: projectScope(orgId, projectId),
+      },
+      ...(commitAs
+        ? [
+            {
+              streamId: streamId.project(projectId),
+              event: {
+                type: 'ProjectCommitAsSet' as const,
+                payload: { projectId, commitAs, setBy: user.id },
+              },
+              actor: userActor(user.id),
+              scope: projectScope(orgId, projectId),
+            },
+          ]
+        : []),
+    ],
+    { tx },
+  );
+  // Every project always has a vault (docs/design/project-graphs.md section 3): a local one if the owner gave none.
+  await ensureProjectVaultIn(ctx, tx, projectId, 'created');
+  // Every project offers the business card types from the start, whatever the organization's view.
+  await ensureBusinessWorkflows(ctx, tx, orgId);
+  // "Keep it on {computer} for now": the runner makes the local repository (no git host, no terminal).
+  if (code) {
+    const proj = await one(tx, 'SELECT id, org_id, key, name, working_branch FROM projects WHERE id=$1', [
+      projectId,
+    ]);
+    if (proj) holder = await addLocalRepoIn(ctx, tx, proj as never, code.workstationId, user);
+  }
+  return holder;
 }
 
 /**
