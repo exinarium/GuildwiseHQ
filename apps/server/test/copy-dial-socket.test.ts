@@ -25,7 +25,7 @@ function startDial() {
   let dialId = '';
   runners.send = ((ws: string, type: string, payload: { dialId?: string }, now: Date) => {
     if (type === 'copy.dial') dialId = payload.dialId ?? '';
-    return original(ws, type, payload as never, now);
+    return original(ws, type as never, payload as never, now);
   }) as typeof runners.send;
   const dialing = w.t.app.ctx.services.copyDial.dial({
     workstationId: w.workstationId,
