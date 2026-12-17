@@ -84,6 +84,7 @@ import {
   ForgeKindSchema,
   ForgeReposPayloadSchema,
   GitConnectionsSchema,
+  GitHubAccessPayloadSchema,
   GitSshPayloadSchema,
   RepoAccessPayloadSchema,
 } from '../forge/index.ts';
@@ -101,6 +102,7 @@ import {
   IntegrationCancelPayloadSchema,
   IntegrationConnectPayloadSchema,
   IntegrationInputPayloadSchema,
+  IntegrationInstallPayloadSchema,
   IntegrationRequestPayloadSchema,
   IntegrationSessionMsgSchema,
   IntegrationStatusSchema,
@@ -132,8 +134,10 @@ import {
   CommitAsSchema,
   ComponentRuleSchema,
   ComponentRulesSchema,
+  RepoCreateLocalPayloadSchema,
   RepoCreatePayloadSchema,
   RepoIdentityFactSchema,
+  RepoMoveToHostPayloadSchema,
 } from '../repo/index.ts';
 import { AppAccessCheckPayloadSchema, PostAsPlanSchema, TrackerAppSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
@@ -1509,6 +1513,8 @@ export const RunnerCommandNameSchema = z.enum([
   'finalize.execute',
   'outbound.post',
   'repo.create',
+  'repo.create_local',
+  'repo.move_to_host',
   'branch.check_merged',
   'worktrees.sweep',
   'integration.run',
@@ -1523,6 +1529,7 @@ export const RunnerCommandNameSchema = z.enum([
   'git.status',
   'forge.repos',
   'git.ssh',
+  'github.access',
   'repo.access',
   'repo.open_pr',
   'repo.release_facts',
@@ -1543,6 +1550,9 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.bump_submodule',
   'org.folder',
   'toolchain.remove',
+  'tool.install',
+  'tool.decline',
+  'tool.retry',
   'repo.sync',
   'run.start',
   'run.stop',
@@ -1554,6 +1564,7 @@ export const RunnerCommandNameSchema = z.enum([
   'integration.cancel',
   'integration.test',
   'integration.remove',
+  'integration.install',
   'storage.connect',
   'storage.auth.begin',
   'storage.auth.cancel',
@@ -1652,6 +1663,8 @@ export const CommandPayloadSchemas = {
   'finalize.execute': FinalizeExecutePayloadSchema,
   'outbound.post': OutboundPostPayloadSchema,
   'repo.create': RepoCreatePayloadSchema,
+  'repo.create_local': RepoCreateLocalPayloadSchema,
+  'repo.move_to_host': RepoMoveToHostPayloadSchema,
   'branch.check_merged': BranchCheckMergedPayloadSchema,
   'worktrees.sweep': WorktreesSweepPayloadSchema,
   'integration.run': IntegrationRunPayloadSchema,
@@ -1666,6 +1679,7 @@ export const CommandPayloadSchemas = {
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
+  'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,
   'repo.open_pr': RepoOpenPrPayloadSchema,
   'repo.release_facts': RepoReleaseFactsPayloadSchema,
@@ -1699,6 +1713,9 @@ export const CommandPayloadSchemas = {
   'repo.bump_submodule': RepoBumpSubmodulePayloadSchema,
   'org.folder': OrgFolderCommandSchema,
   'toolchain.remove': z.object({ name: z.string().min(1).max(80) }),
+  'tool.install': z.object({ requestId: z.uuid() }),
+  'tool.decline': z.object({ requestId: z.uuid() }),
+  'tool.retry': z.object({ toolId: z.string().min(1).max(80), projectId: z.uuid() }),
   'repo.sync': RepoSyncPayloadSchema,
   'run.start': RunStartPayloadSchema,
   'run.stop': RunStopPayloadSchema,
@@ -1710,6 +1727,7 @@ export const CommandPayloadSchemas = {
   'integration.cancel': IntegrationCancelPayloadSchema,
   'integration.test': IntegrationRequestPayloadSchema,
   'integration.remove': IntegrationRequestPayloadSchema,
+  'integration.install': IntegrationInstallPayloadSchema,
   'storage.connect': StorageConnectPayloadSchema,
   'storage.auth.begin': StorageAuthBeginPayloadSchema,
   'storage.auth.cancel': StorageAuthCancelPayloadSchema,
@@ -1997,6 +2015,51 @@ export const MAX_TOOLCHAINS = 64;
 /** Sent after `welcome`, after every re-scan that changed them and after `aom toolchain add|remove`. */
 export const ToolchainsReportSchema = msg('toolchains.report', {
   toolchains: z.array(ToolchainInfoSchema).max(MAX_TOOLCHAINS),
+});
+/** Announced in `hello.capabilities` by a runner with the tool manager (trusted list, per-tool Desk requests). */
+export const TOOL_MANAGER_CAPABILITY = 'tool-manager:1';
+/** Announced in `welcome.features` by a server that sends the organization's tool policy with install requests. */
+export const TOOL_POLICY_FEATURE = 'tool-policy:1';
+/**
+ * `tool.request` (acked): the runner asks on the Desk before installing a tool. No URL and no path: the server only
+ * names the tool; the runner installs only a request it raised itself.
+ */
+export const ToolRequestSchema = msg('tool.request', {
+  requestId: z.uuid(),
+  projectId: z.uuid(),
+  orgId: z.uuid(),
+  cardId: z.uuid().optional(),
+  agentId: z.uuid().optional(),
+  shiftId: z.uuid().optional(),
+  toolId: z.string().min(1).max(80),
+  label: z.string().min(1).max(80),
+  version: z.string().max(40),
+  sizeBytes: z.number().int().min(0),
+  onList: z.boolean(),
+  needsPasskey: z.boolean(),
+  why: z.string().max(300).optional(),
+}).strict();
+export const InstalledToolInfoSchema = z
+  .object({
+    toolId: z.string().min(1).max(80),
+    label: z.string().min(1).max(80),
+    version: z.string().max(40),
+    source: z.enum(['trusted', 'approved', 'found']),
+    projectIds: z.array(z.uuid()).max(50),
+    state: z.enum(['installed', 'installing', 'failed']),
+    failure: z
+      .object({
+        code: z.enum(['download_failed', 'checksum_failed', 'unsupported']),
+        percent: z.number().int().min(0).max(100).optional(),
+      })
+      .optional(),
+  })
+  .strict();
+export type InstalledToolInfo = z.infer<typeof InstalledToolInfoSchema>;
+export const MAX_TOOLS_REPORTED = 100;
+/** Sent after `welcome` and on change (not acked): what the tool manager has installed on this computer. */
+export const ToolsReportSchema = msg('tools.report', {
+  tools: z.array(InstalledToolInfoSchema).max(MAX_TOOLS_REPORTED),
 });
 /** Announced in `hello.capabilities` by runners that execute session turns (`chat.start.session`). */
 export const SESSION_TURNS_CAPABILITY = 'session-turns:1';
@@ -3070,6 +3133,8 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   OrgFoldersReportSchema,
   McpServersReportSchema,
   ToolchainsReportSchema,
+  ToolRequestSchema,
+  ToolsReportSchema,
   CapabilitiesReportSchema,
   PacksReportMsgSchema,
   ProjectCapabilitiesReportMsgSchema,
@@ -3179,6 +3244,7 @@ export const RUNNER_ACKED_TYPES: ReadonlySet<string> = new Set<RunnerToServerTyp
   'chat.error',
   'command.result',
   'vault.conflict',
+  'tool.request',
   'run.plan.saved',
   'run.replay.failed',
   'integration.session',

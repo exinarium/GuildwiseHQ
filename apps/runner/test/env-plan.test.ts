@@ -223,3 +223,33 @@ describe('the hold of a planned environment preparation', () => {
     expect(actionHash('deps.install', { ...DEPS.fields, repo: 'x/other' })).not.toBe(DEPS.hash);
   });
 });
+
+describe('the hold with the tool manager deciding tool installs', () => {
+  it('Strict: tool installs are left out, dependency installs and paths are held as before, commandHash unchanged', () => {
+    const p = env({ allowedPaths: ['/opt/foo'] });
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    const h = envPlanHold(base, p, PLAN, {
+      standard: false,
+      toolDownloadsOk: toolDownloadsAllowed(STRICT),
+      paths: [{ path: '/opt/foo', line: 'write to /opt/foo' }],
+      toolsByManager: true,
+    });
+    expect(h.actions.map((a) => a.kind)).toEqual(['deps.install', 'path.write']);
+    expect(h.ranWithout.filter((l) => l.includes('tool manager'))).toHaveLength(3);
+    expect(h.decision.commandHash).toBe(base.commandHash);
+  });
+
+  it('only dependency steps still hold exactly as without the manager', () => {
+    const p = env();
+    const only = { actions: [DEPS], ranWithout: [], problems: [] };
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    const a = envPlanHold(base, p, only, { standard: false, toolDownloadsOk: false, paths: [] });
+    const b = envPlanHold(base, p, only, {
+      standard: false,
+      toolDownloadsOk: false,
+      paths: [],
+      toolsByManager: true,
+    });
+    expect(b.actions).toEqual(a.actions);
+  });
+});

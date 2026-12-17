@@ -99,12 +99,15 @@ describe('gates', () => {
 });
 
 describe('push payload actions', () => {
-  it('allows at most two actions and stays valid without any', () => {
+  it('allows at most three actions (two answers and Not now) and stays valid without any', () => {
     const base = { title: 't', body: 'b', url: '/desk', tag: 'x', badge: 1 };
     expect(PushPayloadSchema.safeParse(base).success).toBe(true);
     const a = (n: number) => ({ action: `a${n}`, title: `A${n}`, url: `/m/desk/t${n}` });
-    expect(PushPayloadSchema.safeParse({ ...base, actions: [a(1), a(2)] }).success).toBe(true);
-    expect(PushPayloadSchema.safeParse({ ...base, actions: [a(1), a(2), a(3)] }).success).toBe(false);
+    expect(PushPayloadSchema.safeParse({ ...base, actions: [a(1), a(2), a(3)] }).success).toBe(true);
+    expect(PushPayloadSchema.safeParse({ ...base, actions: [a(1), a(2), a(3), a(4)] }).success).toBe(false);
+    expect(PushPayloadSchema.safeParse({ ...base, actions: [{ ...a(1), mode: 'sideways' }] }).success).toBe(
+      false,
+    );
   });
 });
 

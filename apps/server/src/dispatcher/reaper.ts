@@ -5,6 +5,7 @@ import { endBaTaskShift } from '../commands/ba-tasks.ts';
 import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { endDevopsShift } from '../commands/devops.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
+import { sweepRepoMoves } from '../commands/local-repo.ts';
 import { expirePackRequests } from '../commands/pack-hire.ts';
 import { releaseClaimEvents } from '../commands/shifts.ts';
 import { expireWorkstationHolds } from '../commands/workstation-holds.ts';
@@ -43,6 +44,7 @@ export class Reaper {
       await this.releaseUnaccepted();
       await this.releaseExpiredLeases();
       await this.stopOverrunShifts();
+      await sweepRepoMoves(this.ctx).catch((err) => this.ctx.log.error({ err }, 'repo move sweep failed'));
       await expirePackRequests(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'could not expire stale pack requests'),
       );

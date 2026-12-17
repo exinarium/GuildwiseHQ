@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, constants, existsSync, lstatSync, rmSync } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { commitEnv } from '../git/identity.ts';
@@ -286,6 +286,43 @@ export function sandboxFor(paths: RunnerPaths, agentId: string, account?: string
 }
 
 /**
+ * An empty or half-made `.git` folder at the root of an agent folder makes Claude Code's sandbox fail every Bash call
+ * (it binds `.git` read-only and must create a `.git/hooks` mount point inside it). Best effort, never throws:
+ * a `.git` without HEAD is removed when empty or moved aside; a repository without `hooks` gets an empty one.
+ * Files and symlinks are left alone; git is never run.
+ */
+async function repairBrokenGit(roots: string[], log?: Logger): Promise<void> {
+  for (const root of roots) {
+    const dotGit = join(root, '.git');
+    try {
+      const st = await lstat(dotGit).catch(() => null);
+      if (!st || !st.isDirectory()) continue;
+      const hasHead = await lstat(join(dotGit, 'HEAD')).then(
+        () => true,
+        () => false,
+      );
+      if (!hasHead) {
+        const entries = await readdir(dotGit);
+        if (entries.length === 0) {
+          await rmdir(dotGit);
+          log?.warn(`removed an empty .git folder at ${root}`);
+        } else {
+          const moved = `${dotGit}.broken-${Date.now()}`;
+          await rename(dotGit, moved);
+          log?.warn(`moved a broken .git folder at ${root} to ${moved}`);
+        }
+      } else {
+        await mkdir(join(dotGit, 'hooks'), { recursive: true });
+      }
+    } catch (e) {
+      const msg = `could not repair .git at ${root}: ${e instanceof Error ? e.message : String(e)}`;
+      if (log) log.warn(msg);
+      else process.stderr.write(`${msg}\n`);
+    }
+  }
+}
+
+/**
  * Creates `agents/<id>/{home,claude,scratch,tmp}` and the agent's `.gitconfig` (idempotent; rewritten every time).
  * Commits made in the sandbox carry `identity`, the one the runner resolved for the project (backlog #65: the owner's
  * own name, never the agent's or the product's). Without an identity the file has no `[user]` section, so git refuses
@@ -304,6 +341,7 @@ export async function ensureSandbox(
   const sb = sandboxFor(paths, agentId, account);
   await Promise.all([sb.home, sb.configDir, sb.scratch].map((d) => mkdir(d, { recursive: true })));
   await mkdir(sb.tmp, { recursive: true, mode: 0o700 });
+  await repairBrokenGit([sb.home, sb.scratch, sb.tmp], opts.log);
   if (process.platform !== 'win32') await writeTmpOwner(sb.tmp, paths, agentId);
   if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot);
   await ensureDotnetShm();

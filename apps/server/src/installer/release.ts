@@ -119,7 +119,16 @@ export async function runnerUpdateSettings(ctx: Ctx): Promise<RunnerUpdateSettin
     paused: row?.value === true,
     updatedAt: iso(row?.updated_at ?? null),
     latestVersion: (await latestRelease(ctx.config))?.version ?? null,
+    desktop: await desktopUpdateSettings(ctx),
   };
+}
+
+/** The desktop app line next to the runner release: its version, verified or a test build, or why none is offered. */
+async function desktopUpdateSettings(ctx: Ctx): Promise<NonNullable<RunnerUpdateSettings['desktop']>> {
+  const { loadDesktopRelease } = await import('./desktop-release.ts');
+  const state = await loadDesktopRelease(ctx.config, ctx.log);
+  if (state.ok) return { latestVersion: state.version, verified: state.verified, reason: null };
+  return { latestVersion: null, verified: false, reason: state.reason === 'none' ? null : state.reason };
 }
 
 export async function findRelease(

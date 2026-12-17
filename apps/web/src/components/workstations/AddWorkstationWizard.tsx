@@ -26,7 +26,10 @@ import {
   useToast,
 } from '../ui.tsx';
 import { AddCodespaceForm, AddVpsForm } from './AddCloudWorkstation.tsx';
+import { DesktopAppDownload } from './DesktopAppDownload.tsx';
+import { DESKTOP_WORDS } from './desktop-app-words.ts';
 import { InstallArt } from './InstallArt.tsx';
+import { OfficeProgress, officeView } from './OfficeSetup.tsx';
 import { SignedRunnersInstallNote } from './SignedRunners.tsx';
 
 type Where = 'local' | 'vps' | 'codespaces';
@@ -193,6 +196,8 @@ export function AddWorkstationWizard({
               />
             </div>
 
+            <DesktopAppSection os={os} onOsChange={setOs} name={name} />
+
             {create.isPending && !session && <Spinner label="Preparing your install command" />}
             <ErrorBox error={create.error} onRetry={() => create.mutate({ os })} />
 
@@ -343,6 +348,8 @@ function Progress({
   const complete = stagesDone(status);
   const failed = status?.result === 'failed';
   const lastFail: InstallerStep | undefined = status?.steps.filter((s) => s.status === 'fail').at(-1);
+  // office work only shows its own connected and failed states
+  const office = ['setting-up', 'key', 'failed', 'connected'].includes(officeView(status).kind);
   return (
     <div className="flex flex-col gap-3" data-testid="install-progress" data-state={state}>
       <ol className="flex flex-col gap-1.5" aria-label="Progress">
@@ -416,7 +423,8 @@ function Progress({
         </Disclosure>
       )}
 
-      {state === 'done' && !failed && (
+      <OfficeProgress status={status} onRetry={onClose} />
+      {state === 'done' && !failed && !office && (
         <Callout tone="success" role="status" data-testid="install-success">
           <span className="flex flex-wrap items-center gap-3">
             <span>
@@ -429,7 +437,7 @@ function Progress({
           </span>
         </Callout>
       )}
-      {(failed || state === 'expired') && (
+      {(state === 'expired' || (failed && !office)) && (
         <InstallFailure expired={state === 'expired'} reason={lastFail?.detail} onClose={onClose} />
       )}
       {state === 'waiting' && (
@@ -487,5 +495,14 @@ export function InstallFailure({
         )}
       </p>
     </Callout>
+  );
+}
+
+/** The desktop app download, when this server offers it; the terminal installer below stays as it is. */
+function DesktopAppSection(props: { os: InstallerOs; onOsChange: (os: InstallerOs) => void; name: string }) {
+  return (
+    <section aria-label={DESKTOP_WORDS.section} className="flex flex-col gap-2">
+      <DesktopAppDownload {...props} />
+    </section>
   );
 }

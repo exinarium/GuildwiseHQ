@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/boardroom.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -62,7 +62,7 @@ test('record the boardroom video', async ({ browser }) => {
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByRole('link', { name: 'Boardroom', exact: true }));
+    await openFromSettings(page, 'boardroom');
     await expect(page.getByText('No boardrooms yet')).toBeVisible();
     await click(page, page.getByTestId('new-boardroom'));
     await type(page, dialog.getByLabel('Topic'), 'Should we launch a pilot with our first customer?');
@@ -180,7 +180,7 @@ test('record the boardroom video', async ({ browser }) => {
     await pause(3000);
   });
   await narrate('outro-1', async () => {
-    await click(page, page.getByRole('link', { name: 'Boardroom', exact: true }));
+    await openFromSettings(page, 'boardroom');
     await expect(page.getByTestId('boardroom-row').first()).toContainText('Over');
   });
 

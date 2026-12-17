@@ -23,6 +23,7 @@ import {
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
+  TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';
@@ -67,6 +68,7 @@ import {
   applyIntegrationsReport,
 } from '../commands/integrations.ts';
 import { investigationRecordRpc } from '../commands/investigation.ts';
+import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';
@@ -130,6 +132,7 @@ import {
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
+import { applyToolRequest, applyToolsReport } from '../commands/tools.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
 import { applyUpdateCheckResult } from '../commands/update-check.ts';
 import {
@@ -156,6 +159,7 @@ import {
   deliver,
   environmentRequestEvents,
 } from '../commands/workstation-setup.ts';
+import { officeFromHello, syncWorkstationMode } from '../commands/workstations.ts';
 import { liveWorktreePaths } from '../commands/worktree-sweep.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
@@ -326,7 +330,7 @@ export class RunnerHandlers {
         ]);
         return;
       case 'git.report':
-        await applyGitReport(this.ctx, conn.workstationId, msg.connections, msg.statusTokens);
+        await applyGitReport(this.ctx, conn.workstationId, msg.connections, msg.statusTokens, conn.userId);
         return;
       case 'integrations.report':
         await applyIntegrationsReport(this.ctx, conn.workstationId, msg);
@@ -371,6 +375,12 @@ export class RunnerHandlers {
         return;
       case 'toolchains.report':
         await applyToolchainsReport(this.ctx, conn.workstationId, msg);
+        return;
+      case 'tool.request':
+        await applyToolRequest(this.ctx, conn.workstationId, msg);
+        return this.ack(conn, msg);
+      case 'tools.report':
+        await applyToolsReport(this.ctx, conn.workstationId, msg);
         return;
       case 'shift.accepted':
         await markShiftAccepted(this.ctx, ws, msg.shiftId);
@@ -697,6 +707,26 @@ export class RunnerHandlers {
         this.ctx,
         conn.workstationId,
         cmd.payload.requestId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'repo.create_local') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyLocalRepoCreateResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.requestId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'repo.move_to_host') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRepoMoveResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.moveId,
         msg.ok,
         msg.result,
         msg.error,
@@ -1269,6 +1299,9 @@ export class RunnerHandlers {
          max_run_environments=EXCLUDED.max_run_environments, updated_at=EXCLUDED.updated_at`,
       [conn.workstationId, msg.capabilities ?? [], msg.maxRunEnvironments ?? null, now],
     );
+    // Office work only (or full again after setup was rerun): the hello is authoritative after pairing. Only a Windows
+    // runner can be office only (the same rule as pairing): any other platform is always full.
+    await syncWorkstationMode(ctx, conn.workstationId, officeFromHello(msg));
     ctx.services.browser.resendRunFollows(conn.workstationId);
     // `welcome` carries the shift limit: an older, unanswered `shifts.limit` must not be replayed over it.
     await dropStaleShiftLimitCommands(ctx.pool, conn.workstationId);
@@ -1365,6 +1398,7 @@ export class RunnerHandlers {
         PACKS_CAPABILITY,
         RELAY_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
+        TOOL_POLICY_FEATURE,
       ],
       // R21, R27: the runner then refuses to start as a root-equivalent user, whatever its local policy says.
       ...((await securitySetting(ctx, 'requireSignedRunners')) ? { requireSignedRunners: true } : {}),
@@ -1664,9 +1698,14 @@ export class RunnerHandlers {
     );
     const matched = new Set<string>();
     const brokenHits: BrokenCloneHit[] = [];
+    // An office-only workstation is never linked to a repository (no git, no files there), whatever it reports.
+    const office =
+      (await one(ctx.pool, 'SELECT mode FROM workstations WHERE id=$1', [conn.workstationId]))?.mode ===
+      'office';
+    const reported = office ? [] : conn.lastRepos;
     await withAppendTx(ctx.pool, async (tx) => {
       await exec(tx, 'DELETE FROM workstation_repos WHERE workstation_id=$1', [conn.workstationId]);
-      for (const r of conn.lastRepos) {
+      for (const r of reported) {
         const n = normalizeRemoteUrl(r.remoteUrl);
         const matches = await rows(
           tx,

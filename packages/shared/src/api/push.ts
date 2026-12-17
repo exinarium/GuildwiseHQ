@@ -100,6 +100,14 @@ export const PushSubscribeRequestSchema = z.object({
 });
 export type PushSubscribeRequest = z.infer<typeof PushSubscribeRequestSchema>;
 
+export const PUSH_DEVICE_KINDS = ['phone', 'tablet', 'computer'] as const;
+export const PushDeviceKindSchema = z.enum(PUSH_DEVICE_KINDS);
+export type PushDeviceKind = z.infer<typeof PushDeviceKindSchema>;
+
+/** `PATCH /api/push/subscriptions/:id`: the watch that mirrors a phone. */
+export const PushDeviceUpdateSchema = z.object({ watch: z.enum(['wear_os']).nullable() });
+export type PushDeviceUpdate = z.infer<typeof PushDeviceUpdateSchema>;
+
 export const PushDeviceSchema = z.object({
   id: z.uuid(),
   label: z.string(),
@@ -108,9 +116,29 @@ export const PushDeviceSchema = z.object({
   lastSuccessAt: z.iso.datetime().nullable(),
   lastFailureAt: z.iso.datetime().nullable(),
   failureCount: z.number().int(),
+  /** What the device is (from its browser when it subscribed). */
+  kind: PushDeviceKindSchema.default('computer'),
+  /** Signed in with a passkey made on this device (added by scanning a code). */
+  passkey: z.boolean().default(false),
+  pairedAt: z.iso.datetime().nullable().default(null),
+  /** A watch that mirrors this phone's notifications. */
+  watch: z.enum(['wear_os']).nullable().default(null),
+  /** What a decision reaching this device may do (display only; the server re-checks every answer). */
+  mayDecide: z.enum(['everything', 'routine', 'nothing']).default('routine'),
 });
 export type PushDevice = z.infer<typeof PushDeviceSchema>;
-export const PushDevicesSchema = z.object({ devices: z.array(PushDeviceSchema) });
+/** A sign-in passkey (made by scanning a code) that no device in the list carries: shown so it can be removed. */
+export const SignInPasskeySchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  createdAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+});
+export type SignInPasskey = z.infer<typeof SignInPasskeySchema>;
+export const PushDevicesSchema = z.object({
+  devices: z.array(PushDeviceSchema),
+  signInPasskeys: z.array(SignInPasskeySchema).default([]),
+});
 export type PushDevices = z.infer<typeof PushDevicesSchema>;
 
 const Hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
@@ -138,17 +166,29 @@ export const defaultPushPreferences = (): PushPreferences => ({
   quietHours: { enabled: false, start: '22:00', end: '07:00' },
 });
 
+/** `POST /api/push/test`: one device, or every device when absent. */
+export const PushTestRequestSchema = z.object({ deviceId: z.uuid().optional() });
+export type PushTestRequest = z.infer<typeof PushTestRequestSchema>;
+
 export const PushTestResultSchema = z.object({ sent: z.number().int(), failed: z.number().int() });
 export type PushTestResult = z.infer<typeof PushTestResultSchema>;
 
+/** How long an answer given from a notification button can be undone; the agent gets it only after this. */
+export const ANSWER_UNDO_WINDOW_MS = 30_000;
+
 /** What the service worker receives (JSON in the push payload). */
-/** A button on the notification (Approve, Reject, a quick option): its `url` is the one-tap confirm page, never an action by itself. */
+/**
+ * A button on the notification. `mode` says what a tap does: `confirm` (or absent) opens the confirm page at `url`,
+ * `direct` answers a routine item at once (`url` is `/m/desk/<token>`), `review` opens the item, `not_now` only closes it.
+ */
 export const PushActionSchema = z.object({
   /** The id the service worker gets in `notificationclick` (`approve`, `reject`, `o1`). */
   action: z.string().min(1).max(40),
   title: z.string().min(1).max(40),
-  /** Same-origin path of the confirm page (`/m/desk/<token>`). */
+  /** Same-origin path: the confirm page (`/m/desk/<token>`) or the Desk item. */
   url: z.string().min(1).max(400),
+  /** `test`: a button of a test notification; it only opens the devices page and changes nothing. */
+  mode: z.enum(['confirm', 'direct', 'review', 'not_now', 'test']).optional(),
 });
 export type PushAction = z.infer<typeof PushActionSchema>;
 
@@ -158,7 +198,87 @@ export const PushPayloadSchema = z.object({
   url: z.string(),
   tag: z.string(),
   badge: z.number().int().nonnegative(),
-  /** At most two (what the push services show); older service workers ignore the field. */
-  actions: z.array(PushActionSchema).max(2).optional(),
+  /** At most three (answers plus Not now); the worker shows what the browser allows. Older workers ignore the field. */
+  actions: z.array(PushActionSchema).max(3).optional(),
+  /** The Desk item a desk notification is about (Not now, the answered notification). */
+  deskItemId: z.uuid().optional(),
+  /** Display only: the server never reads it back. */
+  level: z.enum(['routine', 'passkey']).optional(),
 });
 export type PushPayload = z.infer<typeof PushPayloadSchema>;
+
+/** `POST /api/m/desk/:token/direct`: answer a routine item from a notification button. */
+export const DirectAnswerRequestSchema = z.object({
+  /** The push subscription endpoint of the tapping device, to name it in the audit log. */
+  endpoint: z.string().max(2000).optional(),
+});
+export type DirectAnswerRequest = z.infer<typeof DirectAnswerRequestSchema>;
+
+export const DirectAnswerResponseSchema = z.object({
+  pendingId: z.uuid(),
+  deskItemId: z.uuid(),
+  outcome: z.enum(['approved', 'rejected', 'answered']),
+  actionLabel: z.string(),
+  /** Who carries on: the asking agent's name, or "The team". */
+  who: z.string(),
+  /** Undoes this one answer while the window is open (`POST /api/m/desk/undo/:undoToken`). Never sent in a push. */
+  undoToken: z.string(),
+  undoUntil: z.iso.datetime(),
+});
+export type DirectAnswerResponse = z.infer<typeof DirectAnswerResponseSchema>;
+
+export const UndoAnswerRequestSchema = z.object({ endpoint: z.string().max(2000).optional() });
+export type UndoAnswerRequest = z.infer<typeof UndoAnswerRequestSchema>;
+
+/** The original notification again, with fresh buttons (the answer's token was spent). */
+export const UndoAnswerResponseSchema = z.object({
+  deskItemId: z.uuid(),
+  title: z.string(),
+  body: z.string(),
+  url: z.string(),
+  actions: z.array(PushActionSchema).max(3),
+});
+export type UndoAnswerResponse = z.infer<typeof UndoAnswerResponseSchema>;
+
+/** `POST /api/m/desk/not-now`: close the notification; nothing changes on the item. */
+export const NotNowRequestSchema = z.object({
+  deskItemId: z.uuid(),
+  endpoint: z.string().max(2000).optional(),
+});
+export type NotNowRequest = z.infer<typeof NotNowRequestSchema>;
+
+/** What a notification (or a watch) may decide: routine decisions, or nothing (it only tells and opens). */
+export const WRIST_POLICIES = ['routine', 'nothing'] as const;
+export const WristPolicySchema = z.enum(WRIST_POLICIES);
+export type WristPolicy = z.infer<typeof WristPolicySchema>;
+
+/** `GET/PUT /api/push/answer-setting`: "Answer from notifications". */
+export const AnswerSettingSchema = z.object({
+  /** The value in force. */
+  enabled: z.boolean(),
+  /** The person's own choice; null = the default (on once a phone is added). */
+  explicit: z.boolean().nullable(),
+  phoneAdded: z.boolean(),
+  /** The same value as the wrist policy: `nothing` when the person turned it off, else `routine`. */
+  wristPolicy: WristPolicySchema.default('routine'),
+});
+export type AnswerSetting = z.infer<typeof AnswerSettingSchema>;
+export const AnswerSettingUpdateSchema = z.object({ enabled: z.boolean() });
+export type AnswerSettingUpdate = z.infer<typeof AnswerSettingUpdateSchema>;
+
+/** Why a direct answer or an undo was refused (the service worker maps each to words). */
+export const DIRECT_ANSWER_REFUSALS = [
+  'expired',
+  'used',
+  'wrong_user',
+  'passkey_level',
+  'setting_off',
+  'not_allowed',
+  'already_answered',
+  'pending',
+  'not_quick',
+  'missing',
+  'bad_token',
+  'too_late',
+  'wrist_nothing',
+] as const;

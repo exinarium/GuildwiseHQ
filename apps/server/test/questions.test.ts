@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recommendIndex } from '../src/commands/questions.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { seed } from './helpers/seed.ts';
 import { freshState, shiftHelpers } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -552,7 +553,7 @@ describe('resolving, dismissing and cancelling', () => {
     const resolved = await ok<any>(
       w.t.req('POST', `/api/desk/${approval}/resolve`, {
         cookie: w.owner.cookie,
-        body: { resolution: 'approved', note: 'ship it' },
+        body: { resolution: 'approved', note: 'ship it', ...(await passkeyFor(w, approval)) },
       }),
     );
     expect(resolved).toMatchObject({ status: 'answered', answerOption: 'approved', answer: 'ship it' });

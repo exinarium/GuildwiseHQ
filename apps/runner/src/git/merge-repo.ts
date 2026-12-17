@@ -5,6 +5,7 @@ import { isSafeGitRef, normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@a
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
 import { APP_TOKEN_ENV } from '../forge/http.ts';
+import { repoLimit } from '../forge/repo-limit.ts';
 import { type SshEnv, sshGitAuth } from '../forge/ssh.ts';
 import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
@@ -616,6 +617,9 @@ export async function pushFrom(
       stderr: 'the push target (origin of the merge repository) could not be read',
       exitCode: 1,
     };
+  // where the team may work on GitHub: refused before any network call
+  const limit = repoLimit('push', url);
+  if (!limit.ok) return { stdout: '', stderr: limit.message, exitCode: 1 };
   const app = appPushEntry(mr.path, url);
   const normalized = normalizeRemoteUrl(url);
   const getAuth = async (): Promise<Auth> => (creds.auth ? creds.auth(url) : { args: [], env: {} });
@@ -696,12 +700,15 @@ export async function pushFastForwardFrom(
 }
 
 /** `git push origin --delete <branch>` from the private repository (with a lease on `lease` when given). */
-export function pushDeleteFrom(
+export async function pushDeleteFrom(
   mr: MergeRepo,
   branch: string,
   auth?: Auth,
   lease?: string,
 ): Promise<GitResult> {
+  const url = (await gitIn(mr, ['remote', 'get-url', 'origin'])).stdout.trim();
+  const limit = repoLimit('push', url);
+  if (!limit.ok) return { stdout: '', stderr: limit.message, exitCode: 1 };
   return gitIn(
     mr,
     [

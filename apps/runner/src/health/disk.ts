@@ -10,6 +10,11 @@ import { tmpdir } from 'node:os';
 export const MIN_TMP_FREE_BYTES = 512 * 1024 * 1024;
 export const MIN_DATA_FREE_BYTES = 1024 * 1024 * 1024;
 
+/** Doctor's free-disk check: `failed` below this (no shift starts), `needs_you` below the warning level. */
+export const FREE_DISK_FAIL_BYTES = MIN_DATA_FREE_BYTES;
+/** 10 GiB: development stacks, images and worktrees need room. */
+export const FREE_DISK_WARN_BYTES = 10 * 1024 ** 3;
+
 export function freeBytes(path: string): number {
   const s = statfsSync(path);
   return Number(s.bavail) * Number(s.bsize);

@@ -1,0 +1,29 @@
+{
+  "name": "@aom/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Guildwise desktop app: installs and manages the runner on this computer",
+  "scripts": {
+    "dev": "pnpm build && electron dist/main/index.cjs",
+    "build": "vite build && tsup",
+    "package": "electron-builder --publish never",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "main": "dist/main/index.cjs",
+  "dependencies": {
+    "@aom/shared": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.2.1",
+    "electron": "^39.2.0",
+    "electron-builder": "^26.0.12",
+    "tsup": "^8.5.1"
+  }
+}

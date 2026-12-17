@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
@@ -138,6 +138,8 @@ export interface UserInstallDeps {
   };
   /** The staging lock's clock, wait and pid check (tests); real defaults when absent. */
   stageLock?: Partial<StageLockDeps>;
+  /** Install into this folder instead of the toolchains root (the runner's private gh). Must be inside the account home. */
+  root?: string;
 }
 
 /**
@@ -228,7 +230,7 @@ export function defaultUserInstallDeps(): UserInstallDeps {
  * The account check: never as root, and only when `$HOME` is the runner account's own home (a foreign HOME would put
  * tools into another user's folder). Returns the toolchains root.
  */
-export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accountHome'>): string {
+export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accountHome' | 'root'>): string {
   if (deps.uid() === 0)
     throw new UserInstallError('refused: Guildwise never installs stack tools as root (uid 0)');
   const passwd = resolve(deps.accountHome());
@@ -237,6 +239,12 @@ export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accou
     throw new UserInstallError(
       `refused: HOME (${home}) is not the runner account's home (${passwd}); tools go only into the runner's own home`,
     );
+  if (deps.root !== undefined) {
+    const own = resolve(deps.root);
+    if (own === passwd || !own.startsWith(passwd + sep))
+      throw new UserInstallError(`refused: ${own} is not inside the runner account's home (${passwd})`);
+    return own;
+  }
   return toolchainsRoot(passwd);
 }
 

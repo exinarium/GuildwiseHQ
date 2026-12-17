@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Documents in the sidebar. The newest document comes first. Each row shows the kind, the status, the version and how long ago it changed.',
+        text: 'Open Documents from Settings, under More pages. The newest document comes first. Each row shows the kind, the status, the version and how long ago it changed.',
       },
       {
         id: 'c1-b',

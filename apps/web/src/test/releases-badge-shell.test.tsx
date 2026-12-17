@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCancelRelease } from '../api/queries/delivery.ts';
 import { useResolveDeskItem } from '../api/queries/desk.ts';
 import { BRAND } from '../brand.ts';
+import { MorePagesPanel } from '../components/settings/MorePagesPanel.tsx';
 import { AppShell } from '../components/shell/AppShell.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 
@@ -92,7 +93,8 @@ beforeEach(() => {
     if (url.startsWith('/api/projects')) return json({ projects: [] });
     if (url.startsWith('/api/agents')) return json({ agents: [] });
     if (url.startsWith('/api/chats')) return json({ chats: [] });
-    if (url === '/api/setup-checklist') return json({ steps: [], doneCount: 0, dismissed: true });
+    if (url === '/api/setup-checklist')
+      return json({ steps: [], doneCount: 0, complete: false, dismissed: true, hub: null });
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -128,10 +130,18 @@ function mount() {
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/projects']}>
+        <MemoryRouter initialEntries={['/settings']}>
           <Routes>
             <Route element={<AppShell name="Olive" live="open" />}>
-              <Route path="*" element={<Actions />} />
+              <Route
+                path="*"
+                element={
+                  <>
+                    <MorePagesPanel />
+                    <Actions />
+                  </>
+                }
+              />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -140,9 +150,10 @@ function mount() {
   );
 }
 
-const releasesLink = () => screen.findByTestId('nav-releases');
+/** The Releases link on Settings > More pages (it left the sidebar). */
+const releasesLink = () => screen.findByTestId('settings-link-releases');
 
-describe('the Releases badge in the sidebar', () => {
+describe('the Releases badge on Settings > More pages', () => {
   it('adds waiting deploys and open Ship release items, next to an unchanged Desk badge', async () => {
     queue = [queueRow(1), queueRow(2)];
     deskItems = [ship(1), other(1)];
@@ -152,7 +163,8 @@ describe('the Releases badge in the sidebar', () => {
     const badge = await within(link).findByTestId('releases-badge');
     await waitFor(() => expect(badge).toHaveTextContent('3'));
     expect(badge).toHaveAttribute('title', '2 waiting to release, 1 Ship release');
-    expect(link).toHaveAccessibleName('Releases, 3 waiting');
+    expect(link).toHaveTextContent(/^Releases3$/);
+    expect(screen.queryByTestId('nav-releases')).toBeNull();
     // the same look as the Desk badge (accent tone when nothing is blocking)
     expect(badge).toHaveClass('rounded-full', 'bg-accent', 'text-accent-fg', 'tnum');
     const desk = await screen.findByTestId('desk-badge');
@@ -173,7 +185,7 @@ describe('the Releases badge in the sidebar', () => {
     expect(within(await releasesLink()).queryByTestId('releases-badge')).toBeNull();
   });
 
-  it('shows the badge in the collapsed sidebar too, placed like the Desk badge', async () => {
+  it('keeps the badge on Settings with a collapsed sidebar, where only the Desk badge sits on the rail', async () => {
     localStorage.setItem(`${BRAND.storagePrefix}-sidebar`, 'collapsed');
     queue = [queueRow(1)];
     deskItems = [ship(1)];
@@ -182,7 +194,7 @@ describe('the Releases badge in the sidebar', () => {
     const link = await releasesLink();
     const badge = await within(link).findByTestId('releases-badge');
     await waitFor(() => expect(badge).toHaveTextContent('2'));
-    expect(badge).toHaveClass('absolute', '-top-1.5', '-right-1.5');
+    expect(screen.getAllByTestId('releases-badge')).toHaveLength(1);
     expect(await screen.findByTestId('desk-badge')).toHaveClass('absolute', '-top-1.5', '-right-1.5');
   });
 
@@ -223,6 +235,7 @@ describe('the Releases badge in the sidebar', () => {
     mount();
     await screen.findByTestId('desk-badge');
     expect(screen.queryByTestId('nav-releases')).toBeNull();
+    expect(screen.queryByTestId('settings-link-releases')).toBeNull();
     expect(screen.queryByTestId('releases-badge')).toBeNull();
     expect(queueCalls()).toHaveLength(0);
   });
@@ -246,7 +259,7 @@ describe('the Releases badge in the sidebar', () => {
     await user.click(screen.getByRole('button', { name: 'resolve ship' }));
     await waitFor(() => expect(within(link).getByTestId('releases-badge')).toHaveTextContent('1'));
     expect(await screen.findByTestId('desk-badge')).toHaveTextContent(/^1$/);
-    // the same sidebar link throughout: the counts came through the cache, not a remount
-    expect(screen.getByTestId('nav-releases')).toBe(link);
+    // the same link throughout: the counts came through the cache, not a remount
+    expect(screen.getByTestId('settings-link-releases')).toBe(link);
   });
 });

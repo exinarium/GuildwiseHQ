@@ -115,6 +115,26 @@ start-up before the repository scan. Non-empty files are never removed.
 `guildwise-runner doctor` prints the sandbox state and, on native Windows, these steps again. The Workstations page shows an
 amber warning for any workstation whose runtime reports `unsandboxed`, and why when it reports `unavailable`.
 
+### Office work only (native Windows, no WSL)
+
+A Windows PC that cannot run WSL2 (no administrator rights, or virtualization off) can run the runner natively in
+office mode: `"mode": "office"` in `config.json`, with `"officeReason"` one of `no_admin`, `virtualization_off` or
+`linux_feature_failed`. This is not the unsandboxed option below: in office mode **no Claude Code runs at all**.
+
+- `buildAdapters` builds only the `direct-model` runtime (the API-key, model-only runtime). No coding CLI (Claude Code,
+  Codex, Gemini CLI, opencode), no mock and no sandbox is built, even when those binaries are on PATH. Agents there
+  have no file, edit or shell tool by construction.
+- The hello announces the `office-only` capability and no `runs:*` capabilities. The server records the workstation as
+  `mode: office` (also sent at pairing as `mode`/`officeReason`, accepted only from a `win32` platform), hires no
+  DevOps engineer for it, refuses code roles and the coding runtimes there with `409 office_only_workstation`, and the
+  dispatcher gives it only cards with no repository, no environment and no required capability.
+- The provider key is stored by the runner on the PC only (its provider store); it never goes to the server.
+- Upgrade: run setup again in full mode once WSL2 works. The Windows installer asks the office runner for its pairing
+  (`aom-runner pairing-proof --server <url> --out <file>`, a file only this Windows user can read; the token is never on
+  a command line) and the Linux runner pairs with it (`pair --previous-file <file>`, which deletes the file once read).
+  So the SAME workstation is re-linked, with its agents, and the office runner forgets its pairing. The hello without
+  `office-only` then sets the workstation back to `full` and hires its DevOps engineer.
+
 ### Native Windows (unsandboxed, not recommended)
 
 Native Windows cannot sandbox agents. With the default `sandbox: "required"` the `claude-code` runtime reports
@@ -236,6 +256,8 @@ launchctl list | grep aom.runner      # check status
 6. Click OK
 
 ## Updates
+
+The Guildwise desktop app does not update the runner: the runner keeps its own updater (signed manifest, idle wait, probation and rollback, the pin and the platform pause), whether it was installed by the app or the terminal installer. The app updates only itself, from its own signed `desktop-manifest.json`, and shows the runner's version.
 
 A runner installed by the guided installer updates itself. The updater lives in `apps/runner/src/update/` and is owned by the `start` process (one per machine, however many pairings it holds).
 
@@ -449,7 +471,18 @@ logs/
 merge/
   <key>.git                     the runner's private repository of one clone (see below)
   <key>.wt/                     its throwaway worktrees
+tools/gh/<version>/bin/gh       GitHub's command-line tool, pinned and checksum-checked; only the runner uses it (never on PATH)
+secrets/gh/                     that gh's own config and GitHub sign-in (mode 0700; never ~/.config/gh or the OS keyring)
+github-access.json              where the team may work on GitHub, the repositories Guildwise created, the default owner and Commit as (mode 0600)
 ```
+
+### GitHub sign-in with the runner's own gh
+
+**Connect GitHub** (web, Workstations > Git hosts) runs `gh auth login --web --insecure-storage` with the runner's own gh and `GH_CONFIG_DIR=<data dir>/secrets/gh`. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` from the environment are never passed on, and `gh auth setup-git` is never run, so a `gh` you installed yourself and its login (in `~/.config/gh` or the keyring) stay exactly as they were, after connect and after disconnect. The installer puts the pinned release in `tools/gh/<version>` (a failure there is one warning; the runner installs it at start and before sign-in). While a platform has no pinned digest nothing is downloaded and the sign-in shows that the tool is missing.
+
+With no `github-access.json` (or no github.com entry in it) the runner works as before: the system `gh` and the old `git-connect github`. Once GitHub is connected this way, every create, clone, fetch and push to github.com (the runner's own, and agent and DevOps shell commands such as `git push` or `gh repo clone`) is checked against the limit first, without a network call, and refused when the repository is outside it or the limit file cannot be read. `guildwise-runner doctor` prints a `github` line: signed in, not installed, not signed in or sign-in expired.
+
+`gh auth login` clears the active slot of the OS keyring entry `gh:<host>` even with `--insecure-storage`, and that slot can hold a user-wide gh's token. On Linux the private gh gets no D-Bus session (`DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null`), so it cannot reach the keyring. On macOS the runner reads the login Keychain's `gh:<host>` slot before the sign-in and puts it back after it ends, whatever the outcome (connected, failed, cancelled or expired). It writes the same value back, or removes a slot that was not there before. The value goes through `security -i` on stdin, never on argv or into a log. **Disconnect** never runs `gh auth logout`, which would delete those keyring entries. It removes the private gh's own `hosts.yml`, marks the host not connected in `github-access.json` (the limit back to *Only repositories Guildwise creates*, no default owner, the profile Commit as dropped) and keeps the list of repositories Guildwise created. Clone and push are then refused with "GitHub is not connected" before gh is asked. Git fetches and pushes through the private sign-in use `guildwise-runner git-credential`, which checks the limit before it asks the private gh for a credential.
 
 ### The runner's private repository
 
@@ -877,6 +910,8 @@ The runner sets `DOCKER_HOST` at start from the policy (`unix:///run/user/<uid>/
 
 The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, pnpm and Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
 
+The starters a new project can begin from (Next.js, Django, Go and the rest) are one shared list: see [STACK-CATALOGUE.md](STACK-CATALOGUE.md).
+
 #### Staging lock
 
 Every download is staged in `~/.local/share/guildwise/toolchains.stage/`, next to the toolchains folder. Before a tool version is downloaded, the installer creates `toolchains.stage/<tool>-<version>.lock`. It holds the installing process's pid, host, start time and a token. A second process (the terminal `pdf-renderer install`, `extras install`, setup, or a runner for another pairing) that wants the same tool and version waits. It logs `waiting for another install (pid …)` once a minute, and when the lock is released it checks again and reports `already installed (by another install)` instead of downloading a second time. Different tools, and different versions of one tool, never wait for each other.
@@ -884,6 +919,25 @@ Every download is staged in `~/.local/share/guildwise/toolchains.stage/`, next t
 A lock whose pid is no longer running, whose pid now belongs to a different process, or whose content cannot be read is stale: the next install removes it and goes ahead at once. A lock held by a running process is never removed. The wait lasts at most 30 minutes, after which the install fails with a message naming the tool, version, lock file and pid, and the lock is left in place.
 
 A lock left behind (for example after the machine lost power during an install) normally clears itself on the next install. If an install reports the time limit, check the pid with `ps -p <pid>`. If it is not a Guildwise install, remove the `.lock` file and run the install again. Files ending in `.lock.reap` or `.tmp` in that folder can be removed the same way when no install is running.
+
+### Tool manager and trusted list
+
+One tool manager (`apps/runner/src/toolbox/`) decides and records tool installs. It builds on the existing user-space installer (`toolchain/user-install.ts`): it never downloads by itself and never uses sudo or a system package manager. The trusted list (`toolbox/trusted-list.ts`, see [TRUSTED-TOOLS.md](TRUSTED-TOOLS.md)) holds only what the twelve starter stacks declare, each at an exact version with a sha256 per platform. What is installed, where, and for which project is kept in `tools.json` in the runner's folder; the same tool and version is reused, not downloaded again. A platform with no pinned file for a trusted tool uses that tool's own checksum-verified installer, exactly as before the list existed.
+
+The organization's tool policy (`trusted` by default, `ask`, `never`) travels with each `env.ensure` (`toolPolicy`, `orgId`) to a runner that announces `tool-manager:1`. The runner applies the stricter of the policy and its own level (Balanced is today's Standard, Strict is Strict); the server can narrow, never widen:
+
+| Computer | `trusted` | `ask` | `never` |
+|---|---|---|---|
+| Balanced | trusted-list tools install with no question; others ask on the Desk | one Desk item per tool | refused |
+| Strict, or setup not finished | one Desk item per tool | one Desk item per tool | refused |
+
+Each ask is one Desk item of kind `tool` (`tool.request`). The runner installs only a request it raised itself, at that request's tool and version. A relayed Desk approval is accepted for a trusted-list tool with a pinned file (sha256) for this platform on Balanced and Strict, and for any tool on Balanced; on Strict every other tool (off the list, or on it with no pinned file here) needs a passkey or a local yes (`relayAllowed` in `toolbox/manager.ts`, checked against the runner's own list, never a flag from the server). A tool already installed for one project is recorded for every other project that uses it, and an install that fails (download or checksum) is recorded so Settings > Tools shows it as failed. Dependency installs are not affected: they still ask as the trust profile says. With no policy in the request (an older server) nothing changes.
+
+The project's environment check shows where each tool stands: `Waiting for your answer on the Desk: install <tool>` while a request is open, `You said no to installing <tool> on the Desk.` after **Not now**, and, under `never`, `Not installed: your organization's tool policy is Never install. Agents work with what is there.` A yes on the Desk queues a new check, which installs the tool.
+
+Messages: the runner raises `tool.request` (acked; tool id, label, version, size, `onList`, `needsPasskey`, project, card, agent; never a URL or a path) and sends `tools.report` after `welcome` and after every change (what is installed, installing or failed, and the project ids that use each tool) to a server that announces `tool-policy:1`. The server sends `tool.install {requestId}` and `tool.decline {requestId}` for a Desk answer. The runner also accepts `tool.retry {toolId, projectId}`, which forgets an earlier **Not now** for that tool and project so the next check raises a fresh request; the server does not send it yet. An office-mode runner refuses all three.
+
+On the setup screen, the former lines 7 and 8 are one line 7, **Tools your projects need (checked and pinned, in the agents' private space)**: **Trusted list without asking** under Standard, **Asks you each time** under Strict, followed by "Your organization chooses the rest in Settings, Tools." Typing `7` still sets "Install packages and tools" for the DevOps helpers. The download tick (`toolInstall`) is no longer a line on the screen, but `policy.json` is written exactly as before and `--tool-install on|off` still sets it.
 
 ### Trust profile (Standard / Strict)
 
@@ -1077,7 +1131,7 @@ The runner refuses to start, with **exit code 78** (the workstation page shows i
 
 ### `guildwise-admin`
 
-A root-owned program the installer copies from the verified package to `/usr/local/lib/guildwise/`; it runs only under the bundled Node at `/usr/local/lib/guildwise/node`. The runner can never change it. Commands: `user create`, `service install|remove`, `docker rootless|host|shared|none`, `cleanup-legacy`, `readers add|remove`, `migrate-user [--finish]`, `apply`, `verify` (which also reports any sudoers file left for the runner). Every command takes `--dry-run` and `--instance <name>` (below).
+A root-owned program the installer copies from the verified package to `/usr/local/lib/guildwise/`; it runs only under the bundled Node at `/usr/local/lib/guildwise/node`. The runner can never change it. Commands: `user create`, `service install|remove`, `docker rootless|host|shared|none`, `cleanup-legacy`, `readers add|remove`, `migrate-user [--finish]`, `apply`, `verify` (which also reports any sudoers file left for the runner), and for the desktop app `fix <id...> | fix --needed`, `service start|stop|restart`, `app-link` and `pair` (under "Fixes and the desktop app's API"). Every command takes `--dry-run` and `--instance <name>` (below).
 
 ### Two runners on one machine (named instances)
 
@@ -1199,6 +1253,15 @@ When a public form is submitted, the runner writes the answers as `.json`, `.htm
 - **Labelled moves.** Every time the runner moves a branch (a card rebase, a merge of main, a hygiene fast-forward or rebase, a conflict-resolution fast-forward), the reflog entry reads `guildwise runner: <why> (<from> -> <to>)` and the runner logs `runner moved <branch> in <local path>: <from> -> <to> (<why>)` at INFO. Each card shift also logs its head and base at the start, and the tip recorded at the shift end.
 - **NOT PUSHED on the Desk.** When repository hygiene does not push a working-branch tip because the runner did not make or record it (a commit made while an agent session was running), the finding also goes on the Desk: one alert per repository, branch and commit, never repeated for the same commit (even after you acknowledge it). It closes on its own when a later hygiene run really checks the push and that commit is no longer the unpushed tip. An offline run, or one that waits while a card shift runs, leaves it open. If the commit is yours, push it yourself.
 
+### Fixes and the desktop app's API
+
+- **`guildwise-runner fix <id...> [--json]`** runs the fixes from the shared fix registry (`PREFLIGHT_FIXES` in `@aom/shared`) that the runner's own account runs: `install-pdf-renderer` and `install-yt-dlp`. Each prints one result; `--json` prints `{"version":1,"results":[{"id","ok","detail"}]}`. An id that is not a runner fix is refused (exit 64) and nothing runs. Fixes marked `admin` run as root through `guildwise-admin fix`; `manual` ones have no Fix button.
+- **App API.** When `<data dir>/app-link.json` exists (`{version, tokenSha256, operator, port, createdAt}`, made by `guildwise-admin app-link`), the runner serves `/app/v1/` on `127.0.0.1:<port>` (47700-47799) for the desktop app: `GET status`, `GET checks` (the doctor's records plus each named fix resolved as `{runAs, available}`), `POST fix {ids}` (runner fixes only; answers a `jobId`), `GET jobs/<id>`, and `POST pair {server, code | linkToken, name?}` (exactly one: the typed code, or the desktop download link's one-time `gwpl_…` token; the answer is `{ok, detail}` plus, when it failed, `error` (`pairing_link_refused` with `reason` used, expired or unknown, `relink_refused`, `signed_runner_required` or `pairing_failed`)). Every request needs `Host: 127.0.0.1:<port>` exactly, no `Origin` header, and `Authorization: Bearer <token>`; the body is at most 16 KB and 120 requests a minute (requests with a wrong or missing token have their own 120 a minute, so they cannot lock the app out). The token, pairing codes and link tokens are never logged (the log says only `app: pairing with a link` or `with a code`).
+- **`guildwise-admin fix <id...> [--json]`** runs the administrator fixes (`userns-bwrap`, `set-up-docker`) and prints one `{id, ok, detail}` line each. With `--json` (the desktop app) it exits 0 once every fix ran, so each line keeps its own reason; without it, a failed fix gives exit 1. Every id is checked first: an unknown one gives exit 64 and nothing runs. `userns-bwrap` writes an AppArmor profile that lets the root-owned `/usr/bin/bwrap` create user namespaces (only where `apparmor_restrict_unprivileged_userns` is 1); `set-up-docker` is `docker rootless`. The doctor names them as the fix of a failed `sandbox`/`devops-box` line (with that restriction on) and of a `docker-daemon` line when the policy chooses rootless Docker and the runner's rootless daemon is not running. `fix --needed` runs `guildwise-runner doctor --json` as the runner user, reads it as data only, and runs the administrator fixes its failing lines name.
+- **Other admin verbs for the app.** `service start|stop|restart` starts, stops or restarts the runner's system service (`systemctl`, or `launchctl bootstrap`/`kickstart -k`/`bootout` on macOS); the app asks the system prompt once for each. `app-link --for-user <name> [--port <n>]` makes a new token (running it again rotates it): the runner keeps only its SHA-256 in `app-link.json`, the person gets `{version, port, token, instance}` in `~/.config/guildwise/app-link[-<instance>].json` (macOS `~/Library/Application Support/Guildwise/`), both 0600; the port is the first free one in 47700-47799 unless given, and the service is restarted so the API starts. `pair --server <url> --code <code>` runs the runner's own `pair` as the runner user and never prints the code. `--progress-file <name>` (16-40 of `a-z0-9`) on `fix` and `service start|stop|restart` appends `{step, status, detail}` lines to a new root-owned `/var/run/guildwise-app/<name>.jsonl`, so root never writes to a path the person chose.
+- **Installer app mode.** `GET /install/app/linux.sh|macos.sh|windows.ps1` serves the installer with no pairing code and no session token (no sign-in, 30 requests a minute). The desktop app runs it once as root behind the system prompt with `--app --for-user <name> [--progress-file <name>] [--pairing-code <code>] [--server <url>]`. App mode asks no questions (as `--yes`), always gives the runner its own account (`--runner-user current` is refused), writes progress to the file above instead of the Add a workstation page, skips the Claude sign-in and the approvals page (on macOS also Homebrew and its Node and git install: the runner uses the Node of the root-owned tools and git from the Xcode tools), pairs only with `--pairing-code`, and ends with `guildwise-admin app-link --for-user <name>` and `guildwise-admin fix --needed`. It exits 0 when the install finished even while checks still fail, because the app lists and fixes them. The four app flags are refused without `--app`; the terminal installer and the `/install/<token>/` links are unchanged.
+- **Windows.** The runner and `guildwise-admin` live in the `guildwise-runner` WSL distribution. The desktop app reads the service with `wsl.exe -d guildwise-runner -u root -- systemctl show guildwise-runner`, and runs `guildwise-admin` (fixes, Start/Stop/Restart, pairing) the same way, with no prompt. Only the install itself asks UAC. Its app link comes from `guildwise-admin app-link --stdout`: the token is printed on the app's pipe and kept in `%APPDATA%\Guildwise\app-link.json`, because the person has no account inside the distribution.
+
 ## Troubleshooting
 
 ```sh
@@ -1213,6 +1276,78 @@ Checks prerequisites and connectivity:
 - `yt-dlp` is available (optional: only `aom transcript` for YouTube and other video sites needs it; a warning when missing, and the DevOps engineer can install it). The PDF renderer does not use it (it is Chrome Headless Shell, the `PDF renderer` line), so it is not part of the baseline. With a dedicated runner user (`guildwise-runner[-<instance>]`) the installer's optional yt-dlp step runs before that user exists and puts yt-dlp in your own `~/.local/bin`, where the runner does not look: install it into the runner user's `~/.local/bin` (or let its DevOps engineer do it: `aom devops "install yt-dlp"`) when its agents need video transcripts
 - Repos found under repoRoots
 - Server is reachable
+
+After those lines it adds five checks: `disk space`, `code hosting`, `AI account`, `approval passkey` and, on Windows
+and WSL only, `virtualization`. The lines it printed before stay exactly as they were (same text, same order); the new
+lines follow them in the same `ok    ` / `warn  ` / `FAIL  ` format. Exit code 1 when any line is `FAIL`.
+
+### `doctor --json`
+
+```sh
+guildwise-runner doctor --json [--data-dir <path>]
+```
+
+Prints one JSON document on stdout and nothing else (anything a check logs goes to stderr). The exit code is the same as
+in text mode. The setup screens, the desktop app and the Settings health page read this list.
+
+```json
+{
+  "version": 1,
+  "checks": [
+    { "id": "node", "title": "Node.js", "detail": "v22.11.0", "state": "ok" },
+    { "id": "ai-runtime-sign-in", "title": "AI account", "detail": "Claude is not signed in.", "state": "needs_you", "fixId": "sign-in-ai" }
+  ]
+}
+```
+
+The record type is `PreflightCheck` in `@aom/shared` (`packages/shared/src/preflight`), the document `PreflightReport`.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<check-id>` or `<check-id>:<instance>` (kebab-case; the instance names a test service, repository, pairing, ...). Unique within one run: a repeat gets `-2`, `-3`, ... The check ids never change. |
+| `title` | Short name, in the words of the screens. |
+| `detail` | One or two plain sentences. Never a token, key, password or file content (every detail is passed through the secret redaction). |
+| `state` | `ok`, `running`, `needs_you`, `failed` or `waiting`. |
+| `fixId` | The fix the UI can offer; absent when there is none. |
+
+States and their text lines: `ok` prints `ok`, `failed` prints `FAIL` (and sets exit code 1), `needs_you`, `waiting`
+and `running` print `warn`. `waiting` means no answer could be had (a check timed out or a host could not be reached):
+check again. Doctor never emits `running`; it is for live consumers. A check line that printed `warn` before is
+`needs_you`, one that printed `FAIL` is `failed`.
+
+Check ids: `node`, `git`, `config`, `upload-scanner`, `pdf-renderer`, `pdf-renderer-old-folder`, `server-connection`,
+`claude-cli`, `sandbox`, `sandbox-windows-steps` (the seven `windows` lines are one record), `test-service:<project>-<name>`,
+`test-services`, `handoff-check:<project>-<name>`, `handoff-check-socat`, `test-service-shm:<project>-<name>`,
+`docker-cli`, `pinned-fetch`, `yt-dlp`, `yt-dlp-unused:<n>`, `docker-daemon`, `devops-box`, `docker-server-stack`,
+`sealing-key`, `repos`, `repo-broken:<path>`, `server-ca`, `server-health`, `pairing-config:<id>`,
+`pairing-server:<id>`, and the new `free-disk`, `git-host-sign-in`, `ai-runtime-sign-in`, `approval-passkey`,
+`virtualization`.
+
+Fix ids: `install-pdf-renderer`, `install-wsl2`, `install-yt-dlp`, `free-disk-space`, `connect-code-hosting`,
+`add-ssh-key`, `sign-in-ai`, `install-ai-runtime`, `create-approval-passkey`, `trust-approval-passkey`,
+`turn-on-virtualization`, `turn-on-windows-feature`, `upgrade-to-wsl2`.
+
+The new checks (all run on this computer; none sends a credential anywhere):
+
+- **`free-disk`** (`disk space`): free space on the volume of the runner's data folder. `failed` below 1 GB (no
+  shift starts then), `needs_you` below 10 GB, else `ok`. 5 s timeout.
+- **`git-host-sign-in`** (`code hosting`): the git hosts the runner uses (its clones' remotes, saved tokens, SSH
+  settings, connected logins). `ok` when each is connected (gh/glab/az login or a token) or SSH works for it; a runner
+  set up the old way with SSH keys is `ok` (a live `ssh -T git@<host>` when no SSH check was recorded). Not connected:
+  `needs_you` with `connect-code-hosting`, or `add-ssh-key` when the host refused or found no SSH key. A changed SSH host
+  key is `failed`; an unreachable host `waiting`. 30 s timeout.
+- **`ai-runtime-sign-in`** (`AI account`): Claude, and Codex and Gemini when configured, through the Integrations
+  page status (no model call, the token is never read). Not signed in or expired: `needs_you` with `sign-in-ai`; no
+  runtime installed: `install-ai-runtime`. 20 s timeout.
+- **`approval-passkey`** (`approval passkey`): a passkey trusted for this workstation in the policy. None:
+  `needs_you` with `create-approval-passkey`, or `trust-approval-passkey` when an offered one waits for
+  `guildwise-runner passkey trust`. 5 s timeout.
+- **`virtualization`** (`virtualization`, Windows and WSL only): WSL 2 is `ok`, WSL 1 `needs_you`
+  (`upgrade-to-wsl2`). On native Windows: hypervisor and WSL present is `ok`; virtualization switched off in the
+  firmware is `needs_you` (`turn-on-virtualization`), the Windows feature missing `turn-on-windows-feature`. 20 s timeout.
+
+A new check that does not answer in time is `waiting` and prints `warn`, never `FAIL`, so a slow network cannot fail an
+installer run.
 
 ## Environment variables
 
@@ -4356,6 +4491,30 @@ one place each (`claude-code.ts`, `mcp.ts`, `github.ts`) and a version bump shou
 ### Journey webhook calls
 
 The runner command `journey.webhook.call` (`apps/runner/src/outbound-delivery/journey-webhook.ts`) sends the outbound call of a journey `webhook_call` step. Header values and signing secrets are not in the journey: the step names a credential and the runner reads it from the sealed file `secrets/webhooks.json` on the workstation. The server never holds them. The call has a timeout, follows no redirects and answers the status and a short error to the server, never the response body. There is no screen yet that writes `secrets/webhooks.json`.
+
+### AI sign-in from the app (no terminal)
+
+The **Sign in to your AI** page drives these runner paths. None of them opens, copies, links or writes the logged-in user's
+`~/.claude` or `~/.codex`:
+
+- **Found sign-ins.** In `current` runner-user mode the runner runs `claude auth status --json` and `codex login status` as
+  the user (login variables removed) and reports provider, e-mail and plan on the main account's status (`found`). In
+  `dedicated` mode it reads `<data>/found-sign-ins.json`, written by a process of the logged-in user (the terminal installer
+  now, the Guildwise app later): a JSON list of `{provider: "claude-code"|"codex", label?, plan?, checkedAt, source}`. The
+  file is untrusted: at most 4 KB and 4 entries, labels of at most 120 printable characters, entries older than 30 days
+  dropped, other fields ignored.
+- **The runner's own main sign-in.** `dedicated`: Claude `claude auth login --claudeai` in the runner user's own home (its
+  `~/.claude`); Codex `codex login --device-auth` in the runner's `~/.codex`. `current`: Claude `claude setup-token` (the
+  token goes to `secrets/claude.json`); Codex logs in to the runner-owned folder `<data>/accounts/codex-main` (owner marker),
+  saved as `runtimes.codex.loginDir`. Before a Codex login the runner writes `cli_auth_credentials_store = "file"` into that
+  folder's `config.toml`, only in a folder it owns. The status names the method (`signInMethod`).
+- **Install** (`integration.install`, Claude Code or Codex, main account only): `npm install -g --prefix ~/.local <package>`
+  with the npm next to the runner's own Node, as the runner user, 10-minute limit, one at a time. Codex is pinned to the
+  version the runner was verified with; Claude Code is installed unpinned, as the terminal installer does. Never under the
+  toolchains root. Afterwards `runtimes.<runtime>.bin` points at the new program and Codex is registered at once (no
+  restart). The status of a missing runtime says `installable`.
+- **Codex API key** (`api_key`): `codex login --with-api-key` in the runner's own Codex folder, the key on stdin only. Only
+  the last 4 characters (`keyEnding`) leave the runner; Claude API keys report the same.
 
 ## Credentials and secrets
 

@@ -9,11 +9,12 @@ import {
   parseDiscoveryConfig,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
-import { exec, one, rows } from '../db/sql.ts';
+import { exec, one, type Row, rows } from '../db/sql.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
+import { levelOf as deskItemLevel } from '../queries/desk.ts';
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { boardTime, discoveryTime } from '../sessions/time.ts';
-import { pushActionsFor } from './desk-actions.ts';
+import { isRoutine, loadDeskItemForPush, pushActionsFor } from './desk-actions.ts';
 import { inQuietHours, loadPreferences } from './prefs.ts';
 import { badgeCountFor, sendToUser, subscriptionsOf } from './sender.ts';
 import { safeBody } from './text.ts';
@@ -38,6 +39,10 @@ export interface PushNotice {
   actorUserId?: string | null | undefined;
   /** S-B1: notification buttons for one person (a one-tap confirm link each); called only when the notice is really sent. */
   actionsFor?: ((userId: string) => Promise<PushAction[]>) | undefined;
+  /** A desk notification: the item and its level (display only), for Not now and the answered notification. */
+  desk?: { deskItemId: string; level: 'routine' | 'passkey' } | undefined;
+  /** A routine Desk decision: in the person's quiet hours it is held (push_held) and pushed when they end. */
+  holdItemId?: string | undefined;
 }
 
 export { safeBody };
@@ -57,11 +62,21 @@ export async function notifyUsers(ctx: Ctx, userIds: string[], notice: PushNotic
       if ((await subscriptionsOf(ctx, userId)).length === 0) continue;
       const prefs = await loadPreferences(ctx, userId, notice.orgId);
       if (!prefs.categories[notice.category]) continue;
-      if (notice.priority !== 'blocking') {
+      if (notice.priority !== 'blocking' || notice.holdItemId) {
         const u = await one<{ timezone: string | null }>(ctx.pool, 'SELECT timezone FROM users WHERE id=$1', [
           userId,
         ]);
-        if (inQuietHours(prefs.quietHours, ctx.clock.now(), u?.timezone)) continue;
+        if (inQuietHours(prefs.quietHours, ctx.clock.now(), u?.timezone)) {
+          // A routine decision waits for the end of the quiet hours; other normal notices are dropped, as before.
+          if (notice.holdItemId && notice.orgId)
+            await exec(
+              ctx.pool,
+              `INSERT INTO push_held (user_id, org_id, desk_item_id, held_at) VALUES ($1,$2,$3,$4)
+               ON CONFLICT (user_id, desk_item_id) DO NOTHING`,
+              [userId, notice.orgId, notice.holdItemId, ctx.clock.now()],
+            );
+          continue;
+        }
       }
       const now = ctx.clock.now();
       // Claim the (person, category, subject) in one statement: a second event of the same state inside the window
@@ -90,6 +105,7 @@ export async function notifyUsers(ctx: Ctx, userIds: string[], notice: PushNotic
         tag: `${notice.category}:${notice.subject}`.slice(0, 120),
         badge: await badgeCountFor(ctx, userId),
         ...(actions.length ? { actions } : {}),
+        ...(notice.desk ?? {}),
       };
       const r = await sendToUser(ctx, userId, payload, {
         urgency: notice.priority === 'blocking' ? 'high' : 'normal',
@@ -139,6 +155,11 @@ const NOT_A_DECISION = new Set<string>([
   'floor_report',
 ]);
 
+const DECISION_SQL = `SELECT d.id, d.org_id, d.project_id, d.kind, d.subkind, d.blocking, d.title, d.body,
+            d.addressee_user_id, d.subject_key, d.status, d.triage, d.data, d.routed_to, c.ref AS card_ref,
+            c.owner_user_id AS card_owner, ${DESK_WAITING_SQL} AS waiting
+       FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id`;
+
 /**
  * A Desk item was created, escalated, or waits on the person again. Only items Waiting on you (DESK_WAITING_SQL, the one
  * classification) raise a decision push; For your information items never do. Runner alerts and filed platform bugs are
@@ -146,14 +167,7 @@ const NOT_A_DECISION = new Set<string>([
  * notification state, so the 24-hour dedupe does not swallow it).
  */
 async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = false): Promise<void> {
-  const d = await one(
-    ctx.pool,
-    `SELECT d.id, d.org_id, d.project_id, d.kind, d.subkind, d.blocking, d.title, d.body, d.addressee_user_id,
-            d.subject_key, d.status, d.triage, d.data, d.routed_to, c.ref AS card_ref, c.owner_user_id AS card_owner,
-            ${DESK_WAITING_SQL} AS waiting
-       FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id WHERE d.id=$1`,
-    [deskItemId],
-  );
+  const d = await one(ctx.pool, `${DECISION_SQL} WHERE d.id=$1`, [deskItemId]);
   if (!d || d.status !== 'open' || d.triage === 'pending') return;
   const openState = again ? `waiting:${e.seq}` : 'open';
   const actorUserId = e.actor.kind === 'user' ? e.actor.id : null;
@@ -231,10 +245,85 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
     ).map((r) => r.user_id);
   }
   if (who.length === 0) who = await orgManagers(ctx, d.org_id);
-  // A question's text is its title and it can be long: the notification says who asks about what, the text is the body.
-  const isQuestion = d.kind === 'question';
+  const level = deskItemLevel(d).level;
+  const leveled = await loadDeskItemForPush(ctx, d.id);
   await notifyUsers(ctx, who, {
-    ...base,
+    ...decisionNotice(ctx, d, level),
+    actorUserId,
+    state: openState,
+    // W7: routine decisions are held in quiet hours; passkey-level ones still come through.
+    ...(leveled && isRoutine(leveled) ? { holdItemId: d.id } : {}),
+  });
+}
+
+const decisionNotice = (ctx: Ctx, d: Row, level: 'routine' | 'passkey'): PushNotice => ({
+  url: `/desk#desk-item-${d.id}`,
+  orgId: d.org_id as string,
+  ...deskNoticeText(d),
+  desk: { deskItemId: d.id, level },
+  category: 'desk_blocking',
+  subject: d.id,
+  priority: 'blocking',
+  // S-B1: Approve / Reject (or the quick options of a question) on the notification itself
+  actionsFor: (userId) => pushActionsFor(ctx, userId, d.id),
+});
+
+/** At most this many held decisions are pushed to one person when their quiet hours end; the rest wait on the Desk. */
+export const MAX_RELEASED_PER_USER = 5;
+const HELD_MAX_AGE_MS = 24 * 3600_000;
+
+/**
+ * Pushes the routine decisions held in quiet hours once the person's quiet hours are over (called from the scheduler
+ * tick). Fresh buttons and tokens; an item no longer open or no longer waiting is dropped. Returns the pushes sent.
+ */
+export async function releaseHeldPushes(ctx: Ctx): Promise<number> {
+  const now = ctx.clock.now();
+  await exec(ctx.pool, 'DELETE FROM push_held WHERE held_at < $1', [
+    new Date(now.getTime() - HELD_MAX_AGE_MS),
+  ]);
+  const held = await rows<{ user_id: string; org_id: string; desk_item_id: string; held_at: Date }>(
+    ctx.pool,
+    'SELECT user_id, org_id, desk_item_id, held_at FROM push_held ORDER BY user_id, held_at, desk_item_id',
+  );
+  const pushed = new Map<string, number>();
+  let sent = 0;
+  for (const h of held) {
+    try {
+      const prefs = await loadPreferences(ctx, h.user_id, h.org_id);
+      const u = await one<{ timezone: string | null }>(ctx.pool, 'SELECT timezone FROM users WHERE id=$1', [
+        h.user_id,
+      ]);
+      if (inQuietHours(prefs.quietHours, now, u?.timezone)) continue;
+      await exec(ctx.pool, 'DELETE FROM push_held WHERE user_id=$1 AND desk_item_id=$2', [
+        h.user_id,
+        h.desk_item_id,
+      ]);
+      const n = pushed.get(h.user_id) ?? 0;
+      if (n >= MAX_RELEASED_PER_USER) continue;
+      const d = await one(ctx.pool, `${DECISION_SQL} WHERE d.id=$1`, [h.desk_item_id]);
+      if (!d || d.status !== 'open' || !d.waiting) continue;
+      const to = await notifyUsers(ctx, [h.user_id], {
+        ...decisionNotice(ctx, d, deskItemLevel(d).level),
+        state: `held:${new Date(h.held_at).toISOString()}`,
+      });
+      if (to.length > 0) {
+        pushed.set(h.user_id, n + 1);
+        sent++;
+      }
+    } catch (err) {
+      ctx.log.warn({ err, userId: h.user_id }, 'held push release failed');
+    }
+  }
+  return sent;
+}
+
+/**
+ * The words of a decision notification. A question's text is its title and it can be long: the notification says who
+ * asks about what, the text is the body. Also used to show the notification again after an Undo.
+ */
+export function deskNoticeText(d: Row): { title: string; body: string } {
+  const isQuestion = d.kind === 'question';
+  return {
     title: isQuestion
       ? d.card_ref
         ? `Question on ${d.card_ref}`
@@ -243,13 +332,7 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
         ? `${d.card_ref}: ${d.title}`
         : d.title,
     body: isQuestion ? d.title : d.body || d.title,
-    category: 'desk_blocking',
-    subject: d.id,
-    state: openState,
-    priority: 'blocking',
-    // S-B1: Approve / Reject (or the quick options of a question) on the notification itself
-    actionsFor: (userId) => pushActionsFor(ctx, userId, d.id),
-  });
+  };
 }
 
 /** A merged question re-armed its released survivor (a `waiting_again` trail entry of this event): push it once. */

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OfficeReasonSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
 
 /**
@@ -35,7 +36,8 @@ export const InstallerSessionSchema = z.object({
 });
 export type InstallerSession = z.infer<typeof InstallerSessionSchema>;
 
-export const InstallerStepStatusSchema = z.enum(['start', 'ok', 'warn', 'fail', 'info', 'done']);
+/** `needs_you`: the script stopped to ask the person at the PC (for example the Linux feature cannot run there). */
+export const InstallerStepStatusSchema = z.enum(['start', 'ok', 'warn', 'fail', 'info', 'done', 'needs_you']);
 export type InstallerStepStatus = z.infer<typeof InstallerStepStatusSchema>;
 
 /** `POST /install/:token/progress` (unauthenticated; the token is the credential). Sent by the install scripts. */
@@ -43,6 +45,8 @@ export const InstallerProgressRequestSchema = z.object({
   step: z.string().trim().min(1).max(80),
   status: InstallerStepStatusSchema,
   detail: z.string().max(400).optional(),
+  /** With `needs_you` on the `linux-feature` step: why this PC cannot run the Linux feature (older servers ignore it). */
+  reason: OfficeReasonSchema.optional(),
 });
 export type InstallerProgressRequest = z.infer<typeof InstallerProgressRequestSchema>;
 
@@ -50,6 +54,7 @@ export const InstallerStepSchema = z.object({
   step: z.string(),
   status: InstallerStepStatusSchema,
   detail: z.string(),
+  reason: OfficeReasonSchema.optional(),
   at: IsoTime,
 });
 export type InstallerStep = z.infer<typeof InstallerStepSchema>;
@@ -74,6 +79,12 @@ export const InstallerStatusSchema = z.object({
   steps: z.array(InstallerStepSchema),
   /** `aom-runner doctor` lines, as they came in. */
   doctor: z.array(InstallerStepSchema),
+  /** Absent from older servers. `script`: the terminal installer; `desktop`: a desktop app download that pairs by its link. */
+  channel: z.enum(['script', 'desktop']).optional(),
+  /** When the desktop app was downloaded through the link (desktop only). */
+  downloadedAt: IsoTime.nullable().optional(),
+  /** The workstation this session paired is connected right now. */
+  workstationConnected: z.boolean().optional(),
 });
 export type InstallerStatus = z.infer<typeof InstallerStatusSchema>;
 
@@ -91,6 +102,10 @@ export const RunnerUpdateSettingsSchema = z.object({
   updatedAt: z.iso.datetime().nullable(),
   /** The runner version this server offers (null: none published). */
   latestVersion: z.string().nullable(),
+  /** The desktop app this server offers: its version, whether it comes from the signed manifest, and why not. */
+  desktop: z
+    .object({ latestVersion: z.string().nullable(), verified: z.boolean(), reason: z.string().nullable() })
+    .optional(),
 });
 export type RunnerUpdateSettings = z.infer<typeof RunnerUpdateSettingsSchema>;
 export const SetRunnerUpdateSettingsRequestSchema = z.object({ paused: z.boolean() });

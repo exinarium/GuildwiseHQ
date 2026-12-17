@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router';
 import { useInterests } from './api/queries/interests.ts';
-import { useProjects } from './api/queries/projects.ts';
+import { useSetupChecklist } from './api/queries/setup.ts';
 import { DevOnly } from './components/DevOnly.tsx';
 import { RequireAuth } from './components/Layout.tsx';
 import { PlatformShell } from './components/platform/PlatformShell.tsx';
@@ -10,12 +11,12 @@ import { PullRequests } from './components/pull-requests/PullRequestsPage.tsx';
 import { RouteError } from './components/RouteError.tsx';
 import { PageSkeleton } from './components/ui.tsx';
 import { ext } from './extension/index.ts';
-import { getLastProjectKey } from './lib/lastProject.ts';
 import { RELEASES_PATH } from './lib/paths.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Agents } from './pages/Agents.tsx';
 import { Archive } from './pages/Archive.tsx';
 import { Automations } from './pages/Automations.tsx';
+import { AiSignIn } from './pages/ai-signin/AiSignIn.tsx';
 import { Backlog } from './pages/Backlog.tsx';
 import { Board } from './pages/Board.tsx';
 import { BoardroomList } from './pages/Boardroom.tsx';
@@ -32,10 +33,12 @@ import { DeskActionConfirm } from './pages/DeskActionConfirm.tsx';
 import { DiscoveryList } from './pages/Discovery.tsx';
 import { DiscoverySession } from './pages/DiscoverySession.tsx';
 import { DocumentsList, DocumentView } from './pages/Documents.tsx';
+import { DeskHistory } from './pages/desk/DeskHistory.tsx';
 import { ForgotPassword } from './pages/ForgotPassword.tsx';
 import { FormBuilderPage } from './pages/FormBuilderPage.tsx';
 import { Forms } from './pages/Forms.tsx';
 import { Help, PlatformHelp } from './pages/Help.tsx';
+import { Home } from './pages/Home.tsx';
 import { IntakeNew, IntakeView } from './pages/Intake.tsx';
 import { BatchView } from './pages/IntakeBatch.tsx';
 import { Integrations, IntegrationsIndex } from './pages/Integrations.tsx';
@@ -52,6 +55,7 @@ import { OrgDesigner } from './pages/OrgDesigner.tsx';
 import { OrgProviders } from './pages/OrgProviders.tsx';
 import { OrgSettings } from './pages/OrgSettings.tsx';
 import { OwnershipTransfer } from './pages/OwnershipTransfer.tsx';
+import { Pair } from './pages/Pair.tsx';
 import { PersonaChat } from './pages/PersonaChat.tsx';
 import { Phase } from './pages/Phase.tsx';
 import { PlatformTeamDesk } from './pages/PlatformTeamDesk.tsx';
@@ -76,18 +80,25 @@ import { Releases } from './pages/Releases.tsx';
 import { ResearchTab } from './pages/ResearchTab.tsx';
 import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
+import { SettingsTools } from './pages/SettingsTools.tsx';
+import { SetupHub } from './pages/SetupHub.tsx';
+import { StartDevices } from './pages/StartDevices.tsx';
+import { Devices } from './pages/settings/Devices.tsx';
+import { Team } from './pages/Team.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
 import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
 import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
 import { Workstations } from './pages/Workstations.tsx';
 
-function Home() {
-  const projects = useProjects();
-  if (projects.isPending) return <PageSkeleton label="Loading" />;
-  const last = getLastProjectKey();
-  const key = projects.data?.find((p) => p.key === last)?.key ?? projects.data?.[0]?.key;
-  return <Navigate to={key ? `/p/${key}/board` : '/projects'} replace />;
+/**
+ * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else gets Home.
+ */
+export function RootRedirect({ children }: { children?: ReactNode }) {
+  const setup = useSetupChecklist();
+  if (setup.isPending) return <PageSkeleton label="Loading" />;
+  if (setup.data?.hub?.landOnStart) return <Navigate to="/start" replace />;
+  return <>{children ?? <Home />}</>;
 }
 
 /**
@@ -118,6 +129,8 @@ export const routes = [
   { path: '/reset-password/:token', element: <ResetPassword />, errorElement: <RouteError /> },
   // R17-2: the mailed "Lost your authenticator?" link (the token is in the fragment)
   { path: '/recover-2fa', element: <RecoverTwoFactor />, errorElement: <RouteError /> },
+  // C4: a phone opening the code shown on the computer (the token is in the fragment)
+  { path: '/pair', element: <Pair />, errorElement: <RouteError /> },
   { path: '/invite/:token', element: <AcceptInvite />, errorElement: <RouteError /> },
   // S-B1: the page a notification button opens; it signs the person in first and applies nothing until they press the button
   { path: '/m/desk/:token', element: <DeskActionConfirm />, errorElement: <RouteError /> },
@@ -125,7 +138,8 @@ export const routes = [
     element: <RequireAuth />,
     errorElement: <RouteError />,
     children: [
-      { path: '/', element: <Home /> },
+      { path: '/', element: <RootRedirect /> },
+      { path: '/home', element: <Navigate to="/" replace /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
       { path: '/p/:projectKey/board', element: <Board /> },
@@ -158,6 +172,7 @@ export const routes = [
       { path: '/cards/:ref', element: <CardDetail /> },
       { path: '/projects', element: <Projects /> },
       { path: '/projects/:id/settings', element: <ProjectSettings /> },
+      { path: '/team', element: <Team /> },
       { path: '/agents', element: <Agents /> },
       { path: '/hr', element: <Agents /> },
       { path: '/metrics', element: <Metrics /> },
@@ -171,8 +186,12 @@ export const routes = [
       { path: '/workstations/:id/integrations', element: <Integrations /> },
       { path: '/workstations/:id/approvals', element: <WorkstationApprovals /> },
       { path: '/integrations', element: <IntegrationsIndex /> },
+      { path: '/start/ai', element: <AiSignIn /> },
       { path: '/settings', element: <Settings /> },
       { path: '/settings/vaults', element: <Vaults /> },
+      { path: '/settings/tools', element: <SettingsTools /> },
+      { path: '/settings/devices', element: <Devices /> },
+      { path: '/start/devices', element: <StartDevices /> },
       { path: '/settings/capabilities', element: <Capabilities /> },
       { path: '/persona-chats/:id', element: <PersonaChat /> },
       { path: '/settings/providers', element: <OrgProviders /> },
@@ -181,6 +200,8 @@ export const routes = [
       { path: '/org-transfer/:id', element: <OwnershipTransfer /> },
       { path: '/admin', element: <Navigate to="/settings/org" replace /> },
       { path: '/desk', element: <Desk /> },
+      { path: '/desk/history', element: <DeskHistory /> },
+      { path: '/desk/:id', element: <Desk /> },
       {
         path: RELEASES_PATH,
         element: (
@@ -212,6 +233,12 @@ export const routes = [
       { path: '/intake/batches/:id', element: <BatchView /> },
       { path: '/intake/:id', element: <IntakeView /> },
     ],
+  },
+  // The setup hub: signed in, but in its own first-run frame (no shell).
+  {
+    element: <RequireAuth bare />,
+    errorElement: <RouteError />,
+    children: [{ path: '/start', element: <SetupHub /> }],
   },
   {
     element: <RequireAuth platform />,

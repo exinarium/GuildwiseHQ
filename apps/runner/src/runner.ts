@@ -58,13 +58,19 @@ import {
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
+  type InstallableRuntime,
   type IntegrationKindId,
   type IpcRpcResponse,
   isKeyScope,
+  LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
+  MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
   normalizeRemoteUrl,
+  OFFICE_ONLY_CAPABILITY,
+  OFFICE_ONLY_ERROR,
+  officeRefusal,
   PACK_AUTHORING_CAPABILITY,
   PACK_CREDENTIALS_BOUND_CAPABILITY,
   PACK_SCRIPT_GATE_CAPABILITY,
@@ -130,6 +136,8 @@ import {
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
   shiftLimitSourceOf,
+  TOOL_MANAGER_CAPABILITY,
+  TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
@@ -208,7 +216,7 @@ import {
   ciSecretReleaseOf,
   ciSecretSameSlot,
 } from './ci/secrets.ts';
-import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
+import { CodexRuntimeConfigSchema, loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
@@ -234,6 +242,7 @@ import {
 } from './devops/request-folders.ts';
 import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
+import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
@@ -253,6 +262,7 @@ import {
 import { appRepos } from './forge/app-repos.ts';
 import { LiveOnce, postCommitStatus } from './forge/commit-status.ts';
 import { recheckFile, touchRecheck } from './forge/connect.ts';
+import { accessFacts, applyAccessChange, fileAccessStore } from './forge/github-access.ts';
 import {
   branchRulesFor,
   FileStatusTokenStore,
@@ -263,6 +273,8 @@ import {
   gitConnections,
 } from './forge/index.ts';
 import { listMergedPrs, listOpenPrs } from './forge/list-prs.ts';
+import { ensurePrivateGh, privateGhPaths } from './forge/private-gh.ts';
+import { bindRepoLimit, boundCommitAs } from './forge/repo-limit.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
@@ -279,7 +291,9 @@ import {
   appIdentityWire,
   NO_IDENTITY_WIRE,
   resolveCommitIdentity,
+  setGitHubIdentity,
 } from './git/identity.ts';
+import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
 import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
@@ -300,10 +314,17 @@ import { GraphService } from './graph/service.ts';
 import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
+import {
+  detectOwnSignIns,
+  FOUND_HINT_FILE,
+  type FoundSignIns,
+  readFoundHint,
+} from './integrations/ai-found.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './integrations/claude-store.ts';
 import { type AdapterEnv, type IntegrationAdapter, IntegrationService } from './integrations/index.ts';
 import { IntegrationPoller } from './integrations/poll.ts';
 import type { LoginSpawner } from './integrations/pty.ts';
+import { type InstallResult, installRuntime } from './integrations/runtime-install.ts';
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
@@ -356,6 +377,8 @@ import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
 import { RepoCloner } from './repo/clone.ts';
 import { RepoCreator } from './repo/create.ts';
+import { LocalRepoCreator } from './repo/local.ts';
+import { RepoMover } from './repo/move.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
@@ -388,7 +411,7 @@ import {
   ShiftSupervisor,
   type SupervisorDeps,
 } from './shifts/supervisor.ts';
-import { writeShims } from './shims.ts';
+import { selfCommand, writeShims } from './shims.ts';
 import { insideRoot, type PrepareExec, prepareRelease, RELEASE_PREP_DIR } from './signing/release-prepare.ts';
 import {
   ArtefactIndex,
@@ -398,6 +421,8 @@ import {
 } from './signing/release-sign.ts';
 import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
+import { InstalledStore } from './toolbox/installed.ts';
+import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
 import {
   CHANGED_SINCE_APPROVAL,
@@ -432,6 +457,7 @@ import {
   createUserInstaller,
   installerExecutor,
   toolchainsRoot,
+  type UserInstaller,
 } from './toolchain/user-install.ts';
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
@@ -643,6 +669,8 @@ export class Runner {
   private readonly outboundDelivery: OutboundDelivery;
   private readonly journeyWebhook: JourneyWebhookCaller;
   readonly repoCreator: RepoCreator;
+  readonly localRepoCreator: LocalRepoCreator;
+  readonly repoMover: RepoMover;
   readonly repoCloner: RepoCloner;
   /** The project graph: indexes repositories into the project vault and answers `aom graph` (docs/design/project-graphs.md). */
   readonly graph: GraphService;
@@ -837,6 +865,14 @@ export class Runner {
     setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
     // D1: the runner's private merge repositories (the only place it merges and pushes from)
     setMergeRepoRoot(join(this.paths.root, MERGE_REPO_DIR));
+    // GWP-247: where the team may work on GitHub (kept on this computer) and the runner's own gh
+    bindRepoLimit(
+      fileAccessStore(this.paths.root),
+      hostname(),
+      privateGhPaths(this.paths.root),
+      process.env.VITEST ? undefined : selfCommand('aom-runner'),
+    );
+    setGitHubIdentity(() => boundCommitAs());
     // the merge repository's ssh command (lazy: forgeEnv is assigned further down)
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
@@ -1441,6 +1477,19 @@ export class Runner {
       repoRoots: () => this.opts.config.repoRoots,
     });
     this.outbound = new OutboundExecutor({ dir: this.paths.outbound, adapters: this.external });
+    setLocalOriginsRoot(this.paths.root);
+    this.localRepoCreator = new LocalRepoCreator({
+      dir: this.paths.outbound,
+      repoRoots: () => this.opts.config.repoRoots,
+      afterClone: () => this.rescan(),
+    });
+    this.repoMover = new RepoMover({
+      dir: this.paths.outbound,
+      dataDir: this.paths.root,
+      findRepo: (n) => this.findRepo(n),
+      afterMove: () => this.rescan(),
+      ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
+    });
     this.repoCreator = new RepoCreator({
       dir: this.paths.outbound,
       repoRoots: () => this.opts.config.repoRoots,
@@ -1540,7 +1589,8 @@ export class Runner {
       }
       if (this.onWelcomeSecurity(w.requireSignedRunners === true)) return;
       // easy-runner-setup: a runner that never ran setup says so with the exact command
-      if (setupPending(this.authority.policy()))
+      // office work only asks none of the first-time questions (no sandbox, Docker, toolchains or repositories to choose)
+      if (this.opts.config.mode !== 'office' && setupPending(this.authority.policy()))
         this.approvals.needStep({
           key: 'setup',
           kind: 'setup',
@@ -1555,20 +1605,24 @@ export class Runner {
           this.log.warn(`could not keep the setup offers: ${String(err)}`);
         }
       this.serverFeatures = new Set(w.features ?? []);
-      this.reportDevopsState();
+      // office work only: no DevOps engineer, git, toolchains, run environments, worktree sweep or role smoke test here
+      if (!this.office) this.reportDevopsState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
       void this.storage.reportDirect().catch(() => undefined);
       void this.storage.sweepStaging().catch(() => undefined);
       this.reportCapabilities();
-      void this.reportGit(true);
+      if (!this.office) void this.reportGit(true);
       void this.reportIntegrations(true);
-      void this.reportOrgFolders();
+      if (!this.office) void this.reportOrgFolders();
       this.reportMcpServers(true);
-      this.reportToolchains(true);
+      if (!this.office) {
+        this.reportToolchains(true);
+        this.reportTools();
+      }
       this.reportUpdate();
-      this.runs.reportAll();
+      if (!this.office) this.runs.reportAll();
       opts.onConnected?.();
       opts.onRunnerPin?.(w.runnerPin?.version ?? null);
       this.approvals.publish(true);
@@ -1576,8 +1630,10 @@ export class Runner {
       this.writeStatus(true);
       // the first connection of this process starts the readiness log; a reconnect keeps what was recorded
       if (!this.readiness.snapshot().connectedAt) this.readiness.connected();
-      this.scheduleStartupSweep();
-      void this.roleSmokeOnce();
+      if (!this.office) {
+        this.scheduleStartupSweep();
+        void this.roleSmokeOnce();
+      }
     });
     this.client.on('disconnected', () => {
       this.writeStatus(false);
@@ -1660,7 +1716,88 @@ export class Runner {
       touchRecheck: () => touchRecheck(this.paths.secrets),
       sealKey: (name) => this.keys.deriveFileKey(name),
       apps: this.appBroker(),
+      runnerUserMode: () => this.authority.policy().runnerUser?.mode ?? 'current',
+      foundSignIns: () => this.foundSignIns(),
+      installRuntime: (kind) => this.installRuntimeFromApp(kind),
     };
+  }
+
+  /**
+   * Sign-ins of the logged-in user found on this computer ("Use this"). Dedicated runner user: the hint file the installer
+   * or the Guildwise app wrote. Current user: the CLIs' own status commands (never a credential file).
+   */
+  private async foundSignIns(): Promise<FoundSignIns> {
+    const now = new Date();
+    if ((this.authority.policy().runnerUser?.mode ?? 'current') === 'dedicated')
+      return readFoundHint(join(this.paths.root, FOUND_HINT_FILE), now);
+    if (realClaudeBlocked()) return {};
+    const cfg = this.freshConfig();
+    return detectOwnSignIns(
+      this.exec,
+      {
+        claude: cfg.runtimes['claude-code'].bin,
+        codex: detectCodex(cfg.runtimes.codex, { blocked: false }),
+      },
+      now,
+    );
+  }
+
+  /**
+   * \`integration.install\`: installs Claude Code or Codex for the runner user (\`runtime-install.ts\`), points the runtime at
+   * the new program and registers Codex at once (it was not registered at start because it was missing).
+   */
+  private async installRuntimeFromApp(kind: InstallableRuntime): Promise<InstallResult> {
+    const r = await installRuntime(kind, {
+      exec: this.exec,
+      home: homedir(),
+      nodePath: process.execPath,
+      forbiddenRoots: [this.opts.toolchainsRoot ?? toolchainsRoot()],
+    });
+    if (!r.ok) {
+      this.log.warn(`runtime install of ${kind} failed: ${r.reason}`);
+      return r;
+    }
+    this.log.info(`runtime install of ${kind} finished`, { bin: r.bin });
+    try {
+      const cfg = this.freshConfig();
+      if (kind === 'claude-code')
+        saveConfig(this.paths.config, {
+          ...cfg,
+          runtimes: { ...cfg.runtimes, 'claude-code': { ...cfg.runtimes['claude-code'], bin: r.bin } },
+        });
+      else {
+        const next = {
+          ...cfg,
+          runtimes: {
+            ...cfg.runtimes,
+            codex: { ...(cfg.runtimes.codex ?? CodexRuntimeConfigSchema.parse({})), bin: r.bin },
+          },
+        };
+        saveConfig(this.paths.config, next);
+        if (!this.adapters.has('codex')) {
+          const late = buildAdapters(
+            next,
+            this.paths,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {
+              store: this.providers,
+              onModelsChanged: () => void this.reportRuntimes(),
+            },
+            { codex: this.codexAccounts },
+          ).get('codex');
+          if (late) this.adapters.set('codex', late);
+        }
+      }
+    } catch (err) {
+      this.log.warn(
+        `runtime install of ${kind}: could not register the program (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+    await this.reportRuntimes();
+    return r;
   }
 
   private appTokens: AppTokenBroker | undefined;
@@ -1978,17 +2115,25 @@ export class Runner {
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
     if (this.opts.pdfRepair ?? !process.env.VITEST) this.repairPdfRenderer();
+    // GWP-247: an installed runner without the pinned gh gets it in the background (sign-in retries it too)
+    if (!process.env.VITEST)
+      void ensurePrivateGh(this.paths.root, {}, (l) => this.log.info(l))
+        .then((r) => {
+          if (!r.ok) this.log.info(`GitHub sign-in tool not installed yet: ${r.detail}`);
+        })
+        .catch((err) => this.log.warn(`could not install GitHub's sign-in tool: ${String(err)}`));
     // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
     // (an empty .git/commondir would make the scan drop the clone)
-    await sweepThenScan({
-      repoRoots: this.opts.config.repoRoots,
-      killOrphans: () => killOrphanSessions(this.paths.root),
-      scan: () => this.scan(),
-      log: this.log,
-    });
+    if (!this.office)
+      await sweepThenScan({
+        repoRoots: this.opts.config.repoRoots,
+        killOrphans: () => killOrphanSessions(this.paths.root),
+        scan: () => this.scan(),
+        log: this.log,
+      });
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
-    {
+    if (!this.office) {
       const store = tipStore();
       if (store) {
         // R3-B1: sessions an earlier runner process left running are killed first, so none writes after the recovery
@@ -2044,10 +2189,45 @@ export class Runner {
     this.sweepSessionSettingsDirs('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
+    // Office work only: no run environments, Docker, post-merge checkouts, vault clones, CI services, repository rescans
+    // or git sign-in markers (the computer has no git, no files and no shell for agents).
+    if (!this.office) await this.startCodeWork();
+    this.client.start();
+    this.approvals.start();
+    this.sync.start(this.opts.syncIntervalMs);
+    // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
+    const m = setInterval(() => {
+      this.reportMcpServers(false);
+      // office work only: no Claude Code, Codex or Gemini CLI here, so no login or usage to probe
+      if (this.office) return;
+      void this.probeAccountLogins();
+      void this.probeAuth();
+      void this.probeUsage();
+      // a login made in a terminal or a limit that has reset: the registries notice and report it
+      this.codexAccounts.poll();
+      this.geminiAccounts.poll();
+    }, this.opts.minuteMs ?? 60_000);
+    m.unref();
+    this.timers.push(m);
+    if (!this.office) this.startGitWatch();
+    this.writeStatus(false);
+  }
+
+  /** Office work only: the computer runs no code work (no git, no files, no shell, no sandbox, no DevOps). */
+  private get office(): boolean {
+    return this.opts.config.mode === 'office';
+  }
+
+  /** Test hook: which code-work services this process started (none in office mode). */
+  readonly codeWorkStarted = { runs: false, vaults: false, ci: false, rescan: false, gitWatch: false };
+
+  /** The start-up of everything a full (code) workstation runs: run environments, vaults, CI, the repository rescan. */
+  private async startCodeWork(): Promise<void> {
     await this.runs
       .adopt()
       .catch((err) => this.log.warn(`could not re-adopt run environments: ${String(err)}`));
     this.runs.start();
+    this.codeWorkStarted.runs = true;
     // images and containers a crashed post-merge image build left behind (only when Docker is allowed here)
     if (localRunDockerOff(this.authority.policy()).length === 0)
       void cleanupLeftovers(defaultDockerCli()).catch((err) =>
@@ -2061,29 +2241,21 @@ export class Runner {
       })
       .catch((err) => this.log.warn(`post-merge checkout sweep failed: ${String(err)}`));
     this.vaults.start();
+    this.codeWorkStarted.vaults = true;
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
     // CI services a crash left behind go before the first ci.run can arrive; every run waits for this sweep
     void this.ciExec.prepare();
-    this.client.start();
-    this.approvals.start();
-    this.sync.start(this.opts.syncIntervalMs);
+    this.codeWorkStarted.ci = true;
     const t = setInterval(() => void this.rescan(), this.opts.rescanMs ?? 600_000);
     t.unref();
     this.timers.push(t);
-    // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
-    const m = setInterval(() => {
-      this.reportMcpServers(false);
-      void this.probeAccountLogins();
-      void this.probeAuth();
-      void this.probeUsage();
-      // a login made in a terminal or a limit that has reset: the registries notice and report it
-      this.codexAccounts.poll();
-      this.geminiAccounts.poll();
-    }, this.opts.minuteMs ?? 60_000);
-    m.unref();
-    this.timers.push(m);
-    // `aom-runner git-connect` touches a marker file: report the new git status without waiting for the rescan.
+    this.codeWorkStarted.rescan = true;
+  }
+
+  /** `aom-runner git-connect` touches a marker file: report the new git status without waiting for the rescan. */
+  private startGitWatch(): void {
+    this.codeWorkStarted.gitWatch = true;
     const g = setInterval(() => {
       try {
         const m = statSync(recheckFile(this.paths.secrets)).mtimeMs;
@@ -2103,7 +2275,6 @@ export class Runner {
     }, 10_000);
     g.unref();
     this.timers.push(g);
-    this.writeStatus(false);
   }
 
   /** Tells the server which relay integrations this workstation serves (ids and kind only); replaces the previous set. */
@@ -2682,7 +2853,9 @@ export class Runner {
       // Run a branch needs process groups and /proc or ps: not on native Windows. Test environments for cards (`runs:3`) are
       // for real testers: the mock runtime (CI, demos) runs no tests, so its cards keep the plain test step.
       capabilities: [
-        ...(platform() === 'win32'
+        // Office work only: no run environments, and the server is told this computer takes no code work.
+        ...(this.opts.config.mode === 'office' ? [OFFICE_ONLY_CAPABILITY] : []),
+        ...(platform() === 'win32' || this.opts.config.mode === 'office'
           ? []
           : this.opts.config.runtimes.mock?.enabled
             ? ['runs:1', 'runs:2']
@@ -2709,6 +2882,7 @@ export class Runner {
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
         RELEASE_SHIP_CAPABILITY,
+        LOCAL_REPO_CAPABILITY,
         RELEASE_REF_CLEANUP_CAPABILITY,
         // The runner runs the project's confirmed checks (lint, format, typecheck) at `aom handoff`
         CHECKS_CAPABILITY,
@@ -2768,6 +2942,8 @@ export class Runner {
         MENTION_WORK_CAPABILITY,
         // Runs the turns of discovery and boardroom sessions (`chat.start.session`) and indexes the capability registry.
         SESSION_TURNS_CAPABILITY,
+        // The tool manager: trusted list, organization policy and one Desk request per tool (`tool.request`, `tools.report`).
+        TOOL_MANAGER_CAPABILITY,
         // A session turn may call the `aom session ...` verbs (the facilitator's questions, notes, proposals and drafts).
         SESSION_VERBS_CAPABILITY,
         // A boardroom turn may call the `aom board ...` verbs (whiteboard notes, the Chair's speaker choice, the minutes).
@@ -2889,7 +3065,11 @@ export class Runner {
           hosts[p.repo.kind] = list;
         }
       }
-      const connections = await gitConnections(this.forgeEnv, hosts);
+      const access = fileAccessStore(this.paths.root).read();
+      const connections = (await gitConnections(this.forgeEnv, hosts)).map((c) => {
+        const facts = c.provider === 'github' ? accessFacts(access, c.host) : undefined;
+        return facts ? { ...c, access: facts } : c;
+      });
       const statusTokens = (this.forgeEnv.statusTokens?.list() ?? []).map((t) => t.key).sort();
       const key = JSON.stringify([connections.map(({ checkedAt: _c, ...c }) => c), statusTokens]);
       if (!force && key === this.lastGit) return;
@@ -3147,6 +3327,8 @@ export class Runner {
   private async ensureEnv(payload: EnvEnsurePayload, opts: EnsureEnvOpts = {}) {
     // R18-S: Docker only where granted locally, whatever the server's access says
     const p = localEnvEnsure(this.authority.policy(), payload);
+    // the organization's tool policy as last sent, so `aom toolchain ensure` from a shift follows it too
+    if (p.toolPolicy && p.orgId) this.orgToolPolicies.set(p.orgId, p.toolPolicy);
     // tool-pin-lib B3: one env.ensure at a time on this computer (the folders are shared); a queued one says so (N2)
     return withEnsureLock(
       () => this.ensureEnvLocked(p, opts, ensureEnvironment),
@@ -3241,9 +3423,17 @@ export class Runner {
       ),
       guard: { roots: allGuarded(g), before, exclude: Object.values(g.exclude ?? {}).flat() },
     });
+    const toolManager =
+      p.toolPolicy && p.orgId
+        ? {
+            manager: this.toolManager(userInstaller, tcRoot),
+            ctx: { projectId: p.projectId, orgId: p.orgId, policy: p.toolPolicy },
+          }
+        : null;
     try {
       return await run(p, {
         exec,
+        ...(toolManager ? { toolManager } : {}),
         ...(opts.approvedActions ? { approvedActions: opts.approvedActions } : {}),
         ...(opts.toolDownloadsOk ? { toolDownloadsOk: true } : {}),
         ...(depsExec ? { depsExec } : {}),
@@ -3310,6 +3500,97 @@ export class Runner {
     }
   }
 
+  /** What this computer decides for tool installs: Strict, a setup that is not finished, or Balanced (= Standard). */
+  private toolLevel(): ComputerLevel {
+    const policy = this.authority.policy();
+    if (setupPending(policy)) return 'setup';
+    return profileOf(policy) === 'strict' ? 'strict' : 'balanced';
+  }
+
+  private toolStoreInst: InstalledStore | undefined;
+
+  /** The one store of installed tools and tool requests of this runner (one instance, so writes never race). */
+  private toolStore(): InstalledStore {
+    if (!this.toolStoreInst) {
+      const store = new InstalledStore(join(this.paths.root, 'tools.json'));
+      store.onChange = () => this.reportTools();
+      this.toolStoreInst = store;
+    }
+    return this.toolStoreInst;
+  }
+
+  /** `tools.report`: what is installed, installing or failed, for Settings > Tools. Ids and versions only. */
+  private reportTools(): void {
+    if (!this.serverFeatures.has(TOOL_POLICY_FEATURE)) return;
+    this.client.send('tools.report', { tools: this.toolStore().report(MAX_TOOLS_REPORTED) });
+  }
+
+  /** The tool manager over the one installer of this run; its records live in `tools.json` in the runner's folder. */
+  private toolManager(installer: UserInstaller, root: string): ToolManager {
+    return new ToolManager({
+      store: this.toolStore(),
+      installer,
+      root,
+      platform: this.platform(),
+      arch: process.arch,
+      level: () => this.toolLevel(),
+      raise: async (req) => {
+        this.client.send('tool.request', {
+          requestId: req.requestId,
+          projectId: req.ctx.projectId,
+          orgId: req.ctx.orgId,
+          ...(req.ctx.cardId ? { cardId: req.ctx.cardId } : {}),
+          ...(req.ctx.agentId ? { agentId: req.ctx.agentId } : {}),
+          ...(req.ctx.shiftId ? { shiftId: req.ctx.shiftId } : {}),
+          toolId: req.need.id,
+          label: req.label.slice(0, 80),
+          version: req.version.slice(0, 40),
+          sizeBytes: req.sizeBytes,
+          onList: req.onList,
+          needsPasskey: req.needsPasskey,
+          ...(req.need.why ? { why: req.need.why.slice(0, 300) } : {}),
+        });
+        // A tool the computer's level does not let the Desk relay approve waits for a passkey or a local yes: the same
+        // held item as every other local approval (`guildwise-runner approve <id>`, or the approvals page).
+        if (req.needsPasskey) {
+          try {
+            this.approvals.hold({
+              decision: {
+                action: 'hold',
+                kind: 'tool.approve',
+                summary:
+                  `install ${req.label} ${req.version} for the project, in the runner's own folder`.slice(
+                    0,
+                    300,
+                  ),
+                detail: `Tool: ${req.label} ${req.version}\n${req.onList ? 'On the trusted list, with no pinned file for this computer yet.' : 'Not on the trusted list.'} Approving lets the tool's own resolver install it, checksum-checked, into the runner's own folder (never system-wide).`,
+                commandHash: createHash('sha256').update(`tool.approve:${req.requestId}`).digest('hex'),
+              },
+              commandId: req.requestId,
+              replay: { type: 'tool.approve', body: { requestId: req.requestId } },
+            });
+          } catch (err) {
+            this.log.warn(`could not hold the tool request for a local answer: ${String(err)}`);
+          }
+        }
+      },
+      log: (l) => this.log.info(l),
+    });
+  }
+
+  /** `tool.install` / `tool.decline` from the Desk: only a request this runner raised itself is accepted. */
+  private toolAnswer(
+    command: 'tool.install' | 'tool.decline',
+    requestId: string,
+  ): { ok: boolean; detail?: string } {
+    const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
+    if (command === 'tool.decline') return { ok: tm.decline(requestId) !== null };
+    const out = tm.accept(requestId, 'relay');
+    return out.status === 'approved'
+      ? { ok: true }
+      : { ok: false, detail: out.status === 'failed' ? out.detail : out.status };
+  }
+
   /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */
   private async initialCommit(p: RepoInitialCommitPayload): Promise<RepoInitialCommitResult> {
     const repo = await this.findRepo(p.remoteUrlNormalized);
@@ -3353,6 +3634,11 @@ export class Runner {
 
   /** Scans the repoRoots once: project matching sees every clone with a remote, the picker catalog only what may be opened. */
   private async scan(): Promise<void> {
+    // office work only: no repositories are ever looked for or reported (no git, no files)
+    if (this.office) {
+      this.repos = [];
+      return;
+    }
     // review 22-3: a clone inside a folder a DevOps box was given for writing holds box-written config: never registered
     const granted = grantFolders(this.paths.root);
     const all = (await scanAllRepos(this.opts.config.repoRoots)).filter((r) => {
@@ -3484,6 +3770,14 @@ export class Runner {
     switch (msg.type) {
       case 'shift.start': {
         if (this.refusedReason) break;
+        // office work only, defence in depth (the server never sends these): no code, DevOps or non-model-only shift runs here
+        {
+          const office = officeShiftRefusal(this.opts.config.mode, msg);
+          if (office) {
+            this.supervisor.refuseStart(msg.shiftId, office);
+            break;
+          }
+        }
         const urls = msg.kind === 'devops' ? devopsRepoUrls(msg.postAs) : payloadRepoUrls(msg);
         const refused = this.tripwireGate(urls, msg.postAs, 'shift start');
         if (refused) this.supervisor.refuseStart(msg.shiftId, refused);
@@ -3539,6 +3833,15 @@ export class Runner {
           }
         }
         if (this.refusedReason) break;
+        {
+          // office work only, defence in depth (the server never sends these): nothing that needs git, files or a shell
+          const office = officeCommandRefusal(this.opts.config.mode, msg.command);
+          if (office) {
+            this.log.warn(`command ${msg.command} refused: office work only`);
+            this.client.send('command.result', { commandId: msg.commandId, ok: false, error: office });
+            break;
+          }
+        }
         this.runCommandGated(msg.commandId, msg.command, msg.payload);
         break;
       case 'run.follow':
@@ -3693,17 +3996,19 @@ export class Runner {
     if (command === 'env.ensure') {
       // the split for Standard with a folder outside the code folder: the checksum-verified downloads (inside the
       // profile, and independent of the folders) run first; only the rest waits. Strict is unchanged.
-      if (
+      const standardSplit =
         profileOf(policy) === 'standard' &&
         !setupPending(policy) &&
-        outsidePaths(policy, payload, this.freshConfig().repoRoots).length
-      ) {
-        const repos = EnvEnsurePayloadSchema.safeParse(payload);
+        outsidePaths(policy, payload, this.freshConfig().repoRoots).length > 0;
+      const repos = EnvEnsurePayloadSchema.safeParse(payload);
+      // With the organization's tool policy the tool manager decides every tool install first (installs the trusted
+      // ones on Balanced, asks on the Desk for the rest, one item per tool); only the rest of the plan is held.
+      if (standardSplit || (repos.success && repos.data.toolPolicy && repos.data.orgId)) {
         void this.ensureToolsOnly(
           commandId,
           payload,
           repos.success ? depsAllowedFor(policy, repos.data.repos) : [],
-          d,
+          standardSplit ? d : undefined,
         );
         return;
       }
@@ -3848,6 +4153,7 @@ export class Runner {
           : p.access.allowedPaths.map((path) => ({ path, line: `write to ${path}` })),
         ...(opts.ranFirst ? { ranFirst: true } : {}),
         ...(planError ? { planError } : {}),
+        ...(p.toolPolicy && p.orgId ? { toolsByManager: true } : {}),
       });
       this.holdOrAnswer(commandId, {
         decision: held.decision,
@@ -4793,6 +5099,9 @@ export class Runner {
     );
   }
 
+  /** The organization tool policy of each organization, as last sent with an environment preparation. */
+  private readonly orgToolPolicies = new Map<string, NonNullable<EnvEnsurePayload['toolPolicy']>>();
+
   private async toolchainEnsure(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     tool: string,
@@ -4840,6 +5149,10 @@ export class Runner {
           projectId: msg.brief?.project?.id ?? '00000000-0000-4000-8000-000000000000',
           repos,
           access: { allowInstall: true, allowDocker: false, sudo: false, allowedPaths: [] },
+          // the same organization policy as an environment preparation: the manager decides, so this cannot bypass it
+          ...(msg.orgId && this.orgToolPolicies.has(msg.orgId)
+            ? { orgId: msg.orgId, toolPolicy: this.orgToolPolicies.get(msg.orgId) }
+            : {}),
         }),
         {
           toolsOnly: true,
@@ -4864,6 +5177,28 @@ export class Runner {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * Office work only: the local AI key page's calls (null in full mode). The key is sealed here and never sent to the
+   * server; once it is stored the runtimes are reported at once (names and models only), so the server sees the model-only
+   * runtime available without waiting for a reconnect (office mode runs no periodic rescan).
+   */
+  officeWindow(): import('./window/server.ts').OfficeWindowDeps | null {
+    if (this.opts.config.mode !== 'office') return null;
+    return {
+      enterKey: async (input) => {
+        const answer = await enterOfficeKey({ store: this.providers, publicKey: this.keys.publicKey }, input);
+        if (answer.state === 'ok') await this.reportRuntimes();
+        return answer;
+      },
+      state: () => ({
+        pc: hostname(),
+        connected: this.client.isReady,
+        keyStored: this.providers.configured().length > 0,
+        officeReason: this.opts.config.officeReason ?? null,
+      }),
+    };
   }
 
   /** The DevOps requests waiting for a switch of this workstation (Approvals on this computer). */
@@ -5097,6 +5432,15 @@ export class Runner {
       this.log.info(`internet approved for exactly this test-services recipe of ${b.projectId}`);
       return;
     }
+    if (r.replay.type === 'tool.approve') {
+      const { requestId } = r.replay.body as { requestId: string };
+      const out = this.toolManager(
+        createUserInstaller(),
+        this.opts.toolchainsRoot ?? toolchainsRoot(),
+      ).accept(requestId, r.decidedBy === 'passkey' ? 'passkey' : 'local');
+      this.log.info(`tool request ${requestId} answered ${r.decidedBy ?? 'locally'}: ${out.status}`);
+      return;
+    }
     if (r.replay.type === 'ci.secret') {
       const b = r.replay.body as CiSecretRelease;
       new CiSecretApprovals(this.opts.policyDir ?? policyDir()).approve(b);
@@ -5182,6 +5526,13 @@ export class Runner {
   private refuseHeld(r: HeldRecord, reason: string, opts: { denied?: boolean } = {}): void {
     if (r.replay.type === 'chat.start') {
       this.chat.refuseStart(r.replay.body as Extract<ServerToRunner, { type: 'chat.start' }>, reason);
+      return;
+    }
+    if (r.replay.type === 'tool.approve') {
+      const { requestId } = r.replay.body as { requestId: string };
+      this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot()).decline(
+        requestId,
+      );
       return;
     }
     if (r.replay.type === 'shift.start') {
@@ -5834,6 +6185,13 @@ export class Runner {
       } else if (command === 'repo.create') {
         // Failures are answered as `ok:true, result.ok:false`: the server puts them on the desk.
         done(true, await this.repoCreator.run(CommandPayloadSchemas['repo.create'].parse(payload)));
+      } else if (command === 'repo.create_local') {
+        done(
+          true,
+          await this.localRepoCreator.run(CommandPayloadSchemas['repo.create_local'].parse(payload)),
+        );
+      } else if (command === 'repo.move_to_host') {
+        done(true, await this.repoMover.run(CommandPayloadSchemas['repo.move_to_host'].parse(payload)));
       } else if (command === 'repo.clone') {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
         const p = CommandPayloadSchemas['repo.clone'].parse(payload);
@@ -5900,6 +6258,19 @@ export class Runner {
       } else if (command === 'repo.access') {
         // The origin of the clone follows the repository's access method; a failure is an answer, not a command error.
         done(true, await this.repoAccess.run(CommandPayloadSchemas['repo.access'].parse(payload)));
+      } else if (command === 'github.access') {
+        // GWP-247: where the team may work on GitHub and the default owner, kept on this computer
+        const p = CommandPayloadSchemas['github.access'].parse(payload);
+        const host = p.host ?? 'github.com';
+        const r = applyAccessChange(fileAccessStore(this.paths.root), host, {
+          ...(p.limit ? { limit: p.limit } : {}),
+          ...(p.defaultOwner ? { defaultOwner: p.defaultOwner } : {}),
+        });
+        if (!r.ok) throw new Error(r.error);
+        if (r.widened) this.log.info(`GitHub limit on ${host} widened to "${r.entry.limit.mode}"`);
+        this.lastGit = '';
+        await this.reportGit(true);
+        done(true, { ok: true });
       } else if (command === 'git.ssh') {
         const p = CommandPayloadSchemas['git.ssh'].parse(payload);
         const ssh = this.forgeEnv.ssh;
@@ -5925,6 +6296,13 @@ export class Runner {
         done(true, await this.listForgeRepos(CommandPayloadSchemas['forge.repos'].parse(payload)));
       } else if (command === 'org.folder') {
         done(true, await this.applyOrgFolder(CommandPayloadSchemas['org.folder'].parse(payload)));
+      } else if (command === 'tool.install' || command === 'tool.decline') {
+        const { requestId } = CommandPayloadSchemas[command].parse(payload);
+        done(true, this.toolAnswer(command, requestId));
+      } else if (command === 'tool.retry') {
+        const { toolId, projectId } = CommandPayloadSchemas['tool.retry'].parse(payload);
+        const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
+        done(true, { ok: tm.retry(toolId, projectId) });
       } else if (command === 'toolchain.remove') {
         const { name } = CommandPayloadSchemas['toolchain.remove'].parse(payload);
         const removed = this.toolchains.remove(name);
@@ -5936,7 +6314,8 @@ export class Runner {
         command === 'integration.input' ||
         command === 'integration.cancel' ||
         command === 'integration.test' ||
-        command === 'integration.remove'
+        command === 'integration.remove' ||
+        command === 'integration.install'
       ) {
         // Refusals (web turned off, wrong envelope, machine-wide login) are answers: ok:true with a sentence, never a retry.
         done(true, await this.integrations.handle(command, payload));
@@ -6029,4 +6408,68 @@ export class Runner {
       done(false, undefined, err instanceof Error ? err.message : String(err));
     }
   }
+}
+
+/**
+ * Office work only: the reason a shift may not start on this computer, or null. Only business shifts with no worktree on the
+ * model-only runtime run here; code, DevOps and any other runtime are refused with the office explanation.
+ */
+export function officeShiftRefusal(
+  mode: 'full' | 'office',
+  msg: {
+    kind: string;
+    worktree: unknown;
+    agent: { runtime: string; isDevops: boolean };
+  },
+): string | null {
+  if (mode !== 'office') return null;
+  if (msg.worktree || msg.kind === 'devops' || msg.agent.isDevops || msg.agent.runtime !== 'direct-model')
+    return `${OFFICE_ONLY_ERROR}: ${officeRefusal('code_role').body}`;
+  return null;
+}
+
+/**
+ * The commands an office-only computer never runs: everything that needs git, a repository, a vault clone, files, a run
+ * environment, a toolchain or a shell. Provider keys, packs, integrations, storage, limits and runner updates still run.
+ */
+export const OFFICE_REFUSED_COMMANDS: readonly string[] = [
+  'repo.',
+  'repos.',
+  'vault.',
+  'run.',
+  'env.',
+  'worktree.',
+  'worktrees.',
+  'finalize.',
+  'branch.',
+  'git.',
+  'forge.',
+  'pr_review.',
+  'release.',
+  'toolchain.',
+  // the tool manager's answers and retries (`tool.install`, `tool.decline`, `tool.retry`): no toolchains here
+  'tool.',
+  'deploy.',
+  'recipe.',
+  'ci.',
+  'postmerge.',
+  'graph.',
+  'rights.',
+  'org.folder',
+];
+
+/** Office work only: the reason a server command may not run on this computer, or null. */
+export function officeCommandRefusal(mode: 'full' | 'office', command: string): string | null {
+  if (mode !== 'office') return null;
+  if (!OFFICE_REFUSED_COMMANDS.some((p) => (p.endsWith('.') ? command.startsWith(p) : command === p)))
+    return null;
+  return `${OFFICE_ONLY_ERROR}: ${officeRefusal(command.startsWith('repo') ? 'repository' : 'code_project').body}`;
+}
+
+/**
+ * Office work only: the start-up work this computer skips. It has no repositories, vault clones, sandbox, toolchains,
+ * Docker, run environments or DevOps engineer, so none of their scans, sweeps, probes or reports run.
+ */
+export function officeSkips(mode: 'full' | 'office'): boolean {
+  return mode === 'office';
 }

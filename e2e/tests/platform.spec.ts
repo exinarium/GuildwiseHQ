@@ -14,7 +14,7 @@ test('the platform administrator is held at the two-factor setup, then lands in 
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
   // no work shell: the setup comes first
   await page.getByLabel('Your password').fill(SUPER.password);
@@ -41,7 +41,7 @@ test('signing in again needs a code; a wrong one is refused', async ({ page }) =
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill('000000');
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page.getByRole('alert').first()).toBeVisible();
@@ -58,7 +58,7 @@ test('invites a new organization, the invitee starts it, and the platform suspen
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);
@@ -81,6 +81,9 @@ test('invites a new organization, the invitee starts it, and the platform suspen
   await op.getByLabel('Password', { exact: true }).fill(NEWORG.password);
   await op.getByLabel('Confirm password').fill(NEWORG.password);
   await op.getByRole('button', { name: /start|create|continue|accept/i }).click();
+  // a new organization with no project lands on the setup hub (no shell there): open the shell explicitly
+  await expect(op).toHaveURL(/\/start$/);
+  await op.goto('/desk');
   await expect(op.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(op.getByTestId('org-label')).toContainText(NEWORG.org);
 
@@ -121,7 +124,7 @@ test('an invitee starts an organization with the Business view as default: deliv
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);
@@ -146,6 +149,8 @@ test('an invitee starts an organization with the Business view as default: deliv
   await op.getByLabel('Password', { exact: true }).fill(BIZORG.password);
   await op.getByLabel('Confirm password').fill(BIZORG.password);
   await op.getByRole('button', { name: /start|create|continue|accept/i }).click();
+  await expect(op).toHaveURL(/\/start$/);
+  await op.goto('/desk');
   await expect(op.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(op.getByTestId('org-label')).toContainText(BIZORG.org);
 
@@ -157,8 +162,10 @@ test('an invitee starts an organization with the Business view as default: deliv
   );
   expect(created?.payload.mode).toBe('business');
 
-  // no Releases nav entry; Ask for technical help stays; direct URLs show a gentle note, not "not available"
-  await expect(op.getByTestId('nav-releases')).toHaveCount(0);
+  // no Releases entry (Settings > More pages); Ask for technical help stays; direct URLs show a gentle note, not "not available"
+  await op.goto('/settings');
+  await expect(op.getByTestId('more-pages')).toBeVisible();
+  await expect(op.getByTestId('settings-link-releases')).toHaveCount(0);
   await expect(op.getByTestId('ask-devops-button')).toBeVisible();
   for (const url of ['/delivery/releases', '/deploys']) {
     await op.goto(url);
@@ -200,7 +207,7 @@ test('the Videos tab shows each video worker version and flags an older or unver
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);

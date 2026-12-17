@@ -7,9 +7,11 @@ import {
   type SetupChecklist,
   type SetupStep,
 } from '@aom/shared';
+import { INSTALLER_PROGRESS_WINDOW_MS, installerSessionState } from '../commands/installer.ts';
 import type { Ctx } from '../context.ts';
-import { one } from '../db/sql.ts';
+import { one, type Row, rows } from '../db/sql.ts';
 import { effectiveViewOf } from '../orgs/mode.ts';
+import { buildSetupHub, type HubComputer, type SetupHubFacts } from './setup-hub.ts';
 
 export interface SetupFacts {
   business: boolean;
@@ -52,7 +54,7 @@ export async function getSetupChecklist(
         userId,
       ])
     )?.d === true;
-  if (role === null) return { steps: [], doneCount: 0, complete: false, dismissed };
+  if (role === null) return { steps: [], doneCount: 0, complete: false, dismissed, hub: null };
   const manager = isOrgManager({ orgRole: role });
   const org = await one<{ plan: string; features: unknown }>(
     ctx.pool,
@@ -131,7 +133,9 @@ export async function getSetupChecklist(
     [orgId],
   ));
 
-  return summarize(
+  const hub = buildSetupHub(await hubFacts(ctx, userId, orgId), { userId, manager, business });
+
+  const checklist = summarize(
     buildSetupSteps({
       business,
       manager,
@@ -147,6 +151,123 @@ export async function getSetupChecklist(
     }),
     dismissed,
   );
+  return { ...checklist, hub };
+}
+
+/** The facts the setup hub reads. Raw rows stay here; `buildSetupHub` copies out labels only. */
+async function hubFacts(ctx: Ctx, userId: string, orgId: string): Promise<SetupHubFacts> {
+  const computers: HubComputer[] = (
+    await rows(
+      ctx.pool,
+      `SELECT w.id, w.name, w.user_id, w.connected, w.runtimes, w.git_connections FROM workstations w
+         JOIN org_members om ON om.user_id = w.user_id AND om.org_id = $1 AND om.status = 'active'
+        WHERE w.status = 'active'
+        ORDER BY (w.user_id = $2) DESC, w.connected DESC, w.last_seen_at DESC NULLS LAST, w.id
+        LIMIT 20`,
+      [orgId, userId],
+    )
+  ).map((r) => ({
+    id: r.id,
+    name: String(r.name ?? ''),
+    userId: r.user_id,
+    connected: r.connected === true,
+    runtimes: Array.isArray(r.runtimes) ? r.runtimes : [],
+    gitConnections: Array.isArray(r.git_connections) ? r.git_connections : [],
+  }));
+
+  let checksPassed: number | null = null;
+  if (computers[0]) {
+    const s = await one<{ steps: Row[] }>(
+      ctx.pool,
+      `SELECT i.steps FROM installer_sessions i JOIN pairing_codes c ON c.id = i.pairing_code_id
+        WHERE c.workstation_id = $1 AND i.finished_at IS NOT NULL ORDER BY i.finished_at DESC LIMIT 1`,
+      [computers[0].id],
+    );
+    if (s) checksPassed = doctorOk(s.steps);
+  }
+
+  const now = ctx.clock.now();
+  let installer: SetupHubFacts['installer'] = null;
+  const i = await one(
+    ctx.pool,
+    `SELECT i.*, c.used_at, w.name AS workstation_name FROM installer_sessions i
+       LEFT JOIN pairing_codes c ON c.id = i.pairing_code_id
+       LEFT JOIN workstations w ON w.id = c.workstation_id
+      WHERE i.user_id = $1 AND i.created_at > $2 ORDER BY i.created_at DESC LIMIT 1`,
+    [userId, new Date(now.getTime() - INSTALLER_PROGRESS_WINDOW_MS)],
+  );
+  if (i) {
+    const steps = Array.isArray(i.steps) ? (i.steps as Row[]) : [];
+    const doctorLines = steps.filter((x) => String(x.step ?? '').startsWith('doctor:')).length;
+    const lastFail = [...steps].reverse().find((x) => x.status === 'fail');
+    installer = {
+      state: installerSessionState(i, doctorLines, now),
+      failed: !!i.result && i.result !== 'success',
+      detail: lastFail ? String(lastFail.detail ?? '') || null : null,
+      computerName: i.workstation_name ?? null,
+    };
+  }
+
+  const project = await one<{ name: string; key: string }>(
+    ctx.pool,
+    `SELECT name, key FROM projects WHERE org_id=$1 AND kind <> 'interest' AND status = 'active' ORDER BY created_at LIMIT 1`,
+    [orgId],
+  );
+  const agents = await one<{ n: number }>(
+    ctx.pool,
+    `SELECT count(*)::int AS n FROM agents WHERE org_id=$1 AND status = 'active' AND NOT is_devops`,
+    [orgId],
+  );
+  // The normalized remote (host/path, no scheme or user), so no credential can ride along.
+  const repo = await one<{ n: string }>(
+    ctx.pool,
+    `SELECT r.remote_url_normalized AS n FROM project_repos r JOIN projects p ON p.id = r.project_id
+      WHERE p.org_id=$1 AND p.kind <> 'interest' AND p.status = 'active' AND r.removed_at IS NULL
+        AND r.local_workstation_id IS NULL
+      ORDER BY p.created_at LIMIT 1`,
+    [orgId],
+  );
+  // Code kept on a computer is not a host repository: it marks the code step done "on {computer}".
+  const local = await one<{ name: string }>(
+    ctx.pool,
+    `SELECT w.name FROM project_repos r JOIN projects p ON p.id = r.project_id JOIN workstations w ON w.id = r.local_workstation_id
+      WHERE p.org_id=$1 AND p.kind <> 'interest' AND p.status = 'active' AND r.removed_at IS NULL
+      ORDER BY p.created_at LIMIT 1`,
+    [orgId],
+  );
+  const pushEnabled = ctx.config.push.enabled === true;
+  const devices = pushEnabled
+    ? (
+        await rows<{ label: string }>(
+          ctx.pool,
+          `SELECT label FROM push_subscriptions WHERE user_id=$1 ORDER BY created_at LIMIT 3`,
+          [userId],
+        )
+      ).map((r) => r.label)
+    : [];
+  return {
+    computers,
+    checksPassed,
+    installer,
+    project: project ?? null,
+    agentsHired: agents?.n ?? 0,
+    repository: repo ? splitRemote(repo.n) : null,
+    localCodeOn: local?.name ?? null,
+    devices,
+    pushEnabled,
+  };
+}
+
+/** Doctor lines an install reported as ok. */
+export function doctorOk(steps: Row[] | null | undefined): number {
+  return (steps ?? []).filter((x) => String(x.step ?? '').startsWith('doctor:') && x.status === 'ok').length;
+}
+
+/** `github.com/acme/web` into its host and `acme/web`; a user part, if any, is dropped. */
+export function splitRemote(normalized: string): { host: string; fullName: string } {
+  const n = normalized.replace(/^[^@/]*@/, '');
+  const slash = n.indexOf('/');
+  return slash < 0 ? { host: n, fullName: n } : { host: n.slice(0, slash), fullName: n.slice(slash + 1) };
 }
 
 /** The steps for the facts. Pure: dev orgs get the five original steps, business orgs the seven business ones. */
@@ -263,7 +384,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
 }
 
 /** `doneCount` and `complete` count only the required (not optional) steps. */
-export function summarize(steps: SetupStep[], dismissed = false): SetupChecklist {
+export function summarize(steps: SetupStep[], dismissed = false): Omit<SetupChecklist, 'hub'> {
   const required = steps.filter((s) => !s.optional);
   const doneCount = required.filter((s) => s.done).length;
   return { steps, doneCount, complete: doneCount === required.length, dismissed };

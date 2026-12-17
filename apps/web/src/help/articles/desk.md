@@ -5,7 +5,7 @@ keywords: [desk, question, approval, blocking, standing order, ledger]
 order: 8
 ---
 
-The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). Items are split into two sections: **Waiting on you** first, then **For your information**. The header counts both ("2 waiting on you · 5 for your information"), and the filters apply to both sections.
+The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). The list shows one row per item (who asks, the question, the project, its age and its level), split into **Waiting on you** first, then **For your information**. The list header says how many wait ("2 waiting"), and the filters apply to both sections. On a computer the open item shows next to the list, one at a time; **Previous** and **Next** move through the list, and after you act on an item the next one opens. On a phone the list comes first; tap a row to open the item on its own page, and **All** takes you back. **History** lists what you decided, with the device each decision was made on.
 
 ## Desk items {#desk-items}
 
@@ -57,7 +57,7 @@ Only people who may answer see the form; on a card with the default policy only 
 
 **Mark all as read** in the For your information header dismisses every item that section shows (within the active filter) in one click. The message says how many ("3 items marked as read") and **Undo** brings them all back. It never touches a Waiting on you item: the server checks each one again. Items whose Dismiss would decide something, such as a stopped release (Dismiss abandons it), a mapping question or a DevOps question (Dismiss refuses the request), keep their own buttons and stay.
 
-Dismissed items stay under **Answered and closed**, marked **Dismissed**, with **Restore**. Restore puts the item back in the section it belongs in now. If the same thing happens again after you dismissed it, a new item shows on the desk.
+Dismissed items stay in **History**, marked **Dismissed**, with **Restore**. Restore puts the item back in the section it belongs in now. If the same thing happens again after you dismissed it, a new item shows on the desk.
 
 ## Waiting on a workstation {#workstation-holds}
 
@@ -71,7 +71,19 @@ When one of your workstations holds something until you say yes (a DevOps task, 
 
 ## Approve from a notification {#from-notification}
 
-A push notification for an approval has **Approve** and **Reject** buttons; one for a question with options has its first two options (the notification itself opens the Desk for the rest, and some phones show no buttons). A button opens a small page that asks you to sign in, shows the item, and waits for you to press the button: opening the link changes nothing. The link works **once**, for **15 minutes**, and only for you. There are no buttons on code approvals (you see the diff first) or on items that need more from you. Every use is on the audit log (Organization, Audit log).
+A push notification for a decision shows buttons that depend on its level (see the item's **Routine** or **Needs your passkey** mark):
+
+- **Routine** items (questions, plan approvals, tool installs from the trusted list, retries) show their answers, such as **Approve** or the first option, and **Not now**. When **Answer from notifications** is on, a tap answers at once: no page opens, and it works with the app closed. The notification then says **Approved** (or **Answered: ...**) and **... carries on**, with **Undo · 30 s**. For 30 seconds **Undo** takes the answer back and the item stays on your Desk unanswered. The agent gets the answer only once the 30 seconds are over, also if the server restarts in between.
+- **Needs your passkey** items (code merges, releases to your live site, new access for an agent, secrets, spending, deleting) only show **Review** and **Not now**. **Review** opens the item, where you confirm it the usual way. They can never be approved from a notification: the server refuses it even with a valid button.
+- **Not now** puts the notification away. It answers nothing, changes nothing on the item and never needs a passkey.
+
+**Answer from notifications** is in **Settings > Notifications**. It is on once you add a phone, and one switch turns it off for all your devices. If you never changed it and have no phone, a button opens a small page that shows the item and waits for you to press the button, as before: opening the link changes nothing.
+
+The same setting is **What your wrist may decide** on **Settings > Phones and watches**: **Routine decisions** (on unless you change it) or **Nothing: just tell me**. With **Nothing: just tell me**, a notification only shows **Review**, which opens the item; the server refuses an answer from an older button too.
+
+**Phones and watches** lists the devices your notifications reach, with what each may decide (**Passkey · may decide everything**, **No passkey · routine decisions only**), and lets you remove one. **Quiet hours** there hold routine decisions between the times you set, in your own time zone: they reach you when the quiet hours end (at most five at once; the rest wait on your Desk). Anything that needs your passkey still comes through. **Send a test** sends a test notification to one device or all of them, with the buttons your setting allows; its buttons only open the page and change nothing.
+
+A button works **once**, for **15 minutes**, and only for you. If it cannot answer, a notification says why: **This button expired**, **Already used**, **Already decided**, **Needs your passkey**, or **Not answered** (for example when you are offline: nothing is answered later). One-tap answers work in Chrome on Android and on a computer; other browsers open the page as before. Code approvals show **Review** and **Not now** only, so you see the diff first. Every tap, undo, delivery, refusal and Not now is on the audit log (Organization, Audit log).
 
 ## Reminders {#reminders}
 

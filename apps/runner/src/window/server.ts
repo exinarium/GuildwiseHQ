@@ -1,8 +1,10 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { OfficeKeyAnswer, OfficeKeyInput } from '../direct/office-key.ts';
 import type { Logger } from '../log.ts';
 import type { SeenTarget } from '../policy/deploy-targets-seen.ts';
 import type { HeldRecord, HeldStore } from '../policy/held.ts';
@@ -114,6 +116,26 @@ export interface ApprovalsWindowDeps {
   cli?: string;
   now?: () => number;
   portRange?: [number, number];
+  /**
+   * Office work only: the AI API key page (`/office#<token>`). The key is checked with the provider and sealed by this runner; it
+   * never goes to the server. The token is new on every start and written to `<dir>/office-token` (owner only) for the installer.
+   */
+  office?: OfficeWindowDeps;
+}
+
+export interface OfficeWindowState {
+  /** The computer's name, for "<PC> is connected for office work only". */
+  pc: string;
+  /** Connected to the server (the hello was answered). */
+  connected: boolean;
+  /** An API key is stored (the direct-model runtime is available). */
+  keyStored: boolean;
+  officeReason: string | null;
+}
+
+export interface OfficeWindowDeps {
+  enterKey: (input: OfficeKeyInput) => Promise<OfficeKeyAnswer>;
+  state: () => OfficeWindowState;
 }
 
 export interface ApprovalsWindow {
@@ -144,6 +166,8 @@ export const WINDOW_ASSETS: Record<string, string> = {
   '/': 'index.html',
   '/window.js': 'window.js',
   '/window.css': 'window.css',
+  '/office': 'office.html',
+  '/office.js': 'office.js',
   '/tokens.css': 'tokens.css',
   '/logo-light.svg': 'logo-light.svg',
   '/logo-dark.svg': 'logo-dark.svg',
@@ -173,6 +197,8 @@ export function assetSources(here: string = dirname(fileURLToPath(import.meta.ur
     '/': join(here, 'static', 'index.html'),
     '/window.js': join(here, 'static', 'window.js'),
     '/window.css': join(here, 'static', 'window.css'),
+    '/office': join(here, 'static', 'office.html'),
+    '/office.js': join(here, 'static', 'office.js'),
     '/tokens.css': join(web, 'src', 'tokens.css'),
     '/logo-light.svg': join(web, 'public', 'brand', 'logo-light.svg'),
     '/logo-dark.svg': join(web, 'public', 'brand', 'logo-dark.svg'),
@@ -253,6 +279,27 @@ async function bindBoth(
 
 // ---------------------------------------------------------------- requests
 
+/** A new one-time token for the office key page, readable only by this user (the installer opens `/office#<token>`). */
+function writeOfficeToken(dir: string): string {
+  const token = randomBytes(32).toString('base64url');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'office-token');
+  writeFileSync(file, token, { mode: 0o600 });
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // Windows: the file is under the user's own profile
+  }
+  return token;
+}
+
+function tokenMatches(given: string | undefined | null, expected: string): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function send(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -301,6 +348,8 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
   const devices = new DeviceStore(dir, now);
   const localPasskeys = new LocalPasskeyStore(dir, now);
   const assets = loadAssets(log);
+
+  const officeToken = deps.office ? writeOfficeToken(dir) : null;
 
   let port = readPort(dir) ?? 0;
   let sessions: SessionStore | null = null;
@@ -403,6 +452,30 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
     if (path.startsWith('/api/passkey/')) {
       if (!onLocalhost) return send(res, 421, { error: `use ${localOrigin(port)}` });
       return passkeyRoute(req, res, path, method);
+    }
+
+    // ---- office work only: the key page's calls, with the one-time token the installer opened the page with
+    if (path === '/api/office/key' || path === '/api/office/state') {
+      if (!deps.office || !officeToken) return send(res, 404, { error: 'not found' });
+      if (!tokenMatches(bearer(req), officeToken))
+        return send(res, 401, { error: 'open the page from the setup link' });
+      if (method === 'GET' && path === '/api/office/state') return send(res, 200, deps.office.state());
+      if (method === 'POST' && path === '/api/office/key') {
+        const body = await jsonBody(req, res);
+        if (body === undefined) return;
+        const b = (body ?? {}) as Record<string, unknown>;
+        if (typeof b.provider !== 'string' || typeof b.key !== 'string')
+          return send(res, 400, { error: 'send {provider, key}' });
+        const answer = await deps.office.enterKey({
+          provider: b.provider,
+          key: b.key,
+          ...(typeof b.baseUrl === 'string' ? { baseUrl: b.baseUrl } : {}),
+          ...(typeof b.model === 'string' ? { model: b.model } : {}),
+        });
+        audit(dir, log, { action: 'office.key', target: `${b.provider}: ${answer.state}` }, now);
+        return send(res, 200, answer);
+      }
+      return send(res, 405, { error: 'method not allowed' });
     }
 
     // ---- everything else needs a session

@@ -1,0 +1,147 @@
+import type { PreflightStepId } from '@aom/shared';
+import type { OsKind } from './elevate.ts';
+
+/**
+ * Every string the desktop app shows. Drawn words are as written on the boards; the ones marked `undrawn` are proposed
+ * and wait for confirmation.
+ */
+export const WORDS = {
+  windowTitle: 'Guildwise setup',
+  notChecked: 'Not checked yet.', // undrawn
+  setUp: 'Set up this computer', // undrawn
+  fix: 'Fix',
+  fixAll: 'Fix all', // undrawn
+  tryAgain: 'Try again',
+  tryAgainAdmin: 'Try again as administrator',
+  refusedTitle: 'Administrator rights were not given.', // undrawn
+  refusedBody: 'Nothing that needed them was changed.', // undrawn
+  moreChecks: 'More checks', // undrawn
+  serverAddress: 'Server address', // undrawn
+  pairingCode: 'Pairing code',
+  connect: 'Connect', // undrawn
+  running: 'Guildwise is running', // undrawn
+  stopped: 'Guildwise is stopped', // undrawn
+  failed: 'Guildwise could not start.', // undrawn
+  notInstalled: 'Guildwise is not set up yet.', // undrawn
+  failedStartup: 'It stopped itself at start-up because a check failed. Open the list below.', // undrawn
+  failedOther: 'It stopped with an error.', // undrawn
+  installFailed: 'Setting up this computer did not finish.', // undrawn
+  installNoServer: 'The server did not answer. Check the server address and try again.', // undrawn
+  badCode: 'Check the server address and the pairing code.', // undrawn
+  runnerNoAnswer: 'The runner did not answer.', // undrawn
+  trayNoteLinux: 'Closing this window keeps Guildwise running in the system tray.', // undrawn
+  start: 'Start',
+  stop: 'Stop',
+  restart: 'Restart',
+  open: 'Open',
+  quit: 'Quit',
+  online: 'Online',
+  fixPromptMac: 'Enter your password once, to fix what this computer needs.', // undrawn
+  installPromptMac: "Enter your password once, to create the agents' separate account.",
+  installNoteWindows: 'Asked once. Used to turn on one Windows feature and nothing else.',
+  linkPairing: 'Connecting…', // undrawn
+  linkFallback: 'Type the code from the Workstations page instead.', // undrawn
+  linkConfirmBody: 'Only connect to a server you use.', // undrawn
+  cancel: 'Cancel', // undrawn
+  // updates (design 6.5)
+  updateReadyTitle: 'An update is ready.', // undrawn
+  restartNow: 'Restart now', // undrawn
+  installNow: 'Install now', // undrawn
+  restartToUpdate: 'Restart to update', // undrawn
+  updateRefusedTitle: 'An update was refused.', // undrawn
+  updateFailedTitle: 'The update did not install.', // undrawn
+  checkAgain: 'Check again', // undrawn
+  updatesPaused: 'Updates are paused by the platform administrator.', // undrawn: the runner's wording
+} as const;
+
+/** Pairing by the download link (all undrawn, built from drawn words). */
+export const linkWords = {
+  waiting: (host: string) => `Connecting to ${host} with your download link.`, // undrawn
+  confirm: (host: string) => `Connect this computer to ${host}?`, // undrawn
+  already: (computer: string) => `${computer} is already connected.`, // undrawn
+  failed(reason: 'used' | 'expired' | 'unknown' | 'relink' | 'signed' | 'other'): string {
+    switch (reason) {
+      case 'used':
+        return 'This download link was already used.'; // undrawn
+      case 'expired':
+        return 'This download link is older than 30 minutes.'; // undrawn
+      case 'relink':
+        return 'Nothing was changed. Use a download link or pairing code made while signed in to the same account.'; // undrawn
+      case 'signed':
+        return 'This server accepts only signed runners. Set up this computer again from the Workstations page.'; // undrawn
+      default:
+        return 'This download link did not work.'; // undrawn
+    }
+  },
+};
+
+/** The six drawn step titles per system (fr-04, fr-11, prototype). */
+export function stepTitle(step: PreflightStepId, os: OsKind, organization?: string): string {
+  switch (step) {
+    case 'computer':
+      return os === 'win32' ? 'Check this PC' : 'Check this computer';
+    case 'separation':
+      return os === 'win32'
+        ? 'Turn on the Windows feature that keeps agents separate'
+        : os === 'darwin'
+          ? 'Create a separate account for the agents'
+          : 'Install the sandbox and a separate account for the agents';
+    case 'private-space':
+      return "Build the agents' private space";
+    case 'safety':
+      return 'Choose how careful to be';
+    case 'passkey':
+      return 'Create your approval passkey';
+    case 'connected':
+      return `Connect to ${organization ?? 'your organization'}`;
+  }
+}
+
+/**
+ * The drawn sentence under each step title (fr-04, fr-11, prototype), shown while the step waits, runs or passes. The
+ * first step has none: the boards draw the computer's own figures there, which come from the free-space check.
+ */
+export function stepSentence(step: PreflightStepId, os: OsKind): string | undefined {
+  switch (step) {
+    case 'computer':
+      return undefined;
+    case 'separation':
+      return os === 'win32'
+        ? 'Agents work in their own Linux space. They cannot see your documents or your Windows files.'
+        : 'Agents cannot see your documents or your own account.';
+    case 'private-space':
+      return 'A locked room on this computer for code and tools.';
+    case 'safety':
+      return 'One choice now. You can change the details later.';
+    case 'passkey':
+      return os === 'win32'
+        ? 'Windows Hello signs your approvals. Replaces pairing codes and fingerprints.'
+        : os === 'darwin'
+          ? 'Touch ID signs your approvals.'
+          : 'Your passkey signs your approvals.'; // undrawn: Linux has no Touch ID
+    case 'connected':
+      return 'Signed, outgoing connection. No ports opened on this computer.';
+  }
+}
+
+/** fr-08: the connected screen. */
+export function connectedWords(os: OsKind, computer: string): { title: string; body: string } {
+  const where = os === 'darwin' ? 'menu bar' : 'system tray';
+  return {
+    title: `${computer} is connected`,
+    body: `Six checks passed. The app sits in your ${where} and keeps itself up to date.`,
+  };
+}
+
+/** The update banner and the About line (design 6.5; all undrawn except the About line, s-03). */
+export const updateWords = {
+  about: (version: string): string => `Guildwise app ${version}, updates itself`,
+  ready: (os: OsKind, version: string): string =>
+    os === 'linux'
+      ? 'Installing it asks for your password once.' // undrawn
+      : `Version ${version} installs the next time the app restarts.`, // undrawn
+  applied: (version: string, date: string): string => `Updated to ${version} on ${date}.`, // undrawn
+  refused: (current: string): string =>
+    `Its signature did not match, so the app keeps running version ${current}.`, // undrawn
+  failed: (reason: string, current: string): string => `${reason} The app keeps running version ${current}.`, // undrawn
+};

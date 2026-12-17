@@ -7,6 +7,7 @@ import {
   type InstallerStep,
   isPlaceholderReleaseKey,
   OFFICIAL_RUNNER_RELEASE_PUBKEY,
+  OfficeReasonSchema,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -15,6 +16,7 @@ import { generatePairingCode, normalizePairingCode, randomToken, sha256Hex } fro
 import { exec, iso, one, type Row } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { notFound } from '../errors.ts';
+import { OFFICE_NODE_PINS } from '../installer/office-node.ts';
 import { latestRelease } from '../installer/release.ts';
 import { cleanName, oneLiner, renderBash, renderPowerShell, scriptFileName } from '../installer/render.ts';
 import { createPairingCode } from './workstations.ts';
@@ -43,7 +45,7 @@ export async function createInstallerSession(
   // Starting over (another system, a new command) retires the earlier unused sessions and their codes.
   const prior = await ctx.pool.query(
     `SELECT i.id, i.pairing_code_id FROM installer_sessions i JOIN pairing_codes c ON c.id = i.pairing_code_id
-      WHERE i.user_id=$1 AND c.used_at IS NULL AND c.expires_at > $2`,
+      WHERE i.user_id=$1 AND i.channel='script' AND c.used_at IS NULL AND c.expires_at > $2`,
     [user.id, now],
   );
   const code = await createPairingCode(ctx, user, {
@@ -79,17 +81,34 @@ const toStep = (s: Row): InstallerStep => ({
   step: String(s.step),
   status: s.status,
   detail: String(s.detail ?? ''),
+  ...(OfficeReasonSchema.safeParse(s.reason).success ? { reason: s.reason } : {}),
   at: String(s.at),
 });
+
+/** The progress window for reports, also how long the setup hub follows an install. */
+export const INSTALLER_PROGRESS_WINDOW_MS = PROGRESS_WINDOW_MS;
+
+/** Where an installer session stands, from its row and how many doctor lines it reported. Pure. */
+export function installerSessionState(s: Row, doctorLines: number, now: Date): InstallerState {
+  const paired = !!(s.used_at || s.paired_at);
+  if (s.finished_at) return 'done';
+  if (paired && doctorLines > 0) return 'checking';
+  if (paired) return 'paired';
+  if (s.started_at) return 'running';
+  if (new Date(s.expires_at) <= now) return 'expired';
+  return 'waiting';
+}
 
 /** Where an install stands, for the wizard (owner only). */
 export async function installerStatus(ctx: Ctx, userId: string, id: string): Promise<InstallerStatus> {
   const s = await one(
     ctx.pool,
-    `SELECT i.*, c.used_at, c.workstation_id, w.name AS workstation_name
+    `SELECT i.*, COALESCE(c.used_at, f.used_at) AS used_at, COALESCE(c.workstation_id, f.workstation_id) AS workstation_id,
+            w.name AS workstation_name, (w.connected AND w.status = 'active') AS workstation_connected
        FROM installer_sessions i
        LEFT JOIN pairing_codes c ON c.id = i.pairing_code_id
-       LEFT JOIN workstations w ON w.id = c.workstation_id
+       LEFT JOIN pairing_codes f ON f.id = i.fallback_code_id
+       LEFT JOIN workstations w ON w.id = COALESCE(c.workstation_id, f.workstation_id)
       WHERE i.id=$1 AND i.user_id=$2`,
     [id, userId],
   );
@@ -99,14 +118,7 @@ export async function installerStatus(ctx: Ctx, userId: string, id: string): Pro
     .filter((x) => x.step.startsWith('doctor:'))
     .map((x) => ({ ...x, step: x.step.slice(7) }));
   const steps = all.filter((x) => !x.step.startsWith('doctor:'));
-  const paired = !!(s.used_at || s.paired_at);
-  const now = ctx.clock.now();
-  let state: InstallerState = 'waiting';
-  if (s.finished_at) state = 'done';
-  else if (paired && doctor.length > 0) state = 'checking';
-  else if (paired) state = 'paired';
-  else if (s.started_at) state = 'running';
-  else if (new Date(s.expires_at) <= now) state = 'expired';
+  const state = installerSessionState(s, doctor.length, ctx.clock.now());
   return {
     id: s.id,
     os: s.os,
@@ -117,6 +129,9 @@ export async function installerStatus(ctx: Ctx, userId: string, id: string): Pro
     workstationName: s.workstation_name ?? null,
     steps,
     doctor,
+    channel: s.channel === 'desktop' ? 'desktop' : 'script',
+    downloadedAt: iso(s.downloaded_at ?? null),
+    workstationConnected: s.workstation_connected === true,
   };
 }
 
@@ -132,7 +147,7 @@ export async function installerScript(
     `SELECT i.id, i.workstation_name, i.expires_at, i.created_at, c.expires_at AS code_expires_at, c.id AS code_id,
             COALESCE(u.git_expert, false) AS expert
        FROM installer_sessions i JOIN pairing_codes c ON c.id = i.pairing_code_id JOIN users u ON u.id = i.user_id
-      WHERE i.token_hash=$1 AND i.expires_at > $2`,
+      WHERE i.token_hash=$1 AND i.channel='script' AND i.expires_at > $2`,
     [sha256Hex(token), now],
   );
   if (!s) return null;
@@ -167,6 +182,46 @@ export async function installerScript(
         ...params,
         scriptUrl: `${origin}${scriptPath('windows', token)}`,
         linuxScriptUrl: `${origin}/install/${token}/install-linux-wsl.sh`,
+        officeNode: OFFICE_NODE_PINS,
+      }),
+      fileName: scriptFileName('windows'),
+    };
+  return { text: renderBash(kind, params), fileName: scriptFileName(kind) };
+}
+
+/**
+ * The installer the desktop app runs (`GET /install/app/:file`): the same templates with no pairing code and no session
+ * token, so nothing in it is a secret and it reports progress only to the app's own file (`--app`). The app passes the
+ * person's code with `--pairing-code` when it has one.
+ */
+export async function appInstallerScript(
+  ctx: Ctx,
+  kind: ScriptKind,
+): Promise<{ text: string; fileName: string }> {
+  const now = ctx.clock.now();
+  const release = await latestRelease(ctx.config);
+  const requireSignedRunners = await securitySetting(ctx, 'requireSignedRunners');
+  const releasePubkey =
+    ctx.config.runnerReleasePubkey ??
+    (isPlaceholderReleaseKey(OFFICIAL_RUNNER_RELEASE_PUBKEY) ? null : OFFICIAL_RUNNER_RELEASE_PUBKEY);
+  const params = {
+    serverUrl: ctx.config.publicOrigin,
+    pairingCode: '',
+    sessionToken: '',
+    workstationName: '',
+    release: release ? { version: release.version, sha256: release.sha256 } : null,
+    expiresAt: now,
+    generatedAt: now,
+    requireSignedRunners,
+    releasePubkey,
+  };
+  const origin = ctx.config.publicOrigin;
+  if (kind === 'windows')
+    return {
+      text: renderPowerShell({
+        ...params,
+        scriptUrl: `${origin}/install/app/windows.ps1`,
+        linuxScriptUrl: `${origin}/install/app/linux.sh`,
       }),
       fileName: scriptFileName('windows'),
     };
@@ -183,7 +238,7 @@ async function mintCode(ctx: Ctx, codeId: string, expiresAt: Date): Promise<stri
   const code = generatePairingCode();
   const n = await exec(
     ctx.pool,
-    `UPDATE pairing_codes SET code_hash=$2, expires_at=$3, attempts=0 WHERE id=$1 AND used_at IS NULL`,
+    `UPDATE pairing_codes SET code_hash=$2, expires_at=$3, attempts=0 WHERE id=$1 AND kind='code' AND used_at IS NULL`,
     [codeId, sha256Hex(normalizePairingCode(code)), expiresAt],
   );
   return n > 0 ? code : 'USED-CODE';
@@ -208,6 +263,8 @@ export async function recordInstallerProgress(
       step: input.step,
       status: input.status,
       detail: input.detail ?? '',
+      // why the Linux feature cannot run on this PC (the setup screen shows it): only with needs_you
+      ...(input.status === 'needs_you' && input.reason ? { reason: input.reason } : {}),
       at: now.toISOString(),
     };
     const paired =

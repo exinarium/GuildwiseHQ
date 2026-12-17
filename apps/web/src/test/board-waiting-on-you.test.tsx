@@ -218,12 +218,12 @@ describe('the desk filtered to a card', () => {
   it('?card= lists only the items about that card, and the chip clears the filter', async () => {
     const user = userEvent.setup();
     show(`/desk?card=${CARD}`);
-    expect(await screen.findByText('About the card')).toBeInTheDocument();
-    expect(screen.getByText('Holds the card too')).toBeInTheDocument();
-    expect(screen.queryByText('Something else')).toBeNull();
+    expect(await screen.findByRole('button', { name: 'About the card' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Holds the card too' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Something else' })).toBeNull();
     expect(screen.getByTestId('desk-card-filter')).toHaveTextContent('Only TOY-70');
     await user.click(screen.getByTestId('desk-card-filter-clear'));
-    expect(await screen.findByText('Something else')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Something else' })).toBeInTheDocument();
     expect(screen.queryByTestId('desk-card-filter')).toBeNull();
   });
 });

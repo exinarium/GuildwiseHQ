@@ -17,7 +17,9 @@ import {
 } from '../protocol/runner.ts';
 import { HeldItemSchema, LocalStepSchema, SetupOffersWireSchema } from '../protocol/security.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
+import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
+import { PairingLinkTokenSchema } from './desktop-link.ts';
 
 /** Where a repository's working branch stands against origin on one workstation (the runner's last check). */
 export const RepoSyncDtoSchema = RepoSyncStatusSchema.omit({ repoId: true });
@@ -43,6 +45,10 @@ export const WorkstationDtoSchema = z.object({
   platform: z.string().nullable(),
   hostname: z.string().nullable(),
   runnerVersion: z.string().nullable(),
+  /** Office work only (native Windows with no Linux feature): business agents on an API key, no code work. */
+  mode: WorkstationModeSchema.optional(),
+  /** Why the Linux feature cannot run there (office mode only). */
+  officeReason: OfficeReasonSchema.nullable().optional(),
   /** First 8 hex of the sha256 of the runner build (null: the runner does not report it). */
   runnerBuild: z.string().nullable().optional(),
   /** When that build was packaged (ISO time), when known. */
@@ -123,6 +129,8 @@ export const WorkstationDtoSchema = z.object({
   hygiene: WorkstationHygieneSchema.optional(),
   /** Run a branch (#58): whether the runner can do it and how many environments it holds at most. */
   runs: z.object({ capable: z.boolean(), maxEnvironments: z.number().int() }).optional(),
+  /** The runner can keep a project's code in a git repository on this computer (`local-repo:1`). */
+  keepsCode: z.boolean().optional(),
   /**
    * What the runner found when it last checked the rights ticked on the DevOps engineer (null: never checked, or
    * nothing ticked). `stale`: the ticks changed since.
@@ -304,7 +312,10 @@ export const PAIRING_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4
 
 /** `POST /api/runner/pair` (unauthenticated). */
 export const RunnerPairRequestSchema = z.object({
-  code: z.string().min(1),
+  /** A typed pairing code. Exactly one of `code` and `linkToken` (checked by the server). */
+  code: z.string().min(1).optional(),
+  /** A desktop app download link's one-time token (`gwpl_…`). */
+  linkToken: PairingLinkTokenSchema.optional(),
   name: z.string().min(1).max(80),
   platform: z.string(),
   hostname: z.string(),
@@ -321,6 +332,10 @@ export const RunnerPairRequestSchema = z.object({
     .object({ workstationId: z.uuid(), runnerToken: z.string().startsWith('aomr_').max(200) })
     .optional(),
   newWorkstation: z.boolean().optional(),
+  /** Office work only (native Windows, no Linux feature): business agents on an API key, no files and no shell. Absent = full. */
+  mode: WorkstationModeSchema.optional(),
+  /** Why the Linux feature cannot run on this PC (office mode only). */
+  officeReason: OfficeReasonSchema.optional(),
 });
 export type RunnerPairRequest = z.infer<typeof RunnerPairRequestSchema>;
 export const RunnerPairResponseSchema = z.object({

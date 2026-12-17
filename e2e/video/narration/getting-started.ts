@@ -22,7 +22,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'A new organization shows Get started in the sidebar. It lists what is left: a project, its repository, a workstation, your team, and a first talk with the business analyst. Each step ticks itself off.',
+        text: 'A new organization shows Setup not finished at the bottom of the sidebar. It lists what is left: a project, its repository, a workstation, your team, and a first talk with the business analyst. Each step ticks itself off.',
       },
     ],
   },
@@ -111,9 +111,9 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c8-a',
-        text: 'Help is at the bottom of the sidebar, with the articles, the glossary and the guided tour. And Ctrl K jumps anywhere.',
+        text: 'Help is under Settings, and in search, with the articles, the glossary and the guided tour. And Ctrl K jumps anywhere.',
         speech:
-          'Help is at the bottom of the sidebar, with the articles, the glossary and the guided tour. And Control K jumps anywhere.',
+          'Help is under Settings, and in search, with the articles, the glossary and the guided tour. And Control K jumps anywhere.',
       },
     ],
   },

@@ -339,3 +339,24 @@ export const IN_AGENT_SESSION = !!(process.env.AOM_SHIFT_TOKEN || process.env.AO
 export const LOCAL_APPROVAL_REASON =
   'needs a local approval on its own test runner, which the runner refuses from an agent session ' +
   '("the local approval settings are never written from an agent session"): run outside the sandbox by DevOps';
+
+/** Crews spec: own user, a paired mock runner whose reported runtimes get a Claude account (3 or unsized seats), project CRW. */
+export const CREWER = {
+  email: 'crewer@e2e.test',
+  name: 'E2E Crewer',
+  password: 'crewer-password-12345',
+};
+
+/** Team spec: own user, a paired mock runner and project TMS. */
+export const TEAMER = {
+  email: 'teamer@e2e.test',
+  name: 'E2E Teamer',
+  password: 'teamer-password-12345',
+};
+
+/** Office work only spec (GWP-244): an owner whose only computer is a Windows PC without the Linux feature. */
+export const OFFICER = {
+  email: 'officer@e2e.test',
+  name: 'E2E Officer',
+  password: 'officer-password-12345',
+};

@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Costs in the sidebar. Only Owners and Admins see it. Choose a range: this month, the last 30 days or last month, or pick your own dates and a project.',
+        text: 'Open Costs from Settings, under More pages. Only Owners and Admins see it. Choose a range: this month, the last 30 days or last month, or pick your own dates and a project.',
       },
       {
         id: 'c1-b',

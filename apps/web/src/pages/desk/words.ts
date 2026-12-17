@@ -1,0 +1,35 @@
+import type { DeskDecision } from '@aom/shared';
+
+/**
+ * Desk words. The drawn ones are verbatim from board w-08 and the prototype; the rest are not drawn on any board and are
+ * pending the owner's confirmation.
+ */
+export const DESK_WORDS = {
+  // drawn (w-04 to w-08, p-02, p-03, prototype)
+  sub: 'Decisions that are yours. Everything else, the team handles.',
+  subPhone: 'Decisions that are yours.',
+  waiting: (n: number) => `${n} waiting`,
+  all: (n: number) => `All ${n}`,
+  emptyTitle: 'Nothing needs you',
+  emptyNoProject: 'Decisions from your team will appear here once a project is running.',
+  emptyPhone: 'The team is working. New decisions reach your phone.',
+  emptyDesk: 'The team is working. New decisions reach your Desk.',
+  seeWhatYouDecided: 'See what you decided',
+  history: 'History',
+  historyTitle: 'What you decided',
+  historyEmpty: 'Nothing yet.',
+  // not drawn: pending owner confirmation
+  noRecommendation: 'Ada has no recommendation for this one.',
+  previous: 'Previous',
+  next: 'Next',
+  showMore: 'Show more',
+  systemAsker: 'Guildwise',
+} as const;
+
+/** Not drawn: pending owner confirmation. An answered question shows its answer instead. */
+export const DECISION_WORDS: Record<Exclude<DeskDecision, 'answered'>, string> = {
+  approved: 'Approved',
+  rejected: 'Not now',
+  acknowledged: 'Noted',
+  dismissed: 'Dismissed',
+};
