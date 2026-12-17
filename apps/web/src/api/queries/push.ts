@@ -52,6 +52,15 @@ export function useRemovePushDevice() {
   });
 }
 
+/** Removes a sign-in passkey that no device in the list carries; the phone that made it is signed out. */
+export function useRemoveSignInPasskey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => del(`/push/sign-in-passkeys/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: devicesKey }),
+  });
+}
+
 export const usePushPreferences = () =>
   useQuery({
     queryKey: prefsKey,

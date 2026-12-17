@@ -127,7 +127,18 @@ export const PushDeviceSchema = z.object({
   mayDecide: z.enum(['everything', 'routine', 'nothing']).default('routine'),
 });
 export type PushDevice = z.infer<typeof PushDeviceSchema>;
-export const PushDevicesSchema = z.object({ devices: z.array(PushDeviceSchema) });
+/** A sign-in passkey (made by scanning a code) that no device in the list carries: shown so it can be removed. */
+export const SignInPasskeySchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  createdAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+});
+export type SignInPasskey = z.infer<typeof SignInPasskeySchema>;
+export const PushDevicesSchema = z.object({
+  devices: z.array(PushDeviceSchema),
+  signInPasskeys: z.array(SignInPasskeySchema).default([]),
+});
 export type PushDevices = z.infer<typeof PushDevicesSchema>;
 
 const Hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');

@@ -15,7 +15,7 @@ order: 12
 4. When the app is not installed yet, the phone offers **Add to Home Screen** (on iPhone, use Share, then “Add to Home Screen”). In the installed app the offer is not shown.
 5. Tap **Allow notifications**. Your computer then shows “{name} is connected.” and the phone appears in the list, without a reload.
 
-The code works once and only for five minutes. Showing a new code ends the old one. A code that has expired or was already used shows "This code has expired or was already used. Show a new code on your computer." and adds nothing; choose **Show a new code** on the computer.
+Showing a code asks you to confirm it's you first (your two-factor code, or your password), because the phone gets its own way to sign in. The code works once and only for five minutes. Showing a new code ends the old one. A code that has expired or was already used shows "This code has expired or was already used. Show a new code on your computer." and adds nothing; choose **Show a new code** on the computer.
 
 On iPhone, notifications work only in the installed app, which keeps its own sign-in. Open the app from the Home Screen and choose **Sign in with a passkey** on the sign-in page.
 
@@ -41,6 +41,10 @@ With the wrist set to **Nothing: just tell me**, phones and watches show **Nothi
 The server checks every answer again when it arrives; nothing a phone or watch sends decides what an item is.
 
 **Remove** takes a device off the list. A phone added by scanning a code is also signed out, and its passkey can no longer sign in.
+
+A phone that signed in by scanning but never allowed notifications is listed under **Signed in, no notifications**, with **Remove**, so a passkey that can still sign in is never hidden.
+
+Resetting your password, changing it, recovering your two-factor login, and being removed from your last organization all end every phone passkey: the phones are signed out and have to be added again (a password change keeps only the device you changed it on).
 
 ## What your wrist may decide {#wrist-policy}
 

@@ -1,4 +1,4 @@
-import type { PushDevice, PushPreferences, WristPolicy } from '@aom/shared';
+import type { PushDevice, PushPreferences, SignInPasskey, WristPolicy } from '@aom/shared';
 import { Laptop, Smartphone, Watch } from 'lucide-react';
 import { useState } from 'react';
 import { errorMessage } from '../../api/client.ts';
@@ -7,6 +7,7 @@ import {
   useInvalidatePushDevices,
   usePushDevices,
   usePushPreferences,
+  useRemoveSignInPasskey,
   useSaveAnswerSetting,
   useSavePushPreferences,
   useSendPushTest,
@@ -92,6 +93,9 @@ export function Devices() {
               </ul>
             )}
           </Panel>
+          {(devices.data?.signInPasskeys.length ?? 0) > 0 && (
+            <SignInPasskeys passkeys={devices.data?.signInPasskeys ?? []} onProblem={setProblem} />
+          )}
           {problem && (
             <p role="alert" className="text-sm text-danger">
               {problem}
@@ -146,6 +150,58 @@ function DeviceRows({ d, removing, onRemove }: { d: PushDevice; removing: boolea
         </li>
       )}
     </>
+  );
+}
+
+/**
+ * Sign-in passkeys that no device in the list carries (a phone that signed in but never allowed notifications, or whose
+ * notifications another account took over). Not drawn: listed so a passkey that can still sign in is never hidden.
+ */
+function SignInPasskeys({
+  passkeys,
+  onProblem,
+}: {
+  passkeys: SignInPasskey[];
+  onProblem: (p: string | null) => void;
+}) {
+  const remove = useRemoveSignInPasskey();
+  const toast = useToast();
+  return (
+    <Panel title={W.signInOnlyTitle} padding="none" data-testid="sign-in-passkeys">
+      <ul className="divide-y divide-line">
+        {passkeys.map((k) => (
+          <li
+            key={k.id}
+            className="flex items-center gap-3 px-4 py-3"
+            data-testid={`sign-in-passkey-${k.id}`}
+          >
+            <Smartphone aria-hidden="true" className="size-5 shrink-0 text-muted" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-base text-fg">{k.name}</p>
+              <p className="text-sm text-muted">{W.signInOnlyLine}</p>
+              <p className="text-sm text-muted">
+                {W.added(day(k.createdAt))}
+                {k.lastUsedAt ? ` · ${W.lastUsed(day(k.lastUsedAt))}` : ''}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              aria-label={`${W.remove} ${k.name}`}
+              loading={remove.isPending && remove.variables === k.id}
+              onClick={() => {
+                onProblem(null);
+                remove.mutate(k.id, {
+                  onSuccess: () => toast.success('Device removed'),
+                  onError: (e) => onProblem(errorMessage(e)),
+                });
+              }}
+            >
+              {W.remove}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
 }
 

@@ -8,6 +8,7 @@ import {
   type PairOptionsResponse,
   type PasskeySignInOptionsResponse,
   type PasskeySignInRequest,
+  type PushDevice,
 } from '@aom/shared';
 import {
   generateAuthenticationOptions,
@@ -23,7 +24,9 @@ import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, gone, notFound, unauthorized } from '../errors.ts';
+import { answerSettingFor } from '../push/answer-setting.ts';
 import { deviceLabel, kindOf } from '../push/sender.ts';
+import { myApprovalPasskeys } from './desk-passkey.ts';
 import { coseToSpki, passkeyRp } from './passkeys.ts';
 
 /*
@@ -83,6 +86,25 @@ function openState(p: PairingRow, now: Date): 'open' | 'expired' | 'used' {
 }
 
 /** What the computer shows while its code is on screen. Own codes only. */
+/**
+ * What a decision reaching each of the person's devices may do. Display only: every answer is re-checked on the server.
+ * A phone's sign-in passkey (added by scanning a code) signs in but does not approve passkey-level items, so only a
+ * computer with an approval passkey may decide everything; every other device follows the wrist policy.
+ */
+export async function deviceDecideRule(
+  ctx: Ctx,
+  userId: string,
+): Promise<(kind: string | null | undefined) => PushDevice['mayDecide']> {
+  const setting = await answerSettingFor(ctx, userId);
+  const computerPasskey = (await myApprovalPasskeys(ctx.pool, userId)).passkeys.length > 0;
+  return (kind) =>
+    kind === 'computer' && computerPasskey
+      ? 'everything'
+      : setting.wristPolicy === 'nothing'
+        ? 'nothing'
+        : 'routine';
+}
+
 export async function pairingState(ctx: Ctx, userId: string, id: string): Promise<DevicePairingState> {
   const p = await one<PairingRow>(ctx.pool, 'SELECT * FROM device_pairings WHERE id=$1 AND user_id=$2', [
     id,
@@ -111,7 +133,7 @@ export async function pairingState(ctx: Ctx, userId: string, id: string): Promis
         passkey: true,
         pairedAt: iso(d.paired_at),
         watch: d.watch ?? null,
-        mayDecide: 'everything',
+        mayDecide: (await deviceDecideRule(ctx, userId))(d.kind),
       },
     };
   }

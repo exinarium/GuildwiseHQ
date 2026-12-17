@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createTestApp, ORIGIN, type TestApp, uniqueEmail } from './helpers/app.ts';
+import { issue } from '../src/commands/password-reset.ts';
+import { createTestApp, ORIGIN, PASSWORD, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { resealSessions } from './helpers/sessions.ts';
 import { SoftAuthenticator } from './helpers/webauthn.ts';
 
 /**
@@ -32,8 +34,8 @@ beforeEach(async () => {
 
 const tokenOf = (url: string) => url.split('#')[1] as string;
 
-async function newCode(): Promise<{ id: string; url: string; token: string }> {
-  const r = await t.req('POST', '/api/devices/pairings', { cookie: owner.cookie });
+async function newCode(cookie = owner.cookie): Promise<{ id: string; url: string; token: string }> {
+  const r = await t.req('POST', '/api/devices/pairings', { cookie });
   expect(r.status).toBe(201);
   return { ...r.body, token: tokenOf(r.body.url) };
 }
@@ -229,5 +231,79 @@ describe('passkey sign-in', () => {
     ).not.toBeNull();
     expect((await t.req('GET', '/api/auth/me', { cookie: phoneCookie })).status).toBe(401);
     expect((await signIn(p.auth)).status).toBe(401);
+  });
+
+  it('a password reset ends every sign-in passkey: the phone can no longer sign in', async () => {
+    const u = await t.userSession(uniqueEmail('pair-reset'));
+    const p = await pair((await newCode(u.cookie)).token);
+    expect((await signIn(p.auth)).status).toBe(200);
+    const link = await issue(t.app.ctx, u.id, null, null);
+    const r = await t.req('POST', '/api/auth/password-reset/confirm', {
+      body: { token: link.token, password: 'a-new-password-after-pairing-7' },
+    });
+    expect(r.status).toBe(200);
+    expect(
+      (await q('SELECT removed_at FROM user_passkeys WHERE user_id=$1', [u.id]))[0]?.removed_at,
+    ).not.toBeNull();
+    expect((await t.req('GET', '/api/auth/me', { cookie: p.cookie as string })).status).toBe(401);
+    expect((await signIn(p.auth)).status).toBe(401);
+  });
+
+  it('a password change ends the other sign-in passkeys', async () => {
+    const u = await t.userSession(uniqueEmail('pair-change'));
+    const p = await pair((await newCode(u.cookie)).token);
+    const r = await t.req('POST', '/api/auth/password', {
+      cookie: u.cookie,
+      body: { current: PASSWORD, new: 'a-new-password-after-pairing-8' },
+    });
+    expect(r.status).toBe(200);
+    expect((await signIn(p.auth)).status).toBe(401);
+  });
+
+  it('lists a sign-in passkey that no device carries, and Remove revokes it and signs the phone out', async () => {
+    const p = await pair((await newCode()).token);
+    const list = await t.req('GET', '/api/push/subscriptions', { cookie: owner.cookie });
+    expect(list.body.devices).toEqual([]);
+    expect(list.body.signInPasskeys).toHaveLength(1);
+    const id = list.body.signInPasskeys[0].id;
+    const other = await t.userSession(uniqueEmail('pair-not-yours'));
+    expect((await t.req('DELETE', `/api/push/sign-in-passkeys/${id}`, { cookie: other.cookie })).status).toBe(
+      404,
+    );
+    expect((await t.req('DELETE', `/api/push/sign-in-passkeys/${id}`, { cookie: owner.cookie })).status).toBe(
+      204,
+    );
+    expect((await t.req('GET', '/api/auth/me', { cookie: p.cookie as string })).status).toBe(401);
+    expect((await signIn(p.auth)).status).toBe(401);
+    const after = await t.req('GET', '/api/push/subscriptions', { cookie: owner.cookie });
+    expect(after.body.signInPasskeys).toEqual([]);
+  });
+});
+
+describe('making a code', () => {
+  it('asks for a fresh "Confirm it\'s you": a stale session gets 403 step_up_required', async () => {
+    const stale = await t.userSession(uniqueEmail('pair-stale'));
+    await q(`UPDATE auth_sessions SET second_factor_at = now() - interval '2 days' WHERE user_id=$1`, [
+      stale.id,
+    ]);
+    await resealSessions(t.app.ctx, stale.id);
+    const r = await t.req('POST', '/api/devices/pairings', { cookie: stale.cookie });
+    expect(r.status).toBe(403);
+    expect(r.body.error?.code ?? r.body.code).toBe('step_up_required');
+    expect(await q('SELECT 1 FROM device_pairings WHERE user_id=$1', [stale.id])).toHaveLength(0);
+  });
+
+  it('a connected phone decides routine items, not everything', async () => {
+    const code = await newCode();
+    const p = await pair(code.token);
+    const passkeyId = (await q('SELECT id FROM user_passkeys'))[0]?.id;
+    await q(
+      `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, kind, passkey_id, paired_at)
+       VALUES ($1,$2,$3,'p','a','Android',now(),'phone',$4,now())`,
+      [randomUUID(), owner.id, `https://push.example.com/send/${randomUUID()}`, passkeyId],
+    );
+    expect(p.status).toBe(200);
+    const s = await t.req('GET', `/api/devices/pairings/${code.id}`, { cookie: owner.cookie });
+    expect(s.body).toMatchObject({ state: 'connected', device: { passkey: true, mayDecide: 'routine' } });
   });
 });

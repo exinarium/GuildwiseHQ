@@ -58,6 +58,9 @@ export const DEVICE_WORDS = {
   // passkey, so it decides what any other phone decides.
   signInPasskeyRoutine: 'Passkey for sign-in · routine decisions only',
   signInPasskeyNothing: 'Passkey for sign-in · Nothing: just tell me',
+  // A sign-in passkey no device in the list carries (notifications never allowed on that phone).
+  signInOnlyTitle: 'Signed in, no notifications',
+  signInOnlyLine: 'Passkey for sign-in · notifications not allowed on this phone',
   wearOsWatch: 'Wear OS watch',
   listFailed: 'Your devices could not be loaded.',
   tryAgain: 'Try again',

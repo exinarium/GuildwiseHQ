@@ -22,6 +22,7 @@ interface Call {
 let calls: Call[];
 let devices: Array<Record<string, unknown>>;
 let devicesFail: boolean;
+let signInPasskeys: Array<Record<string, unknown>>;
 let setting: { enabled: boolean; explicit: boolean | null; phoneAdded: boolean; wristPolicy: string };
 let testResult: { sent: number; failed: number };
 
@@ -44,6 +45,7 @@ beforeEach(() => {
   calls = [];
   devices = [];
   devicesFail = false;
+  signInPasskeys = [];
   setting = { enabled: true, explicit: null, phoneAdded: true, wristPolicy: 'routine' };
   testResult = { sent: 1, failed: 0 };
   vi.stubGlobal(
@@ -53,7 +55,13 @@ beforeEach(() => {
       calls.push({ method, url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
       if (url === '/api/push/config') return json({ enabled: true, publicKey: 'BAAA' });
       if (url === '/api/push/subscriptions' && method === 'GET')
-        return devicesFail ? json({ error: { code: 'x', message: 'down' } }, 500) : json({ devices });
+        return devicesFail
+          ? json({ error: { code: 'x', message: 'down' } }, 500)
+          : json({ devices, signInPasskeys });
+      if (url.startsWith('/api/push/sign-in-passkeys/') && method === 'DELETE') {
+        signInPasskeys = signInPasskeys.filter((k) => !url.endsWith(String(k.id)));
+        return new Response(null, { status: 204 });
+      }
       if (url.startsWith('/api/push/subscriptions/') && method === 'DELETE') {
         devices = devices.filter((d) => !url.endsWith(String(d.id)));
         return new Response(null, { status: 204 });
@@ -93,6 +101,21 @@ function renderPage() {
 }
 
 describe('Settings > Phones and watches', () => {
+  it('lists a sign-in passkey that no device carries, and Remove revokes it', async () => {
+    const KEY = '0192f3a0-0000-7000-8000-0000000000b1';
+    signInPasskeys = [{ id: KEY, name: 'iPhone', createdAt: '2026-10-01T10:00:00.000Z', lastUsedAt: null }];
+    renderPage();
+    expect(await screen.findByTestId(`sign-in-passkey-${KEY}`)).toBeTruthy();
+    expect(screen.getByText(W.signInOnlyLine)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: `${W.remove} iPhone` }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'DELETE' && c.url === `/api/push/sign-in-passkeys/${KEY}`)).toBe(
+        true,
+      ),
+    );
+    await waitFor(() => expect(screen.queryByTestId('sign-in-passkeys')).toBeNull());
+  });
+
   it('shows the drawn title and sentence, and each device with what it may decide', async () => {
     devices = [
       device(),

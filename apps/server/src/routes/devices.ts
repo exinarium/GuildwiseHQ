@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireUser } from '../auth/guards.ts';
 import { SlidingLimit } from '../auth/limits.ts';
 import { requestedOrgId } from '../auth/org-context.ts';
+import { requireStepUp } from '../auth/step-up.ts';
 import {
   completePairing,
   createPairing,
@@ -25,6 +26,8 @@ export function deviceRoutes(ctx: Ctx) {
 
     app.post('/api/devices/pairings', async (req, reply) => {
       const s = await requireUser(ctx, req);
+      // a code mints a lasting sign-in passkey, so it needs a fresh "Confirm it's you", like a workstation passkey (R5)
+      requireStepUp(ctx, s);
       if (ctx.config.rateLimit) codesPerUser.hit(s.user.id);
       return reply.code(201).send(await createPairing(ctx, s));
     });

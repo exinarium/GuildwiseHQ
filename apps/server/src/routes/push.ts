@@ -12,8 +12,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg, requireUser } from '../auth/guards.ts';
-import { myApprovalPasskeys } from '../commands/desk-passkey.ts';
-import { revokeDevicePasskey } from '../commands/device-pairing.ts';
+import { deviceDecideRule, revokeDevicePasskey } from '../commands/device-pairing.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
@@ -45,18 +44,25 @@ export function pushRoutes(ctx: Ctx) {
            FROM push_subscriptions s WHERE s.user_id=$1 ORDER BY s.created_at`,
         [s.user.id],
       );
-      const setting = await answerSettingFor(ctx, s.user.id);
-      const computerPasskey = (await myApprovalPasskeys(ctx.pool, s.user.id)).passkeys.length > 0;
-      // What a decision reaching the device may do. Display only: every answer is re-checked on the server. A phone's
-      // sign-in passkey (added by scanning a code) signs in but does not approve passkey-level items, so only a computer
-      // with an approval passkey may decide everything.
-      const mayDecide = (d: Row): PushDevice['mayDecide'] =>
-        d.kind === 'computer' && computerPasskey
-          ? 'everything'
-          : setting.wristPolicy === 'nothing'
-            ? 'nothing'
-            : 'routine';
+      const rule = await deviceDecideRule(ctx, s.user.id);
+      const mayDecide = (d: Row): PushDevice['mayDecide'] => rule(d.kind);
+      // Sign-in passkeys no device of the person carries (a phone that signed in but never allowed notifications, or
+      // whose notifications another account took over): listed so they can be seen and removed.
+      const loose = await rows(
+        ctx.pool,
+        `SELECT k.id, k.name, k.created_at, k.last_used_at FROM user_passkeys k
+          WHERE k.user_id=$1 AND k.removed_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id=$1 AND s.passkey_id=k.id)
+          ORDER BY k.created_at, k.id`,
+        [s.user.id],
+      );
       return {
+        signInPasskeys: loose.map((k) => ({
+          id: k.id,
+          name: k.name,
+          createdAt: iso(k.created_at),
+          lastUsedAt: iso(k.last_used_at),
+        })),
         devices: r.map((d) => ({
           id: d.id,
           label: d.label,
@@ -110,6 +116,31 @@ export function pushRoutes(ctx: Ctx) {
           );
           if (row?.passkey_id) await revokeDevicePasskey(tx, s.user.id, row.passkey_id, ctx.clock.now());
           return !!row;
+        });
+        if (!removed) throw notFound();
+        return reply.code(204).send();
+      },
+    );
+
+    // A sign-in passkey with no device in the list: revoked with its sessions (own passkeys only).
+    app.delete(
+      '/api/push/sign-in-passkeys/:id',
+      { schema: { params: z.object({ id: z.uuid() }) } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const removed = await withTx(ctx.pool, async (tx) => {
+          const pk = await one(
+            tx,
+            'SELECT id FROM user_passkeys WHERE id=$1 AND user_id=$2 AND removed_at IS NULL FOR UPDATE',
+            [req.params.id, s.user.id],
+          );
+          if (!pk) return false;
+          await exec(tx, 'UPDATE push_subscriptions SET passkey_id=NULL WHERE user_id=$1 AND passkey_id=$2', [
+            s.user.id,
+            pk.id,
+          ]);
+          await revokeDevicePasskey(tx, s.user.id, pk.id, ctx.clock.now());
+          return true;
         });
         if (!removed) throw notFound();
         return reply.code(204).send();
