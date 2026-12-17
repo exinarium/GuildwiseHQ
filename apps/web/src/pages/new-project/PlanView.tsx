@@ -403,12 +403,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             )}
           </Section>
           <p className="text-xs text-subtle">{W.W_CARDS_HINT(analyst)}</p>
-          {seats.state === 'known' && crew && (
-            <div className="flex flex-col gap-1">
-              <p className="text-xs font-semibold tracking-wide text-subtle uppercase">{W.W_AI_PLAN}</p>
-              <AiPlanCard crew={crew} seats={seats} />
-            </div>
-          )}
+          {crew && <AiPlanCard crew={crew} seats={seats} />}
           {start.error && <ErrorBox error={start.error} />}
           <Button
             variant="primary"
