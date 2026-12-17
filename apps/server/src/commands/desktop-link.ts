@@ -74,7 +74,7 @@ export async function createDesktopLink(
     return { id: String(row?.id), code };
   });
   const origin = ctx.config.publicOrigin;
-  const release = desktopRelease(ctx.config, input.os);
+  const release = await desktopRelease(ctx.config, input.os);
   return {
     id: made.id,
     os: input.os,
