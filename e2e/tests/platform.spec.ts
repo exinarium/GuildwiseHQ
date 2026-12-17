@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { q } from '../support/db.ts';
-import { BASE_URL, BIZORG, NEWORG, SUPER } from '../support/env.ts';
+import { ADMIN, BASE_URL, BIZORG, NEWORG, SUPER } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { freshTotp } from '../support/totp.ts';
 
@@ -235,5 +235,65 @@ test('the Videos tab shows each video worker version and flags an older or unver
     await expect(page.getByTestId('video-worker-outdated')).toHaveCount(0);
   } finally {
     await q(`DELETE FROM platform_settings WHERE key IN ('video_worker_render','video_worker_publish')`);
+  }
+});
+
+test('the operator edits an AI plan row; users see the new number on the plans page, others are refused', async ({
+  page,
+  browser,
+}) => {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(SUPER.email);
+  await page.getByLabel('Password').fill(SUPER.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByTestId('login-code').fill(await freshTotp(secret));
+  await page.getByRole('button', { name: 'Verify' }).click();
+  await expect(page).toHaveURL(/\/platform/);
+
+  try {
+    await page.goto('/platform/ai-plans');
+    await expect(page.getByRole('heading', { name: 'AI plans' })).toBeVisible();
+    const row = page.getByTestId('ai-plan-row-claude_max_5x');
+    await expect(row.getByLabel('Agents at once: Claude Max 5x')).toHaveValue('3');
+    await row.getByLabel('Agents at once: Claude Max 5x').fill('0');
+    await expect(row.getByRole('alert')).toContainText('Enter a whole number from 1 to 50.');
+    await expect(row.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await row.getByLabel('Agents at once: Claude Max 5x').fill('6');
+    await row.getByRole('button', { name: 'Save' }).click();
+    await page.reload();
+    await expect(
+      page.getByTestId('ai-plan-row-claude_max_5x').getByLabel('Agents at once: Claude Max 5x'),
+    ).toHaveValue('6');
+
+    // an organization member sees the new number after a refresh, and may not edit the table
+    const adminCtx = await browser.newContext();
+    const member = adminCtx.pages()[0] ?? (await adminCtx.newPage());
+    await member.goto('/login');
+    await member.getByLabel('Email').fill(ADMIN.email);
+    await member.getByLabel('Password').fill(ADMIN.password);
+    await member.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(member).not.toHaveURL(/\/login/);
+    await member.goto('/ai/plans');
+    await expect(member.getByRole('heading', { name: 'What each plan allows' })).toBeVisible();
+    await expect(member.getByTestId('plans-claude')).toContainText('Claude Max 5x');
+    await expect(
+      member.getByTestId('plans-claude').getByRole('row', { name: /Claude Max 5x/ }),
+    ).toContainText('6');
+    await expect(member.getByTestId('plans-claude')).toContainText('Not written yet.');
+    const refused = await member.request.put('/api/platform/ai-plans/claude_max_5x', {
+      data: { agentsAtOnce: 9 },
+    });
+    expect(refused.status()).toBeGreaterThanOrEqual(401);
+    expect(refused.status()).toBeLessThan(500);
+    await adminCtx.close();
+  } finally {
+    await page.goto('/platform/ai-plans');
+    const reset = page
+      .getByTestId('ai-plan-row-claude_max_5x')
+      .getByRole('button', { name: 'Reset to default' });
+    if (await reset.isEnabled()) await reset.click();
+    await expect(
+      page.getByTestId('ai-plan-row-claude_max_5x').getByLabel('Agents at once: Claude Max 5x'),
+    ).toHaveValue('3');
   }
 });

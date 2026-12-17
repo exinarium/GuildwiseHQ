@@ -18,7 +18,7 @@ const account = (plan?: string) => ({
   main: true,
   source: 'config_dir',
   email: 'crewer@example.test',
-  ...(plan ? { plan } : {}),
+  ...(plan ? { plan, planFacts: { type: 'max', tier: 'default_claude_max_5x' } } : {}),
   login: 'ok',
   usage: 'ok',
 });
