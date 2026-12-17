@@ -141,6 +141,7 @@ import { passkeyRoutes } from './routes/passkeys.ts';
 import { phaseRoutes } from './routes/phases.ts';
 import { platformRoutes } from './routes/platform.ts';
 import { platformSettingsRoutes } from './routes/platform-settings.ts';
+import { aiCapacityRoutes } from './routes/ai-capacity.ts';
 import { platformTeamRoutes } from './routes/platform-team.ts';
 import { playbookRoutes } from './routes/playbooks.ts';
 import { prReplayRoutes } from './routes/pr-replays.ts';
@@ -624,6 +625,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(orgRoutes(ctx));
   await app.register(platformRoutes(ctx));
   await app.register(platformSettingsRoutes(ctx));
+  await app.register(aiCapacityRoutes(ctx));
   await app.register(securityRoutes(ctx));
   await app.register(platformTeamRoutes(ctx));
   await app.register(twoFactorRecoveryRoutes(ctx));
