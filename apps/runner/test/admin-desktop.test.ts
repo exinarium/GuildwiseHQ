@@ -174,7 +174,9 @@ describe('guildwise-admin app-link', () => {
   it('--first-choice opens the one safety choice only on the first link of the runner', async () => {
     const f = machine();
     const ticket = join(f.root, RUNNER.home, '.aom-runner/safety-first-choice.json');
-    expect(await admin.main(['app-link', '--for-user', 'alice', '--port', '47712', '--first-choice'], f.sys)).toBe(0);
+    expect(
+      await admin.main(['app-link', '--for-user', 'alice', '--port', '47712', '--first-choice'], f.sys),
+    ).toBe(0);
     expect(JSON.parse(readFileSync(ticket, 'utf8'))).toMatchObject({ version: 1 });
     expect(statSync(ticket).mode & 0o777).toBe(0o600);
     // used or closed by the runner; a re-link (or a rotation) never opens it again
