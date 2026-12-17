@@ -31,7 +31,13 @@ const claude = (accounts: unknown[]) => ({
   auth: 'ok',
   accounts,
 });
-const codexNoAccounts = { id: 'codex', version: '0.163.0', available: true, capabilities: ['shell'], auth: 'ok' };
+const codexNoAccounts = {
+  id: 'codex',
+  version: '0.163.0',
+  available: true,
+  capabilities: ['shell'],
+  auth: 'ok',
+};
 
 async function report(...extra: unknown[]) {
   r.send('runtimes.report', { runtimes: [...MOCK_RUNTIME, ...extra] });
@@ -79,11 +85,16 @@ describe('the capacity table', () => {
   });
 
   it('lets the super admin edit a row, shows it everywhere, and resets it', async () => {
-    await report(claude([claudeAcct('main', { planFacts: { type: 'max', tier: 'default_claude_max_20x' } })]));
+    await report(
+      claude([claudeAcct('main', { planFacts: { type: 'max', tier: 'default_claude_max_20x' } })]),
+    );
     expect((await capacity()).org).toEqual({ state: 'known', seats: 3, label: 'Claude' });
     const before = await auditCount();
     const rows = await setCap('claude_max_20x', 5);
-    expect(rows.find((x: any) => x.id === 'claude_max_20x')).toMatchObject({ agentsAtOnce: 5, overridden: true });
+    expect(rows.find((x: any) => x.id === 'claude_max_20x')).toMatchObject({
+      agentsAtOnce: 5,
+      overridden: true,
+    });
     expect(await auditCount()).toBe(before + 1);
     await setCap('claude_max_20x', 5);
     expect(await auditCount()).toBe(before + 1);
@@ -99,7 +110,9 @@ describe('the capacity table', () => {
     const m = await addMember(w, 'aip');
     await setCap('claude_pro', 7, w.owner.cookie, 403);
     await setCap('claude_pro', 7, m.cookie, 403);
-    expect((await w.t.req('PUT', '/api/platform/ai-plans/claude_pro', { body: { agentsAtOnce: 7 } })).status).toBe(401);
+    expect(
+      (await w.t.req('PUT', '/api/platform/ai-plans/claude_pro', { body: { agentsAtOnce: 7 } })).status,
+    ).toBe(401);
     expect((await w.t.req('GET', '/api/platform/ai-plans', { cookie: w.owner.cookie })).status).toBe(403);
     for (const v of [0, 51, 2.5]) await setCap('claude_pro', v, sa.cookie, 400);
     await setCap('nope', 3, sa.cookie, 400);
@@ -112,7 +125,12 @@ describe('the organization’s agents at once', () => {
     await report(claude([claudeAcct('main', { source: 'token', email: undefined })]));
     const c = await capacity();
     expect(c.org).toEqual({ state: 'unknown' });
-    expect(c.accounts[0]).toMatchObject({ scope: 'claude-code', key: 'main', planId: null, agentsAtOnce: null });
+    expect(c.accounts[0]).toMatchObject({
+      scope: 'claude-code',
+      key: 'main',
+      planId: null,
+      agentsAtOnce: null,
+    });
     expect(c.accounts[0].candidates).toContain('claude_pro');
 
     const m = await addMember(w, 'aip2');
@@ -152,20 +170,30 @@ describe('the organization’s agents at once', () => {
     await report(
       claude([
         claudeAcct('main', {
-          planFacts: { type: 'max', tier: 'default_claude_max_20x', accessToken: tok, refreshToken: 'eyJhbGciOi' },
+          planFacts: {
+            type: 'max',
+            tier: 'default_claude_max_20x',
+            accessToken: tok,
+            refreshToken: 'eyJhbGciOi',
+          },
           accessToken: tok,
         }),
       ]),
     );
     await setCap('claude_pro', 4);
     const body = JSON.stringify(await capacity());
-    const ws = JSON.stringify(await q(`SELECT runtimes, ai_plan_choices FROM workstations WHERE id=$1`, [w.workstationId]));
+    const ws = JSON.stringify(
+      await q(`SELECT runtimes, ai_plan_choices FROM workstations WHERE id=$1`, [w.workstationId]),
+    );
     const settings = JSON.stringify(await q(`SELECT value FROM platform_settings`));
     const events = JSON.stringify(
-      await q(`SELECT payload FROM events WHERE type IN ('PlatformAiPlanCapacityChanged','WorkstationAiPlanChosen')`),
+      await q(
+        `SELECT payload FROM events WHERE type IN ('PlatformAiPlanCapacityChanged','WorkstationAiPlanChosen')`,
+      ),
     );
     for (const text of [body, ws, settings, events])
-      for (const needle of ['accessToken', 'refreshToken', 'sk-ant-', 'eyJ']) expect(text).not.toContain(needle);
+      for (const needle of ['accessToken', 'refreshToken', 'sk-ant-', 'eyJ'])
+        expect(text).not.toContain(needle);
     const c = JSON.parse(body);
     expect(Object.keys(c).sort()).toEqual(['accounts', 'org']);
     expect(Object.keys(c.accounts[0]).sort()).toEqual(

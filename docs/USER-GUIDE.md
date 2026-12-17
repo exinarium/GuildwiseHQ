@@ -69,6 +69,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [4.24 When the Claude usage limit is reached](#424-when-the-claude-usage-limit-is-reached)
   - [4.24a Claude accounts per project](#424a-claude-accounts-per-project)
   - [4.24b AI runtimes and accounts per provider](#424b-ai-runtimes-and-accounts-per-provider)
+  - [4.24c How many agents your AI plan runs at once](#424c-how-many-agents-your-ai-plan-runs-at-once)
   - [4.25 How many shifts a workstation runs at once](#425-how-many-shifts-a-workstation-runs-at-once)
   - [4.26 The lean team workflow (code version 6)](#426-the-lean-team-workflow-code-version-6)
   - [4.27 Environments and deploying with a recipe](#427-environments-and-deploying-with-a-recipe)
@@ -1484,6 +1485,8 @@ If a member loses their phone and their recovery codes, you reset their two-fact
 
 ![Plan and limits](guide/assets/org-plan.jpg)
 
+The Guildwise plan is not your AI plan. How many agents your AI plan (Claude, ChatGPT, Gemini or an API key) runs at once is shown on the AI screen, the Team page and the project plan; see 4.24c.
+
 ### 4.17 Billing
 
 Self-hosted servers have no billing: every feature, no limits. A hosting service may add a **Billing** tab for the Owner; its own help explains it.
@@ -1666,6 +1669,8 @@ Unit tests of the changed files are run by the runner at a builder's handoff (4.
 
 A Claude subscription has a session limit and a weekly limit. When it is reached, Guildwise **pauses the work** instead of letting every card fail and retry. The board and the project settings show **Paused until 18:00 (usage limit on <workstation>)** in your time zone. Cards stay in their queue with a note ("Paused: the model usage limit resets at 18:00"), no shift is counted as failed, and nothing needs doing: when the limit resets the workstation checks with one tiny request and work continues by itself. Your desk gets one notice (and one e-mail) *Claude usage limit reached on <workstation>*, which closes by itself. Projects that also have agents on another workstation keep working there. A chat started meanwhile says when it can be used again.
 
+**What happens when the plan runs out.** The AI screen (Integrations, AI runtime) shows the card **When the plan runs out**: **Wait until it resets**. Agents pause, you get one note. Nothing is charged. This is the pause described above: the board shows the paused banner and work resumes by itself at the reset time.
+
 ### 4.24a Claude accounts per project
 
 By default every project's tickets run on each workstation's main Claude account. On the project's settings page, under
@@ -1731,6 +1736,16 @@ chooses it.
 
 **Notices.** Per workstation and account, your desk gets a notice when an account a project names needs a sign-in or a key, and
 an information notice when a login account reaches its usage limit. They close by themselves when the account works again.
+
+### 4.24c How many agents your AI plan runs at once
+
+After you sign in to an AI, the sign-in screen says **Room for about 3 agents at once** (the number of your plan). The number comes from a table with one row per plan (Claude Pro, Claude Max 5x and 20x, Claude Team and Enterprise, the ChatGPT plans, the Google AI plan, and **An API key**). Guildwise reads only the plan name your computer reports; your sign-in, token or key never leaves the computer.
+
+- When the computer cannot read the plan (a token sign-in, or a Max plan without its tier), the AI screen asks **Which Claude plan is this?** and the number follows your choice. Only the owner of the computer can choose. On the Team page and the project plan an unknown number shows **Choose your plan**, which opens the AI screen.
+- An API key always uses the **An API key** row.
+- Accounts add up, computers do not: the same account signed in on two computers counts once. The Team page shows the total as seats ("3 of 3 seats busy"); the project plan shows it in **Your AI plan**.
+- **What each plan allows** (linked from the sign-in screen, at `/ai/plans`) lists each AI company's plans with their numbers. Each company's rules about using a personal plan for automated work are not written yet; check the company's own terms.
+- The platform administrator changes the numbers under **Platform, AI plans** (a whole number from 1 to 50, or **Reset to default**). Every screen shows the new number after a refresh. Each change is in the platform audit log.
 
 ### 4.25 How many shifts a workstation runs at once
 

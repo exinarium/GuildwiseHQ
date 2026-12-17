@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { checkPlan } from '../pages/new-project/check.ts';
 import { NewProject } from '../pages/new-project/NewProject.tsx';
+import { fakeAiCapacity } from './ai-capacity-fake.ts';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const WS = ID(10);
@@ -97,6 +98,7 @@ beforeEach(() => {
     }
     if (path === '/api/projects') return json({ projects });
     if (path === '/api/workstations') return json({ workstations: [] });
+    if (path === '/api/ai-capacity') return json(fakeAiCapacity([]));
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);

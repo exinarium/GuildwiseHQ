@@ -33,7 +33,9 @@ export async function aiCapacityForOrg(ctx: Ctx, userId: string, orgId: string):
   const accounts: CapacityAccountInput[] = [];
   const choices: Record<string, string> = {};
   for (const ws of stations) {
-    const runtimes = Array.isArray(ws.runtimes) ? (ws.runtimes as Parameters<typeof capacityInputsOf>[1]) : [];
+    const runtimes = Array.isArray(ws.runtimes)
+      ? (ws.runtimes as Parameters<typeof capacityInputsOf>[1])
+      : [];
     accounts.push(...capacityInputsOf({ id: ws.id, name: ws.name, mine: ws.user_id === userId }, runtimes));
     for (const [k, v] of Object.entries(ws.ai_plan_choices ?? {})) choices[`${ws.id}|${k}`] = v;
   }

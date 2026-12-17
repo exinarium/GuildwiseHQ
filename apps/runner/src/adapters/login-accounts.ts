@@ -78,7 +78,8 @@ export function chatgptPlanOfJwt(token: unknown): string | undefined {
       unknown
     >;
     const auth = body['https://api.openai.com/auth'];
-    const t = auth && typeof auth === 'object' ? (auth as Record<string, unknown>).chatgpt_plan_type : undefined;
+    const t =
+      auth && typeof auth === 'object' ? (auth as Record<string, unknown>).chatgpt_plan_type : undefined;
     return typeof t === 'string' && /^[\w .-]{1,60}$/.test(t.trim()) ? t.trim() : undefined;
   } catch {
     return undefined;

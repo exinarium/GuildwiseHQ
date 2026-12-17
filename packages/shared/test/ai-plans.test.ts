@@ -7,8 +7,8 @@ import {
   aiPlanNumbers,
   aiPlanTableOf,
   type CapacityAccountInput,
-  capacityInputsOf,
   ClaudeAccountInfoSchema,
+  capacityInputsOf,
   planOfAccount,
   SetAiPlanCapacityRequestSchema,
   SetAiPlanChoiceRequestSchema,
@@ -47,7 +47,13 @@ describe('AI_PLANS', () => {
 
 describe('aiPlanTableOf', () => {
   it('applies the operator overrides and ignores unknown ids and bad numbers', () => {
-    const rows = aiPlanTableOf({ claude_pro: 5, nope: 9, chatgpt_pro: 0, gemini_google_ai: 2.5, api_key: 51 });
+    const rows = aiPlanTableOf({
+      claude_pro: 5,
+      nope: 9,
+      chatgpt_pro: 0,
+      gemini_google_ai: 2.5,
+      api_key: 51,
+    });
     const by = Object.fromEntries(rows.map((r) => [r.id, r]));
     expect(by.claude_pro).toMatchObject({ agentsAtOnce: 5, defaultAgentsAtOnce: 3, overridden: true });
     expect(by.chatgpt_pro).toMatchObject({ agentsAtOnce: 2, overridden: false });
@@ -59,12 +65,19 @@ describe('aiPlanTableOf', () => {
     expect(aiPlanTableOf({ claude_pro: 3 })[0]).toMatchObject({ agentsAtOnce: 3, overridden: false });
   });
   it('validates an edit between 1 and 50, null resets', () => {
-    for (const v of [0, 51, 2.5, '3']) expect(SetAiPlanCapacityRequestSchema.safeParse({ agentsAtOnce: v }).success).toBe(false);
-    for (const v of [1, 50, null]) expect(SetAiPlanCapacityRequestSchema.safeParse({ agentsAtOnce: v }).success).toBe(true);
+    for (const v of [0, 51, 2.5, '3'])
+      expect(SetAiPlanCapacityRequestSchema.safeParse({ agentsAtOnce: v }).success).toBe(false);
+    for (const v of [1, 50, null])
+      expect(SetAiPlanCapacityRequestSchema.safeParse({ agentsAtOnce: v }).success).toBe(true);
   });
   it('validates a plan choice', () => {
-    expect(SetAiPlanChoiceRequestSchema.safeParse({ scope: 'claude-code', account: 'main', planId: 'claude_pro' }).success).toBe(true);
-    expect(SetAiPlanChoiceRequestSchema.safeParse({ scope: 'claude-code', account: 'main', planId: 'x' }).success).toBe(false);
+    expect(
+      SetAiPlanChoiceRequestSchema.safeParse({ scope: 'claude-code', account: 'main', planId: 'claude_pro' })
+        .success,
+    ).toBe(true);
+    expect(
+      SetAiPlanChoiceRequestSchema.safeParse({ scope: 'claude-code', account: 'main', planId: 'x' }).success,
+    ).toBe(false);
   });
 });
 
@@ -74,7 +87,9 @@ describe('planOfAccount', () => {
   const chatgptRows = AI_PLANS.filter((p) => p.provider === 'chatgpt').map((p) => p.id);
   it('maps Claude facts', () => {
     expect(c({ source: 'api_key' })).toEqual({ id: 'api_key' });
-    expect(c({ planFacts: { type: 'max', tier: 'default_claude_max_20x' } })).toEqual({ id: 'claude_max_20x' });
+    expect(c({ planFacts: { type: 'max', tier: 'default_claude_max_20x' } })).toEqual({
+      id: 'claude_max_20x',
+    });
     expect(c({ planFacts: { tier: 'DEFAULT_CLAUDE_MAX_5X' } })).toEqual({ id: 'claude_max_5x' });
     expect(c({ planFacts: { type: 'max' } })).toEqual({ candidates: ['claude_max_5x', 'claude_max_20x'] });
     expect(c({ plan: 'claude_max' })).toEqual({ candidates: ['claude_max_5x', 'claude_max_20x'] });
@@ -153,7 +168,9 @@ describe('aiCapacityOf', () => {
     });
   });
   it('still counts a limited account', () => {
-    expect(run([acct({ usage: 'limited', limitedUntil: '2026-12-17T18:00:00.000Z' })]).org).toMatchObject({ seats: 3 });
+    expect(run([acct({ usage: 'limited', limitedUntil: '2026-12-17T18:00:00.000Z' })]).org).toMatchObject({
+      seats: 3,
+    });
   });
   it('follows the operator table', () => {
     const table = { ...TABLE, claude_max_20x: 5 } as Record<AiPlanId, number>;
@@ -211,7 +228,9 @@ describe('capacityInputsOf', () => {
 describe('ClaudeAccountInfoSchema', () => {
   it('carries plan facts and still accepts reports without them', () => {
     const base = { key: 'main', main: true, source: 'default', login: 'ok', usage: 'ok' };
-    expect(ClaudeAccountInfoSchema.parse({ ...base, planFacts: { type: 'max' } }).planFacts).toEqual({ type: 'max' });
+    expect(ClaudeAccountInfoSchema.parse({ ...base, planFacts: { type: 'max' } }).planFacts).toEqual({
+      type: 'max',
+    });
     expect(ClaudeAccountInfoSchema.parse(base).planFacts).toBeUndefined();
   });
 });

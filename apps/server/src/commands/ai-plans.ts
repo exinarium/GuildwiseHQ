@@ -54,7 +54,8 @@ export async function setAiPlanCapacity(
     const after = agentsAtOnce ?? row.defaultAgentsAtOnce;
     const next: Record<string, number> = {};
     // Keep only valid overrides of known rows.
-    for (const r of aiPlanTableOf(overrides)) if (r.overridden && r.id !== planId) next[r.id] = r.agentsAtOnce;
+    for (const r of aiPlanTableOf(overrides))
+      if (r.overridden && r.id !== planId) next[r.id] = r.agentsAtOnce;
     if (after !== row.defaultAgentsAtOnce) next[planId] = after;
     await exec(
       tx,

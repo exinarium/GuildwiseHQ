@@ -98,7 +98,6 @@ export const AI_PLAN_SCOPE_PROVIDER: Record<AiPlanScope, AiPlanProvider> = {
   gemini: 'gemini',
 };
 
-
 export type CapacityScope = AiPlanScope | 'direct';
 export type PlanOf = { id: AiPlanId } | { candidates: AiPlanId[] };
 
@@ -219,7 +218,10 @@ const PROVIDER_LABEL: Record<AiPlanProvider, string> = {
   gemini: 'Gemini',
   api_key: 'An API key',
 };
-const SCOPE_PROVIDER: Record<CapacityScope, AiPlanProvider> = { ...AI_PLAN_SCOPE_PROVIDER, direct: 'api_key' };
+const SCOPE_PROVIDER: Record<CapacityScope, AiPlanProvider> = {
+  ...AI_PLAN_SCOPE_PROVIDER,
+  direct: 'api_key',
+};
 
 /**
  * The organization's agents at once. Accounts add up, computers do not (the same account on two computers counts once);

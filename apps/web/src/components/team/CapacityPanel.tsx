@@ -1,5 +1,6 @@
 import type { TeamCapacity } from '@aom/shared';
 import { Link } from 'react-router';
+import { ChoosePlanLink } from '../ai-capacity/AccountCapacity.tsx';
 import { formatUntil } from '../UsageLimitBanner.tsx';
 import { Panel, Skeleton } from '../ui.tsx';
 import {
@@ -52,6 +53,7 @@ function Body({ capacity, now }: { capacity: TeamCapacity; now: Date }) {
         <>
           <p className="text-lg font-semibold text-fg">{SEATS_UNKNOWN_VALUE}</p>
           <p className="text-sm text-muted">{SEATS_UNKNOWN_TEXT}</p>
+          <ChoosePlanLink />
         </>
       );
     case 'limited':

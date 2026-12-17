@@ -67,7 +67,10 @@ const factsCache = new Map<string, { sig: string; facts: AiPlanFacts | undefined
  * file (only those two strings are kept), else `oauthAccount.organizationType` from `<profileDir>/.claude.json`. Only the
  * files this account's own login already uses. Cached by mtime. Never a token.
  */
-export function readPlanFacts(credFile: string | undefined, profileDir: string | undefined): AiPlanFacts | undefined {
+export function readPlanFacts(
+  credFile: string | undefined,
+  profileDir: string | undefined,
+): AiPlanFacts | undefined {
   const sigOf = (f: string | undefined) => {
     if (!f) return '-';
     try {
