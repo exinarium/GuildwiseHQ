@@ -63,6 +63,7 @@ import {
   DeployExecPayloadSchema,
   DeployScriptsPayloadSchema,
   DeploySecretSetPayloadSchema,
+  RecipeFilesPayloadSchema,
   RecipeInspectPayloadSchema,
   RecipeWritePayloadSchema,
 } from '../delivery/protocol.ts';
@@ -1598,6 +1599,7 @@ export const RunnerCommandNameSchema = z.enum([
   'graph.org',
   'recipe.inspect',
   'deploy.scripts',
+  'recipe.files',
   'deploy.exec',
   'deploy.secret.set',
   'deploy.probe',
@@ -1783,6 +1785,8 @@ export const CommandPayloadSchemas = {
   'recipe.inspect': RecipeInspectPayloadSchema,
   /** The project's own deploy script: list the vault's script files, or read one (read-only). */
   'deploy.scripts': DeployScriptsPayloadSchema,
+  /** The text of `delivery/` for review on the Environments page (read-only). */
+  'recipe.files': RecipeFilesPayloadSchema,
   'deploy.exec': DeployExecPayloadSchema,
   'deploy.secret.set': DeploySecretSetPayloadSchema,
   /** Guided deploy setup (docs/design/deploy-run-ux-design.md): a read-only probe of Docker / a server, and writing the generated `delivery/` files. */
