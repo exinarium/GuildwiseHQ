@@ -65,6 +65,10 @@ import { PlatformTeamDesk } from './pages/PlatformTeamDesk.tsx';
 import { ProjectEnvironments } from './pages/ProjectEnvironments.tsx';
 import { ProjectSettings } from './pages/ProjectSettings.tsx';
 import { Projects } from './pages/Projects.tsx';
+import { ProjectAlias } from './pages/project/ProjectAlias.tsx';
+import { ProjectOverview } from './pages/project/ProjectOverview.tsx';
+import { ProjectStack } from './pages/project/ProjectStack.tsx';
+import { ProjectWhereItRuns } from './pages/project/ProjectWhereItRuns.tsx';
 import { PlatformAiPlans } from './pages/platform/PlatformAiPlans.tsx';
 import { PlatformApiKeys } from './pages/platform/PlatformApiKeys.tsx';
 import { PlatformAudit } from './pages/platform/PlatformAudit.tsx';
@@ -150,7 +154,15 @@ export const routes = [
       { path: '/home', element: <Navigate to="/" replace /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
+      { path: '/p/:projectKey', element: <ProjectOverview /> },
       { path: '/p/:projectKey/board', element: <Board /> },
+      { path: '/p/:projectKey/stack', element: <ProjectStack /> },
+      { path: '/p/:projectKey/where-it-runs', element: <ProjectWhereItRuns /> },
+      { path: '/p/:projectKey/overview', element: <ProjectAlias to="" /> },
+      { path: '/p/:projectKey/setup', element: <ProjectAlias to="stack" /> },
+      { path: '/p/:projectKey/env', element: <ProjectAlias to="where-it-runs" /> },
+      { path: '/project/:projectKey', element: <ProjectAlias to="" /> },
+      { path: '/project/:projectKey/:tab', element: <ProjectAlias /> },
       { path: '/p/:projectKey/archive', element: <Archive /> },
       { path: '/p/:projectKey/backlog', element: <Backlog /> },
       { path: '/p/:projectKey/pull-requests', element: <PullRequests /> },

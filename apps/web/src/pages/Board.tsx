@@ -20,7 +20,6 @@ import { BoardView, NO_FILTER } from '../components/BoardView.tsx';
 import { BudgetBanner } from '../components/BudgetBanner.tsx';
 import { BuildSomething } from '../components/BuildSomething.tsx';
 import { ConvertProjectDialog } from '../components/ConvertProjectDialog.tsx';
-import { StarterCopyAddress } from '../components/copy-address/CopyAddress.tsx';
 import { PhaseFilter } from '../components/PhaseFilter.tsx';
 import { PauseProjectButton, ProjectPausedBanner } from '../components/ProjectPause.tsx';
 import { ProjectTabs } from '../components/ProjectTabs.tsx';
@@ -295,7 +294,6 @@ export function Board() {
         }
       />
       <ProjectTabs projectKey={project.key} projectId={project.id} active="board" />
-      <StarterCopyAddress projectId={project.id} projectName={project.name} />
       {board.data && <StageStrip columns={board.data.columns} />}
       <ProjectPausedBanner project={project} />
       <UsageLimitBanner limit={project.usageLimit} />
