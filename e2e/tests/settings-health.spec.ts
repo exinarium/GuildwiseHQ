@@ -170,12 +170,20 @@ test('with a computer offline the sidebar health line opens the overview, not th
   await expect(page.getByTestId('health-lines').locator('li', { hasText: 'Hlt Down' })).toBeVisible();
 });
 
-test('Settings > Phones and watches is the notification sign-up the setup hub step points at', async () => {
+test('Settings > Phones and watches is the devices page the setup hub step points at', async () => {
   await page.goto('/settings');
   await page.getByRole('link', { name: 'Phones and watches' }).first().click();
   await expect(page).toHaveURL(/\/settings\/devices$/);
+  await expect(page.getByTestId('devices-page')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Phones and watches', exact: true })).toBeVisible();
   await expect(page.getByText('Where decisions reach you, and what each device may decide.')).toBeVisible();
+  await expect(page.getByTestId('devices-add')).toHaveAttribute('href', '/start/devices');
+  // this person has no device yet: the list offers one row per kind
+  await expect(page.getByTestId('devices-empty')).toBeVisible();
+});
+
+test('the notification sign-up lives on Your account', async () => {
+  await page.goto('/settings/account');
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
   // this server has no Web Push keys: the sign-up says so instead of offering the button
   await expect(page.getByTestId('push-disabled')).toBeVisible();
