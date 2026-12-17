@@ -33,6 +33,7 @@ import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState
 import { trayModel } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import { WORDS } from '../core/words.ts';
+import { DESKTOP_VERSION } from '../core/update/trust.ts';
 import { startUpdates } from './updates.ts';
 
 const os: OsKind =
@@ -260,7 +261,12 @@ function updateTray(s: ControllerState): void {
 }
 
 function wireIpc(): void {
-  ipcMain.handle('state', () => ({ state: controller.get(), os, defaultServer: DEFAULT_SERVER }));
+  ipcMain.handle('state', () => ({
+    state: controller.get(),
+    os,
+    defaultServer: DEFAULT_SERVER,
+    version: DESKTOP_VERSION,
+  }));
   ipcMain.handle('fix', (_e, sel: unknown) => (typeof sel === 'string' ? controller.fix(sel) : undefined));
   ipcMain.handle('runner', (_e, verb: unknown) =>
     verb === 'start' || verb === 'stop' || verb === 'restart' ? controller.service(verb) : undefined,

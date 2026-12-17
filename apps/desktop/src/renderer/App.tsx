@@ -4,10 +4,11 @@ import type { OsKind } from '../core/elevate.ts';
 import type { LinkView } from '../core/link-pairing.ts';
 import type { CheckLine, StepLine } from '../core/setup-steps.ts';
 import { stateWords } from '../core/tray-model.ts';
-import { connectedWords, linkWords, WORDS } from '../core/words.ts';
+import type { UpdateView } from '../core/update/updater.ts';
+import { connectedWords, linkWords, updateWords, WORDS } from '../core/words.ts';
 
 export interface Bridge {
-  getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string }>;
+  getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string; version?: string }>;
   subscribe(fn: (s: ControllerState) => void): () => void;
   fix(selection: string): Promise<void>;
   runner(verb: 'start' | 'stop' | 'restart'): Promise<void>;
@@ -15,6 +16,9 @@ export interface Bridge {
   pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
   /** The answer to "Connect this computer to {host}?" for a download link. */
   link(decision: 'connect' | 'cancel'): Promise<void>;
+  /** The app's own update: restart into a ready one, check now, or read the current view. */
+  update?(action: 'restart' | 'check' | 'view'): Promise<UpdateView | undefined>;
+  onUpdate?(fn: (v: UpdateView) => void): () => void;
 }
 
 const ICON: Record<CheckLine['state'], string> = {
@@ -273,14 +277,71 @@ export function RunnerBar({ state, bridge }: { state: ControllerState; bridge: B
   );
 }
 
+/** The update banner (design 6.5, undrawn): ready, refused or failed; nothing otherwise. */
+export function UpdateBanner({
+  view,
+  os,
+  current,
+  bridge,
+}: {
+  view: UpdateView;
+  os: OsKind;
+  current: string;
+  bridge: Bridge;
+}) {
+  if (view.state === 'ready')
+    return (
+      <section className="banner update-ready" role="status">
+        <strong>{WORDS.updateReadyTitle}</strong> <span>{updateWords.ready(os, view.version)}</span>
+        <button type="button" onClick={() => void bridge.update?.('restart')}>
+          {os === 'linux' ? WORDS.installNow : WORDS.restartNow}
+        </button>
+      </section>
+    );
+  if (view.state === 'refused')
+    return (
+      <section className="banner update-refused" role="alert">
+        <strong>{WORDS.updateRefusedTitle}</strong> <span>{updateWords.refused(current)}</span>
+        <button type="button" onClick={() => void bridge.update?.('check')}>
+          {WORDS.checkAgain}
+        </button>
+      </section>
+    );
+  if (view.state === 'failed')
+    return (
+      <section className="banner update-failed" role="alert">
+        <strong>{WORDS.updateFailedTitle}</strong> <span>{updateWords.failed('', current).trim()}</span>
+        <button type="button" onClick={() => void bridge.update?.('check')}>
+          {WORDS.tryAgain}
+        </button>
+      </section>
+    );
+  if (view.state === 'idle' && view.paused) return <p className="detail">{WORDS.updatesPaused}</p>;
+  return null;
+}
+
 export function App({ bridge }: { bridge: Bridge }) {
-  const [boot, setBoot] = useState<{ state: ControllerState; os: OsKind; defaultServer: string } | null>(
-    null,
-  );
+  const [boot, setBoot] = useState<{
+    state: ControllerState;
+    os: OsKind;
+    defaultServer: string;
+    version?: string;
+  } | null>(null);
   useEffect(() => {
     void bridge.getState().then(setBoot);
     return bridge.subscribe((state) => setBoot((b) => (b ? { ...b, state } : b)));
   }, [bridge]);
+  const [update, setUpdate] = useState<UpdateView>({ state: 'unmanaged' });
+  useEffect(() => {
+    void bridge.update?.('view').then((v) => v && setUpdate(v));
+    return bridge.onUpdate?.(setUpdate);
+  }, [bridge]);
   if (!boot) return null;
-  return <SetupWindow state={boot.state} os={boot.os} defaultServer={boot.defaultServer} bridge={bridge} />;
+  return (
+    <>
+      <UpdateBanner view={update} os={boot.os} current={boot.version ?? ''} bridge={bridge} />
+      <SetupWindow state={boot.state} os={boot.os} defaultServer={boot.defaultServer} bridge={bridge} />
+      {boot.version && <p className="about">{updateWords.about(boot.version)}</p>}
+    </>
+  );
 }

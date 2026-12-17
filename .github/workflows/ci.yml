@@ -155,7 +155,7 @@ jobs:
         run: pnpm --filter @aom/runner test
 
   desktop:
-    # Unsigned development packages of the desktop app on each system (signing and updates come later).
+    # Unsigned development packages of the desktop app on each system (signed releases: desktop-release.yml).
     name: Desktop app (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -182,6 +182,10 @@ jobs:
 
       - name: Unit tests
         run: pnpm --filter @aom/desktop test
+
+      - name: Install rpm (the Linux rpm package)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
 
       - name: Build and package (unsigned)
         run: |
