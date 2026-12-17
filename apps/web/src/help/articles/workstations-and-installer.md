@@ -100,7 +100,7 @@ Approve it once and the app sets everything up and connects.
 
 The app keeps itself up to date. A few minutes after it starts and then about every 6 hours it asks the server which app version is current. A newer one is downloaded and **checked before anything is installed**: the release must carry the Guildwise signature, the file must match its checksum, and on Windows and macOS it must be signed by the same publisher as the app you run. An update that fails any of these is refused ("An update was refused."): it is deleted and the app keeps running the version you have.
 
-When an update is ready the window says "An update is ready." and the tray has **Restart to update**. Press **Restart now** (on Linux **Install now**, which asks for your password once), or leave it: after a day the app installs it by itself while its window is closed and nothing is running. Afterwards the window says "Updated to {version} on {date}." When the platform administrator pauses updates, the pause covers the app too.
+When an update is ready the window says "An update is ready." and the tray has **Restart to update**. Press **Restart now** (on Linux **Install now**, which asks for your password once), or leave it: after a day the app installs it by itself while its window is closed and nothing is running. Afterwards the window says "Updated to {version} on {date}." for a week. When the platform administrator pauses updates, the pause covers the app too. On Linux the app updates itself only when it was installed from the `.deb` or `.rpm`.
 
 **The app does not update the runner.** The runner updates itself, as before ([Runner updates](#runner-updates)).
 
