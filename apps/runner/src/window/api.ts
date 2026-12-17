@@ -25,6 +25,7 @@ import {
 } from '../policy/write-folders.ts';
 import { freshestFirst, SETUP_OFFERS_FILE, SetupOfferSchema } from '../setup/offers.ts';
 import { audit } from './audit.ts';
+import { LocalPasskeyStore } from './local-passkeys.ts';
 import type { ApprovalsWindowDeps } from './server.ts';
 
 /**
@@ -191,7 +192,10 @@ function seenDeployTargets(deps: ApprovalsWindowDeps): SeenTarget[] {
   }
 }
 
-export function buildState(ctx: WindowContext): Record<string, unknown> {
+export function buildState(
+  ctx: WindowContext,
+  session: 'paired-browser' | 'setup-passkey' = 'paired-browser',
+): Record<string, unknown> {
   const { deps } = ctx;
   const read = deps.policy.read();
   const p = read.policy;
@@ -265,6 +269,7 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       docker: st.docker ? `${dockerText(p)}: ${st.docker}` : dockerText(p),
       connected: servers.length > 0 && servers.every((s) => s.connected),
       shifts: st.shifts.slice(0, 50),
+      session,
       setupDone: !setupPending(p),
       setupCommand: cmd(ctx, 'setup'),
       ...(read.error ? { policyError: read.error } : {}),
@@ -332,6 +337,13 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       },
       formatterPins: p.formatterPins,
       vaultRemotes: p.vaultRemotes.map((v) => ({ vaultId: v.vaultId, remote: v.remote })),
+      // the approval passkey of this computer (no key material: only what the page lists)
+      approvalPasskeys: new LocalPasskeyStore(ctx.dir, ctx.now).list().map((k) => ({
+        credentialId: k.credentialId,
+        name: k.name,
+        createdAt: k.createdAt,
+        ...(k.lastUsedAt ? { lastUsedAt: k.lastUsedAt } : {}),
+      })),
       passkeys: {
         trusted: p.passkeys.map((k) => ({
           credentialId: k.credentialId,
@@ -477,6 +489,8 @@ export const ChangeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('formatter.pin'), hash: Sha, add: z.boolean() }).strict(),
   z.object({ action: z.literal('passkey.trust'), credentialId: CredId }).strict(),
   z.object({ action: z.literal('passkey.remove'), credentialId: CredId }).strict(),
+  // the approval passkey of this computer (narrowing only: removing it can never widen anything)
+  z.object({ action: z.literal('localPasskey.remove'), credentialId: CredId }).strict(),
   z
     .object({
       action: z.literal('vault.forget'),
@@ -817,6 +831,19 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           }),
           has,
         );
+      }
+      case 'localPasskey.remove': {
+        const store = new LocalPasskeyStore(dir, ctx.now);
+        const pk = store.get(c.credentialId);
+        if (!pk) return refuse(404, 'This approval passkey is not on this computer.');
+        store.remove(pk.credentialId);
+        audit(
+          dir,
+          deps.log,
+          { action: 'passkey.remove', target: `passkey ${pk.credentialId.slice(0, 12)}`, device },
+          ctx.now,
+        );
+        return { status: 200, body: { ok: true } };
       }
       case 'passkey.remove': {
         // exact id only (the CLI takes a prefix; the page always knows the whole id)

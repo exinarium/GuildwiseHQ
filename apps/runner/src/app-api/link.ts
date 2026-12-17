@@ -11,6 +11,8 @@ import {
   type LinkPairRequest,
   type PairRequest,
   type PairResult,
+  type PasskeyRegistration,
+  type PasskeyStart,
   resolveFixes,
 } from '@aom/shared';
 import { startAppApi } from './server.ts';
@@ -58,6 +60,8 @@ export interface AppApiFromLinkDeps {
   fix(ids: string[]): Promise<FixResult[]>;
   pair(req: PairRequest): Promise<PairResult>;
   pairLink?(req: LinkPairRequest): Promise<PairResult>;
+  passkeyStart?(name: string | undefined): PasskeyStart | Promise<PasskeyStart>;
+  passkeyState?(id: string): PasskeyRegistration | Promise<PasskeyRegistration>;
   log: (line: string) => void;
 }
 
@@ -77,6 +81,8 @@ export async function startAppApiFromLink(d: AppApiFromLinkDeps): Promise<Server
       fix: d.fix,
       pair: d.pair,
       ...(d.pairLink ? { pairLink: d.pairLink } : {}),
+      ...(d.passkeyStart ? { passkeyStart: d.passkeyStart } : {}),
+      ...(d.passkeyState ? { passkeyState: d.passkeyState } : {}),
       log: d.log,
     });
   } catch (err) {

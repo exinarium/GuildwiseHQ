@@ -54,6 +54,37 @@ export const WORDS = {
   updatesPaused: 'Updates are paused by the platform administrator.', // undrawn: the runner's wording
 } as const;
 
+/** The approval passkey row (fr-07 draws "Create with Windows Hello"; the rest is undrawn). */
+export const passkeyWords = {
+  create: (os: OsKind): string =>
+    os === 'win32'
+      ? 'Create with Windows Hello'
+      : os === 'darwin'
+        ? 'Create with Touch ID'
+        : 'Create passkey', // undrawn off Windows
+  waiting: 'Finish in your browser. Your computer asks for your passkey.', // undrawn
+  opened: 'Waiting for you to confirm the passkey…', // undrawn
+  done: (name: string): string => `Passkey created on ${name}.`, // undrawn
+  doneNoName: 'Passkey created on this computer.', // undrawn
+  retry: 'Try again',
+  failed(reason: string): string {
+    switch (reason) {
+      case 'cancelled':
+        return 'The passkey was cancelled. Nothing was saved.'; // undrawn
+      case 'expired':
+      case 'timed_out':
+        return 'The passkey took too long. Nothing was saved.'; // undrawn
+      case 'no_authenticator':
+      case 'unsupported':
+        return 'This computer has no passkey to use. Nothing was saved.'; // undrawn
+      case 'unavailable':
+        return 'The runner did not answer. Nothing was saved.'; // undrawn
+      default:
+        return 'The passkey was refused. Nothing was saved.'; // undrawn
+    }
+  },
+};
+
 /** Pairing by the download link (all undrawn, built from drawn words). */
 export const linkWords = {
   waiting: (host: string) => `Connecting to ${host} with your download link.`, // undrawn

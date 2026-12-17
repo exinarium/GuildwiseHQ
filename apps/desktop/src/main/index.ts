@@ -390,6 +390,7 @@ function makeController(): Controller {
         }
       : {}),
     readService,
+    openUrl: (url) => shell.openExternal(url),
     api: apiClient,
     prepareInstall,
     readProgress: (name) => readFile(progressPath(name), 'utf8').catch(() => ''),
@@ -530,6 +531,7 @@ function wireIpc(): void {
   ipcMain.handle('pair', (_e, server: unknown, code: unknown) =>
     typeof server === 'string' && typeof code === 'string' ? controller.pair(server, code) : undefined,
   );
+  ipcMain.handle('passkey', () => controller.createPasskey());
   ipcMain.handle('refresh', () => controller.refresh());
   ipcMain.handle('update', (_e, a: unknown) =>
     a === 'restart' ? applyUpdate() : a === 'check' ? checkUpdate() : updateView,

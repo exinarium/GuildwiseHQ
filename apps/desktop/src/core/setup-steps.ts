@@ -25,7 +25,7 @@ export interface CheckLine {
   state: LineState;
   /** Accessible name of the icon: the state in words. */
   stateLabel: string;
-  button?: 'fix' | 'try-again' | 'try-again-admin';
+  button?: 'fix' | 'try-again' | 'try-again-admin' | 'create-passkey';
   callout?: LineCallout;
 }
 
