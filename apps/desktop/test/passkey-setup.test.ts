@@ -114,7 +114,8 @@ describe('approval passkey row', () => {
   it.each([
     ['cancelled', 'The passkey was cancelled. Nothing was saved.'],
     ['expired', 'The passkey took too long. Nothing was saved.'],
-    ['no-authenticator', 'This computer has no passkey to use. Nothing was saved.'],
+    ['timed_out', 'The passkey took too long. Nothing was saved.'],
+    ['no_authenticator', 'This computer has no passkey to use. Nothing was saved.'],
     ['refused', 'The passkey was refused. Nothing was saved.'],
   ])('failed (%s): shows the words and Try again; a retry runs the command again', async (reason, words) => {
     let n = 0;
@@ -173,11 +174,20 @@ describe('passkey helpers', () => {
     expect(parsePasskeyLine('not json')).toBeNull();
     expect(parsePasskeyLine(line({ state: 'other' }))).toBeNull();
   });
-  it('runs the runner CLI, inside the WSL distribution on Windows', () => {
+  it('runs the runner CLI as the runner account, not the person', () => {
+    const args = ['approvals', 'passkey', 'add', '--json', '--name', 'desk'];
+    const bin = '/home/guildwise-runner/.local/bin/guildwise-runner';
     expect(passkeyCommand('linux', 'desk')).toEqual({
-      file: 'guildwise-runner',
-      args: ['approvals', 'passkey', 'add', '--json', '--name', 'desk'],
+      file: 'pkexec',
+      args: ['--user', 'guildwise-runner', bin, ...args],
     });
-    expect(passkeyCommand('win32', 'desk').file).toBe('wsl.exe');
+    expect(passkeyCommand('darwin', 'desk')).toEqual({
+      file: '/usr/bin/sudo',
+      args: ['-u', 'guildwise-runner', '-H', '/Users/guildwise-runner/.local/bin/guildwise-runner', ...args],
+    });
+    expect(passkeyCommand('win32', 'desk')).toEqual({
+      file: 'wsl.exe',
+      args: ['-d', 'guildwise-runner', '-u', 'guildwise-runner', '--', bin, ...args],
+    });
   });
 });

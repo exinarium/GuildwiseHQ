@@ -35,12 +35,25 @@ export function parsePasskeyLine(line: string): PasskeyEvent | null {
   return null;
 }
 
-/** The runner's own command, run on this computer (on Windows inside the runner's WSL distribution). */
+/** The runner's own account (common.sh DEDICATED_USER); the desktop app always installs the runner under it. */
+export const RUNNER_USER = 'guildwise-runner';
+
+function runnerBin(os: OsKind): string {
+  return `${os === 'darwin' ? '/Users' : '/home'}/${RUNNER_USER}/.local/bin/guildwise-runner`;
+}
+
+/**
+ * The runner's own command, run as the runner's account: its policy folder and its command live there, not in the
+ * person's profile. Windows: inside the runner's WSL distribution as that user (no prompt). Linux: `pkexec --user`
+ * asks the system password once. macOS: `sudo -u` as the runner account.
+ */
 export function passkeyCommand(os: OsKind, computer: string): Command {
   const args = ['approvals', 'passkey', 'add', '--json', '--name', computer.slice(0, 80)];
-  return os === 'win32'
-    ? { file: 'wsl.exe', args: ['-d', WSL_DISTRO, '--', 'guildwise-runner', ...args] }
-    : { file: 'guildwise-runner', args };
+  const bin = runnerBin(os);
+  if (os === 'win32')
+    return { file: 'wsl.exe', args: ['-d', WSL_DISTRO, '-u', RUNNER_USER, '--', bin, ...args] };
+  if (os === 'darwin') return { file: '/usr/bin/sudo', args: ['-u', RUNNER_USER, '-H', bin, ...args] };
+  return { file: 'pkexec', args: ['--user', RUNNER_USER, bin, ...args] };
 }
 
 /** The view after one more event of a run. */

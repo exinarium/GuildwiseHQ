@@ -72,10 +72,9 @@ export const passkeyWords = {
       case 'cancelled':
         return 'The passkey was cancelled. Nothing was saved.'; // undrawn
       case 'expired':
-      case 'timeout':
-      case 'timed-out':
+      case 'timed_out':
         return 'The passkey took too long. Nothing was saved.'; // undrawn
-      case 'no-authenticator':
+      case 'no_authenticator':
       case 'unsupported':
         return 'This computer has no passkey to use. Nothing was saved.'; // undrawn
       case 'unavailable':
