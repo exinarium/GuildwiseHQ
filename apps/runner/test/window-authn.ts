@@ -101,8 +101,16 @@ export async function signInPasskey(e: Env, a: Authn): Promise<string> {
 }
 
 /** The touch for one change, as the page does it: change-challenge, get(), then /api/passkey/change. */
-export async function touch(e: Env, a: Authn, token: string, chg: unknown, o: { sign?: unknown } = {}) {
+export async function touch(
+  e: Env,
+  a: Authn,
+  token: string,
+  chg: unknown,
+  o: { sign?: unknown; allowRefusedShape?: boolean } = {},
+) {
   const c = await lpost(e.port, '/api/passkey/change-challenge', { change: chg }, bearerOf(token));
+  // a change that is not on the page's list is refused at the challenge, before any touch
+  if (o.allowRefusedShape && c.status === 403) return c;
   expect(c.status, c.text).toBe(200);
   const j = c.json();
   const asr = a.get(e.port, j.challenge as string);

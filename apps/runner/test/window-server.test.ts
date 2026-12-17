@@ -57,19 +57,19 @@ async function up(e: Env): Promise<ApprovalsWindow> {
  */
 async function change(port: number, token: string, body: unknown) {
   const action = (body as { action?: unknown } | null)?.action;
-  if (!lastEnv || typeof action !== 'string' || !SAFETY_ACTIONS.has(action))
+  const k = lastEnv && passkeys.get(lastEnv);
+  if (!lastEnv || !k || typeof action !== 'string' || !SAFETY_ACTIONS.has(action))
     return pairedChange(port, token, body);
-  const e = lastEnv;
-  let k = passkeys.get(e);
-  if (!k) {
-    ensurePolicyKey(e.dir);
-    e.policy.accept();
-    const a = new Authn();
-    await register(e, a);
-    k = { a, token: await signInPasskey(e, a) };
-    passkeys.set(e, k);
-  }
-  return touch(e, k.a, k.token, body);
+  return touch(lastEnv, k.a, k.token, body, { allowRefusedShape: true });
+}
+
+/** Registers this computer's approval passkey and signs in with it (before any browser pairs). */
+async function withPasskey(e: Env): Promise<void> {
+  ensurePolicyKey(e.dir);
+  e.policy.accept();
+  const a = new Authn();
+  await register(e, a);
+  passkeys.set(e, { a, token: await signInPasskey(e, a) });
 }
 
 /** Pairs a browser the way a person does: the page asks, the terminal confirms. */
@@ -485,6 +485,7 @@ describe('what the page may change [S1]', () => {
   async function signedIn(o: { setupDone?: boolean } = {}) {
     const e = await makeEnv(o);
     await up(e);
+    await withPasskey(e);
     const b = await newBrowser();
     await pair(e, b);
     return { e, b, token: await session(e, b) };
@@ -527,7 +528,7 @@ describe('what the page may change [S1]', () => {
   });
 
   it('DevOps grant and revoke only for an offered organization with a helper', async () => {
-    const { e, b, token } = await signedIn();
+    const { e, token } = await signedIn();
     expect((await change(e.port, token, { action: 'devops.grant', orgId: NOT_OFFERED })).status).toBe(403);
     expect((await change(e.port, token, { action: 'devops.grant', orgId: ORG_B })).status).toBe(409);
     expect((await change(e.port, token, { action: 'devops.grant', orgId: ORG_A })).status).toBe(200);
@@ -535,7 +536,8 @@ describe('what the page may change [S1]', () => {
     expect(statSync(e.policy.file).mode & 0o777).toBe(0o600);
     const line = readAudit(e.dir).find((l) => l.action === 'devops.grant');
     expect(line).toMatchObject({
-      device: b.keyHash.slice(0, 12),
+      device: expect.stringMatching(/^passkey:/),
+      method: 'setup-passkey',
       target: ORG_A,
       before: null,
       after: AGENT_A,
@@ -689,7 +691,9 @@ describe('what the page may change [S1]', () => {
     expect(p.deployPinCommitTargets).toEqual(['*']);
     expect(p.formatterPins).toEqual(['d'.repeat(64)]);
     const lines = readAudit(e.dir);
-    for (const a of ['devops.requests', 'repo.scripts', 'deploy.mode', 'deploy.pinCommit', 'formatter.pin'])
+    for (const a of ['devops.requests', 'repo.scripts', 'deploy.mode'])
+      expect(lines.find((l) => l.action === a)?.device, a).toMatch(/^passkey:/);
+    for (const a of ['deploy.pinCommit', 'formatter.pin'])
       expect(lines.find((l) => l.action === a)?.device, a).toBe(b.keyHash.slice(0, 12));
     // never a token, nonce or pairing code in the audit log or the runner log
     const text = readFileSync(join(e.dir, 'window', 'audit.log'), 'utf8');
@@ -1055,6 +1059,7 @@ describe('a repository address with a password (zero known vulnerabilities)', ()
   it('is refused by the page, never written to the policy or the audit log', async () => {
     const e = await makeEnv();
     await up(e);
+    await withPasskey(e);
     const b = await newBrowser();
     await pair(e, b);
     const token = (await signIn(e.port, b)).json().token as string;
