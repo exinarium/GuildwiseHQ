@@ -576,6 +576,42 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
 
 ### 3.6 Create your first project (1 minute)
 
+**From one sentence (Ada drafts the plan).** With no projects yet, the Projects page says **No projects yet** and offers
+**Start your first project** (you can also open `/new` directly). Owners and Admins only.
+
+1. Under **What do you want to build?**, write one sentence (for example "A booking site for my dog-grooming salon, with
+   text reminders and a deposit at booking.") and click **Draft the plan**, or pick a tile under **Or start from** (A
+   website, An online shop, A phone app, A web app, An API, An automation, Research, no code, Office work, no code).
+2. **Ada is drafting the plan.** Ada, your chief of staff, works on your own computer: the request goes to the Guildwise
+   app there and her AI sign-in on that computer does the thinking. The server never calls an AI for this and stores no
+   git, AI or database sign-in. The steps show what is happening: reading what you asked for, checking what your computer
+   can run, choosing a stack and a team.
+3. If the sentence is too vague to plan from, Ada does not guess: she asks one question that starts with **I need to
+   know...**. Answer it on the same screen and click **Draft the plan** again.
+4. **Here is the plan for {name}.** The plan has six sections. Click a section (**Change**) to open it, change it, and
+   click it again (**Close**) to save. The change is checked first: an empty name ("Name is required"), a malformed key
+   or a key another project uses ("This key is already used by another project.") keeps the section open with the
+   message on the field.
+   - **Built with**: Ada's pick (marked **Ada's pick**) and two alternatives, each with its reason. **I know what I
+     want** lists every option. Changing it changes the tools, and a no-code choice needs no repository.
+   - **Code lives in**: the **Project name** and **Key**, then a new private repository, a repository you already have,
+     or keeping the code on your computer for now.
+   - **Team**: the crew (Solo, Product or Full) and who is in it.
+   - **Tools to install on {computer}**: what will be installed in the agents' private space; switch off any you do not
+     want now.
+   - **Where it runs**: a test copy on your computer now; with more than one computer you can choose which.
+   - **First cards**: the first cards with a title and a short description; add, change or remove them.
+5. The plan is kept as a draft with your edits. Reload the page, sign out and back in, or click **Save and close**: the
+   same plan is there when you come back to `/new`. **Throw away this plan** deletes the draft and leaves nothing behind.
+6. Nothing is created until you click **Start the project**. Then the project is created from the plan and its board
+   opens. A double click sends one request and creates one project. If the start is refused, the message shows above
+   the button, the draft is kept, and you can click **Start the project** again.
+
+If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a
+complete plan, the screen says so and offers **Try again**. Nothing of a broken plan is shown.
+
+**Set it up yourself (the New project dialog).** The **New project** button and dialog work as before:
+
 1. Open **Projects** and click **New project** (Owners and Admins only).
 2. Give it a **Name** and a short **Key** (for example `WEB`; card references look like `WEB-1`). Choose the **Workflow**: **Code** for software, **Research** for investigations, or a custom workflow your organization designed. Click **Create project**.
 3. For a code project, open the project's **Settings** (the gear on the Projects page) and, under **Repositories**, add your repository: a name and the address of your code (or create a new one). The git host (GitHub, GitLab, Bitbucket, Azure DevOps or a plain git server) is detected from the address, and you can pick another one. If the app lives in a folder of the repository (a monorepo, `src/app`), fill in **Project path**; leave it empty when the app is at the top. Each repository has a **Main branch** (where pull requests go) and a **Working branch** (where finished work is combined), both the repository's default branch unless you change them; finished work is committed and pushed to the working branch automatically after review and test, and you can change **How finished work lands** in the same settings (see 4.4). A research project needs no repository.

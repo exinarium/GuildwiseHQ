@@ -537,6 +537,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'board-and-cards#editing-a-card',
   },
+  '/new': {
+    title: 'A project from one sentence',
+    intro:
+      'Describe what you want in one sentence. Ada drafts the plan on your own computer, and you check and change it before anything is created.',
+    controls: [
+      {
+        name: 'Draft the plan',
+        text: 'Sends your sentence, or the starting point you picked, to Ada on your computer. If it is too vague, she asks a question that starts with "I need to know".',
+      },
+      {
+        name: 'Plan sections',
+        text: 'Built with, Code lives in, Team, Tools, Where it runs and First cards. Click a section to change it and again to save; a wrong name or key is refused with a message.',
+      },
+      {
+        name: 'Start the project',
+        text: 'Creates the project from the plan. Until then nothing is created, and the draft with your changes is kept when you leave or reload.',
+      },
+    ],
+    article: 'projects',
+  },
   '/projects': {
     title: 'Projects',
     intro:

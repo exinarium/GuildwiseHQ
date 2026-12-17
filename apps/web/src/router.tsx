@@ -50,6 +50,7 @@ import { Journeys } from './pages/Journeys.tsx';
 import { Ledger } from './pages/Ledger.tsx';
 import { Login } from './pages/Login.tsx';
 import { Metrics } from './pages/Metrics.tsx';
+import { NewProject } from './pages/new-project/NewProject.tsx';
 import { OrgChartPage } from './pages/OrgChart.tsx';
 import { OrgDesigner } from './pages/OrgDesigner.tsx';
 import { OrgProviders } from './pages/OrgProviders.tsx';
@@ -171,6 +172,7 @@ export const routes = [
       { path: '/cards/new', element: <CardNew /> },
       { path: '/cards/:ref', element: <CardDetail /> },
       { path: '/projects', element: <Projects /> },
+      { path: '/new', element: <NewProject /> },
       { path: '/projects/:id/settings', element: <ProjectSettings /> },
       { path: '/team', element: <Team /> },
       { path: '/agents', element: <Agents /> },

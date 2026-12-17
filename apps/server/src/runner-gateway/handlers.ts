@@ -93,6 +93,7 @@ import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
 import { applySplitNoticeResult } from '../commands/pr-size-check.ts';
 import { applyCommitStatusResult } from '../commands/pr-size-status.ts';
+import { applyPlanResult } from '../commands/project-plan.ts';
 import { syncProviderAccountNotices } from '../commands/provider-account-notices.ts';
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';
 import { questionStatus } from '../commands/question-flow.ts';
@@ -773,6 +774,12 @@ export class RunnerHandlers {
       // Terminal: the merged pull requests the replay takes its 20 from (or why not).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyMergedPrList(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'project.plan') {
+      // Terminal: Ada's plan, her question or a failure goes on the draft (checked again; a late result is ignored).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyPlanResult(this.ctx, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'project.plan.cancel') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
     } else if (cmd?.type === 'pr_review.run') {
       // Terminal: a timeout or a failure is recorded as it is (never redelivered: a second run would be a second review).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
