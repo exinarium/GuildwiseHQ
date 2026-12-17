@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Page, type Response, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DATABASE_URL, PLANNER, paths, ROOT } from '../support/env.ts';
@@ -368,6 +368,53 @@ test('Start the project creates exactly one project and opens its board; throwin
   await expect(page).toHaveURL(/\/projects/);
 });
 
+test('two Start requests at once create exactly one project and no server error', async () => {
+  // a draft left open by an earlier step would be reused by describeIt; start clean
+  if ((await draftRows()) > 0) {
+    await page.goto('/new');
+    await discard();
+  }
+  const before = await counts();
+  await describeIt(BOOKING);
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await open('code');
+  await page.getByTestId('plan-key').fill('TWIN');
+  await close('code');
+  await expect
+    .poll(
+      async () =>
+        (
+          await q<{ key: string }>(
+            "SELECT plan->>'key' AS key FROM project_plan_drafts WHERE org_id=$1 AND state <> 'started'",
+            [orgId],
+          )
+        )[0]?.key,
+    )
+    .toBe('TWIN');
+  const draft = await (await api.get('/api/project-plan', { headers: { 'x-aom-org': orgId } })).json();
+  const version = (draft.draft ?? draft).version as number;
+  expect(typeof version).toBe('number');
+  const [a, b] = await Promise.all(
+    [0, 1].map(() =>
+      api.post('/api/project-plan/start', { headers: { 'x-aom-org': orgId }, data: { version } }),
+    ),
+  );
+  const statuses = [a.status(), b.status()].sort();
+  expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+  expect(
+    statuses.every((s) => s < 500),
+    `statuses ${statuses.join(',')}`,
+  ).toBe(true);
+  expect(
+    Number(
+      (await q<{ n: string }>("SELECT count(*) n FROM projects WHERE org_id=$1 AND key='TWIN'", [orgId]))[0]
+        ?.n,
+    ),
+  ).toBe(1);
+  expect((await counts()).projects).toBe(before.projects + 1);
+  expect(await draftRows()).toBe(0);
+});
+
 test('no sign-in, token or key is kept in a draft', async () => {
   await describeIt(BOOKING);
   await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
@@ -441,4 +488,33 @@ test('regression: the Projects "New project" dialog still creates a project', as
       ),
     )
     .toBe(1);
+});
+
+test('a double click on Start the project creates exactly one project and opens its board', async () => {
+  const before = await counts();
+  await describeIt(RESEARCH);
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await open('code');
+  await page.getByTestId('plan-key').fill('DBLC');
+  await close('code');
+  const starts: number[] = [];
+  const onResponse = (r: Response) => {
+    if (r.url().endsWith('/api/project-plan/start') && r.request().method() === 'POST')
+      starts.push(r.status());
+  };
+  page.on('response', onResponse);
+  await page.getByTestId('plan-start').dblclick();
+  const keyCount = async () =>
+    Number(
+      (await q<{ n: string }>("SELECT count(*) n FROM projects WHERE org_id=$1 AND key='DBLC'", [orgId]))[0]
+        ?.n,
+    );
+  await expect.poll(keyCount).toBe(1);
+  await expect.poll(() => starts.length).toBeGreaterThanOrEqual(1);
+  expect((await counts()).projects).toBe(before.projects + 1);
+  // the person lands on the new project's board, not back on an empty describe screen
+  await expect(page, `start responses: ${starts.join(',')}`).toHaveURL(/\/p\/DBLC\/board/, {
+    timeout: 30_000,
+  });
+  page.off('response', onResponse);
 });
