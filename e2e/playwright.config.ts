@@ -197,6 +197,8 @@ const config = defineConfig({
     { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
     // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
     { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
+    // signed desktop releases and the app's own update: a second server with a release signed by the test-only key
+    { name: 'desktop-release', testMatch: 'desktop-release.spec.ts' },
     // Journeys (designer, instances, handoffs, the shared record): its own user, organization and project.
     { name: 'journeys', testMatch: 'journeys.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },

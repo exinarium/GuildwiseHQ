@@ -149,10 +149,21 @@ export function useCreateDesktopLink() {
 }
 
 /** Whether this server offers the desktop app for a system (no release: the page shows the terminal installer only). */
-export function useDesktopRelease(os: InstallerOs) {
+export function useDesktopRelease(
+  os: InstallerOs,
+  pick: { arch?: 'x64' | 'arm64'; pkg?: 'deb' | 'rpm' } = {},
+) {
+  const q = new URLSearchParams();
+  if (pick.arch) q.set('arch', pick.arch);
+  if (pick.pkg) q.set('pkg', pick.pkg);
+  const query = q.toString();
   return useQuery({
-    queryKey: ['desktop-release', os],
-    queryFn: () => get<DesktopReleaseResponse>(`/desktop/release/${os}`, DesktopReleaseResponseSchema),
+    queryKey: ['desktop-release', os, pick.arch ?? null, pick.pkg ?? null],
+    queryFn: () =>
+      get<DesktopReleaseResponse>(
+        `/desktop/release/${os}${query ? `?${query}` : ''}`,
+        DesktopReleaseResponseSchema,
+      ),
     staleTime: 5 * 60_000,
   });
 }

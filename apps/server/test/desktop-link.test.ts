@@ -224,10 +224,11 @@ describe('the desktop download', () => {
     const none = await t.app.inject({ method: 'GET', url: '/desktop/download/windows' });
     expect(none.statusCode).toBe(404);
     expect(JSON.parse(none.body).error.code).toBe('no_desktop_release');
-    expect(await ok<any>(t.req('GET', '/api/desktop/release/linux'))).toEqual({
+    expect(await ok<any>(t.req('GET', '/api/desktop/release/linux'))).toMatchObject({
       available: true,
       version: '0.2.0',
       size: 14,
+      verified: false,
     });
     expect((await ok<any>(t.req('GET', '/api/desktop/release/macos'))).available).toBe(false);
     expect(

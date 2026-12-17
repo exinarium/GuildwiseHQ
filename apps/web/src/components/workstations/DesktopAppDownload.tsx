@@ -1,4 +1,4 @@
-import type { DesktopLinkSession, InstallerOs } from '@aom/shared';
+import type { DesktopLinkSession, DesktopReleaseResponse, InstallerOs } from '@aom/shared';
 import { CircleCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
 import {
@@ -28,7 +28,8 @@ export function DesktopAppDownload({
   onOsChange: (os: InstallerOs) => void;
   name?: string;
 }) {
-  const release = useDesktopRelease(os);
+  const [pick, setPick] = useState<DesktopPick>({});
+  const release = useDesktopRelease(os, os === 'linux' ? pick : {});
   const create = useCreateDesktopLink();
   const [session, setSession] = useState<{ id: string; code: DesktopLinkSession['code'] } | null>(null);
   // the links stay out of React state, so nothing that renders can ever show them
@@ -43,9 +44,10 @@ export function DesktopAppDownload({
       { os, ...(name?.trim() ? { name: name.trim() } : {}) },
       {
         onSuccess: (r) => {
-          links.current = { downloadUrl: r.downloadUrl, openUrl: r.openUrl };
+          const downloadUrl = withPick(r.downloadUrl, os === 'linux' ? pick : {});
+          links.current = { downloadUrl, openUrl: r.openUrl };
           setSession({ id: r.id, code: r.code });
-          navigate.to(r.downloadUrl);
+          navigate.to(downloadUrl);
         },
       },
     );
@@ -126,12 +128,16 @@ export function DesktopAppDownload({
       data-testid="desktop-download"
     >
       <h3 className="text-base font-semibold text-fg">{W.title(os)}</h3>
-      <p className="text-sm text-muted">{W.sub(os, sizeMb)}</p>
+      <p className="text-sm text-muted">
+        {release.data.verified ? W.sub(os, sizeMb) : W.subTest(os, sizeMb)}
+      </p>
+      {os === 'linux' && <LinuxChoice data={release.data} pick={pick} onPick={setPick} />}
       <Button variant="primary" size="sm" className="w-fit" onClick={start} disabled={create.isPending}>
         {W.download}
       </Button>
       {create.isPending && <Spinner inline label={W.download} />}
       <ErrorBox error={create.error} onRetry={start} />
+      {release.data.verified && release.data.sha256 && <Checksum sha256={release.data.sha256} />}
       <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
         {W.otherSystem}
         {SYSTEMS.filter((o) => o !== os).map((o) => (
@@ -149,5 +155,72 @@ export function DesktopAppDownload({
         ))}
       </ul>
     </section>
+  );
+}
+
+export interface DesktopPick {
+  arch?: 'x64' | 'arm64';
+  pkg?: 'deb' | 'rpm';
+}
+
+/** The download address with the Linux package and architecture chosen (the token stays where it was). */
+export function withPick(downloadUrl: string, pick: DesktopPick): string {
+  const extra = [pick.arch && `arch=${pick.arch}`, pick.pkg && `pkg=${pick.pkg}`].filter(Boolean).join('&');
+  if (!extra) return downloadUrl;
+  return `${downloadUrl}${downloadUrl.includes('?') ? '&' : '?'}${extra}`;
+}
+
+function LinuxChoice({
+  data,
+  pick,
+  onPick,
+}: {
+  data: DesktopReleaseResponse;
+  pick: DesktopPick;
+  onPick: (p: DesktopPick) => void;
+}) {
+  const choices = data.choices ?? [];
+  const kinds = (['deb', 'rpm'] as const).filter((k) => choices.some((c) => c.kind === k));
+  const arches = (['x64', 'arm64'] as const).filter((a) => choices.some((c) => c.arch === a));
+  if (kinds.length < 2 && arches.length < 2) return null;
+  const pkg = pick.pkg ?? 'deb';
+  const arch = pick.arch ?? 'x64';
+  return (
+    <div className="flex flex-wrap gap-3 text-sm" data-testid="desktop-linux-choice">
+      {kinds.map((k) => (
+        <label key={k} className="flex items-center gap-1">
+          <input
+            type="radio"
+            name="desktop-pkg"
+            checked={pkg === k}
+            onChange={() => onPick({ ...pick, pkg: k })}
+          />
+          {W.linuxPackage[k]}
+        </label>
+      ))}
+      {arches.length > 1 &&
+        arches.map((a) => (
+          <label key={a} className="flex items-center gap-1">
+            <input
+              type="radio"
+              name="desktop-arch"
+              checked={arch === a}
+              onChange={() => onPick({ ...pick, arch: a })}
+            />
+            {W.linuxArch[a]}
+          </label>
+        ))}
+    </div>
+  );
+}
+
+function Checksum({ sha256 }: { sha256: string }) {
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="desktop-sha256">
+      <span>{W.checksum(sha256)}</span>
+      <button type="button" className="underline" onClick={() => void navigator.clipboard?.writeText(sha256)}>
+        {W.copy}
+      </button>
+    </p>
   );
 }

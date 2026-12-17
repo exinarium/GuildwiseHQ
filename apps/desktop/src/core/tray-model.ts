@@ -1,7 +1,7 @@
 import type { ServiceState } from './service.ts';
 import { WORDS } from './words.ts';
 
-export type TrayAction = 'open' | 'start' | 'stop' | 'quit';
+export type TrayAction = 'open' | 'start' | 'stop' | 'update' | 'quit';
 
 export interface TrayItem {
   label: string;
@@ -30,8 +30,8 @@ export function stateWords(s: ServiceState): string {
   }
 }
 
-/** The tray (Windows, Linux) or menu bar (macOS) item: state, Open, Start or Stop, Quit. */
-export function trayModel(s: ServiceState): TrayModel {
+/** The tray (Windows, Linux) or menu bar (macOS) item: state, Open, Start or Stop, Restart to update when ready, Quit. */
+export function trayModel(s: ServiceState, updateReady = false): TrayModel {
   const words = stateWords(s);
   const icon = s.state === 'connecting' ? 'running' : s.state;
   const runs = s.state === 'running' || s.state === 'connecting';
@@ -45,6 +45,7 @@ export function trayModel(s: ServiceState): TrayModel {
         ? { label: WORDS.stop, action: 'stop', enabled: true }
         : { label: WORDS.start, action: 'start', enabled: s.state !== 'not-installed' },
       { label: '', enabled: false, separator: true },
+      ...(updateReady ? [{ label: WORDS.restartToUpdate, action: 'update' as const, enabled: true }] : []),
       { label: WORDS.quit, action: 'quit', enabled: true },
     ],
   };
