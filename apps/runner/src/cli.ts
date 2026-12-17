@@ -39,7 +39,14 @@ import { loadConfig, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { requestRotatedToken } from './connection/rotate.ts';
 import { realDoctorProbes } from './doctor/probes.ts';
-import { evaluateDoctor, exitCodeOf, renderJson, renderText } from './doctor/run.ts';
+import {
+  buildReport,
+  evaluateDoctor,
+  exitCodeOf,
+  renderJson,
+  renderLines,
+  renderText,
+} from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
 import { gitCredential } from './forge/git-credential.ts';
@@ -767,7 +774,13 @@ async function ready(opts: {
   process.exitCode = code;
 }
 
-async function doctor(opts: { dataDir?: string; pairing?: string; json?: boolean }): Promise<void> {
+async function doctor(opts: {
+  dataDir?: string;
+  pairing?: string;
+  json?: boolean;
+  lines?: boolean;
+  only?: string;
+}): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   let paths = runnerPaths(root);
   let others: PairingEntry[] = [];
@@ -779,7 +792,7 @@ async function doctor(opts: { dataDir?: string; pairing?: string; json?: boolean
     // not paired: the config check below reports it
   }
   const probes = realDoctorProbes({ root, paths, others });
-  if (!opts.json) {
+  if (!opts.json && !opts.lines) {
     const evals = await evaluateDoctor(probes);
     for (const l of renderText(evals)) console.log(l);
     if (exitCodeOf(evals) === 1) process.exitCode = 1;
@@ -797,7 +810,7 @@ async function doctor(opts: { dataDir?: string; pairing?: string; json?: boolean
   } finally {
     Object.assign(console, saved);
   }
-  process.stdout.write(renderJson(evals));
+  process.stdout.write(opts.lines ? renderLines(buildReport(evals), opts.only) : renderJson(evals));
   if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }
 
@@ -1914,6 +1927,8 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .option('--json', 'print the checks as one JSON document (version 1)')
+    .option('--lines', 'print one tab-separated line per check: state, id, fix id, title, detail')
+    .option('--only <id>', 'with --lines: only the records of this check id')
     .action(doctor);
   program
     .command('fix <ids...>')

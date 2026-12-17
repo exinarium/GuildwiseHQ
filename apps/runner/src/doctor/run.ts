@@ -118,6 +118,23 @@ export function renderJson(evals: Evaluated[]): string {
   return `${JSON.stringify(buildReport(evals), null, 2)}\n`;
 }
 
+/** Tabs and line breaks would split a `doctor --lines` record: fold them into one space. */
+const oneField = (s: string): string => s.replace(/[\t\r\n]+/g, ' ').trim();
+
+/**
+ * `doctor --lines`: one tab-separated record per check, in report order, for the terminal installer (bash reads it with
+ * `IFS=$'\t' read -r state id fix title detail`; no JSON in shell). An empty fix is `-`. `only` keeps the records of one
+ * check id (`repo-broken` keeps `repo-broken:web`), to re-run a check after its fix.
+ */
+export function renderLines(report: PreflightReport, only?: string): string {
+  const keep = (id: string) => !only || id === only || id.startsWith(`${only}:`);
+  return report.checks
+    .filter((c) => keep(c.id))
+    .map((c) => [c.state, c.id, c.fixId ?? '-', oneField(c.title), oneField(c.detail)].join('\t'))
+    .map((l) => `${l}\n`)
+    .join('');
+}
+
 /** 1 when any check failed (as before: only a FAIL line sets it). */
 export const exitCodeOf = (evals: Evaluated[]): 0 | 1 =>
   evals.some((e) => e.record.state === 'failed') ? 1 : 0;
