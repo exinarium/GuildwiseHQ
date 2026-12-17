@@ -4735,3 +4735,13 @@ All additive; an older server never sends the new fields and an older runner ign
 - **Native subagent time limit.** A native Claude Code subagent (a granted target offered as a Claude subagent) has the grant's per-call time limit. The `Agent|Task` PreToolUse hook starts the clock (`aom subagent-guard` writes a deadline marker); every other tool call (hook `*`) asks `aom subagent-deadline`, and past the deadline the call is refused with "the time limit of N seconds for this call is over, answer with what you have"; the PostToolUse `Agent|Task` hook (`aom subagent-done`) clears the marker, so the parent is not held back. The limit is per call of the subagent, not a kill: a single long tool call finishes. Checked with the real Claude Code 2.1.309 against a fake API (`claude-subagents-real.test.ts`). Claude Code's own subagent types stay denied for an agent without a grant.
 - **Direct-model endpoints.** A base URL's host name is resolved by the runner (`direct/guarded-fetch.ts`, an undici `connect.lookup`) and judged on the address it resolves to: a name that points to a private address is refused unless the owner listed `host:port` under Private endpoints, so DNS cannot be used to reach the internal network.
 - **Project packs for a member's session.** A project's approved packs follow a session to its creator's workstation when the member opted in (`pack_assignments`, "follow sessions"); the existing `packs.sync` carries them.
+
+## Bootstrap steps (`bootstrap.step`)
+
+A runner that announces `bootstrap:1` can do the machine steps of "Start the project" (docs/USER-GUIDE.md, section 3.6): `repository`
+(create the repository on the host or the local code folder, or clone existing code; a created repository gets no first
+commit), `tools` (the same installer as `env.ensure`, tools only), `starter` (the starter's create command in the deps tool
+box, in a temporary folder next to the clone, then moved into it) and `commit` (one first commit with a `Bootstrap-Job:
+<jobId>` trailer, pushed without force). Each step checks the world first: an existing clone, starter files or a commit with
+this job's trailer on origin answer "done", so the command can be delivered again after a restart. A step answers with a code
+and a few facts (tool id, counts, `~`-relative folder, sha); the runner's own error text stays in its log.

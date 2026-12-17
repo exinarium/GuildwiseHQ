@@ -642,6 +642,33 @@ complete plan, the screen says so and offers **Try again**. Nothing of a broken 
 
 **Attachments.** A card can carry files: screenshots, a design (SVG, PDF), a spec, a log. On the New card form use **Attachments, Add files**; on an open card use the **Attachments** section (drag files in or choose **Add files**; images show as previews; **Download** and **Remove** are on each file). The card owner and the project owner can add and remove files; every member of the project can look and download. Limits: 20 MB per file, 100 MB and 50 files per card; images, SVG, PDF, zip, Office files and text are accepted, programs and scripts are refused. Builders, reviewers and testers get the files as read-only copies next to their shift and can look at them (an agent can view an image), so say in the card what each file shows. The BA attaches the files of a Jira ticket to the cards it drafts and says which went where.
 
+#### Start the project: the eight steps
+
+**Start the project** on the plan makes one job with eight lines, and opens **Setting up {project}**. Each line is something you used to do by hand. Leave the page if you like (**Save and close**): the job keeps going, and Home shows a **Setting up {project}** card with "{n} of 8 steps done" and **Continue** until it is finished.
+
+| # | Line | What happens | Where |
+| --- | --- | --- | --- |
+| 1 | Create the project | The project, its key and its board are made. | Guildwise |
+| 2 | Create the repository on GitHub (or Create the code folder on your computer) | A private repository, or a folder kept on your computer. For existing code: Copy the code to your computer. | Your computer |
+| 3 | Install the tools | The tools of the starter, as your trusted list and your tool policy allow. | Your computer |
+| 4 | Create the starter app | The starter's create command runs in the tool box. | Your computer |
+| 5 | Save the first version | One first commit, made as your Commit as name. | Your computer |
+| 6 | Start a test copy | The starter app runs on your computer; only you can open it. | Your computer |
+| 7 | Hire the team | The crew of the plan is hired. | Guildwise |
+| 8 | Hand over to the analyst | The analyst writes the first cards of the plan. | Guildwise |
+
+Steps that do not apply to a project (a project with no code, code that already exists, an empty starter, no tools ticked) show **Not needed for this project.** and never need you. Nothing sign-in related is stored by Guildwise: your computer does the work with its own sign-ins.
+
+**If your computer goes offline or the runner is stopped**, the line says it is waiting for the computer and carries on by itself when it is back; nothing is made twice (no second repository, commit, team or set of cards).
+
+**When a step fails** the line shows what went wrong in plain words (for example "The browser for tests did not download.") and three buttons:
+
+- **Try again** runs that step again; when it works the job carries on with the next step by itself.
+- **Skip, install it later** (the tools) or **Skip, start it later** (the test copy) skips the step. Only these two can be skipped; agents ask for a missing tool on your Desk when they need it. The other steps (project, repository, starter, first version, team, hand-over) cannot be skipped.
+- **Ask Atlas to look** sends the failure to the DevOps engineer; you get a Desk note.
+
+A project made this way never shows the "empty repository" Desk item, because the job makes the first commit itself. Projects made with the **New project** dialog work as before.
+
 ### 3.8 Watch it happen
 
 Within a minute the card moves to **Build**. A builder works on it, then a reviewer, then a tester. Open the card to follow along: the **Live shift** panel shows what the agent is doing right now, **Handoffs** shows the notes agents leave for each other, and **Timeline** records every step.

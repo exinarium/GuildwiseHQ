@@ -1739,6 +1739,15 @@ checked against the organization again, and any failure becomes `failed/bad_outp
 live in `packages/shared/src/projects/plan-run.ts` and are not in `CommandPayloadSchemas`, because the plan type reads
 the crews, which read the agent API types, which read the protocol (an import cycle); each side parses them itself.
 
+`bootstrap.step` (capability `bootstrap:1`) is the example of a terminal command that is redelivered on purpose. "Start the
+project" is one event-sourced job (stream `bootstrap-<jobId>`, tables `bootstrap_jobs` and `bootstrap_steps`) with eight
+steps. The server steps (project, crew, handover) run in the same transaction as their `BootstrapStepDone`; the machine
+steps (repository, tools, starter, commit) go to the runner as `bootstrap.step` and the test copy is a plan replay. The
+command is not in `AT_MOST_ONCE_COMMANDS`: a runner killed mid-step gets the same command after it reconnects, and every
+executor looks at what is already there first (the clone, the starter's files, the `Bootstrap-Job` trailer on origin), so a
+re-run reports done without doing the work twice. The server ignores an answer whose attempt is not the step's current
+attempt. Answers carry a code and strict facts, never free text, so no credential or path reaches the server.
+
 ---
 
 ### 11.4 Cloud workstations (VPS over SSH, GitHub Codespaces)
