@@ -67,8 +67,8 @@ import { departmentsOf, inDepartment } from '../lib/designer.ts';
 import { integrationsLink } from '../lib/integrations.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useOrgTerms } from '../lib/terms.ts';
-import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words.ts';
 import { CONNECT_IT, keepHere, NOT_CONNECTED_CALLOUT } from '../words/local-code.ts';
+import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words.ts';
 
 const TYPE_ICON = { code: Code2, research: FlaskConical, feed: Rss } as const;
 
