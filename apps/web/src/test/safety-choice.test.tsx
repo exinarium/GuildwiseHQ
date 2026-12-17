@@ -1,68 +1,192 @@
-import { SAFETY_STATE_WORDS } from '@aom/shared';
+import { SAFETY_STATE_WORDS, type SafetyState } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
+import { changeOf, SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
 
+const WS = '0192f3a0-0000-7000-8000-000000000001';
+const ORG = '0192f3a0-0000-7000-8000-000000000009';
+const STATE: SafetyState = {
+  preset: 'strict',
+  choiceOpen: false,
+  canChange: 'passkey',
+  settings: [
+    { id: 'profile', value: 'Strict' },
+    { id: 'helpers', value: 'Yes for 0 of 1', items: [{ key: ORG, name: 'Acme', on: false }] },
+    { id: 'devopsRequests', value: 'Ask me first' },
+    { id: 'docker', value: 'Its own private Docker' },
+    { id: 'deploy', value: 'Ask me first' },
+    { id: 'installScripts', value: 'No project yet', items: [] },
+    { id: 'ytdlp', value: 'Set in the terminal' },
+    { id: 'devopsInstall', value: 'No' },
+    { id: 'toolInstall', value: 'No' },
+    { id: 'hygiene', value: 'Yes' },
+    { id: 'ceiling', value: 'Docker Yes, internet No' },
+    { id: 'e2eBrowser', value: 'Set in the terminal' },
+  ],
+  switches: {
+    devopsRequests: 'ask',
+    deploy: 'ask',
+    devopsInstall: false,
+    toolInstall: false,
+    hygiene: 'run',
+    ceilingDocker: true,
+    containerEgress: false,
+  },
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const fetchMock = vi.fn();
+let safety: { state: SafetyState | null; request: unknown };
+let post: () => Response;
+const posts: unknown[] = [];
 beforeEach(() => {
+  safety = { state: STATE, request: null };
+  post = () => json({ id: '0192f3a0-0000-7000-8000-0000000000aa', commandId: 'c' }, 202);
+  posts.length = 0;
   fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)));
+      return post();
+    }
+    if (String(url).endsWith('/safety')) return json(safety);
+    return json({}, 404);
+  });
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => vi.unstubAllGlobals());
 
 const wrap = (online = true) =>
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>
-      <SafetyChoice workstationId="0192f3a0-0000-7000-8000-000000000001" online={online} />
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}
+    >
+      <SafetyChoice workstationId={WS} name="devbox" online={online} />
     </QueryClientProvider>,
   );
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const openSheet = async () => {
+  await userEvent.click(await screen.findByRole('button', { name: 'Safety settings' }));
+  return screen.getByRole('dialog');
+};
+const askButton = (d: HTMLElement) =>
+  within(d).getByRole('button', { name: SAFETY_STATE_WORDS.ask('devbox') }) as HTMLButtonElement;
 
-describe('safety choice', () => {
-  it('opens with neither preset selected and Continue disabled', () => {
+describe('Settings, Computers: the safety settings of a computer', () => {
+  it('shows the preset the computer reports and its twelve settings, read only until something is chosen', async () => {
     wrap();
-    expect(screen.getByRole('button', { name: /Balanced/ }).getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByRole('button', { name: /Strict/ }).getAttribute('aria-pressed')).toBe('false');
-    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(SAFETY_STATE_WORDS.empty)).toBeTruthy();
+    expect(await screen.findByText('Strict · 12 settings')).toBeTruthy();
+    const d = await openSheet();
+    expect(within(d).getAllByRole('row')).toHaveLength(12);
+    expect(
+      within(d)
+        .getByRole('button', { name: /Balanced/ })
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(
+      within(d)
+        .getByRole('button', { name: /Strict/ })
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(askButton(d).disabled).toBe(true);
+    // Docker, yt-dlp and the test browser only change in the terminal
+    expect(within(d).getAllByText(SAFETY_STATE_WORDS.readOnly)).toHaveLength(3);
+    expect(posts).toHaveLength(0);
   });
 
-  it('shows the 12 settings without choosing anything', async () => {
+  it('shows the empty state when the computer has not reported its settings', async () => {
+    safety = { state: null, request: null };
     wrap();
-    await userEvent.click(screen.getByRole('button', { name: /See the 12 settings/ }));
-    expect(screen.getAllByRole('row')).toHaveLength(13);
-    expect(screen.getByRole('button', { name: /Balanced/, hidden: true }).getAttribute('aria-pressed')).toBe(
-      'false',
+    expect(await screen.findByText(SAFETY_STATE_WORDS.empty('devbox'))).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Safety settings' }) as HTMLButtonElement).disabled).toBe(
+      true,
     );
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('proposes the clicked preset and says the computer asks for the passkey', async () => {
-    fetchMock.mockResolvedValue(json({ commandId: 'c1' }, 202));
+  it('asks for the passkey with the clicked preset only after a click, then shows the waiting state', async () => {
     wrap();
-    await userEvent.click(screen.getByRole('button', { name: /Strict/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await waitFor(() => expect(screen.getByText(SAFETY_STATE_WORDS.sent)).toBeTruthy());
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain('/safety-requests');
-    expect(JSON.parse(init.body as string)).toEqual({ kind: 'preset', preset: 'strict' });
+    const d = await openSheet();
+    await userEvent.click(within(d).getByRole('button', { name: /Balanced/ }));
+    expect(askButton(d).disabled).toBe(false);
+    safety = {
+      state: STATE,
+      request: {
+        id: '0192f3a0-0000-7000-8000-0000000000aa',
+        change: { kind: 'preset', preset: 'balanced' },
+        status: 'sent',
+        reason: null,
+        createdAt: new Date().toISOString(),
+      },
+    };
+    await userEvent.click(askButton(d));
+    expect(posts).toEqual([{ kind: 'preset', preset: 'balanced' }]);
+    expect(await within(d).findByTestId('safety-waiting')).toBeTruthy();
+    // the computer has not answered: the values shown are still the reported ones
+    expect(screen.getByText('Strict · 12 settings')).toBeTruthy();
   });
 
-  it('shows the failed state and keeps nothing changed when the request is refused', async () => {
-    fetchMock.mockResolvedValue(json({ error: { code: 'workstation_offline', message: 'offline' } }, 409));
+  it('sends an edited setting and an edited helper as one settings change', async () => {
     wrap();
-    await userEvent.click(screen.getByRole('button', { name: /Balanced/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await waitFor(() => expect(screen.getByText(/The change was not made/)).toBeTruthy());
+    const d = await openSheet();
+    await userEvent.selectOptions(within(d).getByLabelText(/Publishing your apps/), 'off');
+    await userEvent.click(within(d).getByRole('checkbox', { name: 'Acme' }));
+    await userEvent.click(askButton(d));
+    expect(posts).toEqual([{ kind: 'settings', set: { deploy: 'off', helpers: { [ORG]: true } } }]);
   });
 
-  it('cannot continue while the computer is offline', async () => {
+  it('a refused, cancelled or failed passkey shows the failed state and the values stay as reported', async () => {
+    for (const status of ['refused', 'expired', 'stale', 'failed'] as const) {
+      safety = {
+        state: STATE,
+        request: {
+          id: '0192f3a0-0000-7000-8000-0000000000aa',
+          change: { kind: 'preset', preset: 'balanced' },
+          status,
+          reason: null,
+          createdAt: new Date().toISOString(),
+        },
+      };
+      const v = wrap();
+      const d = await openSheet();
+      const failed = await within(d).findByTestId('safety-failed');
+      expect(failed.textContent).toContain(SAFETY_STATE_WORDS.failedTitle);
+      expect(failed.textContent).toContain(SAFETY_STATE_WORDS.reasons[status]);
+      expect(screen.getByText('Strict · 12 settings')).toBeTruthy();
+      v.unmount();
+    }
+  });
+
+  it('shows the failed state when the server refuses the request, and nothing is claimed as changed', async () => {
+    post = () =>
+      json({ error: { code: 'workstation_offline', message: 'devbox is offline. Nothing changed.' } }, 409);
+    wrap();
+    const d = await openSheet();
+    await userEvent.click(within(d).getByRole('button', { name: /Balanced/ }));
+    await userEvent.click(askButton(d));
+    await waitFor(() => expect(within(d).getByTestId('safety-failed')).toBeTruthy());
+    expect(within(d).queryByText(SAFETY_STATE_WORDS.applied('devbox'))).toBeNull();
+  });
+
+  it('cannot ask while the computer is offline', async () => {
     wrap(false);
-    await userEvent.click(screen.getByRole('button', { name: /Balanced/ }));
-    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(SAFETY_STATE_WORDS.offline)).toBeTruthy();
+    const d = await openSheet();
+    expect(within(d).getByText(SAFETY_STATE_WORDS.offline('devbox'))).toBeTruthy();
+    expect((within(d).getByRole('button', { name: /Balanced/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(askButton(d).disabled).toBe(true);
+  });
+
+  it('without a passkey on the computer, points to the terminal and offers no ask button', async () => {
+    safety = { state: { ...STATE, canChange: 'terminal' }, request: null };
+    wrap();
+    const d = await openSheet();
+    expect(within(d).getByText(SAFETY_STATE_WORDS.terminalOnly('devbox'))).toBeTruthy();
+    expect(within(d).queryByRole('button', { name: SAFETY_STATE_WORDS.ask('devbox') })).toBeNull();
+  });
+
+  it('a click on the preset the computer already has, or an edit back to the same value, changes nothing', () => {
+    expect(changeOf(STATE, 'strict', {})).toBeNull();
+    expect(changeOf(STATE, null, { deploy: 'ask', helpers: { [ORG]: false } })).toBeNull();
   });
 });

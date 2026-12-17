@@ -1,10 +1,8 @@
-import { applySafetyRequestResult, storeSafetyState } from '../commands/safety.ts';
 import {
   CAPABILITY_REGISTRY_FEATURE,
   CHAT_ACTIVITY_FEATURE,
   DELEGATE_GRANTS_FEATURE,
   DEVOPS_PARK_FEATURE,
-  SAFETY_STATE_FEATURE,
   DEVOPS_STATE_CAPABILITY,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
@@ -22,6 +20,7 @@ import {
   RUN_USAGE_FEATURE,
   type RunnerToServer,
   type RunnerToServerOf,
+  SAFETY_STATE_FEATURE,
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
@@ -115,6 +114,7 @@ import {
   applyRunStatus,
   resendStuckStopsOnReconnect,
 } from '../commands/runs.ts';
+import { applySafetyRequestResult, storeSafetyState } from '../commands/safety.ts';
 import { applyDeliverySendResult } from '../commands/schedule-delivery.ts';
 import { applyIntegrationResult } from '../commands/schedule-triggers.ts';
 import { setupOffersFor } from '../commands/setup-offers.ts';

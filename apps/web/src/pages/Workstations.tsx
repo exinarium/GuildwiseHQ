@@ -567,7 +567,7 @@ export function WorkstationCard({
             )}
             {!admin && (
               <Disclosure summary="Safety settings" data-testid="safety-fold">
-                <SafetyChoice workstationId={w.id} online={w.connected} />
+                <SafetyChoice workstationId={w.id} name={w.name} online={w.connected} />
               </Disclosure>
             )}
             {!admin && <WorkstationRuns workstationId={w.id} />}

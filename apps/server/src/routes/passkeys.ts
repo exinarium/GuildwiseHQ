@@ -5,10 +5,10 @@ import {
   PasskeyApprovalResponseSchema,
   PasskeyRegistrationOptionsResponseSchema,
   SafetyChangeSchema,
-  WorkstationSafetyResponseSchema,
   WorkstationApprovalsResponseSchema,
   WorkstationPasskeyDtoSchema,
   WorkstationPasskeysResponseSchema,
+  WorkstationSafetyResponseSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';

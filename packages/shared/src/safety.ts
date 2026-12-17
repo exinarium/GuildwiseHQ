@@ -157,14 +157,7 @@ export const SafetyRequestPayloadSchema = z
 export type SafetyRequestPayload = z.infer<typeof SafetyRequestPayloadSchema>;
 
 /** What `GET /api/workstations/:id/safety` answers: the last state the runner sent, and the last request. */
-export const SAFETY_REQUEST_STATUSES = [
-  'sent',
-  'applied',
-  'refused',
-  'expired',
-  'stale',
-  'failed',
-] as const;
+export const SAFETY_REQUEST_STATUSES = ['sent', 'applied', 'refused', 'expired', 'stale', 'failed'] as const;
 export const WorkstationSafetyResponseSchema = z.object({
   state: SafetyStateSchema.nullable(),
   request: z

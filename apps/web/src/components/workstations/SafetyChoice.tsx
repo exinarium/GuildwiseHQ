@@ -1,96 +1,301 @@
-import { SAFETY_CHOICE_WORDS, SAFETY_SETTING_ROWS, SAFETY_STATE_WORDS, type SafetyPreset } from '@aom/shared';
+import {
+  presetName,
+  SAFETY_CHOICE_WORDS,
+  SAFETY_SETTINGS,
+  SAFETY_STATE_WORDS,
+  type SafetyPreset,
+  type SafetySettingsSet,
+  type SafetyState,
+  safetySettingsValue,
+} from '@aom/shared';
 import { useState } from 'react';
 import { errorMessage } from '../../api/client.ts';
-import { useRequestSafetyChange } from '../../api/queries/safety.ts';
-import { Button, Callout, Dialog } from '../ui.tsx';
+import { useRequestSafetyChange, useWorkstationSafety } from '../../api/queries/safety.ts';
+import { Button, Callout, Dialog, ListSkeleton } from '../ui.tsx';
 
 const W = SAFETY_CHOICE_WORDS;
+const S = SAFETY_STATE_WORDS;
 
-/** The twelve settings with the Balanced and Strict columns. Reading it changes nothing. */
-export function SafetySettingsTable() {
-  return (
-    <table className="w-full text-left text-sm" data-testid="safety-settings-table">
-      <thead>
-        <tr>
-          <th scope="col">Setting</th>
-          <th scope="col">{W.balanced.name}</th>
-          <th scope="col">{W.strict.name}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {SAFETY_SETTING_ROWS.map((r) => (
-          <tr key={r.n}>
-            <th scope="row" className="font-normal">
-              {r.label}
-            </th>
-            <td>{r.balanced ?? 'Not changed'}</td>
-            <td>{r.strict ?? 'Not changed'}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+type Switches = SafetyState['switches'];
+type Edits = Omit<SafetySettingsSet, 'helpers' | 'installScripts'> & {
+  helpers?: Record<string, boolean>;
+  installScripts?: Record<string, boolean>;
+};
+
+const SWITCH_ROWS: Record<
+  string,
+  { key: keyof Switches; options: Array<{ value: Switches[keyof Switches]; label: string }> }[]
+> = {
+  devopsRequests: [
+    {
+      key: 'devopsRequests',
+      options: [
+        { value: 'ask', label: 'Ask me first' },
+        { value: 'auto', label: 'Start without asking' },
+      ],
+    },
+  ],
+  deploy: [
+    {
+      key: 'deploy',
+      options: [
+        { value: 'ask', label: 'Ask me first' },
+        { value: 'off', label: 'Never from this computer' },
+      ],
+    },
+  ],
+  devopsInstall: [{ key: 'devopsInstall', options: yesNo() }],
+  toolInstall: [{ key: 'toolInstall', options: yesNo() }],
+  hygiene: [
+    {
+      key: 'hygiene',
+      options: [
+        { value: 'run', label: 'Yes' },
+        { value: 'ask', label: 'No' },
+      ],
+    },
+  ],
+  ceiling: [
+    { key: 'ceilingDocker', options: yesNo('Docker') },
+    { key: 'containerEgress', options: yesNo('Internet for test containers') },
+  ],
+};
+
+function yesNo(prefix?: string) {
+  return [
+    { value: true, label: prefix ? `${prefix}: Yes` : 'Yes' },
+    { value: false, label: prefix ? `${prefix}: No` : 'No' },
+  ];
+}
+
+/** The change the edits make, or null when nothing differs from what the computer has now. */
+export function changeOf(state: SafetyState, picked: SafetyPreset | null, edits: Edits) {
+  if (picked && picked !== state.preset) return { kind: 'preset' as const, preset: picked };
+  const set: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(edits)) {
+    if (k === 'helpers' || k === 'installScripts') {
+      const row = state.settings.find((r) => r.id === k);
+      const diff = Object.fromEntries(
+        Object.entries(v as Record<string, boolean>).filter(
+          ([key, on]) => row?.items?.find((i) => i.key === key)?.on !== on,
+        ),
+      );
+      if (Object.keys(diff).length) set[k] = diff;
+    } else if (state.switches[k as keyof Switches] !== v) set[k] = v;
+  }
+  return Object.keys(set).length ? { kind: 'settings' as const, set: set as SafetySettingsSet } : null;
 }
 
 /**
- * Settings, Computers: the one safety choice of a computer. Neither preset is selected when it opens and nothing is
- * remembered. Continue only proposes the change; the computer holds it until its approval passkey is touched.
+ * Settings, Computers: the safety settings of one computer, as it last reported them. Choosing a preset or editing a
+ * setting only asks: the computer applies it after its approval passkey is touched there. Nothing is preselected and
+ * nothing is remembered: a reload starts from what the computer reports.
  */
-export function SafetyChoice({ workstationId, online }: { workstationId: string; online: boolean }) {
-  const [picked, setPicked] = useState<SafetyPreset | null>(null);
-  const [modal, setModal] = useState(false);
+export function SafetyChoice({
+  workstationId,
+  name,
+  online,
+}: {
+  workstationId: string;
+  name: string;
+  online: boolean;
+}) {
+  const q = useWorkstationSafety(workstationId);
   const req = useRequestSafetyChange(workstationId);
-  const send = () => {
-    if (picked) req.mutate({ kind: 'preset', preset: picked });
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<SafetyPreset | null>(null);
+  const [edits, setEdits] = useState<Edits>({});
+  const state = q.data?.state ?? null;
+  const last = q.data?.request ?? null;
+  const waiting = req.isPending || last?.status === 'sent';
+  const reset = () => {
+    setPicked(null);
+    setEdits({});
+    req.reset();
   };
-  const choice = (preset: SafetyPreset, name: string, text: string, chip?: string) => (
+
+  if (q.isPending) return <ListSkeleton rows={1} />;
+  if (q.isError) return <Callout tone="danger">{errorMessage(q.error)}</Callout>;
+
+  const change = state ? changeOf(state, picked, edits) : null;
+  const send = () => {
+    if (change) req.mutate(change, { onSuccess: () => setEdits({}) });
+  };
+
+  return (
+    <section data-testid="safety-settings" className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className="font-medium">{W.settingsRow}</p>
+          <p className="text-sm text-muted" data-testid="safety-summary">
+            {state ? safetySettingsValue(state.preset) : S.empty(name)}
+          </p>
+        </div>
+        <Button variant="secondary" disabled={!state} onClick={() => setOpen(true)}>
+          {W.settingsButton}
+        </Button>
+      </div>
+      <Dialog
+        open={open}
+        onOpenChange={(o) => {
+          setOpen(o);
+          if (!o) reset();
+        }}
+        title={W.settingsButton}
+        description={name}
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              {W.close}
+            </Button>
+            {state?.canChange === 'passkey' && (
+              <Button disabled={!change || !online || waiting} loading={req.isPending} onClick={send}>
+                {S.ask(name)}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {state && (
+          <SafetySheet
+            state={state}
+            name={name}
+            online={online}
+            picked={picked}
+            setPicked={setPicked}
+            edits={edits}
+            setEdits={setEdits}
+            locked={waiting || state.canChange === 'terminal' || !online}
+          />
+        )}
+        <div className="mt-3 space-y-2">
+          {!online && <Callout tone="warning">{S.offline(name)}</Callout>}
+          {state?.canChange === 'terminal' && <Callout tone="info">{S.terminalOnly(name)}</Callout>}
+          {waiting && (
+            <p role="status" data-testid="safety-waiting">
+              {S.waiting(name)}
+            </p>
+          )}
+          {!waiting && last?.status === 'applied' && <p role="status">{S.applied(name)}</p>}
+          {!waiting && last && last.status !== 'applied' && last.status !== 'sent' && (
+            <Callout tone="danger" title={S.failedTitle} data-testid="safety-failed">
+              {last.reason ?? S.reasons[last.status]}
+            </Callout>
+          )}
+          {req.isError && (
+            <Callout tone="danger" title={S.failedTitle} data-testid="safety-failed">
+              {errorMessage(req.error)}
+            </Callout>
+          )}
+        </div>
+      </Dialog>
+    </section>
+  );
+}
+
+function SafetySheet({
+  state,
+  picked,
+  setPicked,
+  edits,
+  setEdits,
+  locked,
+}: {
+  state: SafetyState;
+  name: string;
+  online: boolean;
+  picked: SafetyPreset | null;
+  setPicked: (p: SafetyPreset) => void;
+  edits: Edits;
+  setEdits: (e: Edits) => void;
+  locked: boolean;
+}) {
+  const preset = (p: SafetyPreset, text: string, chip?: string) => (
     <button
       type="button"
-      aria-pressed={picked === preset}
-      onClick={() => setPicked(preset)}
-      className="rounded-card border border-line p-3 text-left aria-pressed:border-accent"
+      aria-pressed={picked === p}
+      disabled={locked}
+      onClick={() => setPicked(p)}
+      className="rounded-card border border-line p-3 text-left aria-pressed:border-accent disabled:opacity-60"
     >
       <span className="block font-medium">
-        {name}
+        {presetName(p)}
         {chip ? <span className="ml-2 text-xs text-muted">{chip}</span> : null}
+        {state.preset === p ? <span className="ml-2 text-xs text-muted">{S.current}</span> : null}
       </span>
       <span className="block text-sm text-muted">{text}</span>
     </button>
   );
+  const switchValue = <K extends keyof Switches>(k: K): Switches[K] =>
+    (edits[k as keyof Edits] as Switches[K] | undefined) ?? state.switches[k];
+  const itemOn = (row: 'helpers' | 'installScripts', key: string, on: boolean) => edits[row]?.[key] ?? on;
   return (
-    <section aria-label={W.title} data-testid="safety-choice" className="space-y-3">
-      <h3 className="font-medium">{W.title}</h3>
-      <p className="text-sm text-muted">{W.line}</p>
+    <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2">
-        {choice('balanced', W.balanced.name, W.balanced.text, W.balanced.chip)}
-        {choice('strict', W.strict.name, W.strict.text)}
+        {preset('balanced', W.balanced.text, W.balanced.chip)}
+        {preset('strict', W.strict.text)}
       </div>
-      {!picked && !req.isSuccess && <p className="text-sm text-muted">{SAFETY_STATE_WORDS.empty}</p>}
-      {!online && <Callout tone="warning">{SAFETY_STATE_WORDS.offline}</Callout>}
-      {req.isPending && <p role="status">{SAFETY_STATE_WORDS.waiting}</p>}
-      {req.isSuccess && <p role="status">{SAFETY_STATE_WORDS.sent}</p>}
-      {req.isError && (
-        <Callout tone="danger">
-          {SAFETY_STATE_WORDS.failed} ({errorMessage(req.error)})
-        </Callout>
-      )}
-      <div className="flex gap-2">
-        <Button disabled={!picked || !online || req.isPending} onClick={send}>
-          {W.continue}
-        </Button>
-        <Button variant="secondary" onClick={() => setModal(true)}>
-          {W.seeSettings}
-        </Button>
-      </div>
-      <Dialog
-        open={modal}
-        onOpenChange={setModal}
-        title={W.modalTitle}
-        description={W.modalNote}
-        footer={<Button onClick={() => setModal(false)}>{W.close}</Button>}
-      >
-        <SafetySettingsTable />
-      </Dialog>
-    </section>
+      <table className="w-full text-left text-sm" data-testid="safety-settings-table">
+        <tbody>
+          {SAFETY_SETTINGS.map((s) => {
+            const row = state.settings.find((r) => r.id === s.id);
+            const controls = SWITCH_ROWS[s.id];
+            return (
+              <tr key={s.id} className="align-top">
+                <th scope="row" className="py-1 pr-2 font-normal">
+                  {s.label}
+                </th>
+                <td className="py-1">
+                  {!s.editable || s.id === 'profile' ? (
+                    <span>
+                      {row?.value ?? ''}
+                      {!s.editable && <span className="block text-xs text-muted">{S.readOnly}</span>}
+                    </span>
+                  ) : controls ? (
+                    controls.map((c) => (
+                      <select
+                        key={c.key}
+                        aria-label={`${s.label}${controls.length > 1 ? ` (${c.key})` : ''}`}
+                        disabled={locked}
+                        value={String(switchValue(c.key))}
+                        onChange={(e) => {
+                          const o = c.options.find((x) => String(x.value) === e.target.value);
+                          if (o) setEdits({ ...edits, [c.key]: o.value });
+                        }}
+                        className="mr-2 rounded-control border border-line bg-surface px-2 py-1"
+                      >
+                        {c.options.map((o) => (
+                          <option key={String(o.value)} value={String(o.value)}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    ))
+                  ) : row?.items?.length ? (
+                    row.items.map((i) => (
+                      <label key={i.key} className="mr-3 inline-flex items-center gap-1">
+                        <input
+                          type="checkbox"
+                          disabled={locked}
+                          checked={itemOn(s.id as 'helpers' | 'installScripts', i.key, i.on)}
+                          onChange={(e) => {
+                            const id = s.id as 'helpers' | 'installScripts';
+                            setEdits({ ...edits, [id]: { ...edits[id], [i.key]: e.target.checked } });
+                          }}
+                        />
+                        {i.name}
+                      </label>
+                    ))
+                  ) : (
+                    <span>{row?.value ?? ''}</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

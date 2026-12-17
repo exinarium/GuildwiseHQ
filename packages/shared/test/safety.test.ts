@@ -54,9 +54,9 @@ describe('A6 safety schemas', () => {
         },
       }).success,
     ).toBe(true);
-    expect(SafetyChangeSchema.safeParse({ kind: 'settings', set: { helpers: { 'not-a-uuid': true } } }).success).toBe(
-      false,
-    );
+    expect(
+      SafetyChangeSchema.safeParse({ kind: 'settings', set: { helpers: { 'not-a-uuid': true } } }).success,
+    ).toBe(false);
     expect(SafetyChangeSchema.safeParse({ kind: 'settings', set: {} }).success).toBe(false);
   });
 });

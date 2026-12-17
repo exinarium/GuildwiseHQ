@@ -44,8 +44,7 @@ export async function relaySafetyRequest(
     `SELECT 1 FROM workstation_safety_requests WHERE workstation_id=$1 AND status='sent' AND created_at > $2`,
     [workstationId, dayBefore(ctx)],
   );
-  if (open)
-    throw conflict('safety_request_open', `${w.name} is already waiting for its approval passkey.`);
+  if (open) throw conflict('safety_request_open', `${w.name} is already waiting for its approval passkey.`);
   const commandId = await enqueueRunnerCommand(
     ctx.pool,
     workstationId,
@@ -119,7 +118,13 @@ export async function workstationSafety(
     [workstationId],
   );
   const st = SafetyStateSchema.safeParse(ws?.safety_state);
-  const req = await one<{ id: string; change: unknown; status: string; reason: string | null; created_at: Date }>(
+  const req = await one<{
+    id: string;
+    change: unknown;
+    status: string;
+    reason: string | null;
+    created_at: Date;
+  }>(
     ctx.pool,
     `SELECT id, change, status, reason, created_at FROM workstation_safety_requests
       WHERE workstation_id=$1 AND created_at > $2
