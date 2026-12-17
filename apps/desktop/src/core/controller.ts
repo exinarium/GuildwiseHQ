@@ -1,4 +1,13 @@
-import type { AppChecks, AppStatus, FixResult, LinkPairRequest, PairRequest, PairResult } from '@aom/shared';
+import type {
+  AppChecks,
+  AppStatus,
+  FixResult,
+  LinkPairRequest,
+  PairRequest,
+  PairResult,
+  PasskeyRegistration,
+  PasskeyStart,
+} from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
 import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
@@ -6,11 +15,11 @@ import { hostOf, type LinkView, linkFailure, type PendingLink } from './link-pai
 import { codeRoute, normalizePairInput, type PairOutcome } from './pairing.ts';
 import {
   PASSKEY_EMPTY,
+  PASSKEY_GIVE_UP_MS,
+  PASSKEY_POLL_MS,
   PASSKEY_URL,
   type PasskeyView,
-  parsePasskeyLine,
   passkeyAfter,
-  passkeyCommand,
   withPasskey,
 } from './passkey-setup.ts';
 import type { ServiceState } from './service.ts';
@@ -48,6 +57,9 @@ export interface ControllerDeps {
     checks(): Promise<AppChecks>;
     fix(ids: string[]): Promise<FixResult[]>;
     pair(r: PairRequest | LinkPairRequest): Promise<PairResult>;
+    /** The runner, as its own account, starts the approval passkey registration (older runners: absent or 404). */
+    passkeyStart?(name?: string): Promise<PasskeyStart>;
+    passkeyState?(id: string): Promise<PasskeyRegistration>;
   } | null;
   /**
    * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it
@@ -68,11 +80,8 @@ export interface ControllerDeps {
    * inside the runner's WSL distribution, no prompt). True when a link was written.
    */
   link?(): Promise<boolean>;
-  /**
-   * Runs the runner's `approvals passkey add --json` and hands over each output line as it arrives; resolves with the
-   * exit code (0 done, 2 failed, null when the command could not run).
-   */
-  runPasskey?(cmd: Command, onLine: (line: string) => void): Promise<number | null>;
+  /** Waits between two looks at a passkey registration (default: a real timer; tests make it instant). */
+  sleep?(ms: number): Promise<void>;
   /** Opens a link in the default browser (never a window of the app). */
   openUrl?(url: string): void | Promise<void>;
   now?(): number;
@@ -281,33 +290,51 @@ export class Controller {
   }
 
   /**
-   * Creates the approval passkey: the runner makes a one-time link, the app opens it in the default browser and follows
-   * the runner's state lines. A failed or cancelled run stores nothing; the button runs it again.
+   * Creates the approval passkey through the runner's app API: the runner (already its own account, so the app needs no
+   * elevation or path of its own) makes a one-time link, the app opens it in the default browser and asks the runner
+   * where it stands until done or failed. A failed or cancelled run stores nothing; the button runs it again.
    */
   async createPasskey(): Promise<void> {
-    if (!this.d.runPasskey || this.state.passkey.state === 'waiting') return;
+    const api = this.d.api();
+    if (this.state.passkey.state === 'waiting') return;
     this.set({ passkey: { state: 'waiting', opened: false } });
-    let opened = false;
-    const onLine = (line: string): void => {
-      const e = parsePasskeyLine(line.trim());
-      if (!e) return;
-      if (e.state === 'waiting') {
-        if (opened || !PASSKEY_URL.test(e.url)) return;
-        opened = true;
-        void Promise.resolve(this.d.openUrl?.(e.url)).catch(() => {});
-      }
-      this.set({ passkey: passkeyAfter(this.state.passkey, e) });
+    const waiting = (): boolean => this.state.passkey.state === 'waiting';
+    const fail = (reason: string): void => {
+      if (waiting()) this.set({ passkey: { state: 'failed', reason } });
     };
-    const name = this.state.status?.computerName ?? 'This computer';
-    let code: number | null = null;
+    const now = this.d.now ?? Date.now;
+    const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     try {
-      code = await this.d.runPasskey(passkeyCommand(this.d.os, name), onLine);
-    } catch {
-      code = null;
+      if (!api?.passkeyStart || !api.passkeyState) return fail('unavailable');
+      const name = this.state.status?.computerName ?? 'This computer';
+      let start: PasskeyStart;
+      try {
+        start = await api.passkeyStart(name);
+      } catch {
+        return fail('unavailable');
+      }
+      // only this computer's own runner page; anything else is never opened
+      if (!PASSKEY_URL.test(start.url)) return fail('refused');
+      void Promise.resolve(this.d.openUrl?.(start.url)).catch(() => {});
+      const until = now() + PASSKEY_GIVE_UP_MS;
+      let misses = 0;
+      while (waiting()) {
+        if (now() > until) return fail('timed_out');
+        await sleep(PASSKEY_POLL_MS);
+        let st: PasskeyRegistration;
+        try {
+          st = await api.passkeyState(start.id);
+          misses = 0;
+        } catch {
+          // the runner restarting: a few missed looks are fine; then it did not answer
+          if (++misses >= 5) return fail('unavailable');
+          continue;
+        }
+        this.set({ passkey: passkeyAfter(this.state.passkey, st) });
+      }
+    } finally {
+      await this.refresh();
     }
-    if ((this.state.passkey as PasskeyView).state === 'waiting')
-      this.set({ passkey: { state: 'failed', reason: code === null ? 'unavailable' : 'refused' } });
-    await this.refresh();
   }
 
   /** Not installed: ONE prompt runs the installer in app mode (with the pairing code when one was typed). */

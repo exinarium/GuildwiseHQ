@@ -1036,12 +1036,12 @@ guildwise-runner approvals pair <code>           # pair the browser that shows <
 guildwise-runner approvals devices               # the page address and the paired browsers (fingerprints)
 guildwise-runner approvals forget <fingerprint>  # or --all: unpair a browser
 guildwise-runner approvals port <new>            # move the page (1024-65535); forgets every browser and approval passkey
-guildwise-runner approvals passkey add [--json] [--name <text>]   # create the approval passkey of this computer (prints a link; --json: one state per line, for the Guildwise app)
+guildwise-runner approvals passkey add [--json] [--name <text>]   # create the approval passkey of this computer (prints a link; --json: one state per line)
 guildwise-runner approvals passkey list [--json] # the approval passkeys (id start, name, dates; never the key)
 guildwise-runner approvals passkey remove <id>   # or --all: it can no longer approve anything
 ```
 
-**Approval passkey (the usual way in).** During setup the Guildwise app (or `approvals passkey add`) creates a passkey on this computer (Windows Hello, Touch ID or a security key) and the page signs in with it at `http://localhost:<port>`. Terminal pairing below still works, also at the same time.
+**Approval passkey (the usual way in).** During setup the Guildwise app (through the running runner's app API, so it needs no password prompt of its own) or `approvals passkey add` creates a passkey on this computer (Windows Hello, Touch ID or a security key) and the page signs in with it at `http://localhost:<port>`. Terminal pairing below still works, also at the same time.
 
 Security in brief:
 

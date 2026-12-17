@@ -13,6 +13,10 @@ import {
   type PairRequest,
   type PairResult,
   PairResultSchema,
+  type PasskeyRegistration,
+  PasskeyRegistrationSchema,
+  type PasskeyStart,
+  PasskeyStartSchema,
 } from '@aom/shared';
 import { z } from 'zod';
 import type { OsKind } from './elevate.ts';
@@ -112,5 +116,14 @@ export class AppApiClient {
 
   pair(req: PairRequest | LinkPairRequest): Promise<PairResult> {
     return this.call('POST', 'pair', PairResultSchema, req);
+  }
+
+  /** The runner (its own account) starts this computer's approval passkey registration: its id and page link. */
+  passkeyStart(name?: string): Promise<PasskeyStart> {
+    return this.call('POST', 'passkey', PasskeyStartSchema, name === undefined ? {} : { name });
+  }
+
+  passkeyState(id: string): Promise<PasskeyRegistration> {
+    return this.call('GET', `passkey/${encodeURIComponent(id)}`, PasskeyRegistrationSchema);
   }
 }

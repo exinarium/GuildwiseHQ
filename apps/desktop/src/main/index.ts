@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -127,36 +127,12 @@ async function windowsLink(): Promise<boolean> {
   return true;
 }
 
-/** The passkey command: its output lines as they come (the runner prints one JSON state per line). */
-function runPasskey(cmd: Command, onLine: (line: string) => void): Promise<number | null> {
-  return new Promise((resolve) => {
-    try {
-      const child = spawn(cmd.file, cmd.args, { stdio: ['ignore', 'pipe', 'ignore'] });
-      let buf = '';
-      child.stdout.on('data', (d: Buffer) => {
-        buf += d.toString('utf8');
-        const lines = buf.split('\n');
-        buf = lines.pop() ?? '';
-        for (const l of lines) onLine(l);
-      });
-      child.on('error', () => resolve(null));
-      child.on('close', (code) => {
-        if (buf.trim()) onLine(buf);
-        resolve(code);
-      });
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
 const controller = new Controller({
   os,
   adminTool: ADMIN_TOOL,
   elevate: (cmd, prompt) => privileged(os, run, cmd, prompt, ADMIN_TOOL),
   ...(os === 'win32' ? { link: windowsLink } : {}),
   readService,
-  runPasskey,
   openUrl: (url) => shell.openExternal(url),
   api: apiClient,
   prepareInstall,

@@ -173,6 +173,46 @@ function stateOf(rec: PendingPasskey | null, store: LocalPasskeyStore): PasskeyS
     : { state: 'waiting', url: '', expiresAt: new Date(rec.expiresAt).toISOString() };
 }
 
+function beginPasskey(
+  dir: string,
+  name: string | undefined,
+  now?: () => number,
+): { rec: PendingPasskey; url: string; store: LocalPasskeyStore } {
+  assertNotAgentSession();
+  const port = readPort(dir);
+  if (!port) throw new Error('The approvals page has not started yet. Start the runner once first.');
+  const store = new LocalPasskeyStore(dir, now);
+  const { rec, token } = store.addPending(name?.trim() || hostname());
+  return { rec, url: `${localOrigin(port)}/#passkey-new=${token}`, store };
+}
+
+/** The state of one registration, as the desktop app reads it through the app API. */
+export type PasskeyRegistrationState = PasskeyState;
+
+/**
+ * Starts a registration for the desktop app (the app API, inside the running runner, as the runner's own account): the
+ * record id to ask about later and the link to open in the browser on this computer.
+ */
+export function startPasskeyRegistration(
+  dir: string,
+  name: string | undefined,
+  now?: () => number,
+): { id: string; url: string } {
+  const { rec, url } = beginPasskey(dir, name, now);
+  return { id: rec.id, url };
+}
+
+/** Where a registration the app started stands (an unknown or removed record reads as failed: expired). */
+export function passkeyRegistrationState(
+  dir: string,
+  id: string,
+  now?: () => number,
+): PasskeyRegistrationState {
+  const store = new LocalPasskeyStore(dir, now);
+  const st = stateOf(store.pendingById(id), store);
+  return st.state === 'waiting' ? { state: 'waiting', url: '', expiresAt: st.expiresAt } : st;
+}
+
 /**
  * `approvals passkey add [--json] [--name <text>]`: starts the registration of this computer's approval passkey. It
  * prints a link (with a one-time token in the fragment) to open in the browser on this computer, then waits for the page
@@ -182,12 +222,7 @@ export async function approvalsPasskeyAdd(
   d: ApprovalsCliDeps,
   o: { json?: boolean; name?: string },
 ): Promise<number> {
-  assertNotAgentSession();
-  const port = readPort(d.dir);
-  if (!port) throw new Error('The approvals page has not started yet. Start the runner once first.');
-  const store = new LocalPasskeyStore(d.dir, d.now);
-  const { rec, token } = store.addPending(o.name?.trim() || hostname());
-  const url = `${localOrigin(port)}/#passkey-new=${token}`;
+  const { rec, url, store } = beginPasskey(d.dir, o.name, d.now);
   const emit = (st: PasskeyState): void => d.out(o.json ? JSON.stringify(st) : text(st));
   const text = (st: PasskeyState): string => {
     switch (st.state) {

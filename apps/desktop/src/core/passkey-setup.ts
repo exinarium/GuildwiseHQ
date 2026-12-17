@@ -1,4 +1,3 @@
-import { type Command, type OsKind, WSL_DISTRO } from './elevate.ts';
 import { type SetupView, STATE_LABELS, type StepLine } from './setup-steps.ts';
 import { passkeyWords } from './words.ts';
 
@@ -11,9 +10,9 @@ export type PasskeyView =
 
 export const PASSKEY_EMPTY: PasskeyView = { state: 'empty' };
 
-/** One JSON line of `approvals passkey add --json`. */
+/** One state of a registration, as the runner's app API reports it (`GET /app/v1/passkey/<id>`). */
 export type PasskeyEvent =
-  | { state: 'waiting'; url: string }
+  | { state: 'waiting'; url?: string }
   | { state: 'opened' }
   | { state: 'done'; name: string }
   | { state: 'failed'; reason: string };
@@ -21,46 +20,15 @@ export type PasskeyEvent =
 /** The page of this computer's own runner: the only address the app opens for the passkey. */
 export const PASSKEY_URL = /^http:\/\/localhost:\d{2,5}\/#passkey-new=[A-Za-z0-9_-]{8,200}$/;
 
-export function parsePasskeyLine(line: string): PasskeyEvent | null {
-  try {
-    const r = JSON.parse(line) as Record<string, unknown>;
-    if (r.state === 'waiting' && typeof r.url === 'string') return { state: 'waiting', url: r.url };
-    if (r.state === 'opened') return { state: 'opened' };
-    if (r.state === 'done') return { state: 'done', name: typeof r.name === 'string' ? r.name : '' };
-    if (r.state === 'failed')
-      return { state: 'failed', reason: typeof r.reason === 'string' ? r.reason : 'refused' };
-  } catch {
-    // a line still being written, or not ours
-  }
-  return null;
-}
-
-/** The runner's own account (common.sh DEDICATED_USER); the desktop app always installs the runner under it. */
-export const RUNNER_USER = 'guildwise-runner';
-
-function runnerBin(os: OsKind): string {
-  return `${os === 'darwin' ? '/Users' : '/home'}/${RUNNER_USER}/.local/bin/guildwise-runner`;
-}
-
-/**
- * The runner's own command, run as the runner's account: its policy folder and its command live there, not in the
- * person's profile. Windows: inside the runner's WSL distribution as that user (no prompt). Linux: `pkexec --user`
- * asks the system password once. macOS: `sudo -u` as the runner account.
- */
-export function passkeyCommand(os: OsKind, computer: string): Command {
-  const args = ['approvals', 'passkey', 'add', '--json', '--name', computer.slice(0, 80)];
-  const bin = runnerBin(os);
-  if (os === 'win32')
-    return { file: 'wsl.exe', args: ['-d', WSL_DISTRO, '-u', RUNNER_USER, '--', bin, ...args] };
-  if (os === 'darwin') return { file: '/usr/bin/sudo', args: ['-u', RUNNER_USER, '-H', bin, ...args] };
-  return { file: 'pkexec', args: ['--user', RUNNER_USER, bin, ...args] };
-}
+/** How often the app asks the runner while the browser prompt is open, and when it stops asking (runner TTL + 1 min). */
+export const PASSKEY_POLL_MS = 1000;
+export const PASSKEY_GIVE_UP_MS = 11 * 60_000;
 
 /** The view after one more event of a run. */
 export function passkeyAfter(view: PasskeyView, e: PasskeyEvent): PasskeyView {
   switch (e.state) {
     case 'waiting':
-      return { state: 'waiting', opened: false };
+      return view.state === 'waiting' ? view : { state: 'waiting', opened: false };
     case 'opened':
       return { state: 'waiting', opened: true };
     case 'done':

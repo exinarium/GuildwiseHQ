@@ -124,7 +124,11 @@ import { Updater } from './update/updater.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { localWindowOffers } from './window/api.ts';
 import { audit } from './window/audit.ts';
-import { registerApprovalsCommands } from './window/cli.ts';
+import {
+  passkeyRegistrationState,
+  registerApprovalsCommands,
+  startPasskeyRegistration,
+} from './window/cli.ts';
 import { type OfficeWindowDeps, startApprovalsWindow } from './window/server.ts';
 
 const dataDirOpt = [
@@ -498,6 +502,8 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
         ).results,
       pair: (req) => pairForApp(paths.root, req),
       pairLink: (req) => pairForApp(paths.root, req),
+      passkeyStart: (name) => startPasskeyRegistration(policyDir(), name),
+      passkeyState: (id) => passkeyRegistrationState(policyDir(), id),
       log: (l) => log.info(l),
     });
   const host = new RunnerHost({

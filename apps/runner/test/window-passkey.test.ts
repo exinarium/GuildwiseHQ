@@ -11,6 +11,8 @@ import {
   approvalsPasskeyList,
   approvalsPasskeyRemove,
   approvalsPort,
+  passkeyRegistrationState,
+  startPasskeyRegistration,
 } from '../src/window/cli.ts';
 import { LocalPasskeyStore } from '../src/window/local-passkeys.ts';
 import { canonicalJson, changeHashOf, DeviceStore, passkeyChangeChallenge } from '../src/window/pairing.ts';
@@ -632,5 +634,49 @@ describe('approvals passkey CLI', () => {
       if (prev === undefined) delete process.env.AOM_SHIFT_TOKEN;
       else process.env.AOM_SHIFT_TOKEN = prev;
     }
+  });
+
+  it('the desktop app path: start (as the runner) gives an id and the page link; the state follows the page to done', async () => {
+    const e = await makeEnv();
+    await up(e);
+    const a = new Authn();
+    const now = () => e.clock.t;
+    const store = new LocalPasskeyStore(e.dir, now);
+    const { id, url } = startPasskeyRegistration(e.dir, 'desk', now);
+    expect(url).toMatch(new RegExp(`^http://localhost:${e.port}/#passkey-new=[A-Za-z0-9_-]{20,}$`));
+    expect(passkeyRegistrationState(e.dir, id, now)).toMatchObject({ state: 'waiting' });
+    // the state never repeats the one-time token
+    expect(JSON.stringify(passkeyRegistrationState(e.dir, id, now))).not.toContain(
+      url.split('=')[1] as string,
+    );
+    const p = store.pendingByToken(url.split('#passkey-new=')[1]) as NonNullable<
+      ReturnType<typeof store.pendingByToken>
+    >;
+    store.setPending(p.id, { state: 'opened' });
+    expect(passkeyRegistrationState(e.dir, id, now)).toEqual({ state: 'opened' });
+    expect(
+      completeRegistration(store, p, a.create(e.port, p.challenge), { port: e.port, now: e.clock.t }).ok,
+    ).toBe(true);
+    expect(passkeyRegistrationState(e.dir, id, now)).toEqual({
+      state: 'done',
+      credentialId: a.id.slice(0, 12),
+      name: 'desk',
+    });
+    expect(store.list().map((k) => k.name)).toEqual(['desk']);
+  });
+
+  it('the desktop app path: a cancel reads as failed with the runner reason; an unknown id as expired', async () => {
+    const e = await makeEnv();
+    await up(e);
+    const now = () => e.clock.t;
+    const { id } = startPasskeyRegistration(e.dir, undefined, now);
+    new LocalPasskeyStore(e.dir, now).setPending(id, { state: 'failed', reason: 'no_authenticator' });
+    expect(passkeyRegistrationState(e.dir, id, now)).toEqual({ state: 'failed', reason: 'no_authenticator' });
+    expect(new LocalPasskeyStore(e.dir, now).list()).toEqual([]);
+    expect(passkeyRegistrationState(e.dir, 'B'.repeat(22), now)).toEqual({
+      state: 'failed',
+      reason: 'expired',
+    });
+    expect(() => startPasskeyRegistration(join(e.dir, 'nowhere'), 'x', now)).toThrow(/Start the runner/);
   });
 });
