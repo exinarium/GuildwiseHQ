@@ -6,6 +6,7 @@ import { DesktopReleaseManifestSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs script without types
 import { buildManifest, describeFile } from '../../../scripts/desktop-manifest.mjs';
+import { LINUX_INSTALL_SCRIPT, linuxPackageQuery } from '../src/core/update/apply.ts';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 
@@ -83,6 +84,33 @@ describe('no signing secret in the repository', () => {
     expect(yml).not.toMatch(/password|cscLink|cscKeyPassword|certificateFile/i);
     const gitignore = readFileSync(join(ROOT, '.gitignore'), 'utf8');
     for (const p of ['*.p12', '*.pfx', '*.p8']) expect(gitignore).toContain(p);
+  });
+});
+
+describe('the Linux package name', () => {
+  /** The lines of one top-level section of electron-builder.yml. */
+  const section = (name: string): string[] => {
+    const lines = readFileSync(join(ROOT, 'apps/desktop/electron-builder.yml'), 'utf8').split('\n');
+    const start = lines.indexOf(`${name}:`);
+    if (start < 0) return [];
+    const end = lines.findIndex((l, i) => i > start && /^\S/.test(l));
+    return lines.slice(start + 1, end < 0 ? undefined : end);
+  };
+
+  it('is the name the updater queries and root checks, for both deb and rpm', () => {
+    // fpm names an rpm after the product ('Guildwise') unless the rpm options name it
+    for (const kind of ['deb', 'rpm'] as const) {
+      expect(section(kind)).toContain('  packageName: guildwise');
+      expect(linuxPackageQuery[kind].args.at(-1)).toBe('guildwise');
+    }
+    expect(LINUX_INSTALL_SCRIPT).toContain('= guildwise ]');
+    // the linux: section has no packageName in electron-builder's schema
+    expect(section('linux').some((l) => l.includes('packageName'))).toBe(false);
+  });
+  it('is checked on the built packages in CI', () => {
+    const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain(`dpkg-deb -f "$f" Package`);
+    expect(ci).toContain(`rpm -qp --qf '%{NAME}' "$f"`);
   });
 });
 

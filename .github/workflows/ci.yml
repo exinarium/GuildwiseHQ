@@ -194,6 +194,21 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      - name: Linux packages are named guildwise (what the updater checks)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in *.deb; do
+            n="$(dpkg-deb -f "$f" Package)"
+            [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
+          done
+          for f in *.rpm; do
+            n="$(rpm -qp --qf '%{NAME}' "$f")"
+            [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
+          done
+
   server:
     name: Server tests (Postgres 18)
     runs-on: ubuntu-24.04
