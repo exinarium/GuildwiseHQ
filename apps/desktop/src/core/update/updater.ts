@@ -1,4 +1,4 @@
-import type { DesktopArch, DesktopOs } from '@aom/shared';
+import type { DesktopArch, DesktopFile, DesktopFileKind, DesktopOs } from '@aom/shared';
 import type { OsKind } from '../elevate.ts';
 import { desktopReleaseUrl, type Fetch, fetchSignedManifest } from './check.ts';
 import type { DownloadResult } from './download.ts';
@@ -34,8 +34,11 @@ export interface UpdaterDeps {
     file: import('@aom/shared').DesktopFile,
     version: string,
   ) => Promise<DownloadResult>;
-  /** The gate for the downloaded file (macOS: the caller extracts the .app first). */
-  gate: (path: string, file: import('@aom/shared').DesktopFile) => Promise<GateResult>;
+  /**
+   * The gate for the downloaded file (macOS: the caller extracts the .app first). Runs at download and again just
+   * before install; `install` is what the installer is given (macOS: the freshly extracted .app), default `path`.
+   */
+  gate: (path: string, expected: Pick<DesktopFile, 'sha256' | 'kind'>) => Promise<GateResult & { install?: string }>;
   remove: (path: string) => Promise<void>;
   load: () => Promise<UpdateState>;
   save: (s: UpdateState) => Promise<void>;
@@ -150,10 +153,51 @@ export class Updater {
       ...checked,
       refused: null,
       failed: null,
-      ready: { version: plan.version, path: dl.path, sha256: plan.file.sha256, since: d.now().toISOString() },
+      ready: {
+        version: plan.version,
+        path: dl.path,
+        sha256: plan.file.sha256,
+        since: d.now().toISOString(),
+        kind: plan.file.kind,
+      },
     });
     return this.set({ state: 'ready', version: plan.version });
   }
+
+  /**
+   * The last step before an install: the gate runs again on the file as it is now (sha256, publisher or package
+   * name; macOS extracts the zip again), because the ready file may have waited a day in a folder the user can
+   * write. A file that no longer passes is deleted and refused; the running app keeps its version.
+   */
+  async prepareApply(): Promise<ApplyReady> {
+    const d = this.deps;
+    const s = await d.load();
+    const r = s.ready;
+    if (!r) return { ok: false, reason: 'none' };
+    const kind = r.kind ?? defaultKind(d.os, d.pkg);
+    let g: GateResult & { install?: string };
+    try {
+      g = await d.gate(r.path, { sha256: r.sha256, kind });
+    } catch {
+      g = { ok: false, reason: 'changed' };
+    }
+    if (!g.ok) {
+      await d.remove(r.path);
+      await d.save({ ...s, ready: null, refused: { version: r.version, sha256: r.sha256, reason: g.reason } });
+      this.set({ state: 'refused', version: r.version, reason: g.reason });
+      return { ok: false, reason: g.reason };
+    }
+    return { ok: true, version: r.version, path: r.path, sha256: r.sha256, install: g.install ?? r.path };
+  }
+}
+
+export type ApplyReady =
+  | { ok: true; version: string; path: string; sha256: string; install: string }
+  | { ok: false; reason: string };
+
+/** The file kind for a ready update saved before the kind was recorded. */
+export function defaultKind(os: OsKind, pkg?: 'deb' | 'rpm'): DesktopFileKind {
+  return os === 'win32' ? 'nsis' : os === 'darwin' ? 'mac-zip' : (pkg ?? 'deb');
 }
 
 /** Whether a ready update may be applied without asking: ready for a day, window hidden, nothing running. */

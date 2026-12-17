@@ -31,13 +31,32 @@ export function macApply(pid: number, current: string, next: string, backup: str
   };
 }
 
-export function linuxApply(pkg: 'deb' | 'rpm', file: string): ApplyPlan {
+/**
+ * Runs as root. The downloaded package sits in a folder the user can write, so root first copies it into a fresh
+ * folder only root can write, checks the signed sha256 and the package name on that copy, and installs the copy.
+ * A file swapped after the app's own check is refused here (exit 3 or 4) and nothing is installed.
+ */
+export const LINUX_INSTALL_SCRIPT = [
+  'set -eu',
+  'src="$1"; sum="$2"; kind="$3"',
+  'd=$(mktemp -d /tmp/guildwise-update.XXXXXXXX)',
+  `trap 'rm -rf "$d"' EXIT`,
+  'f="$d/guildwise.$kind"',
+  'cp -- "$src" "$f"',
+  `printf '%s  %s\\n' "$sum" "$f" | sha256sum -c --status - || exit 3`,
+  'if [ "$kind" = deb ]; then',
+  '  [ "$(dpkg-deb -f "$f" Package)" = guildwise ] || exit 4',
+  '  apt-get install -y --no-install-recommends "$f"',
+  'else',
+  `  [ "$(rpm -qp --qf '%{NAME}' "$f")" = guildwise ] || exit 4`,
+  '  dnf install -y "$f"',
+  'fi',
+].join('\n');
+
+export function linuxApply(pkg: 'deb' | 'rpm', file: string, sha256: string): ApplyPlan {
   return {
     kind: 'elevate-then-relaunch',
-    command:
-      pkg === 'deb'
-        ? { file: '/usr/bin/apt-get', args: ['install', '-y', '--no-install-recommends', file] }
-        : { file: '/usr/bin/dnf', args: ['install', '-y', file] },
+    command: { file: '/bin/sh', args: ['-c', LINUX_INSTALL_SCRIPT, 'sh', file, sha256, pkg] },
   };
 }
 

@@ -1,12 +1,27 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type DesktopFile, type DesktopReleaseManifest, desktopTrustedComment } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { minisign, TEST_PUBKEY } from '../../server/test/helpers/signed-release.ts';
 import { trayModel } from '../src/core/tray-model.ts';
-import { linuxApply, MAC_SWAP_SCRIPT, macApply, windowsApply } from '../src/core/update/apply.ts';
+import {
+  LINUX_INSTALL_SCRIPT,
+  linuxApply,
+  MAC_SWAP_SCRIPT,
+  macApply,
+  windowsApply,
+} from '../src/core/update/apply.ts';
 import { type Fetch, fetchSignedManifest } from '../src/core/update/check.ts';
 import { downloadUpdate, sha256OfFile } from '../src/core/update/download.ts';
 import {
@@ -26,8 +41,17 @@ import {
   writeUpdateState,
 } from '../src/core/update/state.ts';
 import { desktopReleasePubkey } from '../src/core/update/trust.ts';
-import { autoApplyDue, firstCheckDelayMs, nextCheckDelayMs, Updater } from '../src/core/update/updater.ts';
+import {
+  autoApplyDue,
+  defaultKind,
+  firstCheckDelayMs,
+  nextCheckDelayMs,
+  Updater,
+  type UpdaterDeps,
+} from '../src/core/update/updater.ts';
 import { updateWords, WORDS } from '../src/core/words.ts';
+
+type UpdaterGate = UpdaterDeps['gate'];
 
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
 const SERVER = 'https://guildwise.test';
@@ -290,8 +314,10 @@ describe('the updater', () => {
   function updater(o: {
     body: string;
     minisig?: 'good' | 'bad' | 'none';
-    gate?: 'ok' | 'refuse';
+    gate?: 'ok' | 'refuse' | UpdaterGate;
     current?: string;
+    /** The state on disk at start (a restarted app). */
+    initial?: UpdateState;
   }) {
     const f = file({}, 'new-exe');
     const m = manifest('2.1.0', [f]);
@@ -302,10 +328,15 @@ describe('the updater', () => {
         : o.minisig === 'bad'
           ? minisign(s.text, 'other', desktopTrustedComment('2.1.0'))
           : s.minisig;
-    let state: UpdateState = emptyUpdateState();
+    let state: UpdateState = o.initial ?? emptyUpdateState();
     const dir = mkdtempSync(join(tmpdir(), 'updater-'));
-    const gate = vi.fn(async () =>
-      o.gate === 'refuse' ? ({ ok: false, reason: 'publisher' } as const) : ({ ok: true } as const),
+    const custom = typeof o.gate === 'function' ? o.gate : null;
+    const gate = vi.fn<UpdaterGate>(async (path, expected) =>
+      custom
+        ? custom(path, expected)
+        : o.gate === 'refuse'
+          ? ({ ok: false, reason: 'publisher' } as const)
+          : ({ ok: true } as const),
     );
     const remove = vi.fn(async () => {});
     const u = new Updater({
@@ -377,6 +408,138 @@ describe('the updater', () => {
     expect(a).toBe(b);
     await a;
   });
+
+  /** The real gate (sha256 at rest and the Linux package name) on the file on disk. */
+  const realGate =
+    (name = 'guildwise'): UpdaterGate =>
+    (path, expected) =>
+      gateInstall({
+        os: 'linux',
+        path,
+        expected,
+        running: '',
+        sha256: sha256OfFile,
+        run: async () => ({ code: 0, stdout: name, stderr: '' }),
+      });
+
+  it('runs the gate again just before install and installs what it checked', async () => {
+    const { u, gate, state } = updater({
+      body: 'new-exe',
+      gate: async () => ({ ok: true, install: '/fresh/Guildwise.app' }),
+    });
+    await u.check();
+    expect(state().ready?.kind).toBe('nsis');
+    expect(await u.prepareApply()).toEqual({
+      ok: true,
+      version: '2.1.0',
+      path: state().ready?.path,
+      sha256: sha('new-exe'),
+      install: '/fresh/Guildwise.app',
+    });
+    expect(gate).toHaveBeenCalledTimes(2);
+    expect(gate.mock.calls[1]?.[1]).toEqual({ sha256: sha('new-exe'), kind: 'nsis' });
+  });
+  it('after a restart the ready update still installs: the gate runs again from the saved file', async () => {
+    const first = updater({ body: 'new-exe', gate: realGate() });
+    await first.u.check();
+    const saved = first.state();
+    // a new app process: only the state on disk is left (macOS extracts and checks the bundle again here)
+    const restarted = updater({
+      body: 'new-exe',
+      initial: saved,
+      gate: async (p, e) => {
+        const r = await realGate()(p, e);
+        return r.ok ? { ok: true, install: `${p}.extracted` } : r;
+      },
+    });
+    expect(await restarted.u.restore()).toEqual({ state: 'ready', version: '2.1.0' });
+    expect(await restarted.u.prepareApply()).toMatchObject({
+      ok: true,
+      install: `${saved.ready?.path}.extracted`,
+    });
+  });
+  it('a ready file changed while it waited is refused, deleted and never installed', async () => {
+    const { u, remove, state } = updater({ body: 'new-exe', gate: realGate() });
+    await u.check();
+    const path = state().ready?.path as string;
+    writeFileSync(path, 'evil-exe');
+    expect(await u.prepareApply()).toEqual({ ok: false, reason: 'changed' });
+    expect(remove).toHaveBeenCalledWith(path);
+    expect(state().ready).toBeNull();
+    expect(state().refused).toEqual({ version: '2.1.0', sha256: sha('new-exe'), reason: 'changed' });
+    expect(u.current).toEqual({ state: 'refused', version: '2.1.0', reason: 'changed' });
+  });
+  it('a ready file that is gone or no longer the guildwise package is refused', async () => {
+    const gone = updater({ body: 'new-exe', gate: realGate() });
+    await gone.u.check();
+    rmSync(gone.state().ready?.path as string);
+    expect(await gone.u.prepareApply()).toEqual({ ok: false, reason: 'changed' });
+
+    let name = 'guildwise';
+    const swapped = updater({ body: 'new-exe', gate: (p, e) => realGate(name)(p, e) });
+    await swapped.u.check();
+    name = 'evil';
+    expect(await swapped.u.prepareApply()).toEqual({ ok: false, reason: 'package' });
+    expect(swapped.state().ready).toBeNull();
+  });
+  it('nothing to apply without a ready update; old saved state gets its kind from the system', async () => {
+    const { u } = updater({ body: 'new-exe' });
+    expect(await u.prepareApply()).toEqual({ ok: false, reason: 'none' });
+    expect(defaultKind('win32')).toBe('nsis');
+    expect(defaultKind('darwin')).toBe('mac-zip');
+    expect(defaultKind('linux', 'rpm')).toBe('rpm');
+    expect(defaultKind('linux')).toBe('deb');
+  });
+});
+
+describe('the root-side Linux install', () => {
+  /** Runs the install script with stub tools on PATH; returns the exit code and what the stubs saw. */
+  function runInstall(o: { body: string; signed: string; pkgName?: string; kind?: 'deb' | 'rpm' }) {
+    const root = mkdtempSync(join(tmpdir(), 'linux-install-'));
+    const bin = join(root, 'bin');
+    const log = join(root, 'log');
+    mkdirSync(bin);
+    writeFileSync(log, '');
+    const stub = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    // the private folder root makes; under the test root here instead of /tmp
+    stub('mktemp', `d="${root}/private"; mkdir -m 700 "$d" && echo "$d"`);
+    stub('dpkg-deb', `echo "${o.pkgName ?? 'guildwise'}"`);
+    stub('rpm', `printf %s "${o.pkgName ?? 'guildwise'}"`);
+    stub('apt-get', `echo "apt-get $*" >> "${log}"; cat "$4" >> "${log}"`);
+    stub('dnf', `echo "dnf $*" >> "${log}"`);
+    const src = join(root, 'download.pkg');
+    writeFileSync(src, o.body);
+    const plan = linuxApply(o.kind ?? 'deb', src, sha(o.signed));
+    const r = spawnSync(plan.command.file, plan.command.args, {
+      env: { PATH: `${bin}:${process.env.PATH ?? ''}` },
+      encoding: 'utf8',
+    });
+    return { code: r.status, log: readFileSync(log, 'utf8'), privateLeft: existsSync(join(root, 'private')) };
+  }
+
+  it('installs the copy root checked when the sha256 and the package name match', () => {
+    const r = runInstall({ body: 'pkg-bytes', signed: 'pkg-bytes' });
+    expect(r.code).toBe(0);
+    expect(r.log).toMatch(/^apt-get install -y --no-install-recommends .*\/private\/guildwise\.deb\npkg-bytes/);
+    expect(r.privateLeft).toBe(false);
+    expect(runInstall({ body: 'x', signed: 'x', kind: 'rpm' }).log).toMatch(/^dnf install -y .*guildwise\.rpm/);
+  });
+  it('refuses a package swapped after the app checked it: nothing is installed', () => {
+    const r = runInstall({ body: 'evil-bytes', signed: 'pkg-bytes' });
+    expect(r.code).toBe(3);
+    expect(r.log).toBe('');
+    expect(r.privateLeft).toBe(false);
+  });
+  it('refuses a package with another name', () => {
+    expect(runInstall({ body: 'p', signed: 'p', pkgName: 'evil' })).toMatchObject({ code: 4, log: '' });
+    expect(runInstall({ body: 'p', signed: 'p', pkgName: 'evil', kind: 'rpm' })).toMatchObject({
+      code: 4,
+      log: '',
+    });
+  });
 });
 
 describe('update state, apply plans, trust and timing', () => {
@@ -394,14 +557,16 @@ describe('update state, apply plans, trust and timing', () => {
       kind: 'spawn-and-quit',
       command: { file: 'C:\\u\\g.exe', args: ['/S', '--updated', '--force-run'] },
     });
-    expect(linuxApply('deb', '/tmp/x/g.deb').command).toEqual({
-      file: '/usr/bin/apt-get',
-      args: ['install', '-y', '--no-install-recommends', '/tmp/x/g.deb'],
+    expect(linuxApply('deb', '/tmp/x/g.deb', 'ab12').command).toEqual({
+      file: '/bin/sh',
+      args: ['-c', LINUX_INSTALL_SCRIPT, 'sh', '/tmp/x/g.deb', 'ab12', 'deb'],
     });
-    expect(linuxApply('rpm', '/tmp/x/g.rpm').command).toEqual({
-      file: '/usr/bin/dnf',
-      args: ['install', '-y', '/tmp/x/g.rpm'],
-    });
+    expect(linuxApply('rpm', '/tmp/x/g.rpm', 'ab12').command.args.slice(3)).toEqual([
+      '/tmp/x/g.rpm',
+      'ab12',
+      'rpm',
+    ]);
+    expect(LINUX_INSTALL_SCRIPT).not.toContain('/tmp/x');
     const mac = macApply(42, '/Applications/Guildwise.app', '/tmp/n/Guildwise.app', '/tmp/b');
     expect(mac.command.args).toEqual([
       '-c',

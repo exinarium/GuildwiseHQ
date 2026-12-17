@@ -1,12 +1,20 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DESKTOP_FILE_KINDS } from '@aom/shared';
 import { z } from 'zod';
 
 /** `<userData>/update-state.json`: what the updater remembers across restarts. */
 export const UpdateStateSchema = z.object({
   lastCheckedAt: z.string().nullable().default(null),
   ready: z
-    .object({ version: z.string(), path: z.string(), sha256: z.string(), since: z.string() })
+    .object({
+      version: z.string(),
+      path: z.string(),
+      sha256: z.string(),
+      since: z.string(),
+      /** The manifest's kind of the file, so the gate can run again just before install. */
+      kind: z.enum(DESKTOP_FILE_KINDS).optional(),
+    })
     .nullable()
     .default(null),
   applying: z.object({ from: z.string(), to: z.string() }).nullable().default(null),

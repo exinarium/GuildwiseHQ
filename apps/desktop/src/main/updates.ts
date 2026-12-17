@@ -44,7 +44,6 @@ const runningPath = (os: OsKind): string =>
 export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: () => Promise<void> } {
   const userData = app.getPath('userData');
   const updatesDir = join(userData, 'updates');
-  let extracted: string | null = null;
   const pkg: 'deb' | 'rpm' | undefined =
     host.os === 'linux' ? (process.env.GUILDWISE_PACKAGE === 'rpm' ? 'rpm' : 'deb') : undefined;
 
@@ -64,11 +63,11 @@ export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: ()
     gate: async (path, file) => {
       let target = path;
       if (host.os === 'darwin') {
-        // the update zip holds the .app: extract it into a fresh private folder and check the bundle itself
+        // the update zip holds the .app: extract it into a fresh private folder and check the bundle itself. This
+        // runs again just before install, so the bundle installed is always one extracted and checked right then.
         const dir = await mkdtemp(join(updatesDir, 'app-'));
         await host.run({ file: '/usr/bin/ditto', args: ['-x', '-k', path, dir] });
-        extracted = join(dir, 'Guildwise.app');
-        target = extracted;
+        target = join(dir, 'Guildwise.app');
       }
       const r = await gateInstall({
         os: host.os,
@@ -81,7 +80,7 @@ export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: ()
       // macOS: the zip's sha256 was checked at download; check it again at rest here
       if (r.ok && host.os === 'darwin' && (await sha256OfFile(path)) !== file.sha256)
         return { ok: false, reason: 'changed' };
-      return r;
+      return r.ok ? { ok: true, install: target } : r;
     },
     remove: (p) => rm(p, { force: true }),
     load: () => readUpdateState(userData),
@@ -96,26 +95,28 @@ export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: ()
     // the platform pause stops a ready update: check once more just before
     const v = await updater.check();
     if (v.state !== 'ready') return;
+    // the gate again on the file as it is now; a changed file is deleted and refused, nothing is installed
+    const ready = await updater.prepareApply();
+    if (!ready.ok) return;
     const fresh = await readUpdateState(userData);
-    if (!fresh.ready) return;
     await writeUpdateState(userData, {
       ...fresh,
-      applying: { from: DESKTOP_VERSION, to: fresh.ready.version },
+      applying: { from: DESKTOP_VERSION, to: ready.version },
     });
     if (host.os === 'win32') {
-      const plan = windowsApply(fresh.ready.path);
+      const plan = windowsApply(ready.install);
       spawn(plan.command.file, plan.command.args, { detached: true, stdio: 'ignore' }).unref();
       host.quit();
     } else if (host.os === 'darwin') {
-      if (!extracted) return;
-      const plan = macApply(process.pid, runningPath('darwin'), extracted, join(updatesDir, 'backup.app'));
+      const plan = macApply(process.pid, runningPath('darwin'), ready.install, join(updatesDir, 'backup.app'));
       spawn(plan.command.file, plan.command.args, { detached: true, stdio: 'ignore' }).unref();
       host.quit();
     } else {
-      const plan = linuxApply(pkg ?? 'deb', fresh.ready.path);
+      // root checks the sha256 and the package name again on its own copy (see LINUX_INSTALL_SCRIPT)
+      const plan = linuxApply(pkg ?? 'deb', ready.install, ready.sha256);
       const r = await host.elevate(plan.command);
       if (!r.ok) {
-        await writeUpdateState(userData, { ...fresh, applying: null });
+        await writeUpdateState(userData, { ...(await readUpdateState(userData)), applying: null });
         return;
       }
       app.relaunch();
