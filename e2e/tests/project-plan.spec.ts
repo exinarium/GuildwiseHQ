@@ -394,12 +394,13 @@ test('two Start requests at once create exactly one project and no server error'
   const draft = await (await api.get('/api/project-plan', { headers: { 'x-aom-org': orgId } })).json();
   const version = (draft.draft ?? draft).version as number;
   expect(typeof version).toBe('number');
-  const [a, b] = await Promise.all(
+  const responses = await Promise.all(
     [0, 1].map(() =>
       api.post('/api/project-plan/start', { headers: { 'x-aom-org': orgId }, data: { version } }),
     ),
   );
-  const statuses = [a.status(), b.status()].sort();
+  const statuses = responses.map((r) => r.status()).sort();
+  expect(statuses).toHaveLength(2);
   expect(statuses.filter((s) => s === 201)).toHaveLength(1);
   expect(
     statuses.every((s) => s < 500),
@@ -517,4 +518,72 @@ test('a double click on Start the project creates exactly one project and opens 
     timeout: 30_000,
   });
   page.off('response', onResponse);
+});
+
+test('a triple click while the first Start is still slow sends one request and opens the board', async () => {
+  const before = await counts();
+  await describeIt(BOOKING);
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await open('code');
+  await page.getByTestId('plan-key').fill('TRPL');
+  await close('code');
+  const sent: string[] = [];
+  // hold the first request for two seconds, as on a slow network
+  await page.route('**/api/project-plan/start', async (route) => {
+    sent.push(route.request().method());
+    await new Promise((r) => setTimeout(r, 2_000));
+    await route.continue();
+  });
+  const startButton = page.getByTestId('plan-start');
+  await startButton.click({ clickCount: 3 });
+  // and once more while the request is still on its way
+  await startButton.click({ force: true, timeout: 1_000 }).catch(() => {});
+  await expect(page).toHaveURL(/\/p\/TRPL\/board/, { timeout: 30_000 });
+  await page.unroute('**/api/project-plan/start');
+  expect(sent.filter((m) => m === 'POST')).toHaveLength(1);
+  expect(
+    Number(
+      (await q<{ n: string }>("SELECT count(*) n FROM projects WHERE org_id=$1 AND key='TRPL'", [orgId]))[0]
+        ?.n,
+    ),
+  ).toBe(1);
+  expect((await counts()).projects).toBe(before.projects + 1);
+  expect(await draftRows()).toBe(0);
+});
+
+test('a refused Start shows the error, keeps the plan, and a retry opens the board', async () => {
+  const before = await counts();
+  await describeIt(PHONE);
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await open('code');
+  await page.getByTestId('plan-key').fill('RTRY');
+  await close('code');
+  let refused = 0;
+  await page.route('**/api/project-plan/start', async (route) => {
+    if (refused === 0) {
+      refused += 1;
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'internal', message: 'Something went wrong' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  const startButton = page.getByTestId('plan-start');
+  await startButton.click();
+  // the refusal shows on the plan, nothing is created, and the button can be pressed again
+  await expect(page.getByTestId('plan-view')).toBeVisible();
+  await expect(page.getByTestId('plan-view').getByRole('alert').first()).toBeVisible();
+  await expect(page).toHaveURL(/\/new/);
+  await expect(startButton).toBeEnabled();
+  expect((await counts()).projects).toBe(before.projects);
+  expect(await draftRows()).toBe(1);
+  await startButton.click();
+  await expect(page).toHaveURL(/\/p\/RTRY\/board/, { timeout: 30_000 });
+  await page.unroute('**/api/project-plan/start');
+  expect(refused).toBe(1);
+  expect((await counts()).projects).toBe(before.projects + 1);
+  expect(await draftRows()).toBe(0);
 });
