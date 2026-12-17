@@ -680,6 +680,17 @@ denied), turns Google signals and ad personalisation off, reports the page addre
 parameters are kept) and sends one page view. Blog and release pages may be cached for up to 5 minutes, so a change can
 take that long to reach a visitor who already has the page.
 
+### Desktop app downloads
+
+The **Add a workstation** page offers the Guildwise app when the server has a desktop release in
+`AOM_DESKTOP_RELEASE_DIR` (default: `desktop/` in the runner release directory). Put the files of one release there:
+`desktop-manifest.json`, `desktop-manifest.json.minisig` and every file the manifest lists, from the GitHub release
+`desktop-v<version>`. The server checks the signature with the runner release key (`AOM_RUNNER_RELEASE_PUBKEY` in
+own-key mode) and every file's size and sha256; when any check fails it offers no desktop app at all and the platform
+settings name the reason. Mount the directory read-only into the app container. A hand-made `latest.json` in the same
+directory (no `desktop-manifest.json`) is offered as an unsigned **test build** for download only; installed apps never
+update from it. Pausing runner updates pauses the app's updates too.
+
 ## 11. Operations
 
 ```bash
