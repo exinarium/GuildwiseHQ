@@ -327,6 +327,18 @@ A workstation is the computer where your agents will work. The guided installer 
    - **"… is installed, but these are still missing:"** followed by one line per problem in plain words, with how to fix it (for example *Docker is not available to the runner*, a repository that could not be cloned, or a step that waits for your yes on Approvals on this computer). Fix each as its line says; the computer carries on by itself, you do not run the installer again.
    - **"… is installed and still preparing your projects."** It took longer than 15 minutes. The computer carries on by itself; follow it on the Workstations page (Development environment).
 
+**Windows with the Guildwise app.** Instead of the command, you can download the Guildwise app on the Add a workstation page and open it. It sets up Windows without a terminal:
+
+- It first checks the PC, before it changes anything: the Windows version, memory and free space, whether you may approve changes on this PC, and whether virtualization is on in the BIOS/UEFI.
+- **"Windows asks once."** Windows asks for your permission one time, only to turn on its Linux feature (WSL2). Everything else runs as you, without asking again.
+- **"Windows needs one restart to finish this."** If Windows needs a restart, choose **Restart now**, or **Later** (the tray icon reminds you). After the restart, sign in as usual: setup opens again by itself and carries on, with no second question and no second restart. The entry that reopens it is for your Windows account only, is never run as administrator, and is removed when setup finishes, fails or is cancelled.
+- It never asks for an Ubuntu user name or password: Guildwise gets its own Linux, with its user made for you. If WSL is already set up on the PC, the app reuses it (no permission, no restart) and leaves your own Linux distributions alone.
+- **"A setting inside this PC is switched off."** When virtualization is off, the app shows the steps for your PC's maker and model (general steps if the model is not recognised). If you started from the download link, the same steps are e-mailed to you and sent to your phone once, so you can read them while the PC restarts into its settings. Then choose **I switched it on, check again**.
+- **"This PC is managed by someone else."** When your Windows account may not approve changes, the app changes nothing and offers three ways forward: a note to send to your IT team, set up another computer, or office work only on this PC.
+- The Add a workstation page follows the app: it shows the restart, virtualization or rights notice while the app waits for you, and drops it once setup carries on.
+
+See also the help articles *Windows asked me to restart*, *It says virtualization is off* and *No administrator rights*. The terminal installer above still works as before.
+
 **Pair with a code.** If you would rather not paste the long command, use **Pair with a code** at the top of the Workstations page (or **Pair with a code** on an empty page, or **Pair it with a code instead** at the bottom of the wizard). Press **Generate pairing code**, then run the command it shows on the machine that will host your agents; the page updates when the runner connects.
 
 ![The installer wizard, step 1: choose the computer](guide/assets/installer-choose.jpg)

@@ -55,11 +55,14 @@ const ModelField = z.string().trim().max(80).optional();
 /**
  * `POST /desktop/progress` (Bearer: the download link's `gwpl_` token, never spent): what Windows setup in the desktop
  * app found. A needed restart is `step:'linux-feature', status:'needs_you', restart:true`; virtualization off carries the
- * computer's maker and model so the server can send the matching guide to the person's phone, once per setup.
+ * computer's maker and model so the server can send the matching guide to the person's phone, once per setup. When
+ * setup goes on again (check again passes, the resume after sign-in, the build starts) the app sends `status:'info'`.
  */
 export const DesktopProgressRequestSchema = z.object({
-  step: z.string().trim().min(1).max(80),
-  status: InstallerStepStatusSchema,
+  /** Only the Linux-feature step: the app never reports pairing, the summary or the end (those stay the runner's). */
+  step: z.literal('linux-feature'),
+  /** needs_you: a problem screen or the restart; info: setup goes on again (the download page's notice goes away). */
+  status: z.enum(['needs_you', 'info']),
   detail: z.string().max(400).optional(),
   reason: OfficeReasonSchema.optional(),
   restart: z.literal(true).optional(),

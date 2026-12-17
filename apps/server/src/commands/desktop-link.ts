@@ -170,7 +170,15 @@ export async function recordDesktopProgress(
   });
   if (!r) return null;
   if (!r.send || !guide) return { guideSent: r.already };
-  return { guideSent: await sendFirmwareGuide(ctx, r.userId, r.sessionId, guide) };
+  const sent = await sendFirmwareGuide(ctx, r.userId, r.sessionId, guide);
+  // nothing reached the person: release the claim so the next report (check again) tries again
+  if (!sent)
+    await exec(
+      ctx.pool,
+      'UPDATE installer_sessions SET guide_sent_at=NULL WHERE id=$1 AND guide_sent_at=$2',
+      [r.sessionId, now],
+    );
+  return { guideSent: sent };
 }
 
 /** E-mails the guide to the person's sign-in address and pushes it to their phone; true when either went out. */

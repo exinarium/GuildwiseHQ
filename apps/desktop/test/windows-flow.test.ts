@@ -166,6 +166,38 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
     expect(v.lines.separation).toBe('failed');
   });
 
+  it('check again passes after virtualization off: tells the server setup goes on, once', async () => {
+    const m = machine({ readings: [facts({ virtualization: 'off' }), facts(WSL_ON)] });
+    await m.flow.start();
+    expect(await m.flow.act({ type: 'check-again' })).toBe('done');
+    const reports = m.log.filter((e) => e.startsWith('report:'));
+    expect(reports).toEqual(['report:virtualization_off', 'report:continuing']);
+    expect(m.log.indexOf('report:continuing')).toBeLessThan(m.log.indexOf('build'));
+  });
+
+  it('check again while virtualization is still off sends no continuing report', async () => {
+    const m = machine({ readings: [facts({ virtualization: 'off' })] });
+    await m.flow.start();
+    expect(await m.flow.act({ type: 'check-again' })).toBe('virtualization-off');
+    expect(m.log).not.toContain('report:continuing');
+  });
+
+  it('the resume after sign-in clears the restart notice before it builds', async () => {
+    const m = machine({ readings: [facts()], elevate: 'restart' });
+    await m.flow.start();
+    expect(m.log).not.toContain('report:continuing');
+    const after = machine({ readings: [facts({ ...WSL_ON, bootTime: AFTER })] });
+    await after.flow.resume(m.saved() as WinSetupState);
+    expect(after.log.filter((e) => e === 'report:continuing')).toHaveLength(1);
+    expect(after.log.indexOf('report:continuing')).toBeLessThan(after.log.indexOf('build'));
+  });
+
+  it('a clean PC with no problem screen never sends a continuing report', async () => {
+    const m = machine({ readings: [facts(WSL_ON)] });
+    await m.flow.start();
+    expect(m.log.filter((e) => e.startsWith('report:'))).toEqual([]);
+  });
+
   it('an unknown model gets the generic guide', () => {
     const s: WinSetupState = {
       ...initialWinState(),

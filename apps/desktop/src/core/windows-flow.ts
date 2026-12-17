@@ -54,7 +54,11 @@ export function winView(s: WinSetupState, guideSent: boolean, officeReady: boole
   };
 }
 
-export type WinReport = 'virtualization_off' | 'no_admin' | 'restart';
+/** needs_you reports (a problem screen or the restart), and 'continuing': setup goes on again, the notice goes away. */
+export type WinReport = 'virtualization_off' | 'no_admin' | 'restart' | 'continuing';
+
+/** The phases that keep the download page's notice (fr-09, fr-10, fr-05, and the check that may lead back to them). */
+const NOTICE_PHASES: readonly WinPhase[] = ['virtualization-off', 'no-admin', 'restart-needed', 'checking'];
 
 export interface WindowsFlowDeps {
   /** The hidden preflight phase's facts, or null when it printed none. */
@@ -81,6 +85,8 @@ export class WindowsFlow {
   private s: WinSetupState = initialWinState();
   private guideSent = false;
   private running = false;
+  /** The server holds a needs_you step for this setup (the download page shows its notice). */
+  private noticeOpen = false;
 
   constructor(private readonly d: WindowsFlowDeps) {}
 
@@ -96,6 +102,7 @@ export class WindowsFlow {
   async start(): Promise<WinPhase> {
     this.s = initialWinState();
     this.guideSent = false;
+    this.noticeOpen = false;
     return this.loop(['run-preflight']);
   }
 
@@ -103,6 +110,8 @@ export class WindowsFlow {
   async resume(saved: WinSetupState): Promise<WinPhase> {
     this.s = { ...saved, phase: 'checking', detail: null };
     this.guideSent = false;
+    // the page still shows what was reported before the restart (the restart, or virtualization off)
+    this.noticeOpen = true;
     return this.loop(['run-preflight'], saved);
   }
 
@@ -123,6 +132,7 @@ export class WindowsFlow {
     this.running = true;
     try {
       this.d.onChange(this.view());
+      await this.clearNotice();
       const queue = [...effects];
       while (queue.length) {
         const e = queue.shift() as WinEffect;
@@ -131,14 +141,23 @@ export class WindowsFlow {
           const [next, more] = winTransition(this.s, action);
           this.s = next;
           this.d.onChange(this.view());
+          await this.clearNotice();
           queue.push(...more);
         }
       }
+      await this.clearNotice();
       return this.s.phase;
     } finally {
       this.running = false;
       this.d.onChange(this.view());
     }
+  }
+
+  /** Setup left fr-05, fr-09 or fr-10 (check again passed, the resume, the build): tells the server once. */
+  private async clearNotice(): Promise<void> {
+    if (!this.noticeOpen || NOTICE_PHASES.includes(this.s.phase)) return;
+    this.noticeOpen = false;
+    await this.d.report('continuing', this.s.facts).catch(() => false);
   }
 
   /** Runs one effect; returns the action it leads to, if any. */
@@ -173,12 +192,15 @@ export class WindowsFlow {
           : { type: 'build-failed', detail: r.detail || WIN_SETUP_TEXT.featureNotFinished };
       }
       case 'report-virtualization-off':
+        this.noticeOpen = true;
         this.guideSent = await this.d.report('virtualization_off', this.s.facts).catch(() => false);
         return null;
       case 'report-no-admin':
+        this.noticeOpen = true;
         await this.d.report('no_admin', this.s.facts).catch(() => false);
         return null;
       case 'report-restart':
+        this.noticeOpen = true;
         await this.d.report('restart', this.s.facts).catch(() => false);
         return null;
       case 'link':

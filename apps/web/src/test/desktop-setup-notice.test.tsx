@@ -35,6 +35,17 @@ describe('the download page follows Windows setup in the app', () => {
     expect(box.querySelector('button')).toBeNull();
   });
 
+  it('a later info step (setup goes on again) hides the restart and virtualization notices', () => {
+    for (const first of [
+      step({ restart: true }),
+      step({ reason: 'virtualization_off', model: 'Dell XPS 15' }),
+    ]) {
+      const { container, unmount } = render(<DesktopSetupNotice steps={[first, step({ status: 'info' })]} />);
+      expect(container.innerHTML).toBe('');
+      unmount();
+    }
+  });
+
   it('nothing for other steps', () => {
     const { container } = render(<DesktopSetupNotice steps={[step({ status: 'ok' })]} />);
     expect(container.innerHTML).toBe('');

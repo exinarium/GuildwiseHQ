@@ -251,21 +251,23 @@ async function reportProgress(kind: WinReport, facts: WinFacts | null): Promise<
   const link = controller.pendingLink();
   if (!link) return false;
   const body =
-    kind === 'restart'
-      ? { step: 'linux-feature', status: 'needs_you', restart: true }
-      : {
-          step: 'linux-feature',
-          status: 'needs_you',
-          reason: kind,
-          ...(facts
-            ? {
-                maker: facts.maker.slice(0, 80),
-                model: facts.model.slice(0, 80),
-                modelName: facts.modelName.slice(0, 80),
-                cpuVendor: facts.cpuVendor.slice(0, 80),
-              }
-            : {}),
-        };
+    kind === 'continuing'
+      ? { step: 'linux-feature', status: 'info' }
+      : kind === 'restart'
+        ? { step: 'linux-feature', status: 'needs_you', restart: true }
+        : {
+            step: 'linux-feature',
+            status: 'needs_you',
+            reason: kind,
+            ...(facts
+              ? {
+                  maker: facts.maker.slice(0, 80),
+                  model: facts.model.slice(0, 80),
+                  modelName: facts.modelName.slice(0, 80),
+                  cpuVendor: facts.cpuVendor.slice(0, 80),
+                }
+              : {}),
+          };
   try {
     const res = await fetch(`${link.server}/desktop/progress`, {
       method: 'POST',
