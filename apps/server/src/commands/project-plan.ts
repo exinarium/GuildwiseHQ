@@ -22,7 +22,9 @@ import {
   type ProjectPlanPayload,
   ProjectPlanRunResultSchema,
   ProjectPlanSchema,
+  planFromInspection,
   planTextHasSecret,
+  RepoInspectResultSchema,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
@@ -90,6 +92,38 @@ async function setFailed(db: Queryable, id: string, failure: PlanFailure): Promi
       WHERE id=$1`,
     [id, failure],
   );
+}
+
+/**
+ * The plan for a repository the runner already read: Built with, Code lives in and the tools come from the inspection,
+ * filled in by code. Ada and the model are not involved, and nothing is sent to the computer.
+ */
+async function planFromRepository(
+  db: Queryable,
+  user: User,
+  org: PlanOrg,
+  inspectionId: string,
+): Promise<{ plan: ProjectPlan; workstationId: string }> {
+  const r = await one(db, 'SELECT * FROM repo_inspections WHERE id=$1 AND org_id=$2 AND user_id=$3', [
+    inspectionId,
+    org.id,
+    user.id,
+  ]);
+  if (!r) throw notFound('inspection not found');
+  const result = RepoInspectResultSchema.safeParse(r.result);
+  if (r.state !== 'done' || !result.success || !result.data.ok)
+    throw conflict('inspection_not_ready', 'the repository has not been read yet');
+  const computers = await userComputers(db, user.id, org.id);
+  const ws = computers.find((c) => c.id === r.workstation_id);
+  if (!ws) throw conflict('no_computer', 'connect a computer first');
+  const built = planFromInspection({
+    result: result.data,
+    remote: (r.remote_url_normalized as string | null) ?? null,
+    workstationId: ws.id,
+    takenKeys: await takenKeys(db, org.id),
+  });
+  if (!built.ok) throw unprocessable('bad_inspection', built.reason);
+  return { plan: built.plan, workstationId: ws.id };
 }
 
 /** Queues `project.plan` for the draft's computer, or marks the draft failed (offline, outdated, Ada paused). */
@@ -250,11 +284,21 @@ export async function startPlanDraft(
 ): Promise<PlanDraftDto> {
   assertManager(org);
   assertNoSecret(...sourceTexts(input.source));
-  if (input.source.kind === 'repository')
-    throw badRequest('unsupported_source', 'planning from an existing repository is not available yet');
+  const source = input.source;
   return inTx(ctx, async (db) => {
     if (await loadOpen(db, user.id, org.id, true))
       throw conflict('plan_draft_exists', 'you already have a plan draft');
+    if (source.kind === 'repository') {
+      const { plan, workstationId } = await planFromRepository(db, user, org, source.inspectionId);
+      const rid = randomUUID();
+      await exec(
+        db,
+        `INSERT INTO project_plan_drafts (id, org_id, user_id, state, source, plan, workstation_id)
+         VALUES ($1,$2,$3,'ready',$4,$5,$6)`,
+        [rid, org.id, user.id, JSON.stringify(source), JSON.stringify(plan), workstationId],
+      );
+      return toDto(ctx, db, (await one(db, 'SELECT * FROM project_plan_drafts WHERE id=$1', [rid])) as Row);
+    }
     const computers = await userComputers(db, user.id, org.id);
     const ws = input.workstationId ? computers.find((c) => c.id === input.workstationId) : computers[0];
     if (!ws) throw conflict('no_computer', 'connect a computer first');
@@ -315,11 +359,21 @@ export async function redraftPlan(
 ): Promise<PlanDraftDto> {
   assertManager(org);
   assertNoSecret(...sourceTexts(input.source));
-  if (input.source.kind === 'repository')
-    throw badRequest('unsupported_source', 'planning from an existing repository is not available yet');
+  const source = input.source;
   return inTx(ctx, async (db) => {
     const d = await openDraft(db, user, org, input.version);
     await cancelCommand(db, d);
+    if (source.kind === 'repository') {
+      const { plan, workstationId } = await planFromRepository(db, user, org, source.inspectionId);
+      await exec(
+        db,
+        `UPDATE project_plan_drafts SET source=$2, exchanges='[]', state='ready', plan=$3, workstation_id=$4,
+           phase=NULL, failure=NULL, question=NULL, command_id=NULL, request_id=NULL,
+           version=version+1, updated_at=now() WHERE id=$1`,
+        [d.id, JSON.stringify(source), JSON.stringify(plan), workstationId],
+      );
+      return toDto(ctx, db, (await one(db, 'SELECT * FROM project_plan_drafts WHERE id=$1', [d.id])) as Row);
+    }
     await exec(db, `UPDATE project_plan_drafts SET source=$2, exchanges='[]' WHERE id=$1`, [
       d.id,
       JSON.stringify(input.source),

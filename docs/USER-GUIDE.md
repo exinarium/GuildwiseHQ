@@ -34,6 +34,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [3.4c Approvals on this computer](#34c-approvals-on-this-computer)
   - [3.5 Hire your first agents (2 minutes)](#35-hire-your-first-agents-2-minutes)
   - [3.6 Create your first project (1 minute)](#36-create-your-first-project-1-minute)
+  - [3.6a Bring in existing code](#36a-bring-in-existing-code)
   - [3.7 Create your first card (2 minutes)](#37-create-your-first-card-2-minutes)
   - [3.8 Watch it happen](#38-watch-it-happen)
 - [4. For Owners and Admins](#4-for-owners-and-admins)
@@ -622,6 +623,23 @@ complete plan, the screen says so and offers **Try again**. Nothing of a broken 
 > **In the app:** Help, "Projects" (`/help/projects`).
 
 > **In the app:** watch the video "Projects and their settings" (Help, "Projects", `/help/projects#ranking`). The page's own help panel (**?** in the top bar) has it too, under **Watch the video**.
+
+### 3.6a Bring in existing code
+
+**I already have code.** On `/new`, pick the **I already have code** tile instead of writing a sentence. Choose a
+repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and only the files
+the stack catalogue's rules look at (manifests such as `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`,
+`composer.json`, `go.mod`, and version files such as `.nvmrc`). A pasted address is
+cloned into a temporary folder on your computer (latest version only) and removed again. The server never calls an AI for
+this and never sees a git, AI or database sign-in; an address with a user name or password is refused.
+
+The result opens the same plan screen as a project from one sentence. **Built with** shows what was found (for example
+*Next.js web app*, with **Found in your repository: Node.js**), and the tools that stack needs are marked **Installed** or
+**Not installed** on your computer. Nothing is installed or changed until **Start the project**. A repository that no catalogue
+rule recognises (also one with only a Dockerfile or an end-to-end test setup) is said to be unrecognised: **Built with**
+stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read (not found, no access,
+empty, the folder is gone, the computer is offline or its Guildwise app is too old, or getting the code stopped) you see
+**Atlas could not read** it with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
 
 ### 3.7 Create your first card (2 minutes)
 

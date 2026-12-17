@@ -156,6 +156,7 @@ import { relayIntegrationRoutes } from './routes/relay-integrations.ts';
 import { releaseDocsPrepRoutes } from './routes/release-docs-prep.ts';
 import { releaseSigningRoutes } from './routes/release-signing.ts';
 import { renderJobRoutes } from './routes/render-jobs.ts';
+import { repoInspectionRoutes } from './routes/repo-inspections.ts';
 import { reportingRoutes } from './routes/reporting.ts';
 import { researchRoutes } from './routes/research.ts';
 import { runRoutes } from './routes/runs.ts';
@@ -639,6 +640,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cloudRoutes(ctx));
   await app.register(projectRoutes(ctx));
   await app.register(projectPlanRoutes(ctx));
+  await app.register(repoInspectionRoutes(ctx));
   await app.register(prReplayRoutes(ctx));
   await app.register(projectWorkflowRoutes(ctx));
   await app.register(cardRoutes(ctx));

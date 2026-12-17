@@ -110,6 +110,11 @@ export interface DepStep {
 export interface StackSpec {
   id: string;
   name: string;
+  /**
+   * `support`: the stack only adds tools (Docker, an E2E suite); it is never what a repository is "built with", so a
+   * repository whose only detections are support stacks is not a recognised stack. Absent: a runtime stack.
+   */
+  role?: 'support';
   /** Returns the detection or null. */
   detect: (repo: RepoView) => Detection | null;
   /** Tool ids, in install order (resolved against `TOOLS`). */

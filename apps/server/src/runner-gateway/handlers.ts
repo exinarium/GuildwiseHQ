@@ -99,6 +99,7 @@ import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider
 import { questionStatus } from '../commands/question-flow.ts';
 import { applyReleasePrResult } from '../commands/release-pr.ts';
 import { applyRepoCreateResult, repoCreateRpc } from '../commands/repo-create.ts';
+import { applyRepoInspectResult } from '../commands/repo-inspections.ts';
 import { applyRepoSyncStatus, seedRepoSync } from '../commands/repo-sync.ts';
 import { riskTierRpc } from '../commands/risk.ts';
 import { applyDevopsAudit, applyRoleSmoke, applyRunnerError } from '../commands/runner-telemetry.ts';
@@ -778,6 +779,10 @@ export class RunnerHandlers {
       // Terminal: Ada's plan, her question or a failure goes on the draft (checked again; a late result is ignored).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyPlanResult(this.ctx, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'repo.inspect') {
+      // Terminal: the stored answer is what the page polls; the address is blanked from the queue.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRepoInspectResult(this.ctx, cmd.payload, msg.ok, msg.result);
     } else if (cmd?.type === 'project.plan.cancel') {
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
     } else if (cmd?.type === 'pr_review.run') {
