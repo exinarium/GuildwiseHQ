@@ -237,6 +237,58 @@ test('a failing check shows its one fix, the fix opens the right screen, and pas
   await expect(page.getByRole('heading', { name: 'Code hosting', exact: true })).toBeVisible();
 });
 
+/** Store a runner report on the online computer whose code hosting record is `git`, the rest green. */
+async function reportCodeHosting(git: Record<string, string>): Promise<void> {
+  const checks = [
+    { id: 'sandbox', title: 'Private space', detail: 'The private space is ready.', state: 'ok' },
+    { id: 'ai-runtime-sign-in', title: 'Claude', detail: 'Signed in.', state: 'ok' },
+    { id: 'git-host-sign-in', title: 'Code hosting sign-in', ...git },
+    { id: 'docker-cli', title: 'Docker', detail: 'Docker is installed.', state: 'ok' },
+  ];
+  await q(
+    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=now(), preflight_requested_at=NULL,
+            connected=true, last_seen_at=now() WHERE id=$1`,
+    [ws.up, JSON.stringify(checks)],
+  );
+}
+
+test('GitHub signed in from the web page: the Code hosting line is green with the sign-in detail and only opens its section', async () => {
+  await reportCodeHosting({ detail: 'GitHub connected as octo-e2e.', state: 'ok' });
+  await page.goto('/settings');
+  const code = page.getByTestId('health-lines').locator('li', { hasText: 'Code hosting' });
+  await expect(code).toHaveAttribute('data-tone', 'ok');
+  await expect(code).toContainText('GitHub connected as octo-e2e, checked');
+  await expect(code.getByRole('button')).toHaveCount(0);
+  await expect(code.getByRole('link')).toHaveCount(1);
+  await code.getByRole('link', { name: 'Open Code hosting' }).click();
+  await expect(page).toHaveURL(/\/settings\/code$/);
+  await expect(page.getByRole('heading', { name: 'Code hosting', exact: true })).toBeVisible();
+});
+
+test('GitHub signed out on the computer: the line says why, its one Connect opens Code hosting and leads on to Integrations', async () => {
+  await reportCodeHosting({
+    detail: 'GitHub sign-in expired on this computer; connect again.',
+    state: 'failed',
+    fixId: 'connect-code-hosting',
+  });
+  await page.goto('/settings');
+  const code = page.getByTestId('health-lines').locator('li', { hasText: 'Code hosting' });
+  await expect(code).toHaveAttribute('data-tone', 'failing');
+  await expect(code).toContainText('GitHub sign-in expired on this computer; connect again.');
+  await expect(code.getByRole('link', { name: /^Open / })).toHaveCount(0);
+  await expect(code.getByRole('link')).toHaveCount(1);
+  await code.getByRole('link', { name: 'Connect' }).click();
+  await expect(page).toHaveURL(/\/settings\/code$/);
+  await expect(page.getByRole('heading', { name: 'Code hosting', exact: true })).toBeVisible();
+  await expect(page.getByText('Sign in once. No keys to make.')).toBeVisible();
+  // its Connect GitHub leads to today's Integrations, where the user picks the computer to sign in on (the GitHub panel
+  // itself needs the runner's git report and is covered by the github-signin spec)
+  await page.getByRole('link', { name: 'Connect GitHub' }).click();
+  await expect(page).toHaveURL(/\/integrations/);
+  await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
+  await expect(page.getByText('Hlt Up').first()).toBeVisible();
+});
+
 test('/settings/tools shows the Tools help and one Settings > Tools breadcrumb', async () => {
   await page.goto('/settings/tools');
   const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' }).locator('li');
