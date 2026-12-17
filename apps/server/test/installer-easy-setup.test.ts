@@ -276,3 +276,48 @@ describe('the one safety question (setup --guided)', () => {
     expect(line).not.toContain('--guided');
   });
 });
+
+describe('a used install link on a computer with no runner (link_preflight)', () => {
+  const NONE = 'DEDICATED_USER=gw-test-nobody-x9; DEDICATED_SERVICE=gw-test-nosvc-x9';
+
+  it('stops before any change with the two failed-link lines and reports the failed state', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `report() { echo "report $1|$2|$3" >> "$STUB_LOG"; }\n${NONE}\nPAIRING_CODE=USED-CODE\nlink_preflight\necho AFTER`,
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('This install link has expired or was already used.');
+    expect(r.stderr).toContain('/workstations > Add a workstation, then run the new command.');
+    expect(r.stdout).not.toContain('AFTER');
+    expect(r.log).toContain('report connected|fail|install link already used');
+  });
+
+  it('a computer that already has a runner goes on (a re-run repairs it)', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `report() { :; }\nrunner_installed_here() { return 0; }\nPAIRING_CODE=USED-CODE\nlink_preflight\necho AFTER`,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('AFTER');
+  });
+
+  it('a fresh code goes on', () => {
+    setup = shHome();
+    const r = runSh(setup, `report() { :; }\n${NONE}\nPAIRING_CODE=ABCD-EFGH\nlink_preflight\necho AFTER`);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('AFTER');
+  });
+
+  it('runner_installed_here sees the files of a runner kept for your own user', () => {
+    setup = shHome();
+    const none = runSh(setup, `${NONE}\nrunner_installed_here && echo YES || echo NO`);
+    expect(none.stdout).toContain('NO');
+    const kept = runSh(
+      setup,
+      `${NONE}\nmkdir -p "$HOME/.aom-runner" && echo '{}' > "$HOME/.aom-runner/config.json"\nrunner_installed_here && echo YES || echo NO`,
+    );
+    expect(kept.stdout).toContain('YES');
+  });
+});

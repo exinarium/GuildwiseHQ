@@ -467,6 +467,26 @@ ROOT_ACTIONS=(
   "set up the runner's Docker (a subordinate id range, an AppArmor profile where needed, lingering)"
 )
 
+# A runner already lives on this computer: the dedicated user, its system service or LaunchDaemon, or files of a runner
+# kept for your own user.
+runner_installed_here() {
+  id -u "${DEDICATED_USER}" >/dev/null 2>&1 && return 0
+  compgen -G "/etc/systemd/system/${DEDICATED_SERVICE}*.service" >/dev/null 2>&1 && return 0
+  compgen -G "/Library/LaunchDaemons/com.guildwisehq.runner*.plist" >/dev/null 2>&1 && return 0
+  [ -n "$(legacy_paths)" ]
+}
+
+# A used install link on a computer with no runner cannot connect anything: stop before any change (before sudo), so
+# nothing is half-installed. A re-run on a computer that is already connected still repairs it, as before.
+link_preflight() {
+  [ "${PAIRING_CODE}" = USED-CODE ] || return 0
+  runner_installed_here && return 0
+  printf '%s\n' 'This install link has expired or was already used.' >&2
+  printf '%s\n' "Make a new one: ${SERVER_URL}/workstations > Add a workstation, then run the new command." >&2
+  report "connected" fail "install link already used"
+  exit 1
+}
+
 # "Administrator rights (once)": one `sudo -v`, kept alive in the background until the installer exits; every later root
 # step uses `sudo -n` and never asks again (owner 2026-11-21: "the user is busy authorizing everything once").
 authorize_once() {

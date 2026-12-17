@@ -353,6 +353,7 @@ main() {
   report "installer" start "linux"
 
   step "Checking this computer"; detect_system
+  link_preflight
   step "Looking for an older runner"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
   step "Installing the baseline"; install_baseline

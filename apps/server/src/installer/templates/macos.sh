@@ -185,6 +185,7 @@ main() {
   report "installer" start "macos"
 
   step "Checking this Mac"; detect_system
+  link_preflight
   step "Looking for an older runner"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once
   step "Xcode Command Line Tools"; install_xcode_clt
