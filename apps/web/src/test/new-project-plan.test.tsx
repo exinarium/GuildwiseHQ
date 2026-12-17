@@ -1,4 +1,4 @@
-import { completePlan, type PlanDraftDto, type ProjectPlan } from '@aom/shared';
+import { completePlan, type PlanDraftDto, type ProjectPlan, STARTERS, type StarterId } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -422,5 +422,104 @@ describe('checkPlan', () => {
     );
     expect(checkPlan(p, ['paw'])?.key).toBe('This key is already used by another project.');
     expect(checkPlan({ ...p, firstCards: [] }, [])?.firstCards).toBeDefined();
+  });
+});
+
+describe('new project: start from a catalogue stack', () => {
+  const starterDraft = (id: StarterId = 'nextjs', over: Partial<PlanDraftDto> = {}) =>
+    draft({ ...over, source: { kind: 'starter', starterId: id } });
+  /** A ready draft comes back at once, as the server builds a starter plan without Ada. */
+  const readyOnStart = () => {
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const path = url.split('?')[0] as string;
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (path === '/api/project-plan' && method === 'POST') {
+        current = starterDraft(body.source.starterId);
+        return json(current, 201);
+      }
+      if (path === '/api/project-plan/redraft') {
+        current = starterDraft(body.source.starterId, { version: (current?.version ?? 0) + 1 });
+        return json(current);
+      }
+      return base(url, init);
+    });
+  };
+
+  it('offers the stack button outside the nine tiles and lists every catalogue starter by name', async () => {
+    mount();
+    const tiles = await screen.findByTestId('plan-tiles');
+    expect(within(tiles).getAllByRole('button')).toHaveLength(9);
+    const pick = screen.getByTestId('plan-pick-stack');
+    expect(tiles.contains(pick)).toBe(false);
+    await userEvent.click(pick);
+    const list = await screen.findByTestId('plan-starter-pick');
+    for (const s of STARTERS) expect(within(list).getByText(s.name)).toBeInTheDocument();
+  });
+
+  it('sends the starter as the source and opens the same plan screen', async () => {
+    readyOnStart();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-pick-stack'));
+    await userEvent.click(await screen.findByTestId('plan-starter-nextjs'));
+    await waitFor(() =>
+      expect(bodyOf('POST', '/api/project-plan')).toEqual({
+        source: { kind: 'starter', starterId: 'nextjs' },
+      }),
+    );
+    expect(await screen.findByTestId('plan-view')).toBeInTheDocument();
+    expect(screen.getByText(/Started from Next\.js/)).toBeInTheDocument();
+  });
+
+  it('goes back to the describe screen', async () => {
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-pick-stack'));
+    await userEvent.click(await screen.findByTestId('plan-starter-back'));
+    expect(await screen.findByTestId('plan-describe')).toBeInTheDocument();
+  });
+
+  it('shows the refusal of the server', async () => {
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      url.split('?')[0] === '/api/project-plan' && init?.method === 'POST'
+        ? json(
+            {
+              error: {
+                code: 'validation_error',
+                message: 'That starting point is not in the stack catalogue.',
+              },
+            },
+            400,
+          )
+        : base(url, init),
+    );
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-pick-stack'));
+    await userEvent.click(await screen.findByTestId('plan-starter-astro'));
+    expect(await screen.findByText(/not in the stack catalogue/)).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-view')).toBeNull();
+  });
+
+  it('Edit on a starter plan redrafts with a starter and keeps the starter source', async () => {
+    readyOnStart();
+    current = starterDraft();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-redraft'));
+    await userEvent.click(await screen.findByTestId('plan-pick-stack'));
+    await userEvent.click(await screen.findByTestId('plan-starter-django'));
+    await waitFor(() =>
+      expect(bodyOf('POST', '/api/project-plan/redraft')).toEqual({
+        version: 3,
+        source: { kind: 'starter', starterId: 'django' },
+      }),
+    );
+    expect(await screen.findByTestId('plan-view')).toBeInTheDocument();
+  });
+
+  it('shows the same Edit line on a repository plan', async () => {
+    current = draft({ source: { kind: 'repository', inspectionId: ID(5) } });
+    mount();
+    expect(await screen.findByTestId('plan-redraft')).toBeInTheDocument();
   });
 });

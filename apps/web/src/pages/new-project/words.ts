@@ -69,6 +69,11 @@ export const W_STEP_CHECK = (computer: string) => `Checking what ${computer} can
 export const W_STEP_CHOOSE = 'Choosing a stack and a team that fits your AI plan';
 
 // ---------------------------------------------------------------- not drawn (kept together)
+export const W_STARTER_TILE = 'Start from a stack';
+export const W_STARTER_TITLE = 'Which stack?';
+export const W_STARTER_LEAD =
+  'Pick one from the catalogue. The plan is filled in from it, and you can change any part of it before anything starts.';
+export const W_FROM_STARTER = (name: string) => `Started from ${name}`;
 export const W_ANSWER_LABEL = 'Your answer';
 export const W_TRY_AGAIN = 'Try again';
 export const W_CANNOT_REACH = (computer: string) => `Ada could not reach ${computer}.`;

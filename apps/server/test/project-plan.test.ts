@@ -317,3 +317,171 @@ describe('project plan draft', () => {
     expect(jobs[0].n).toBe(1);
   });
 });
+
+/** The sources the server turns into a plan itself (a catalogue starter, an inspected repository): no model call. */
+describe('project plan draft from a starter or a repository', () => {
+  const STARTER = { kind: 'starter', starterId: 'nextjs' };
+  const drafts = async () =>
+    (
+      await qa(
+        `SELECT count(*)::int AS n FROM project_plan_drafts d JOIN users u ON u.id=d.user_id
+          WHERE u.email=$1 AND d.state <> 'started'`,
+        [w.owner.email],
+      )
+    )[0].n as number;
+  const planCommands = async () =>
+    (await qa(`SELECT count(*)::int AS n FROM runner_commands WHERE type='project.plan'`))[0].n as number;
+  const post = (source: unknown, cookie = w.owner.cookie) =>
+    w.t.req('POST', '/api/project-plan', { cookie, headers: { 'x-aom-org': orgId }, body: { source } });
+
+  let seq = 0;
+  async function otherUser(role: 'admin' | 'member') {
+    const u = await w.t.userSession(`plan-src-${role}-${seq++}@test.local`);
+    await w.t.addOrgMember(orgId, u.id, role);
+    return u;
+  }
+
+  async function inspection(state = 'done', userId?: string) {
+    const [u] = await qa('SELECT id FROM users WHERE email=$1', [w.owner.email]);
+    const id = crypto.randomUUID();
+    await qa(
+      `INSERT INTO repo_inspections (id, org_id, user_id, workstation_id, source_kind, local_key, repo_name, state, result)
+       VALUES ($1,$2,$3,$4,'local',$7,'shop',$5,$6)`,
+      [
+        id,
+        orgId,
+        userId ?? u.id,
+        w.workstationId,
+        state,
+        state === 'done'
+          ? JSON.stringify({
+              ok: true,
+              repoName: 'shop',
+              recognised: true,
+              stacks: [{ id: 'node', name: 'Node.js', evidence: 'package.json', role: 'runtime' }],
+              starter: { id: 'nextjs', name: 'Next.js web app', evidence: 'package.json' },
+              tools: [{ id: 'node', name: 'Node.js', stack: 'node', state: 'present' }],
+            })
+          : null,
+        `k-${id}`,
+      ],
+    );
+    return id;
+  }
+
+  const fail = (id: string) =>
+    qa(`UPDATE project_plan_drafts SET state='failed', failure='error', plan=NULL WHERE id=$1`, [id]);
+
+  it('starter: a ready draft with the catalogue stack, and nothing sent to the computer', async () => {
+    const before = await planCommands();
+    const res = await post(STARTER);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body).toMatchObject({ state: 'ready', source: STARTER });
+    expect(res.body.plan.builtWith.chosen).toBe('nextjs');
+    expect(res.body.plan.tools.length).toBeGreaterThan(0);
+    expect(await planCommands()).toBe(before);
+  });
+
+  it('starter: an unknown id is a 400 with a readable message and no draft', async () => {
+    const res = await post({ kind: 'starter', starterId: 'cobol' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toContain('That starting point is not in the stack catalogue.');
+    expect(await drafts()).toBe(0);
+  });
+
+  it('starter: redraft keeps the starter (also from a sentence draft), retry rebuilds it, nothing is queued', async () => {
+    await startDraft();
+    const sentence = (await owner('GET', '/api/project-plan')).body;
+    const before = await planCommands();
+    const re = await owner('POST', '/api/project-plan/redraft', {
+      version: sentence.version,
+      source: { kind: 'starter', starterId: 'django' },
+    });
+    expect(re.status, JSON.stringify(re.body)).toBe(200);
+    expect(re.body).toMatchObject({ state: 'ready', source: { kind: 'starter', starterId: 'django' } });
+    expect(re.body.plan.builtWith.chosen).toBe('django');
+    await fail(re.body.id);
+    const retry = await owner('POST', '/api/project-plan/retry');
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200);
+    expect(retry.body).toMatchObject({ state: 'ready', source: { kind: 'starter', starterId: 'django' } });
+    expect(await planCommands()).toBe(before);
+  });
+
+  it('starter: edit, discard and start behave as for a sentence draft', async () => {
+    const d = (await post(STARTER)).body;
+    const put = await owner('PUT', '/api/project-plan', {
+      version: d.version,
+      plan: { ...d.plan, name: 'Shop front', key: 'SHPF' },
+    });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const before = await counts();
+    const go = await owner('POST', '/api/project-plan/start', { version: put.body.version });
+    expect(go.status, JSON.stringify(go.body)).toBeLessThan(300);
+    expect((await counts()).projects).toBe(before.projects + 1);
+    await owner('DELETE', '/api/project-plan');
+    const again = await post(STARTER);
+    expect(again.status).toBe(201);
+    expect((await owner('DELETE', '/api/project-plan')).status).toBeLessThan(300);
+    expect((await owner('GET', '/api/project-plan')).status).toBe(204);
+  });
+
+  it('starter: a member is refused on start and redraft', async () => {
+    const m = await otherUser('member');
+    expect((await post(STARTER, m.cookie)).status).toBe(403);
+    const d = (await post(STARTER)).body;
+    const re = await w.t.req('POST', '/api/project-plan/redraft', {
+      cookie: m.cookie,
+      headers: { 'x-aom-org': orgId },
+      body: { version: d.version, source: STARTER },
+    });
+    expect(re.status).toBe(403);
+    expect(await drafts()).toBe(1);
+  });
+
+  it('repository: a ready draft built from the inspection, nothing sent to the computer', async () => {
+    const before = await planCommands();
+    const source = { kind: 'repository', inspectionId: await inspection() };
+    const res = await post(source);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body).toMatchObject({ state: 'ready', source });
+    expect(res.body.plan.inspection.repoName).toBe('shop');
+    expect(await planCommands()).toBe(before);
+  });
+
+  it('repository: an inspection of another user is 404, one not done is 409, no draft is kept', async () => {
+    const admin = await otherUser('admin');
+    const mine = await inspection();
+    const res = await post({ kind: 'repository', inspectionId: mine }, admin.cookie);
+    expect(res.status).toBe(404);
+    const pending = await post({ kind: 'repository', inspectionId: await inspection('pending') });
+    expect(pending.status).toBe(409);
+    expect(pending.body.error.code).toBe('inspection_not_ready');
+    expect(await drafts()).toBe(0);
+  });
+
+  it('repository: redraft and retry keep the repository source, a member is refused', async () => {
+    const source = { kind: 'repository', inspectionId: await inspection() };
+    const d = (await post(source)).body;
+    const other = { kind: 'repository', inspectionId: await inspection() };
+    const before = await planCommands();
+    const re = await owner('POST', '/api/project-plan/redraft', { version: d.version, source: other });
+    expect(re.status, JSON.stringify(re.body)).toBe(200);
+    expect(re.body).toMatchObject({ state: 'ready', source: other });
+    await fail(re.body.id);
+    const retry = await owner('POST', '/api/project-plan/retry');
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200);
+    expect(retry.body).toMatchObject({ state: 'ready', source: other });
+    expect(await planCommands()).toBe(before);
+    const m = await otherUser('member');
+    expect((await post(source, m.cookie)).status).toBe(403);
+  });
+
+  it('a sentence draft with a secret is still refused', async () => {
+    const res = await post({
+      kind: 'sentence',
+      text: 'My key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789',
+    });
+    expect(res.status).toBe(422);
+    expect(await drafts()).toBe(0);
+  });
+});
