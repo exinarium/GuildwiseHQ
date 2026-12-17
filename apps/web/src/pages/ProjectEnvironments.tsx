@@ -12,6 +12,7 @@ import {
   useUnmodelledFiles,
 } from '../api/queries/environments.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { useRecipeFiles } from '../api/queries/recipe-review.ts';
 import { useRunPlanOverview, useStartScan } from '../api/queries/run-plan.ts';
 import { CiChecksBlock } from '../components/delivery/CiChecksBlock.tsx';
 import { AdvancedSetup } from '../components/delivery/setup/AdvancedSetup.tsx';
@@ -29,6 +30,7 @@ import {
   roleOf,
 } from '../components/environments/model.ts';
 import { PlacesPanel } from '../components/environments/PlacesPanel.tsx';
+import { RecipeEnvCard } from '../components/environments/RecipeEnvCard.tsx';
 import { CleanUpDialog } from '../components/environments/RemoveDialogs.tsx';
 import { RulesSection } from '../components/environments/RulesSection.tsx';
 import { ScanReviewDialog } from '../components/environments/ScanReviewDialog.tsx';
@@ -139,6 +141,9 @@ function EnvironmentsBody({
   }, [s]);
 
   const items = useMemo(() => (s ? allEnvironments(s) : []), [s]);
+  // a recipe written by hand (no setup.json): one card per environment of recipe.yaml, read once for all cards
+  const handRecipe = s?.current.custom ? (delivery.data?.recipe ?? null) : null;
+  const recipeFiles = useRecipeFiles(projectId, handRecipe?.present ? handRecipe.observedHash : null);
   if (q.isPending)
     return (
       <div className="mx-auto max-w-4xl">
@@ -168,6 +173,7 @@ function EnvironmentsBody({
   const unmodelledFiles = unmodelled.data ?? [];
   const oldCount = (s.draft && dirty ? 1 : 0) + unmodelledFiles.length;
   const recipe = delivery.data?.recipe;
+  const handEnvs = handRecipe?.present ? (handRecipe.recipe?.environments ?? []) : [];
   const liveEnvs = items.filter(
     (i) =>
       roleOf(
@@ -487,28 +493,52 @@ function EnvironmentsBody({
         </h2>
         <ul className="flex flex-col gap-3" data-testid="setup-envs">
           <TestCopiesCard projectId={projectId} canEdit={s.canEdit} />
-          {items.map(({ env, draft }) => (
-            <EnvironmentCard
-              key={env.name}
+          {handEnvs.map((e) => (
+            <RecipeEnvCard
+              key={`recipe-${e.name}`}
               projectId={projectId}
-              s={s}
-              env={env}
-              draft={draft}
-              places={places}
-              status={statusOf(env.name)}
-              hasPlan={hasPlan}
-              labelOf={labelOf}
-              changesSinceApproval={recipe?.changes ?? []}
-              onAdvanced={() => setAdvanced(true)}
-              onAnswer={() => setReviewing(true)}
-              openRelease={openRelease?.env === env.name ? { commit: openRelease.commit } : undefined}
+              env={e}
+              allEnvs={handEnvs.map((x) => x.name)}
+              status={statusOf(e.name)}
+              observedHash={s.current.observedHash}
+              approvedHash={s.current.approvedHash}
+              lint={s.current.lint}
+              dryRunMissing={s.current.dryRunMissing ?? []}
+              changes={recipe?.changes ?? []}
+              releasesOn={releasesOn}
+              live={
+                !!delivery.data?.environments
+                  .find((x) => x.name === e.name)
+                  ?.targets.some((t) => t.production)
+              }
+              files={recipeFiles}
+              viewer={{ canApprove: s.canApprove, canEdit: s.canEdit, canRelease: !!s.canRelease }}
             />
           ))}
+          {items
+            .filter(({ env }) => !handEnvs.some((h) => h.name === env.name))
+            .map(({ env, draft }) => (
+              <EnvironmentCard
+                key={env.name}
+                projectId={projectId}
+                s={s}
+                env={env}
+                draft={draft}
+                places={places}
+                status={statusOf(env.name)}
+                hasPlan={hasPlan}
+                labelOf={labelOf}
+                changesSinceApproval={recipe?.changes ?? []}
+                onAdvanced={() => setAdvanced(true)}
+                onAnswer={() => setReviewing(true)}
+                openRelease={openRelease?.env === env.name ? { commit: openRelease.commit } : undefined}
+              />
+            ))}
         </ul>
         {s.current.custom && (
           <Callout tone="info" title="These steps are a script" data-testid="setup-custom">
-            The deploy files were written by hand or by DevOps, so they are shown as scripts. Let DevOps turn
-            them into guided steps, or open the technical details.
+            These environments run scripts written by hand. Review each one below, try it with a dry run and
+            approve the version. DevOps can also turn them into guided steps.
           </Callout>
         )}
         {s.canEdit && (

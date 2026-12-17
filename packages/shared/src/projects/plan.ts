@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { CrewIdSchema } from '../crews/index.ts';
 import { scanReportForSecrets } from '../investigation/index.ts';
 import { remoteUrlError } from '../safe.ts';
-import { builtWithOption, planCrewPreset, toolsForBuiltWith } from './plan-catalogue.ts';
+import { builtWithOption, isStarterId, planCrewPreset, toolsForBuiltWith } from './plan-catalogue.ts';
 
 /** Messages shown on the fields (the old new-project dialog's words). */
 export const PLAN_NAME_REQUIRED = 'Name is required';
@@ -38,6 +38,9 @@ export const PlanQuestionSchema = z
     message: `a question must start with "${PLAN_QUESTION_PREFIX}"`,
   });
 
+/** Shown when a starter id is not in the stack catalogue. */
+export const PLAN_UNKNOWN_STARTER = 'That starting point is not in the stack catalogue.';
+
 export const PlanSourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('sentence'), text: z.string().trim().min(3).max(500) }),
   z.strictObject({
@@ -47,8 +50,19 @@ export const PlanSourceSchema = z.discriminatedUnion('kind', [
   }),
   /** An inspected repository (bring in existing code): the inspection is wired by the card that adds it. */
   z.strictObject({ kind: z.literal('repository'), inspectionId: z.uuid() }),
+  /** A starter picked from the stack catalogue (B1): the plan is filled in from it by code, no model call. */
+  z.strictObject({
+    kind: z.literal('starter'),
+    starterId: z.string().max(60).refine(isStarterId, { message: PLAN_UNKNOWN_STARTER }),
+  }),
 ]);
 export type PlanSource = z.infer<typeof PlanSourceSchema>;
+
+/** Sources the server turns into a plan itself (no model call); every other kind goes to Ada. */
+export const isDirectPlanSource = (
+  s: PlanSource,
+): s is Extract<PlanSource, { kind: 'repository' | 'starter' }> =>
+  s.kind === 'repository' || s.kind === 'starter';
 
 export const PlanExchangeSchema = z.strictObject({
   question: PlanQuestionSchema,

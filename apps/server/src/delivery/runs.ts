@@ -119,6 +119,11 @@ export interface RequestDeployInput {
   ciRecheck?: boolean | undefined;
   /** The commit a preview showed. When the default now resolves to another commit the request is refused (409 `commit_moved`). */
   expectCommit?: string | undefined;
+  /**
+   * Server-internal (the dry run of a recipe written by hand): the recipe version the person looked at. When the version this
+   * request would run is another one, it is refused (409 `recipe_changed`), checked inside the request lock.
+   */
+  expectHash?: string | undefined;
 }
 
 export interface DeployRunOutcome {
@@ -651,6 +656,13 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     hash = recipeRow.approved_hash;
     vaultCommit = recipeRow.approved_commit ?? null;
   }
+  if (input.expectHash && hash !== input.expectHash)
+    throw new HttpError(
+      409,
+      'recipe_changed',
+      'the recipe changed since you looked at it: review the new version',
+      { expected: input.expectHash, current: hash },
+    );
   const env = recipe?.environments.find((e) => e.name === input.env);
   if (!recipe || !env)
     return refuseAll(

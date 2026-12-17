@@ -5,6 +5,7 @@ import {
   type EarlierReleaseDto,
   type EarlierReleasesResponse,
   type EnvCardState,
+  type EnvDryRunDto,
   type EnvironmentStatusDto,
   type EnvironmentsStatusResponse,
   type Gate,
@@ -658,6 +659,8 @@ interface EnvView {
   triggers: string[];
   gate: unknown;
   custom: boolean;
+  /** From a recipe written by hand (no setup.json): its card is reviewed, tried and approved on the page. */
+  handWritten: boolean;
 }
 
 function viewsOf(recipe: Row | undefined, targets: Row[]): EnvView[] {
@@ -681,6 +684,7 @@ function viewsOf(recipe: Row | undefined, targets: Row[]): EnvView[] {
       triggers: e.trigger,
       gate: e.gate,
       custom: e.mode === 'custom',
+      handWritten: false,
     }));
   const parsed = (recipe?.parsed ?? null) as {
     environments?: Array<{
@@ -705,6 +709,7 @@ function viewsOf(recipe: Row | undefined, targets: Row[]): EnvView[] {
       triggers: e.triggers,
       gate: e.gate,
       custom: true,
+      handWritten: true,
     };
   });
 }
@@ -764,13 +769,29 @@ export async function environmentsStatus(
   projectId: string,
 ): Promise<EnvironmentsStatusResponse> {
   const project = await loadVisibleProject(ctx.pool, user.id, projectId);
-  return buildStatus(ctx, project, { canRunCi: await viewerCanRunCi(ctx.pool, user.id, project) });
+  const role = await orgRoleOf(ctx.pool, user.id, project.org_id);
+  return buildStatus(ctx, project, {
+    canRunCi: await viewerCanRunCi(ctx.pool, user.id, project),
+    canSeeLogs: role === 'owner' || role === 'admin',
+  });
+}
+
+/** The newest dry run per target of each environment, newest first (any version of the recipe). */
+async function latestDryRuns(db: Queryable, projectId: string): Promise<Row[]> {
+  const r = await rows(
+    db,
+    `SELECT DISTINCT ON (env, target_name) id, env, target_name, status, hash, summary, refusal_detail, log_tail,
+            created_at, finished_at
+       FROM deploy_runs WHERE project_id=$1 AND dry_run ORDER BY env, target_name, created_at DESC`,
+    [projectId],
+  );
+  return r.sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
 }
 
 export async function buildStatus(
   ctx: Ctx,
   project: Row,
-  viewer: { canRunCi: boolean } = { canRunCi: false },
+  viewer: { canRunCi: boolean; canSeeLogs?: boolean } = { canRunCi: false },
 ): Promise<EnvironmentsStatusResponse> {
   const projectId = project.id as string;
   const now = ctx.clock.now();
@@ -849,6 +870,7 @@ export async function buildStatus(
     if (gatesRequireCi(gates)) ciEnvs.push(n);
   }
   const ciManual = await ciManualByEnv(ctx.pool, projectId, ciEnvs, viewer.canRunCi);
+  const dryRunRows = views.some((v) => v.handWritten) ? await latestDryRuns(ctx.pool, projectId) : [];
   const out: EnvironmentStatusDto[] = [];
   for (const name of names) {
     const v = views.find((x) => x.name === name);
@@ -884,6 +906,23 @@ export async function buildStatus(
     const changedInDraft =
       !!d && (!inSaved || JSON.stringify(draftByName.get(name)) !== JSON.stringify(savedByName.get(name)));
     const tried = inSaved && !dryMissing.includes(name);
+    const handWritten = !!v?.handWritten;
+    const dryRuns: EnvDryRunDto[] = handWritten
+      ? dryRunRows
+          .filter((r) => r.env === name)
+          .map((r) => ({
+            runId: r.id,
+            target: r.target_name,
+            status: r.status,
+            at: iso(r.finished_at ?? r.created_at) as string,
+            hash: r.hash,
+            current: !!recipe?.observed_hash && r.hash === recipe.observed_hash,
+            summary: (r.summary ?? r.refusal_detail ?? null) as string | null,
+            logTail: viewer.canSeeLogs ? ((r.log_tail ?? null) as string | null) : null,
+          }))
+      : [];
+    const triedHere = dryRuns.some((r) => r.current && r.status === 'succeeded');
+    const dryRunRequired = handWritten && dryMissing.includes(name);
     // the gate in sentences
     let gateObj: Gate | 'none' | string = 'none';
     if (v) gateObj = (v.gate as Gate | 'none' | string) ?? 'none';
@@ -960,7 +999,15 @@ export async function buildStatus(
       state = 'changed';
       text =
         'The deploy files changed outside Guildwise since you approved them. Review them and approve, or go back.';
-    } else if (v?.custom) {
+    } else if (handWritten && approvalBase !== 'approved' && dryRunRequired) {
+      state = 'needs_try';
+      text = 'Try it with a dry run before the Owner approves it.';
+    } else if (handWritten && approvalBase !== 'approved') {
+      state = 'waiting_approval';
+      text = triedHere
+        ? 'Dry run of this version succeeded. Waiting for the Owner to approve it.'
+        : 'Waiting for the Owner to approve this version. A dry run is optional.';
+    } else if (v?.custom && !handWritten) {
       state = 'custom';
       text = 'This is a script that was written or edited by hand.';
     } else if (changedInDraft) {
@@ -1042,11 +1089,20 @@ export async function buildStatus(
         : null,
       ciManual: ciManual.get(name) ?? null,
       savedState: !inSaved ? 'none' : changedInDraft ? 'draft' : 'saved',
-      triedState: !inSaved ? 'none' : tried ? 'tried' : 'needs_try',
+      triedState: !inSaved
+        ? 'none'
+        : handWritten
+          ? triedHere
+            ? 'tried'
+            : 'needs_try'
+          : tried
+            ? 'tried'
+            : 'needs_try',
       approvalState: !inSaved ? 'none' : approvalBase,
       openQuestions: openQ,
       state,
       stateText: text,
+      ...(handWritten ? { handWritten: true, dryRunRequired, dryRuns } : {}),
     });
   }
   return {

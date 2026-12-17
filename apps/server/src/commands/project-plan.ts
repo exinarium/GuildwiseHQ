@@ -10,12 +10,15 @@ import {
   CEO_ROLE_KEY,
   canCreateProject,
   freeKey,
+  isDirectPlanSource,
   type OrgRole,
   PLAN_KEY_PATTERN,
   type PlanDraftDto,
   type PlanExchange,
   type PlanFailure,
+  PlanRunSourceSchema,
   type PlanSource,
+  PlanSourceSchema,
   PROJECT_PLAN_CAPABILITY,
   PROJECT_PLAN_STALE_MS,
   type ProjectPlan,
@@ -23,6 +26,7 @@ import {
   ProjectPlanRunResultSchema,
   ProjectPlanSchema,
   planFromInspection,
+  planFromStarter,
   planTextHasSecret,
   RepoInspectResultSchema,
   STEP_WHERE,
@@ -56,8 +60,10 @@ function assertNoSecret(...texts: (string | undefined)[]): void {
   if (texts.some((t) => t && planTextHasSecret(t))) throw unprocessable('plan_secret', PLAN_SECRET_MESSAGE);
 }
 
+// every kind is listed, so a new kind cannot skip the secret check; a repository is an id (its address was checked when
+// the inspection was made)
 const sourceTexts = (s: PlanSource): (string | undefined)[] =>
-  s.kind === 'sentence' ? [s.text] : s.kind === 'starting_point' ? [s.text] : [];
+  s.kind === 'sentence' || s.kind === 'starting_point' ? [s.text] : s.kind === 'starter' ? [s.starterId] : [];
 
 /** The caller's active computers that work for the organization, most recently seen first. */
 async function userComputers(
@@ -133,6 +139,28 @@ async function planFromRepository(
   return { plan: built.plan, workstationId: ws.id };
 }
 
+/** Builds the plan for a source that needs no model (repository, starter); nothing is sent to the computer. */
+async function directPlan(
+  db: Queryable,
+  user: User,
+  org: PlanOrg,
+  source: Extract<PlanSource, { kind: 'repository' | 'starter' }>,
+  wantWs?: string | null,
+): Promise<{ plan: ProjectPlan; workstationId: string }> {
+  if (source.kind === 'repository') return planFromRepository(db, user, org, source.inspectionId);
+  const computers = await userComputers(db, user.id, org.id);
+  const ws = (wantWs ? computers.find((c) => c.id === wantWs) : undefined) ?? computers[0];
+  if (!ws) throw conflict('no_computer', 'connect a computer first');
+  const built = planFromStarter({
+    starterId: source.starterId,
+    workstationId: ws.id,
+    takenKeys: await takenKeys(db, org.id),
+    repoOwner: null,
+  });
+  if (!built.ok) throw badRequest('unknown_starter', built.reason);
+  return { plan: built.plan, workstationId: ws.id };
+}
+
 /** Queues `project.plan` for the draft's computer, or marks the draft failed (offline, outdated, Ada paused). */
 async function sendPlanRequest(ctx: Ctx, db: Queryable, draft: Row): Promise<void> {
   const ws = draft.workstation_id as string | null;
@@ -161,13 +189,16 @@ async function sendPlanRequest(ctx: Ctx, db: Queryable, draft: Row): Promise<voi
     [ws, PROJECT_PLAN_CAPABILITY],
   );
   if (!capable) return setFailed(db, draft.id as string, 'outdated');
+  const run = PlanRunSourceSchema.safeParse(draft.source);
+  // a source built by code never goes to the computer
+  if (!run.success) return setFailed(db, draft.id as string, 'error');
   const computer = await one<{ name: string }>(db, 'SELECT name FROM workstations WHERE id=$1', [ws]);
   const payload: ProjectPlanPayload = {
     requestId,
     draftId: draft.id as string,
     attempt,
     ada: { agentId: ada.id, name: ada.name, runtime: ada.runtime, model: ada.model },
-    source: draft.source as ProjectPlanPayload['source'],
+    source: run.data,
     exchanges: draft.exchanges as PlanExchange[],
     facts: {
       workstationId: ws,
@@ -295,8 +326,8 @@ export async function startPlanDraft(
   return inTx(ctx, async (db) => {
     if (await loadOpen(db, user.id, org.id, true))
       throw conflict('plan_draft_exists', 'you already have a plan draft');
-    if (source.kind === 'repository') {
-      const { plan, workstationId } = await planFromRepository(db, user, org, source.inspectionId);
+    if (isDirectPlanSource(source)) {
+      const { plan, workstationId } = await directPlan(db, user, org, source, input.workstationId);
       const rid = randomUUID();
       await exec(
         db,
@@ -353,6 +384,23 @@ export async function retryPlanDraft(ctx: Ctx, user: User, org: PlanOrg): Promis
   return inTx(ctx, async (db) => {
     const d = await openDraft(db, user, org);
     if (d.state !== 'failed') throw conflict('plan_not_failed', 'the plan has not failed');
+    const source = PlanSourceSchema.safeParse(d.source);
+    if (source.success && isDirectPlanSource(source.data)) {
+      const { plan, workstationId } = await directPlan(
+        db,
+        user,
+        org,
+        source.data,
+        d.workstation_id as string | null,
+      );
+      await exec(
+        db,
+        `UPDATE project_plan_drafts SET state='ready', plan=$2, workstation_id=$3, phase=NULL, failure=NULL,
+           question=NULL, command_id=NULL, request_id=NULL, version=version+1, updated_at=now() WHERE id=$1`,
+        [d.id, JSON.stringify(plan), workstationId],
+      );
+      return toDto(ctx, db, (await one(db, 'SELECT * FROM project_plan_drafts WHERE id=$1', [d.id])) as Row);
+    }
     await sendPlanRequest(ctx, db, d);
     return toDto(ctx, db, (await one(db, 'SELECT * FROM project_plan_drafts WHERE id=$1', [d.id])) as Row);
   });
@@ -370,8 +418,14 @@ export async function redraftPlan(
   return inTx(ctx, async (db) => {
     const d = await openDraft(db, user, org, input.version);
     await cancelCommand(db, d);
-    if (source.kind === 'repository') {
-      const { plan, workstationId } = await planFromRepository(db, user, org, source.inspectionId);
+    if (isDirectPlanSource(source)) {
+      const { plan, workstationId } = await directPlan(
+        db,
+        user,
+        org,
+        source,
+        d.workstation_id as string | null,
+      );
       await exec(
         db,
         `UPDATE project_plan_drafts SET source=$2, exchanges='[]', state='ready', plan=$3, workstation_id=$4,

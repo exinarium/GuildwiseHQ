@@ -130,6 +130,23 @@ export const ENV_CARD_STATES = [
 export const EnvCardStateSchema = z.enum(ENV_CARD_STATES);
 export type EnvCardState = z.infer<typeof EnvCardStateSchema>;
 
+/** One dry run of a recipe environment written by hand, as its card shows it. */
+export const EnvDryRunDtoSchema = z.object({
+  runId: z.uuid(),
+  target: z.string(),
+  status: z.string(),
+  at: IsoTime,
+  /** The recipe version the dry run tried. */
+  hash: z.string(),
+  /** It tried the version the server observes now. */
+  current: z.boolean(),
+  /** The run's summary, or why it was refused. */
+  summary: z.string().nullable(),
+  /** The end of its log, secrets masked; only for an Owner or Admin viewer, else null. */
+  logTail: z.string().nullable(),
+});
+export type EnvDryRunDto = z.infer<typeof EnvDryRunDtoSchema>;
+
 export const EnvironmentStatusDtoSchema = z.object({
   env: z.string(),
   label: z.string(),
@@ -207,6 +224,12 @@ export const EnvironmentStatusDtoSchema = z.object({
   state: EnvCardStateSchema,
   /** One plain sentence for the card (never a lint code). */
   stateText: z.string(),
+  /** The environment comes from a recipe written by hand (no setup.json); older servers: absent. */
+  handWritten: z.boolean().optional(),
+  /** A successful dry run of the observed version is required before the Owner can approve it (server rule). */
+  dryRunRequired: z.boolean().optional(),
+  /** The newest dry run per target of this environment (any version), newest first (hand-written recipes only). */
+  dryRuns: z.array(EnvDryRunDtoSchema).optional(),
 });
 export type EnvironmentStatusDto = z.infer<typeof EnvironmentStatusDtoSchema>;
 
