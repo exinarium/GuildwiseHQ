@@ -467,6 +467,26 @@ ROOT_ACTIONS=(
   "set up the runner's Docker (a subordinate id range, an AppArmor profile where needed, lingering)"
 )
 
+# A runner already lives on this computer: the dedicated user, its system service or LaunchDaemon, or files of a runner
+# kept for your own user.
+runner_installed_here() {
+  id -u "${DEDICATED_USER}" >/dev/null 2>&1 && return 0
+  compgen -G "/etc/systemd/system/${DEDICATED_SERVICE}*.service" >/dev/null 2>&1 && return 0
+  compgen -G "/Library/LaunchDaemons/com.guildwisehq.runner*.plist" >/dev/null 2>&1 && return 0
+  [ -n "$(legacy_paths)" ]
+}
+
+# A used install link on a computer with no runner cannot connect anything: stop before any change (before sudo), so
+# nothing is half-installed. A re-run on a computer that is already connected still repairs it, as before.
+link_preflight() {
+  [ "${PAIRING_CODE}" = USED-CODE ] || return 0
+  runner_installed_here && return 0
+  printf '%s\n' 'This install link has expired or was already used.' >&2
+  printf '%s\n' "Make a new one: ${SERVER_URL}/workstations > Add a workstation, then run the new command." >&2
+  report "connected" fail "install link already used"
+  exit 1
+}
+
 # "Administrator rights (once)": one `sudo -v`, kept alive in the background until the installer exits; every later root
 # step uses `sudo -n` and never asks again (owner 2026-11-21: "the user is busy authorizing everything once").
 authorize_once() {
@@ -1324,6 +1344,13 @@ sign_in_runner_user() {
     step_warn "No keyboard to ask on. Sign in later as ${RUNNER_NAME}: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude"
     return
   fi
+  # a runner that signs in itself: a link to open in any browser and the code it shows pasted back, nothing else asked.
+  # The link and the code stay in this terminal; the install page only hears "signed in" or "not signed in".
+  if [ "${GUILDWISE_AI:-}" != api-key ] && connect_supported; then
+    if runner connect ai --terminal </dev/tty; then step_ok "Signed in to your AI"
+    else step_warn "Not signed in to your AI yet. Later, as ${RUNNER_NAME}: guildwise-runner connect ai --terminal"; fi
+    return
+  fi
   say ""
   say "    Your agents run on Claude. The runner has its own account on this computer (${RUNNER_NAME}), so it signs in once:"
   say "      1) Claude subscription (Pro, Max, Team or Enterprise): you sign in with your Claude account in a browser."
@@ -1570,6 +1597,15 @@ apply_root_choices() {
 
 setup_supported() { runner setup --help >/dev/null 2>&1; }
 
+# The runner asks the one safety choice itself (`setup --guided`); an older runner gets today's call. Captured whole,
+# like record_supported.
+guided_supported() {
+  local h
+  h="$(runner setup --help 2>/dev/null)" || true
+  case "${h}" in *"--guided"*) return 0 ;; esac
+  return 1
+}
+
 # The runner version has the record step. commander prints the parent's help for an unknown verb, so the verb's own usage
 # line is what counts. Captured whole (no pipe into grep -q: with pipefail an early exit could read as "not supported").
 record_supported() {
@@ -1636,8 +1672,14 @@ set_local_permissions() {
   [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 1 ] && args+=(--with-playwright-browser)
   [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 0 ] && args+=(--no-playwright-browser)
   [ -n "${OPT_WSL_DISTRO_NAME}" ] && args+=(--wsl-distro-name "${OPT_WSL_DISTRO_NAME}")
-  note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
-  note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts, video transcripts and the browser for end-to-end tests. Press Enter to accept."
+  if [ "${OPT_YES}" != 1 ] && interactive && guided_supported; then
+    # The one safety choice (Balanced or Strict); everything else takes the safe value. The 12 settings stay in
+    # `guildwise-runner setup`.
+    args+=(--guided)
+  else
+    note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
+    note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts, video transcripts and the browser for end-to-end tests. Press Enter to accept."
+  fi
   if interactive; then
     runner "${args[@]}" </dev/tty || rc=$?
   else
@@ -1649,8 +1691,157 @@ set_local_permissions() {
 }
 
 # ---- doctor and finish -----------------------------------------------------------------------------------------------------
+# The runner version prints the checks as tab-separated records (`doctor --lines`): the same list the desktop app shows.
+lines_supported() {
+  local h
+  h="$(runner doctor --help 2>/dev/null)" || true
+  case "${h}" in *"--lines"*) return 0 ;; esac
+  return 1
+}
+
+# The runner signs in to the AI and the code host itself (`connect <ai|github> --terminal`); an older runner keeps the
+# old Claude sign-in and leaves the code host to the Workstations page.
+connect_supported() {
+  local h
+  h="$(runner connect --help 2>/dev/null)" || true
+  case "${h}" in *"--terminal"*) return 0 ;; esac
+  return 1
+}
+
+# connect_code: GitHub by a device code approved in any browser. Only with a keyboard and a runner that has `connect`;
+# otherwise the old way (Settings > Code hosting, or `guildwise-runner git-connect github`). The code never leaves this
+# terminal.
+connect_code() {
+  if app_install; then note "Skipped: connect your code from the Guildwise app later."; return 0; fi
+  if [ "${GUILDWISE_SKIP_GITHUB:-}" = 1 ]; then note "Skipped (GUILDWISE_SKIP_GITHUB=1)."; return 0; fi
+  if ! connect_supported; then note "Skipped: connect your code under Settings > Code hosting."; return 0; fi
+  if ! interactive; then
+    step_warn "No keyboard to ask on. Later: guildwise-runner connect github --terminal"
+    return 0
+  fi
+  if runner connect github --terminal </dev/tty; then step_ok "Your code is connected"
+  else step_warn "Your code is not connected yet. Later: guildwise-runner connect github --terminal"; fi
+}
+
+# report_check <id> <state> <title> <fixId> <detail>: one check result for the install page (no secret ever goes in it).
+report_check() {
+  [ -n "${SESSION_TOKEN}" ] || return 0
+  have curl || return 0
+  local fix=""
+  [ "$4" = "-" ] || [ -z "$4" ] || fix=",\"fixId\":\"$(json_escape "$4")\""
+  local detail="${5:-}"
+  detail="${detail:0:400}"
+  server_curl -fsS -m 6 -X POST -H 'content-type: application/json' \
+    --data "{\"step\":\"check:$(json_escape "$1")\",\"status\":\"info\",\"detail\":\"$(json_escape "${detail}")\",\"check\":{\"id\":\"$(json_escape "$1")\",\"state\":\"$2\",\"title\":\"$(json_escape "${3:0:80}")\"${fix}}}" \
+    "${SERVER_URL}/install/${SESSION_TOKEN}/progress" >/dev/null 2>&1 || true
+}
+
+# state_word <state>: the outcome word a check line ends with (words, never colour only).
+state_word() {
+  case "$1" in
+    ok) printf 'done' ;;
+    needs_you) printf 'needs you' ;;
+    waiting|running) printf 'waiting' ;;
+    *) printf 'failed' ;;
+  esac
+}
+
+# fix_runnable <runas>: true when this run can do a fix itself: a runner fix always, an administrator fix only once this
+# run has installed the root-owned guildwise-admin (it runs it with the one sudo it already has).
+fix_runnable() {
+  case "$1" in
+    runner) return 0 ;;
+    admin) [ "${ADMIN_TOOLS_READY}" = 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# run_fix <runas> <fixId>: the fix, as the account the shared fix registry names.
+run_fix() {
+  case "$1" in
+    runner) runner fix "$2" >/dev/null 2>&1 ;;
+    admin) run_admin fix "$2" >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# fix_hint <runas> <fixId>: the one line for a fix this run does not do itself: the command to run, or what to do.
+fix_hint() {
+  if [ "$1" = admin ]; then
+    if [ -x "${ADMIN}" ]; then printf 'To fix it, run: sudo %s fix %s' "${ADMIN_HINT}" "$2"
+    else printf 'To fix it, run this installer again with its own runner user (the default) or use the Guildwise app.'; fi
+    return
+  fi
+  case "$2" in
+    create-approval-passkey) printf 'To do: create your approval passkey on the approvals page of this computer%s.' "${APPROVALS_URL:+ (${APPROVALS_URL})}" ;;
+    trust-approval-passkey) printf 'To do: run guildwise-runner passkey trust' ;;
+    sign-in-ai|install-ai-runtime) printf 'To do: run guildwise-runner connect ai --terminal' ;;
+    connect-code-hosting) printf 'To do: run guildwise-runner connect github --terminal' ;;
+    add-ssh-key) printf "To do: add this computer's SSH key to your code host, or connect it under Settings > Code hosting." ;;
+    free-disk-space) printf 'To do: free some disk space, then run guildwise-runner doctor' ;;
+    *) printf 'To do: see this check on the install page.' ;;
+  esac
+}
+
+# One plain line per check: "<title> … done", "… failed: <sentence>", "… needs you: <sentence>", "… waiting: <sentence>".
+# A check that is not ok with a fix this run can do (the runner's own fixes; administrator fixes once guildwise-admin is
+# installed) offers it (default yes; yes with no keyboard), runs it, re-runs the check and says "fixed" when it passes
+# now, or its real state otherwise. Any other fix is one more line with the command or what to do, and no question.
+# Returns 1 when a check is still failed.
+run_checks() {
+  local out line state id fix runas title detail again before ok=0 records=()
+  out="$(runner doctor --lines 2>/dev/null)" || true
+  while IFS= read -r line; do [ -n "${line}" ] && records+=("${line}"); done <<<"${out}"
+  for line in ${records[@]+"${records[@]}"}; do
+    IFS=$'\t' read -r state id fix runas title detail <<<"${line}"
+    case "${state}" in
+      ok)
+        say "${title} … done"
+        report_check "${id}" ok "${title}" "${fix}" "${detail}"
+        ;;
+      waiting|running)
+        say "${title} … waiting: ${detail}"
+        report_check "${id}" waiting "${title}" "${fix}" "${detail}"
+        ;;
+      *)
+        [ "${state}" = needs_you ] || state=failed
+        say "${title} … $(state_word "${state}"): ${detail}"
+        report_check "${id}" "${state}" "${title}" "${fix}" "${detail}"
+        if [ "${fix}" != "-" ] && [ -n "${fix}" ]; then
+          if fix_runnable "${runas}"; then
+            if ask_yn "Fix it now?" y; then
+              run_fix "${runas}" "${fix}" || true
+              again="$(runner doctor --lines --only "${id}" 2>/dev/null | head -n 1)" || true
+              before="${detail}"
+              IFS=$'\t' read -r state _ _ _ _ detail <<<"${again}"
+              detail="${detail:-${before}}"
+              if [ "${state}" = ok ]; then
+                say "${title} … fixed"
+                report_check "${id}" fixed "${title}" "${fix}" "${detail}"
+                continue
+              fi
+              case "${state}" in needs_you|waiting|running) ;; *) state=failed ;; esac
+              say "${title} … $(state_word "${state}"): ${detail}"
+              report_check "${id}" "${state/running/waiting}" "${title}" "${fix}" "${detail}"
+            fi
+          else
+            say "    $(fix_hint "${runas}" "${fix}")"
+          fi
+        fi
+        [ "${state}" = failed ] && ok=1
+        ;;
+    esac
+  done
+  return "${ok}"
+}
+
 run_doctor() {
   local out line status rest name
+  if lines_supported; then
+    run_checks
+    return
+  fi
+  # an older runner: its text lines, reported as doctor:<name> (the install page's old list)
   out="$(runner doctor 2>&1)" || true
   printf '%s\n' "${out}" | sed 's/^/    /'
   while IFS= read -r line; do

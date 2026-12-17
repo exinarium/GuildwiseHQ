@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PREFLIGHT_ID_RE, PREFLIGHT_STATES } from '../preflight/index.ts';
 import { OfficeReasonSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
 
@@ -40,6 +41,22 @@ export type InstallerSession = z.infer<typeof InstallerSessionSchema>;
 export const InstallerStepStatusSchema = z.enum(['start', 'ok', 'warn', 'fail', 'info', 'done', 'needs_you']);
 export type InstallerStepStatus = z.infer<typeof InstallerStepStatusSchema>;
 
+/**
+ * The state of one computer check while the terminal installer runs: the A2 preflight states plus `fixed` (it failed,
+ * the installer ran its fix and the re-run passed).
+ */
+export const InstallerCheckStateSchema = z.enum([...PREFLIGHT_STATES, 'fixed']);
+export type InstallerCheckState = z.infer<typeof InstallerCheckStateSchema>;
+
+/** One check result the installer reports (a `doctor --lines` record). No sign-in code, link or token ever goes in it. */
+export const InstallerCheckReportSchema = z.object({
+  id: z.string().max(120).regex(PREFLIGHT_ID_RE),
+  state: InstallerCheckStateSchema,
+  title: z.string().trim().max(80).optional(),
+  fixId: z.string().max(60).optional(),
+});
+export type InstallerCheckReport = z.infer<typeof InstallerCheckReportSchema>;
+
 /** `POST /install/:token/progress` (unauthenticated; the token is the credential). Sent by the install scripts. */
 export const InstallerProgressRequestSchema = z.object({
   step: z.string().trim().min(1).max(80),
@@ -47,6 +64,8 @@ export const InstallerProgressRequestSchema = z.object({
   detail: z.string().max(400).optional(),
   /** With `needs_you` on the `linux-feature` step: why this PC cannot run the Linux feature (older servers ignore it). */
   reason: OfficeReasonSchema.optional(),
+  /** A computer check result (terminal installer with a runner that has `doctor --lines`; older scripts omit it). */
+  check: InstallerCheckReportSchema.optional(),
 });
 export type InstallerProgressRequest = z.infer<typeof InstallerProgressRequestSchema>;
 
@@ -89,6 +108,17 @@ export const InstallerStepSchema = z.object({
 });
 export type InstallerStep = z.infer<typeof InstallerStepSchema>;
 
+/** One line of the computer check list on the install page. */
+export const InstallerCheckSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  detail: z.string(),
+  state: InstallerCheckStateSchema,
+  fixId: z.string().optional(),
+  at: IsoTime,
+});
+export type InstallerCheck = z.infer<typeof InstallerCheckSchema>;
+
 /**
  * waiting: nothing yet; running: the script started; paired: the runner paired; checking: doctor results are coming in;
  * done: the script finished (`result`); expired: the links ran out before the install started.
@@ -115,6 +145,11 @@ export const InstallerStatusSchema = z.object({
   downloadedAt: IsoTime.nullable().optional(),
   /** The workstation this session paired is connected right now. */
   workstationConnected: z.boolean().optional(),
+  /**
+   * The computer checks (the same list the desktop app shows), the latest result per check id in the order the runner
+   * reported them. Empty until the installer runs them; absent from older servers.
+   */
+  checks: z.array(InstallerCheckSchema).optional(),
 });
 export type InstallerStatus = z.infer<typeof InstallerStatusSchema>;
 

@@ -1,5 +1,8 @@
 import {
   type CreateInstallerRequest,
+  type InstallerCheck,
+  type InstallerCheckReport,
+  InstallerCheckReportSchema,
   type InstallerProgressRequest,
   type InstallerSession,
   type InstallerState,
@@ -115,12 +118,14 @@ export async function installerStatus(ctx: Ctx, userId: string, id: string): Pro
     [id, userId],
   );
   if (!s) throw notFound('install session not found');
-  const all = (s.steps as Row[]).map(toStep);
+  const raw = s.steps as Row[];
+  const checks = installerChecks(raw);
+  const all = raw.filter((x) => !x.check).map(toStep);
   const doctor = all
     .filter((x) => x.step.startsWith('doctor:'))
     .map((x) => ({ ...x, step: x.step.slice(7) }));
   const steps = all.filter((x) => !x.step.startsWith('doctor:'));
-  const state = installerSessionState(s, doctor.length, ctx.clock.now());
+  const state = installerSessionState(s, doctor.length + checks.length, ctx.clock.now());
   return {
     id: s.id,
     os: s.os,
@@ -134,6 +139,7 @@ export async function installerStatus(ctx: Ctx, userId: string, id: string): Pro
     channel: s.channel === 'desktop' ? 'desktop' : 'script',
     downloadedAt: iso(s.downloaded_at ?? null),
     workstationConnected: s.workstation_connected === true,
+    checks,
   };
 }
 
@@ -153,7 +159,7 @@ export async function installerScript(
     [sha256Hex(token), now],
   );
   if (!s) return null;
-  const fresh = await mintCode(ctx, s.code_id, new Date(s.expires_at));
+  const fresh = await mintCode(ctx, s.code_id, codeExpiry(new Date(s.expires_at), now));
   const release = await latestRelease(ctx.config);
   // R21/R27: the installer refuses an unsigned release and replaces an old runner only where signed runners are required.
   const requireSignedRunners = await securitySetting(ctx, 'requireSignedRunners');
@@ -233,6 +239,15 @@ export async function appInstallerScript(
 }
 
 /**
+ * The expiry of a code minted when the script is fetched: the session's end, but never less than the installer window from
+ * now, so a script fetched in the session's last minute still pairs after a slow install. The link itself still dies at
+ * the session's end.
+ */
+export function codeExpiry(sessionExpiresAt: Date, now: Date): Date {
+  return new Date(Math.max(sessionExpiresAt.getTime(), now.getTime() + INSTALLER_TTL_MS));
+}
+
+/**
  * Only the hash of a pairing code is stored, so the code in a script is minted when the script is fetched: the session's
  * code row gets a fresh code (same expiry), and only the latest fetched copy of the script can pair. A code that was
  * already used stays used: the script is still served (a re-run upgrades or repairs a paired machine) with a code that
@@ -256,6 +271,30 @@ export interface InstallerStepEntry {
   reason?: InstallerProgressRequest['reason'];
   restart?: true | undefined;
   model?: string | undefined;
+  check?: InstallerCheckReport | undefined;
+}
+
+/**
+ * The computer check list from the stored steps: the latest result per check id, in the order the ids were first
+ * reported (the runner reports them in the doctor's order, the same list the desktop app shows).
+ */
+export function installerChecks(entries: readonly Row[]): InstallerCheck[] {
+  const byId = new Map<string, InstallerCheck>();
+  for (const e of entries) {
+    const parsed = InstallerCheckReportSchema.safeParse(e.check);
+    if (!parsed.success) continue;
+    const c = parsed.data;
+    const prev = byId.get(c.id);
+    byId.set(c.id, {
+      id: c.id,
+      title: c.title || prev?.title || c.id,
+      detail: String(e.detail ?? ''),
+      state: c.state,
+      ...((c.fixId ?? prev?.fixId) ? { fixId: (c.fixId ?? prev?.fixId) as string } : {}),
+      at: String(e.at),
+    });
+  }
+  return [...byId.values()];
 }
 
 /**
@@ -278,6 +317,7 @@ export async function appendInstallerStep(
     ...(input.status === 'needs_you' && input.reason ? { reason: input.reason } : {}),
     ...(input.status === 'needs_you' && input.restart ? { restart: true } : {}),
     ...(input.model ? { model: input.model } : {}),
+    ...(input.check ? { check: input.check } : {}),
     at: now.toISOString(),
   };
   const paired =

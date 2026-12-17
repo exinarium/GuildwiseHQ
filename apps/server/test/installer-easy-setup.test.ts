@@ -229,3 +229,146 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
     expect(line).not.toMatch(/trust|standard|profile/i);
   });
 });
+
+describe('the one safety question (setup --guided)', () => {
+  const HELP = (withGuided: boolean) =>
+    `runner() { if [ "$1 $2" = "setup --help" ]; then echo "Usage: guildwise-runner setup [options]"; echo "  --yes"; ${withGuided ? 'echo "  --guided  the terminal installer";' : ''} return 0; fi; echo "runner $*" >> "$STUB_LOG"; }`;
+
+  it('guided_supported reads the runner help: a new runner has --guided, an old one does not', () => {
+    setup = shHome();
+    const yes = runSh(setup, `${HELP(true)}\nguided_supported && echo GUIDED || echo CLASSIC`);
+    expect(yes.stdout).toContain('GUIDED');
+    const no = runSh(setup, `${HELP(false)}\nguided_supported && echo GUIDED || echo CLASSIC`);
+    expect(no.stdout).toContain('CLASSIC');
+  });
+
+  it('with a keyboard and a new runner: setup --guided, and no typed-sentence or one-screen notes', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `parse_flags "$@"; ${STUB_SETUP}\n${HELP(true)}\ninteractive() { return 0; }\nset_local_permissions < /dev/null 2>&1 | cat`,
+      { env: { GUILDWISE_YES: '0' } },
+    );
+    // the runner call itself reads /dev/tty (not open in the test): the notes show which branch ran
+    expect(r.stdout).not.toMatch(/typing one sentence|One screen of choices/);
+  });
+
+  it('with a keyboard and an old runner: the old call and its notes', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `parse_flags "$@"; ${STUB_SETUP}\n${HELP(false)}\ninteractive() { return 0; }\nset_local_permissions < /dev/null 2>&1 | cat`,
+      { env: { GUILDWISE_YES: '0' } },
+    );
+    const line = r.log.split('\n').find((l) => l.startsWith('runner setup')) ?? '';
+    expect(line).not.toContain('--guided');
+    expect(r.stdout).toMatch(/typing one sentence/);
+  });
+
+  it('with no keyboard or --yes: setup --yes, never --guided', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `parse_flags "$@"; ${STUB_SETUP}\n${HELP(true)}\nset_local_permissions >/dev/null`,
+    );
+    const line = r.log.split('\n').find((l) => l.startsWith('runner setup')) ?? '';
+    expect(line).toContain('--yes');
+    expect(line).not.toContain('--guided');
+  });
+});
+
+describe('a used install link on a computer with no runner (link_preflight)', () => {
+  const NONE = 'DEDICATED_USER=gw-test-nobody-x9; DEDICATED_SERVICE=gw-test-nosvc-x9';
+
+  it('stops before any change with the two failed-link lines and reports the failed state', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `report() { echo "report $1|$2|$3" >> "$STUB_LOG"; }\n${NONE}\nPAIRING_CODE=USED-CODE\nlink_preflight\necho AFTER`,
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('This install link has expired or was already used.');
+    expect(r.stderr).toContain('/workstations > Add a workstation, then run the new command.');
+    expect(r.stdout).not.toContain('AFTER');
+    expect(r.log).toContain('report connected|fail|install link already used');
+  });
+
+  it('a computer that already has a runner goes on (a re-run repairs it)', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `report() { :; }\nrunner_installed_here() { return 0; }\nPAIRING_CODE=USED-CODE\nlink_preflight\necho AFTER`,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('AFTER');
+  });
+
+  it('a fresh code goes on', () => {
+    setup = shHome();
+    const r = runSh(setup, `report() { :; }\n${NONE}\nPAIRING_CODE=ABCD-EFGH\nlink_preflight\necho AFTER`);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('AFTER');
+  });
+
+  it('runner_installed_here sees the files of a runner kept for your own user', () => {
+    setup = shHome();
+    const none = runSh(setup, `${NONE}\nrunner_installed_here && echo YES || echo NO`);
+    expect(none.stdout).toContain('NO');
+    const kept = runSh(
+      setup,
+      `${NONE}\nmkdir -p "$HOME/.aom-runner" && echo '{}' > "$HOME/.aom-runner/config.json"\nrunner_installed_here && echo YES || echo NO`,
+    );
+    expect(kept.stdout).toContain('YES');
+  });
+});
+
+describe('the sign-ins in the terminal (connect ai|github --terminal)', () => {
+  const HELP = (withConnect: boolean) =>
+    `runner() { if [ "$1 $2" = "connect --help" ]; then ${withConnect ? 'echo "  --terminal  show the link and the code here";' : 'return 1;'} return 0; fi; echo "runner $*" >> "$STUB_LOG"; return 0; }`;
+  const REPORT = 'report() { echo "report $1|$2|$3" >> "$STUB_LOG"; }\napp_install() { return 1; }';
+
+  it('connect_supported reads the runner help: a new runner has connect --terminal, an old one does not', () => {
+    setup = shHome();
+    expect(runSh(setup, `${HELP(true)}\nconnect_supported && echo NEW || echo OLD`).stdout).toContain('NEW');
+    expect(runSh(setup, `${HELP(false)}\nconnect_supported && echo NEW || echo OLD`).stdout).toContain('OLD');
+  });
+
+  it('an old runner: the code host is left to Settings > Code hosting, nothing is started', () => {
+    setup = shHome();
+    const r = runSh(setup, `${REPORT}\n${HELP(false)}\ninteractive() { return 0; }\nconnect_code`);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Settings > Code hosting');
+    expect(r.log).not.toContain('runner connect');
+  });
+
+  it('no keyboard: waits for a later sign-in and starts nothing', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `${REPORT}\n${HELP(true)}\ninteractive() { return 1; }\nCURRENT_STEP="Connect your code"\nconnect_code`,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.log).not.toMatch(/^runner connect/m);
+    expect(r.log).toContain(
+      'report Connect your code|warn|No keyboard to ask on. Later: guildwise-runner connect github --terminal',
+    );
+  });
+
+  it('the install page hears only fixed sentences, never the link or the code', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `${REPORT}\n${HELP(true)}\ninteractive() { return 0; }\nCURRENT_STEP="Connect your code"\nconnect_code < /dev/null 2>&1 | cat`,
+    );
+    const reports = r.log.split('\n').filter((l) => l.startsWith('report '));
+    expect(reports.length).toBeGreaterThan(0);
+    for (const l of reports) expect(l).not.toMatch(/https?:\/\/|[A-Z0-9]{4}-[A-Z0-9]{4}/);
+  });
+
+  it('the Linux and macOS steps use the screen words for both sign-ins', () => {
+    setup = shHome();
+    const r = runSh(setup, 'declare -f connect_code sign_in_runner_user');
+    expect(r.stdout).toContain('runner connect github --terminal');
+    expect(r.stdout).toContain('runner connect ai --terminal');
+  });
+});

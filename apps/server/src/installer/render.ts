@@ -198,6 +198,27 @@ export function renderPowerShell(p: WindowsParams): string {
   ].join('\n')}\n${template('windows.ps1')}`.replace(/\r?\n/g, '\r\n');
 }
 
+/** The two lines an expired, unknown or used install link shows. */
+export function linkFailedLines(origin: string): [string, string] {
+  return [
+    'This install link has expired or was already used.',
+    `Make a new one: ${origin}/workstations > Add a workstation, then run the new command.`,
+  ];
+}
+
+/**
+ * What an expired or unknown install link serves instead of a 404 (curl -f would print only "error 22" and bash would run
+ * nothing): a script that prints how to get a new link and stops before it changes anything. It holds no token, name or
+ * state, so it is safe to serve to anyone.
+ */
+export function renderLinkFailed(kind: 'bash' | 'powershell', origin: string): string {
+  const lines = linkFailedLines(origin);
+  if (kind === 'powershell')
+    // return, not exit: `irm | iex` runs in the person's own window, which exit would close
+    return `${[...lines.map((l) => `Write-Host ${psq(l)}`), 'return', ''].join('\r\n')}`;
+  return `${['#!/usr/bin/env bash', ...lines.map((l) => `printf '%s\\n' ${shq(l)} >&2`), 'exit 1', ''].join('\n')}`;
+}
+
 const WINDOWS_TLS12 = '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12';
 
 /** What the wizard shows for "copy one command" per system. The URL carries the short-lived token. */

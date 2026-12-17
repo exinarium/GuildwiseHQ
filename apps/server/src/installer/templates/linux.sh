@@ -347,12 +347,13 @@ install_service() {
 main() {
   parse_flags "$@"
   if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
-  STEP_TOTAL=17
+  STEP_TOTAL=18
   say "${C_BOLD}${APP_NAME}: set up this computer as a workstation${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "linux"
 
   step "Checking this computer"; detect_system
+  link_preflight
   step "Looking for an older runner"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
   step "Installing the baseline"; install_baseline
@@ -365,7 +366,8 @@ main() {
   step "Installing GitHub's sign-in tool"; install_gh
   step "Installing the PDF renderer"; install_pdf_renderer
   step "Choosing your code folder"; add_repo_folders
-  step "Signing in to Claude"; sign_in_to_claude
+  step "Sign in to your AI"; sign_in_to_claude
+  step "Connect your code"; connect_code
   step "Setting local permissions"; set_local_permissions
   step "Starting the runner and checking everything"
   install_service
