@@ -557,6 +557,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'projects',
   },
+  '/new/:jobId': {
+    title: 'Setting up your project',
+    intro:
+      'Start the project runs eight steps: the project, the code, the tools, the starter app, the first version, a test copy, the team and the first cards. Leave the page if you like; Home shows the progress.',
+    controls: [
+      {
+        name: 'Try again',
+        text: 'Runs a failed step again. When it works, the job carries on with the next step by itself.',
+      },
+      {
+        name: 'Skip',
+        text: 'Only the tools and the test copy can be skipped. Agents ask for a missing tool on your Desk when they need it.',
+      },
+      {
+        name: 'Ask Atlas to look',
+        text: 'Sends the failure to the DevOps engineer. You get a Desk note.',
+      },
+    ],
+    article: 'projects',
+  },
   '/projects': {
     title: 'Projects',
     intro:
