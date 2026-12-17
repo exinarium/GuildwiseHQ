@@ -135,7 +135,7 @@ export function RunOutCard() {
 /** "Choose your plan", under an unknown number, when the viewer has an account whose plan they can choose. */
 export function ChoosePlanLink() {
   const cap = useAiCapacity();
-  if (!cap.data?.accounts.some((a) => a.candidates.length > 0)) return null;
+  if (!cap.data?.accounts?.some((a) => a.candidates.length > 0)) return null;
   return (
     <Link
       to="/integrations"

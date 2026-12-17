@@ -23,12 +23,12 @@ export function useHireCrew() {
 export function useAiSeats(): AiSeats {
   const cap = useAiCapacity();
   if (cap.isPending) return { state: 'waiting' };
-  if (cap.isError || !cap.data) return { state: 'unknown' };
+  if (cap.isError || !cap.data?.org) return { state: 'unknown' };
   return cap.data.org;
 }
 
 /** The viewer has an account whose plan they can choose (the "Choose your plan" link). */
 export function useHasPlanToChoose(): boolean {
   const cap = useAiCapacity();
-  return !!cap.data?.accounts.some((a) => a.candidates.length > 0);
+  return !!cap.data?.accounts?.some((a) => a.candidates.length > 0);
 }
