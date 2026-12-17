@@ -635,7 +635,8 @@ test('the plan screen warns when the open crew is larger than the seats the AI p
       });
       return;
     }
-    const org = capacity.mode === 'known' ? { state: 'known', seats: 3, label: 'Claude' } : { state: 'unknown' };
+    const org =
+      capacity.mode === 'known' ? { state: 'known', seats: 3, label: 'Claude' } : { state: 'unknown' };
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ org, accounts: [] }) });
   });
   await describeIt(BOOKING);
