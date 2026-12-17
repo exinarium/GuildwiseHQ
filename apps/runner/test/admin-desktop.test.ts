@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { PREFLIGHT_FIXES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -174,11 +183,23 @@ describe('guildwise-admin app-link', () => {
   it('--first-choice opens the one safety choice only on the first link of the runner', async () => {
     const f = machine();
     const ticket = join(f.root, RUNNER.home, '.aom-runner/safety-first-choice.json');
+    // who each written file is given to (the fake system does not chown)
+    const owners: { file: string; uid: number; gid: number }[] = [];
+    f.sys.fchown = (fd: unknown, uid: unknown, gid: unknown) => {
+      owners.push({ file: readlinkSync(`/proc/self/fd/${fd}`), uid: Number(uid), gid: Number(gid) });
+    };
     expect(
       await admin.main(['app-link', '--for-user', 'alice', '--port', '47712', '--first-choice'], f.sys),
     ).toBe(0);
     expect(JSON.parse(readFileSync(ticket, 'utf8'))).toMatchObject({ version: 1 });
-    expect(statSync(ticket).mode & 0o777).toBe(0o600);
+    // root's file, readable by the runner, writable by nobody else: the runner refuses a ticket of any other owner
+    expect(statSync(ticket).mode & 0o777).toBe(0o644);
+    expect(owners.filter((o) => o.file.includes('.safety-first-choice.json.'))).toEqual([
+      expect.objectContaining({ uid: 0, gid: 0 }),
+    ]);
+    expect(owners.filter((o) => o.file.includes('.app-link.json.'))).toContainEqual(
+      expect.objectContaining({ uid: RUNNER.uid }),
+    );
     // used or closed by the runner; a re-link (or a rotation) never opens it again
     rmSync(ticket);
     await admin.main(['app-link', '--for-user', 'alice', '--port', '47712', '--first-choice'], f.sys);

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertNotAgentSession } from '../policy/integrity.ts';
 import type { Policy } from '../policy/schema.ts';
@@ -30,6 +30,8 @@ export interface FirstChoiceDeps {
   localPasskeys: () => number;
   now?: () => number;
   audit?: (event: string, detail: Record<string, unknown>) => void;
+  /** The uid the ticket must belong to: root, always, outside tests. */
+  ticketOwner?: number;
 }
 
 export type ChooseResult =
@@ -43,12 +45,36 @@ export type ChooseResult =
 
 const ticketFile = (root: string) => join(root, FIRST_CHOICE_FILE);
 
-function ticketAge(root: string, now: number): number | null {
+/** Root is uid 0 on Linux, macOS and inside the Windows app's WSL distribution. */
+const ROOT_UID = 0;
+const TICKET_MAX_BYTES = 4096;
+
+/**
+ * The ticket's content, only when root made it: a regular file (never a symlink), owned by root, one link, not writable
+ * by group or others. The runner user owns the folder, so it can delete the ticket but cannot make one that passes.
+ */
+function readRootTicket(file: string, owner: number): string | null {
+  let fd: number | undefined;
   try {
-    const t = JSON.parse(readFileSync(ticketFile(root), 'utf8')) as {
-      version?: unknown;
-      createdAt?: unknown;
-    };
+    const st = lstatSync(file);
+    if (!st.isFile() || st.uid !== owner || st.nlink !== 1 || (st.mode & 0o022) !== 0) return null;
+    if (st.size > TICKET_MAX_BYTES) return null;
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const at = fstatSync(fd);
+    // the file read is the file checked (not swapped between the two calls)
+    if (at.ino !== st.ino || at.dev !== st.dev || at.uid !== owner) return null;
+    return readFileSync(fd, 'utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function ticketAge(text: string | null, now: number): number | null {
+  if (text === null) return null;
+  try {
+    const t = JSON.parse(text) as { version?: unknown; createdAt?: unknown };
     if (t.version !== 1 || typeof t.createdAt !== 'string') return null;
     const at = Date.parse(t.createdAt);
     return Number.isFinite(at) ? now - at : null;
@@ -57,10 +83,11 @@ function ticketAge(root: string, now: number): number | null {
   }
 }
 
-/** Whether the first choice may still be made. Deletes a ticket that has ended. */
+/** Whether the first choice may still be made. Deletes a ticket that has ended or that root did not make. */
 export function firstChoiceOpen(d: FirstChoiceDeps, policy: Policy): boolean {
-  if (!existsSync(ticketFile(d.root))) return false;
-  const age = ticketAge(d.root, (d.now ?? Date.now)());
+  const file = ticketFile(d.root);
+  if (!lstatSync(file, { throwIfNoEntry: false })) return false;
+  const age = ticketAge(readRootTicket(file, d.ticketOwner ?? ROOT_UID), (d.now ?? Date.now)());
   const live =
     age !== null &&
     age >= -60_000 &&
@@ -69,7 +96,7 @@ export function firstChoiceOpen(d: FirstChoiceDeps, policy: Policy): boolean {
     policy.passkeys.length === 0 &&
     d.localPasskeys() === 0;
   if (!live) {
-    rmSync(ticketFile(d.root), { force: true });
+    rmSync(file, { force: true });
     d.audit?.('safety.ticket.closed', {});
   }
   return live;

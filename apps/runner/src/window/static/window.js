@@ -10,7 +10,6 @@
     hello: null,
     state: null,
     dialogOpen: false,
-    // the typed acceptance sentence for Standard: kept here so the 5 s refresh does not empty the field mid-typing
     timer: null,
     pairTimer: null,
     // true while signed in with the approval passkey (an approval then needs a touch of its own)

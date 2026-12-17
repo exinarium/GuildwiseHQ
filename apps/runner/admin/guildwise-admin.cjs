@@ -2139,13 +2139,14 @@ async function appLink(sys, opts = {}) {
   const firstLink = !fs.existsSync(P(sys, path.posix.join(dataRoot, 'app-link.json')));
   const operator = op ? op.name : 'windows';
   const runnerFile = { version: 1, tokenSha256, operator, port, createdAt: sys.now().toISOString() };
+  // The ticket is root's (0644, one link): the runner accepts no other, so the runner user cannot make one itself.
   if (opts.firstChoice && firstLink)
     writeUserFile(
       sys,
-      u,
+      { name: 'root', uid: 0, gid: 0, home: u.home },
       path.posix.join(dataRoot, 'safety-first-choice.json'),
       `${JSON.stringify({ version: 1, createdAt: sys.now().toISOString() })}\n`,
-      0o600,
+      0o644,
     );
   writeUserFile(sys, u, path.posix.join(dataRoot, 'app-link.json'), `${JSON.stringify(runnerFile)}\n`, 0o600);
   const opFile = { version: 1, port, token, instance: L.instance };

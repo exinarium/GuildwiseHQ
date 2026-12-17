@@ -1,4 +1,14 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { checkSeal } from '../src/policy/integrity.ts';
@@ -26,13 +36,20 @@ beforeEach(() => {
   delete process.env.AOM_SHIFT_ID;
 });
 
+/** The test runs as a person; root's place is taken by this uid unless a test asks for the real rule. */
+const ME = process.getuid?.() ?? 0;
+
 /** A fresh computer as the app flow leaves it: `setup --yes` has run, a ticket exists. */
-async function fresh(opts: { ticket?: string | false; passkeys?: number; now?: () => number } = {}) {
+async function fresh(
+  opts: { ticket?: string | false; passkeys?: number; now?: () => number; owner?: number } = {},
+) {
   const m = machine();
   await runSetup(m.deps(null), parseSetupOptions({ yes: true }, {}));
   const ticket = opts.ticket === undefined ? new Date().toISOString() : opts.ticket;
   if (ticket)
-    writeFileSync(join(m.dataRoot, FIRST_CHOICE_FILE), JSON.stringify({ version: 1, createdAt: ticket }));
+    writeFileSync(join(m.dataRoot, FIRST_CHOICE_FILE), JSON.stringify({ version: 1, createdAt: ticket }), {
+      mode: 0o644,
+    });
   const store = new PolicyStore(dirname(m.file));
   const inputs: SafetyInputs = {
     pairingDirs: [m.dataRoot],
@@ -47,6 +64,7 @@ async function fresh(opts: { ticket?: string | false; passkeys?: number; now?: (
     inputs: () => inputs,
     localPasskeys: () => opts.passkeys ?? 0,
     ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.owner === undefined ? { ticketOwner: ME } : opts.owner < 0 ? {} : { ticketOwner: opts.owner }),
   };
   return { m, store, deps, inputs };
 }
@@ -162,6 +180,50 @@ describe('A6: the first choice ticket', () => {
     mkdirSync(m.dataRoot, { recursive: true });
     writeFileSync(join(m.dataRoot, FIRST_CHOICE_FILE), 'nope');
     expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({ ok: false, reason: 'closed' });
+  });
+
+  it.skipIf(ME === 0)('a ticket the runner user made (not root) is refused and removed', async () => {
+    // the real rule: only root's ticket counts; this test runs as a person, so its ticket is the runner user's
+    const { m, deps, store } = await fresh({ owner: -1 });
+    const before = readFileSync(m.file, 'utf8');
+    expect(firstChoiceOpen(deps, store.get())).toBe(false);
+    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({ ok: false, status: 409, reason: 'closed' });
+    expect(readFileSync(m.file, 'utf8')).toBe(before);
+    expect(existsSync(join(m.dataRoot, FIRST_CHOICE_FILE))).toBe(false);
+  });
+
+  it('a ticket owned by another uid than the expected owner is refused', async () => {
+    const { deps, store } = await fresh({ owner: ME + 1 });
+    expect(firstChoiceOpen(deps, store.get())).toBe(false);
+  });
+
+  it('a symlink to a valid ticket is refused (lstat, never followed)', async () => {
+    const { m, deps, store } = await fresh({ ticket: false });
+    const elsewhere = join(m.home, 'elsewhere.json');
+    writeFileSync(elsewhere, JSON.stringify({ version: 1, createdAt: new Date().toISOString() }), {
+      mode: 0o644,
+    });
+    symlinkSync(elsewhere, join(m.dataRoot, FIRST_CHOICE_FILE));
+    expect(firstChoiceOpen(deps, store.get())).toBe(false);
+    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({ ok: false, reason: 'closed' });
+    // the link is removed, its target is left alone
+    expect(lstatSync(join(m.dataRoot, FIRST_CHOICE_FILE), { throwIfNoEntry: false })).toBeUndefined();
+    expect(existsSync(elsewhere)).toBe(true);
+  });
+
+  it('a ticket writable by group or others, or with a second hard link, is refused', async () => {
+    const a = await fresh();
+    chmodSync(join(a.m.dataRoot, FIRST_CHOICE_FILE), 0o666);
+    expect(firstChoiceOpen(a.deps, a.store.get())).toBe(false);
+    const b = await fresh();
+    linkSync(join(b.m.dataRoot, FIRST_CHOICE_FILE), join(b.m.home, 'kept.json'));
+    expect(firstChoiceOpen(b.deps, b.store.get())).toBe(false);
+  });
+
+  it('a root-owned regular ticket (0644) opens the choice', async () => {
+    const { deps, store, m } = await fresh();
+    expect(statSync(join(m.dataRoot, FIRST_CHOICE_FILE)).mode & 0o777).toBe(0o644);
+    expect(firstChoiceOpen(deps, store.get())).toBe(true);
   });
 
   it('refuses while nothing is paired (Balanced needs the same offers as today)', async () => {
