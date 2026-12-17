@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, E2E_DIR, paths, runEmail } from '../support/env.ts';
+import { ADMIN, BASE_URL, DATABASE_URL, E2E_DIR, paths, ROOT, runEmail } from '../support/env.ts';
 import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
 
 // Bring in existing code (2.0 B6): from /new the user picks a repository instead of writing a sentence. The runner reads
@@ -358,6 +358,45 @@ test('reading changed nothing in the repositories and installed nothing', async 
   expect(existsSync(tmp) ? readdirSync(tmp) : []).toEqual([]);
 });
 
+test('a projection rebuild keeps the inspections and an open plan from a repository', async () => {
+  await toPicker();
+  await page.getByTestId('bring-local-notes-django').click();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('plan-summary-built')).toContainText('Django');
+  const inspections = () =>
+    q<Record<string, any>>('SELECT * FROM repo_inspections WHERE org_id=$1 ORDER BY id', [orgId]);
+  const openDraft = async () =>
+    (
+      await q<{ plan: any; source: any; state: string }>(
+        "SELECT plan, source, state FROM project_plan_drafts WHERE org_id=$1 AND state <> 'started'",
+        [orgId],
+      )
+    )[0];
+  await expect.poll(async () => (await openDraft())?.state).toBe('ready');
+  const before = await inspections();
+  const draftBefore = await openDraft();
+  expect(before.length).toBeGreaterThanOrEqual(4);
+  expect(draftBefore?.source?.kind).toBe('repository');
+
+  const out = execFileSync('pnpm', ['--filter', '@aom/server', 'run', 'projections:rebuild'], {
+    cwd: ROOT,
+    env: { ...process.env, DATABASE_URL },
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+  expect(out).toMatch(/replayed \d+ events/);
+
+  expect(await inspections()).toEqual(before);
+  const draftAfter = await openDraft();
+  expect(draftAfter?.source).toEqual(draftBefore?.source);
+  expect(draftAfter?.plan).toEqual(draftBefore?.plan);
+  await page.reload();
+  await expect(page.getByTestId('plan-view')).toBeVisible();
+  await expect(page.getByTestId('plan-heading')).toContainText('notes-django');
+  await expect(page.getByTestId('plan-summary-built')).toContainText('Django');
+  await discard();
+});
+
 test('an unreachable address shows the failed state; Try again reads again; Back returns to the picker', async () => {
   await toPicker();
   await page.getByTestId('bring-address').fill('https://127.0.0.1:9/nobody/gone-repo.git');
@@ -524,6 +563,13 @@ test("docs: the help article and the what's-new entry describe bringing in exist
     page.getByText('Atlas did not recognise what this is built with', { exact: false }).first(),
   ).toBeVisible();
   await expect(page.getByText('Try again').first()).toBeVisible();
+  // the article names only the two ways the picker offers: a clone on the computer or a pasted address
+  await expect(
+    page.getByText('You can pick a repository in two ways: a clone that is already on your computer', {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await expect(page.getByText('one of your repositories on GitHub', { exact: false })).toHaveCount(0);
   await page.goto('/help');
   await page.getByTestId('help-open-whats-new').click();
   const list = page.getByTestId('whats-new-list');
