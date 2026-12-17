@@ -90,7 +90,11 @@ describe('A6: a proposed change of the safety settings', () => {
 
   it('turns a helper on or off, only for an organisation offered with a helper', async () => {
     const { store, inp } = await fresh();
-    const off = applySafetyChange(store.get(), { kind: 'settings', set: { helpers: { [ORG_A]: false } } }, inp);
+    const off = applySafetyChange(
+      store.get(),
+      { kind: 'settings', set: { helpers: { [ORG_A]: false } } },
+      inp,
+    );
     expect(off.devops.agents[ORG_A]).toBeUndefined();
     const on = applySafetyChange(off, { kind: 'settings', set: { helpers: { [ORG_A]: true } } }, inp);
     expect(on.devops.agents[ORG_A]).toBe(AGENT_A);
@@ -122,7 +126,11 @@ describe('A6: a proposed change of the safety settings', () => {
     );
     expect(off.installScripts['github.com/acme/api']).toBeUndefined();
     expect(() =>
-      applySafetyChange(off, { kind: 'settings', set: { installScripts: { 'github.com/evil/x': true } } }, inp),
+      applySafetyChange(
+        off,
+        { kind: 'settings', set: { installScripts: { 'github.com/evil/x': true } } },
+        inp,
+      ),
     ).toThrow(SafetyChangeRefused);
   });
 
@@ -150,7 +158,11 @@ describe('A6: a proposed change of the safety settings', () => {
 
   it('names no organisation or repository of a pairing it was not given', async () => {
     const { store, inp } = await fresh();
-    const st = safetyState(store.get(), { ...inp, pairingDirs: [] }, { choiceOpen: false, canChange: 'terminal' });
+    const st = safetyState(
+      store.get(),
+      { ...inp, pairingDirs: [] },
+      { choiceOpen: false, canChange: 'terminal' },
+    );
     expect(st.settings.find((r) => r.id === 'helpers')?.items ?? []).toHaveLength(0);
     expect(JSON.stringify(st)).not.toContain('acme');
   });

@@ -45,7 +45,6 @@ import {
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
   DEVOPS_PARK_FEATURE,
-  SAFETY_STATE_FEATURE,
   DEVOPS_RECHECK_AFTER_MS,
   DEVOPS_RECHECK_EVERY_MS,
   DEVOPS_STATE_CAPABILITY,
@@ -127,6 +126,7 @@ import {
   type RunnerUpdateCheckResult,
   type RunnerUpdateState,
   type RuntimeInfo,
+  SAFETY_STATE_FEATURE,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
   SESSION_VERBS_CAPABILITY,
@@ -417,9 +417,13 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
-import { applySafetyChange, SafetyChangeRefused, type SafetyInputs, safetyHash } from './setup/safety-apply.ts';
+import {
+  applySafetyChange,
+  SafetyChangeRefused,
+  type SafetyInputs,
+  safetyHash,
+} from './setup/safety-apply.ts';
 import { safetyState } from './setup/safety-rows.ts';
-import { LocalPasskeyStore } from './window/local-passkeys.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
@@ -483,6 +487,7 @@ import {
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { audit } from './window/audit.ts';
+import { LocalPasskeyStore } from './window/local-passkeys.ts';
 import { DeviceStore, DevicesFileSchema } from './window/pairing.ts';
 
 export interface RunnerOptions {
@@ -5502,7 +5507,12 @@ export class Runner {
       const policy = this.authority.policy();
       const local = new LocalPasskeyStore(dir).list().length;
       const choiceOpen = firstChoiceOpen(
-        { root: resolveDataDir(), store, inputs: () => this.safetyInputs('all', store.file), localPasskeys: () => local },
+        {
+          root: resolveDataDir(),
+          store,
+          inputs: () => this.safetyInputs('all', store.file),
+          localPasskeys: () => local,
+        },
         policy,
       );
       const state = safetyState(policy, this.safetyInputs('this', store.file), {

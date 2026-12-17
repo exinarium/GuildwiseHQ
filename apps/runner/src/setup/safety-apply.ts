@@ -100,7 +100,9 @@ export function policyForSettings(current: Policy, set: SafetySettingsSet, inp?:
 }
 
 export function applySafetyChange(current: Policy, ch: SafetyChange, inp: SafetyInputs): Policy {
-  return ch.kind === 'preset' ? policyForPreset(current, ch.preset, inp) : policyForSettings(current, ch.set, inp);
+  return ch.kind === 'preset'
+    ? policyForPreset(current, ch.preset, inp)
+    : policyForSettings(current, ch.set, inp);
 }
 
 /** sha256 of the twelve settings' fields: the compare-and-set base of a held change. */
