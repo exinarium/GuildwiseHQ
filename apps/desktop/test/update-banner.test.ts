@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { UpdateView } from '../src/core/update/updater.ts';
 import { updateWords, WORDS } from '../src/core/words.ts';
-import { type Bridge, UpdateBanner } from '../src/renderer/App.tsx';
+import { appliedDate, type Bridge, UpdateBanner } from '../src/renderer/App.tsx';
 
 const bridge = (): Bridge & { update: ReturnType<typeof vi.fn> } =>
   ({ update: vi.fn(async () => undefined) }) as unknown as Bridge & { update: ReturnType<typeof vi.fn> };
@@ -69,5 +69,15 @@ describe('the update banner', () => {
       { state: 'unmanaged' },
     ] as UpdateView[])
       expect(html(view)).toBe('');
+  });
+  it('says which version the app updated itself to, and when', () => {
+    const applied = { version: '2.1.0', at: '2026-12-17T10:00:00Z' };
+    const out = html({ state: 'idle', paused: false, applied });
+    expect(out).toContain('role="status"');
+    expect(out).toContain(updateWords.applied('2.1.0', appliedDate(applied.at)));
+    expect(appliedDate(applied.at)).toContain('2026');
+    const paused = html({ state: 'idle', paused: true, applied });
+    expect(paused).toContain(updateWords.applied('2.1.0', appliedDate(applied.at)));
+    expect(paused).toContain(WORDS.updatesPaused);
   });
 });

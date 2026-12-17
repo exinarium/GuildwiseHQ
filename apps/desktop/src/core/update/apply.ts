@@ -65,3 +65,21 @@ export const linuxPackageQuery: Record<'deb' | 'rpm', Command> = {
   deb: { file: '/usr/bin/dpkg-query', args: ['-W', '-f', '${Status}', 'guildwise'] },
   rpm: { file: '/usr/bin/rpm', args: ['-q', 'guildwise'] },
 };
+
+/**
+ * deb, rpm, or null when the app was not installed by a package (then it does not update itself): `dpkg-query` must
+ * report the package installed, else `rpm -q` must know it. A missing tool counts as no.
+ */
+export async function detectLinuxPackage(
+  run: (cmd: Command) => Promise<{ code: number; stdout: string }>,
+): Promise<'deb' | 'rpm' | null> {
+  for (const kind of ['deb', 'rpm'] as const) {
+    try {
+      const r = await run(linuxPackageQuery[kind]);
+      if (r.code === 0 && (kind === 'rpm' || r.stdout.includes('install ok installed'))) return kind;
+    } catch {
+      // not this package manager
+    }
+  }
+  return null;
+}

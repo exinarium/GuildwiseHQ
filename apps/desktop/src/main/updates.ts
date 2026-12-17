@@ -1,14 +1,19 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { DesktopArch } from '@aom/shared';
 import { app } from 'electron';
 import type { Command, OsKind } from '../core/elevate.ts';
-import { linuxApply, macApply, windowsApply } from '../core/update/apply.ts';
+import { detectLinuxPackage, linuxApply, macApply, windowsApply } from '../core/update/apply.ts';
 import { downloadUpdate, sha256OfFile } from '../core/update/download.ts';
 import { gateInstall, type Run } from '../core/update/gate.ts';
-import { readUpdateState, settleAfterStart, writeUpdateState } from '../core/update/state.ts';
+import {
+  readUpdateState,
+  settleAfterStart,
+  staleUpdateEntries,
+  writeUpdateState,
+} from '../core/update/state.ts';
 import { DESKTOP_VERSION, desktopReleasePubkey } from '../core/update/trust.ts';
 import {
   autoApplyDue,
@@ -44,16 +49,14 @@ const runningPath = (os: OsKind): string =>
 export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: () => Promise<void> } {
   const userData = app.getPath('userData');
   const updatesDir = join(userData, 'updates');
-  const pkg: 'deb' | 'rpm' | undefined =
-    host.os === 'linux' ? (process.env.GUILDWISE_PACKAGE === 'rpm' ? 'rpm' : 'deb') : undefined;
-
   const updater = new Updater({
     server: host.server,
     pubkey: desktopReleasePubkey(),
     current: DESKTOP_VERSION,
     os: host.os,
     arch: arch(),
-    pkg,
+    // Linux: deb or rpm as installed; an app not installed by a package does not update itself
+    ...(host.os === 'linux' ? { detectPackage: () => detectLinuxPackage(host.run) } : {}),
     fetch: (url) => fetch(url, { redirect: 'error' }),
     download: (url, file, version) =>
       downloadUpdate(url, file, updatesDir, version, async (u) => {
@@ -118,7 +121,7 @@ export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: ()
       host.quit();
     } else {
       // root checks the sha256 and the package name again on its own copy (see LINUX_INSTALL_SCRIPT)
-      const plan = linuxApply(pkg ?? 'deb', ready.install, ready.sha256);
+      const plan = linuxApply(updater.linuxPackage ?? 'deb', ready.install, ready.sha256);
       const r = await host.elevate(plan.command);
       if (!r.ok) {
         await writeUpdateState(userData, { ...(await readUpdateState(userData)), applying: null });
@@ -132,6 +135,10 @@ export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: ()
   void (async () => {
     const settled = settleAfterStart(await readUpdateState(userData), DESKTOP_VERSION, new Date());
     await writeUpdateState(userData, settled);
+    // the old version folders, extracted bundles and the macOS backup are not needed once this version runs
+    const entries = await readdir(updatesDir).catch(() => [] as string[]);
+    for (const e of staleUpdateEntries(entries, settled))
+      await rm(join(updatesDir, e), { recursive: true, force: true }).catch(() => undefined);
     await updater.restore();
   })();
 

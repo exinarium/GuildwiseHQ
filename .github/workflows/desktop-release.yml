@@ -54,6 +54,8 @@ jobs:
           v="${VERSION#desktop-v}"
           pkg="$(node -p 'require("./apps/desktop/package.json").version')"
           [ "$v" = "$pkg" ] || { echo "tag/input $v differs from apps/desktop/package.json $pkg" >&2; exit 1; }
+          # compiled into the app: without it an installed app neither pairs by default nor checks for updates
+          [ -n "$GUILDWISE_DEFAULT_SERVER" ] || { echo "vars.GUILDWISE_DEFAULT_SERVER is not set" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Create the draft release
         env:

@@ -13,7 +13,8 @@ import type { UpdateState } from './state.ts';
  */
 export type UpdateView =
   | { state: 'unmanaged' }
-  | { state: 'idle'; paused: boolean }
+  /** `applied`: the version this app updated itself to, shown for a week after it started. */
+  | { state: 'idle'; paused: boolean; applied?: { version: string; at: string } }
   | { state: 'checking' }
   | { state: 'downloading'; version: string }
   | { state: 'ready'; version: string }
@@ -28,6 +29,8 @@ export interface UpdaterDeps {
   os: OsKind;
   arch: DesktopArch;
   pkg?: 'deb' | 'rpm';
+  /** Linux without `pkg`: how the app was installed; null means not by a package, and the app does not update. */
+  detectPackage?: () => Promise<'deb' | 'rpm' | null>;
   fetch: Fetch;
   download: (
     url: string,
@@ -54,9 +57,30 @@ export class Updater {
   private view: UpdateView;
   private running: Promise<UpdateView> | null = null;
   private listeners = new Set<(v: UpdateView) => void>();
+  private pkg: 'deb' | 'rpm' | undefined;
+  private managing: Promise<boolean> | null = null;
+  private applied: { version: string; at: string } | null = null;
 
   constructor(private readonly deps: UpdaterDeps) {
     this.view = deps.pubkey ? { state: 'idle', paused: false } : { state: 'unmanaged' };
+    this.pkg = deps.pkg;
+  }
+
+  /** The Linux package this app came in (after the first check or restore). */
+  get linuxPackage(): 'deb' | 'rpm' | undefined {
+    return this.pkg;
+  }
+
+  /** Whether this app updates itself: a trusted key, and on Linux an install by deb or rpm. */
+  private managed(): Promise<boolean> {
+    if (!this.deps.pubkey) return Promise.resolve(false);
+    if (this.deps.os !== 'linux' || this.pkg) return Promise.resolve(true);
+    const detect = this.deps.detectPackage;
+    this.managing ??= (detect ? detect().catch(() => null) : Promise.resolve(null)).then((p) => {
+      if (p) this.pkg = p;
+      return Boolean(p);
+    });
+    return this.managing;
   }
 
   get current(): UpdateView {
@@ -69,6 +93,8 @@ export class Updater {
   }
 
   private set(v: UpdateView): UpdateView {
+    if (v.state === 'idle' && this.applied && recentlyApplied(this.applied, this.deps.now()))
+      v = { ...v, applied: this.applied };
     this.view = v;
     for (const fn of this.listeners) fn(v);
     return v;
@@ -76,11 +102,12 @@ export class Updater {
 
   /** Restores a `ready` or `refused` state from disk at start. */
   async restore(): Promise<UpdateView> {
-    if (!this.deps.pubkey) return this.view;
+    if (!(await this.managed())) return this.set({ state: 'unmanaged' });
     const s = await this.deps.load();
+    this.applied = s.appliedAt && recentlyApplied(s.appliedAt, this.deps.now()) ? s.appliedAt : null;
     if (s.ready) return this.set({ state: 'ready', version: s.ready.version });
     if (s.failed) return this.set({ state: 'failed', version: s.failed.version, reason: s.failed.reason });
-    return this.view;
+    return this.set(this.view.state === 'idle' ? { state: 'idle', paused: this.view.paused } : this.view);
   }
 
   /** One check; concurrent calls share it. */
@@ -96,6 +123,7 @@ export class Updater {
     const d = this.deps;
     const server = d.server();
     if (!server || !d.pubkey) return this.view;
+    if (!(await this.managed())) return this.set({ state: 'unmanaged' });
     const before = this.view;
     this.set({ state: 'checking' });
     const state = await d.load();
@@ -112,7 +140,7 @@ export class Updater {
       current: d.current,
       os: DESKTOP_OS[d.os],
       arch: d.arch,
-      pkg: d.pkg,
+      pkg: this.pkg,
       paused: m.paused,
     });
     if (plan.kind === 'none') {
@@ -177,7 +205,7 @@ export class Updater {
     const s = await d.load();
     const r = s.ready;
     if (!r) return { ok: false, reason: 'none' };
-    const kind = r.kind ?? defaultKind(d.os, d.pkg);
+    const kind = r.kind ?? defaultKind(d.os, this.pkg);
     let g: GateResult & { install?: string };
     try {
       g = await d.gate(r.path, { sha256: r.sha256, kind });
@@ -205,6 +233,12 @@ export type ApplyReady =
 /** The file kind for a ready update saved before the kind was recorded. */
 export function defaultKind(os: OsKind, pkg?: 'deb' | 'rpm'): DesktopFileKind {
   return os === 'win32' ? 'nsis' : os === 'darwin' ? 'mac-zip' : (pkg ?? 'deb');
+}
+
+/** An applied update is shown for 7 days after it was applied (design 6.5). */
+export function recentlyApplied(applied: { at: string }, now: Date): boolean {
+  const age = now.getTime() - Date.parse(applied.at);
+  return age >= 0 && age < 7 * 24 * 60 * 60 * 1000;
 }
 
 /** Whether a ready update may be applied without asking: ready for a day, window hidden, nothing running. */

@@ -6,6 +6,7 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron';
 import { AppApiClient, appLinkPath, parseAppLink, pickAppLink } from '../core/app-api-client.ts';
+import { serverConfig, updateServer } from '../core/build-config.ts';
 import { Controller, type ControllerState } from '../core/controller.ts';
 import {
   type Command,
@@ -39,7 +40,8 @@ import { startUpdates } from './updates.ts';
 const os: OsKind =
   process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux';
 const ADMIN_TOOL = '/usr/local/lib/guildwise/guildwise-admin';
-const DEFAULT_SERVER = process.env.GUILDWISE_DEFAULT_SERVER ?? '';
+const SERVERS = serverConfig(process.env);
+const DEFAULT_SERVER = SERVERS.GUILDWISE_DEFAULT_SERVER;
 
 function run(cmd: Command): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -135,7 +137,7 @@ const controller = new Controller({
   prepareInstall,
   readProgress: (name) => readFile(progressPath(name), 'utf8').catch(() => ''),
   onInstalled: startAtLogin,
-  trusted: trustedServers(process.env),
+  trusted: trustedServers(SERVERS),
 });
 
 /**
@@ -312,7 +314,7 @@ else {
     updateTray(controller.get());
     const updates = startUpdates({
       os,
-      server: () => DEFAULT_SERVER || null,
+      server: () => updateServer(SERVERS),
       run: async (cmd) => {
         const r = await run(cmd);
         return { code: r.exitCode ?? 1, stdout: r.stdout, stderr: r.stderr };

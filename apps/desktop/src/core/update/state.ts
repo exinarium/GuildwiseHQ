@@ -1,5 +1,5 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DESKTOP_FILE_KINDS } from '@aom/shared';
 import { z } from 'zod';
 
@@ -57,4 +57,14 @@ export function settleAfterStart(state: UpdateState, running: string, now: Date)
       appliedAt: { version: running, at: now.toISOString() },
     };
   return { ...state, applying: null, failed: { version: state.applying.to, reason: 'not_applied' } };
+}
+
+/**
+ * What the updates folder no longer needs once the app has started: every entry except the folder of a ready update
+ * (old version folders, macOS extracted `app-*` bundles and `backup.app`). Nothing while an update is being applied.
+ */
+export function staleUpdateEntries(entries: readonly string[], state: UpdateState): string[] {
+  if (state.applying) return [];
+  const keep = state.ready ? basename(dirname(state.ready.path)) : null;
+  return entries.filter((e) => e !== keep);
 }

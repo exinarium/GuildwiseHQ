@@ -277,7 +277,11 @@ export function RunnerBar({ state, bridge }: { state: ControllerState; bridge: B
   );
 }
 
-/** The update banner (design 6.5, undrawn): ready, refused or failed; nothing otherwise. */
+/** The day an update was applied, in the person's own date format. */
+export const appliedDate = (at: string): string =>
+  new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+
+/** The update banner (design 6.5, undrawn): ready, refused or failed; the applied line for a week; else nothing. */
 export function UpdateBanner({
   view,
   os,
@@ -316,8 +320,20 @@ export function UpdateBanner({
         </button>
       </section>
     );
-  if (view.state === 'idle' && view.paused) return <p className="detail">{WORDS.updatesPaused}</p>;
-  return null;
+  if (view.state !== 'idle') return null;
+  const applied = view.applied && (
+    <p className="detail update-applied" role="status">
+      {updateWords.applied(view.applied.version, appliedDate(view.applied.at))}
+    </p>
+  );
+  if (view.paused)
+    return (
+      <>
+        {applied}
+        <p className="detail">{WORDS.updatesPaused}</p>
+      </>
+    );
+  return applied || null;
 }
 
 export function App({ bridge }: { bridge: Bridge }) {

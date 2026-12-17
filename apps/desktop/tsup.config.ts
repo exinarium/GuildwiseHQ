@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'tsup';
+import { buildDefines } from './src/core/build-config.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string;
@@ -20,5 +21,7 @@ export default defineConfig({
   define: {
     __GUILDWISE_DESKTOP_VERSION__: JSON.stringify(pkg.version),
     __GUILDWISE_DESKTOP_RELEASE_PUBKEY__: JSON.stringify(process.env.GUILDWISE_DESKTOP_RELEASE_PUBKEY ?? ''),
+    // the server the app pairs with and checks for updates: an app opened from the menu has no environment
+    ...buildDefines(process.env),
   },
 });
