@@ -367,3 +367,9 @@ export const PLANNER = {
   name: 'E2E Planner',
   password: 'planner-password-12345',
 };
+/** Recipe-script spec: an owner whose vault delivery/ holds a recipe written by hand (no setup.json). */
+export const RECIPER = {
+  email: 'reciper@e2e.test',
+  name: 'E2E Reciper',
+  password: 'reciper-password-12345',
+};
