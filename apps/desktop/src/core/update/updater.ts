@@ -1,0 +1,171 @@
+import type { DesktopArch, DesktopOs } from '@aom/shared';
+import type { OsKind } from '../elevate.ts';
+import { desktopReleaseUrl, type Fetch, fetchSignedManifest } from './check.ts';
+import type { DownloadResult } from './download.ts';
+import type { GateResult } from './gate.ts';
+import { planUpdate } from './plan.ts';
+import type { UpdateState } from './state.ts';
+
+/**
+ * The app's own update cycle: check (signed manifest) → download (sha256) → gate (sha256 at rest, publisher) → ready.
+ * Kept apart from A4a's controller. A refusal anywhere deletes the file and records it; nothing is ever handed to an
+ * installer before the gate passed, so the running app keeps its version.
+ */
+export type UpdateView =
+  | { state: 'unmanaged' }
+  | { state: 'idle'; paused: boolean }
+  | { state: 'checking' }
+  | { state: 'downloading'; version: string }
+  | { state: 'ready'; version: string }
+  | { state: 'refused'; version: string; reason: string }
+  | { state: 'failed'; version: string; reason: string };
+
+export interface UpdaterDeps {
+  server: () => string | null;
+  /** The compiled-in release key (null: placeholder, updates are off). */
+  pubkey: string | null;
+  current: string;
+  os: OsKind;
+  arch: DesktopArch;
+  pkg?: 'deb' | 'rpm';
+  fetch: Fetch;
+  download: (
+    url: string,
+    file: import('@aom/shared').DesktopFile,
+    version: string,
+  ) => Promise<DownloadResult>;
+  /** The gate for the downloaded file (macOS: the caller extracts the .app first). */
+  gate: (path: string, file: import('@aom/shared').DesktopFile) => Promise<GateResult>;
+  remove: (path: string) => Promise<void>;
+  load: () => Promise<UpdateState>;
+  save: (s: UpdateState) => Promise<void>;
+  now: () => Date;
+}
+
+const DESKTOP_OS: Record<OsKind, DesktopOs> = { win32: 'windows', darwin: 'macos', linux: 'linux' };
+
+export class Updater {
+  private view: UpdateView;
+  private running: Promise<UpdateView> | null = null;
+  private listeners = new Set<(v: UpdateView) => void>();
+
+  constructor(private readonly deps: UpdaterDeps) {
+    this.view = deps.pubkey ? { state: 'idle', paused: false } : { state: 'unmanaged' };
+  }
+
+  get current(): UpdateView {
+    return this.view;
+  }
+
+  onChange(fn: (v: UpdateView) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private set(v: UpdateView): UpdateView {
+    this.view = v;
+    for (const fn of this.listeners) fn(v);
+    return v;
+  }
+
+  /** Restores a `ready` or `refused` state from disk at start. */
+  async restore(): Promise<UpdateView> {
+    if (!this.deps.pubkey) return this.view;
+    const s = await this.deps.load();
+    if (s.ready) return this.set({ state: 'ready', version: s.ready.version });
+    if (s.failed) return this.set({ state: 'failed', version: s.failed.version, reason: s.failed.reason });
+    return this.view;
+  }
+
+  /** One check; concurrent calls share it. */
+  check(): Promise<UpdateView> {
+    if (!this.deps.pubkey) return Promise.resolve(this.view);
+    this.running ??= this.run().finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  private async run(): Promise<UpdateView> {
+    const d = this.deps;
+    const server = d.server();
+    if (!server || !d.pubkey) return this.view;
+    const before = this.view;
+    this.set({ state: 'checking' });
+    const state = await d.load();
+    const m = await fetchSignedManifest(server, d.pubkey, d.fetch);
+    const checked = { ...state, lastCheckedAt: d.now().toISOString() };
+    if (!m.ok) {
+      await d.save(checked);
+      if (m.reason === 'unreachable' || m.reason === 'bad_manifest')
+        return this.set(before.state === 'checking' ? { state: 'idle', paused: false } : before);
+      // a manifest whose signature is missing or wrong: refused, the app keeps its version
+      return this.set({ state: 'refused', version: '', reason: m.reason });
+    }
+    const plan = planUpdate(m.manifest, {
+      current: d.current,
+      os: DESKTOP_OS[d.os],
+      arch: d.arch,
+      pkg: d.pkg,
+      paused: m.paused,
+    });
+    if (plan.kind === 'none') {
+      await d.save(checked);
+      if (state.ready && plan.why === 'paused') return this.set({ state: 'idle', paused: true });
+      return this.set({ state: 'idle', paused: plan.why === 'paused' });
+    }
+    if (state.ready?.version === plan.version && state.ready.sha256 === plan.file.sha256) {
+      await d.save(checked);
+      return this.set({ state: 'ready', version: plan.version });
+    }
+    if (state.refused?.version === plan.version && state.refused.sha256 === plan.file.sha256) {
+      await d.save(checked);
+      return this.set({ state: 'refused', version: plan.version, reason: state.refused.reason });
+    }
+    this.set({ state: 'downloading', version: plan.version });
+    const dl = await d.download(desktopReleaseUrl(server, plan.file.name), plan.file, plan.version);
+    if (!dl.ok) {
+      const refused = dl.reason === 'sha256' || dl.reason === 'size';
+      if (refused) {
+        await d.save({
+          ...checked,
+          refused: { version: plan.version, sha256: plan.file.sha256, reason: dl.reason },
+        });
+        return this.set({ state: 'refused', version: plan.version, reason: dl.reason });
+      }
+      await d.save(checked);
+      return this.set({ state: 'failed', version: plan.version, reason: dl.reason });
+    }
+    const gate = await d.gate(dl.path, plan.file);
+    if (!gate.ok) {
+      await d.remove(dl.path);
+      await d.save({
+        ...checked,
+        ready: null,
+        refused: { version: plan.version, sha256: plan.file.sha256, reason: gate.reason },
+      });
+      return this.set({ state: 'refused', version: plan.version, reason: gate.reason });
+    }
+    await d.save({
+      ...checked,
+      refused: null,
+      failed: null,
+      ready: { version: plan.version, path: dl.path, sha256: plan.file.sha256, since: d.now().toISOString() },
+    });
+    return this.set({ state: 'ready', version: plan.version });
+  }
+}
+
+/** Whether a ready update may be applied without asking: ready for a day, window hidden, nothing running. */
+export function autoApplyDue(
+  ready: { since: string },
+  now: Date,
+  windowHidden: boolean,
+  busy: boolean,
+): boolean {
+  return windowHidden && !busy && now.getTime() - Date.parse(ready.since) >= 24 * 60 * 60 * 1000;
+}
+
+/** First check 1-10 minutes after start, then every 6 hours ±10%; `rand` in [0, 1). */
+export const firstCheckDelayMs = (rand: number): number => Math.round((1 + 9 * rand) * 60_000);
+export const nextCheckDelayMs = (rand: number): number => Math.round(6 * 3600_000 * (0.9 + 0.2 * rand));

@@ -7,7 +7,14 @@ import { dirname, join } from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron';
 import { AppApiClient, appLinkPath, parseAppLink, pickAppLink } from '../core/app-api-client.ts';
 import { Controller, type ControllerState } from '../core/controller.ts';
-import { type Command, type OsKind, privileged, WSL_DISTRO, wslRootCommand } from '../core/elevate.ts';
+import {
+  type Command,
+  elevate,
+  type OsKind,
+  privileged,
+  WSL_DISTRO,
+  wslRootCommand,
+} from '../core/elevate.ts';
 import {
   autostartEntry,
   installCommand,
@@ -24,7 +31,9 @@ import {
 } from '../core/link-pairing.ts';
 import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState } from '../core/service.ts';
 import { trayModel } from '../core/tray-model.ts';
+import type { UpdateView } from '../core/update/updater.ts';
 import { WORDS } from '../core/words.ts';
+import { startUpdates } from './updates.ts';
 
 const os: OsKind =
   process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux';
@@ -219,9 +228,13 @@ function createWindow(): void {
   });
 }
 
+let updateView: UpdateView = { state: 'unmanaged' };
+let applyUpdate: () => Promise<void> = async () => {};
+let checkUpdate: () => Promise<unknown> = async () => undefined;
+
 function updateTray(s: ControllerState): void {
   if (!tray) return;
-  const model = trayModel(s.service);
+  const model = trayModel(s.service, updateView.state === 'ready');
   tray.setToolTip(model.tooltip);
   tray.setContextMenu(
     Menu.buildFromTemplate(
@@ -234,6 +247,7 @@ function updateTray(s: ControllerState): void {
               click: () => {
                 if (i.action === 'open') showWindow();
                 else if (i.action === 'start' || i.action === 'stop') void controller.service(i.action);
+                else if (i.action === 'update') void applyUpdate();
                 else if (i.action === 'quit') {
                   quitting = true;
                   app.quit();
@@ -260,6 +274,9 @@ function wireIpc(): void {
     typeof server === 'string' && typeof code === 'string' ? controller.pair(server, code) : undefined,
   );
   ipcMain.handle('refresh', () => controller.refresh());
+  ipcMain.handle('update', (_e, a: unknown) =>
+    a === 'restart' ? applyUpdate() : a === 'check' ? checkUpdate() : updateView,
+  );
   ipcMain.handle('link', (_e, d: unknown) =>
     d === 'connect' || d === 'cancel' ? controller.linkDecision(d) : undefined,
   );
@@ -287,6 +304,31 @@ else {
     tray = new Tray(nativeImage.createFromPath(join(__dirname, '../../build/tray.png')));
     tray.on('click', showWindow);
     updateTray(controller.get());
+    const updates = startUpdates({
+      os,
+      server: () => DEFAULT_SERVER || null,
+      run: async (cmd) => {
+        const r = await run(cmd);
+        return { code: r.exitCode ?? 1, stdout: r.stdout, stderr: r.stderr };
+      },
+      elevate: async (cmd) => {
+        const r = await elevate(os, run, cmd, WORDS.updateReadyTitle);
+        return r.ok ? { ok: true } : { ok: false, refused: r.reason === 'refused' };
+      },
+      windowHidden: () => !win?.isVisible(),
+      busy: () => controller.get().busy,
+      onChange: (v) => {
+        updateView = v;
+        win?.webContents.send('update', v);
+        updateTray(controller.get());
+      },
+      quit: () => {
+        quitting = true;
+        app.quit();
+      },
+    });
+    applyUpdate = updates.applyNow;
+    checkUpdate = () => updates.updater.check();
     createWindow();
     void controller.refresh().then(() => {
       const first = earlyLink;

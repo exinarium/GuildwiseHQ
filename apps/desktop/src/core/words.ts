@@ -43,6 +43,15 @@ export const WORDS = {
   linkFallback: 'Type the code from the Workstations page instead.', // undrawn
   linkConfirmBody: 'Only connect to a server you use.', // undrawn
   cancel: 'Cancel', // undrawn
+  // updates (design 6.5)
+  updateReadyTitle: 'An update is ready.', // undrawn
+  restartNow: 'Restart now', // undrawn
+  installNow: 'Install now', // undrawn
+  restartToUpdate: 'Restart to update', // undrawn
+  updateRefusedTitle: 'An update was refused.', // undrawn
+  updateFailedTitle: 'The update did not install.', // undrawn
+  checkAgain: 'Check again', // undrawn
+  updatesPaused: 'Updates are paused by the platform administrator.', // undrawn: the runner's wording
 } as const;
 
 /** Pairing by the download link (all undrawn, built from drawn words). */
@@ -123,3 +132,16 @@ export function connectedWords(os: OsKind, computer: string): { title: string; b
     body: `Six checks passed. The app sits in your ${where} and keeps itself up to date.`,
   };
 }
+
+/** The update banner and the About line (design 6.5; all undrawn except the About line, s-03). */
+export const updateWords = {
+  about: (version: string): string => `Guildwise app ${version}, updates itself`,
+  ready: (os: OsKind, version: string): string =>
+    os === 'linux'
+      ? 'Installing it asks for your password once.' // undrawn
+      : `Version ${version} installs the next time the app restarts.`, // undrawn
+  applied: (version: string, date: string): string => `Updated to ${version} on ${date}.`, // undrawn
+  refused: (current: string): string =>
+    `Its signature did not match, so the app keeps running version ${current}.`, // undrawn
+  failed: (reason: string, current: string): string => `${reason} The app keeps running version ${current}.`, // undrawn
+};
