@@ -61,16 +61,16 @@ export type WinReport = 'virtualization_off' | 'no_admin' | 'restart' | 'continu
 const NOTICE_PHASES: readonly WinPhase[] = ['virtualization-off', 'no-admin', 'restart-needed', 'checking'];
 
 export interface WindowsFlowDeps {
-  /** The hidden preflight phase's facts, or null when it printed none. */
-  preflight(): Promise<WinFacts | null>;
+  /** The hidden preflight phase's facts (its script from `server`), or null when it printed none. */
+  preflight(server: string): Promise<WinFacts | null>;
   /** The one UAC prompt: `Guildwise.exe --admin fix turn-on-windows-feature install-wsl2`. */
   elevate(): Promise<WinAdminOutcome>;
-  /** The hidden continue phase. */
-  build(): Promise<{ ok: true } | { ok: false; detail: string }>;
+  /** The hidden continue phase (its script from `server`). */
+  build(server: string): Promise<{ ok: true } | { ok: false; detail: string }>;
   arm(): Promise<void>;
   disarm(): Promise<void>;
-  /** Saves the state (and the encrypted link) while the resume entry is armed. */
-  save(state: WinSetupState): Promise<void>;
+  /** Saves the state, the server (and the encrypted link) while the resume entry is armed. */
+  save(state: WinSetupState, server: string): Promise<void>;
   /** Deletes the saved state and any saved link. */
   forget(): Promise<void>;
   /** Tells the server (with the link token, when there is one); true when the guide reached the phone. */
@@ -83,6 +83,8 @@ export interface WindowsFlowDeps {
 /** Runs the Windows setup state machine: each transition's effects, in order, until setup waits for the person. */
 export class WindowsFlow {
   private s: WinSetupState = initialWinState();
+  /** The server this setup runs for: the one the person chose, or the download link's. */
+  private srv = '';
   private guideSent = false;
   private running = false;
   /** The server holds a needs_you step for this setup (the download page shows its notice). */
@@ -94,12 +96,18 @@ export class WindowsFlow {
     return this.s;
   }
 
+  /** The server this setup runs for (empty before start). */
+  server(): string {
+    return this.srv;
+  }
+
   view(): WinSetupView {
     return winView(this.s, this.guideSent, this.d.hasLink());
   }
 
-  /** A new setup: checks the PC first, before anything changes. */
-  async start(): Promise<WinPhase> {
+  /** A new setup for `server`: checks the PC first, before anything changes. */
+  async start(server: string): Promise<WinPhase> {
+    this.srv = server;
     this.s = initialWinState();
     this.guideSent = false;
     this.noticeOpen = false;
@@ -107,7 +115,8 @@ export class WindowsFlow {
   }
 
   /** Back after sign-in: the saved state, checked again (the resume entry is already gone). */
-  async resume(saved: WinSetupState): Promise<WinPhase> {
+  async resume(saved: WinSetupState, server: string): Promise<WinPhase> {
+    this.srv = server;
     this.s = { ...saved, phase: 'checking', detail: null };
     this.guideSent = false;
     // the page still shows what was reported before the restart (the restart, or virtualization off)
@@ -164,7 +173,7 @@ export class WindowsFlow {
   private async effect(e: WinEffect, resumed?: WinSetupState): Promise<WinAction | null> {
     switch (e) {
       case 'run-preflight': {
-        const facts = await this.d.preflight().catch(() => null);
+        const facts = await this.d.preflight(this.srv).catch(() => null);
         if (!facts) {
           this.s = { ...this.s, phase: 'failed', detail: WIN_SETUP_TEXT.featureNotFinished };
           await this.d.disarm().catch(() => {});
@@ -179,14 +188,14 @@ export class WindowsFlow {
         return { type: 'elevated', outcome: await this.d.elevate().catch(() => 'failed' as const) };
       case 'arm-resume':
         await this.d.arm().catch(() => {});
-        await this.d.save(this.s).catch(() => {});
+        await this.d.save(this.s, this.srv).catch(() => {});
         return null;
       case 'disarm-resume':
         await this.d.disarm().catch(() => {});
         await this.d.forget().catch(() => {});
         return null;
       case 'run-continue': {
-        const r = await this.d.build().catch(() => ({ ok: false as const, detail: '' }));
+        const r = await this.d.build(this.srv).catch(() => ({ ok: false as const, detail: '' }));
         return r.ok
           ? { type: 'built' }
           : { type: 'build-failed', detail: r.detail || WIN_SETUP_TEXT.featureNotFinished };

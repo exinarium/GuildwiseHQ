@@ -1,4 +1,5 @@
 import type { AppChecks, AppStatus, FixResult, LinkPairRequest, PairRequest, PairResult } from '@aom/shared';
+import { OFFICE_TEXT } from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
 import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
@@ -29,12 +30,14 @@ export interface ControllerState {
   link: LinkView | null;
   /** Windows setup in the app (fr-04, fr-05, fr-09, fr-10): null on Linux and macOS and when it is not running. */
   windows: WinSetupView | null;
+  /** Office work only is installing from the Windows problem screens (the waiting line instead of the prompt note). */
+  office?: boolean;
 }
 
 /** Runs Windows setup (core/windows-flow.ts); its views come back through Controller.showWindows. */
 export interface WindowsSetupDriver {
-  start(): Promise<WinPhase>;
-  resume(saved: WinSetupState): Promise<WinPhase>;
+  start(server: string): Promise<WinPhase>;
+  resume(saved: WinSetupState, server: string): Promise<WinPhase>;
   act(a: WinAction): Promise<WinPhase>;
 }
 
@@ -221,12 +224,41 @@ export class Controller {
     await this.runWindows(() => driver.act(a));
   }
 
-  /** Setup reopened after sign-in (`--resume-setup`): carries on where it stopped. */
-  async resumeWindows(saved: WinSetupState, link: PendingLink | null): Promise<void> {
+  /** Setup reopened after sign-in (`--resume-setup`): carries on where it stopped, for the same server. */
+  async resumeWindows(saved: WinSetupState, link: PendingLink | null, server: string): Promise<void> {
     const driver = this.d.windowsSetup;
     if (!driver) return;
     if (link) this.restoreLink(link);
-    await this.runWindows(() => driver.resume(saved));
+    await this.runWindows(() => driver.resume(saved, server));
+  }
+
+  /**
+   * Office work only from the Windows problem screens: the waiting screen while the office runner installs and pairs,
+   * then the computer's checks, or a banner that says why it did not (Set up again stays).
+   */
+  async runOffice(go: () => Promise<{ ok: true } | { ok: false; detail: string }>): Promise<void> {
+    if (this.state.phase === 'installing') return;
+    this.set({ phase: 'installing', busy: true, banner: null, install: null, windows: null, office: true });
+    let r: { ok: true } | { ok: false; detail: string };
+    try {
+      r = await go();
+    } catch {
+      r = { ok: false, detail: WORDS.installNoServer };
+    }
+    if (r.ok) {
+      this.set({ busy: false, phase: 'loading', office: false });
+      return this.refresh();
+    }
+    this.set({
+      phase: 'not-installed',
+      busy: false,
+      office: false,
+      banner: {
+        title: OFFICE_TEXT.states.notConnected,
+        body: r.detail || WORDS.failedOther,
+        retry: 'install',
+      },
+    });
   }
 
   private async runWindows(go: () => Promise<WinPhase>): Promise<void> {
@@ -347,7 +379,9 @@ export class Controller {
     // Windows: the setup flow (one prompt, one restart, resume), not one elevated installer run
     const win = this.d.os === 'win32' ? this.d.windowsSetup : undefined;
     if (win) {
-      await this.runWindows(() => win.start());
+      // the server the person typed (or a code names), the same one the other systems install from
+      const target = input?.server ?? server;
+      await this.runWindows(() => win.start(target));
       // a typed code pairs once the runner answers (a download link pairs by itself on refresh)
       if (input && !this.state.windows && this.state.phase !== 'not-installed')
         await this.pair(input.server, input.code);

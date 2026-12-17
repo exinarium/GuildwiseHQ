@@ -15,14 +15,22 @@ export function isWindowsAdminFix(id: string): id is WindowsAdminFix {
   return (WINDOWS_ADMIN_FIXES as readonly string[]).includes(id);
 }
 
-/** The commands one fix id runs, elevated. */
-export function windowsAdminSteps(id: WindowsAdminFix): Command[] {
+/** The Windows folder (`%SystemRoot%`) when it is a plain drive path, otherwise `C:\Windows`. */
+export function windowsDir(systemRoot: string | undefined): string {
+  return systemRoot && /^[A-Za-z]:\\[^"<>|*?\r\n]*$/.test(systemRoot)
+    ? systemRoot.replace(/\\+$/, '')
+    : 'C:\\Windows';
+}
+
+/** The commands one fix id runs, elevated: by full System32 path, never found through PATH. */
+export function windowsAdminSteps(id: WindowsAdminFix, winDir = 'C:\\Windows'): Command[] {
+  const sys32 = `${winDir}\\System32`;
   if (id === 'turn-on-windows-feature')
     return ['VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux'].map((f) => ({
-      file: 'dism.exe',
+      file: `${sys32}\\dism.exe`,
       args: ['/online', '/enable-feature', `/featurename:${f}`, '/all', '/norestart'],
     }));
-  return [{ file: 'wsl.exe', args: ['--install', '--no-distribution'] }];
+  return [{ file: `${sys32}\\wsl.exe`, args: ['--install', '--no-distribution'] }];
 }
 
 /** The ids of `--admin fix <ids…>`, or null when any argument is not allowed (exit 64). */
@@ -68,14 +76,18 @@ export type AdminSpawn = (
  * The headless elevated process (`Guildwise.exe --admin fix <ids…>`): runs the fixed steps of each allowed id and
  * returns the exit code for the app (0, 3010, 20, 21 or 64). It opens no window and reads nothing but its argv.
  */
-export async function runAdminFix(argv: readonly string[], spawn: AdminSpawn): Promise<number> {
+export async function runAdminFix(
+  argv: readonly string[],
+  spawn: AdminSpawn,
+  winDir = 'C:\\Windows',
+): Promise<number> {
   const ids = parseAdminArgs(argv);
   if (!ids) return ADMIN_EXIT.usage;
   const results: { id: WindowsAdminFix; code: number }[] = [];
   // the features first: the WSL package needs them, and a failed feature stops before the package
   const order = WINDOWS_ADMIN_FIXES.filter((id) => ids.includes(id));
   for (const id of order) {
-    for (const step of windowsAdminSteps(id)) {
+    for (const step of windowsAdminSteps(id, winDir)) {
       const r = await spawn(step);
       const code = r.exitCode ?? 1;
       results.push({ id, code });

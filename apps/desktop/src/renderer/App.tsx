@@ -429,7 +429,9 @@ export function SetupWindow({
         <WindowsSetup view={state.windows} bridge={bridge} />
       ) : (
         <>
-          {os === 'win32' && phase === 'installing' && <p className="note">{WORDS.installNoteWindows}</p>}
+          {os === 'win32' && phase === 'installing' && (
+            <p className="note">{state.office ? OFFICE_TEXT.office.title : WORDS.installNoteWindows}</p>
+          )}
           <ul className="steps">
             {view.steps.map((s) => (
               <Step key={s.id} step={s} onFix={fix} />

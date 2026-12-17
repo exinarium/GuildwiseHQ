@@ -68,6 +68,7 @@ import {
   isAdminStart,
   runAdminFix,
   WINDOWS_ADMIN_FIXES,
+  windowsDir,
 } from '../core/windows-admin.ts';
 import { WindowsFlow, type WinReport } from '../core/windows-flow.ts';
 import type { WinAction } from '../core/windows-setup.ts';
@@ -166,8 +167,8 @@ async function windowsLink(): Promise<boolean> {
 
 // ---- Windows setup: one prompt, one restart, resume after sign-in ----
 
-/** The server Windows setup runs for (the Set up form's, or the saved one after the restart). */
-let winServer = DEFAULT_SERVER;
+/** The server Windows setup runs for: the flow's (the Set up form's or the link's, or the saved one after the restart). */
+const winServer = (): string => windowsFlow.server() || controller.linkServer() || DEFAULT_SERVER;
 
 /** The app itself: the one elevated step and the resume entry start it again. */
 const exePath = (): string => process.execPath;
@@ -210,10 +211,11 @@ async function fetchWindowsScript(server: string): Promise<string> {
 }
 
 async function windowsPhase(
+  server: string,
   phase: WinScriptPhase,
   o: { stdin?: string | null; timeoutMs: number; reason?: 'no_admin' | 'virtualization_off' },
 ) {
-  const script = await fetchWindowsScript(winServer);
+  const script = await fetchWindowsScript(server);
   try {
     return await runPhase(script, phase, o);
   } finally {
@@ -284,12 +286,12 @@ async function reportProgress(kind: WinReport, facts: WinFacts | null): Promise<
 }
 
 const windowsFlow = new WindowsFlow({
-  preflight: async () =>
-    preflightFacts((await windowsPhase('preflight', { timeoutMs: PREFLIGHT_TIMEOUT_MS })).stdout),
+  preflight: async (server) =>
+    preflightFacts((await windowsPhase(server, 'preflight', { timeoutMs: PREFLIGHT_TIMEOUT_MS })).stdout),
   elevate: () =>
     elevateWindowsAdmin(exePath(), WINDOWS_ADMIN_FIXES, run, (c) => elevatedCommand('win32', c, '')),
-  build: async () => {
-    const r = await windowsPhase('continue', { timeoutMs: CONTINUE_TIMEOUT_MS });
+  build: async (server) => {
+    const r = await windowsPhase(server, 'continue', { timeoutMs: CONTINUE_TIMEOUT_MS });
     return phaseResult(r.stdout, r.exitCode, WIN_SETUP_TEXT.featureNotFinished);
   },
   arm: async () => {
@@ -298,7 +300,8 @@ const windowsFlow = new WindowsFlow({
   disarm: async () => {
     await run(disarmResumeCommand());
   },
-  save: async (state) => saveSetupState(setupStore, linkCrypto, state, winServer, controller.pendingLink()),
+  save: async (state, server) =>
+    saveSetupState(setupStore, linkCrypto, state, server, controller.pendingLink()),
   forget: async () => forgetSetupState(setupStore),
   report: reportProgress,
   hasLink: () => controller.pendingLink() !== null,
@@ -306,16 +309,20 @@ const windowsFlow = new WindowsFlow({
 });
 
 /** "Start with office work only": the office phase pairs with the link token on stdin; without one, the web page. */
-async function startOffice(reason: 'no_admin' | 'virtualization_off'): Promise<void> {
+async function startOffice(server: string, reason: 'no_admin' | 'virtualization_off'): Promise<void> {
   const link = controller.pendingLink();
   if (!link) {
-    void shell.openExternal(`${winServer}/workstations`);
+    void shell.openExternal(`${server}/workstations`);
     return;
   }
-  await windowsPhase('office', {
-    timeoutMs: CONTINUE_TIMEOUT_MS,
-    reason,
-    stdin: phaseStdin('office', link.token),
+  // a waiting screen while the office runner installs, and a banner when it did not
+  await controller.runOffice(async () => {
+    const r = await windowsPhase(server, 'office', {
+      timeoutMs: CONTINUE_TIMEOUT_MS,
+      reason,
+      stdin: phaseStdin('office', link.token),
+    });
+    return phaseResult(r.stdout, r.exitCode, '');
   });
 }
 
@@ -342,12 +349,13 @@ async function windowsButton(action: unknown): Promise<void> {
       return;
     case 'other-computer':
     case 'server':
-      void shell.openExternal(`${winServer}/start`);
+      void shell.openExternal(`${winServer()}/start`);
       return act({ type: 'other-way' });
     case 'office': {
       const reason = view.phase === 'virtualization-off' ? 'virtualization_off' : 'no_admin';
+      const server = winServer();
       await act({ type: 'other-way' });
-      return startOffice(reason);
+      return startOffice(server, reason);
     }
   }
 }
@@ -358,9 +366,12 @@ async function resumeSetup(): Promise<void> {
   await run(disarmResumeCommand());
   const saved = takeSetupState(setupStore, linkCrypto);
   if (!saved) return;
-  if (saved.server) winServer = saved.server;
   showWindow();
-  await controller.resumeWindows(saved.state, saved.link);
+  await controller.resumeWindows(
+    saved.state,
+    saved.link,
+    saved.server || saved.link?.server || DEFAULT_SERVER,
+  );
 }
 
 let controller: Controller;
@@ -618,7 +629,7 @@ function startApp(): void {
  */
 if (os === 'win32' && isAdminStart(process.argv)) {
   app.disableHardwareAcceleration();
-  void runAdminFix(process.argv, run).then(
+  void runAdminFix(process.argv, run, windowsDir(process.env.SystemRoot)).then(
     (code) => app.exit(code),
     () => app.exit(1),
   );

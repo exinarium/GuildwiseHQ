@@ -8,6 +8,7 @@ import {
   splitWindowsAdmin,
   windowsAdminOutcome,
   windowsAdminSteps,
+  windowsDir,
 } from '../src/core/windows-admin.ts';
 import {
   ARMED_PHASES,
@@ -235,9 +236,18 @@ describe('the one elevated helper', () => {
       '/online /enable-feature /featurename:VirtualMachinePlatform /all /norestart',
       '/online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart',
     ]);
-    expect(windowsAdminSteps('install-wsl2')).toEqual([
-      { file: 'wsl.exe', args: ['--install', '--no-distribution'] },
+    expect(f.every((c) => c.file === 'C:\\Windows\\System32\\dism.exe')).toBe(true);
+    expect(windowsAdminSteps('install-wsl2', 'D:\\WIN')).toEqual([
+      { file: 'D:\\WIN\\System32\\wsl.exe', args: ['--install', '--no-distribution'] },
     ]);
+  });
+
+  it('takes the Windows folder only when it is a plain drive path', () => {
+    expect(windowsDir('C:\\Windows')).toBe('C:\\Windows');
+    expect(windowsDir('D:\\WIN\\')).toBe('D:\\WIN');
+    expect(windowsDir(undefined)).toBe('C:\\Windows');
+    expect(windowsDir('\\\\server\\share')).toBe('C:\\Windows');
+    expect(windowsDir('relative')).toBe('C:\\Windows');
   });
 
   it('reads the raw exit code: 3010 is a restart, not a failure', () => {

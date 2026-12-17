@@ -36,6 +36,7 @@ import { initialWinState, type WinAdminOutcome, type WinSetupState } from '../sr
 import { WORDS } from '../src/core/words.ts';
 import { type Bridge, GuideModal, WindowsSetupPanel } from '../src/renderer/App.tsx';
 
+const SERVER = 'https://hq.self-hosted.example';
 const BOOT = '2026-12-17T08:00:00.0000000+00:00';
 const AFTER = '2026-12-17T09:00:00.0000000+00:00';
 
@@ -85,23 +86,27 @@ function machine(
   const log: string[] = [];
   const views: WinSetupView[] = [];
   let saved: WinSetupState | null = null;
+  const servers: string[] = [];
   const deps: WindowsFlowDeps = {
-    preflight: vi.fn(async () => {
+    preflight: vi.fn(async (server: string) => {
       log.push('preflight');
+      servers.push(server);
       return readings.length > 1 ? (readings.shift() as WinFacts) : (readings[0] ?? null);
     }),
     elevate: vi.fn(async () => {
       log.push('elevate');
       return o.elevate ?? 'done';
     }),
-    build: vi.fn(async (): Promise<{ ok: true } | { ok: false; detail: string }> => {
+    build: vi.fn(async (server: string): Promise<{ ok: true } | { ok: false; detail: string }> => {
       log.push('build');
+      servers.push(server);
       return o.build ?? ({ ok: true } as const);
     }),
     arm: vi.fn(async () => void log.push('arm')),
     disarm: vi.fn(async () => void log.push('disarm')),
-    save: vi.fn(async (s: WinSetupState) => {
+    save: vi.fn(async (s: WinSetupState, server: string) => {
       log.push('save');
+      servers.push(server);
       saved = s;
     }),
     forget: vi.fn(async () => void log.push('forget')),
@@ -112,13 +117,13 @@ function machine(
     hasLink: () => o.link ?? true,
     onChange: (v) => views.push(v),
   };
-  return { flow: new WindowsFlow(deps), deps, log, views, saved: () => saved };
+  return { flow: new WindowsFlow(deps), deps, log, views, servers, saved: () => saved };
 }
 
 describe('Windows setup flow (one prompt, one restart, resume)', () => {
   it('a clean PC: checks first, asks once, arms the resume entry for the one restart, then builds after sign-in', async () => {
     const m = machine({ readings: [facts()], elevate: 'restart' });
-    expect(await m.flow.start()).toBe('restart-needed');
+    expect(await m.flow.start(SERVER)).toBe('restart-needed');
     expect(m.log).toEqual(['preflight', 'elevate', 'arm', 'save', 'report:restart']);
     expect(m.log.indexOf('preflight')).toBeLessThan(m.log.indexOf('elevate'));
     const saved = m.saved();
@@ -127,7 +132,7 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
     // after the restart: WSL2 runs, no second prompt, no second restart, the entry is gone
     const after = machine({ readings: [facts({ ...WSL_ON, bootTime: AFTER })] });
-    expect(await after.flow.resume(saved as WinSetupState)).toBe('done');
+    expect(await after.flow.resume(saved as WinSetupState, SERVER)).toBe('done');
     expect(after.log).not.toContain('elevate');
     expect(after.log).not.toContain('arm');
     expect(after.log).toContain('build');
@@ -137,20 +142,31 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
   it('after the restart WSL2 still cannot run: failed, never a second prompt or restart, the entry removed', async () => {
     const m = machine({ readings: [facts()], elevate: 'restart' });
-    await m.flow.start();
+    await m.flow.start(SERVER);
     const after = machine({ readings: [facts({ bootTime: AFTER })] });
-    expect(await after.flow.resume(m.saved() as WinSetupState)).toBe('failed');
+    expect(await after.flow.resume(m.saved() as WinSetupState, SERVER)).toBe('failed');
     expect(after.log).not.toContain('elevate');
     expect(after.log).not.toContain('arm');
     expect(after.log).toContain('disarm');
     expect(after.flow.view().detail).toBe(WIN_SETUP_TEXT.featureNotFinished);
   });
 
+  it('every phase and the saved state use the server setup started for, also after the restart', async () => {
+    const m = machine({ readings: [facts()], elevate: 'restart' });
+    await m.flow.start(SERVER);
+    expect(m.flow.server()).toBe(SERVER);
+    expect(m.servers).toEqual([SERVER, SERVER]); // preflight, save
+    const after = machine({ readings: [facts({ ...WSL_ON, bootTime: AFTER })] });
+    await after.flow.resume(m.saved() as WinSetupState, SERVER);
+    expect(after.servers).toEqual([SERVER, SERVER]); // preflight, build
+    expect(after.flow.server()).toBe(SERVER);
+  });
+
   it('existing WSL is reused: no prompt, no restart, straight to building', async () => {
     const m = machine({
       readings: [facts({ ...WSL_ON, dedicated: true, distros: ['Ubuntu', 'guildwise-runner'] })],
     });
-    expect(await m.flow.start()).toBe('done');
+    expect(await m.flow.start(SERVER)).toBe('done');
     expect(m.log).not.toContain('elevate');
     expect(m.log).not.toContain('arm');
     expect(m.log).toContain('build');
@@ -158,7 +174,7 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
   it('virtualization off: fr-09 before any change, the resume entry armed, the guide sent to the phone', async () => {
     const m = machine({ readings: [facts({ virtualization: 'off' })], guideSent: true });
-    expect(await m.flow.start()).toBe('virtualization-off');
+    expect(await m.flow.start(SERVER)).toBe('virtualization-off');
     expect(m.log).toEqual(['preflight', 'arm', 'save', 'report:virtualization_off']);
     const v = m.flow.view();
     expect(v.guideSent).toBe(true);
@@ -168,7 +184,7 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
   it('check again passes after virtualization off: tells the server setup goes on, once', async () => {
     const m = machine({ readings: [facts({ virtualization: 'off' }), facts(WSL_ON)] });
-    await m.flow.start();
+    await m.flow.start(SERVER);
     expect(await m.flow.act({ type: 'check-again' })).toBe('done');
     const reports = m.log.filter((e) => e.startsWith('report:'));
     expect(reports).toEqual(['report:virtualization_off', 'report:continuing']);
@@ -177,24 +193,24 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
   it('check again while virtualization is still off sends no continuing report', async () => {
     const m = machine({ readings: [facts({ virtualization: 'off' })] });
-    await m.flow.start();
+    await m.flow.start(SERVER);
     expect(await m.flow.act({ type: 'check-again' })).toBe('virtualization-off');
     expect(m.log).not.toContain('report:continuing');
   });
 
   it('the resume after sign-in clears the restart notice before it builds', async () => {
     const m = machine({ readings: [facts()], elevate: 'restart' });
-    await m.flow.start();
+    await m.flow.start(SERVER);
     expect(m.log).not.toContain('report:continuing');
     const after = machine({ readings: [facts({ ...WSL_ON, bootTime: AFTER })] });
-    await after.flow.resume(m.saved() as WinSetupState);
+    await after.flow.resume(m.saved() as WinSetupState, SERVER);
     expect(after.log.filter((e) => e === 'report:continuing')).toHaveLength(1);
     expect(after.log.indexOf('report:continuing')).toBeLessThan(after.log.indexOf('build'));
   });
 
   it('a clean PC with no problem screen never sends a continuing report', async () => {
     const m = machine({ readings: [facts(WSL_ON)] });
-    await m.flow.start();
+    await m.flow.start(SERVER);
     expect(m.log.filter((e) => e.startsWith('report:'))).toEqual([]);
   });
 
@@ -211,7 +227,7 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
   it('no administrator rights: fr-10, nothing changed, no prompt; the other way disarms', async () => {
     const m = machine({ readings: [facts({ canElevate: false })] });
-    expect(await m.flow.start()).toBe('no-admin');
+    expect(await m.flow.start(SERVER)).toBe('no-admin');
     expect(m.log).not.toContain('elevate');
     expect(m.log).not.toContain('arm');
     expect(m.log).not.toContain('build');
@@ -221,7 +237,7 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
   it('refused, then Try again as administrator: still the same one prompt budget', async () => {
     const m = machine({ readings: [facts()], elevate: 'refused' });
-    expect(await m.flow.start()).toBe('refused');
+    expect(await m.flow.start(SERVER)).toBe('refused');
     expect(m.log).toContain('disarm');
     await m.flow.act({ type: 'retry-admin' });
     expect(m.log.filter((e) => e === 'elevate')).toHaveLength(2);
@@ -229,21 +245,21 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
 
   it('cancel from an armed state removes the resume entry and the saved link', async () => {
     const m = machine({ readings: [facts({ virtualization: 'off' })] });
-    await m.flow.start();
+    await m.flow.start(SERVER);
     expect(await m.flow.act({ type: 'cancel' })).toBe('cancelled');
     expect(m.log.slice(-2)).toEqual(['disarm', 'forget']);
   });
 
   it('a build that fails disarms and keeps the script sentence', async () => {
     const m = machine({ readings: [facts(WSL_ON)], build: { ok: false, detail: 'The download failed.' } });
-    expect(await m.flow.start()).toBe('failed');
+    expect(await m.flow.start(SERVER)).toBe('failed');
     expect(m.flow.view().detail).toBe('The download failed.');
     expect(m.log).toContain('disarm');
   });
 
   it('an older runner in the user Ubuntu stops before any elevation', async () => {
     const m = machine({ readings: [facts({ olderRunner: 'Ubuntu' })] });
-    expect(await m.flow.start()).toBe('older-runner');
+    expect(await m.flow.start(SERVER)).toBe('older-runner');
     expect(m.log).not.toContain('elevate');
     expect(m.flow.view().detail).toBe(WIN_SETUP_TEXT.olderRunner('Ubuntu'));
   });
@@ -271,7 +287,11 @@ describe('the headless elevated helper (Guildwise.exe --admin fix)', () => {
         spawn,
       ),
     ).toBe(ADMIN_EXIT.restart);
-    expect(calls.map((c) => c.file)).toEqual(['dism.exe', 'dism.exe', 'wsl.exe']);
+    expect(calls.map((c) => c.file)).toEqual([
+      'C:\\Windows\\System32\\dism.exe',
+      'C:\\Windows\\System32\\dism.exe',
+      'C:\\Windows\\System32\\wsl.exe',
+    ]);
   });
 
   it('exits 64 for any id outside the allowlist and runs nothing', async () => {
@@ -456,8 +476,9 @@ describe('the controller on Windows', () => {
     };
     const d = controllerDeps({ windowsSetup: driver, onInstalled: vi.fn() });
     const c = new Controller(d);
-    await c.install('https://hq.example');
+    await c.install('https://hq.self-hosted.example');
     expect(driver.start).toHaveBeenCalledTimes(1);
+    expect(driver.start).toHaveBeenCalledWith('https://hq.self-hosted.example');
     expect(d.elevate).not.toHaveBeenCalled();
     expect(d.prepareInstall).not.toHaveBeenCalled();
     expect(d.onInstalled).toHaveBeenCalled();
@@ -531,8 +552,45 @@ describe('the controller on Windows', () => {
     c.restoreLink(link);
     expect(c.get().link?.state).toBe('waiting');
     expect(c.pendingLink()).toEqual(link);
-    await c.resumeWindows({ ...initialWinState(), phase: 'restart-needed' }, link);
+    await c.resumeWindows({ ...initialWinState(), phase: 'restart-needed' }, link, link.server);
+    expect(driver.resume).toHaveBeenCalledWith(expect.anything(), link.server);
     expect(pair).toHaveBeenCalledWith({ server: link.server, linkToken: link.token });
+  });
+
+  it('office work only: a waiting screen while it runs, a banner with the reason when it fails', async () => {
+    const c = new Controller(controllerDeps());
+    let finish: (r: { ok: false; detail: string }) => void = () => {};
+    const done = c.runOffice(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    expect(c.get().phase).toBe('installing');
+    expect(c.get().busy).toBe(true);
+    expect(c.get().office).toBe(true);
+    finish({ ok: false, detail: 'The download failed.' });
+    await done;
+    expect(c.get().phase).toBe('not-installed');
+    expect(c.get().banner).toMatchObject({
+      title: 'This PC did not connect.',
+      body: 'The download failed.',
+      retry: 'install',
+    });
+    expect(c.get().office).toBe(false);
+  });
+
+  it('office work only that cannot reach the server says so; a good run checks the computer', async () => {
+    const c = new Controller(controllerDeps());
+    await c.runOffice(async () => {
+      throw new Error('offline');
+    });
+    expect(c.get().banner?.retry).toBe('install');
+    const d = controllerDeps();
+    const ok = new Controller(d);
+    await ok.runOffice(async () => ({ ok: true }));
+    expect(ok.get().banner).toBeNull();
+    expect(d.readService).toHaveBeenCalled();
   });
 
   it('Fix on Windows routes the Windows fix ids to the one elevated helper', async () => {
