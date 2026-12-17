@@ -101,7 +101,9 @@ test('empty state: the Projects page offers "Start your first project" and /new 
   await expect(page).toHaveURL(/\/new$/);
   await expect(page.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible();
   await expect(page.getByText('Or start from')).toBeVisible();
-  await expect(page.getByTestId('plan-tiles').getByRole('button')).toHaveCount(8);
+  // eight starting points and "I already have code" (B6)
+  await expect(page.getByTestId('plan-tiles').getByRole('button')).toHaveCount(9);
+  await expect(page.getByTestId('plan-tile-existing-code')).toHaveText('I already have code');
   await expect(page.getByTestId('plan-draft')).toBeDisabled();
 });
 
