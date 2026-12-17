@@ -18,6 +18,9 @@ type SafetySettingsSet = Extract<SafetyChange, { kind: 'settings' }>['set'];
 /** A settings change that names something this computer was not offered (an organisation, a repository). */
 export class SafetyChangeRefused extends Error {}
 
+/** The settings on disk are no longer the ones a held change was asked against: nothing is written. */
+export class SafetyChangeStale extends Error {}
+
 /** What setup reads to build the same choices the terminal builds: the pairings' offers and the code folders. */
 export interface SafetyInputs {
   pairingDirs: readonly string[];

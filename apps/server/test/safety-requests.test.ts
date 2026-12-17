@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { NOT_DELIVERED } from '../src/commands/safety.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, until, type World } from './helpers/world.ts';
 
@@ -133,6 +134,40 @@ describe('the safety settings a computer reports', () => {
       3000,
       'refused',
     );
+    runner.close();
+  });
+
+  it('a request whose command expired before the runner got it no longer blocks a new one', async () => {
+    const runner = await w.connectRunner();
+    await until(async () => ctx().services.runners.isOnline(w.workstationId), 3000, 'online');
+    const first = await w.t.req('POST', url(), {
+      cookie: w.owner.cookie,
+      body: { kind: 'preset', preset: 'strict' },
+    });
+    expect(first.status).toBe(202);
+    const { commandId } = first.body as { commandId: string };
+    const blocked = await w.t.req('POST', url(), {
+      cookie: w.owner.cookie,
+      body: { kind: 'preset', preset: 'balanced' },
+    });
+    expect(blocked.status).toBe(409);
+    // the runner dropped before it got the command, and the command expired undelivered
+    await q(`UPDATE runner_commands SET status='pending', sent_at=NULL, expires_at=$2 WHERE id=$1`, [
+      commandId,
+      new Date(ctx().clock.now().getTime() - 60_000),
+    ]);
+    const got = await w.t.req('GET', `/api/workstations/${w.workstationId}/safety`, {
+      cookie: w.owner.cookie,
+    });
+    expect((got.body as { request: { status: string; reason: string | null } }).request).toMatchObject({
+      status: 'expired',
+      reason: NOT_DELIVERED,
+    });
+    const again = await w.t.req('POST', url(), {
+      cookie: w.owner.cookie,
+      body: { kind: 'preset', preset: 'balanced' },
+    });
+    expect(again.status).toBe(202);
     runner.close();
   });
 

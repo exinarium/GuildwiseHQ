@@ -420,6 +420,7 @@ import { firstChoiceOpen } from './setup/first-choice.ts';
 import {
   applySafetyChange,
   SafetyChangeRefused,
+  SafetyChangeStale,
   type SafetyInputs,
   safetyHash,
 } from './setup/safety-apply.ts';
@@ -6612,28 +6613,34 @@ export class Runner {
         // A6: approved with the passkey of this computer (or in the terminal): applied through the same code as setup
         const p = CommandPayloadSchemas['safety.request'].parse(payload);
         const store = new PolicyStore(this.opts.policyDir ?? policyDir());
-        const before = store.read();
-        if (before.error) {
+        if (store.read().error) {
           done(true, { ok: false, state: 'failed', reason: 'The local policy file is not valid.' });
-        } else if (before.policy && p.base !== safetyHash(before.policy)) {
-          done(true, {
-            ok: false,
-            state: 'stale',
-            reason: 'The settings changed after this was asked. Nothing changed.',
-          });
         } else {
           try {
-            store.update((cur) => applySafetyChange(cur, p.change, this.safetyInputs('all', store.file)));
+            // compare-and-set: the base is checked against the file update() reads, in the same call that writes it
+            store.update((cur) => {
+              if (p.base !== safetyHash(cur)) throw new SafetyChangeStale();
+              return applySafetyChange(cur, p.change, this.safetyInputs('all', store.file));
+            });
             this.log.info(`audit safety.change ${JSON.stringify({ change: p.change, via: 'approval' })}`);
             done(true, { ok: true, state: 'applied' });
+            this.reportSafetyState();
           } catch (err) {
-            const reason =
-              err instanceof SafetyChangeRefused
-                ? `${err.message}. Nothing changed.`
-                : 'The computer could not write its settings. Nothing changed.';
-            done(true, { ok: false, state: 'failed', reason: reason.slice(0, 300) });
+            if (err instanceof SafetyChangeStale) {
+              done(true, {
+                ok: false,
+                state: 'stale',
+                reason: 'The settings changed after this was asked. Nothing changed.',
+              });
+            } else {
+              const reason =
+                err instanceof SafetyChangeRefused
+                  ? `${err.message}. Nothing changed.`
+                  : 'The computer could not write its settings. Nothing changed.';
+              done(true, { ok: false, state: 'failed', reason: reason.slice(0, 300) });
+              this.reportSafetyState();
+            }
           }
-          this.reportSafetyState();
         }
       } else if (command === 'provider.endpoints.set') {
         // Exact host:port entries of private endpoints this workstation may reach (not secret); reported back with the runtimes.

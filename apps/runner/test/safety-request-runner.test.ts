@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SAFETY_STATE_FEATURE } from '@aom/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkSeal } from '../src/policy/integrity.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { parseSetupOptions } from '../src/setup/options.ts';
@@ -69,6 +69,29 @@ describe('A6: the runner applies an approved safety.request', () => {
     await run({ change: { kind: 'preset', preset: 'balanced' }, requestedBy: 'Sam', base });
     expect(result()).toMatchObject({ commandId: 'c1', ok: true, result: { ok: false, state: 'stale' } });
     expect(readFileSync(m.file, 'utf8')).toBe(before);
+    expect(sent.filter((s) => s.type === 'safety.state')).toEqual([]);
+  });
+
+  it('a terminal write that lands as the change is written is caught: compare-and-set, nothing overwritten', async () => {
+    const { m, store, sent, run, result } = await runnerOn();
+    const base = safetyHash(store.get());
+    const original = PolicyStore.prototype.update;
+    const spy = vi
+      .spyOn(PolicyStore.prototype, 'update')
+      .mockImplementationOnce(function (this: PolicyStore, change, opts) {
+        // the terminal writes after the runner started on the request and before its own write
+        original.call(new PolicyStore(dirname(m.file)), (p) => ({ ...p, deploy: 'off' }));
+        return original.call(this, change, opts);
+      });
+    try {
+      await run({ change: { kind: 'preset', preset: 'balanced' }, requestedBy: 'Sam', base });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result()).toMatchObject({ ok: true, result: { ok: false, state: 'stale' } });
+    const after = new PolicyStore(dirname(m.file)).get();
+    expect(after.deploy).toBe('off');
+    expect(after.trustProfile).toBeUndefined();
     expect(sent.filter((s) => s.type === 'safety.state')).toEqual([]);
   });
 

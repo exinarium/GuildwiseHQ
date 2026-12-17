@@ -20,6 +20,16 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 
 const dayBefore = (ctx: Ctx) => new Date(ctx.clock.now().getTime() - 24 * 60 * 60_000);
 
+/**
+ * A request whose command was never delivered in time (the runner dropped before it got it, or it was handed out again
+ * after a drop and then expired): the runner does not hold it, so it no longer waits. Decided when read, like the passkey
+ * relays; a late answer from the runner still ends the row. `r` is workstation_safety_requests, `$3` is now.
+ */
+const UNDELIVERED = `EXISTS (SELECT 1 FROM runner_commands rc WHERE rc.id = r.command_id AND rc.status = 'pending'
+                             AND rc.expires_at IS NOT NULL AND rc.expires_at <= $3)`;
+// undrawn
+export const NOT_DELIVERED = 'The computer did not get this in time. Nothing changed.';
+
 async function ownWorkstation(ctx: Ctx, user: AuthSession['user'], workstationId: string) {
   const w = await one<{ name: string; user_id: string }>(
     ctx.pool,
@@ -41,8 +51,9 @@ export async function relaySafetyRequest(
     throw conflict('workstation_offline', `${w.name} is offline. Nothing changed.`);
   const open = await one(
     ctx.pool,
-    `SELECT 1 FROM workstation_safety_requests WHERE workstation_id=$1 AND status='sent' AND created_at > $2`,
-    [workstationId, dayBefore(ctx)],
+    `SELECT 1 FROM workstation_safety_requests r
+      WHERE r.workstation_id=$1 AND r.status='sent' AND r.created_at > $2 AND NOT ${UNDELIVERED}`,
+    [workstationId, dayBefore(ctx), ctx.clock.now()],
   );
   if (open) throw conflict('safety_request_open', `${w.name} is already waiting for its approval passkey.`);
   const commandId = await enqueueRunnerCommand(
@@ -124,12 +135,14 @@ export async function workstationSafety(
     status: string;
     reason: string | null;
     created_at: Date;
+    undelivered: boolean;
   }>(
     ctx.pool,
-    `SELECT id, change, status, reason, created_at FROM workstation_safety_requests
-      WHERE workstation_id=$1 AND created_at > $2
-      ORDER BY created_at DESC LIMIT 1`,
-    [workstationId, dayBefore(ctx)],
+    `SELECT r.id, r.change, r.status, r.reason, r.created_at, (r.status = 'sent' AND ${UNDELIVERED}) AS undelivered
+       FROM workstation_safety_requests r
+      WHERE r.workstation_id=$1 AND r.created_at > $2
+      ORDER BY r.created_at DESC LIMIT 1`,
+    [workstationId, dayBefore(ctx), ctx.clock.now()],
   );
   const change = req ? SafetyChangeSchema.safeParse(req.change) : null;
   return {
@@ -139,8 +152,10 @@ export async function workstationSafety(
         ? {
             id: req.id,
             change: change.data,
-            status: req.status as NonNullable<WorkstationSafetyResponse['request']>['status'],
-            reason: req.reason,
+            status: req.undelivered
+              ? 'expired'
+              : (req.status as NonNullable<WorkstationSafetyResponse['request']>['status']),
+            reason: req.undelivered ? NOT_DELIVERED : req.reason,
             createdAt: new Date(req.created_at).toISOString(),
           }
         : null,
