@@ -3698,7 +3698,6 @@ export class Runner {
     }));
   }
 
-  /** The clone with this catalog key (a path relative to a repoRoot), as last scanned. */
   /**
    * `repo.inspect`: reads a folder in the same lock and tool box as `planEnv`. Read-only: only the tools' own checks
    * run; nothing is installed.
@@ -3718,6 +3717,7 @@ export class Runner {
     );
   }
 
+  /** The clone with this catalog key (a path relative to a repoRoot), as last scanned. */
   private async findLocal(localKey: string): Promise<{ localPath: string } | undefined> {
     const match = (r: ScannedRepo) => r.localKey === localKey;
     let found = this.catalog.find(match);

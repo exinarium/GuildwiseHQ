@@ -56,7 +56,13 @@ export function sectionSummaries(
           : W.W_REPO_EXISTING_SUMMARY;
   const crew = planCrewPreset(plan.crew.preset);
   return {
-    built: bw ? `${bw.name} · ${bw.tag}` : plan.inspection ? B.B_NOT_RECOGNISED : plan.builtWith.chosen,
+    built: bw
+      ? `${bw.name} · ${bw.tag}`
+      : insp?.recognised
+        ? `${B.B_FOUND}: ${insp.stacks.map((s) => s.name).join(' / ')}`
+        : insp
+          ? B.B_NOT_RECOGNISED
+          : plan.builtWith.chosen,
     code,
     team: crew ? crewSummary(crew, crewOver) : plan.crew.preset,
     tools: tools.length

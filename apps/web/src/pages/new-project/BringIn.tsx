@@ -2,7 +2,7 @@
  * "I already have code" on `/new`: pick a repository, wait while the computer reads it, then open the same plan screen
  * with Built with, Code lives in and the tools filled in from what was found. Failed: the reason, "Try again", "Back".
  */
-import type { PlanDraftDto, RepoInspectionCreate } from '@aom/shared';
+import type { PlanDraftDto, RepoInspectionCreate, RepoInspectionDto } from '@aom/shared';
 import { Check, Circle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useMe } from '../../api/queries/auth.ts';
@@ -153,20 +153,35 @@ function Reading({
   const q = useInspection(id);
   const open = useStartPlanDraft();
   const redraft = useRedraftPlan();
+  // Opens the plan once per attempt. A refusal stops here and is shown with "Try again" and "Back";
+  // it is never re-sent on its own (the mutation objects change identity with their state).
   const opened = useRef(false);
+  const [openError, setOpenError] = useState<unknown>(null);
   const i = q.data;
-  useEffect(() => {
-    if (i?.state !== 'done' || opened.current) return;
+  const openPlan = (done: RepoInspectionDto) => {
     opened.current = true;
-    const source = { kind: 'repository' as const, inspectionId: i.id };
+    setOpenError(null);
+    const source = { kind: 'repository' as const, inspectionId: done.id };
     const go = draft
       ? redraft.mutateAsync({ version: draft.version, source })
-      : open.mutateAsync({ source, workstationId: i.workstationId });
-    void go.then(onOpen).catch(() => {
-      opened.current = false;
-    });
-  }, [i, draft, open, redraft, onOpen]);
+      : open.mutateAsync({ source, workstationId: done.workstationId });
+    void go.then(onOpen).catch((err: unknown) => setOpenError(err ?? new Error('failed')));
+  };
+  useEffect(() => {
+    if (i?.state === 'done' && !opened.current) openPlan(i);
+  });
   if (q.isError) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
+  if (openError && i)
+    return (
+      <section className="flex flex-col gap-3 pt-10" data-testid="bring-open-failed">
+        <ErrorBox error={openError} onRetry={() => openPlan(i)} />
+        <div className="flex justify-center">
+          <Button variant="ghost" onClick={onBack} data-testid="bring-open-back">
+            {B.B_BACK}
+          </Button>
+        </div>
+      </section>
+    );
   if (!i) return <Spinner />;
   const computer = i.workstationName || W_THIS_COMPUTER;
   if (i.state === 'failed')

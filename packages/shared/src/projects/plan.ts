@@ -150,8 +150,9 @@ export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
     ctx.addIssue({ code: 'custom', path, message });
   const bw = p.builtWith;
   const insp = p.inspection;
-  if (!bw.pick && (!insp || bw.alternatives.length > 0 || (bw.chosen !== '' && !insp.starterId)))
-    issue(['builtWith', 'pick'], 'a stack is needed');
+  // An inspected repository no catalogue rule named has no pick; the user may still
+  // choose any stack themselves under "I know what I want".
+  if (!bw.pick && (!insp || bw.alternatives.length > 0)) issue(['builtWith', 'pick'], 'a stack is needed');
   if (bw.pick && bw.alternatives.length !== 2)
     issue(['builtWith', 'alternatives'], 'two alternatives needed');
   const ids = bw.pick ? [bw.pick.id, ...bw.alternatives.map((a) => a.id)] : [];

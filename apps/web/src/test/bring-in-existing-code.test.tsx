@@ -79,19 +79,28 @@ const inspection = (over: Partial<RepoInspectionDto>): RepoInspectionDto => ({
 
 let current: PlanDraftDto | null = null;
 let inspected: RepoInspectionDto = inspection({});
+let refuseOpen = false;
 const fetchMock = vi.fn();
 
 beforeEach(() => {
   current = null;
   inspected = inspection({});
+  refuseOpen = false;
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0] as string;
     const method = init?.method ?? 'GET';
     if (path === '/api/project-plan' && method === 'GET')
       return current ? json(current) : new Response(null, { status: 204 });
     if (path === '/api/project-plan' && method === 'POST') {
+      if (refuseOpen)
+        return json({ error: { code: 'plan_draft_exists', message: 'A plan is already open.' } }, 409);
       current = readyDraft(NEXT);
       return json(current, 201);
+    }
+    if (path === '/api/project-plan' && method === 'PUT' && current) {
+      const body = JSON.parse(String(init?.body)) as { plan: PlanDraftDto['plan'] };
+      current = { ...current, version: current.version + 1, plan: body.plan };
+      return json(current);
     }
     if (path === '/api/repo-inspections' && method === 'POST') return json(inspected, 201);
     if (path.startsWith('/api/repo-inspections/')) return json(inspected);
@@ -171,6 +180,39 @@ describe('bring in existing code: the plan screen', () => {
     expect(within(view).queryByTestId('plan-found')).toBeNull();
     expect(within(view).queryAllByRole('radio', { name: /./ }).length).toBe(0);
   });
+
+  it('lets the user choose the stack themselves on an unknown stack, and saves it', async () => {
+    current = readyDraft(UNKNOWN);
+    mount();
+    const view = await screen.findByTestId('plan-view');
+    await userEvent.click(within(view).getByTestId('plan-toggle-built'));
+    await userEvent.selectOptions(within(view).getByTestId('plan-built-any'), 'django');
+    await userEvent.click(within(view).getByTestId('plan-toggle-built'));
+    await waitFor(() => expect(within(view).queryByTestId('plan-built-any')).toBeNull());
+    const put = fetchMock.mock.calls.find(
+      ([u, i]) => String(u) === '/api/project-plan' && (i as RequestInit).method === 'PUT',
+    );
+    expect(put).toBeDefined();
+    const sent = JSON.parse(String((put?.[1] as RequestInit | undefined)?.body)) as {
+      plan: PlanDraftDto['plan'];
+    };
+    expect(sent.plan?.builtWith.chosen).toBe('django');
+    expect(within(view).getByTestId('plan-summary-built')).toHaveTextContent('Django');
+  });
+
+  it('names the found runtime in the summary when no starter matched', async () => {
+    current = readyDraft(
+      found({
+        repoName: 'tool',
+        recognised: true,
+        stacks: [{ id: 'go', name: 'Go', evidence: 'go.mod', role: 'runtime' }],
+        tools: [{ id: 'go', name: 'Go', stack: 'go', state: 'present' }],
+      }),
+    );
+    mount();
+    const view = await screen.findByTestId('plan-view');
+    expect(within(view).getByTestId('plan-summary-built')).toHaveTextContent('Found in your repository: Go');
+  });
 });
 
 describe('bring in existing code: picker, waiting and failed', () => {
@@ -236,5 +278,31 @@ describe('bring in existing code: picker, waiting and failed', () => {
       source: { kind: 'repository', inspectionId: ID(2) },
       workstationId: WS,
     });
+  });
+
+  it('shows a refused open once, with Try again and Back, and does not re-send it on its own', async () => {
+    inspected = inspection({ state: 'done', result: NEXT });
+    refuseOpen = true;
+    await pick();
+    const failed = await screen.findByTestId('bring-open-failed');
+    expect(failed).toHaveTextContent('A plan is already open.');
+    const opens = () =>
+      fetchMock.mock.calls.filter(
+        ([u, i]) => String(u) === '/api/project-plan' && (i as RequestInit).method === 'POST',
+      ).length;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(opens()).toBe(1);
+    refuseOpen = false;
+    await userEvent.click(within(failed).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByTestId('plan-view')).toBeInTheDocument();
+    expect(opens()).toBe(2);
+  });
+
+  it('goes back to the picker from a refused open', async () => {
+    inspected = inspection({ state: 'done', result: NEXT });
+    refuseOpen = true;
+    await pick();
+    await userEvent.click(await screen.findByTestId('bring-open-back'));
+    expect(await screen.findByRole('heading', { name: 'Which repository?' })).toBeInTheDocument();
   });
 });

@@ -87,6 +87,37 @@ describe('planFromInspection', () => {
     expect(ProjectPlanSchema.safeParse(r.plan).success).toBe(true);
   });
 
+  it('lets the user choose a stack themselves on an unknown-stack plan', () => {
+    const r = planFromInspection({
+      result: result({ repoName: 'mystery', recognised: false }),
+      remote: null,
+      workstationId: WS,
+      takenKeys: [],
+    });
+    if (!r.ok) throw new Error(r.reason);
+    const chosen = withBuiltWith(r.plan, 'django');
+    expect(chosen.builtWith.chosen).toBe('django');
+    expect(chosen.tools.length).toBeGreaterThan(0);
+    expect(chosen.tools.map((t) => t.id)).toContain('python');
+    expect(ProjectPlanSchema.safeParse(chosen).success).toBe(true);
+  });
+
+  it('lets the user choose a stack when the runtime was found but no starter', () => {
+    const r = planFromInspection({
+      result: result({
+        recognised: true,
+        stacks: [{ id: 'go', name: 'Go', evidence: 'go.mod', role: 'runtime' }],
+        tools: [{ id: 'go', name: 'Go', stack: 'go', state: 'present', version: '1.23' }],
+      }),
+      remote: null,
+      workstationId: WS,
+      takenKeys: [],
+    });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.plan.builtWith.pick).toBeNull();
+    expect(ProjectPlanSchema.safeParse(withBuiltWith(r.plan, 'nextjs')).success).toBe(true);
+  });
+
   it('ignores a starter the catalogue does not have', () => {
     const r = planFromInspection({
       result: result({
