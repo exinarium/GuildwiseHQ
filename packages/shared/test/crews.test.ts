@@ -1,43 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   type AiSeats,
-  aiSeatsOf,
   BUILTIN_ROLES,
   CREW_PRESETS,
   crewPreset,
   HireCrewRequestSchema,
-  type RuntimeInfo,
   seatCheck,
 } from '../src/index.ts';
-
-const claude = (
-  accounts: Array<{ key?: string; email?: string; plan?: string; source?: string; login?: string }>,
-): RuntimeInfo =>
-  ({
-    id: 'claude-code',
-    version: '1',
-    available: true,
-    capabilities: [],
-    accounts: accounts.map((a, i) => ({
-      key: a.key ?? `acct${i}`,
-      main: i === 0,
-      source: a.source ?? 'default',
-      email: a.email,
-      plan: a.plan,
-      login: a.login ?? 'ok',
-      usage: 'ok',
-    })),
-  }) as RuntimeInfo;
-
-const rt = (id: string, extra: Partial<RuntimeInfo> = {}): RuntimeInfo => ({
-  id,
-  version: '1',
-  available: true,
-  capabilities: [],
-  ...extra,
-});
-
-const ws = (runtimes: RuntimeInfo[], id = 'w1', status = 'active') => ({ id, status, runtimes });
 
 describe('crew presets', () => {
   it('has the three crews with their words, sizes and seat needs', () => {
@@ -88,53 +57,5 @@ describe('seatCheck', () => {
   it('never warns when the seat count is not known', () => {
     for (const s of [{ state: 'unknown' }, { state: 'none' }, { state: 'waiting' }] as AiSeats[])
       expect(seatCheck(crewPreset('full'), s)).toBe('unknown');
-  });
-});
-
-describe('aiSeatsOf', () => {
-  it('sizes one Claude Max account at three', () => {
-    expect(aiSeatsOf([ws([claude([{ email: 'a@x.io', plan: 'claude_max' }])])])).toEqual({
-      state: 'known',
-      seats: 3,
-      label: 'Claude',
-    });
-  });
-  it('counts the same account on two computers once', () => {
-    const r = claude([{ email: 'a@x.io', plan: 'claude_max' }]);
-    expect(aiSeatsOf([ws([r], 'w1'), ws([r], 'w2')])).toMatchObject({ state: 'known', seats: 3 });
-  });
-  it('adds accounts of different providers and calls the label AI', () => {
-    expect(aiSeatsOf([ws([claude([{ email: 'a@x.io', plan: 'claude_max' }]), rt('codex')])])).toEqual({
-      state: 'known',
-      seats: 5,
-      label: 'AI',
-    });
-  });
-  it('sizes an API key at four', () => {
-    expect(aiSeatsOf([ws([claude([{ source: 'api_key' }])])])).toEqual({
-      state: 'known',
-      seats: 4,
-      label: 'An API key',
-    });
-  });
-  it('is unknown for a plan it cannot size, even beside a known one', () => {
-    expect(aiSeatsOf([ws([claude([{ email: 'a@x.io' }])])])).toEqual({ state: 'unknown' });
-    expect(aiSeatsOf([ws([claude([{ email: 'a@x.io', plan: 'mystery' }]), rt('codex')])])).toEqual({
-      state: 'unknown',
-    });
-  });
-  it('is none without a usable sign-in', () => {
-    expect(aiSeatsOf([])).toEqual({ state: 'none' });
-    expect(aiSeatsOf([ws([claude([{ email: 'a@x.io', plan: 'claude_max', login: 'expired' }])])])).toEqual({
-      state: 'none',
-    });
-    expect(aiSeatsOf([ws([rt('codex', { auth: 'expired' })])])).toEqual({ state: 'none' });
-    expect(aiSeatsOf([ws([claude([{ plan: 'claude_max', email: 'a@x.io' }])], 'w1', 'revoked')])).toEqual({
-      state: 'none',
-    });
-  });
-  it('counts a limited runtime', () => {
-    const r = claude([{ email: 'a@x.io', plan: 'claude_team' }]);
-    expect(aiSeatsOf([ws([{ ...r, usage: 'limited', available: false }])])).toMatchObject({ seats: 3 });
   });
 });

@@ -1,7 +1,5 @@
 import { z } from 'zod';
 import { AgentDtoSchema } from '../api/agents.ts';
-import { CODEX_RUNTIME, GEMINI_RUNTIME } from '../models/runtimes.ts';
-import type { RuntimeInfo } from '../protocol/runner.ts';
 
 /**
  * The three preset crews (GW2-01-SPEC section 5): the one definition the server, the web app and the terminal read.
@@ -191,72 +189,4 @@ export function seatCheck(crew: CrewPreset, seats: AiSeats): SeatCheck {
   return crew.seatNeed > seats.seats ? 'over' : 'fits';
 }
 
-/** Default agents at once per AI plan (2.0 design set); one table, to be replaced by the operator's table. */
-export const AI_PLAN_SEATS = {
-  claudePlans: { claude_pro: 3, claude_max: 3, claude_team: 3, claude_enterprise: 3 } as Record<
-    string,
-    number
-  >,
-  claudeApiKey: 4,
-  codex: 2,
-  gemini: 2,
-} as const;
-
-const CLAUDE_RUNTIME_ID = 'claude-code';
-
-interface SeatAccount {
-  dedupe: string;
-  seats: number | null;
-  label: string;
-}
-
-/**
- * Seats from the runtimes the user's computers report. Reads metadata only (no sign-in is known here). Accounts add up,
- * computers do not: the same account on two computers counts once. Any usable account that cannot be sized gives
- * `unknown`, never a partial sum.
- */
-export function aiSeatsOf(
-  workstations: ReadonlyArray<{ id?: string; status: string; runtimes: RuntimeInfo[] }>,
-): Exclude<AiSeats, { state: 'waiting' }> {
-  const found = new Map<string, SeatAccount>();
-  workstations.forEach((w, wi) => {
-    if (w.status !== 'active') return;
-    const wid = w.id ?? String(wi);
-    for (const rt of w.runtimes) {
-      if (rt.id === CLAUDE_RUNTIME_ID) {
-        if (rt.accounts) {
-          for (const a of rt.accounts) {
-            if (a.login !== 'ok') continue;
-            const seats =
-              a.source === 'api_key'
-                ? AI_PLAN_SEATS.claudeApiKey
-                : a.plan
-                  ? (AI_PLAN_SEATS.claudePlans[a.plan] ?? null)
-                  : null;
-            const dedupe = a.email ? `${rt.id}|${a.email.toLowerCase()}` : `${wid}|${rt.id}|${a.key}`;
-            found.set(dedupe, { dedupe, seats, label: a.source === 'api_key' ? 'An API key' : 'Claude' });
-          }
-        } else if (rt.available && rt.auth !== 'expired') {
-          const dedupe = `${wid}|${rt.id}`;
-          found.set(dedupe, { dedupe, seats: null, label: 'Claude' });
-        }
-      } else if (rt.id === CODEX_RUNTIME || rt.id === GEMINI_RUNTIME) {
-        if (!rt.available || rt.auth === 'expired') continue;
-        const codex = rt.id === CODEX_RUNTIME;
-        // The runner reports no account for these: one sign-in per provider, however many computers show it.
-        found.set(rt.id, {
-          dedupe: rt.id,
-          seats: codex ? AI_PLAN_SEATS.codex : AI_PLAN_SEATS.gemini,
-          label: codex ? 'ChatGPT' : 'Gemini',
-        });
-      }
-    }
-  });
-  const all = [...found.values()];
-  if (all.length === 0) return { state: 'none' };
-  if (all.some((a) => a.seats === null)) return { state: 'unknown' };
-  const seats = all.reduce((n, a) => n + (a.seats ?? 0), 0);
-  const labels = new Set(all.map((a) => a.label));
-  return { state: 'known', seats, label: labels.size === 1 ? [...labels][0]! : 'AI' };
-}
 export * from './capacity.ts';

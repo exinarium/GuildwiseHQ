@@ -65,6 +65,7 @@ import { changeOrgFolder, ORG_ID_RE } from './org-folder.ts';
 import {
   exportPairingProof,
   NEW_WORKSTATION_CONSEQUENCES,
+  pairCredential,
   pairWithServer,
   parseOfficeFlags,
   RelinkRefusedError,
@@ -163,7 +164,8 @@ function pairingPaths(opts: { dataDir?: string; pairing?: string }) {
 
 async function pair(opts: {
   server: string;
-  code: string;
+  code?: string;
+  linkTokenStdin?: boolean;
   name?: string;
   dataDir?: string;
   mock?: boolean;
@@ -177,8 +179,17 @@ async function pair(opts: {
   const office = parseOfficeFlags(opts);
   if (office && platform() !== 'win32')
     throw new Error('Office work only is for Windows PCs that cannot run the Linux feature.');
+  const credential = await pairCredential(opts, async () => {
+    const { createInterface } = await import('node:readline');
+    const rl = createInterface({ input: process.stdin });
+    for await (const line of rl) {
+      rl.close();
+      return line;
+    }
+    return '';
+  });
   const body = RunnerPairRequestSchema.parse({
-    code: opts.code,
+    ...credential,
     name,
     platform: platform(),
     hostname: hostname(),
@@ -194,7 +205,7 @@ async function pair(opts: {
     out = await pairWithServer({
       root,
       server: opts.server,
-      code: opts.code,
+      ...('code' in credential ? { code: credential.code } : {}),
       name,
       body,
       mock: mockEnabled(opts.mock),
@@ -1774,7 +1785,11 @@ export function buildProgram(): Command {
       'pair this machine with a server using a code from the Workstations page; an already paired machine gets an additional pairing',
     )
     .requiredOption('--server <url>', 'server URL, e.g. https://aom.example.com')
-    .requiredOption('--code <code>', 'pairing code XXXX-XXXX')
+    .option('--code <code>', 'pairing code XXXX-XXXX')
+    .option(
+      '--link-token-stdin',
+      "read a download link's token (gwpl_...) from stdin instead of --code; it is never shown",
+    )
     .option('--name <name>', 'workstation name (default: hostname)')
     .option('--mock', 'enable the mock runtime (CI and development)')
     .option(

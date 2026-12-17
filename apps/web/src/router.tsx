@@ -14,6 +14,7 @@ import { ext } from './extension/index.ts';
 import { RELEASES_PATH } from './lib/paths.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Agents } from './pages/Agents.tsx';
+import { AiPlans } from './pages/AiPlans.tsx';
 import { Archive } from './pages/Archive.tsx';
 import { Automations } from './pages/Automations.tsx';
 import { AiSignIn } from './pages/ai-signin/AiSignIn.tsx';
@@ -50,6 +51,7 @@ import { Journeys } from './pages/Journeys.tsx';
 import { Ledger } from './pages/Ledger.tsx';
 import { Login } from './pages/Login.tsx';
 import { Metrics } from './pages/Metrics.tsx';
+import { NewProject } from './pages/new-project/NewProject.tsx';
 import { OrgChartPage } from './pages/OrgChart.tsx';
 import { OrgDesigner } from './pages/OrgDesigner.tsx';
 import { OrgProviders } from './pages/OrgProviders.tsx';
@@ -62,6 +64,7 @@ import { PlatformTeamDesk } from './pages/PlatformTeamDesk.tsx';
 import { ProjectEnvironments } from './pages/ProjectEnvironments.tsx';
 import { ProjectSettings } from './pages/ProjectSettings.tsx';
 import { Projects } from './pages/Projects.tsx';
+import { PlatformAiPlans } from './pages/platform/PlatformAiPlans.tsx';
 import { PlatformApiKeys } from './pages/platform/PlatformApiKeys.tsx';
 import { PlatformAudit } from './pages/platform/PlatformAudit.tsx';
 import { PlatformBlog } from './pages/platform/PlatformBlog.tsx';
@@ -171,6 +174,7 @@ export const routes = [
       { path: '/cards/new', element: <CardNew /> },
       { path: '/cards/:ref', element: <CardDetail /> },
       { path: '/projects', element: <Projects /> },
+      { path: '/new', element: <NewProject /> },
       { path: '/projects/:id/settings', element: <ProjectSettings /> },
       { path: '/team', element: <Team /> },
       { path: '/agents', element: <Agents /> },
@@ -187,6 +191,7 @@ export const routes = [
       { path: '/workstations/:id/approvals', element: <WorkstationApprovals /> },
       { path: '/integrations', element: <IntegrationsIndex /> },
       { path: '/start/ai', element: <AiSignIn /> },
+      { path: '/ai/plans', element: <AiPlans /> },
       { path: '/settings', element: <Settings /> },
       { path: '/settings/vaults', element: <Vaults /> },
       { path: '/settings/tools', element: <SettingsTools /> },
@@ -258,6 +263,7 @@ export const routes = [
           { path: '/platform/api-keys', element: <PlatformApiKeys /> },
           { path: '/platform/runners', element: <PlatformRunners /> },
           { path: '/platform/security', element: <PlatformSecurity /> },
+          { path: '/platform/ai-plans', element: <PlatformAiPlans /> },
           { path: '/platform/team', element: <PlatformTeam /> },
           { path: '/platform/inbound', element: <PlatformInbound /> },
           { path: '/platform/audit', element: <PlatformAudit /> },

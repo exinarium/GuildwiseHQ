@@ -537,6 +537,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'board-and-cards#editing-a-card',
   },
+  '/new': {
+    title: 'A project from one sentence',
+    intro:
+      'Describe what you want in one sentence. Ada drafts the plan on your own computer, and you check and change it before anything is created.',
+    controls: [
+      {
+        name: 'Draft the plan',
+        text: 'Sends your sentence, or the starting point you picked, to Ada on your computer. If it is too vague, she asks a question that starts with "I need to know".',
+      },
+      {
+        name: 'Plan sections',
+        text: 'Built with, Code lives in, Team, Tools, Where it runs and First cards. Click a section to change it and again to save; a wrong name or key is refused with a message.',
+      },
+      {
+        name: 'Start the project',
+        text: 'Creates the project from the plan. Until then nothing is created, and the draft with your changes is kept when you leave or reload.',
+      },
+    ],
+    article: 'projects',
+  },
   '/projects': {
     title: 'Projects',
     intro:
@@ -1186,6 +1206,18 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'workstations-and-installer#passkeys',
+  },
+  '/ai/plans': {
+    title: 'What each plan allows',
+    intro:
+      'Each AI company has its own rules about using a personal plan for automated work. This page lists each company’s plans and how many agents each runs at once.',
+    controls: [
+      {
+        name: 'Agents at once',
+        text: 'How many agents the plan runs at once, from the table the platform administrator keeps.',
+      },
+    ],
+    article: 'ai-runtimes#agents-at-once',
   },
   '/integrations': {
     title: 'Integrations',
@@ -2306,6 +2338,19 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'workstations-and-installer#runner-updates',
+  },
+  '/platform/ai-plans': {
+    title: 'AI plans',
+    intro:
+      'How many agents each AI plan runs at once. Users see these numbers on the AI screen, the Team page and the project plan.',
+    controls: [
+      {
+        name: 'Agents at once',
+        text: 'A whole number from 1 to 50 per plan. Save applies it everywhere after a refresh.',
+      },
+      { name: 'Reset to default', text: 'Puts the number back to the one that ships with the release.' },
+    ],
+    article: 'ai-runtimes#agents-at-once',
   },
   '/platform/security': {
     title: 'Security',

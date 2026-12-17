@@ -19,6 +19,8 @@ import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { writeResearchIndex } from '../commands/convert.ts';
 import { onMergeLanded, seedProjectGraphsOfProject } from '../commands/graph.ts';
 import { dispatchOrgGraph } from '../commands/org-graph.ts';
+import { failPlanDraftsOffline } from '../commands/project-plan.ts';
+import { failInspectionsOfWorkstation } from '../commands/repo-inspections.ts';
 import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
@@ -151,10 +153,13 @@ export class RunnerGateway {
       const gone = conn as RunnerConn | null;
       if (gone) void ctx.services.webhookRelay.disconnected(gone);
       if (gone) ctx.services.commitProbe.onDisconnect(gone.workstationId);
+      if (gone) void failInspectionsOfWorkstation(ctx, gone.workstationId).catch(() => undefined);
       if (gone) ctx.services.ciSourceRead.onDisconnect(gone.workstationId);
       if (gone) ctx.services.ciLog.onDisconnect(gone.workstationId);
       if (gone) ctx.services.storage.onDisconnect(gone.workstationId);
       if (gone) ctx.services.direct.onDisconnect(gone.workstationId);
+      // Plan drafts waiting for Ada on this computer fail as "offline" (the user sees Try again).
+      if (gone) void failPlanDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
       chain = chain.then(async () => {
         const c = conn as RunnerConn | null;
         if (!c || this.closing) return;

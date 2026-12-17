@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leastBusyComputer } from '../components/team/defaults.ts';
 import { Team } from '../pages/Team.tsx';
+import { fakeAiCapacity } from './ai-capacity-fake.ts';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const USER = ID(1);
@@ -245,6 +246,7 @@ beforeEach(() => {
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0];
     if (path === '/api/workstations') return json({ workstations: stations });
+    if (path === '/api/ai-capacity') return json(fakeAiCapacity(stations as never));
     if (path === '/api/hr/board') {
       if (boardFails) return json({ error: { code: 'boom', message: 'The board is down' } }, 500);
       return json({ windowDays: 30, agents: hrAgents, recommendations: [], roleUpdates: [] });

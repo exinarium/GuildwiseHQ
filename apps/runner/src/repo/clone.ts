@@ -21,6 +21,7 @@ import { ensureLocalBranch } from '../git/local-branch.ts';
 import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
 import { httpsRetryFor } from '../git/submodule-https-retry.ts';
 import type { Executor } from '../toolchain/exec.ts';
+import { RemoteAccess } from './remote-access.ts';
 
 /** `https://github.com/acme/My-App.git` -> `My-App`; null when nothing safe is left. */
 export function dirNameFromUrl(url: string): string | null {
@@ -101,33 +102,13 @@ export class RepoCloner {
     return job;
   }
 
-  /** The credential for the repository's host: its forge adapter's (gh login, saved token), else gh's login for https. */
-  private async authFor(url: string, forge?: RepoClonePayload['forge']): Promise<GitAuth | null> {
-    const env = this.deps.forge?.();
-    // An ssh remote uses this workstation's key (GIT_SSH_COMMAND), never a token.
-    const viaSsh = sshGitAuth(env?.ssh, url);
-    if (viaSsh) return viaSsh;
-    if (isSshRemote(url)) return null;
-    if (env) {
-      const hit = forgeForUrl(env, url, forge);
-      if (hit && hit.forge.kind !== 'git') {
-        const a = await hit.forge.gitAuth(url);
-        return a.args.length || Object.keys(a.env).length ? a : null;
-      }
-    }
-    if (!/^https?:\/\//.test(url)) return null;
-    const host = new URL(url).host;
-    return {
-      args: [
-        '-c',
-        `credential.https://${host}.helper=`,
-        '-c',
-        `credential.https://${host}.helper=${privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`}`,
-        // the limit check of the runner's helper needs the repository path
-        ...(privateGhFor(host) ? ['-c', `credential.https://${host}.useHttpPath=true`] : []),
-      ],
-      env: {},
-    };
+  /** The shared way to reach a remote with this computer's own access (also used by the repository inspection). */
+  private get access(): RemoteAccess {
+    return new RemoteAccess(this.deps);
+  }
+
+  private authFor(url: string, forge?: RepoClonePayload['forge']): Promise<GitAuth | null> {
+    return this.access.authFor(url, forge);
   }
 
   /** Fills the submodules of a new clone; '' when there are none or all filled, else a sentence for `detail`. */
@@ -157,34 +138,11 @@ export class RepoCloner {
   }
 
   private git(args: string[], cwd?: string, timeoutMs = 600_000, env: Record<string, string> = {}) {
-    return this.deps.exec.run('git', hardenedGitArgs(args), {
-      ...(cwd ? { cwd } : {}),
-      timeoutMs,
-      env: { ...GIT_HARDEN_ENV, ...env },
-    });
+    return this.access.git(args, cwd, timeoutMs, env);
   }
 
-  /** `exists` plus the credential that was needed (null: none). */
-  private async probe(
-    url: string,
-    forge?: RepoClonePayload['forge'],
-  ): Promise<{ exists: boolean; auth: GitAuth | null; error: string }> {
-    if (isSshRemote(url)) {
-      // ssh would ask about an unknown host key on a terminal there is none of: always go through the pinned known_hosts.
-      const a = await this.authFor(url, forge);
-      const r = await this.git([...(a?.args ?? []), 'ls-remote', '--', url], undefined, 60_000, a?.env);
-      return r.exitCode === 0
-        ? { exists: true, auth: a, error: '' }
-        : { exists: false, auth: null, error: (r.stderr || r.stdout).trim().slice(0, 400) };
-    }
-    const plain = await this.git(['ls-remote', '--', url], undefined, 60_000);
-    if (plain.exitCode === 0) return { exists: true, auth: null, error: '' };
-    const auth = await this.authFor(url, forge);
-    if (auth) {
-      const viaAuth = await this.git([...auth.args, 'ls-remote', '--', url], undefined, 60_000, auth.env);
-      if (viaAuth.exitCode === 0) return { exists: true, auth, error: '' };
-    }
-    return { exists: false, auth: null, error: (plain.stderr || plain.stdout).trim().slice(0, 400) };
+  private probe(url: string, forge?: RepoClonePayload['forge']) {
+    return this.access.probe(url, forge);
   }
 
   /** Makes the project's working branch exist locally (tracking origin). Never throws; returns text for `detail`. */

@@ -276,14 +276,16 @@ describe('Sign in to your AI', () => {
 
   it('done with a key: "Key ending" and never the key', () => {
     render(
-      <MemoryRouter>
-        <Done
-          provider="claude"
-          status={st('claude-code', 'connected', { method: 'api_key', keyEnding: '9f2c' })}
-          computer="Sam’s PC"
-          onAnother={() => undefined}
-        />
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <Done
+            provider="claude"
+            status={st('claude-code', 'connected', { method: 'api_key', keyEnding: '9f2c' })}
+            computer="Sam’s PC"
+            onAnother={() => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     expect(screen.getByText(DRAWN.signedInTitle('Claude'))).toBeInTheDocument();
     expect(screen.getByText('Key ending 9f2c · on Sam’s PC')).toBeInTheDocument();

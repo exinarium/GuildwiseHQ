@@ -46,6 +46,17 @@ export const workstationEvents = [
     'WorkstationAccountSharingSet',
     z.object({ workstationId: Id, allow: z.boolean(), changedBy: Id }),
   ),
+  /** The computer's owner chose the AI plan of an account whose plan the computer cannot read (null: forgotten). */
+  defineEvent(
+    'WorkstationAiPlanChosen',
+    z.object({
+      workstationId: Id,
+      scope: z.enum(['claude-code', 'codex', 'gemini']),
+      account: z.string().max(32),
+      planId: z.string().max(60).nullable(),
+      changedBy: Id,
+    }),
+  ),
   defineEvent('WorkstationRenamed', z.object({ workstationId: Id, name: z.string().min(1) })),
   /** `signed_required`: unlinked by the signed-runner sweep (R21) because it has no valid signed-release proof. */
   defineEvent(

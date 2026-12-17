@@ -12,6 +12,7 @@ import {
   useSendSessionInput,
   useWorkstationIntegrations,
 } from '../../api/queries/integrations.ts';
+import { AccountCapacity } from '../../components/ai-capacity/AccountCapacity.tsx';
 import { Button, TextInput } from '../../components/ui.tsx';
 import { sealIntegration } from '../../lib/runner-seal.ts';
 import { newId } from '../../lib/secure.ts';
@@ -25,6 +26,8 @@ import {
   signInMethodOf,
 } from './flow.ts';
 import { DRAWN, PROVIDER_NAMES, type ProviderId, RUNTIME_NAMES, UNDRAWN } from './words.ts';
+
+const SCOPE_OF = { claude: 'claude-code', chatgpt: 'codex', gemini: 'gemini' } as const;
 
 const safeUrl = (raw: string | undefined): string | null => {
   if (!raw) return null;
@@ -163,6 +166,7 @@ export function AiSignInScreen({
     case 'done':
       return (
         <Done
+          workstationId={workstationId}
           provider={phase.provider}
           status={phase.status ?? mainStatus(statuses, phase.provider) ?? null}
           computer={computer}
@@ -261,7 +265,7 @@ function Idle({
       {error && <p role="alert">{error}</p>}
       <p className="text-sm">
         {DRAWN.rules}{' '}
-        <Link to="/help/ai-runtimes" className="underline">
+        <Link to="/ai/plans" className="underline">
           {DRAWN.seePlans}
         </Link>
       </p>
@@ -478,11 +482,13 @@ function KeyDialog({
 }
 
 export function Done({
+  workstationId,
   provider,
   status,
   computer,
   onAnother,
 }: {
+  workstationId?: string;
   provider: ProviderId;
   status: IntegrationStatus | null;
   computer: string;
@@ -505,7 +511,7 @@ export function Done({
         </span>
         <span className="text-sm">{DRAWN.signedIn}</span>
       </div>
-      {/* capacity block ("Room for about N agents at once"): a later change */}
+      <AccountCapacity scope={SCOPE_OF[provider]} workstationId={workstationId} />
       <div className="flex gap-2">
         <Link to="/integrations" className="rounded bg-black px-3 py-2 text-white">
           {DRAWN.next}

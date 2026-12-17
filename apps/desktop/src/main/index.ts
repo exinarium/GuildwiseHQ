@@ -1,16 +1,28 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { WIN_SETUP_TEXT, type WinFacts } from '@aom/shared';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  ipcMain,
+  Menu,
+  nativeImage,
+  safeStorage,
+  shell,
+  Tray,
+} from 'electron';
 import { AppApiClient, appLinkPath, parseAppLink, pickAppLink } from '../core/app-api-client.ts';
 import { serverConfig, updateServer } from '../core/build-config.ts';
 import { Controller, type ControllerState } from '../core/controller.ts';
 import {
   type Command,
   elevate,
+  elevatedCommand,
   type OsKind,
   privileged,
   WSL_DISTRO,
@@ -31,9 +43,35 @@ import {
   urlHandlerEntry,
 } from '../core/link-pairing.ts';
 import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState } from '../core/service.ts';
+import {
+  forgetSetupState,
+  type LinkCrypto,
+  type SetupStateStore,
+  saveSetupState,
+  takeSetupState,
+} from '../core/setup-state.ts';
 import { trayModel } from '../core/tray-model.ts';
 import { DESKTOP_VERSION } from '../core/update/trust.ts';
 import type { UpdateView } from '../core/update/updater.ts';
+import { armResumeCommand, disarmResumeCommand, isResumeStart } from '../core/win-resume.ts';
+import {
+  CONTINUE_TIMEOUT_MS,
+  PREFLIGHT_TIMEOUT_MS,
+  phaseCommand,
+  phaseResult,
+  phaseStdin,
+  preflightFacts,
+  type WinScriptPhase,
+} from '../core/win-script.ts';
+import {
+  elevateWindowsAdmin,
+  isAdminStart,
+  runAdminFix,
+  WINDOWS_ADMIN_FIXES,
+  windowsDir,
+} from '../core/windows-admin.ts';
+import { WindowsFlow, type WinReport } from '../core/windows-flow.ts';
+import type { WinAction } from '../core/windows-setup.ts';
 import { WORDS } from '../core/words.ts';
 import { startUpdates } from './updates.ts';
 
@@ -127,19 +165,239 @@ async function windowsLink(): Promise<boolean> {
   return true;
 }
 
-const controller = new Controller({
-  os,
-  adminTool: ADMIN_TOOL,
-  elevate: (cmd, prompt) => privileged(os, run, cmd, prompt, ADMIN_TOOL),
-  ...(os === 'win32' ? { link: windowsLink } : {}),
-  readService,
-  openUrl: (url) => shell.openExternal(url),
-  api: apiClient,
-  prepareInstall,
-  readProgress: (name) => readFile(progressPath(name), 'utf8').catch(() => ''),
-  onInstalled: startAtLogin,
-  trusted: trustedServers(SERVERS),
+// ---- Windows setup: one prompt, one restart, resume after sign-in ----
+
+/** The server Windows setup runs for: the flow's (the Set up form's or the link's, or the saved one after the restart). */
+const winServer = (): string => windowsFlow.server() || controller.linkServer() || DEFAULT_SERVER;
+
+/** The app itself: the one elevated step and the resume entry start it again. */
+const exePath = (): string => process.execPath;
+
+/** One hidden windows.ps1 phase, unelevated; stdin only for office (the link token). */
+function runPhase(
+  script: string,
+  phase: WinScriptPhase,
+  o: { stdin?: string | null; timeoutMs: number; reason?: 'no_admin' | 'virtualization_off' },
+): Promise<{ exitCode: number | null; stdout: string }> {
+  const cmd = phaseCommand(script, phase, o.reason);
+  return new Promise((resolve) => {
+    const child = spawn(cmd.file, cmd.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let stdout = '';
+    const timer = setTimeout(() => child.kill(), o.timeoutMs);
+    child.stdout.on('data', (b: Buffer) => {
+      if (stdout.length < 4 * 1024 * 1024) stdout += b.toString('utf8');
+    });
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve({ exitCode: 1, stdout });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ exitCode: code, stdout });
+    });
+    child.stdin.end(o.stdin ?? '');
+    app.once('before-quit', () => child.kill());
+  });
+}
+
+/** The app copy of windows.ps1, fetched again for every phase into a fresh folder (it holds no secret). */
+async function fetchWindowsScript(server: string): Promise<string> {
+  const res = await fetch(installerUrl(server, 'win32'));
+  if (!res.ok) throw new Error(`the server answered ${res.status}`);
+  const dir = mkdtempSync(join(tmpdir(), 'guildwise-'));
+  const script = join(dir, 'windows.ps1');
+  writeFileSync(script, await res.text(), { mode: 0o600 });
+  return script;
+}
+
+async function windowsPhase(
+  server: string,
+  phase: WinScriptPhase,
+  o: { stdin?: string | null; timeoutMs: number; reason?: 'no_admin' | 'virtualization_off' },
+) {
+  const script = await fetchWindowsScript(server);
+  try {
+    return await runPhase(script, phase, o);
+  } finally {
+    rmSync(dirname(script), { recursive: true, force: true });
+  }
+}
+
+const setupStore: SetupStateStore = {
+  read: () => {
+    try {
+      return readFileSync(setupStatePath(), 'utf8');
+    } catch {
+      return null;
+    }
+  },
+  write: (text) => {
+    mkdirSync(dirname(setupStatePath()), { recursive: true });
+    writeFileSync(setupStatePath(), text, { mode: 0o600 });
+  },
+  remove: () => rmSync(setupStatePath(), { force: true }),
+};
+
+function setupStatePath(): string {
+  return join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Guildwise', 'setup-state.json');
+}
+
+const linkCrypto: LinkCrypto = {
+  available: () => safeStorage.isEncryptionAvailable(),
+  encrypt: (text) => safeStorage.encryptString(text).toString('base64'),
+  decrypt: (b64) => safeStorage.decryptString(Buffer.from(b64, 'base64')),
+};
+
+/** Tells the server what setup found, with the download link's token (never spent); true when the guide was sent. */
+async function reportProgress(kind: WinReport, facts: WinFacts | null): Promise<boolean> {
+  const link = controller.pendingLink();
+  if (!link) return false;
+  const body =
+    kind === 'continuing'
+      ? { step: 'linux-feature', status: 'info' }
+      : kind === 'restart'
+        ? { step: 'linux-feature', status: 'needs_you', restart: true }
+        : {
+            step: 'linux-feature',
+            status: 'needs_you',
+            reason: kind,
+            ...(facts
+              ? {
+                  maker: facts.maker.slice(0, 80),
+                  model: facts.model.slice(0, 80),
+                  modelName: facts.modelName.slice(0, 80),
+                  cpuVendor: facts.cpuVendor.slice(0, 80),
+                }
+              : {}),
+          };
+  try {
+    const res = await fetch(`${link.server}/desktop/progress`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${link.token}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(6_000),
+    });
+    if (!res.ok) return false;
+    const r = (await res.json()) as { guideSent?: unknown };
+    return r.guideSent === true;
+  } catch {
+    return false;
+  }
+}
+
+const windowsFlow = new WindowsFlow({
+  preflight: async (server) =>
+    preflightFacts((await windowsPhase(server, 'preflight', { timeoutMs: PREFLIGHT_TIMEOUT_MS })).stdout),
+  elevate: () =>
+    elevateWindowsAdmin(exePath(), WINDOWS_ADMIN_FIXES, run, (c) => elevatedCommand('win32', c, '')),
+  build: async (server) => {
+    const r = await windowsPhase(server, 'continue', { timeoutMs: CONTINUE_TIMEOUT_MS });
+    return phaseResult(r.stdout, r.exitCode, WIN_SETUP_TEXT.featureNotFinished);
+  },
+  arm: async () => {
+    await run(armResumeCommand(exePath()));
+  },
+  disarm: async () => {
+    await run(disarmResumeCommand());
+  },
+  save: async (state, server) =>
+    saveSetupState(setupStore, linkCrypto, state, server, controller.pendingLink()),
+  forget: async () => forgetSetupState(setupStore),
+  report: reportProgress,
+  hasLink: () => controller.pendingLink() !== null,
+  onChange: (view) => controller.showWindows(view),
 });
+
+/** "Start with office work only": the office phase pairs with the link token on stdin; without one, the web page. */
+async function startOffice(server: string, reason: 'no_admin' | 'virtualization_off'): Promise<void> {
+  const link = controller.pendingLink();
+  if (!link) {
+    void shell.openExternal(`${server}/workstations`);
+    return;
+  }
+  // a waiting screen while the office runner installs, and a banner when it did not
+  await controller.runOffice(async () => {
+    const r = await windowsPhase(server, 'office', {
+      timeoutMs: CONTINUE_TIMEOUT_MS,
+      reason,
+      stdin: phaseStdin('office', link.token),
+    });
+    return phaseResult(r.stdout, r.exitCode, '');
+  });
+}
+
+/** The Windows setup screens' buttons. */
+async function windowsButton(action: unknown): Promise<void> {
+  const view = controller.get().windows;
+  if (!view) return;
+  const act = (a: WinAction) => controller.windowsAction(a);
+  switch (action) {
+    case 'retry-admin':
+      return act({ type: 'retry-admin' });
+    case 'check-again':
+      return act({ type: 'check-again' });
+    case 'cancel':
+      return act({ type: 'cancel' });
+    case 'restart-now':
+      if (view.phase === 'restart-needed') await run({ file: 'shutdown.exe', args: ['/r', '/t', '0'] });
+      return;
+    case 'later':
+      win?.hide();
+      return;
+    case 'ask-it':
+      clipboard.writeText(WIN_SETUP_TEXT.itNote);
+      return;
+    case 'other-computer':
+    case 'server':
+      void shell.openExternal(`${winServer()}/start`);
+      return act({ type: 'other-way' });
+    case 'office': {
+      const reason = view.phase === 'virtualization-off' ? 'virtualization_off' : 'no_admin';
+      const server = winServer();
+      await act({ type: 'other-way' });
+      return startOffice(server, reason);
+    }
+  }
+}
+
+/** Setup reopened after sign-in by the resume entry: the entry goes, the saved state and link are read once. */
+async function resumeSetup(): Promise<void> {
+  if (os !== 'win32') return;
+  await run(disarmResumeCommand());
+  const saved = takeSetupState(setupStore, linkCrypto);
+  if (!saved) return;
+  showWindow();
+  await controller.resumeWindows(
+    saved.state,
+    saved.link,
+    saved.server || saved.link?.server || DEFAULT_SERVER,
+  );
+}
+
+let controller: Controller;
+
+function makeController(): Controller {
+  return new Controller({
+    os,
+    adminTool: ADMIN_TOOL,
+    elevate: (cmd, prompt) => privileged(os, run, cmd, prompt, ADMIN_TOOL),
+    ...(os === 'win32'
+      ? {
+          link: windowsLink,
+          windowsSetup: windowsFlow,
+          windowsAdmin: (ids) =>
+            elevateWindowsAdmin(exePath(), ids, run, (c) => elevatedCommand('win32', c, '')),
+        }
+      : {}),
+    readService,
+    openUrl: (url) => shell.openExternal(url),
+    api: apiClient,
+    prepareInstall,
+    readProgress: (name) => readFile(progressPath(name), 'utf8').catch(() => ''),
+    onInstalled: startAtLogin,
+    trusted: trustedServers(SERVERS),
+  });
+}
 
 /**
  * `guildwise://` links open this app (the web page's "Open the Guildwise app"). The link and its token are never logged
@@ -167,7 +425,7 @@ function registerLinkScheme(): void {
   }
 }
 
-let earlyLink: PendingLink | null = linkFromArgv(process.argv);
+let earlyLink: PendingLink | null = null;
 function takeLink(link: PendingLink | null): void {
   if (!link) return;
   if (!app.isReady()) {
@@ -177,20 +435,11 @@ function takeLink(link: PendingLink | null): void {
   showWindow();
   void controller.acceptLink(link);
 }
-// macOS hands links over as an event, possibly before the app is ready
-app.on('will-finish-launching', () => {
-  app.on('open-url', (e, url) => {
-    e.preventDefault();
-    takeLink(linkFromArgv([url]));
-  });
-});
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
-let startHidden =
-  process.argv.includes('--hidden') ||
-  (os === 'darwin' && app.getLoginItemSettings().wasOpenedAsHidden === true);
+let startHidden = false;
 
 function showWindow(): void {
   if (!win) createWindow();
@@ -287,6 +536,7 @@ function wireIpc(): void {
   ipcMain.handle('update', (_e, a: unknown) =>
     a === 'restart' ? applyUpdate() : a === 'check' ? checkUpdate() : updateView,
   );
+  ipcMain.handle('windows', (_e, a: unknown) => windowsButton(a));
   ipcMain.handle('link', (_e, d: unknown) =>
     d === 'connect' || d === 'cancel' ? controller.linkDecision(d) : undefined,
   );
@@ -296,12 +546,29 @@ function wireIpc(): void {
   });
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
+/** The app: everything the headless --admin process must not do (lock, protocol, tray, window, polling). */
+function startApp(): void {
+  controller = makeController();
+  earlyLink = linkFromArgv(process.argv);
+  startHidden =
+    process.argv.includes('--hidden') ||
+    (os === 'darwin' && app.getLoginItemSettings().wasOpenedAsHidden === true);
+  // macOS hands links over as an event, possibly before the app is ready
+  app.on('will-finish-launching', () => {
+    app.on('open-url', (e, url) => {
+      e.preventDefault();
+      takeLink(linkFromArgv([url]));
+    });
+  });
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
   // Windows and Linux start a second instance with the link in its argv
   app.on('second-instance', (_e, argv) => {
     showWindow();
     takeLink(linkFromArgv(argv));
+    if (isResumeStart(argv)) void resumeSetup();
   });
   app.on('before-quit', () => {
     quitting = true;
@@ -347,9 +614,25 @@ else {
         startHidden = false;
         takeLink(first);
       }
+      if (isResumeStart(process.argv)) {
+        startHidden = false;
+        void resumeSetup();
+      }
     });
     const poll = () => controller.refresh().catch(() => {});
     setInterval(() => (win?.isVisible() ? poll() : undefined), 5_000);
     setInterval(() => (win?.isVisible() ? undefined : poll()), 30_000);
   });
 }
+
+/**
+ * `Guildwise.exe --admin fix …` is the one elevated step of Windows setup: it runs the fixed Windows steps and exits
+ * with their code, before (and instead of) anything the app does.
+ */
+if (os === 'win32' && isAdminStart(process.argv)) {
+  app.disableHardwareAcceleration();
+  void runAdminFix(process.argv, run, windowsDir(process.env.SystemRoot)).then(
+    (code) => app.exit(code),
+    () => app.exit(1),
+  );
+} else startApp();

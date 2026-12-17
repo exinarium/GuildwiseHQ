@@ -15,6 +15,7 @@ const api = {
   passkey: () => ipcRenderer.invoke('passkey'),
   refresh: () => ipcRenderer.invoke('refresh'),
   link: (decision: 'connect' | 'cancel') => ipcRenderer.invoke('link', decision),
+  windows: (action: string) => ipcRenderer.invoke('windows', action),
   update: (action: 'restart' | 'check' | 'view') => ipcRenderer.invoke('update', action),
   onUpdate(fn: (view: unknown) => void): () => void {
     const h = (_e: unknown, v: unknown) => fn(v);

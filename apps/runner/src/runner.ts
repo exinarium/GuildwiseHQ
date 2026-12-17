@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -89,6 +89,7 @@ import {
   PR_REVIEW_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
+  PROJECT_PLAN_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
   PROVIDER_KEYS_BOUND_CAPABILITY,
   PROVIDER_KEYS_CAPABILITY,
@@ -106,6 +107,7 @@ import {
   RELEASE_REF_CLEANUP_CAPABILITY,
   RELEASE_SHIP_CAPABILITY,
   REPLAY_CAPABILITY,
+  REPO_INSPECT_CAPABILITY,
   type ReleasePreparePayload,
   ReleaseSignPayloadSchema,
   type RepoInitialCommitPayload,
@@ -339,6 +341,7 @@ import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-fol
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
 import { type RunnerPaths, runnerPaths } from './paths.ts';
+import { PlanRuns } from './plan/plan.ts';
 import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
@@ -377,8 +380,10 @@ import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
 import { RepoCloner } from './repo/clone.ts';
 import { RepoCreator } from './repo/create.ts';
+import { RepoInspector } from './repo/inspect.ts';
 import { LocalRepoCreator } from './repo/local.ts';
 import { RepoMover } from './repo/move.ts';
+import { RemoteAccess } from './repo/remote-access.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
@@ -423,6 +428,7 @@ import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
 import { InstalledStore } from './toolbox/installed.ts';
 import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
+import { viewOf } from './toolchain/detect.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
 import {
   CHANGED_SINCE_APPROVAL,
@@ -439,6 +445,7 @@ import {
   withEnsureLock,
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
+import { inspectRepository } from './toolchain/inspect.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
@@ -672,6 +679,7 @@ export class Runner {
   readonly localRepoCreator: LocalRepoCreator;
   readonly repoMover: RepoMover;
   readonly repoCloner: RepoCloner;
+  readonly repoInspector: RepoInspector;
   /** The project graph: indexes repositories into the project vault and answers `aom graph` (docs/design/project-graphs.md). */
   readonly graph: GraphService;
   private readonly repoAccess: RepoAccessUpdater;
@@ -681,6 +689,8 @@ export class Runner {
   readonly reviewerTokens: FileReviewerTokenStore;
   /** `pr_review.run` / `pr_review.post`: the first reviewer of a PR-only repository. */
   private readonly prReviews: PrReviewCommands;
+  /** `project.plan`: Ada drafts a project plan on this computer. */
+  private readonly plans: PlanRuns;
   private readonly packCredentials: PackCredentialStore;
   /** Test accounts for deploy targets (docs/design/run-and-integration-tests.md D11): ciphertext only on disk. */
   readonly targetSecrets: TargetSecrets;
@@ -1063,6 +1073,7 @@ export class Runner {
         },
         { codex: this.codexAccounts, gemini: this.geminiAccounts },
       );
+    this.plans = new PlanRuns({ adapters: this.adapters, paths: this.paths, log: (l) => this.log.info(l) });
     this.prReviews = new PrReviewCommands({
       paths: this.paths,
       adapters: this.adapters,
@@ -1548,6 +1559,16 @@ export class Runner {
       forge: () => this.forgeEnv,
       ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
       afterClone: () => this.rescan(),
+    });
+    this.repoInspector = new RepoInspector({
+      root: this.paths.root,
+      access: new RemoteAccess({
+        exec: this.exec,
+        forge: () => this.forgeEnv,
+        ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
+      }),
+      findLocal: (k) => this.findLocal(k),
+      inspect: (dir) => this.inspectFolder(dir),
     });
     this.repoAccess = new RepoAccessUpdater({
       exec: this.exec,
@@ -2098,6 +2119,12 @@ export class Runner {
     }
     this.adoptPolicySeal();
     this.adoptTreePins();
+    // a temporary clone of an earlier run (the runner stopped while reading a repository)
+    try {
+      this.repoInspector.sweep();
+    } catch (err) {
+      this.log.warn(`could not clear the repository inspection folder: ${String(err)}`);
+    }
     // gate-fixes-3 (B1): writer entries of an earlier runner process are gone with its boxes
     try {
       clearToolchainWriters(this.opts.policyDir ?? policyDir());
@@ -2878,6 +2905,7 @@ export class Runner {
         PR_LIST_CAPABILITY,
         COMMIT_STATUS_CAPABILITY,
         PR_REVIEW_CAPABILITY,
+        PROJECT_PLAN_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
@@ -2912,6 +2940,8 @@ export class Runner {
         POST_MERGE_IMAGES_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
+        // Reads a repository (a git address or a clone on this computer) and says what it is built with: read-only
+        REPO_INSPECT_CAPABILITY,
         // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
         DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
@@ -3666,6 +3696,25 @@ export class Runner {
       localKey: r.localKey,
       remoteUrlNormalized: r.remoteUrl ? normalizeRemoteUrl(r.remoteUrl) : null,
     }));
+  }
+
+  /**
+   * `repo.inspect`: reads a folder in the same lock and tool box as `planEnv`. Read-only: only the tools' own checks
+   * run; nothing is installed.
+   */
+  private async inspectFolder(dir: string) {
+    const requestId = randomUUID();
+    const p: EnvEnsurePayload = {
+      requestId,
+      projectId: requestId,
+      repos: [],
+      access: { allowInstall: false, allowDocker: false, allowedPaths: [], sudo: false },
+    };
+    const platform = this.platform();
+    return withEnsureLock(
+      () => this.ensureEnvLocked(p, {}, (_p, deps) => inspectRepository(viewOf(dir, platform), deps)),
+      () => this.log.info('repo.inspect: waiting for another environment preparation to end'),
+    );
   }
 
   /** The clone with this catalog key (a path relative to a repoRoot), as last scanned. */
@@ -5997,6 +6046,11 @@ export class Runner {
             forgeEnv: this.scopeFor(p.postAs).forgeEnv,
           }),
         );
+      } else if (command === 'project.plan') {
+        // Ada drafts a project plan: always answers ok with a plan, a question or a failure (never part of a plan).
+        done(true, await this.plans.run(payload));
+      } else if (command === 'project.plan.cancel') {
+        done(true, this.plans.cancel(payload));
       } else if (command === 'pr_review.run') {
         // The run never posts: it answers with its findings, a timeout or a failure. A resent command for a live run
         // awaits the same run (one model session) and answers under its own command id.
@@ -6292,6 +6346,9 @@ export class Runner {
         }
         await this.reportGit(true);
         done(true, result);
+      } else if (command === 'repo.inspect') {
+        // A repository that cannot be read is an answer (ok:true, result.ok:false): the new-project page says why.
+        done(true, await this.repoInspector.run(CommandPayloadSchemas['repo.inspect'].parse(payload)));
       } else if (command === 'forge.repos') {
         done(true, await this.listForgeRepos(CommandPayloadSchemas['forge.repos'].parse(payload)));
       } else if (command === 'org.folder') {
