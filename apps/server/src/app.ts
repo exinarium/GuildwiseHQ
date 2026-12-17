@@ -54,6 +54,9 @@ import { recordWriteOutcome } from './commands/storage-connections.ts';
 import { registerTasteHook } from './commands/taste.ts';
 import type { Config } from './config.ts';
 import type { Ctx } from './context.ts';
+import { CopyAccess } from './copy-address/access.ts';
+import { CopyAddresses } from './copy-address/addresses.ts';
+import { CopyDialHub } from './copy-address/dial-hub.ts';
 import { createCostStampInterceptor } from './costs/stamp.ts';
 import { createPool } from './db/pool.ts';
 import { one, rows } from './db/sql.ts';
@@ -102,6 +105,7 @@ import { ceoRoutes } from './routes/ceo.ts';
 import { chatRoutes } from './routes/chats.ts';
 import { cloudRoutes } from './routes/cloud.ts';
 import { commitAsRoutes } from './routes/commit-as.ts';
+import { copyAddressRoutes } from './routes/copy-addresses.ts';
 import { costRoutes } from './routes/costs.ts';
 import { crewRoutes } from './routes/crews.ts';
 import { delegationRoutes } from './routes/delegation.ts';
@@ -192,10 +196,6 @@ import { createVideoDestinationClient, type VideoDestinationClient } from './vid
 import { videoMediaRoutes } from './video/media-url.ts';
 import { videoPushRoutes } from './video/push.ts';
 import { createYouTubeClient, type YouTubeClient } from './video/youtube.ts';
-import { CopyAccess } from './copy-address/access.ts';
-import { CopyAddresses } from './copy-address/addresses.ts';
-import { CopyDialHub } from './copy-address/dial-hub.ts';
-import { copyAddressRoutes } from './routes/copy-addresses.ts';
 import { RelayHub } from './webhook-relay/hub.ts';
 import { relayPublicRoutes } from './webhook-relay/route.ts';
 

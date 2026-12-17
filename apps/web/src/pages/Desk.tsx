@@ -48,6 +48,7 @@ import {
   CeoReportBlock,
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
+import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
 import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
 import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
@@ -58,7 +59,6 @@ import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.ts
 import { PasskeyApprove } from '../components/desk/PasskeyApprove.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
 import { VideoManualPostBlock } from '../components/desk/VideoManualPostBlock.tsx';
-import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { EscalationTrail } from '../components/EscalationTrail.tsx';

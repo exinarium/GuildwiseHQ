@@ -6,6 +6,9 @@ import type { ChatRelay } from './chat/relay.ts';
 import type { Clock } from './clock.ts';
 import type { CloudServices } from './cloud/service.ts';
 import type { Config } from './config.ts';
+import type { CopyAccess } from './copy-address/access.ts';
+import type { CopyAddresses } from './copy-address/addresses.ts';
+import type { CopyDialHub } from './copy-address/dial-hub.ts';
 import type { Pool } from './db/pool.ts';
 import type { CiSourceReadHub } from './delivery/ci-import.ts';
 import type { CiLogHub } from './delivery/ci-log.ts';
@@ -29,9 +32,6 @@ import type { DirectUploads } from './storage-relay/direct.ts';
 import type { StorageRelay } from './storage-relay/hub.ts';
 import type { VideoDestinationClient } from './video/destinations.ts';
 import type { YouTubeClient } from './video/youtube.ts';
-import type { CopyAccess } from './copy-address/access.ts';
-import type { CopyAddresses } from './copy-address/addresses.ts';
-import type { CopyDialHub } from './copy-address/dial-hub.ts';
 import type { RelayHub } from './webhook-relay/hub.ts';
 
 /** Everything a command, route or gateway needs. Built once in `createApp` (app.ts). */

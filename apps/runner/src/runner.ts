@@ -16,7 +16,6 @@ import {
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
   BOOTSTRAP_CAPABILITY,
-  COPY_ADDRESS_CAPABILITY,
   type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
@@ -34,6 +33,7 @@ import {
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
+  COPY_ADDRESS_CAPABILITY,
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
@@ -175,7 +175,6 @@ import { AppTokenBroker } from './apps/broker.ts';
 import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
 import { BootstrapExecutor, toolReportsById } from './bootstrap/index.ts';
-import { CopyDialer } from './runs/copy-dial.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
@@ -398,6 +397,7 @@ import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
+import { CopyDialer } from './runs/copy-dial.ts';
 import { localRunDockerOff } from './runs/docker-local.ts';
 import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';

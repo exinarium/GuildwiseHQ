@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
-import { sha256Hex } from '../crypto.ts';
-import type { Ctx } from '../context.ts';
-import { one } from '../db/sql.ts';
 import { RUNNER_TOKEN_PREFIX } from '@aom/shared';
 import { createWebSocketStream, type WebSocket } from 'ws';
+import type { Ctx } from '../context.ts';
+import { sha256Hex } from '../crypto.ts';
+import { one } from '../db/sql.ts';
 
 export type DialFailure = 'offline' | 'timeout' | 'busy' | 'not_live' | 'port_refused' | 'connect_failed';
 
@@ -112,7 +112,10 @@ export class CopyDialHub {
     const stream = createWebSocketStream(ws);
     const pipe: Pipe = { stream, addressId: p.addressId, workstationId };
     let set = this.pipes.get(p.envId);
-    if (!set) this.pipes.set(p.envId, (set = new Set()));
+    if (!set) {
+      set = new Set();
+      this.pipes.set(p.envId, set);
+    }
     set.add(pipe);
     this.count++;
     const gone = () => {

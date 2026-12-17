@@ -32,6 +32,7 @@ import {
 } from '@aom/shared';
 import { loadWorkflowById, resolveWorkflow, type WorkflowVersionRow } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
+import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -42,7 +43,6 @@ import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { openItemForSubject, raiseOrCoalesce } from './desk-coalesce.ts';
 import { createDevOpsRequestIn } from './devops.ts';
 import { cardIntegrationTests, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
-import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { branchKey, capsOf, findReplay, pastPurpose, requestStopIn, sweepPastPurposeIn } from './runs.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
 

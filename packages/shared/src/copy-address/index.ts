@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type RunEnvState } from '../runs/types.ts';
+import type { RunEnvState } from '../runs/types.ts';
 
 /**
  * Owner-only addresses for a running copy (the starter, or a card's test copy). One rule decides what the owner sees, so
@@ -171,7 +171,13 @@ export const COPY_ADDRESS_WORDS = {
 /** The path a copy host may land on after sign-in: relative, one slash, no scheme, no backslash. */
 export function safeCopyPath(p: string | null | undefined): string {
   const v = (p ?? '').trim();
-  if (!v.startsWith('/') || v.startsWith('//') || v.includes('\\') || /[\u0000-\u001f]/.test(v)) return '/';
+  if (
+    !v.startsWith('/') ||
+    v.startsWith('//') ||
+    v.includes('\\') ||
+    [...v].some((c) => c.charCodeAt(0) < 32)
+  )
+    return '/';
   if (v.startsWith('/__guildwise')) return '/';
   return v.slice(0, 2000);
 }

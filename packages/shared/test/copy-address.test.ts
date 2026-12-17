@@ -8,13 +8,11 @@ import {
   labelOfHost,
   safeCopyPath,
 } from '../src/copy-address/index.ts';
+import type { RunEnvState } from '../src/runs/types.ts';
 
 const NOW = new Date('2026-12-17T12:00:00Z');
 const base = { featureOn: true, runnerCapable: true, computerOnline: true, now: NOW };
-const env = (
-  state: Parameters<typeof copyAddressState>[0]['env'] extends infer E ? NonNullable<E>['state'] : never,
-  over = {},
-) => ({
+const env = (state: RunEnvState, over = {}) => ({
   state,
   createdAt: new Date(NOW.getTime() - 60_000),
   lastError: null as string | null,

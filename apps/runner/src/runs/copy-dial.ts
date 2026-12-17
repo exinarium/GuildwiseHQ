@@ -46,10 +46,10 @@ export class CopyDialer {
   handle(m: { dialId: string; envId: string; port: number }): void {
     const { deps } = this;
     if (RESERVED_RUN_PORTS.includes(m.port) || (deps.neverPorts?.() ?? []).includes(m.port))
-      return deps.failed(m.dialId, 'port_refused');
+      return void deps.failed(m.dialId, 'port_refused');
     const live = deps.ports(m.envId);
-    if (live.size === 0) return deps.failed(m.dialId, 'not_live');
-    if (!live.has(m.port)) return deps.failed(m.dialId, 'port_refused');
+    if (live.size === 0) return void deps.failed(m.dialId, 'not_live');
+    if (!live.has(m.port)) return void deps.failed(m.dialId, 'port_refused');
     const tcp = net.connect({ host: '127.0.0.1', port: m.port });
     let settled = false;
     tcp.once('error', () => {

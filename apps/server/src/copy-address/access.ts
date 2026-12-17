@@ -166,7 +166,10 @@ export class CopyAccess {
   track(orgId: string, userId: string, close: () => void): () => void {
     const key = `${orgId}:${userId}`;
     let set = this.open.get(key);
-    if (!set) this.open.set(key, (set = new Set()));
+    if (!set) {
+      set = new Set();
+      this.open.set(key, set);
+    }
     set.add(close);
     return () => {
       set?.delete(close);
