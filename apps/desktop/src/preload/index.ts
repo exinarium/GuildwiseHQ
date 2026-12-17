@@ -14,6 +14,12 @@ const api = {
   pair: (server: string, code: string) => ipcRenderer.invoke('pair', server, code),
   refresh: () => ipcRenderer.invoke('refresh'),
   link: (decision: 'connect' | 'cancel') => ipcRenderer.invoke('link', decision),
+  update: (action: 'restart' | 'check' | 'view') => ipcRenderer.invoke('update', action),
+  onUpdate(fn: (view: unknown) => void): () => void {
+    const h = (_e: unknown, v: unknown) => fn(v);
+    ipcRenderer.on('update', h);
+    return () => ipcRenderer.removeListener('update', h);
+  },
 };
 
 contextBridge.exposeInMainWorld('guildwise', api);

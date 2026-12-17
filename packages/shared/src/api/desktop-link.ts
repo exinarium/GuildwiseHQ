@@ -91,5 +91,21 @@ export const DesktopReleaseResponseSchema = z.object({
   available: z.boolean(),
   version: z.string().nullable(),
   size: z.number().int().nonnegative().nullable(),
+  /** True for a release from the signed manifest; false for a hand-made test build (`latest.json`). */
+  verified: z.boolean().optional(),
+  fileName: z.string().nullable().optional(),
+  sha256: z.string().nullable().optional(),
+  /** The platform administrator paused runner and app updates. */
+  autoUpdatePaused: z.boolean().optional(),
+  /** What else can be downloaded for this system (Linux: deb or rpm, x64 or Arm). */
+  choices: z
+    .array(
+      z.object({
+        arch: z.enum(['x64', 'arm64', 'universal']),
+        kind: z.enum(['nsis', 'dmg', 'mac-zip', 'deb', 'rpm', 'legacy']),
+        size: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
 });
 export type DesktopReleaseResponse = z.infer<typeof DesktopReleaseResponseSchema>;

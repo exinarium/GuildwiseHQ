@@ -1,9 +1,15 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   CreateDesktopLinkRequestSchema,
   CreateInstallerRequestSchema,
+  DESKTOP_MANIFEST_FILE,
+  DESKTOP_MINISIG_FILE,
+  DESKTOP_SHA256SUMS_FILE,
+  DESKTOP_UPDATES_PAUSED_HEADER,
   DesktopLinkSessionSchema,
   DesktopReleaseResponseSchema,
+  desktopSha256Sums,
   IdParamsSchema,
   InstallerOsSchema,
   InstallerProgressRequestSchema,
@@ -29,7 +35,12 @@ import {
 } from '../commands/installer.ts';
 import type { Ctx } from '../context.ts';
 import { conflict, gone, notFound } from '../errors.ts';
-import { desktopRelease, desktopReleaseByFile } from '../installer/desktop-release.ts';
+import {
+  desktopChoices,
+  desktopRelease,
+  desktopReleaseByFile,
+  loadDesktopRelease,
+} from '../installer/desktop-release.ts';
 import {
   belowPairableFloor,
   findRelease,
@@ -106,15 +117,24 @@ export function installerRoutes(ctx: Ctx) {
     );
 
     // Whether this server offers the desktop app for a system (public: the release is not a secret).
+    const DesktopPickQuery = z.object({
+      arch: z.enum(['x64', 'arm64']).optional(),
+      pkg: z.enum(['deb', 'rpm']).optional(),
+    });
     app.get(
       '/api/desktop/release/:os',
-      { schema: { params: z.object({ os: InstallerOsSchema }) } },
+      { schema: { params: z.object({ os: InstallerOsSchema }), querystring: DesktopPickQuery } },
       async (req) => {
-        const r = desktopRelease(ctx.config, req.params.os);
+        const r = await desktopRelease(ctx.config, req.params.os, req.query);
         return DesktopReleaseResponseSchema.parse({
           available: !!r,
           version: r?.version ?? null,
           size: r?.size ?? null,
+          verified: r?.verified ?? false,
+          fileName: r?.fileName ?? null,
+          sha256: r?.verified ? r.sha256 : null,
+          autoUpdatePaused: await runnerUpdatesPaused(ctx.pool),
+          choices: r ? await desktopChoices(ctx.config, req.params.os) : [],
         });
       },
     );
@@ -125,14 +145,15 @@ export function installerRoutes(ctx: Ctx) {
       {
         schema: {
           params: z.object({ os: InstallerOsSchema }),
-          querystring: z.object({ token: z.string().max(100).optional() }),
+          querystring: DesktopPickQuery.extend({ token: z.string().max(100).optional() }),
         },
         config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
       },
       async (req, reply) => {
-        const r = desktopRelease(ctx.config, req.params.os);
+        const { token, ...pick } = req.query;
+        const r = await desktopRelease(ctx.config, req.params.os, pick);
         if (!r) throw notFound('this server has no desktop app release', 'no_desktop_release');
-        await noteDesktopDownload(ctx, req.query.token);
+        await noteDesktopDownload(ctx, token);
         return reply
           .header('cache-control', 'no-store')
           .header('referrer-policy', 'no-referrer')
@@ -140,6 +161,8 @@ export function installerRoutes(ctx: Ctx) {
       },
     );
 
+    // The release files; from a verified release also its signed manifest, the signature and SHA256SUMS (the app's
+    // updater reads them). Only names the manifest lists are reachable.
     app.get(
       '/api/desktop/releases/:file',
       {
@@ -147,7 +170,29 @@ export function installerRoutes(ctx: Ctx) {
         config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
       },
       async (req, reply) => {
-        const r = desktopReleaseByFile(ctx.config, req.params.file);
+        const name = req.params.file;
+        if (
+          name === DESKTOP_MANIFEST_FILE ||
+          name === DESKTOP_MINISIG_FILE ||
+          name === DESKTOP_SHA256SUMS_FILE
+        ) {
+          const state = await loadDesktopRelease(ctx.config, ctx.log);
+          if (!state.ok || !state.verified)
+            throw notFound('no signed desktop app release', 'no_desktop_release');
+          const paused = await runnerUpdatesPaused(ctx.pool);
+          const body =
+            name === DESKTOP_MANIFEST_FILE
+              ? readFileSync(join(state.dir, DESKTOP_MANIFEST_FILE))
+              : name === DESKTOP_MINISIG_FILE
+                ? state.minisig
+                : desktopSha256Sums(state.manifest);
+          return reply
+            .type(name === DESKTOP_MANIFEST_FILE ? 'application/json' : 'text/plain; charset=utf-8')
+            .header('cache-control', 'no-cache')
+            .header(DESKTOP_UPDATES_PAUSED_HEADER, paused ? 'true' : 'false')
+            .send(body);
+        }
+        const r = await desktopReleaseByFile(ctx.config, name);
         if (!r) throw notFound('no such desktop app file', 'no_desktop_release');
         return reply
           .type('application/octet-stream')

@@ -155,7 +155,7 @@ jobs:
         run: pnpm --filter @aom/runner test
 
   desktop:
-    # Unsigned development packages of the desktop app on each system (signing and updates come later).
+    # Unsigned development packages of the desktop app on each system (signed releases: desktop-release.yml).
     name: Desktop app (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -183,12 +183,31 @@ jobs:
       - name: Unit tests
         run: pnpm --filter @aom/desktop test
 
+      - name: Install rpm (the Linux rpm package)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
       - name: Build and package (unsigned)
         run: |
           pnpm --filter @aom/desktop build
           pnpm --filter @aom/desktop package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Linux packages are named guildwise (what the updater checks)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in *.deb; do
+            n="$(dpkg-deb -f "$f" Package)"
+            [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
+          done
+          for f in *.rpm; do
+            n="$(rpm -qp --qf '%{NAME}' "$f")"
+            [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
+          done
 
   server:
     name: Server tests (Postgres 18)

@@ -102,6 +102,10 @@ export const RunnerUpdateSettingsSchema = z.object({
   updatedAt: z.iso.datetime().nullable(),
   /** The runner version this server offers (null: none published). */
   latestVersion: z.string().nullable(),
+  /** The desktop app this server offers: its version, whether it comes from the signed manifest, and why not. */
+  desktop: z
+    .object({ latestVersion: z.string().nullable(), verified: z.boolean(), reason: z.string().nullable() })
+    .optional(),
 });
 export type RunnerUpdateSettings = z.infer<typeof RunnerUpdateSettingsSchema>;
 export const SetRunnerUpdateSettingsRequestSchema = z.object({ paused: z.boolean() });

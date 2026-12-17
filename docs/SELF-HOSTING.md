@@ -131,6 +131,7 @@ All optional. The defaults below are what a server without the variable does.
 | `AOM_TRUST_PROXY` | loopback only (the Compose file sets `loopback,uniquelocal`) | Which proxies may set `X-Forwarded-For`, and so the client address every per-address limit uses. See [Running behind a reverse proxy](#running-behind-a-reverse-proxy). |
 | `AOM_MAX_SHIFTS_PER_WORKSTATION` | `16` | Platform ceiling on shifts per workstation (`0` means no ceiling). |
 | `AOM_DATA_MIGRATIONS` | on | Set to `false` to skip data migrations on boot. |
+| `AOM_DESKTOP_RELEASE_DIR` | `desktop/` in the runner release directory | Where the server reads the Guildwise desktop app release it offers (section 10, "Desktop app downloads"). |
 
 Set these only for development or tests, never in production: `AOM_TEST_CLOCK`, `AOM_MOCK_UI`, `AOM_ALLOW_LOCAL_REMOTES`, `AOM_NO_LEAN_TEAM` (does not register the lean team workflow, code v6).
 
@@ -679,6 +680,18 @@ defaults for analytics only (`analytics_storage` granted; `ad_storage`, `ad_user
 denied), turns Google signals and ad personalisation off, reports the page address without its query (only `utm_*`
 parameters are kept) and sends one page view. Blog and release pages may be cached for up to 5 minutes, so a change can
 take that long to reach a visitor who already has the page.
+
+### Desktop app downloads
+
+The **Add a workstation** page offers the Guildwise app when the server has a desktop release in
+`AOM_DESKTOP_RELEASE_DIR` (default: `desktop/` in the runner release directory). Put the files of one release there:
+`desktop-manifest.json`, `desktop-manifest.json.minisig` and every file the manifest lists, from the GitHub release
+`desktop-v<version>`. The server checks the signature with the runner release key (`AOM_RUNNER_RELEASE_PUBKEY` in
+own-key mode) and every file's size and sha256; when any check fails it offers no desktop app at all, logs
+`desktop app release does not verify; none is offered` with the reason, and `GET /api/platform/runner-updates` returns
+it under `desktop.reason` (`no_trusted_key`, `bad_signature`, `bad_manifest`, `missing_file` or `bad_file`). Mount the directory read-only into the app container. A hand-made `latest.json` in the same
+directory (no `desktop-manifest.json`) is offered as an unsigned **test build** for download only; installed apps never
+update from it. Pausing runner updates pauses the app's updates too.
 
 ## 11. Operations
 

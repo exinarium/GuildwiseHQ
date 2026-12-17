@@ -23,6 +23,8 @@ export * from './desk/devices.ts';
 export * from './desk/levels.ts';
 export * from './desk/passkey-approval.ts';
 export * from './desktop/app-api.ts';
+export * from './desktop/release.ts';
+export * from './desktop/semver.ts';
 export * from './devops/environment-problem.ts';
 export * from './devops/index.ts';
 export * from './discovery/doc.ts';

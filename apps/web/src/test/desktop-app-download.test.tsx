@@ -42,7 +42,7 @@ beforeEach(() => {
       if (url.startsWith('/api/desktop/release/'))
         return json(
           available
-            ? { available: true, version: '0.2.0', size: 84_000_000 }
+            ? { available: true, version: '0.2.0', size: 84_000_000, verified: true }
             : { available: false, version: null, size: null },
         );
       if ((init.method ?? 'GET') === 'POST' && url === '/api/workstations/desktop-links')

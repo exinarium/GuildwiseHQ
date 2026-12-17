@@ -11,6 +11,12 @@ export const DESKTOP_WORDS = {
   title: (os: InstallerOs) => `Guildwise for ${OS_NAME[os]}`,
   sub: (os: InstallerOs, sizeMb: number) =>
     `We think this computer runs ${OS_NAME[os]}. ${sizeMb} MB, signed by Guildwise.`,
+  subTest: (os: InstallerOs, sizeMb: number) =>
+    `We think this computer runs ${OS_NAME[os]}. ${sizeMb} MB, a test build that is not signed.`, // undrawn
+  linuxPackage: { deb: '.deb (Ubuntu, Debian)', rpm: '.rpm (Fedora)' }, // undrawn
+  linuxArch: { x64: 'x64', arm64: 'Arm' }, // undrawn
+  checksum: (sha256: string) => `SHA-256: ${sha256.slice(0, 16)}…`, // undrawn
+  copy: 'Copy', // undrawn
   download: 'Download and open',
   otherSystem: 'Not this computer’s system?',
   tiles: (os: InstallerOs) => [

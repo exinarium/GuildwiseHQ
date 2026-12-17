@@ -257,6 +257,8 @@ launchctl list | grep aom.runner      # check status
 
 ## Updates
 
+The Guildwise desktop app does not update the runner: the runner keeps its own updater (signed manifest, idle wait, probation and rollback, the pin and the platform pause), whether it was installed by the app or the terminal installer. The app updates only itself, from its own signed `desktop-manifest.json`, and shows the runner's version.
+
 A runner installed by the guided installer updates itself. The updater lives in `apps/runner/src/update/` and is owned by the `start` process (one per machine, however many pairings it holds).
 
 **The cycle.** A random 1 to 10 minutes after start, then every 24 hours (plus or minus 10%), the runner reads `GET /api/runner/release` of the first pairing's server: `{ version, sha256, size, url, autoUpdatePaused }`. The archive is one portable `.tgz` for every platform and architecture, so there is no per-platform URL. Versions are compared with semver rules (`0.1.10` is newer than `0.1.9`; a pre-release is older than its release). When the server's version is newer, **or it is the same version as a newer signed build of it** (see "Same-version rebuilds" below):
