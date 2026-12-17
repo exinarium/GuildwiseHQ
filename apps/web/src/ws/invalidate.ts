@@ -117,6 +117,8 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['card'],
         ['relay'],
         ['storage'],
+        // AI sign-ins and plan choices change how many agents the plan runs at once
+        ['ai-capacity'],
         // pairing, connect, AI and code sign-ins: the setup hub's steps
         ['setup-checklist'],
         ['home'],

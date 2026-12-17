@@ -166,6 +166,7 @@ export function AiSignInScreen({
     case 'done':
       return (
         <Done
+          workstationId={workstationId}
           provider={phase.provider}
           status={phase.status ?? mainStatus(statuses, phase.provider) ?? null}
           computer={computer}
@@ -481,11 +482,13 @@ function KeyDialog({
 }
 
 export function Done({
+  workstationId,
   provider,
   status,
   computer,
   onAnother,
 }: {
+  workstationId?: string;
   provider: ProviderId;
   status: IntegrationStatus | null;
   computer: string;
@@ -508,7 +511,7 @@ export function Done({
         </span>
         <span className="text-sm">{DRAWN.signedIn}</span>
       </div>
-      <AccountCapacity scope={SCOPE_OF[provider]} />
+      <AccountCapacity scope={SCOPE_OF[provider]} workstationId={workstationId} />
       <div className="flex gap-2">
         <Link to="/integrations" className="rounded bg-black px-3 py-2 text-white">
           {DRAWN.next}

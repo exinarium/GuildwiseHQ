@@ -1,4 +1,5 @@
 import {
+  type AiCapacityResponse,
   AiCapacityResponseSchema,
   AiPlanCapacityListSchema,
   type AiPlanId,
@@ -7,11 +8,21 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, put } from '../client.ts';
 
-/** How many agents the organization's AI plans run at once, and the viewer's own accounts with their plan. */
-export function useAiCapacity() {
+/**
+ * How many agents the organization's AI plans run at once, and the viewer's own accounts with their plan.
+ * The workstation stream and presence refresh it; it also polls lightly (as the computers list does) because a
+ * computer reports its sign-ins a moment after they happen.
+ */
+export function useAiCapacity(
+  opts: {
+    refetchInterval?: number | false | ((data: AiCapacityResponse | undefined) => number | false);
+  } = {},
+) {
+  const interval = opts.refetchInterval ?? 5000;
   return useQuery({
     queryKey: ['ai-capacity'],
     queryFn: () => get('/ai-capacity', AiCapacityResponseSchema),
+    refetchInterval: typeof interval === 'function' ? (q) => interval(q.state.data) : interval,
   });
 }
 

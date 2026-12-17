@@ -79,15 +79,27 @@ export function AccountPlanLine({ account }: { account: AiCapacityAccount }) {
   return null;
 }
 
-/** The fr-14 capacity block of the sign-in done state: the account just connected (matched by scope and key). */
+/** While the computer has not reported the account yet, ask again soon so the waiting state ends by itself. */
+const WAITING_POLL_MS = 2000;
+
+/**
+ * The fr-14 capacity block of the sign-in done state: the account just connected, matched by scope and key on the
+ * computer it was signed in on (any of the viewer's computers when that is not given).
+ */
 export function AccountCapacity({
   scope,
   accountKey = 'main',
+  workstationId,
 }: {
   scope: AiCapacityAccount['scope'];
   accountKey?: string;
+  workstationId?: string;
 }) {
-  const cap = useAiCapacity();
+  const matches = (a: AiCapacityAccount) =>
+    a.scope === scope && a.key === accountKey && (!workstationId || a.workstationId === workstationId);
+  const cap = useAiCapacity({
+    refetchInterval: (data) => (data && !data.accounts.some(matches) ? WAITING_POLL_MS : 5000),
+  });
   if (cap.isPending) return <Skeleton className="h-4 w-48" />;
   if (cap.isError)
     return (
@@ -98,7 +110,7 @@ export function AccountCapacity({
         </Button>
       </div>
     );
-  const account = cap.data.accounts.find((a) => a.scope === scope && a.key === accountKey);
+  const account = cap.data.accounts.find(matches);
   // Not reported yet: the computer sends its sign-ins in a moment.
   if (!account) return <Skeleton className="h-4 w-48" />;
   if (account.agentsAtOnce !== null && account.planId === 'api_key')
