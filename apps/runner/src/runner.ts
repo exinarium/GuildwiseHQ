@@ -55,6 +55,7 @@ import {
   DIRECT_MODEL_CAPABILITY,
   defaultHost,
   type EnvEnsurePayload,
+  type Starter,
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
@@ -62,6 +63,7 @@ import {
   type IntegrationKindId,
   type IpcRpcResponse,
   isKeyScope,
+  BOOTSTRAP_CAPABILITY,
   LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
   MAX_TOOLS_REPORTED,
@@ -377,6 +379,9 @@ import { FileRelaySink, genericHandler } from './relay/generic.ts';
 import { noopIntake, whatsAppHandler } from './relay/whatsapp/handler.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
+import { BootstrapExecutor } from './bootstrap/index.ts';
+import { identifyStarters, viewOf } from './toolchain/detect.ts';
+import { createStarter } from './toolchain/starter-run.ts';
 import { RepoCloner } from './repo/clone.ts';
 import { RepoCreator } from './repo/create.ts';
 import { LocalRepoCreator } from './repo/local.ts';
@@ -672,6 +677,7 @@ export class Runner {
   private readonly journeyWebhook: JourneyWebhookCaller;
   readonly repoCreator: RepoCreator;
   readonly localRepoCreator: LocalRepoCreator;
+  readonly bootstrap: BootstrapExecutor;
   readonly repoMover: RepoMover;
   readonly repoCloner: RepoCloner;
   /** The project graph: indexes repositories into the project vault and answers `aom graph` (docs/design/project-graphs.md). */
@@ -1553,6 +1559,64 @@ export class Runner {
       forge: () => this.forgeEnv,
       ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
       afterClone: () => this.rescan(),
+    });
+    this.bootstrap = new BootstrapExecutor({
+      repoRoot: () => this.opts.config.repoRoots[0],
+      createRepo: (p) => this.repoCreator.run(p),
+      createLocalRepo: (p) => this.localRepoCreator.run(p),
+      cloneRepo: async (p) => {
+        if (p.repository.kind !== 'existing') return { ok: false };
+        const r = await this.repoCloner.run({
+          requestId: p.jobId,
+          repoId: p.repoId ?? p.projectId,
+          projectId: p.projectId,
+          projectKey: p.projectKey,
+          projectName: p.projectName,
+          name: p.repoName ?? p.projectKey.toLowerCase(),
+          remoteUrl: p.repository.remote,
+          workingBranch: p.workingBranch,
+        });
+        return { ok: r.ok };
+      },
+      ensureTools: async (p) => {
+        const repo = p.repoRemoteUrlNormalized
+          ? await this.findRepo(p.repoRemoteUrlNormalized).catch(() => undefined)
+          : undefined;
+        const ids = (p.tools ?? []).map((t) => t.id);
+        const report = await this.ensureEnv(
+          {
+            requestId: p.jobId,
+            projectId: p.projectId,
+            repos: [
+              {
+                repoId: p.repoId ?? p.projectId,
+                name: p.repoName ?? p.projectKey,
+                remoteUrlNormalized: p.repoRemoteUrlNormalized ?? '',
+                ...(p.workingBranch ? { workingBranch: p.workingBranch } : {}),
+              },
+            ],
+            access: p.access ?? ({} as never),
+            ...(p.toolPolicy ? { toolPolicy: p.toolPolicy } : {}),
+            ...(p.orgId ? { orgId: p.orgId } : {}),
+          } as EnvEnsurePayload,
+          { toolsOnly: true, onlyTools: ids, extraTools: ids },
+        );
+        void repo;
+        return report.tools.map((t) => ({ tool: t.tool, status: t.status, detail: t.detail }));
+      },
+      createStarter: (starter, parent, name) => this.createStarterBoxed(starter, parent, name),
+      cloneOf: async (p) => {
+        const norm = p.repoRemoteUrlNormalized;
+        if (norm) return (await this.findRepo(norm).catch(() => undefined))?.localPath;
+        const name = p.repoName ?? p.projectKey.toLowerCase();
+        const root = this.opts.config.repoRoots[0];
+        const guess = root ? join(root, name) : undefined;
+        if (guess && existsSync(guess)) return guess;
+        await this.scan();
+        return this.repos.find((r) => r.localPath.endsWith(`/${name}`))?.localPath;
+      },
+      identify: (folder) => identifyStarters(viewOf(folder)),
+      log: (m) => this.log.info(m),
     });
     this.repoAccess = new RepoAccessUpdater({
       exec: this.exec,
@@ -2889,6 +2953,7 @@ export class Runner {
         REPLAY_CAPABILITY,
         RELEASE_SHIP_CAPABILITY,
         LOCAL_REPO_CAPABILITY,
+        BOOTSTRAP_CAPABILITY,
         RELEASE_REF_CLEANUP_CAPABILITY,
         // The runner runs the project's confirmed checks (lint, format, typecheck) at `aom handoff`
         CHECKS_CAPABILITY,
@@ -3339,6 +3404,25 @@ export class Runner {
     return withEnsureLock(
       () => this.ensureEnvLocked(p, opts, ensureEnvironment),
       () => this.log.info(`env.ensure ${p.projectId}: waiting for another environment preparation to end`),
+    );
+  }
+
+  /** Runs a starter's create steps in the deps box (Linux), never on the user's own account, in one environment lock. */
+  private async createStarterBoxed(starter: Starter, parent: string, name: string): Promise<string> {
+    return withEnsureLock(
+      async () => {
+        let exec = this.exec;
+        if (this.platform() === 'linux') {
+          const bw = probeBwrap();
+          if (!bw.ok) throw new Error(`the tool box cannot start: ${bw.reason}`);
+          const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
+          const home = join(this.paths.root, 'toolbox-deps-home', 'starter');
+          mkdirSync(home, { recursive: true, mode: 0o700 });
+          exec = toolBoxExecutor(this.exec, depsBoxPlan(existsSync(tcRoot) ? [tcRoot] : [], parent, home, tcRoot));
+        }
+        return createStarter(starter, parent, name, exec);
+      },
+      () => this.log.info('bootstrap starter: waiting for another environment preparation to end'),
     );
   }
 
@@ -6203,6 +6287,9 @@ export class Runner {
         );
       } else if (command === 'repo.move_to_host') {
         done(true, await this.repoMover.run(CommandPayloadSchemas['repo.move_to_host'].parse(payload)));
+      } else if (command === 'bootstrap.step') {
+        // Every refusal is an answer (ok:true, result.ok:false) with a code: the server never sees a free-text error.
+        done(true, await this.bootstrap.run(CommandPayloadSchemas['bootstrap.step'].parse(payload)));
       } else if (command === 'repo.clone') {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
         const p = CommandPayloadSchemas['repo.clone'].parse(payload);

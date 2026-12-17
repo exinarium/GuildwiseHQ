@@ -119,6 +119,8 @@ export const RepoCreatePayloadSchema = z
     commitAs: CommitAsSchema.nullable().optional(),
     /** The project's post-as plan per repository; absent when the project has no app selected. */
     postAs: PostAsPlanSchema.optional(),
+    /** False: create and clone only, no first commit (the bootstrap job makes its own). Absent: true. */
+    firstCommit: z.boolean().optional(),
   })
   .superRefine((v, ctx) => {
     const err =
@@ -138,6 +140,8 @@ export const RepoCreateResultSchema = z.object({
   /** The repository (or its clone) already existed and was reused, nothing new was created. */
   existing: z.boolean().optional(),
   error: z.string().optional(),
+  /** A short reason code next to the free-text error (the bootstrap job maps it; the old handler ignores it). */
+  code: z.string().max(40).optional(),
 });
 export type RepoCreateResult = z.infer<typeof RepoCreateResultSchema>;
 export * from './component-rules.ts';
@@ -155,6 +159,8 @@ export const RepoCreateLocalPayloadSchema = z
     projectName: z.string(),
     branch: z.string().default('main'),
     commitAs: CommitAsSchema.nullable().optional(),
+    /** False: make the bare repository and the clone, with no first commit. Absent: true. */
+    firstCommit: z.boolean().optional(),
   })
   .strict();
 export type RepoCreateLocalPayload = z.infer<typeof RepoCreateLocalPayloadSchema>;
