@@ -15,6 +15,9 @@ export const SAFETY_PRESETS: readonly SafetyPreset[] = ['balanced', 'strict'];
 
 type SafetySettingsSet = Extract<SafetyChange, { kind: 'settings' }>['set'];
 
+/** A settings change that names something this computer was not offered (an organisation, a repository). */
+export class SafetyChangeRefused extends Error {}
+
 /** What setup reads to build the same choices the terminal builds: the pairings' offers and the code folders. */
 export interface SafetyInputs {
   pairingDirs: readonly string[];
@@ -59,19 +62,45 @@ export function policyForPreset(current: Policy, preset: SafetyPreset, inp: Safe
   return next;
 }
 
-/** The settings a held change may set besides a preset. Each goes through the same function the page and the CLI use. */
-export function policyForSettings(current: Policy, set: SafetySettingsSet): Policy {
+/**
+ * The settings a held change may set besides a preset. Each goes through the same function the page and the CLI use.
+ * Helpers and install scripts may only name what the pairings offer this computer; anything else is refused whole.
+ */
+export function policyForSettings(current: Policy, set: SafetySettingsSet, inp?: SafetyInputs): Policy {
   let next = current;
   if (set.devopsRequests !== undefined) next = grants.devopsRequests(next, set.devopsRequests);
   if (set.deploy !== undefined) next = grants.deployMode(next, set.deploy);
   if (set.devopsInstall !== undefined) next = grants.devopsInstall(next, set.devopsInstall);
   if (set.toolInstall !== undefined) next = grants.toolInstall(next, set.toolInstall);
   if (set.hygiene !== undefined) next = grants.hygiene(next, set.hygiene);
+  if (set.ceilingDocker !== undefined || set.containerEgress !== undefined)
+    next = {
+      ...next,
+      ceiling: {
+        ...next.ceiling,
+        docker: set.ceilingDocker ?? next.ceiling.docker,
+        containerEgress: set.containerEgress ?? next.ceiling.containerEgress,
+      },
+    };
+  if (set.helpers || set.installScripts) {
+    if (!inp) throw new SafetyChangeRefused('nothing is offered to this computer');
+    const offered = readAllOffers([...inp.pairingDirs]);
+    for (const [orgId, allow] of Object.entries(set.helpers ?? {})) {
+      const o = offered.orgs.find((x) => x.orgId === orgId);
+      if (!o?.devopsAgentId) throw new SafetyChangeRefused(`organisation ${orgId} has no DevOps helper here`);
+      next = allow ? grants.devopsGrant(next, orgId, o.devopsAgentId) : grants.devopsRevoke(next, orgId);
+    }
+    for (const [key, allow] of Object.entries(set.installScripts ?? {})) {
+      const r = offered.repos.find((x) => grants.repoScriptsKey(x.url) === key);
+      if (!r) throw new SafetyChangeRefused(`repository ${key} is not offered to this computer`);
+      next = grants.repoScripts(next, r.url, allow);
+    }
+  }
   return next;
 }
 
 export function applySafetyChange(current: Policy, ch: SafetyChange, inp: SafetyInputs): Policy {
-  return ch.kind === 'preset' ? policyForPreset(current, ch.preset, inp) : policyForSettings(current, ch.set);
+  return ch.kind === 'preset' ? policyForPreset(current, ch.preset, inp) : policyForSettings(current, ch.set, inp);
 }
 
 /** sha256 of the twelve settings' fields: the compare-and-set base of a held change. */

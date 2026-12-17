@@ -173,7 +173,7 @@ import {
   RunStopPayloadSchema,
 } from '../runs/types.ts';
 import { VaultFolderSchema } from '../safe.ts';
-import { SafetyRequestPayloadSchema } from '../safety.ts';
+import { SafetyRequestPayloadSchema, SafetyStateSchema as SafetyStatePayloadSchema } from '../safety.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
 import { localCommandOk } from '../security/local-steps.ts';
 import { SessionTurnSpecSchema } from '../sessions/index.ts';
@@ -2145,6 +2145,8 @@ export const ReposReportSchema = msg('repos.report', {
 });
 /** Announced in `welcome.features` by a server that parks DevOps work on a `devops_blocked` rejection and reads `devops.state`. */
 export const DEVOPS_PARK_FEATURE = 'devops-park:1';
+/** A6: announced in `welcome.features` by a server that stores `safety.state` for Settings > Computers. */
+export const SAFETY_STATE_FEATURE = 'safety-state:1';
 /** Announced in `hello.capabilities` by a runner that sends `devops.state`. */
 export const DEVOPS_STATE_CAPABILITY = 'devops-state:1';
 /** The causes a runner reports today. The wire field is a plain string so a newer runner's cause does not fail parsing. */
@@ -2605,6 +2607,8 @@ export const DevopsStateSchema = msg('devops.state', {
   grants: z.array(z.object({ orgId: z.uuid(), agentId: z.uuid() })).max(500),
   boxes: z.array(z.object({ runtime: z.string().max(40), missing: z.string().max(300).nullable() })).max(20),
 });
+/** A6: the twelve safety settings and the preset of this computer, sent on welcome and when they change. Not acked. */
+export const SafetyStateMsgSchema = msg('safety.state', SafetyStatePayloadSchema.shape);
 /** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 export const ReleaseArtefactPreparedSchema = msg(
   'release.artefact.prepared',
@@ -3217,6 +3221,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
   DevopsStateSchema,
+  SafetyStateMsgSchema,
   ReleaseArtefactPreparedSchema,
   AckSchema,
 ]);

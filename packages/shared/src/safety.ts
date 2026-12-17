@@ -26,7 +26,98 @@ export const SAFETY_CHOICE_WORDS = {
   settingsButton: 'Safety settings',
 } as const;
 
-/** A requested change of the safety settings of one computer: a preset, or some of the simple settings. Never free text. */
+/** The name of a preset as drawn. */
+export const presetName = (p: SafetyPreset): string =>
+  p === 'balanced' ? SAFETY_CHOICE_WORDS.balanced.name : SAFETY_CHOICE_WORDS.strict.name;
+
+/** Drawn s-03 value: "Balanced · 12 settings". */
+export const safetySettingsValue = (p: SafetyPreset): string => `${presetName(p)} · 12 settings`;
+
+/**
+ * The twelve settings (terminal screen items 0 to 11). `editable`: may change after setup with the approval passkey of
+ * that computer. Docker (3) needs root steps; yt-dlp (6) and the test browser (11) are installs: terminal only.
+ */
+export const SAFETY_SETTINGS = [
+  { id: 'profile', n: '0', label: 'How much DevOps may do without asking', editable: true },
+  { id: 'helpers', n: '1', label: 'DevOps helpers that may work outside the safety box', editable: true },
+  {
+    id: 'devopsRequests',
+    n: '2',
+    label: 'When the website asks a DevOps helper for something',
+    editable: true,
+  },
+  { id: 'docker', n: '3', label: 'Docker, for apps your agents build and test', editable: false },
+  { id: 'deploy', n: '4', label: 'Publishing your apps', editable: true },
+  {
+    id: 'installScripts',
+    n: '5',
+    label: 'Install scripts that come with your code projects',
+    editable: true,
+  },
+  { id: 'ytdlp', n: '6', label: 'Video transcripts (yt-dlp)', editable: false },
+  {
+    id: 'devopsInstall',
+    n: '7',
+    label: 'DevOps helpers may install the tools projects need',
+    editable: true,
+  },
+  {
+    id: 'toolInstall',
+    n: '8',
+    label: 'DevOps may download the tools projects need (checksum-checked)',
+    editable: true,
+  },
+  { id: 'hygiene', n: '9', label: 'Tidy the code folders every day', editable: true },
+  {
+    id: 'ceiling',
+    n: '10',
+    label: 'The most DevOps may get from a click (Docker, internet for test containers)',
+    editable: true,
+  },
+  { id: 'e2eBrowser', n: '11', label: 'Browser for end-to-end tests', editable: false },
+] as const;
+export type SafetySettingId = (typeof SAFETY_SETTINGS)[number]['id'];
+const SETTING_IDS = SAFETY_SETTINGS.map((s) => s.id) as [SafetySettingId, ...SafetySettingId[]];
+
+/** One of the twelve settings as the runner reports it: the value word, and for rows 1 and 5 the items. */
+export const SafetySettingRowSchema = z
+  .object({
+    id: z.enum(SETTING_IDS),
+    value: z.string().max(80),
+    items: z
+      .array(z.object({ key: z.string().max(500), name: z.string().max(200), on: z.boolean() }).strict())
+      .max(200)
+      .optional(),
+  })
+  .strict();
+export type SafetySettingRow = z.infer<typeof SafetySettingRowSchema>;
+
+/** The safety settings of one computer as its runner last reported them. Display only: nothing decides on it. */
+export const SafetyStateSchema = z
+  .object({
+    preset: z.enum(SAFETY_PRESETS),
+    /** The first choice is still open on that computer (setup is waiting for a click there). */
+    choiceOpen: z.boolean(),
+    settings: z.array(SafetySettingRowSchema).max(12),
+    /** A local approval passkey exists, or only the terminal can change the settings. */
+    canChange: z.enum(['passkey', 'terminal']),
+    /** Raw values of the editable switches, so the web can show the current ones in its controls. */
+    switches: z
+      .object({
+        devopsRequests: z.enum(['ask', 'auto']),
+        deploy: z.enum(['ask', 'off']),
+        devopsInstall: z.boolean(),
+        toolInstall: z.boolean(),
+        hygiene: z.enum(['run', 'ask']),
+        ceilingDocker: z.boolean(),
+        containerEgress: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict();
+export type SafetyState = z.infer<typeof SafetyStateSchema>;
+
+/** A requested change of the safety settings of one computer: a preset, or some of the settings. Never free text. */
 export const SafetyChangeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('preset'), preset: z.enum(SAFETY_PRESETS) }).strict(),
   z
@@ -39,13 +130,20 @@ export const SafetyChangeSchema = z.discriminatedUnion('kind', [
           devopsInstall: z.boolean().optional(),
           toolInstall: z.boolean().optional(),
           hygiene: z.enum(['run', 'ask']).optional(),
+          ceilingDocker: z.boolean().optional(),
+          containerEgress: z.boolean().optional(),
+          /** organisation id -> may work outside the safety box (only organisations whose helper this computer offers) */
+          helpers: z.record(z.uuid(), z.boolean()).optional(),
+          /** repository key (github.com/owner/repo) -> its install scripts may run (only repositories offered) */
+          installScripts: z.record(z.string().min(1).max(500), z.boolean()).optional(),
         })
         .strict()
-        .refine((s) => Object.keys(s).length > 0),
+        .refine((s) => Object.keys(s).length > 0, 'nothing to change'),
     })
     .strict(),
 ]);
 export type SafetyChange = z.infer<typeof SafetyChangeSchema>;
+export type SafetySettingsSet = Extract<SafetyChange, { kind: 'settings' }>['set'];
 
 /** The command the server sends: it only proposes; the runner holds it for the approval passkey of that computer. */
 export const SafetyRequestPayloadSchema = z
@@ -58,58 +156,57 @@ export const SafetyRequestPayloadSchema = z
   .strict();
 export type SafetyRequestPayload = z.infer<typeof SafetyRequestPayloadSchema>;
 
-/** Words of the states drawn for the safety choice on a computer (GW2-02 fr-06). */
-export const SAFETY_STATE_WORDS = {
-  empty: 'Nothing chosen yet. Pick Balanced or Strict.',
-  waiting: 'Waiting for you to touch the approval passkey on this computer. Nothing has changed yet.',
-  failed:
-    'The change was not made. The approval passkey was refused, cancelled or not available. Nothing changed.',
-  offline: 'This computer is offline. Nothing changed.',
-  sent: 'Sent to this computer. It asks for the approval passkey there.',
-} as const;
+/** What `GET /api/workstations/:id/safety` answers: the last state the runner sent, and the last request. */
+export const SAFETY_REQUEST_STATUSES = [
+  'sent',
+  'applied',
+  'refused',
+  'expired',
+  'stale',
+  'failed',
+] as const;
+export const WorkstationSafetyResponseSchema = z.object({
+  state: SafetyStateSchema.nullable(),
+  request: z
+    .object({
+      id: z.uuid(),
+      change: SafetyChangeSchema,
+      status: z.enum(SAFETY_REQUEST_STATUSES),
+      reason: z.string().max(300).nullable(),
+      createdAt: z.string(),
+    })
+    .nullable(),
+});
+export type WorkstationSafetyResponse = z.infer<typeof WorkstationSafetyResponseSchema>;
 
-/** The twelve settings behind the choice, with what Balanced and Strict set (null: this choice does not change it). */
-export const SAFETY_SETTING_ROWS: ReadonlyArray<{
-  n: string;
-  label: string;
-  balanced: string | null;
-  strict: string | null;
-}> = [
-  { n: '0', label: 'How much DevOps may do without asking', balanced: 'Balanced', strict: 'Strict' },
-  {
-    n: '1',
-    label: 'DevOps helpers that may work outside the safety box',
-    balanced: 'Yes for every helper',
-    strict: 'As you set it',
+/**
+ * Words of the states of the safety settings on a computer. The design draws the choice, not these states: they are
+ * undrawn and follow the fr-09/fr-10 callout pattern, for the owner's wording pass.
+ */
+export const SAFETY_STATE_WORDS = {
+  // undrawn
+  empty: (computer: string) => `No safety settings from ${computer} yet.`,
+  // undrawn
+  waiting: (computer: string) => `Waiting for your approval passkey on ${computer}.`,
+  // undrawn
+  applied: (computer: string) => `Changed on ${computer}.`,
+  // undrawn
+  failedTitle: 'Nothing changed.',
+  // undrawn
+  offline: (computer: string) => `${computer} is offline. Nothing changed.`,
+  // undrawn
+  terminalOnly: (computer: string) => `Change it in the terminal on ${computer}: guildwise-runner setup`,
+  // undrawn
+  readOnly: 'Change it in the terminal: guildwise-runner setup',
+  // undrawn
+  ask: (computer: string) => `Ask for the passkey on ${computer}`,
+  // undrawn
+  current: 'Now',
+  // undrawn: the reason of a refused, expired, stale or failed request when the runner gave none
+  reasons: {
+    refused: 'The approval passkey was refused or the request was turned down.',
+    expired: 'Nobody touched the approval passkey in time.',
+    stale: 'The settings changed after this was asked.',
+    failed: 'The computer could not write its settings.',
   },
-  { n: '2', label: 'When the website asks a DevOps helper for something', balanced: null, strict: null },
-  { n: '3', label: 'Docker, for apps your agents build and test', balanced: null, strict: null },
-  { n: '4', label: 'Publishing your apps', balanced: null, strict: null },
-  {
-    n: '5',
-    label: 'Install scripts that come with your code projects',
-    balanced: 'Yes for the projects listed',
-    strict: 'No',
-  },
-  { n: '6', label: 'Video transcripts (yt-dlp)', balanced: null, strict: null },
-  {
-    n: '7',
-    label: 'DevOps helpers may install the tools projects need',
-    balanced: 'Yes',
-    strict: 'As you set it',
-  },
-  {
-    n: '8',
-    label: 'DevOps may download the tools projects need (checksum-checked)',
-    balanced: null,
-    strict: null,
-  },
-  { n: '9', label: 'Tidy the code folders every day', balanced: null, strict: null },
-  {
-    n: '10',
-    label: 'The most DevOps may get from a click (Docker, internet for test containers)',
-    balanced: null,
-    strict: null,
-  },
-  { n: '11', label: 'Browser for end-to-end tests', balanced: null, strict: null },
-];
+} as const;

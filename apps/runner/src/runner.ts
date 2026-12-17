@@ -45,6 +45,7 @@ import {
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
   DEVOPS_PARK_FEATURE,
+  SAFETY_STATE_FEATURE,
   DEVOPS_RECHECK_AFTER_MS,
   DEVOPS_RECHECK_EVERY_MS,
   DEVOPS_STATE_CAPABILITY,
@@ -347,7 +348,7 @@ import {
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
-import { type RunnerPaths, runnerPaths } from './paths.ts';
+import { type RunnerPaths, resolveDataDir, runnerPaths } from './paths.ts';
 import { PlanRuns } from './plan/plan.ts';
 import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
@@ -415,7 +416,10 @@ import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
-import { applySafetyChange, safetyHash } from './setup/safety-apply.ts';
+import { firstChoiceOpen } from './setup/first-choice.ts';
+import { applySafetyChange, SafetyChangeRefused, type SafetyInputs, safetyHash } from './setup/safety-apply.ts';
+import { safetyState } from './setup/safety-rows.ts';
+import { LocalPasskeyStore } from './window/local-passkeys.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
@@ -838,6 +842,8 @@ export class Runner {
   private sentInstall: boolean | undefined;
   /** A20: the last `devops.state` sent on this connection (serialised), the organisations this server named, the box probe. */
   private sentDevopsState: string | undefined;
+  /** A6: the last `safety.state` sent on this connection (serialised). */
+  private sentSafetyState: string | undefined;
   private readonly devopsOrgsSeen = new Set<string>();
   private devopsBoxProbe: { at: number; boxes: { runtime: string; missing: string | null }[] } | undefined;
   private devopsWasBlocked = new Set<string>();
@@ -952,6 +958,7 @@ export class Runner {
       onTick: () => {
         this.reportInstallChoice();
         this.reportDevopsState();
+        this.reportSafetyState();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -1708,6 +1715,8 @@ export class Runner {
       this.serverFeatures = new Set(w.features ?? []);
       // office work only: no DevOps engineer, git, toolchains, run environments, worktree sweep or role smoke test here
       if (!this.office) this.reportDevopsState();
+      this.sentSafetyState = undefined;
+      this.reportSafetyState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -5470,6 +5479,45 @@ export class Runner {
     this.client.send('devops.state', state);
   }
 
+  /**
+   * A6: what the settings of this computer are, for this server's Settings > Computers. Rows 1 and 5 use only this
+   * pairing's offers, so another organisation on this computer is never named. Display only on the server.
+   */
+  private safetyInputs(which: 'all' | 'this', policyFile: string): SafetyInputs {
+    const root = resolveDataDir();
+    return {
+      pairingDirs: which === 'all' ? pairingDirsOf(root) : [this.paths.root],
+      home: homedir(),
+      runnerRoot: root,
+      policyFile,
+      platform: process.platform,
+    };
+  }
+
+  private reportSafetyState(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(SAFETY_STATE_FEATURE)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const store = new PolicyStore(dir);
+      const policy = this.authority.policy();
+      const local = new LocalPasskeyStore(dir).list().length;
+      const choiceOpen = firstChoiceOpen(
+        { root: resolveDataDir(), store, inputs: () => this.safetyInputs('all', store.file), localPasskeys: () => local },
+        policy,
+      );
+      const state = safetyState(policy, this.safetyInputs('this', store.file), {
+        choiceOpen,
+        canChange: local > 0 ? 'passkey' : 'terminal',
+      });
+      const text = JSON.stringify(state);
+      if (text === this.sentSafetyState) return;
+      this.sentSafetyState = text;
+      this.client.send('safety.state', state);
+    } catch (err) {
+      this.log.warn(`could not report the safety settings: ${String(err).slice(0, 200)}`);
+    }
+  }
+
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
     const on = this.authority.policy().devopsInstall;
@@ -6564,16 +6612,18 @@ export class Runner {
             reason: 'The settings changed after this was asked. Nothing changed.',
           });
         } else {
-          store.update((cur) =>
-            applySafetyChange(cur, p.change, {
-              pairingDirs: pairingDirsOf(this.paths.root),
-              home: homedir(),
-              runnerRoot: this.paths.root,
-              policyFile: store.file,
-              platform: process.platform,
-            }),
-          );
-          done(true, { ok: true, state: 'applied' });
+          try {
+            store.update((cur) => applySafetyChange(cur, p.change, this.safetyInputs('all', store.file)));
+            this.log.info(`audit safety.change ${JSON.stringify({ change: p.change, via: 'approval' })}`);
+            done(true, { ok: true, state: 'applied' });
+          } catch (err) {
+            const reason =
+              err instanceof SafetyChangeRefused
+                ? `${err.message}. Nothing changed.`
+                : 'The computer could not write its settings. Nothing changed.';
+            done(true, { ok: false, state: 'failed', reason: reason.slice(0, 300) });
+          }
+          this.reportSafetyState();
         }
       } else if (command === 'provider.endpoints.set') {
         // Exact host:port entries of private endpoints this workstation may reach (not secret); reported back with the runtimes.

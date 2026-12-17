@@ -1,3 +1,4 @@
+import type { SafetySettingId, SafetyState } from '@aom/shared';
 import type { Policy } from '../policy/schema.ts';
 import { initialChoices } from './choices.ts';
 import { readAllOffers } from './offers.ts';
@@ -6,10 +7,12 @@ import { policyForPreset, type SafetyInputs } from './safety-apply.ts';
 
 /** One of the twelve settings with the value the policy holds, in the words of the terminal screen. */
 export interface SafetyRow {
-  id: string;
+  id: SafetySettingId;
   n: string;
   label: string;
   value: string;
+  /** Rows 1 and 5: the organisations or repositories behind the count. */
+  items?: { key: string; name: string; on: boolean }[];
 }
 
 const yn = (b: boolean) => (b ? 'Yes' : 'No');
@@ -45,6 +48,7 @@ export function safetyRows(policy: Policy, inp: SafetyInputs): SafetyRow[] {
       n: '1',
       label: 'DevOps helpers that may work outside the safety box',
       value: helpers.length ? `Yes for ${on} of ${helpers.length}` : 'No helper yet',
+      items: helpers.map((o) => ({ key: o.orgId, name: o.orgName, on: o.allow })),
     },
     {
       id: 'devopsRequests',
@@ -69,6 +73,7 @@ export function safetyRows(policy: Policy, inp: SafetyInputs): SafetyRow[] {
       n: '5',
       label: 'Install scripts that come with your code projects',
       value: c.repos.length ? `Yes for ${scripts} of ${c.repos.length}` : 'No project yet',
+      items: c.repos.map((r) => ({ key: r.id, name: r.name, on: r.allow })),
     },
     { id: 'ytdlp', n: '6', label: 'Video transcripts (yt-dlp)', value: 'Set in the terminal' },
     {
@@ -102,5 +107,36 @@ export function presetPreview(
   return {
     balanced: safetyRows(policyForPreset(current, 'balanced', inp), inp),
     strict: safetyRows(policyForPreset(current, 'strict', inp), inp),
+  };
+}
+
+/**
+ * What `safety.state` tells one server. `inp` must hold only that pairing's folder, so rows 1 and 5 never name an
+ * organisation or repository of another organisation sharing this computer.
+ */
+export function safetyState(
+  policy: Policy,
+  inp: SafetyInputs,
+  o: { choiceOpen: boolean; canChange: 'passkey' | 'terminal' },
+): SafetyState {
+  const rows = safetyRows(policy, inp);
+  return {
+    preset: policy.trustProfile === 'standard' ? 'balanced' : 'strict',
+    choiceOpen: o.choiceOpen,
+    canChange: o.canChange,
+    settings: rows.map((r) => ({
+      id: r.id,
+      value: r.value.slice(0, 80),
+      ...(r.items ? { items: r.items.slice(0, 200) } : {}),
+    })),
+    switches: {
+      devopsRequests: policy.devopsRequests === 'auto' ? 'auto' : 'ask',
+      deploy: policy.deploy === 'off' ? 'off' : 'ask',
+      devopsInstall: policy.devopsInstall === true,
+      toolInstall: policy.toolInstall === true,
+      hygiene: policy.hygiene === 'ask' ? 'ask' : 'run',
+      ceilingDocker: policy.ceiling.docker,
+      containerEgress: policy.ceiling.containerEgress,
+    },
   };
 }
