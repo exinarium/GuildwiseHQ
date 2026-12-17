@@ -26,9 +26,12 @@ export function SafetyChoice({
       disabled={saving}
       onClick={() => setPicked(p)}
     >
-      <strong>{presetName(p)}</strong>
-      {chip && <span className="chip">{chip}</span>}
-      <span className="detail">{text}</span>
+      <span className="rad" aria-hidden="true" />
+      <span className="body">
+        <strong>{presetName(p)}</strong>
+        {chip && <span className="chip">{chip}</span>}
+        <span className="detail">{text}</span>
+      </span>
     </button>
   );
   return (
@@ -49,34 +52,36 @@ export function SafetyChoice({
         {W.continue}
       </button>
       {modal && (
-        <div role="dialog" aria-modal="true" aria-label={W.modalTitle} className="modal">
-          <h2>{W.modalTitle}</h2>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Setting</th>
-                <th scope="col" className={picked === 'balanced' ? 'chosen' : undefined}>
-                  {W.balanced.name}
-                </th>
-                <th scope="col" className={picked === 'strict' ? 'chosen' : undefined}>
-                  {W.strict.name}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {(preview?.balanced ?? view.safety.rows).map((r, i) => (
-                <tr key={r.id}>
-                  <th scope="row">{r.label}</th>
-                  <td>{preview ? r.value : ''}</td>
-                  <td>{preview?.strict[i]?.value ?? ''}</td>
+        <div className="scrim">
+          <div role="dialog" aria-modal="true" aria-label={W.modalTitle} className="modal">
+            <h2>{W.modalTitle}</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Setting</th>
+                  <th scope="col" className={picked === 'balanced' ? 'chosen' : undefined}>
+                    {W.balanced.name}
+                  </th>
+                  <th scope="col" className={picked === 'strict' ? 'chosen' : undefined}>
+                    {W.strict.name}
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="note">{W.modalNote}</p>
-          <button type="button" onClick={() => setModal(false)}>
-            {W.close}
-          </button>
+              </thead>
+              <tbody>
+                {(preview?.balanced ?? view.safety.rows).map((r, i) => (
+                  <tr key={r.id}>
+                    <th scope="row">{r.label}</th>
+                    <td>{preview ? r.value : ''}</td>
+                    <td>{preview?.strict[i]?.value ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="note">{W.modalNote}</p>
+            <button type="button" onClick={() => setModal(false)}>
+              {W.close}
+            </button>
+          </div>
         </div>
       )}
     </div>

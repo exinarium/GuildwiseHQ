@@ -8,7 +8,7 @@ import { parseSetupOptions } from '../src/setup/options.ts';
 import { safetyHash } from '../src/setup/safety-apply.ts';
 import { runSetup } from '../src/setup/setup.ts';
 import { makeConfig } from './helpers.ts';
-import { ORG_A, machine } from './safety-presets-machine.ts';
+import { machine, ORG_A } from './safety-presets-machine.ts';
 
 /**
  * A6: the runner's own branch for an approved `safety.request` (after the passkey of this computer or the terminal said
@@ -99,7 +99,8 @@ describe('A6: the runner applies an approved safety.request', () => {
       base: safetyHash(store.get()),
     });
     expect(result()).toMatchObject({ commandId: 'c1', ok: true, result: { ok: false, state: 'failed' } });
-    expect(String((result()?.result as { reason?: string }).reason)).toMatch(/Nothing changed\.$/);
+    const answer = (result()?.result ?? {}) as { reason?: string };
+    expect(String(answer.reason)).toMatch(/Nothing changed\.$/);
     expect(readFileSync(m.file, 'utf8')).toBe(before);
   });
 

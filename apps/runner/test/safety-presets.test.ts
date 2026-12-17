@@ -187,7 +187,11 @@ describe('A6: the first choice ticket', () => {
     const { m, deps, store } = await fresh({ owner: -1 });
     const before = readFileSync(m.file, 'utf8');
     expect(firstChoiceOpen(deps, store.get())).toBe(false);
-    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({ ok: false, status: 409, reason: 'closed' });
+    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({
+      ok: false,
+      status: 409,
+      reason: 'closed',
+    });
     expect(readFileSync(m.file, 'utf8')).toBe(before);
     expect(existsSync(join(m.dataRoot, FIRST_CHOICE_FILE))).toBe(false);
   });

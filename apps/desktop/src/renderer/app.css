@@ -54,3 +54,172 @@ ul {
   border-top: 1px solid #ddd;
   padding-top: 10px;
 }
+
+/* fr-06: the one safety choice. Nothing looks chosen until a click (aria-pressed is the only selected state). */
+.safety-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 4px 30px;
+  max-width: 560px;
+}
+.safety-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.safety-option:hover:not(:disabled) {
+  border-color: var(--control);
+}
+.safety-option:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.safety-option[aria-pressed="true"] {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand) inset;
+  background: var(--brand-soft);
+}
+.safety-option:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.safety-option .rad {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--control);
+  border-radius: 99px;
+  background: var(--surface);
+}
+.safety-option[aria-pressed="true"] .rad {
+  border: 5.5px solid var(--brand);
+}
+.safety-option .body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.safety-option .detail {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.safety-option .chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--brand-soft);
+  color: var(--brand-soft-fg);
+}
+.safety-option[aria-pressed="true"] .chip {
+  background: var(--surface);
+}
+.safety-choice > button.link {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.safety-choice > button.primary {
+  align-self: flex-start;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--brand);
+  color: var(--brand-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.safety-choice > button.primary:hover:not(:disabled) {
+  background: var(--brand-hover);
+}
+.safety-choice > button.primary:disabled {
+  background: var(--sunken);
+  color: var(--disabled-fg);
+  cursor: not-allowed;
+}
+
+/* the 12 settings: a dialog over the window, never inline in the step */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 6vh 16px 16px;
+  overflow: auto;
+  background: var(--overlay);
+}
+.modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 640px;
+  max-height: 88vh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--elev-lg);
+}
+.modal h2 {
+  margin: 0;
+  font-size: 1.1em;
+}
+.modal table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+.modal th,
+.modal td {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.modal tbody th {
+  font-weight: 500;
+}
+.modal td {
+  color: var(--muted);
+}
+.modal th.chosen {
+  color: var(--brand-text);
+  box-shadow: inset 0 -2px 0 var(--brand);
+}
+.modal .note {
+  margin: 0;
+  color: var(--subtle);
+  font-size: 0.85em;
+}
+.modal > button {
+  align-self: flex-end;
+}

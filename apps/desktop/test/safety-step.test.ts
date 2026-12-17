@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { AppChecks, AppStatus, PreflightCheck } from '@aom/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -144,6 +146,25 @@ describe('A6: the choice block (fr-06)', () => {
     expect(html).toContain('See the 12 settings behind this choice');
     expect(html).toMatch(/<button type="button" class="primary" disabled="">Continue<\/button>/);
     expect(html).not.toMatch(/I accept|type the sentence/i);
+  });
+
+  it('the stylesheet shows the clicked preset as chosen and puts the 12 settings over the window', () => {
+    const css = readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'app.css'), 'utf8');
+    const rule = (selector: string) => {
+      const at = css.indexOf(`${selector} {`);
+      return at < 0 ? '' : css.slice(at, css.indexOf('}', at));
+    };
+    // only aria-pressed="true" looks chosen: the plain option has no brand colour, the pressed one has
+    expect(rule('.safety-option')).not.toContain('var(--brand)');
+    expect(rule('.safety-option[aria-pressed="true"]')).toContain('border-color: var(--brand)');
+    expect(rule('.safety-option[aria-pressed="true"]')).toContain('background: var(--brand-soft)');
+    expect(rule('.safety-option[aria-pressed="true"] .rad')).toContain('var(--brand)');
+    // the dialog sits on a fixed scrim over the window, not inline in the step
+    expect(rule('.scrim')).toContain('position: fixed');
+    expect(rule('.scrim')).toContain('inset: 0');
+    expect(rule('.modal')).toContain('background: var(--surface)');
+    expect(rule('.modal th.chosen')).toContain('var(--brand');
+    expect(rule('.safety-choice > button.primary:disabled')).toContain('cursor: not-allowed');
   });
 
   it('renders nothing once the choice is done', () => {
