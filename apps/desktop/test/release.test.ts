@@ -85,3 +85,29 @@ describe('no signing secret in the repository', () => {
     for (const p of ['*.p12', '*.pfx', '*.p8']) expect(gitignore).toContain(p);
   });
 });
+
+describe('the desktop release workflow', () => {
+  const wf = readFileSync(join(ROOT, '.github/workflows/desktop-release.yml'), 'utf8');
+  const lines = wf.split('\n');
+
+  it('has no one-line run whose text YAML would read as a mapping', () => {
+    // `run: a "x: y"` as a plain scalar is invalid YAML and GitHub rejects the whole workflow
+    const bad = lines.filter((l) => {
+      const m = /^\s*(?:- )?run: (.+)$/.exec(l);
+      return m?.[1] && !/^[|>]/.test(m[1]) && /: |\s#/.test(m[1]);
+    });
+    expect(bad).toEqual([]);
+  });
+  it('never reads secrets in a step condition (GitHub does not allow it)', () => {
+    expect(lines.filter((l) => /^\s*(?:- )?if:.*secrets\./.test(l))).toEqual([]);
+  });
+  it('fails a signed Windows build loudly when the Azure sign-in is not set up', () => {
+    const guard = wf.slice(wf.indexOf('- name: Check the Azure sign-in for signing'));
+    expect(guard).toMatch(/^- name: Check the Azure sign-in for signing\n\s+if: env\.SIGNED == 'true'/);
+    for (const n of ['WIN_SIGNING_ACCOUNT', 'WIN_CERT_PROFILE', 'WIN_PUBLISHER_NAME', 'AZURE_TENANT_ID', 'AZURE_CLIENT_ID'])
+      expect(guard.slice(0, guard.indexOf('- name: Azure workload identity token'))).toContain(n);
+    expect(guard).toContain('::error::No Azure sign-in for signing');
+    // the guard runs before the signed package step
+    expect(wf.indexOf('Check the Azure sign-in')).toBeLessThan(wf.indexOf('- name: Package (signed)\n'));
+  });
+});
