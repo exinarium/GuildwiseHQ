@@ -360,6 +360,7 @@
     "home": {
       "title": "Home",
       "pages": ["apps/web/src/pages/Home.tsx", "apps/web/src/components/home/**"]
-    }
+    },
+    "ai-plans": { "title": "What each plan allows", "pages": ["apps/web/src/pages/AiPlans.tsx"] }
   }
 }

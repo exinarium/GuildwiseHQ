@@ -1207,6 +1207,18 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'workstations-and-installer#passkeys',
   },
+  '/ai/plans': {
+    title: 'What each plan allows',
+    intro:
+      'Each AI company has its own rules about using a personal plan for automated work. This page lists each company’s plans and how many agents each runs at once.',
+    controls: [
+      {
+        name: 'Agents at once',
+        text: 'How many agents the plan runs at once, from the table the platform administrator keeps.',
+      },
+    ],
+    article: 'ai-runtimes#agents-at-once',
+  },
   '/integrations': {
     title: 'Integrations',
     intro:
@@ -2326,6 +2338,19 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'workstations-and-installer#runner-updates',
+  },
+  '/platform/ai-plans': {
+    title: 'AI plans',
+    intro:
+      'How many agents each AI plan runs at once. Users see these numbers on the AI screen, the Team page and the project plan.',
+    controls: [
+      {
+        name: 'Agents at once',
+        text: 'A whole number from 1 to 50 per plan. Save applies it everywhere after a refresh.',
+      },
+      { name: 'Reset to default', text: 'Puts the number back to the one that ships with the release.' },
+    ],
+    article: 'ai-runtimes#agents-at-once',
   },
   '/platform/security': {
     title: 'Security',

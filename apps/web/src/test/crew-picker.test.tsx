@@ -1,4 +1,5 @@
 import { type AiSeats, crewPreset } from '@aom/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -10,10 +11,12 @@ const claude3: AiSeats = { state: 'known', seats: 3, label: 'Claude' };
 
 const mount = (crewId: 'solo' | 'product' | 'full', seats: AiSeats) =>
   render(
-    <MemoryRouter>
-      <CrewPicker value={crewId} onChange={() => {}} seats={seats} computerName="Desk" />
-      <AiPlanCard crew={crewPreset(crewId)} seats={seats} />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter>
+        <CrewPicker value={crewId} onChange={() => {}} seats={seats} computerName="Desk" />
+        <AiPlanCard crew={crewPreset(crewId)} seats={seats} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 
 describe('crew picker and the seat warning', () => {

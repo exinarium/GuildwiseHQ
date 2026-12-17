@@ -83,6 +83,7 @@ import { registerPushNotifier } from './push/notifier.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { agentUxRoutes } from './routes/agent-ux.ts';
 import { agentRoutes } from './routes/agents.ts';
+import { aiCapacityRoutes } from './routes/ai-capacity.ts';
 import { approvalRoutes } from './routes/approval.ts';
 import { assistantRoutes } from './routes/assistant.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -624,6 +625,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(orgRoutes(ctx));
   await app.register(platformRoutes(ctx));
   await app.register(platformSettingsRoutes(ctx));
+  await app.register(aiCapacityRoutes(ctx));
   await app.register(securityRoutes(ctx));
   await app.register(platformTeamRoutes(ctx));
   await app.register(twoFactorRecoveryRoutes(ctx));

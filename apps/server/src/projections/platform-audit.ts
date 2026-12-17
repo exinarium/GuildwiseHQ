@@ -790,6 +790,15 @@ export const platformAuditProjectors: Record<string, Projector> = {
       meta: p.meta,
     };
   }),
+  PlatformAiPlanCapacityChanged: always(async (_tx, e) => {
+    const p = ev<'PlatformAiPlanCapacityChanged'>(e).payload;
+    return {
+      action: e.event.type,
+      summary: `AI plan ${p.planId}: agents at once changed from ${p.before} to ${p.after}`,
+      details: { planId: p.planId, before: p.before, after: p.after },
+      meta: p.meta,
+    };
+  }),
   PlatformAnalyticsSettingChanged: always(async (_tx, e) => {
     const p = ev<'PlatformAnalyticsSettingChanged'>(e).payload;
     const summary =
