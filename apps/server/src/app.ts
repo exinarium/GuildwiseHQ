@@ -710,7 +710,6 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(phaseRoutes(ctx));
   await app.register(reportingRoutes(ctx));
   await app.register(setupChecklistRoutes(ctx));
-  await app.register(copyAddressRoutes(ctx));
   await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
   await app.register(deviceRoutes(ctx));
@@ -832,6 +831,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     gateway.register(inner);
     browser.register(inner);
   });
+  // After the websocket plugin: its onRoute hook must see the runner's copy-dial route to wrap it.
+  await app.register(copyAddressRoutes(ctx));
 
   if (config.testClock) {
     app.post('/api/test/clock', async (req) => {
