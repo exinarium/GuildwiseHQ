@@ -17,7 +17,9 @@ import { runSetup } from '../src/setup/setup.ts';
 import { machine, portable, typed } from './safety-presets-machine.ts';
 
 const FIX = join(import.meta.dirname, 'fixtures', 'safety-presets');
-const fixture = (n: string) => readFileSync(join(FIX, `${n}.policy.json`), 'utf8');
+/** The committed files are formatted by the repository formatter: compare the parsed content, in one canonical text. */
+const fixture = (n: string) =>
+  `${JSON.stringify(JSON.parse(readFileSync(join(FIX, `${n}.policy.json`), 'utf8')), null, 2)}\n`;
 
 beforeEach(() => {
   delete process.env.AOM_SHIFT_TOKEN;

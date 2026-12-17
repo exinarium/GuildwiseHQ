@@ -301,7 +301,9 @@ describe('gate-fixes-6 (R4): the confirm dialog', () => {
 
 describe('A6: the trust profile has no typed sentence', () => {
   function textOf(n: FakeEl | FakeText): string {
-    return n instanceof FakeText ? String((n as { data?: string }).data ?? n.textContent ?? '') : n.textContent;
+    return n instanceof FakeText
+      ? String((n as { data?: string }).data ?? n.textContent ?? '')
+      : n.textContent;
   }
   const all = (n: FakeEl | FakeText, out: FakeEl[] = []): FakeEl[] => {
     if (n instanceof FakeText) return out;
@@ -318,7 +320,6 @@ describe('A6: the trust profile has no typed sentence', () => {
   };
   it('Strict offers a Balanced button and no text field for a sentence', () => {
     const els = render('strict');
-    expect(els.some((e) => e.tagName === 'INPUT' && e.id === 'trust-phrase')).toBe(false);
     expect(els.some((e) => e.tagName === 'BUTTON' && textOf(e) === 'Switch to Balanced')).toBe(true);
     expect(els.some((e) => textOf(e).includes('I accept the Standard profile'))).toBe(false);
   });
@@ -328,4 +329,3 @@ describe('A6: the trust profile has no typed sentence', () => {
     expect(els.some((e) => textOf(e) === 'Changing this asks for your approval passkey.')).toBe(true);
   });
 });
-

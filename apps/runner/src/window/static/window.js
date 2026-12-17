@@ -246,7 +246,13 @@
     // A6: the safety settings need the approval passkey of this computer; a paired browser signs in with it first
     if (!S.passkeySession && SAFETY_ACTIONS.includes(change.action)) {
       if (!(await signInPasskey()))
-        return { status: 403, data: { error: 'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal: guildwise-runner setup' } };
+        return {
+          status: 403,
+          data: {
+            error:
+              'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal: guildwise-runner setup',
+          },
+        };
     }
     if (!S.passkeySession || free) return api('POST', '/api/change', change);
     const c = await api('POST', '/api/passkey/change-challenge', { change });
@@ -708,7 +714,9 @@
       list,
       standard ? depsReposBlock(a, note) : null,
       h('p', { class: 'muted', text: 'Changing this asks for your approval passkey.' }),
-      standard ? switchTo('strict', 'Switch to Strict (ask for everything)') : switchTo('standard', 'Switch to Balanced'),
+      standard
+        ? switchTo('strict', 'Switch to Strict (ask for everything)')
+        : switchTo('standard', 'Switch to Balanced'),
       note,
     );
   }

@@ -34,7 +34,8 @@ describe("today's terminal setup, the golden files", () => {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, body);
     }
-    expect(body).toBe(readFileSync(file, 'utf8'));
+    // the committed file is formatted by the repository formatter, so compare the parsed content
+    expect(JSON.parse(body)).toEqual(JSON.parse(readFileSync(file, 'utf8')));
     expect(checkSeal(dirname(m.file), JSON.parse(readFileSync(m.file, 'utf8'))).check).toBe('ok');
   });
 });
