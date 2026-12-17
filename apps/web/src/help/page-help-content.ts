@@ -1294,6 +1294,52 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'tools',
   },
+  '/settings/devices': {
+    title: 'Phones and watches',
+    intro: 'Where decisions reach you, and what each device may decide.',
+    controls: [
+      {
+        name: 'Your devices',
+        text: 'Each phone, computer and watch your notifications reach, with what it may decide: Passkey · may decide everything (a computer with your passkey), Passkey for sign-in · routine decisions only (a phone added by scanning a code), or No passkey · routine decisions only. Remove stops notifications to that device.',
+      },
+      {
+        name: 'What your wrist may decide',
+        text: 'Routine decisions (on unless you change it) puts answer buttons on routine items. Nothing: just tell me leaves only Review, which opens the item. Anything that needs your passkey is never decided from a notification.',
+      },
+      {
+        name: 'Quiet hours',
+        text: 'Hold routine decisions between the times you set, in your own time zone. They reach you when the quiet hours end; anything blocking a release still comes through.',
+      },
+      {
+        name: 'Send a test',
+        text: 'A test notification to one device or all of them, with the buttons your setting allows. Its buttons only open this page.',
+      },
+      {
+        name: 'Add a device',
+        text: 'Shows a code to scan with your phone. It opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. The code works once and for five minutes.',
+      },
+    ],
+    article: 'phones-and-watches',
+  },
+  '/start/devices': {
+    title: 'Decide from your phone and your wrist',
+    intro: 'The team stops only when a decision is yours. Answer it wherever you are and they carry on.',
+    controls: [
+      {
+        name: '1. Scan with your phone',
+        text: 'Opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications. An expired or used code can be replaced with Show a new code.',
+      },
+      {
+        name: '2. Approve from your watch',
+        text: 'Wear OS and Galaxy Watch get buttons on your wrist (Turn on); Apple Watch shows each decision and a tap opens it on your iPhone.',
+      },
+      {
+        name: 'What your wrist may decide',
+        text: 'Routine decisions, or Nothing: just tell me.',
+      },
+    ],
+    article: 'phones-and-watches',
+  },
   '/settings/capabilities': {
     title: 'Capabilities',
     intro:

@@ -5,6 +5,7 @@ import { hashPassword } from '../auth/password.ts';
 import { sendPasswordChangedMail } from '../auth/security-mail.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { hasTwoFactor, verifySecondFactor } from '../auth/two-factor.ts';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import type { Ctx } from '../context.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
@@ -283,6 +284,7 @@ export async function resetPassword(
   const sessions = await rows<{ id: string }>(ctx.pool, 'SELECT id FROM auth_sessions WHERE user_id=$1', [
     userId,
   ]);
+  await revokeUserPasskeys(ctx.pool, userId);
   await exec(ctx.pool, 'DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
   for (const s of sessions) ctx.services.browser.closeSession(s.id);
 }
@@ -340,6 +342,7 @@ export async function consoleResetSuperAdminPassword(
         { tx },
       );
     }
+    await revokeUserPasskeys(tx, u.id);
     await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [u.id]);
     await clearLoginLock(ctx, { email: u.email, userId: u.id }, tx);
     return u.id;

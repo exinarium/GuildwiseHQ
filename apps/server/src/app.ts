@@ -106,6 +106,7 @@ import { delegationRoutes } from './routes/delegation.ts';
 import { deliveryRoutes } from './routes/delivery.ts';
 import { designerRoutes } from './routes/designer.ts';
 import { deskRoutes } from './routes/desk.ts';
+import { deviceRoutes } from './routes/devices.ts';
 import { devopsRoutes } from './routes/devops.ts';
 import { devopsAuditRoutes } from './routes/devops-audit.ts';
 import { digestRoutes } from './routes/digests.ts';
@@ -697,6 +698,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(setupChecklistRoutes(ctx));
   await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
+  await app.register(deviceRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(formRoutes(ctx));
   await app.register(publicFormAdminRoutes(ctx));
