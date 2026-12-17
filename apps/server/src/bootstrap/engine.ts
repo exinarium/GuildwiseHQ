@@ -26,6 +26,7 @@ import { orgScope, userActor } from '../commands/common.ts';
 import { hireCrewIn } from '../commands/crews.ts';
 import { addRepoIn, createProjectIn } from '../commands/projects.ts';
 import { startRunIn } from '../commands/runs.ts';
+import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { orgToolPolicy } from '../commands/tools.ts';
 import { deliver, environmentRequestEvents } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
@@ -275,6 +276,13 @@ async function advanceOnce(ctx: Ctx, jobId: string): Promise<Outcome> {
       if (e instanceof HttpError && e.code === 'already_running' && d?.envId) adopted = d.envId;
       else throw e;
     }
+    await ensureCopyAddressIn(ctx, tx, {
+      orgId: job.org_id as string,
+      projectId: job.project_id as string,
+      kind: 'starter',
+      envId: adopted ?? envId,
+      workstationId: wsId,
+    });
     await ctx.store.append(
       [ev(job, 'BootstrapStepStarted', { step: step.key, attempt: step.attempt, envId: adopted ?? envId })],
       { tx },

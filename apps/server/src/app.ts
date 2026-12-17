@@ -192,6 +192,10 @@ import { createVideoDestinationClient, type VideoDestinationClient } from './vid
 import { videoMediaRoutes } from './video/media-url.ts';
 import { videoPushRoutes } from './video/push.ts';
 import { createYouTubeClient, type YouTubeClient } from './video/youtube.ts';
+import { CopyAccess } from './copy-address/access.ts';
+import { CopyAddresses } from './copy-address/addresses.ts';
+import { CopyDialHub } from './copy-address/dial-hub.ts';
+import { copyAddressRoutes } from './routes/copy-addresses.ts';
 import { RelayHub } from './webhook-relay/hub.ts';
 import { relayPublicRoutes } from './webhook-relay/route.ts';
 
@@ -706,6 +710,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(phaseRoutes(ctx));
   await app.register(reportingRoutes(ctx));
   await app.register(setupChecklistRoutes(ctx));
+  await app.register(copyAddressRoutes(ctx));
   await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
   await app.register(deviceRoutes(ctx));
@@ -754,6 +759,10 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   ctx.services.chat = new ChatRelay(ctx);
   ctx.services.webhookRelay = new RelayHub(ctx);
   ctx.services.webhookRelay.start();
+  ctx.services.copyAddresses = new CopyAddresses(ctx);
+  ctx.services.copyAccess = new CopyAccess(ctx);
+  ctx.services.copyAccess.start();
+  ctx.services.copyDial = new CopyDialHub(ctx);
   ctx.services.commitProbe = new CommitProbeHub(ctx);
   ctx.services.ciSourceRead = new CiSourceReadHub(ctx);
   ctx.services.ciLog = new CiLogHub(ctx);
@@ -965,6 +974,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     await gateway.stop();
     await browser.stop();
     ctx.services.webhookRelay?.stop();
+    ctx.services.copyAccess?.stop();
     await notifier.stop();
     mailer.close();
     await pool.end();

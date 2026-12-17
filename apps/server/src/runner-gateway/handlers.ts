@@ -350,6 +350,9 @@ export class RunnerHandlers {
       case 'repo.sync_status':
         await applyRepoSyncStatus(this.ctx, conn.workstationId, msg.status);
         return;
+      case 'copy.dial.failed':
+        this.ctx.services.copyDial.failed(conn.workstationId, msg.dialId, msg.reason);
+        return;
       case 'run.status':
         await applyRunStatus(this.ctx, conn.workstationId, msg);
         // A final state is acked (the runner keeps it queued until then); a repeat is harmless.

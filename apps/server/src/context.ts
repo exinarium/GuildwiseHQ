@@ -29,6 +29,9 @@ import type { DirectUploads } from './storage-relay/direct.ts';
 import type { StorageRelay } from './storage-relay/hub.ts';
 import type { VideoDestinationClient } from './video/destinations.ts';
 import type { YouTubeClient } from './video/youtube.ts';
+import type { CopyAccess } from './copy-address/access.ts';
+import type { CopyAddresses } from './copy-address/addresses.ts';
+import type { CopyDialHub } from './copy-address/dial-hub.ts';
 import type { RelayHub } from './webhook-relay/hub.ts';
 
 /** Everything a command, route or gateway needs. Built once in `createApp` (app.ts). */
@@ -87,6 +90,10 @@ export interface Services {
   cloud: CloudServices;
   /** The inbound webhook relay: which runner serves which integration, and the requests waiting for an answer. */
   webhookRelay: RelayHub;
+  /** Owner-only addresses of running copies (2.0 B7): where an address points, who may open it, the pipes to the computer. */
+  copyAddresses: CopyAddresses;
+  copyAccess: CopyAccess;
+  copyDial: CopyDialHub;
   /** Live reads of a deploy repository's commits on the deploying workstation (memory only). */
   commitProbe: CommitProbeHub;
   /** Live reads of a repository's CI configuration files for an import of CI checks (memory only). */

@@ -42,6 +42,7 @@ import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { openItemForSubject, raiseOrCoalesce } from './desk-coalesce.ts';
 import { createDevOpsRequestIn } from './devops.ts';
 import { cardIntegrationTests, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
+import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { branchKey, capsOf, findReplay, pastPurpose, requestStopIn, sweepPastPurposeIn } from './runs.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
 
@@ -276,6 +277,14 @@ export async function startTestRunIn(
       planRow?.version ?? null,
     ],
   );
+  await ensureCopyAddressIn(ctx, tx, {
+    orgId: project.org_id,
+    projectId: project.id,
+    kind: 'card',
+    cardId: card.id,
+    envId,
+    workstationId: ws.id,
+  });
   let requestId: string | null = null;
   if (!replay) {
     const summary = `Make ${project.name} run so the integration tests of ${card.ref} can start: ${sources

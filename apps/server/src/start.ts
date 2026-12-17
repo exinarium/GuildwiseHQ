@@ -6,6 +6,7 @@ import { ensureBusinessWorkflowsAtBoot } from './catalogue/business-workflows.ts
 import { createClock } from './clock.ts';
 import { publishServerVersion } from './commands/video-posts.ts';
 import { configWarnings, loadConfig } from './config.ts';
+import { createCopyListener } from './copy-address/listener.ts';
 import { runDataMigrations } from './data-migrations/index.ts';
 import { migrate } from './db/migrate.ts';
 import { createPool } from './db/pool.ts';
@@ -100,4 +101,22 @@ export async function startServer(extensions: ServerExtension[] = []): Promise<v
   }
 
   await app.listen({ port: config.port, host: config.host });
+  if (config.copy.domain) {
+    const copyServer = createCopyListener(app.ctx);
+    app.addHook('onClose', async () => {
+      copyServer.closeAllConnections();
+      copyServer.close();
+    });
+    await new Promise<void>((resolve, reject) => {
+      copyServer.once('error', reject);
+      copyServer.listen(config.copy.port, config.host, () => resolve());
+    });
+    const sweep = setInterval(
+      () => void app.ctx.services.copyAccess.sweep().catch(() => undefined),
+      10 * 60_000,
+    );
+    sweep.unref();
+    app.addHook('onClose', async () => clearInterval(sweep));
+    app.log.info({ domain: config.copy.domain, port: config.copy.port }, 'test copy addresses are on');
+  }
 }
