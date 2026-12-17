@@ -237,7 +237,7 @@ export class BootstrapExecutor {
         'commit',
         '--allow-empty',
         '-m',
-        `First version, built with Guildwise\n\n${marker}`,
+        `Initial commit\n\n${marker}`,
       ]),
       {
         cwd: clone,

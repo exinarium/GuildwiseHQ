@@ -320,8 +320,9 @@ export async function advanceBootstrap(ctx: Ctx, jobId: string): Promise<void> {
     try {
       out = await advanceOnce(ctx, jobId);
     } catch (e) {
-      if (!(e instanceof HttpError)) throw e;
-      await failNext(ctx, jobId, e);
+      // an unexpected error rolled the step back; it fails with the code internal instead of being retried forever
+      if (!(e instanceof HttpError)) ctx.log.error({ jobId, err: e }, 'bootstrap step failed unexpectedly');
+      await failNext(ctx, jobId, e instanceof HttpError ? e : new HttpError(500, 'internal', 'unexpected'));
       return;
     }
     if (!out.again) return;

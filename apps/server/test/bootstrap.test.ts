@@ -243,6 +243,47 @@ describe('bootstrap job', () => {
     expect(stateOf(await job(jobId), 'repository')).toBe('failed');
   });
 
+  it('resumes after the runner is lost mid-step and makes nothing twice', async () => {
+    const from = r.received.length;
+    const agentsBefore = (await qa('SELECT count(*)::int AS n FROM agents'))[0].n;
+    const { jobId, projectId } = await startJob('RESUME');
+    const repo1 = await stepCommand(from, 'repository');
+    // the runner was killed: the queue gave up on the command
+    await qa(`UPDATE runner_commands SET status='failed' WHERE id=$1`, [repo1.commandId]);
+    await bootstrapPass(w.t.app.ctx);
+    let j = await job(jobId);
+    expect(stateOf(j, 'repository')).toBe('failed');
+    expect(j.steps.find((s) => s.key === 'repository')?.lastError?.code).toBe('runner_lost');
+    // a failed non-skippable step offers no Skip
+    expect(j.steps.find((s) => s.key === 'repository')?.canSkip).toBe(false);
+    const skip = await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/skip`);
+    expect(skip.status).toBe(409);
+    expect(JSON.stringify(skip.body)).toContain('not_skippable');
+
+    // the runner is back: Try again re-runs the same step; repeated passes add nothing
+    expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/retry`)).status).toBe(200);
+    await bootstrapPass(w.t.app.ctx);
+    await bootstrapPass(w.t.app.ctx);
+    const repo2 = await stepCommand(from, 'repository', 2);
+    const found = { ok: true, facts: {}, remoteUrl: 'https://github.com/acme/resume' };
+    await answer(repo2, true, found);
+    // the same answer delivered again (a redelivered command) changes nothing
+    await answer(repo2, true, found);
+    await answer(await stepCommand(from, 'tools'), true, { ok: true, facts: {} });
+    await answer(await stepCommand(from, 'starter'), true, { ok: true, facts: {} });
+    await answer(await stepCommand(from, 'commit'), true, { ok: true, facts: { sha: 'abcdef1234' } });
+    await qa(`UPDATE bootstrap_steps SET state='skipped' WHERE job_id=$1 AND step='testcopy'`, [jobId]);
+    for (let i = 0; i < 3; i++) await bootstrapPass(w.t.app.ctx);
+    j = await job(jobId);
+    expect(j.state).toBe('done');
+    const n = async (sql: string) => (await qa(sql, [projectId]))[0].n;
+    expect(await n('SELECT count(*)::int AS n FROM projects WHERE id=$1')).toBe(1);
+    expect(await n('SELECT count(*)::int AS n FROM project_repos WHERE project_id=$1')).toBe(1);
+    const agentsAfter = (await qa('SELECT count(*)::int AS n FROM agents'))[0].n;
+    expect(agentsAfter - agentsBefore).toBe(j.ready?.crewNames.length);
+    expect(await n('SELECT count(*)::int AS n FROM cards WHERE project_id=$1')).toBe(2);
+  });
+
   it('another member cannot read the job', async () => {
     const res = await w.t.req('GET', `/api/bootstrap-jobs/00000000-0000-4000-8000-000000000000`, {
       cookie: w.owner.cookie,
