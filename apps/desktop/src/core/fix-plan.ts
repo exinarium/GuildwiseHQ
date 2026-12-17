@@ -1,5 +1,7 @@
 import type { FixResult, PreflightCheck, ResolvedFix } from '@aom/shared';
 import type { Command, Elevated } from './elevate.ts';
+import { splitWindowsAdmin, type WindowsAdminFix } from './windows-admin.ts';
+import type { WinAdminOutcome } from './windows-setup.ts';
 
 export interface FixPlan {
   /** Run together behind ONE system prompt. */
@@ -39,7 +41,15 @@ export interface FixDeps {
   elevate(cmd: Command): Promise<Elevated>;
   adminTool: string;
   runnerFix(ids: string[]): Promise<FixResult[]>;
+  /**
+   * Windows only: the Windows fix ids (turn-on-windows-feature, install-wsl2) go to ONE elevated
+   * `Guildwise.exe --admin fix`; the other admin ids keep going to guildwise-admin inside WSL as root (no prompt).
+   */
+  windowsAdmin?(ids: WindowsAdminFix[]): Promise<WinAdminOutcome>;
 }
+
+/** Shown on a Windows fix line when Windows needs the one restart to finish it. */
+export const WINDOWS_RESTART_DETAIL = 'Windows needs one restart to finish this.';
 
 export interface FixOutcome {
   results: FixResult[];
@@ -77,15 +87,35 @@ export function parseAdminResults(
 export async function runPlan(plan: FixPlan, deps: FixDeps): Promise<FixOutcome> {
   const results: FixResult[] = [];
   let refused: string[] = [];
-  if (plan.admin.length) {
-    const r = await deps.elevate({ file: deps.adminTool, args: ['fix', ...plan.admin, '--json'] });
-    if (r.ok) results.push(...parseAdminResults(r.stdout, plan.admin));
-    else if (r.reason === 'refused') refused = [...plan.admin];
+  let admin = plan.admin;
+  if (deps.windowsAdmin) {
+    const split = splitWindowsAdmin(plan.admin);
+    admin = split.wslRoot;
+    if (split.elevated.length) {
+      const outcome = await deps.windowsAdmin(split.elevated).catch(() => 'failed' as const);
+      if (outcome === 'refused') refused = [...split.elevated];
+      else
+        results.push(
+          ...split.elevated.map((id) => ({
+            id,
+            ok: outcome !== 'failed',
+            detail:
+              outcome === 'restart'
+                ? WINDOWS_RESTART_DETAIL
+                : outcome === 'failed'
+                  ? 'Windows did not finish turning on the Linux feature.'
+                  : '',
+          })),
+        );
+    }
+  }
+  if (admin.length) {
+    const r = await deps.elevate({ file: deps.adminTool, args: ['fix', ...admin, '--json'] });
+    if (r.ok) results.push(...parseAdminResults(r.stdout, admin));
+    else if (r.reason === 'refused') refused = [...refused, ...admin];
     // a fix that reported keeps its own reason; only the ones that did not get the process's error
     else
-      results.push(
-        ...parseAdminResults(r.stdout ?? '', plan.admin, r.detail || 'The fix stopped with an error.'),
-      );
+      results.push(...parseAdminResults(r.stdout ?? '', admin, r.detail || 'The fix stopped with an error.'));
   }
   if (plan.runner.length) {
     try {
