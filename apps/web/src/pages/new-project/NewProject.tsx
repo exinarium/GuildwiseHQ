@@ -16,6 +16,8 @@ import {
   useStartPlanDraft,
 } from '../../api/queries/project-plan.ts';
 import { Button, ButtonLink, ErrorBox, PageSkeleton, Spinner, TextArea } from '../../components/ui.tsx';
+import { BringIn } from './BringIn.tsx';
+import { B_TILE } from './bring-in-words.ts';
 import { PlanView } from './PlanView.tsx';
 import {
   failureWords,
@@ -39,11 +41,23 @@ import {
 export function NewProject() {
   const draft = usePlanDraft();
   const [redrafting, setRedrafting] = useState(false);
+  const [bringing, setBringing] = useState(false);
   if (draft.isPending) return <PageSkeleton />;
   if (draft.isError) return <ErrorBox error={draft.error} onRetry={() => draft.refetch()} />;
   const d = draft.data;
   let body: React.ReactNode;
-  if (!d || redrafting) body = <Describe draft={d} onDone={() => setRedrafting(false)} />;
+  if (bringing)
+    body = (
+      <BringIn
+        draft={d}
+        onDone={() => {
+          setBringing(false);
+          setRedrafting(false);
+        }}
+      />
+    );
+  else if (!d || redrafting)
+    body = <Describe draft={d} onDone={() => setRedrafting(false)} onBringIn={() => setBringing(true)} />;
   else if (d.state === 'started') return <Navigate to="/projects" replace />;
   else if (d.state === 'drafting') body = <Waiting draft={d} />;
   else if (d.state === 'question') body = <Question draft={d} />;
@@ -64,7 +78,15 @@ export function NewProject() {
 const computerOf = (d: PlanDraftDto | null | undefined) => d?.computer?.name ?? W_THIS_COMPUTER;
 
 /** np-01 / p-10: one sentence or a starting point. Also "Edit" beside the quoted sentence (redraft). */
-function Describe({ draft, onDone }: { draft: PlanDraftDto | null | undefined; onDone: () => void }) {
+function Describe({
+  draft,
+  onDone,
+  onBringIn,
+}: {
+  draft: PlanDraftDto | null | undefined;
+  onDone: () => void;
+  onBringIn: () => void;
+}) {
   const start = useStartPlanDraft();
   const redraft = useRedraftPlan();
   const plans = usePlanDraft();
@@ -133,6 +155,9 @@ function Describe({ draft, onDone }: { draft: PlanDraftDto | null | undefined; o
             {W_TILES[p]}
           </Button>
         ))}
+        <Button variant="secondary" disabled={busy} onClick={onBringIn} data-testid="plan-tile-existing-code">
+          {B_TILE}
+        </Button>
       </div>
     </section>
   );

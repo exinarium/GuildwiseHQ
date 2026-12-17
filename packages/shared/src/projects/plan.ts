@@ -60,13 +60,34 @@ export const BuiltWithIdSchema = z.string().regex(/^[a-z0-9-]{2,40}$/);
 const ChoiceSchema = z.strictObject({ id: BuiltWithIdSchema, reason: z.string().trim().min(1).max(300) });
 
 export const PlanBuiltWithSchema = z.strictObject({
-  /** Ada's pick; the reason is the plain reason for it. */
-  pick: ChoiceSchema,
-  /** Exactly two alternatives; the reason says when to choose it. */
-  alternatives: z.tuple([ChoiceSchema, ChoiceSchema]),
-  /** What the user settled on; starts as `pick.id`. Any Built with option ("I know what I want"). */
-  chosen: BuiltWithIdSchema,
+  /** Ada's pick (for a plan read from a repository: the stack found there); null when the repository was not recognised. */
+  pick: ChoiceSchema.nullable(),
+  /** Exactly two alternatives, or none when there is no pick; the reason says when to choose it. */
+  alternatives: z.union([z.tuple([ChoiceSchema, ChoiceSchema]), z.tuple([])]),
+  /** What the user settled on; starts as `pick.id`. Any Built with option ("I know what I want"). Empty: none yet. */
+  chosen: z.union([BuiltWithIdSchema, z.literal('')]),
 });
+
+/** What was found in a repository (bring in existing code). Only set on a plan that came from one. */
+export const PlanInspectionSchema = z.strictObject({
+  repoName: z.string().max(200),
+  /** False: no catalogue rule matched; nothing is guessed. */
+  recognised: z.boolean(),
+  /** The catalogue starter the rules named (null when none), for example Next.js. */
+  starterId: z.string().max(60).nullable(),
+  stacks: z.array(z.strictObject({ id: z.string().max(60), name: z.string().max(100) })).max(30),
+  tools: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(60),
+        name: z.string().max(100),
+        state: z.enum(['present', 'missing']),
+        version: z.string().max(60).optional(),
+      }),
+    )
+    .max(60),
+});
+export type PlanInspection = z.infer<typeof PlanInspectionSchema>;
 
 export const PlanRepoNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/);
 export const PlanRepositorySchema = z.discriminatedUnion('kind', [
@@ -101,6 +122,7 @@ const ProjectPlanShape = z.strictObject({
   tools: z.array(PlanToolSchema).max(40),
   runsOn: z.strictObject({ workstationId: z.uuid() }),
   firstCards: z.array(PlanFirstCardSchema).min(1).max(PLAN_MAX_FIRST_CARDS),
+  inspection: PlanInspectionSchema.optional(),
 });
 type PlanShape = z.infer<typeof ProjectPlanShape>;
 
@@ -108,7 +130,7 @@ type PlanShape = z.infer<typeof ProjectPlanShape>;
 function planTexts(p: PlanShape): string[] {
   const out = [
     p.name,
-    p.builtWith.pick.reason,
+    ...(p.builtWith.pick ? [p.builtWith.pick.reason] : []),
     ...p.builtWith.alternatives.map((a) => a.reason),
     p.crew.reason,
   ];
@@ -127,7 +149,12 @@ export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
   const issue = (path: (string | number)[], message: string) =>
     ctx.addIssue({ code: 'custom', path, message });
   const bw = p.builtWith;
-  const ids = [bw.pick.id, ...bw.alternatives.map((a) => a.id)];
+  const insp = p.inspection;
+  if (!bw.pick && (!insp || bw.alternatives.length > 0 || (bw.chosen !== '' && !insp.starterId)))
+    issue(['builtWith', 'pick'], 'a stack is needed');
+  if (bw.pick && bw.alternatives.length !== 2)
+    issue(['builtWith', 'alternatives'], 'two alternatives needed');
+  const ids = bw.pick ? [bw.pick.id, ...bw.alternatives.map((a) => a.id)] : [];
   ids.forEach((id, i) => {
     if (!builtWithOption(id))
       issue(
@@ -137,7 +164,9 @@ export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
   });
   if (new Set(ids).size !== ids.length) issue(['builtWith', 'alternatives'], 'the alternatives must differ');
   const chosen = builtWithOption(bw.chosen);
-  if (!chosen) issue(['builtWith', 'chosen'], 'unknown stack');
+  const noStack = bw.chosen === '' && !!insp;
+  if (!chosen && !noStack) issue(['builtWith', 'chosen'], 'unknown stack');
+  if (noStack && p.repository.kind === 'none') issue(['repository'], 'a repository is needed');
   if (chosen && chosen.noCode !== (p.repository.kind === 'none'))
     issue(
       ['repository'],
@@ -148,7 +177,8 @@ export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
     if (err || /\/\/[^/@]*@/.test(p.repository.remote))
       issue(['repository', 'remote'], err ?? 'no sign-in in the address');
   }
-  const want = toolsForBuiltWith(bw.chosen).map((t) => t.id);
+  const fromRepo = !!insp && bw.chosen === (insp.starterId ?? '');
+  const want = fromRepo ? insp.tools.map((t) => t.id) : toolsForBuiltWith(bw.chosen).map((t) => t.id);
   if (p.tools.length !== want.length || p.tools.some((t, i) => t.id !== want[i]))
     issue(['tools'], 'the tools do not match the stack');
   if (!planCrewPreset(p.crew.preset)) issue(['crew', 'preset'], 'unknown crew');
@@ -261,6 +291,7 @@ export function withBuiltWith(
   const opt = builtWithOption(id);
   if (!opt) return plan;
   const keepInstall = new Map(plan.tools.map((t) => [t.id, t.install]));
+  const insp = plan.inspection;
   let repository = plan.repository;
   if (opt.noCode) repository = { kind: 'none' };
   else if (repository.kind === 'none')
@@ -268,7 +299,10 @@ export function withBuiltWith(
   return {
     ...plan,
     builtWith: { ...plan.builtWith, chosen: id },
-    tools: opt.tools.map((t) => ({ id: t.id, install: keepInstall.get(t.id) ?? true })),
+    tools:
+      insp && insp.starterId === id
+        ? insp.tools.map((t) => ({ id: t.id, install: keepInstall.get(t.id) ?? t.state === 'missing' }))
+        : opt.tools.map((t) => ({ id: t.id, install: keepInstall.get(t.id) ?? true })),
     repository,
   };
 }

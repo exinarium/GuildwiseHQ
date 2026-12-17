@@ -47,7 +47,7 @@ describe('project.plan with the mock runtime', () => {
     expect(ProjectPlanRunResultSchema.safeParse(r).success).toBe(true);
     if (r.outcome !== 'plan') throw new Error(JSON.stringify(r));
     expect(ProjectPlanSchema.safeParse(r.plan).success).toBe(true);
-    expect(r.plan.builtWith.pick.id).toBe(stack);
+    expect(r.plan.builtWith.pick?.id).toBe(stack);
     expect(r.plan.builtWith.alternatives).toHaveLength(2);
     expect(r.plan.crew.preset).toBe(crew);
     expect(r.plan.firstCards.length).toBeGreaterThan(0);
@@ -72,7 +72,7 @@ describe('project.plan with the mock runtime', () => {
       }),
     );
     expect(r.outcome).toBe('plan');
-    if (r.outcome === 'plan') expect(r.plan.builtWith.pick.id).toBe('nextjs');
+    if (r.outcome === 'plan') expect(r.plan.builtWith.pick?.id).toBe('nextjs');
   });
 
   it('an answer that is not a plan is a failure, never part of a plan', async () => {

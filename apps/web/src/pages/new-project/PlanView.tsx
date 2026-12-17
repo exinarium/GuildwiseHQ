@@ -26,6 +26,7 @@ import { useProjects } from '../../api/queries/projects.ts';
 import { AiPlanCard } from '../../components/crew/AiPlanCard.tsx';
 import { CrewPicker, crewSummary } from '../../components/crew/CrewPicker.tsx';
 import { Button, ErrorBox, TextArea, TextInput } from '../../components/ui.tsx';
+import * as B from './bring-in-words.ts';
 import { checkPlan, type PlanErrors } from './check.ts';
 import { AdaAvatar, DiscardButton } from './NewProject.tsx';
 import * as W from './words.ts';
@@ -39,7 +40,11 @@ export function sectionSummaries(
   crewOver: boolean,
 ): Record<SectionId, string> {
   const bw = builtWithOption(plan.builtWith.chosen);
-  const tools = toolsForBuiltWith(plan.builtWith.chosen);
+  const insp = plan.inspection;
+  const tools =
+    insp && plan.builtWith.chosen === (insp.starterId ?? '')
+      ? insp.tools
+      : toolsForBuiltWith(plan.builtWith.chosen);
   const repo = plan.repository;
   const code =
     repo.kind === 'none'
@@ -51,7 +56,7 @@ export function sectionSummaries(
           : W.W_REPO_EXISTING_SUMMARY;
   const crew = planCrewPreset(plan.crew.preset);
   return {
-    built: bw ? `${bw.name} · ${bw.tag}` : plan.builtWith.chosen,
+    built: bw ? `${bw.name} · ${bw.tag}` : plan.inspection ? B.B_NOT_RECOGNISED : plan.builtWith.chosen,
     code,
     team: crew ? crewSummary(crew, crewOver) : plan.crew.preset,
     tools: tools.length
@@ -148,8 +153,10 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
     });
 
   const analyst = crew?.slots.find((s) => s.roleKey === 'ba')?.name ?? 'Margaret';
-  const pickId = plan.builtWith.pick.id;
-  const choices = [plan.builtWith.pick, ...plan.builtWith.alternatives];
+  const pickId = plan.builtWith.pick?.id;
+  const choices = plan.builtWith.pick ? [plan.builtWith.pick, ...plan.builtWith.alternatives] : [];
+  const insp = local.inspection;
+  const found = insp?.recognised ? insp.stacks.map((s) => s.name).join(' / ') : '';
 
   return (
     <section className="flex flex-col gap-6" data-testid="plan-view">
@@ -173,6 +180,16 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
         <div className="flex flex-col gap-3">
           <Section {...sectionProps('built')} title={W.W_BUILT_WITH}>
             <div role="radiogroup" aria-label={W.W_BUILT_WITH} className="flex flex-col gap-2">
+              {insp && !insp.recognised && (
+                <p className="text-sm text-muted" data-testid="plan-not-recognised">
+                  {B.B_NOT_RECOGNISED}
+                </p>
+              )}
+              {found && (
+                <p className="text-sm text-muted" data-testid="plan-found">
+                  {B.B_FOUND}: {found}
+                </p>
+              )}
               {choices.map((c) => {
                 const o = builtWithOption(c.id);
                 return (
@@ -207,6 +224,11 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
                   }
                   data-testid="plan-built-any"
                 >
+                  {local.builtWith.chosen === '' && (
+                    <option value="" disabled>
+                      {B.B_NOT_RECOGNISED_SHORT}
+                    </option>
+                  )}
                   {BUILT_WITH_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.name}
@@ -266,7 +288,8 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             ) : (
               <ul className="flex flex-col gap-2">
                 {local.tools.map((t, i) => {
-                  const name = toolsForBuiltWith(local.builtWith.chosen)[i]?.name ?? t.id;
+                  const tool = insp?.tools.find((x) => x.id === t.id);
+                  const name = tool?.name ?? toolsForBuiltWith(local.builtWith.chosen)[i]?.name ?? t.id;
                   return (
                     <li key={t.id} className="flex items-center gap-2 text-sm">
                       <input
@@ -284,7 +307,9 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
                         data-testid={`plan-tool-${t.id}`}
                       />
                       <span className="flex-1">{name}</span>
-                      <span className="text-xs text-subtle">{W.W_TRUSTED}</span>
+                      <span className="text-xs text-subtle" data-testid={`plan-tool-state-${t.id}`}>
+                        {tool ? (tool.state === 'present' ? B.B_INSTALLED : B.B_MISSING) : W.W_TRUSTED}
+                      </span>
                     </li>
                   );
                 })}
