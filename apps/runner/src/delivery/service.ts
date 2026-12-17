@@ -37,8 +37,8 @@ import {
 import { type Logger, nullLogger } from '../log.ts';
 import type { DeliveryFile } from '../vaults/delivery.ts';
 import {
-  BundleError,
   type Bundle,
+  BundleError,
   headCommit,
   inspectBundle,
   isText,
@@ -199,16 +199,19 @@ export class DeliveryService {
    */
   async files(p: RecipeFilesPayload): Promise<RecipeFilesResult> {
     const read = () =>
-      this.deps.vaults.exclusive(p.vault.vaultId, async (dir): Promise<{ bundle: Bundle; commit: string | null }> => {
-        if (p.vault.storage === 'local')
-          return {
-            bundle: readBundleFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR)),
-            commit: null,
-          };
-        const commit = p.commit ?? (await headCommit(dir));
-        if (!commit) return { bundle: readBundleFromDir(join(dir, '.aom-none')), commit: null };
-        return { bundle: await readBundleAtCommit(dir, p.vault.folder, commit), commit };
-      });
+      this.deps.vaults.exclusive(
+        p.vault.vaultId,
+        async (dir): Promise<{ bundle: Bundle; commit: string | null }> => {
+          if (p.vault.storage === 'local')
+            return {
+              bundle: readBundleFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR)),
+              commit: null,
+            };
+          const commit = p.commit ?? (await headCommit(dir));
+          if (!commit) return { bundle: readBundleFromDir(join(dir, '.aom-none')), commit: null };
+          return { bundle: await readBundleAtCommit(dir, p.vault.folder, commit), commit };
+        },
+      );
     try {
       let got: { bundle: Bundle; commit: string | null };
       try {

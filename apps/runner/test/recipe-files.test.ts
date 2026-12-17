@@ -80,7 +80,10 @@ describe('recipe.files (read-only text of delivery/)', () => {
     const dest = join(w.vaults.localDir('v1'), FOLDER, 'delivery');
     mkdirSync(dest, { recursive: true });
     cpSync(P5_FIXTURE, dest, { recursive: true });
-    const r = await service(w).files({ projectId, vault: { vaultId: 'v1', storage: 'local', folder: FOLDER } });
+    const r = await service(w).files({
+      projectId,
+      vault: { vaultId: 'v1', storage: 'local', folder: FOLDER },
+    });
     if (!r.ok) throw new Error(r.error);
     expect(r.vaultCommit).toBeNull();
     expect(r.hash).toBe(readBundleFromDir(P5_FIXTURE).hash);
@@ -118,7 +121,13 @@ describe('a dry run of a script written by hand', () => {
     w.secrets.P5_ADMIN_PASSWORD = PASSWORD;
     const hash = readBundleFromDir(join(w.vaults.dir('v1'), FOLDER, 'delivery')).hash;
     const r = await w.exec.run(
-      w.payload({ vaultCommit: commit, hash, trial: true, dryRun: true, runId: '019da000-0000-7000-8000-000000000222' }),
+      w.payload({
+        vaultCommit: commit,
+        hash,
+        trial: true,
+        dryRun: true,
+        runId: '019da000-0000-7000-8000-000000000222',
+      }),
     );
     expect(r).toMatchObject({ outcome: 'succeeded', health: null, smoke: null });
     expect(r.logTail).toContain('dry-run flag: 1');

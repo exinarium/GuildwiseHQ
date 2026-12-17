@@ -41,11 +41,20 @@ describe('recipe.files wire', () => {
       hash: H,
       files: [
         { path: 'recipe.yaml', mode: '644' as const, sha256: H, size: 10, content: 'version: 1\n' },
-        { path: 'deploy-uat.sh', mode: '755' as const, sha256: H, size: 9_000_000, omitted: 'too_big' as const },
+        {
+          path: 'deploy-uat.sh',
+          mode: '755' as const,
+          sha256: H,
+          size: 9_000_000,
+          omitted: 'too_big' as const,
+        },
       ],
     };
     expect(RecipeFilesResultSchema.parse(result)).toEqual(result);
-    expect(RecipeFilesResultSchema.parse({ ok: false, error: 'offline' })).toEqual({ ok: false, error: 'offline' });
+    expect(RecipeFilesResultSchema.parse({ ok: false, error: 'offline' })).toEqual({
+      ok: false,
+      error: 'offline',
+    });
     const dto = RecipeFilesStatusDtoSchema.parse({
       commandId: 'c1',
       status: 'done',
