@@ -122,7 +122,10 @@ export function winTransition(s: WinSetupState, a: WinAction): [WinSetupState, W
     case 'retry-admin':
       // "Try again as administrator" (fr-10, or after No): the one prompt, if it was not used yet
       if ((s.phase !== 'no-admin' && s.phase !== 'refused') || s.elevations > 1) return [s, []];
-      return [{ ...s, phase: 'asking', elevations: s.elevations + (s.phase === 'refused' ? 0 : 1) }, ['elevate']];
+      return [
+        { ...s, phase: 'asking', elevations: s.elevations + (s.phase === 'refused' ? 0 : 1) },
+        ['elevate'],
+      ];
     case 'elevated':
       if (s.phase !== 'asking') return [s, []];
       if (a.outcome === 'refused') return [{ ...s, phase: 'refused' }, ['disarm-resume']];

@@ -156,7 +156,8 @@ export function firmwareGuideFor(input: FirmwareGuideInput): FirmwareGuide {
   if (!key || !g) return { maker: 'generic', displayName: null, steps: GENERIC(setting) };
   const model = clean(key === 'lenovo' && clean(input.modelName) ? input.modelName : input.model);
   // a placeholder or a virtual machine: the maker's own screens may not be there at all
-  if (!model || PLACEHOLDER.test(model)) return { maker: 'generic', displayName: null, steps: GENERIC(setting) };
+  if (!model || PLACEHOLDER.test(model))
+    return { maker: 'generic', displayName: null, steps: GENERIC(setting) };
   const displayName = model.toLowerCase().startsWith(g.name.toLowerCase()) ? model : `${g.name} ${model}`;
   return { maker: key, displayName, steps: g.steps(setting) };
 }

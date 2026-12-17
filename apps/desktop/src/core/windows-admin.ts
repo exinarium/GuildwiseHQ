@@ -61,7 +61,10 @@ export function adminFixCommand(exePath: string, ids: readonly WindowsAdminFix[]
 }
 
 /** On Windows, which of a plan's admin fixes go to the one elevated --admin fix and which go to WSL root. */
-export function splitWindowsAdmin(ids: readonly string[]): { elevated: WindowsAdminFix[]; wslRoot: string[] } {
+export function splitWindowsAdmin(ids: readonly string[]): {
+  elevated: WindowsAdminFix[];
+  wslRoot: string[];
+} {
   return {
     elevated: ids.filter(isWindowsAdminFix),
     wslRoot: ids.filter((id) => !isWindowsAdminFix(id)),

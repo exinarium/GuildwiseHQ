@@ -28,9 +28,9 @@ describe('pair --link-token-stdin', () => {
   });
 
   it('refuses both or neither', async () => {
-    await expect(pairCredential({ code: 'ABCD-EFGH', linkTokenStdin: true }, async () => TOKEN)).rejects.toThrow(
-      /not both/,
-    );
+    await expect(
+      pairCredential({ code: 'ABCD-EFGH', linkTokenStdin: true }, async () => TOKEN),
+    ).rejects.toThrow(/not both/);
     await expect(pairCredential({}, async () => TOKEN)).rejects.toThrow(/--code/);
   });
 });

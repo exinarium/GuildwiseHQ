@@ -58,14 +58,28 @@ describe('firmware guides', () => {
     expect(firmwareGuideFor({ maker: 'ASUSTeK', model: 'X1', cpuVendor: 'AuthenticAMD' }).steps[2]).toContain(
       'SVM Mode',
     );
-    expect(firmwareGuideFor({ cpuVendor: 'GenuineIntel' }).steps[2]).toContain('Intel Virtualization Technology');
-    expect(firmwareGuideFor({ maker: 'LENOVO', model: '21CB0012US', modelName: 'ThinkPad T14 Gen 3' }).displayName).toBe(
-      'Lenovo ThinkPad T14 Gen 3',
+    expect(firmwareGuideFor({ cpuVendor: 'GenuineIntel' }).steps[2]).toContain(
+      'Intel Virtualization Technology',
     );
+    expect(
+      firmwareGuideFor({ maker: 'LENOVO', model: '21CB0012US', modelName: 'ThinkPad T14 Gen 3' }).displayName,
+    ).toBe('Lenovo ThinkPad T14 Gen 3');
   });
 
   it('has exactly 4 steps everywhere, the last one saying setup carries on', () => {
-    for (const maker of ['Dell', 'HP', 'LENOVO', 'ASUSTeK', 'Acer', 'Micro-Star', 'Gigabyte', 'ASRock', 'Samsung', 'Microsoft', 'x'])
+    for (const maker of [
+      'Dell',
+      'HP',
+      'LENOVO',
+      'ASUSTeK',
+      'Acer',
+      'Micro-Star',
+      'Gigabyte',
+      'ASRock',
+      'Samsung',
+      'Microsoft',
+      'x',
+    ])
       for (const cpuVendor of ['GenuineIntel', 'AuthenticAMD']) {
         const g = firmwareGuideFor({ maker, model: 'M 1', cpuVendor });
         expect(g.steps).toHaveLength(4);

@@ -68,7 +68,10 @@ function run(actions: WinAction[], start: WinSetupState = initialWinState()) {
 
 describe('Windows setup state machine', () => {
   it('clean PC: one prompt, one restart, then builds after sign-in without asking again', () => {
-    const a = run([{ type: 'facts', facts: facts() }, { type: 'elevated', outcome: 'restart' }]);
+    const a = run([
+      { type: 'facts', facts: facts() },
+      { type: 'elevated', outcome: 'restart' },
+    ]);
     expect(a.s.phase).toBe('restart-needed');
     expect(a.effects[0]).toEqual(['elevate']);
     expect(a.effects[1]).toEqual(['arm-resume', 'report-restart']);
@@ -83,14 +86,22 @@ describe('Windows setup state machine', () => {
   });
 
   it('still not usable after the restart: fails, never a second prompt or restart', () => {
-    const a = run([{ type: 'facts', facts: facts() }, { type: 'elevated', outcome: 'restart' }]);
+    const a = run([
+      { type: 'facts', facts: facts() },
+      { type: 'elevated', outcome: 'restart' },
+    ]);
     const b = run([{ type: 'facts', facts: facts() }], resumeWinState(a.s, '2026-12-17T09:00:00Z'));
     expect(b.s.phase).toBe('failed');
     expect(b.all).toEqual(['disarm-resume']);
   });
 
   it('existing WSL: no prompt, no restart, straight to building', () => {
-    const a = run([{ type: 'facts', facts: facts({ ...WSL_ON, dedicated: true, distros: ['Ubuntu', 'guildwise-runner'] }) }]);
+    const a = run([
+      {
+        type: 'facts',
+        facts: facts({ ...WSL_ON, dedicated: true, distros: ['Ubuntu', 'guildwise-runner'] }),
+      },
+    ]);
     expect(a.s.phase).toBe('building');
     expect(a.all).not.toContain('elevate');
     expect(a.all).not.toContain('arm-resume');
@@ -117,29 +128,40 @@ describe('Windows setup state machine', () => {
     expect(maybe.effects[0]).toContain('arm-resume');
     expect(maybe.effects[1]).toEqual(['run-preflight']);
     expect(maybe.s.phase).toBe('asking');
-    const stillOff = run(
-      [{ type: 'facts', facts: facts({ virtualization: 'off' }) }],
-      { ...initialWinState(), virtCheckAgain: true },
-    );
+    const stillOff = run([{ type: 'facts', facts: facts({ virtualization: 'off' }) }], {
+      ...initialWinState(),
+      virtCheckAgain: true,
+    });
     expect(stillOff.s.phase).toBe('virtualization-off');
     const unknown = run([{ type: 'facts', facts: facts({ virtualization: 'unknown' }) }]);
     expect(unknown.s.phase).toBe('asking');
   });
 
   it('an older runner in the user\u2019s Ubuntu stops before any elevation', () => {
-    const a = run([{ type: 'facts', facts: facts({ olderRunner: 'Ubuntu', canElevate: false, virtualization: 'off' }) }]);
+    const a = run([
+      { type: 'facts', facts: facts({ olderRunner: 'Ubuntu', canElevate: false, virtualization: 'off' }) },
+    ]);
     expect(a.s.phase).toBe('older-runner');
     expect(a.all).not.toContain('elevate');
   });
 
   it('refused or failed elevation ends without a restart, and every exit from an armed state disarms', () => {
-    expect(run([{ type: 'facts', facts: facts() }, { type: 'elevated', outcome: 'refused' }]).s.phase).toBe(
-      'refused',
-    );
-    expect(run([{ type: 'facts', facts: facts() }, { type: 'elevated', outcome: 'failed' }]).s.phase).toBe(
-      'failed',
-    );
-    const restart = run([{ type: 'facts', facts: facts() }, { type: 'elevated', outcome: 'restart' }]).s;
+    expect(
+      run([
+        { type: 'facts', facts: facts() },
+        { type: 'elevated', outcome: 'refused' },
+      ]).s.phase,
+    ).toBe('refused');
+    expect(
+      run([
+        { type: 'facts', facts: facts() },
+        { type: 'elevated', outcome: 'failed' },
+      ]).s.phase,
+    ).toBe('failed');
+    const restart = run([
+      { type: 'facts', facts: facts() },
+      { type: 'elevated', outcome: 'restart' },
+    ]).s;
     const virt = run([{ type: 'facts', facts: facts({ virtualization: 'off' }) }]).s;
     for (const armed of [restart, virt]) {
       expect(ARMED_PHASES.has(armed.phase)).toBe(true);
@@ -151,7 +173,10 @@ describe('Windows setup state machine', () => {
   });
 
   it('a restart that never happened (Later, then reopened) is not counted as spent', () => {
-    const a = run([{ type: 'facts', facts: facts() }, { type: 'elevated', outcome: 'restart' }]);
+    const a = run([
+      { type: 'facts', facts: facts() },
+      { type: 'elevated', outcome: 'restart' },
+    ]);
     expect(resumeWinState(a.s, BOOT).restartsRequested).toBe(0);
   });
 
@@ -192,14 +217,16 @@ describe('resume entry', () => {
 
 describe('the one elevated helper', () => {
   it('allows only the two Windows fix ids', () => {
-    expect(parseAdminArgs(['Guildwise.exe', '--admin', 'fix', 'turn-on-windows-feature', 'install-wsl2'])).toEqual([
-      'turn-on-windows-feature',
-      'install-wsl2',
-    ]);
+    expect(
+      parseAdminArgs(['Guildwise.exe', '--admin', 'fix', 'turn-on-windows-feature', 'install-wsl2']),
+    ).toEqual(['turn-on-windows-feature', 'install-wsl2']);
     expect(parseAdminArgs(['Guildwise.exe', '--admin', 'fix', 'install-docker'])).toBeNull();
     expect(parseAdminArgs(['Guildwise.exe', '--admin', 'fix'])).toBeNull();
     expect(parseAdminArgs(['Guildwise.exe'])).toBeNull();
-    expect(adminFixCommand('G.exe', ['install-wsl2'])).toEqual({ file: 'G.exe', args: ['--admin', 'fix', 'install-wsl2'] });
+    expect(adminFixCommand('G.exe', ['install-wsl2'])).toEqual({
+      file: 'G.exe',
+      args: ['--admin', 'fix', 'install-wsl2'],
+    });
   });
 
   it('turns on both features without a restart and installs WSL without a distribution', () => {
@@ -214,7 +241,12 @@ describe('the one elevated helper', () => {
   });
 
   it('reads the raw exit code: 3010 is a restart, not a failure', () => {
-    expect(adminExitCode([{ id: 'turn-on-windows-feature', code: 3010 }, { id: 'install-wsl2', code: 0 }])).toBe(3010);
+    expect(
+      adminExitCode([
+        { id: 'turn-on-windows-feature', code: 3010 },
+        { id: 'install-wsl2', code: 0 },
+      ]),
+    ).toBe(3010);
     expect(adminExitCode([{ id: 'turn-on-windows-feature', code: 5 }])).toBe(20);
     expect(adminExitCode([{ id: 'install-wsl2', code: 1 }])).toBe(21);
     expect(adminExitCode([{ id: 'install-wsl2', code: 0 }])).toBe(0);
@@ -222,7 +254,9 @@ describe('the one elevated helper', () => {
     expect(windowsAdminOutcome({ code: 0, stderr: '' })).toBe('done');
     expect(windowsAdminOutcome({ code: 20, stderr: '' })).toBe('failed');
     expect(windowsAdminOutcome({ code: 21, stderr: '' })).toBe('failed');
-    expect(windowsAdminOutcome({ code: 1, stderr: 'The operation was canceled by the user.' })).toBe('refused');
+    expect(windowsAdminOutcome({ code: 1, stderr: 'The operation was canceled by the user.' })).toBe(
+      'refused',
+    );
   });
 
   it('sends the Windows fix ids to the elevated helper and the rest to WSL root', () => {

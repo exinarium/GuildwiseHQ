@@ -37,7 +37,10 @@ function fn(name: string): string {
 }
 
 const appSection = ps.slice(ps.indexOf('# ---- app mode:'), ps.indexOf('trap {'));
-const dispatch = ps.slice(ps.indexOf('# App mode: the Guildwise app runs one'), ps.indexOf('# ---- 0. administrator'));
+const dispatch = ps.slice(
+  ps.indexOf('# App mode: the Guildwise app runs one'),
+  ps.indexOf('# ---- 0. administrator'),
+);
 
 describe('windows.ps1 app mode', () => {
   it('dispatches only the three phases, before the terminal path asks for administrator rights', () => {
@@ -111,7 +114,9 @@ describe('windows.ps1 app mode', () => {
     expect(office).toContain('[Console]::In.ReadLine()');
     expect(office).not.toMatch(/Read-Host|Read-Choice/);
     const install = fn('Install-Office');
-    expect(install).toContain('$script:AppLinkToken | & $nodeExe $cli pair --server $ServerUrl --link-token-stdin');
+    expect(install).toContain(
+      '$script:AppLinkToken | & $nodeExe $cli pair --server $ServerUrl --link-token-stdin',
+    );
     expect(install).not.toMatch(/--link-token(?!-stdin)/);
     expect(install).not.toContain('Read-Host');
   });
@@ -125,7 +130,9 @@ describe('windows.ps1 app mode', () => {
   });
 
   it('events are single GWAPP lines on stdout', () => {
-    expect(fn('Write-AppEvent')).toContain("[Console]::Out.WriteLine('GWAPP ' + ($E | ConvertTo-Json -Compress");
+    expect(fn('Write-AppEvent')).toContain(
+      "[Console]::Out.WriteLine('GWAPP ' + ($E | ConvertTo-Json -Compress",
+    );
   });
 
   it('the app section has no elevation and no restart', () => {
@@ -133,7 +140,7 @@ describe('windows.ps1 app mode', () => {
   });
 
   it('the terminal path keeps its HKLM resume entry, its administrator step and its choices', () => {
-    expect(ps).toContain("HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce");
+    expect(ps).toContain('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce');
     expect(ps).toContain("Start-Process -FilePath 'powershell.exe' -Verb RunAs");
     expect(ps).toContain('$officeReason = Get-OfficeReason');
     expect(fn('Get-FeatureStateNoElevation')).toContain('Win32_OptionalFeature');
