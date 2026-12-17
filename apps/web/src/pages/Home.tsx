@@ -13,6 +13,7 @@ import {
   LiveNow,
   NeedsYouBanner,
 } from '../components/home/sections.tsx';
+import { BootstrapProgressCard } from '../components/bootstrap/BootstrapProgressCard.tsx';
 import { FinishSetupCard } from '../components/setup/FinishSetupCard.tsx';
 import { pickCurrentProject } from '../components/shell/useCurrentProject.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
@@ -89,6 +90,7 @@ export function Home() {
     <div className="mx-auto flex max-w-5xl flex-col gap-4 p-4" data-testid="home">
       <Greeting name={me.data?.user.displayName} now={new Date()} />
       <FinishSetupCard />
+      <BootstrapProgressCard />
       <SectionBoundary what="your Desk">{banner}</SectionBoundary>
       {body}
     </div>
