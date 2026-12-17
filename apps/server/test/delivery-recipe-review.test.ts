@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { DeliverySetupSchema, localAdoptEnv, RECIPE_FILES_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { sweepIntegrations } from '../src/commands/integrations.ts';
+import { RECIPE_FILES_TTL_MS } from '../src/delivery/recipe-review.ts';
 import { keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import { type DeliveryWorld, deliveryWorld, parseFixture } from './helpers/delivery.ts';
@@ -222,6 +224,56 @@ describe('the files of the recipe', () => {
     const done = await call('GET', `${base()}/delivery/recipe/files/${started.commandId}`);
     expect(done.current).toBe(false);
     expect(done.observedHash).toBe(hash);
+  });
+
+  it('a read that expired before the vault computer took it is asked again', async () => {
+    await d.observe();
+    // the vault computer never answers: the read stays on its way until it expires
+    const started = await call('POST', `${base()}/delivery/recipe/files`, undefined, 202);
+    d.w.t.clock.advance(RECIPE_FILES_TTL_MS + 60_000);
+    expect(['expired', 'failed']).toContain(
+      (await call('GET', `${base()}/delivery/recipe/files/${started.commandId}`)).status,
+    );
+    const again = await call('POST', `${base()}/delivery/recipe/files`, undefined, 202);
+    expect(again.commandId).not.toBe(started.commandId);
+  });
+
+  it('the sweep empties old reads and fails reads that expired unread', async () => {
+    const { hash } = await d.observe();
+    const started = await call('POST', `${base()}/delivery/recipe/files`, undefined, 202);
+    r.send('command.result', {
+      commandId: started.commandId,
+      ok: true,
+      result: { ok: true, vaultCommit: null, hash, files: [] },
+    });
+    await until(
+      async () =>
+        (await call('GET', `${base()}/delivery/recipe/files/${started.commandId}`)).status === 'done',
+      4000,
+      'stored',
+    );
+    d.w.t.clock.advance(61 * 60_000);
+    await sweepIntegrations(d.w.t.app.ctx);
+    const [row] = await q(`SELECT status, result FROM runner_commands WHERE id=$1`, [started.commandId]);
+    expect(row).toMatchObject({ status: 'failed', result: null });
+  });
+
+  it('a failed read is not reused: Load again reads again', async () => {
+    await d.observe();
+    const started = await call('POST', `${base()}/delivery/recipe/files`, undefined, 202);
+    r.send('command.result', {
+      commandId: started.commandId,
+      ok: true,
+      result: { ok: false, error: 'could not pull the vault' },
+    });
+    await until(
+      async () =>
+        (await call('GET', `${base()}/delivery/recipe/files/${started.commandId}`)).status === 'done',
+      4000,
+      'stored',
+    );
+    const again = await call('POST', `${base()}/delivery/recipe/files`, undefined, 202);
+    expect(again.commandId).not.toBe(started.commandId);
   });
 
   it('an older runner is refused with a clear reason; no recipe is 404', async () => {

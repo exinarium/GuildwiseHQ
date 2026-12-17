@@ -298,6 +298,16 @@ export async function sweepIntegrations(ctx: Ctx): Promise<void> {
         AND created_at < $1`,
     [new Date(now.getTime() - 5 * 60_000)],
   );
+  // The recipe files read for review hold up to 1.5 MiB of text: an hour after the read, or once it expired unread, it goes
+  // (the page asks for a new read).
+  await exec(
+    ctx.pool,
+    `UPDATE runner_commands SET result=NULL, status='failed', last_error='expired'
+      WHERE type='recipe.files'
+        AND ((result IS NOT NULL AND created_at < $1)
+          OR (status IN ('pending','sent') AND expires_at IS NOT NULL AND expires_at < $2))`,
+    [new Date(now.getTime() - 60 * 60_000), now],
+  );
   // An output delivery nobody collected holds message text: empty it (the run's own deadline records the failed try).
   await exec(
     ctx.pool,

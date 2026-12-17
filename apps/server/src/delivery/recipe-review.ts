@@ -61,14 +61,18 @@ export async function requestRecipeFiles(
   if (!wsId) throw conflict('no_workstation', 'no computer of the project can read the project files');
   const why = await recipeFilesBlockedReason(ctx.pool, wsId);
   if (why) throw conflict('runner_outdated', why);
-  const since = new Date(ctx.clock.now().getTime() - RECIPE_FILES_TTL_MS).toISOString();
+  const now = ctx.clock.now();
+  const since = new Date(now.getTime() - RECIPE_FILES_TTL_MS).toISOString();
+  // Reuse only a read that can still arrive (not expired: an expired command is never delivered) or one that succeeded;
+  // a failed read is asked again, so "Load again" really loads again.
   const recent = await one(
     ctx.pool,
     `SELECT id FROM runner_commands
       WHERE type='recipe.files' AND payload->>'projectId'=$1 AND payload->>'expectHash'=$2
-        AND (status IN ('pending','sent') OR (status='done' AND created_at >= $3))
+        AND ((status IN ('pending','sent') AND (expires_at IS NULL OR expires_at > $4))
+          OR (status='done' AND created_at >= $3 AND result->>'ok' = 'true'))
       ORDER BY created_at DESC LIMIT 1`,
-    [projectId, hash, since],
+    [projectId, hash, since, now.toISOString()],
   );
   if (recent) return { commandId: recent.id as string, hash };
   const commandId = await enqueueRunnerCommand(
