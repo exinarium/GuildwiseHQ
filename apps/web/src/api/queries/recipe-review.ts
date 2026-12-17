@@ -15,7 +15,8 @@ export function useRecipeFiles(projectId: string, observedHash: string | null) {
   const start = useQuery({
     enabled: !!observedHash,
     queryKey: ['recipe-files-start', projectId, observedHash ?? '', round],
-    queryFn: () => post<{ commandId: string; hash: string }>(`/projects/${projectId}/delivery/recipe/files`, {}),
+    queryFn: () =>
+      post<{ commandId: string; hash: string }>(`/projects/${projectId}/delivery/recipe/files`, {}),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
@@ -41,7 +42,10 @@ export function useRecipeDryRun(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { env: string; hash: string }) =>
-      post<{ message: string; runs: Array<{ status: string; refusal?: string; detail?: string }> }>(`/projects/${projectId}/delivery/recipe/dry-run`, v),
+      post<{ message: string; runs: Array<{ status: string; refusal?: string; detail?: string }> }>(
+        `/projects/${projectId}/delivery/recipe/dry-run`,
+        v,
+      ),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: setupKey(projectId) });
       void qc.invalidateQueries({ queryKey: statusKey(projectId) });

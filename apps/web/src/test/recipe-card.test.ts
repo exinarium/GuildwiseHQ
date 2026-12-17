@@ -52,7 +52,10 @@ describe('recipeCardInfo', () => {
   it('a non-Owner cannot approve or dry run, and is told why', () => {
     const c = recipeCardInfo(input({ viewer: { canApprove: false, canEdit: false, canRelease: false } }));
     expect(c.approve).toMatchObject({ enabled: false, reason: 'Only the Owner can approve this version.' });
-    expect(c.dryRun).toMatchObject({ enabled: false, reason: 'Only the Owner can dry run a script written by hand.' });
+    expect(c.dryRun).toMatchObject({
+      enabled: false,
+      reason: 'Only the Owner can dry run a script written by hand.',
+    });
     expect(c.deploy.show).toBe(false);
   });
 
@@ -74,7 +77,13 @@ describe('recipeCardInfo', () => {
     );
     expect(recipeCardInfo(input({ files: null, filesLoading: true })).approve.reason).toContain('Loading');
     const other = recipeCardInfo(
-      input({ files: { status: 'done', current: false, result: { ok: true, vaultCommit: null, hash: H2, files: [] } } }),
+      input({
+        files: {
+          status: 'done',
+          current: false,
+          result: { ok: true, vaultCommit: null, hash: H2, files: [] },
+        },
+      }),
     );
     expect(other.approve.reason).toBe('A newer version is in the vault: review it first.');
     expect(other.versionHash).toBe(H);
@@ -82,16 +91,19 @@ describe('recipeCardInfo', () => {
   });
 
   it('lint errors and the server dry-run rule block approval with their reason', () => {
-    expect(recipeCardInfo(input({ lintErrors: 1 })).approve.reason).toBe('Fix the problems listed above first.');
+    expect(recipeCardInfo(input({ lintErrors: 1 })).approve.reason).toBe(
+      'Fix the problems listed above first.',
+    );
     const req = recipeCardInfo(input({ dryRunMissing: ['uat'], status: status({ dryRunRequired: true }) }));
     expect(req.approve.reason).toContain('Dry run uat first');
     expect(req.tried).toMatchObject({ required: true, text: 'Not tried yet.' });
   });
 
   it('approval states: approved, an older approved version, none', () => {
-    expect(recipeCardInfo(input({ approvedHash: H, status: status({ approvalState: 'approved' }) })).approval.state).toBe(
-      'approved',
-    );
+    expect(
+      recipeCardInfo(input({ approvedHash: H, status: status({ approvalState: 'approved' }) })).approval
+        .state,
+    ).toBe('approved');
     const other = recipeCardInfo(input({ approvedHash: H2, status: status({ approvalState: 'changed' }) }));
     expect(other.approval.state).toBe('approved_other');
     expect(other.approval.text).toContain('bbbbbbb');
@@ -113,7 +125,9 @@ describe('recipeCardInfo', () => {
     const t = (s: string, current = true) =>
       recipeCardInfo(input({ status: status({ dryRuns: [run(s, current)] }) })).tried;
     expect(t('running').state).toBe('running');
-    expect(recipeCardInfo(input({ status: status({ dryRuns: [run('queued')] }) })).dryRun.enabled).toBe(false);
+    expect(recipeCardInfo(input({ status: status({ dryRuns: [run('queued')] }) })).dryRun.enabled).toBe(
+      false,
+    );
     expect(t('succeeded').state).toBe('succeeded');
     expect(t('failed')).toMatchObject({ state: 'failed', text: 'Dry run failed: exit 1' });
     expect(t('refused').state).toBe('refused');
@@ -122,10 +136,13 @@ describe('recipeCardInfo', () => {
 
   it('Deploy: paused releases, an update running, and a live site opening the release sheet', () => {
     const approved = { approvedHash: H, status: status({ approvalState: 'approved' }) };
-    expect(recipeCardInfo(input({ ...approved, releasesOn: false })).deploy.reason).toContain('Releases are paused');
+    expect(recipeCardInfo(input({ ...approved, releasesOn: false })).deploy.reason).toContain(
+      'Releases are paused',
+    );
     expect(
-      recipeCardInfo(input({ ...approved, status: status({ approvalState: 'approved', health: 'updating' }) })).deploy
-        .reason,
+      recipeCardInfo(
+        input({ ...approved, status: status({ approvalState: 'approved', health: 'updating' }) }),
+      ).deploy.reason,
     ).toBe('An update is running.');
     expect(recipeCardInfo(input({ ...approved, live: true })).deploy.mode).toBe('release_sheet');
   });

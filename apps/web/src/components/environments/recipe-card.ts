@@ -67,21 +67,29 @@ function triedOf(i: RecipeCardInput): RecipeCardInfo['tried'] {
   const newest = cur[0];
   const opt = required ? '' : ' (optional)';
   if (!newest) {
-    if (runs.length) return { state: 'older_version', text: `Tried an older version only. Not tried yet${opt}.`, required };
+    if (runs.length)
+      return { state: 'older_version', text: `Tried an older version only. Not tried yet${opt}.`, required };
     return { state: 'not_tried', text: `Not tried yet${opt}.`, required };
   }
   if (RUNNING.includes(newest.status)) return { state: 'running', text: 'Dry run is running…', required };
   if (cur.every((r) => r.status === 'succeeded'))
     return { state: 'succeeded', text: 'Dry run of this version succeeded.', required };
   if (cur.some((r) => r.status === 'refused'))
-    return { state: 'refused', text: `Dry run was refused${newest.summary ? `: ${newest.summary}` : '.'}`, required };
+    return {
+      state: 'refused',
+      text: `Dry run was refused${newest.summary ? `: ${newest.summary}` : '.'}`,
+      required,
+    };
   return { state: 'failed', text: `Dry run failed${newest.summary ? `: ${newest.summary}` : '.'}`, required };
 }
 
 function approvalOf(i: RecipeCardInput): RecipeCardInfo['approval'] {
   const st = i.status?.approvalState;
   if (st === 'approved' || (i.approvedHash && i.approvedHash === i.observedHash))
-    return { state: 'approved', text: `Approved: this version (${short(i.approvedHash ?? i.observedHash)}).` };
+    return {
+      state: 'approved',
+      text: `Approved: this version (${short(i.approvedHash ?? i.observedHash)}).`,
+    };
   if (i.approvedHash && i.approvedHash !== i.observedHash)
     return {
       state: 'approved_other',
