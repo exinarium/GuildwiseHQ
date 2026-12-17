@@ -86,12 +86,7 @@ import { Devices } from './pages/settings/Devices.tsx';
 import { SettingsComputers } from './pages/settings/SettingsComputers.tsx';
 import { SettingsLayout } from './pages/settings/SettingsLayout.tsx';
 import { SettingsOverview } from './pages/settings/SettingsOverview.tsx';
-import {
-  SettingsAi,
-  SettingsCode,
-  SettingsMore,
-  SettingsOrg,
-} from './pages/settings/SettingsSections.tsx';
+import { SettingsAi, SettingsCode, SettingsMore, SettingsOrg } from './pages/settings/SettingsSections.tsx';
 import { Team } from './pages/Team.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';

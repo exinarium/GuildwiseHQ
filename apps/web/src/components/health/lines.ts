@@ -55,6 +55,8 @@ export function fixFor(fixId: PreflightFixId, computerId: string): HealthFix {
     'turn-on-windows-feature': { label: 'Fix', to: computerAnchor(computerId) },
     'install-pdf-renderer': { label: 'Fix', to: computerAnchor(computerId) },
     'install-yt-dlp': { label: 'Fix', to: computerAnchor(computerId) },
+    'userns-bwrap': { label: 'Fix', to: computerAnchor(computerId) },
+    'set-up-docker': { label: 'Fix', to: computerAnchor(computerId) },
   };
   return table[fixId];
 }

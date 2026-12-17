@@ -1,5 +1,6 @@
 import type { PreflightCheckId, PreflightState } from './index.ts';
 import { PREFLIGHT_CHECK_IDS } from './index.ts';
+import { checkIdOf } from './steps.ts';
 
 /** The Settings sections, in the order of the Settings navigation. */
 export const HEALTH_SECTIONS = ['computers', 'ai', 'code', 'tools', 'devices', 'org'] as const;
@@ -45,12 +46,6 @@ export const PREFLIGHT_SECTION: Record<PreflightCheckId, Exclude<HealthSection, 
   'yt-dlp-unused': 'tools',
   'approval-passkey': 'devices',
 };
-
-/** The check id of a record id (`<check-id>` or `<check-id>:<instance>`). */
-export function checkIdOf(recordId: string): string {
-  const i = recordId.indexOf(':');
-  return i === -1 ? recordId : recordId.slice(0, i);
-}
 
 const KNOWN_IDS: ReadonlySet<string> = new Set(PREFLIGHT_CHECK_IDS);
 

@@ -153,6 +153,14 @@ describe('buildHealthLines', () => {
   it('maps every fix and phrases the waiting work', () => {
     expect(fixFor('free-disk-space', U(1)).to).toBe(`/settings/computers#computer-${U(1)}`);
     expect(fixFor('create-approval-passkey', U(1)).to).toBe(`/workstations/${U(1)}/approvals`);
+    expect(fixFor('userns-bwrap', U(1))).toEqual({
+      label: 'Fix',
+      to: `/settings/computers#computer-${U(1)}`,
+    });
+    expect(fixFor('set-up-docker', U(1))).toEqual({
+      label: 'Fix',
+      to: `/settings/computers#computer-${U(1)}`,
+    });
     expect(offlineSpan(iso(3 * 3_600_000), NOW)).toBe('3 hours');
     expect(offlineSpan(iso(60_000), NOW)).toBeNull();
     expect(whatWaits(computer({ waiting: { agents: [], cards: [], places: [] } }))).toBe(
