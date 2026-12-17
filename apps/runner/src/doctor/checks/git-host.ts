@@ -10,6 +10,17 @@ export interface GitHostInput {
   remotes: string[];
   /** A live `ssh -T git@<host>` (the old way: keys in ~/.ssh). Only asked for hosts with ssh remotes and no recorded check. */
   liveSsh(host: string): Promise<SshCheckState>;
+  /**
+   * The runner's own gh for github.com, when it has an access record (signed in from the web page); null or absent: the
+   * old way, unchanged. `detail` is one sentence with the reason when `ok` is false.
+   */
+  github?: () => Promise<PrivateGitHubState | null>;
+}
+
+/** The runner's own gh, as the doctor sees it. */
+export interface PrivateGitHubState {
+  ok: boolean;
+  detail: string;
 }
 
 /** The host and transport of a remote URL; null for a local path or anything unparsable. */
@@ -33,6 +44,8 @@ interface HostView {
   conn: GitConnection | undefined;
   sshRemote: boolean;
   ssh?: SshCheckState;
+  /** Set for github.com signed in through the runner's own gh: this decides, not the connection state. */
+  priv?: PrivateGitHubState;
 }
 
 /** Is the runner signed in to the git hosts it uses? A runner set up with SSH keys only is ok. */
@@ -62,24 +75,32 @@ export async function gitHostCheck(input: GitHostInput): Promise<Evaluated> {
   for (const c of input.connections)
     if (c.state === 'connected' || c.method === 'token' || c.problem === 'token_refused' || c.ssh?.check)
       view(c.host);
+  const priv = input.github
+    ? await input
+        .github()
+        .catch((): PrivateGitHubState => ({ ok: false, detail: 'GitHub sign-in could not be checked.' }))
+    : null;
+  if (priv) view('github.com').priv = priv;
   if (hosts.size === 0) return ev('needs_you', 'No code hosting is connected yet.', 'connect-code-hosting');
 
   for (const v of hosts.values()) {
-    if (v.conn?.state === 'connected') continue;
+    if (v.priv || v.conn?.state === 'connected') continue;
     const recorded = v.conn?.ssh?.check?.state;
     if (recorded && recorded !== 'unknown') v.ssh = recorded;
     else if (v.sshRemote) v.ssh = await input.liveSsh(v.host).catch((): SshCheckState => 'unknown');
   }
-  const signedIn = (v: HostView) => v.conn?.state === 'connected' || v.ssh === 'ok';
+  const signedIn = (v: HostView) => (v.priv ? v.priv.ok : v.conn?.state === 'connected' || v.ssh === 'ok');
   const all = [...hosts.values()];
   if (all.every(signedIn))
     return ev(
       'ok',
       all
         .map((v) =>
-          v.conn?.state === 'connected'
-            ? `${v.label} connected${v.conn.account ? ` as ${v.conn.account}` : ''}.`
-            : `${v.host} connected over SSH.`,
+          v.priv
+            ? v.priv.detail
+            : v.conn?.state === 'connected'
+              ? `${v.label} connected${v.conn.account ? ` as ${v.conn.account}` : ''}.`
+              : `${v.host} connected over SSH.`,
         )
         .join(' '),
     );
@@ -94,8 +115,12 @@ export async function gitHostCheck(input: GitHostInput): Promise<Evaluated> {
   if (unreachable && bad.every((v) => v.ssh === 'unreachable' || v.conn?.problem === 'unreachable'))
     return ev('waiting', `${unreachable.host} could not be reached; check again.`);
   const sentence = (v: HostView) =>
-    `${v.label === v.host ? v.host : `${v.label} (${v.host})`} is not connected.${v.conn?.detail ? ` ${v.conn.detail}` : ''}`;
+    v.priv
+      ? v.priv.detail
+      : `${v.label === v.host ? v.host : `${v.label} (${v.host})`} is not connected.${v.conn?.detail ? ` ${v.conn.detail}` : ''}`;
   const detail = bad.map(sentence).join(' ');
+  // Signed in from the web page: a missing, signed-out or expired runner gh is a failure with the reason.
+  if (bad.some((v) => v.priv)) return ev('failed', detail, 'connect-code-hosting');
   if (bad.every((v) => v.ssh === 'no_key' || v.ssh === 'not_authorized'))
     return ev('needs_you', detail, 'add-ssh-key');
   return ev('needs_you', detail, 'connect-code-hosting');

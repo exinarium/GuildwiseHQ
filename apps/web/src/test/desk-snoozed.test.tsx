@@ -56,7 +56,7 @@ function show(initial: string, snoozed: DeskItemDto[]) {
 describe('the desk: Snoozed view', () => {
   it('shows a Snoozed chip with the count and keeps the snoozed items out of the list', async () => {
     const calls = show('/', [snoozedItem(1, '2030-01-02T09:00:00Z'), snoozedItem(2, '2030-01-03T09:00:00Z')]);
-    expect(await screen.findByText('Tabs or spaces?')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tabs or spaces?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Snoozed\s*2$/ })).toBeInTheDocument();
     expect(screen.queryByText('Snoozed question 1')).toBeNull();
     expect(calls.some((c) => c.url.includes('snoozed=true'))).toBe(false);

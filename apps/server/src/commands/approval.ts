@@ -30,10 +30,21 @@ import { loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { withDecisionDevice } from '../desk/decision-device.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { workflowView } from './cards.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import {
+  assertBoundVersion,
+  auditPasskeyRefusal,
+  type PasskeyProof,
+  passkeyApprovalOf,
+  passkeyApprovedEvents,
+  refusalReasonOf,
+  requiresPasskey,
+  verifyDeskPasskeyAssertion,
+} from './desk-passkey.ts';
 import { qaOpenEvents } from './qa.ts';
 import { qaAssignee } from './qa-flow.ts';
 
@@ -365,6 +376,7 @@ async function decide(
   kind: 'approved' | 'sent_back',
   text: string | undefined,
   viewedSha?: string,
+  proof?: PasskeyProof,
 ): Promise<'stale' | undefined> {
   const stale = await withAppendTx(ctx.pool, async (tx): Promise<'stale' | undefined> => {
     const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef);
@@ -404,6 +416,13 @@ async function decide(
     // The approver says which commit they read, and it is not the one the card is at: nothing is approved (the approval
     // already asks for the current commit, so there is nothing to re-ask).
     if (kind === 'approved' && viewedSha && card.head_sha && viewedSha !== card.head_sha) return 'stale';
+    // A passkey-level approval is signed for one version: the proof is needed and the version must still be the same.
+    const passkeyItem =
+      kind === 'approved' && ap.deskItemId
+        ? await one(tx, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId])
+        : undefined;
+    const passkeyApproval = !!passkeyItem && requiresPasskey(passkeyItem, 'approved');
+    if (passkeyApproval) await assertBoundVersion(tx, passkeyItem as Row, proof);
     const outcomeId = kind === 'approved' ? 'approve' : 'send_back';
     let toStage: string;
     try {
@@ -419,6 +438,7 @@ async function decide(
       : false;
     await ctx.store.append(
       [
+        ...(passkeyApproval && proof ? passkeyApprovedEvents(user.id, passkeyItem as Row, proof) : []),
         {
           streamId: streamId.card(card.id),
           event: {
@@ -498,12 +518,33 @@ export async function approveStep(
   idOrRef: string,
   req: ApprovalApproveRequest,
 ): Promise<void> {
-  const r = await decide(ctx, user, idOrRef, 'approved', req.note?.trim() || undefined, req.sha);
-  if (r === 'stale')
+  // A passkey assertion is checked (and its prompt spent) before the approval; the version is compared in the approval.
+  let proof: PasskeyProof | undefined;
+  let item: Row | undefined;
+  if (req.passkey) {
+    const visible = await loadVisibleCard(ctx.pool, user.id, idOrRef);
+    const deskItemId = (visible.card.approval as { deskItemId?: string } | null)?.deskItemId;
+    item = deskItemId ? await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [deskItemId]) : undefined;
+    if (!item || !requiresPasskey(item, 'approved'))
+      throw badRequest('not_passkey_level', 'this approval is not made with a passkey');
+    proof = await verifyDeskPasskeyAssertion(ctx, user, item, req.passkey);
+  }
+  let r: 'stale' | undefined;
+  try {
+    const run = () => decide(ctx, user, idOrRef, 'approved', req.note?.trim() || undefined, req.sha, proof);
+    r = await (proof ? withDecisionDevice('passkey', run) : run());
+  } catch (err) {
+    const reason = refusalReasonOf(err);
+    if (proof && item && reason) await auditPasskeyRefusal(ctx, user.id, item, reason, proof);
+    throw err;
+  }
+  if (r === 'stale') {
+    if (proof && item) await auditPasskeyRefusal(ctx, user.id, item, 'stale', proof);
     throw conflict(
       'approval_stale',
       'the code changed after the diff was shown, so nothing was approved: read the new diff and approve again',
     );
+  }
 }
 
 export async function sendBackStep(
@@ -548,8 +589,13 @@ export async function cardApprovalDto(
     card.stage === ap.stageId &&
     ['queued', 'claimed', 'waiting'].includes(card.status);
   const approver = users.get(ap.approverUserId);
+  const passkeyApproval =
+    open && ap.deskItemId
+      ? await passkeyApprovalOf(db, await one(db, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId]))
+      : null;
   return {
     state: ap.state,
+    ...(passkeyApproval ? { passkeyApproval } : {}),
     stageId: ap.stageId,
     stageLabel: stage.label,
     approver: {

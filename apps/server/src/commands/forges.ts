@@ -18,6 +18,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { forbidden, notFound } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { promoteWaitingMoves } from './local-repo.ts';
 
 /**
  * Git hosts (docs/design/cloud-workstations-and-forges.md Part 2). Credentials live on the workstation only. The
@@ -53,6 +54,10 @@ export async function applyGitReport(
       workstationId,
       JSON.stringify(statusTokens.map((k) => k.toLowerCase())),
     ]);
+  // A code move that waited for GitHub on this computer goes on now (facts only, no token).
+  await promoteWaitingMoves(ctx, workstationId).catch((err) =>
+    ctx.log.warn({ err }, 'could not promote waiting code moves'),
+  );
   // Tell the owner's open pages (the setup hub) when a code host was signed in or out; facts only, never a token.
   const now = gitBrief(parsed.data);
   if (ownerUserId && JSON.stringify(gitBrief(before?.g)) !== JSON.stringify(now)) {

@@ -58,6 +58,7 @@ import {
   realBase,
 } from '../devops/guard.ts';
 import type { ProviderStore } from '../direct/store.ts';
+import { guardGitHubLimit } from '../forge/repo-limit.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
@@ -1074,6 +1075,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // gate-fixes-6: every folder the box opened read-write, once or Always (the fds of the bind plan, nothing else)
       ...(grants?.dirs ?? []).flatMap((g) => this.spellings(g)),
     ];
+    const githubLimit = guardGitHubLimit();
     const cfg: GuardConfig = {
       sessionRef: guard.sessionRef,
       kind,
@@ -1086,6 +1088,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       frozenBranches: guard.frozenBranches ?? [],
       ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
       ...(guard.identityEmail ? { identityEmail: guard.identityEmail } : {}),
+      // GWP-247: the hook runs in its own process, so it gets where the team may work on GitHub from here
+      ...(githubLimit ? { githubLimit } : {}),
       // uat-runner-fixes-3 finding 2: never a write or commit in a card worktree (runner configuration, not the prompt)
       cardWorktreesRoot: this.paths.worktrees,
       ...(guard.installScriptsOff ? { installScriptsOff: true } : {}),

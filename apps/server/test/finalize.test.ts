@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import {
   cardRow,
   DIFF_LARGE,
@@ -149,7 +150,7 @@ describe('finalize', () => {
     await ok(
       w.t.req('POST', `/api/desk/${out.deskItemId}/resolve`, {
         cookie: w.owner.cookie,
-        body: { resolution: 'approved' },
+        body: { resolution: 'approved', ...(await passkeyFor(w, out.deskItemId)) },
       }),
     );
     const cmd = await nextCommand(from);

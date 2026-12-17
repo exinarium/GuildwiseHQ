@@ -3,13 +3,15 @@ import {
   type AnswerDeskItemRequest,
   type AnswerDeskItemResponse,
   type CorrectCeoDecisionRequest,
+  type DeskHistoryResponse,
+  DeskHistoryResponseSchema,
   type DeskListResponse,
   DeskListResponseSchema,
   type MarkDeskItemsReadResponse,
   type ResolveDeskItemRequest,
   type RestoreDeskItemsResponse,
 } from '@aom/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, qs } from '../client.ts';
 
 export function useDesk(
@@ -30,6 +32,20 @@ export function useDesk(
         DeskListResponseSchema,
       ),
     enabled: opts.enabled ?? true,
+  });
+}
+
+/** What you decided: the closed items you could act on, newest first, a page at a time. */
+export function useDeskHistory(opts: { projectId?: string } = {}) {
+  return useInfiniteQuery({
+    queryKey: ['desk', 'history', opts.projectId ?? 'all'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      get<DeskHistoryResponse>(
+        `/desk/history${qs({ projectId: opts.projectId, cursor: pageParam })}`,
+        DeskHistoryResponseSchema,
+      ),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 }
 

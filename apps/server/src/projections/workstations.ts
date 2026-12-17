@@ -85,6 +85,14 @@ export const workstationProjectors: Record<string, Projector> = {
       [p.passkeyId, p.workstationId, p.by, p.credentialId, p.publicKey, p.alg, p.name, e.createdAt],
     );
   },
+  WorkstationPasskeyUsed: async (tx, e) => {
+    const p = (e.event as EventOf<'WorkstationPasskeyUsed'>).payload;
+    await exec(
+      tx,
+      'UPDATE workstation_passkeys SET sign_count=GREATEST(sign_count,$3) WHERE id=$1 AND workstation_id=$2',
+      [p.passkeyId, p.workstationId, p.signCount],
+    );
+  },
   WorkstationPasskeyRemoved: async (tx, e) => {
     const p = (e.event as EventOf<'WorkstationPasskeyRemoved'>).payload;
     await exec(

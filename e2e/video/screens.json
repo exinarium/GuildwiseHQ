@@ -24,6 +24,7 @@
     "apps/web/src/pages/ChangePasswordRequired.tsx",
     "apps/web/src/pages/SecuritySetup.tsx",
     "apps/web/src/pages/DeskActionConfirm.tsx",
+    "apps/web/src/pages/Pair.tsx",
     "apps/web/src/pages/RecoverTwoFactor.tsx",
     "apps/web/src/pages/OwnershipTransfer.tsx",
     "apps/web/src/pages/WorkstationDevopsLog.tsx"
@@ -352,6 +353,10 @@
   },
   "planned": {
     "tools": { "title": "Tools", "pages": ["apps/web/src/pages/SettingsTools.tsx"] },
+    "devices": {
+      "title": "Phones and watches",
+      "pages": ["apps/web/src/pages/StartDevices.tsx", "apps/web/src/pages/settings/Devices.tsx"]
+    },
     "home": {
       "title": "Home",
       "pages": ["apps/web/src/pages/Home.tsx", "apps/web/src/components/home/**"]

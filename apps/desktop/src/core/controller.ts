@@ -1,0 +1,368 @@
+import type { AppChecks, AppStatus, FixResult, LinkPairRequest, PairRequest, PairResult } from '@aom/shared';
+import type { Command, Elevated, OsKind } from './elevate.ts';
+import { planFixes, runPlan } from './fix-plan.ts';
+import { installView, type ProgressRecord, parseProgress } from './installer.ts';
+import { hostOf, type LinkView, linkFailure, type PendingLink } from './link-pairing.ts';
+import { codeRoute, normalizePairInput, type PairOutcome } from './pairing.ts';
+import type { ServiceState } from './service.ts';
+import { type FixMemory, type SetupView, setupView } from './setup-steps.ts';
+import { WORDS } from './words.ts';
+
+export type Phase = 'not-installed' | 'installing' | 'loading' | 'ready';
+
+export interface ControllerState {
+  phase: Phase;
+  service: ServiceState;
+  checks: AppChecks | null;
+  status: AppStatus | null;
+  memory: FixMemory;
+  view: SetupView;
+  /** A failed install, service action or pairing: the callout over the list. */
+  banner: { title: string; body?: string; retry: 'install' | 'service' | 'pair' } | null;
+  busy: boolean;
+  /** What the installer reported so far, while it runs (null otherwise): the six lines move by it. */
+  install: ProgressRecord[] | null;
+  /** A download link the app was opened with: its host and state only (the token never leaves the main process). */
+  link: LinkView | null;
+}
+
+export interface ControllerDeps {
+  os: OsKind;
+  adminTool: string;
+  elevate(cmd: Command, prompt: string): Promise<Elevated>;
+  readService(): Promise<ServiceState>;
+  /** The app API client, or null while there is no app link (not installed or not linked yet). */
+  api(): {
+    status(): Promise<AppStatus>;
+    checks(): Promise<AppChecks>;
+    fix(ids: string[]): Promise<FixResult[]>;
+    pair(r: PairRequest | LinkPairRequest): Promise<PairResult>;
+  } | null;
+  /**
+   * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it
+   * writes (empty when the installer writes none, as on Windows).
+   */
+  prepareInstall(o: {
+    server: string;
+    pairingCode?: string;
+  }): Promise<{ command: Command; progress: string }>;
+  /** The progress file's text so far ('' while it does not exist). */
+  readProgress(name: string): Promise<string>;
+  /** After a successful install (the login item). */
+  onInstalled?(): void | Promise<void>;
+  /** How often the progress file is read while the installer runs (default 1 s). */
+  progressEveryMs?: number;
+  /**
+   * Makes the app link when an installed runner has none the app can read (Windows: `guildwise-admin app-link --stdout`
+   * inside the runner's WSL distribution, no prompt). True when a link was written.
+   */
+  link?(): Promise<boolean>;
+  now?(): number;
+  /** Servers a download link may name without asking first (the build's default and trusted list). */
+  trusted?: readonly string[];
+}
+
+/** A link attempt restarts the runner: at most one a minute. */
+export const LINK_RETRY_MS = 60_000;
+
+const EMPTY: FixMemory = { results: {}, refused: [], inFlight: [] };
+
+/** The runner refused the app's token (the API client's error carries the HTTP status). */
+const isUnauthorized = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 401;
+
+/** The app's state machine: not-installed → installing → loading → ready; Fix / Fix all / re-check loops. */
+export class Controller {
+  private state: ControllerState;
+  private readonly listeners = new Set<(s: ControllerState) => void>();
+  private lastLinkAt: number | null = null;
+  /** The download link's server and token, kept here only (never in the state the window gets). */
+  private pending: PendingLink | null = null;
+  private linkPairing = false;
+
+  constructor(private readonly d: ControllerDeps) {
+    this.state = {
+      phase: 'loading',
+      service: { state: 'not-installed' },
+      checks: null,
+      status: null,
+      memory: EMPTY,
+      view: setupView(null, {}, d.os),
+      banner: null,
+      busy: false,
+      install: null,
+      link: null,
+    };
+  }
+
+  get(): ControllerState {
+    return this.state;
+  }
+
+  subscribe(fn: (s: ControllerState) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private set(patch: Partial<ControllerState>): void {
+    const next = { ...this.state, ...patch };
+    next.view = setupView(
+      next.checks?.report ?? null,
+      next.checks?.fixes ?? {},
+      this.d.os,
+      next.memory,
+      next.status?.organizations[0]?.name,
+    );
+    if (next.install) next.view = installView(next.view, next.install);
+    this.state = next;
+    for (const fn of this.listeners) fn(next);
+  }
+
+  /** Reads the service state and, when the runner answers, its status and checks. */
+  async refresh(): Promise<void> {
+    // while the installer runs, the service comes and goes: the install sets the phase when it ends
+    if (this.state.phase === 'installing') return;
+    const service = await this.d.readService();
+    if (service.state === 'not-installed') return this.set({ service, phase: 'not-installed' });
+    let api = this.d.api();
+    if (!api && (await this.tryLink())) api = this.d.api();
+    if (!api || service.state !== 'running') return this.set({ service, phase: 'ready' });
+    try {
+      const [status, checks] = await Promise.all([api.status(), api.checks()]);
+      this.set({ service, status, checks, phase: 'ready' });
+      return await this.pairByLink();
+    } catch (e) {
+      // a stale link (the runner's own link was replaced, for example by a reinstall): make a new one and read again
+      const fresh = isUnauthorized(e) && (await this.tryLink()) ? this.d.api() : null;
+      if (fresh) {
+        try {
+          const [status, checks] = await Promise.all([fresh.status(), fresh.checks()]);
+          return this.set({ service, status, checks, phase: 'ready' });
+        } catch {
+          // still not readable: shown as not loaded
+        }
+      }
+      this.set({ service, phase: 'ready' });
+    }
+  }
+
+  /**
+   * The app was opened with a download link. A runner that is already paired ignores it; a server outside the trusted
+   * list is asked about first; otherwise the link waits until the runner answers (now, after Set up, or after Start).
+   */
+  async acceptLink(link: PendingLink): Promise<void> {
+    const host = hostOf(link.server);
+    if (this.state.status?.paired) {
+      this.pending = null;
+      return this.set({ link: { host, server: link.server, state: 'already' } });
+    }
+    this.pending = link;
+    const trusted = (this.d.trusted ?? []).includes(link.server);
+    this.set({ link: { host, server: link.server, state: trusted ? 'waiting' : 'confirm' } });
+    if (trusted) await this.refresh();
+  }
+
+  /** The person's answer to "Connect this computer to {host}?". */
+  async linkDecision(decision: 'connect' | 'cancel'): Promise<void> {
+    if (this.state.link?.state !== 'confirm') return;
+    if (decision === 'cancel') {
+      this.pending = null;
+      return this.set({ link: null });
+    }
+    this.set({ link: { ...this.state.link, state: 'waiting' } });
+    await this.refresh();
+  }
+
+  /** The server a waiting link names (the code panel and Set up use it); null when none waits. */
+  linkServer(): string | null {
+    return this.pending?.server ?? null;
+  }
+
+  /** Pairs with the waiting link once the runner answers and is not paired yet. Every outcome forgets the token. */
+  private async pairByLink(): Promise<void> {
+    const link = this.pending;
+    const view = this.state.link;
+    if (!link || view?.state !== 'waiting' || this.linkPairing) return;
+    const api = this.d.api();
+    if (!api || this.state.service.state !== 'running') return;
+    if (this.state.status?.paired) {
+      this.pending = null;
+      return this.set({ link: { ...view, state: 'already' } });
+    }
+    this.linkPairing = true;
+    this.set({ link: { ...view, state: 'pairing' } });
+    let r: PairResult;
+    try {
+      r = await api.pair({ server: link.server, linkToken: link.token });
+    } catch {
+      // an older runner (400) or no answer: the code is the way on
+      r = { ok: false, detail: '' };
+    } finally {
+      this.linkPairing = false;
+    }
+    this.pending = null;
+    if (!r.ok) return this.set({ link: { ...view, state: 'failed', reason: linkFailure(r) } });
+    this.set({ link: null });
+    await this.refresh();
+  }
+
+  /** Makes the app link where the app can (Windows), at most once a minute because it restarts the runner. */
+  private async tryLink(): Promise<boolean> {
+    if (!this.d.link) return false;
+    const now = this.d.now?.() ?? Date.now();
+    if (this.lastLinkAt !== null && now - this.lastLinkAt < LINK_RETRY_MS) return false;
+    this.lastLinkAt = now;
+    return this.d.link().catch(() => false);
+  }
+
+  /** Fix (one line: its record id) or Fix all ('all'): at most ONE system prompt, then re-check. */
+  async fix(selection: string | 'all'): Promise<void> {
+    const api = this.d.api();
+    const checks = this.state.checks;
+    if (!api || !checks) return;
+    const plan = planFixes(checks.report.checks, checks.fixes, selection);
+    const ids = [...plan.admin, ...plan.runner];
+    if (!ids.length) return;
+    this.set({ busy: true, memory: { ...this.state.memory, inFlight: ids } });
+    const outcome = await runPlan(plan, {
+      adminTool: this.d.adminTool,
+      elevate: (cmd) => this.d.elevate(cmd, WORDS.fixPromptMac),
+      runnerFix: (r) => api.fix(r),
+    });
+    const results = { ...this.state.memory.results };
+    for (const id of ids) delete results[id];
+    for (const r of outcome.results) results[r.id] = r;
+    const refused = [...this.state.memory.refused.filter((id) => !ids.includes(id)), ...outcome.refused];
+    let next = checks;
+    try {
+      next = await api.checks();
+    } catch {
+      // keep the last report; the lines show the fix results
+    }
+    // a fix that passed on re-check needs no callout any more
+    for (const c of next.report.checks)
+      if (c.fixId && c.state === 'ok' && results[c.fixId]?.ok === false) delete results[c.fixId];
+    this.set({ busy: false, checks: next, memory: { results, refused, inFlight: [] } });
+  }
+
+  /** Start, Stop or Restart: one system prompt each for the dedicated service. */
+  async service(verb: 'start' | 'stop' | 'restart'): Promise<void> {
+    this.set({ busy: true, banner: null });
+    const r = await this.d.elevate({ file: this.d.adminTool, args: ['service', verb] }, WORDS.fixPromptMac);
+    if (!r.ok)
+      this.set({
+        banner:
+          r.reason === 'refused'
+            ? { title: WORDS.refusedTitle, body: WORDS.refusedBody, retry: 'service' }
+            : { title: WORDS.failed, body: r.detail || WORDS.failedOther, retry: 'service' },
+      });
+    this.set({ busy: false });
+    await this.refresh();
+  }
+
+  /** Not installed: ONE prompt runs the installer in app mode (with the pairing code when one was typed). */
+  async install(server: string, code?: string): Promise<void> {
+    const input = code ? normalizePairInput(server, code) : null;
+    if (this.state.phase === 'installing') return;
+    this.set({ phase: 'installing', busy: true, banner: null, install: [] });
+    let prepared: { command: Command; progress: string };
+    try {
+      prepared = await this.d.prepareInstall({ server, ...(input ? { pairingCode: input.code } : {}) });
+    } catch {
+      // no network, a wrong address or a server error: nothing ran, the button stays to try again
+      this.set({
+        phase: 'not-installed',
+        busy: false,
+        install: null,
+        banner: { title: WORDS.installFailed, body: WORDS.installNoServer, retry: 'install' },
+      });
+      return;
+    }
+    const watch = this.watchProgress(prepared.progress);
+    let r: Elevated;
+    try {
+      r = await this.d.elevate(prepared.command, WORDS.installPromptMac);
+    } finally {
+      await watch.stop();
+    }
+    if (!r.ok) {
+      this.set({
+        phase: 'not-installed',
+        busy: false,
+        install: null,
+        banner:
+          r.reason === 'refused'
+            ? { title: WORDS.refusedTitle, body: WORDS.refusedBody, retry: 'install' }
+            : { title: WORDS.installFailed, body: r.detail || WORDS.failedOther, retry: 'install' },
+      });
+      return;
+    }
+    this.set({ busy: false, phase: 'loading', install: null });
+    try {
+      await this.d.onInstalled?.();
+    } catch {
+      // the login item is a convenience: the install itself is done
+    }
+    await this.refresh();
+  }
+
+  /** Reads the installer's progress file every second while it runs, and once more when it ends. */
+  private watchProgress(name: string): { stop(): Promise<void> } {
+    if (!name) return { stop: async () => {} };
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      const text = await this.d.readProgress(name).catch(() => '');
+      if (this.state.phase === 'installing') this.set({ install: parseProgress(text) });
+    };
+    const tick = async () => {
+      await read();
+      if (!stopped) timer = setTimeout(tick, this.d.progressEveryMs ?? 1000);
+    };
+    timer = setTimeout(tick, 0);
+    return {
+      stop: async () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        await read();
+      },
+    };
+  }
+
+  /** Pairs with the 6-character code: through the install, the app API or an elevated `guildwise-admin pair`. */
+  async pair(server: string, code: string): Promise<PairOutcome> {
+    const input = normalizePairInput(server, code);
+    if (!input) return { ok: false, detail: WORDS.badCode };
+    const route = codeRoute(
+      this.state.service.state === 'not-installed'
+        ? 'not-installed'
+        : this.state.service.state === 'running'
+          ? 'running'
+          : 'other',
+    );
+    if (route === 'install') {
+      await this.install(input.server, input.code);
+      return { ok: this.state.phase !== 'not-installed', detail: '' };
+    }
+    let out: PairOutcome;
+    const api = this.d.api();
+    if (route === 'app-api' && api) {
+      try {
+        out = await api.pair(input);
+      } catch {
+        out = { ok: false, detail: WORDS.runnerNoAnswer };
+      }
+    } else {
+      const r = await this.d.elevate(
+        { file: this.d.adminTool, args: ['pair', '--server', input.server, '--code', input.code] },
+        WORDS.fixPromptMac,
+      );
+      out = r.ok
+        ? { ok: true, detail: '' }
+        : { ok: false, detail: r.reason === 'refused' ? WORDS.refusedTitle : r.detail || WORDS.failedOther };
+    }
+    this.set({ banner: out.ok ? null : { title: out.detail, retry: 'pair' } });
+    await this.refresh();
+    return out;
+  }
+}

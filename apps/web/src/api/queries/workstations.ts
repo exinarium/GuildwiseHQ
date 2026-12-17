@@ -1,6 +1,12 @@
 import {
+  type CreateDesktopLinkRequest,
   type CreateInstallerRequest,
   type CreateInvitationRequest,
+  type DesktopLinkSession,
+  DesktopLinkSessionSchema,
+  type DesktopReleaseResponse,
+  DesktopReleaseResponseSchema,
+  type InstallerOs,
   type InstallerSession,
   InstallerSessionSchema,
   type InstallerStatus,
@@ -134,15 +140,32 @@ export function useCreateInstaller() {
   });
 }
 
-/** Follows one wizard session until it is done or expired. */
+/** A desktop app download: a one-time link token (in the download and app links only, never shown) and a code. */
+export function useCreateDesktopLink() {
+  return useMutation({
+    mutationFn: (v: CreateDesktopLinkRequest) =>
+      post<DesktopLinkSession>('/workstations/desktop-links', v, DesktopLinkSessionSchema),
+  });
+}
+
+/** Whether this server offers the desktop app for a system (no release: the page shows the terminal installer only). */
+export function useDesktopRelease(os: InstallerOs) {
+  return useQuery({
+    queryKey: ['desktop-release', os],
+    queryFn: () => get<DesktopReleaseResponse>(`/desktop/release/${os}`, DesktopReleaseResponseSchema),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Follows one wizard session until it is done, expired or (desktop) its workstation is connected. */
 export function useInstallerStatus(id: string | undefined) {
   return useQuery({
     queryKey: ['installer', id],
     enabled: !!id,
     queryFn: () => get<InstallerStatus>(`/workstations/installers/${id}`, InstallerStatusSchema),
     refetchInterval: (q) => {
-      const s = q.state.data?.state;
-      return s === 'done' || s === 'expired' ? false : 1500;
+      const d = q.state.data;
+      return d?.state === 'done' || d?.state === 'expired' || d?.workstationConnected ? false : 1500;
     },
   });
 }

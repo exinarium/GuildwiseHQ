@@ -1,0 +1,130 @@
+import {
+  GITHUB_LIMIT_LABELS,
+  GITHUB_LIMIT_MODES,
+  type GitHubAccessFacts,
+  type GitHubLimitMode,
+} from '@aom/shared';
+import { useState } from 'react';
+import { useRepoPicker, useSetGitHubAccess } from '../../api/queries/forges.ts';
+import { Button, ErrorBox, useToast } from '../ui.tsx';
+
+const LIMIT_LINES: Record<GitHubLimitMode, string> = {
+  created: 'Safest start. Your existing code is untouched.',
+  chosen: 'Pick from your repositories next.',
+  all: 'Includes ones you create later.',
+};
+
+/**
+ * Where the team may work on GitHub (fr-17, s-06): the three limits, the repositories to choose, and where new
+ * repositories are created. Kept on the computer; GitHub does not enforce it.
+ */
+export function GitHubAccessCard({
+  workstationId,
+  host,
+  access,
+}: {
+  workstationId: string;
+  host: string;
+  access: GitHubAccessFacts;
+}) {
+  const toast = useToast();
+  const set = useSetGitHubAccess();
+  const picker = useRepoPicker(workstationId, 'github');
+  const [mode, setMode] = useState<GitHubLimitMode>(access.limit.mode);
+  const [chosen, setChosen] = useState<string[]>(access.limit.repos);
+  const [owner, setOwner] = useState(access.defaultOwner ?? access.owners[0] ?? '');
+  const repos = picker.result?.repos ?? [];
+
+  const toggle = (name: string) =>
+    setChosen((list) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]));
+
+  return (
+    <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3" data-testid="github-access">
+      <fieldset>
+        <legend className="font-medium text-fg">Where may the team work?</legend>
+        <p className="mb-2 text-xs text-muted">
+          Your GitHub sign-in can reach all your repositories. This sets which ones Guildwise lets the team
+          touch. You can change it any time.
+        </p>
+        {GITHUB_LIMIT_MODES.map((m) => (
+          <label key={m} className="flex items-start gap-2 py-1">
+            <input
+              type="radio"
+              name={`github-limit-${workstationId}`}
+              checked={mode === m}
+              onChange={() => {
+                setMode(m);
+                if (m === 'chosen' && !picker.result) picker.start.mutate(undefined);
+              }}
+              data-testid={`github-limit-${m}`}
+            />
+            <span>
+              <span className="text-fg">{GITHUB_LIMIT_LABELS[m]}</span>
+              {m === 'created' && <span className="ml-2 text-xs text-subtle">Recommended</span>}
+              <span className="block text-xs text-muted">{LIMIT_LINES[m]}</span>
+            </span>
+          </label>
+        ))}
+        {mode === 'chosen' && (
+          <div className="ml-6 mt-1 max-h-48 overflow-auto" data-testid="github-limit-picker">
+            {picker.result?.state === 'pending' && <p className="text-xs text-subtle">Asking GitHub…</p>}
+            {picker.result?.error && <p className="text-xs text-danger">{picker.result.error}</p>}
+            {[...new Set([...chosen, ...repos.map((r) => r.fullName)])].map((name) => (
+              <label key={name} className="flex items-center gap-2 py-0.5 text-xs">
+                <input type="checkbox" checked={chosen.includes(name)} onChange={() => toggle(name)} />
+                <span className="font-mono">{name}</span>
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
+      {access.owners.length > 0 && (
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium text-fg">Create new repositories in</span>
+          <select
+            className="w-64 rounded-control border border-line bg-surface px-2 py-1"
+            value={owner}
+            onChange={(e) => setOwner(e.target.value)}
+            data-testid="github-default-owner"
+          >
+            {access.owners.map((o, i) => (
+              <option key={o} value={o}>
+                {o} {i === 0 ? '(personal)' : '(organization)'}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-subtle">
+            Some organizations ask an owner to approve GitHub’s sign-in tool once.
+          </span>
+        </label>
+      )}
+      {access.commitAs && (
+        <p className="text-sm" data-testid="github-commit-as">
+          <span className="font-medium text-fg">Commits appear as</span> {access.commitAs.name} &lt;
+          {access.commitAs.email}&gt;
+        </p>
+      )}
+      <div>
+        <Button
+          size="sm"
+          loading={set.isPending}
+          data-testid="github-access-save"
+          onClick={() =>
+            set.mutate(
+              {
+                workstationId,
+                host,
+                limit: { mode, repos: mode === 'chosen' ? chosen : [] },
+                ...(owner ? { defaultOwner: owner } : {}),
+              },
+              { onSuccess: () => toast.success('Asked the workstation; this updates in a moment') },
+            )
+          }
+        >
+          Finish
+        </Button>
+      </div>
+      <ErrorBox error={set.error} />
+    </div>
+  );
+}

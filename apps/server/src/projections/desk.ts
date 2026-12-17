@@ -257,9 +257,17 @@ export const deskProjectors: Record<string, Projector> = {
     const p = ev<'QuestionAnswered'>(e).payload;
     await exec(
       tx,
-      `UPDATE desk_items SET status='answered', answer=$2, answer_option=$3, answered_by=$4, answered_at=$5, updated_at=$5
+      `UPDATE desk_items SET status='answered', answer=$2, answer_option=$3, answered_by=$4, answered_at=$5, updated_at=$5,
+              decided_device=$6
         WHERE id=$1`,
-      [p.deskItemId, p.answer, p.answerOption ?? null, p.answeredBy.userId ?? null, e.createdAt],
+      [
+        p.deskItemId,
+        p.answer,
+        p.answerOption ?? null,
+        p.answeredBy.userId ?? null,
+        e.createdAt,
+        p.device ?? null,
+      ],
     );
     await unblock(tx, e, p.deskItemId, p.unblockedCardIds, p.keepBlockedUntil);
   },
@@ -272,7 +280,8 @@ export const deskProjectors: Record<string, Projector> = {
               body = COALESCE($7, body),
               data = CASE WHEN $8::text IS NULL THEN data
                           ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('resolvedScope', $8::text) END,
-              read_dismissed_at = CASE WHEN $2 = 'dismissed' AND $9::boolean THEN $6::timestamptz ELSE NULL END
+              read_dismissed_at = CASE WHEN $2 = 'dismissed' AND $9::boolean THEN $6::timestamptz ELSE NULL END,
+              decided_device = $10
         WHERE id=$1`,
       [
         p.deskItemId,
@@ -284,6 +293,7 @@ export const deskProjectors: Record<string, Projector> = {
         p.editedBody ?? null,
         p.scope ?? null,
         p.read === true,
+        p.device ?? null,
       ],
     );
     await unblock(tx, e, p.deskItemId);
@@ -296,7 +306,7 @@ export const deskProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status='open', answer=NULL, answer_option=NULL, answered_by=NULL, answered_at=NULL,
-              read_dismissed_at=NULL, updated_at=$2
+              read_dismissed_at=NULL, decided_device=NULL, updated_at=$2
         WHERE id=$1 AND status='dismissed' AND read_dismissed_at IS NOT NULL`,
       [p.deskItemId, e.createdAt],
     );

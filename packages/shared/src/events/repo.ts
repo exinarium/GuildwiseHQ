@@ -17,7 +17,7 @@ export const repoEvents = [
       visibility: Visibility,
       description: z.string().max(350).optional(),
       /** The git host the repository is made on (absent: GitHub) and, for a self-managed host, its name. */
-      provider: z.enum(['github', 'gitlab', 'bitbucket-cloud', 'azure-devops']).optional(),
+      provider: z.enum(['github', 'gitlab', 'bitbucket-cloud', 'azure-devops', 'local']).optional(),
       host: z.string().max(200).optional(),
       /** Absent when the manager asked from the project's convert dialog (`requestedByUserId`). */
       requestedByAgentId: Id.optional(),
@@ -45,5 +45,41 @@ export const repoEvents = [
   defineEvent(
     'RepoCreateFailed',
     z.object({ requestId: Id, error: z.string(), alertDeskItemId: Id.optional() }),
+  ),
+  /** The owner asked to move a project's local repository to a git host. */
+  defineEvent(
+    'RepoMoveRequested',
+    z.object({
+      moveId: Id,
+      projectId: Id,
+      projectRepoId: Id,
+      workstationId: Id,
+      provider: z.literal('github'),
+      targetName: z.string().nullable(),
+      visibility: Visibility,
+      status: z.enum(['waiting_for_host', 'waiting_for_team']),
+      requestedBy: Id,
+    }),
+  ),
+  /** The move changed state (waiting, moving, failed). */
+  defineEvent(
+    'RepoMoveStatusSet',
+    z.object({
+      moveId: Id,
+      status: z.enum(['waiting_for_host', 'waiting_for_team', 'moving', 'failed']),
+      error: z.string().nullable().optional(),
+      alertDeskItemId: Id.optional(),
+    }),
+  ),
+  /** Every branch and tag is on the host and origin was switched: the project's repository is the hosted one now. */
+  defineEvent(
+    'RepoMovedToHost',
+    z.object({
+      moveId: Id,
+      projectRepoId: Id,
+      remoteUrl: z.string().min(1),
+      remoteUrlNormalized: z.string().min(1),
+      forge: z.literal('github'),
+    }),
   ),
 ] as const;

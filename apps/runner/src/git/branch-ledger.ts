@@ -107,6 +107,14 @@ export class BranchLedger {
     if (rest.length !== all.length) this.save(rest);
   }
 
+  /** The origin of a clone changed (code moved to a git host): its entries now belong to the new key. Never throws. */
+  rekey(from: string, to: string): void {
+    if (from === to) return;
+    const all = this.entries();
+    if (!all.some((e) => e.repo === from)) return;
+    this.save(all.map((e) => (e.repo === from ? { ...e, repo: to } : e)));
+  }
+
   /** `record` keyed by a clone path. Never throws. */
   async recordFor(repoPath: string, branch: string, kind: LedgerEntry['kind'], sha?: string): Promise<void> {
     try {

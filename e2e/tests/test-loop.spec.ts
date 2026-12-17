@@ -5,6 +5,7 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, paths, TESTER } from '../support/env.ts';
+import { addPasskeyInPage, addVirtualAuthenticator } from '../support/passkey.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 
 // M4: tester and bug loop (docs/PLAN.md M4 AC). One user, one runner (mock runtime), project TST on the toy repo.
@@ -194,6 +195,11 @@ test('AC bottleneck: E2E work waits 5 min while every tester is busy -> one pinn
   expect(await deskItems('tester_bottleneck')).toHaveLength(1);
 
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /waiting for a tester/ })
+    .first()
+    .click();
   const item = page.getByRole('article', { name: /waiting for a tester/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('urgent-badge')).toBeVisible();
@@ -334,6 +340,11 @@ test('AC finalize merge (small): the runner merges to the working branch without
   expect(runs).toEqual([{ kind: 'full_suite', result: 'failed' }]);
 
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /Full-suite failure/ })
+    .first()
+    .click();
   const item = page.getByRole('article', { name: /Full-suite failure/ });
   await expect(item).toBeVisible();
   await page.screenshot({ path: join(paths.vaults, 'test-loop-suite-notice.png') });
@@ -382,10 +393,27 @@ test('AC finalize merge (large): waits for the manager on the desk; approving me
   );
 
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /Approve merge of TST-5/ })
+    .first()
+    .click();
   const item = page.getByRole('article', { name: /Approve merge of TST-5/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Merge approval');
-  await item.getByTestId('desk-approve').click();
+  // a merge needs the person's passkey (no password or code): a virtual platform authenticator, registered on the
+  // workstation's approvals page, signs the exact version in the sheet
+  await addVirtualAuthenticator(page);
+  await addPasskeyInPage(page, workstationId);
+  await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /Approve merge of TST-5/ })
+    .first()
+    .click();
+  const passkeyItem = page.getByRole('article', { name: /Approve merge of TST-5/ });
+  await passkeyItem.getByTestId('desk-approve').click();
+  await page.getByTestId('passkey-use').click();
   await waitCard(ref, 'done', (c) => c?.status === 'done');
   expect(originMain()).not.toBe(before);
   expect(originLog().split('\n')[0]).toMatch(/^Merge A large change/);
@@ -517,6 +545,11 @@ test('AC test environment: Docker missing and not installable -> a hard stop on 
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ kind: 'escalation', blocking: true, pinned: true, status: 'open' });
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /cannot be tested: docker/i })
+    .first()
+    .click();
   await expect(page.getByRole('article', { name: /cannot be tested: docker/i })).toBeVisible();
   await page.screenshot({ path: join(paths.vaults, 'test-loop-docker-blocker.png') });
 

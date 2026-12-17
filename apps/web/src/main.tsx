@@ -10,11 +10,12 @@ import { StepUpHost } from './components/auth/StepUpDialog.tsx';
 import { UpdateToast } from './components/pwa/UpdateToast.tsx';
 import { ToastProvider } from './components/ui.tsx';
 import { installClientErrorBuffer, recordClientError } from './lib/client-errors.ts';
-import { registerServiceWorker } from './lib/pwa.ts';
+import { captureInstallPrompt, registerServiceWorker } from './lib/pwa.ts';
 import { createRouter } from './router.tsx';
 import { initSocket } from './ws/socket.ts';
 
 installClientErrorBuffer();
+captureInstallPrompt();
 
 const queryClient = new QueryClient({
   // a failed request is worth knowing about when someone writes to support (not 4xx the user caused)

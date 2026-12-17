@@ -299,6 +299,43 @@ describe('legacy checks as records', () => {
   });
 });
 
+describe('administrator fixes on the legacy records', () => {
+  const fixOf = async (over: object, id: string) =>
+    (await evaluateLegacy(stubProbes(over as never))).evals.find((e) => e.record.id === id)?.record.fixId;
+  const noBox = {
+    sandboxState: () => ({ state: 'unavailable', reason: 'no user namespaces' }) as never,
+    probeBwrap: () => ({ ok: false, reason: 'user namespaces are restricted' }),
+  };
+
+  it('a box that cannot start where user namespaces are restricted gets userns-bwrap', async () => {
+    const over = { ...noBox, usernsRestricted: () => true };
+    expect(await fixOf(over, 'sandbox')).toBe('userns-bwrap');
+    expect(await fixOf(over, 'devops-box')).toBe('userns-bwrap');
+  });
+
+  it('no userns-bwrap when namespaces are not restricted, the box is fine, or the system is not Linux', async () => {
+    expect(await fixOf({ ...noBox, usernsRestricted: () => false }, 'sandbox')).toBeUndefined();
+    expect(await fixOf({ ...noBox }, 'devops-box')).toBeUndefined();
+    expect(await fixOf({ usernsRestricted: () => true }, 'sandbox')).toBeUndefined();
+    expect(await fixOf({ usernsRestricted: () => true }, 'devops-box')).toBeUndefined();
+    expect(
+      await fixOf({ ...noBox, platform: 'darwin', usernsRestricted: () => true }, 'sandbox'),
+    ).toBeUndefined();
+  });
+
+  it('a rootless policy whose daemon is not running gets set-up-docker; a running daemon gets none', async () => {
+    expect(await fixOf({ rootlessDaemon: async () => false }, 'docker-daemon')).toBe('set-up-docker');
+    expect(await fixOf({}, 'docker-daemon')).toBeUndefined();
+  });
+
+  it('the fix ids leave the doctor text unchanged', async () => {
+    const over = { ...noBox, usernsRestricted: () => true, rootlessDaemon: async () => false };
+    const withFix = await evaluateLegacy(stubProbes(over as never));
+    const without = await evaluateLegacy(stubProbes({ ...over, usernsRestricted: () => false } as never));
+    expect(withFix.evals.map((e) => e.lines)).toEqual(without.evals.map((e) => e.lines));
+  });
+});
+
 describe('doctor report', () => {
   it('ids are unique and valid, states and fix ids are in the lists, the JSON parses', async () => {
     const evals = await evaluateDoctor(

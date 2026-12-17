@@ -14,7 +14,7 @@ test('AC2: pairing code, aom-runner pair + start, workstation Connected with the
   await page.goto('/login');
   await page.getByLabel('Email').fill(MEMBER.email);
   await page.getByLabel('Password').fill(MEMBER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   // an organization with no project and setup open lands on the setup hub (no shell there): open the shell explicitly
   await page.waitForURL((u) => u.pathname !== '/login');
   await page.goto('/desk');

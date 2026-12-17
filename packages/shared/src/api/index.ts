@@ -21,6 +21,8 @@ export * from './costs.ts';
 export * from './cover.ts';
 export * from './delivery.ts';
 export * from './desk.ts';
+export * from './desktop-link.ts';
+export * from './devices.ts';
 export * from './devops.ts';
 export * from './digest.ts';
 export * from './graph.ts';

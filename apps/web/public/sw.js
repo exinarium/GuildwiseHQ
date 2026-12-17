@@ -67,9 +67,13 @@ function safeUrl(raw) {
   }
 }
 
-/** Where each kind of button may point: answers only to a confirm link, Review / Not now only to the Desk. */
-const MODES = ['confirm', 'direct', 'review', 'not_now'];
+/**
+ * Where each kind of button may point: answers only to a confirm link, Review / Not now only to the Desk, and the
+ * buttons of a test notification only to the devices page.
+ */
+const MODES = ['confirm', 'direct', 'review', 'not_now', 'test'];
 function allowed(url, mode) {
+  if (mode === 'test') return url === '/settings/devices';
   if (mode === 'review' || mode === 'not_now') return url.indexOf('/desk') === 0;
   return url.indexOf('/m/desk/') === 0;
 }
@@ -302,6 +306,8 @@ self.addEventListener('notificationclick', (event) => {
       if (mode === 'direct' && link) return answerDirect(d, safeUrl(link));
       if (mode === 'undo') return undoAnswer(d);
       if (mode === 'review') return openOrFocus(safeUrl(link || deskUrlOf(d)));
+      // a test button changes nothing: it only opens the devices page
+      if (mode === 'test') return openOrFocus(safeUrl(link || '/settings/devices'));
       // a button opens its own confirm page; a tap on the notification itself opens the Desk (or the card) as before
       return openOrFocus(safeUrl(link || d.url));
     })(),

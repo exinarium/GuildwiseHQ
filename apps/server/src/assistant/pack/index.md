@@ -33,7 +33,7 @@ Code, secrets and files stay on the workstation and in your own git repositories
 
 ## Git hosts
 
-Each repository can be on GitHub, GitLab, Bitbucket Cloud, Azure DevOps or a plain git server, and one project can mix them. The login for each host stays on the workstation (a one-line connect command, or the DevOps engineer helps in a chat). Finished work is committed and pushed to the working branch after review and test by default, or arrives as a pull request if the project prefers that or the working branch is protected (a plain git server gets a pushed branch instead of a pull request).
+Each repository can be on GitHub, GitLab, Bitbucket Cloud, Azure DevOps or a plain git server, and one project can mix them. The login for each host stays on the workstation (a one-line connect command, or the DevOps engineer helps in a chat). GitHub can also be connected from the web page with no terminal: the workstation's own copy of GitHub's sign-in tool shows a code that you approve on GitHub, and the workstation then keeps a limit on which repositories the team may touch (only ones Guildwise creates, chosen ones, or all). Finished work is committed and pushed to the working branch after review and test by default, or arrives as a pull request if the project prefers that or the working branch is protected (a plain git server gets a pushed branch instead of a pull request).
 
 ## What you get
 
@@ -139,6 +139,7 @@ The in-app help articles. The ones that match the visitor's question are attache
 - Testing and finalization: The test stage, how finished work lands, the main and working branch, expert mode, the full suite, regression runs and unit suites after…
 - Boardroom: Put a question to personas and agents, run by a Chair. Interject, keep a whiteboard, and turn the minutes into a PRD.
 - Phases and follow-ups: Creating phases, adding cards, when a phase is done, follow-ups, deploy and regression.
+- Phones and watches: Adding a phone by scanning a code, what each device may decide, what your wrist may decide, quiet hours and Send a test.
 - The daily report and what is watched: What your CEO triages, the signals the server watches for, the daily report, scheduled tasks and the time zone.
 - Interests: Topics you watch, who can see them, creating and editing, run and delivery schedules, taste rules.
 - Automations and integrations: Creating automations (formerly schedules), triggers and actions, feeds, how scans work, integrations and webhooks.

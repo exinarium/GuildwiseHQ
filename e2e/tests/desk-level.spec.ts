@@ -65,10 +65,17 @@ for (const [name, size] of [
     await page.setViewportSize(size);
     await page.goto('/desk');
     if (name === 'computer') {
+      // list rows carry the level icon; the item opens in the pane
+      await expect(page.getByTestId(`desk-card-${ids.merge}`).getByTestId('desk-level-icon')).toHaveAttribute(
+        'data-level',
+        'passkey',
+      );
+      await page.getByTestId(`desk-card-${ids.question}`).click();
       const qi = page.getByTestId(`desk-item-${ids.question}`);
       await expect(qi.getByTestId('desk-level')).toHaveAttribute('data-level', 'routine');
       await expect(qi.getByTestId('desk-level')).toContainText('Routine');
       await expect(qi.getByTestId('desk-level-text')).not.toBeEmpty();
+      await page.getByTestId(`desk-card-${ids.merge}`).click();
       const mi = page.getByTestId(`desk-item-${ids.merge}`);
       await expect(mi.getByTestId('desk-level')).toHaveAttribute('data-level', 'passkey');
       await expect(mi.getByTestId('desk-level')).toContainText('Needs your passkey');
@@ -76,10 +83,10 @@ for (const [name, size] of [
     } else {
       const qc = page.getByTestId(`desk-card-${ids.question}`);
       await expect(qc.getByTestId('desk-level-icon')).toHaveAttribute('data-level', 'routine');
-      await expect(qc).toContainText('Routine');
+      await expect(qc).toHaveAttribute('aria-description', 'Routine');
       const mc = page.getByTestId(`desk-card-${ids.merge}`);
       await expect(mc.getByTestId('desk-level-icon')).toHaveAttribute('data-level', 'passkey');
-      await expect(mc).toContainText('Needs your passkey');
+      await expect(mc).toHaveAttribute('aria-description', 'Needs your passkey');
       await mc.click();
       await expect(page.getByTestId('desk-level-text').first()).not.toBeEmpty();
     }

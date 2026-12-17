@@ -24,11 +24,16 @@ export function runnerNode(
  * How to run one of the runner's own scripts. Bundled (`dist/aom-runner.mjs` next to `dist/aom.mjs`): the install's own
  * Node (`runnerNode`). From source (dev, vitest): through the tsx CLI so no build is needed.
  */
-export function selfCommand(script: 'aom' | 'mock-agent'): string[] {
+export function selfCommand(script: 'aom' | 'mock-agent' | 'aom-runner'): string[] {
   const here = dirname(fileURLToPath(import.meta.url));
   const bundled = join(here, `${script}.mjs`);
   if (existsSync(bundled)) return [runnerNode(), bundled];
-  const src = script === 'aom' ? join(here, 'aom', 'aom-cli.ts') : join(here, 'adapters', 'mock-agent.ts');
+  const src =
+    script === 'aom'
+      ? join(here, 'aom', 'aom-cli.ts')
+      : script === 'aom-runner'
+        ? join(here, 'cli.ts')
+        : join(here, 'adapters', 'mock-agent.ts');
   try {
     const pkg = createRequire(import.meta.url).resolve('tsx/package.json');
     return [process.execPath, join(dirname(pkg), 'dist', 'cli.mjs'), src];

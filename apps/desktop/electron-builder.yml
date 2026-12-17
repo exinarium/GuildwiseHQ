@@ -1,0 +1,23 @@
+# Unsigned development packages; signing and self-update come with the signed builds.
+appId: com.guildwisehq.app
+productName: Guildwise
+directories:
+  output: release
+files:
+  - dist/**
+  - build/tray.png
+  - package.json
+# The web page's "Open the Guildwise app" opens guildwise://connect links: Info.plist on macOS, the .desktop MimeType
+# in the deb. Windows and the AppImage register the scheme for the person when the app starts.
+protocols:
+  - name: Guildwise
+    schemes: [guildwise]
+linux:
+  target: [AppImage, deb]
+  category: Utility
+  maintainer: Guildwise
+mac:
+  target: [dmg, zip]
+  identity: null
+win:
+  target: [nsis]

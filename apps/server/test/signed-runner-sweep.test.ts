@@ -242,6 +242,66 @@ describe('the signed-runner sweep (R21)', () => {
     expect(e).toEqual([{ payload: { workstationId: id, by: 'signed_required' }, actor_kind: 'system' }]);
   });
 
+  it('sweeps an owner whose newer workstation was paired by a desktop link (its fallback code is still unused)', async () => {
+    t = await createTestApp({ env: env() });
+    const admin = await t.superAdminSession();
+    const owner = await t.userSession(uniqueEmail('linked'));
+    const old = await pair(t, owner.cookie, 'old');
+    const link = await t.req('POST', '/api/workstations/desktop-links', {
+      cookie: owner.cookie,
+      body: { os: 'linux' },
+    });
+    expect(link.status).toBe(201);
+    const linkToken = new URL(link.body.downloadUrl).searchParams.get('token');
+    const paired = await t.req('POST', '/api/runner/pair', {
+      body: {
+        linkToken,
+        name: 'desk',
+        platform: 'linux',
+        hostname: 'host-desk',
+        runnerVersion: '1.10.0',
+        release: proofFor('1.10.0'),
+      },
+    });
+    expect(paired.status).toBe(200);
+    const desk = paired.body.workstationId as string;
+    const [session] = await q(`SELECT id, fallback_code_id FROM installer_sessions WHERE channel='desktop'`);
+    expect(session?.fallback_code_id).toBeTruthy();
+
+    await setSecuritySetting(t.app.ctx, { id: admin.id }, 'requireSignedRunners', true, {
+      confirmUnlink: true,
+    });
+    expect(await q('SELECT status FROM workstations WHERE id=$1', [old.workstationId])).toEqual([
+      { status: 'unlinked' },
+    ]);
+    expect(await q('SELECT status FROM workstations WHERE id=$1', [desk])).toEqual([{ status: 'active' }]);
+    // the unused fallback code is gone; the desktop session of the kept workstation stays, without a fallback
+    expect(await q('SELECT 1 FROM pairing_codes WHERE id=$1', [session?.fallback_code_id])).toHaveLength(0);
+    expect(await q('SELECT fallback_code_id FROM installer_sessions WHERE id=$1', [session?.id])).toEqual([
+      { fallback_code_id: null },
+    ]);
+    // the link that paired the desktop workstation stays
+    expect(
+      await q(`SELECT 1 FROM pairing_codes WHERE workstation_id=$1 AND kind='link'`, [desk]),
+    ).toHaveLength(1);
+    expect(await signedRunnersAtBoot(t.app.ctx)).toMatchObject({ unlinked: 0 });
+  });
+
+  it('a deleted fallback code leaves its desktop session with no fallback (ON DELETE SET NULL)', async () => {
+    t = await createTestApp({ env: env() });
+    const owner = await t.userSession(uniqueEmail('offboard'));
+    const link = await t.req('POST', '/api/workstations/desktop-links', {
+      cookie: owner.cookie,
+      body: { os: 'linux' },
+    });
+    expect(link.status).toBe(201);
+    const [session] = await q(`SELECT id, fallback_code_id FROM installer_sessions WHERE channel='desktop'`);
+    await q('DELETE FROM pairing_codes WHERE id=$1', [session?.fallback_code_id]);
+    expect(await q('SELECT fallback_code_id FROM installer_sessions WHERE id=$1', [session?.id])).toEqual([
+      { fallback_code_id: null },
+    ]);
+  });
+
   it('leaves simulated workstations alone', async () => {
     t = await createTestApp({ env: env() });
     const owner = await t.createUser(uniqueEmail('sim'));

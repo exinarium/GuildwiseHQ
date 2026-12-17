@@ -71,6 +71,7 @@ json_escape() {
 
 # report <step> <status: start|ok|warn|fail|info|done> [detail]: tells the Add a workstation page how far we are.
 report() {
+  app_report "$@"
   [ -n "${SESSION_TOKEN}" ] || return 0
   have curl || return 0
   local detail="${3:-}"
@@ -185,6 +186,24 @@ OPT_WSL_DISTRO_NAME="${GUILDWISE_WSL_DISTRO_NAME:-}"
 # --new-workstation: the person's yes, given up front, to a NEW workstation when the link cannot re-link the one this
 # computer is paired as (another account, or it was unlinked). --yes never gives it (UAT 1.10.0 finding 5).
 OPT_NEW_WORKSTATION="${GUILDWISE_NEW_WORKSTATION:-0}"
+# --app: run by the desktop app as root, behind the one system prompt the person approved, for the person in --for-user.
+# Never asks a question; progress goes to a root-created file the app reads. Without --app nothing below changes.
+OPT_APP=0
+OPT_FOR_USER=""
+OPT_PROGRESS_FILE=""
+OPT_PAIRING_CODE=""
+OPT_SERVER=""
+APP_PROGRESS_DIR="/var/run/guildwise-app"
+APP_PROGRESS=""
+# The app's own copy of the installer (/install/app/...) is the only one rendered with no pairing code and no session token:
+# the desktop app runs it with --app, and the Windows script it runs copies it into the runner's own distribution and runs
+# it there without --app. Either way the person connects this computer from the app afterwards, so it never pairs without
+# a code, asks no questions and does not end with exit 2 for the checks that fail only because it is not connected yet.
+APP_SCRIPT=0
+if [ -z "${PAIRING_CODE}" ] && [ -z "${SESSION_TOKEN}" ]; then APP_SCRIPT=1; fi
+
+# An install the desktop app started: --app, or the app's own copy run inside the runner's Windows distribution.
+app_install() { [ "${OPT_APP}" = 1 ] || [ "${APP_SCRIPT}" = 1 ]; }
 
 # The one list of options, one per line: printed by --help and named after an invalid flag.
 OPTIONS_HELP="--help, -h
@@ -232,6 +251,10 @@ set_flag() {
     --devops-requests) OPT_DEVOPS_REQUESTS="$2" ;;
     --allow-scripts) OPT_ALLOW_SCRIPTS="$2" ;;
     --wsl-distro-name) OPT_WSL_DISTRO_NAME="$2" ;;
+    --for-user) OPT_FOR_USER="$2" ;;
+    --progress-file) OPT_PROGRESS_FILE="$2" ;;
+    --pairing-code) OPT_PAIRING_CODE="$2" ;;
+    --server) OPT_SERVER="$2" ;;
     *) bad_flag "Unknown option: $1" ;;
   esac
 }
@@ -263,7 +286,8 @@ parse_flags() {
       --no-ytdlp) OPT_WITH_YTDLP=0 ;;
       --with-playwright-browser) OPT_WITH_PLAYWRIGHT_BROWSER=1 ;;
       --no-playwright-browser) OPT_WITH_PLAYWRIGHT_BROWSER=0 ;;
-      --runner-user|--legacy|--devops-orgs|--docker|--docker-socket|--deploy|--allow-unsigned-from|--from-file|--ca-file|--instance|--devops-requests|--allow-scripts|--wsl-distro-name)
+      --app) OPT_APP=1 ;;
+      --runner-user|--legacy|--devops-orgs|--docker|--docker-socket|--deploy|--allow-unsigned-from|--from-file|--ca-file|--instance|--devops-requests|--allow-scripts|--wsl-distro-name|--for-user|--progress-file|--pairing-code|--server)
         [ "$#" -gt 0 ] || bad_flag "${a} needs a value."
         set_flag "${a}" "$1"; shift ;;
       --*=*) set_flag "${a%%=*}" "${a#*=}" ;;
@@ -274,6 +298,7 @@ parse_flags() {
 }
 
 validate_flags() {
+  validate_app_flags
   case "${OPT_YES}" in 1|y|yes|true) OPT_YES=1; export GUILDWISE_YES=1 ;; *) OPT_YES=0 ;; esac
   case "${OPT_ACCEPT_ROOT_EQ}" in 1|y|yes|true) OPT_ACCEPT_ROOT_EQ=1 ;; *) OPT_ACCEPT_ROOT_EQ=0 ;; esac
   case "${OPT_DEPLOY_PIN_COMMIT}" in 1|y|yes|true) OPT_DEPLOY_PIN_COMMIT=1 ;; *) OPT_DEPLOY_PIN_COMMIT=0 ;; esac
@@ -336,6 +361,82 @@ validate_flags() {
     BUNDLED_NODE_BIN="${ADMIN_DIR}/node/bin"
     ADMIN_HINT="${ADMIN} --instance ${OPT_INSTANCE}"
   fi
+}
+
+# ---- app mode (--app): the desktop app's one elevated install ------------------------------------------------------------
+validate_app_flags() {
+  if [ "${OPT_APP}" != 1 ]; then
+    [ -n "${OPT_FOR_USER}${OPT_PROGRESS_FILE}${OPT_PAIRING_CODE}${OPT_SERVER}" ] &&
+      bad_flag "--for-user, --progress-file, --pairing-code and --server go with --app only."
+    # the app's copy inside the runner's Windows distribution: no one to answer questions there
+    [ "${APP_SCRIPT}" = 1 ] && OPT_YES=1
+    return 0
+  fi
+  [ "$(id -u)" -eq 0 ] || bad_flag "--app runs as root (the desktop app starts it behind the system prompt)."
+  [[ "${OPT_FOR_USER}" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || bad_flag "--app needs --for-user <name>: the person whose app asked (got ${OPT_FOR_USER:-nothing})."
+  local uid
+  uid="$(id -u "${OPT_FOR_USER}" 2>/dev/null)" || bad_flag "--for-user ${OPT_FOR_USER} is not an account on this computer."
+  [ "${uid}" != 0 ] || bad_flag "--for-user must be a person, not root."
+  if [ -n "${OPT_PROGRESS_FILE}" ] && ! [[ "${OPT_PROGRESS_FILE}" =~ ^[a-z0-9]{16,40}$ ]]; then
+    bad_flag "--progress-file is 16 to 40 of a-z and 0-9."
+  fi
+  if [ -n "${OPT_PAIRING_CODE}" ] && ! [[ "${OPT_PAIRING_CODE}" =~ ^[A-Za-z0-9-]{4,20}$ ]]; then
+    bad_flag "--pairing-code is the code from the Workstations page."
+  fi
+  if [ -n "${OPT_SERVER}" ] && [ "${OPT_SERVER%/}" != "${SERVER_URL}" ]; then
+    bad_flag "--server ${OPT_SERVER} is not the server this installer came from (${SERVER_URL})."
+  fi
+  [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--app always gives the runner its own account: it cannot go with --runner-user current."
+  OPT_RUNNER_USER=dedicated
+  OPT_YES=1
+  [ -n "${OPT_PAIRING_CODE}" ] && PAIRING_CODE="${OPT_PAIRING_CODE}"
+  app_progress_open
+}
+
+# The progress file: root creates the folder (root-owned, 0755) and a new file in it (0644, never an existing one or a link),
+# so root never writes to a path the person chose. Without --progress-file there is none.
+app_progress_open() {
+  [ -n "${OPT_PROGRESS_FILE}" ] || return 0
+  local f="${APP_PROGRESS_DIR}/${OPT_PROGRESS_FILE}.jsonl"
+  if [ -L "${APP_PROGRESS_DIR}" ]; then die "${APP_PROGRESS_DIR} is a link; not writing progress there."; fi
+  if ! mkdir -p "${APP_PROGRESS_DIR}" || ! chmod 755 "${APP_PROGRESS_DIR}"; then die "Could not create ${APP_PROGRESS_DIR}."; fi
+  if [ ! -d "${APP_PROGRESS_DIR}" ] || [ ! -O "${APP_PROGRESS_DIR}" ]; then die "${APP_PROGRESS_DIR} is not a folder owned by root."; fi
+  ( set -o noclobber; : >"${f}" ) 2>/dev/null || die "The progress file ${f} already exists."
+  chmod 644 "${f}"
+  APP_PROGRESS="${f}"
+}
+
+# The installer's step titles → the names the app moves its six lines by (anything else passes through).
+app_step_key() {
+  case "$1" in
+    "Checking this"*) printf 'system' ;;
+    "Installing the baseline"|"Installing Node"*|"Xcode"*|"Homebrew"|"Checking Docker") printf 'tools' ;;
+    "Administrator rights"*) printf 'admin' ;;
+    "Downloading the runner"|"Installing the runner"|"Installing Claude Code"|"Installing the PDF renderer") printf 'download' ;;
+    "Looking for an older runner"|"Runner user") printf 'user' ;;
+    "Pairing with"*|Paired|Connected) printf 'pair' ;;
+    "Setting local permissions") printf 'policy' ;;
+    "Starting the runner"*) printf 'service' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# app_report <step> <status> [detail]: one JSON line in the progress file (statuses as the app reads them).
+app_report() {
+  [ -n "${APP_PROGRESS}" ] || return 0
+  local status="$2"
+  case "${status}" in fail) status=failed ;; start) status=running ;; esac
+  printf '{"step":"%s","status":"%s","detail":"%s"}\n' "$(json_escape "$(app_step_key "$1")")" "$(json_escape "${status}")" \
+    "$(json_escape "${3:-}")" >>"${APP_PROGRESS}" 2>/dev/null || true
+}
+
+# The end of an app install: a fresh app link for the person, then the administrator fixes the checks still need.
+app_finish() {
+  [ "${OPT_APP}" = 1 ] || return 0
+  report "app-link" start
+  if run_admin app-link --for-user "${OPT_FOR_USER}"; then report "app-link" ok "the app can reach the runner"
+  else die "Could not link the Guildwise app to the runner." "Press the button in the app again."; fi
+  run_admin fix --needed >/dev/null 2>&1 || warn "Some administrator fixes did not finish; the app lists them."
 }
 
 # ---- running things as root (guildwise-admin only) and as the runner's account -------------------------------------------
@@ -986,6 +1087,7 @@ paired_server() {
 # --yes never answers that question (only --new-workstation, or a yes typed at the keyboard). Running the same command
 # twice is fine: a used code is reported, not treated as an error.
 pair_runner() {
+  if app_install && [ -z "${PAIRING_CODE}" ]; then note "Skipped: the Guildwise app connects with your code next."; return 0; fi
   local name="${GUILDWISE_NAME:-${DEFAULT_NAME}}"
   [ -n "${name}" ] || name="$(hostname 2>/dev/null || echo 'My workstation')"
   local already=0
@@ -1083,6 +1185,68 @@ install_claude_for_runner() {
   as_runner npm install -g --prefix "${RUNNER_HOME}/.local" @anthropic-ai/claude-code >/dev/null 2>&1 ||
     die "Could not install Claude Code for ${RUNNER_NAME}." "Run the command again; if it repeats, contact us."
   step_ok "Claude Code installed for ${RUNNER_NAME}"
+}
+
+# ---- GitHub's sign-in tool (gh) ----------------------------------------------------------------------------------------
+# gh_asset: "<file> <sha256>" of the pinned gh for this computer; fails when there is none.
+gh_asset() {
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64 | Linux-amd64) printf '%s %s' "${GH_FILE_LINUX_X64:-}" "${GH_SHA256_LINUX_X64:-}" ;;
+    Linux-aarch64 | Linux-arm64) printf '%s %s' "${GH_FILE_LINUX_ARM64:-}" "${GH_SHA256_LINUX_ARM64:-}" ;;
+    Darwin-x86_64) printf '%s %s' "${GH_FILE_DARWIN_X64:-}" "${GH_SHA256_DARWIN_X64:-}" ;;
+    Darwin-arm64) printf '%s %s' "${GH_FILE_DARWIN_ARM64:-}" "${GH_SHA256_DARWIN_ARM64:-}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# install_gh: the pinned gh into the runner's own folder (<data dir>/tools/gh/<version>), checked against its pinned
+# sha256, with its config folder <data dir>/secrets/gh (mode 700). It is never put on PATH and never reads or changes a
+# user-wide gh or ~/.config/gh. Fail-soft: a failure is one line and the install goes on (the runner retries it before
+# GitHub sign-in).
+install_gh() {
+  local asset file sum dest
+  if ! asset="$(gh_asset)"; then
+    step_warn "GitHub's sign-in tool is not available for this computer; you can still connect GitHub with an SSH key"
+    return 0
+  fi
+  file="${asset% *}"
+  sum="${asset#* }"
+  if [ -z "${GH_VERSION:-}" ] || [ -z "${file}" ] || ! [[ "${sum}" =~ ^[0-9a-f]{64}$ ]]; then
+    step_warn "GitHub's sign-in tool is not pinned in this release; ${APP_NAME} installs it when you connect GitHub"
+    return 0
+  fi
+  dest="${DATA_DIR}/tools/gh/${GH_VERSION}"
+  if as_runner test -x "${dest}/bin/gh"; then
+    step_ok "GitHub's sign-in tool is already installed"
+    return 0
+  fi
+  note "Installing GitHub's sign-in tool (gh ${GH_VERSION}) for ${APP_NAME} only ..."
+  # shellcheck disable=SC2016
+  if as_runner sh -c '
+    set -e
+    url=$1; sum=$2; dest=$3; cfg=$4; file=$5
+    tmp=$(mktemp -d)
+    trap "rm -rf \"$tmp\"" EXIT
+    curl -fsSL --proto "=https" -o "$tmp/$file" "$url"
+    if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$file" | cut -d" " -f1)
+    else got=$(shasum -a 256 "$tmp/$file" | cut -d" " -f1); fi
+    [ "$got" = "$sum" ] || exit 3
+    mkdir -p "$tmp/x"
+    case "$file" in *.zip) unzip -q "$tmp/$file" -d "$tmp/x" ;; *) tar -xzf "$tmp/$file" -C "$tmp/x" ;; esac
+    top=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+    [ -n "$top" ] && [ -x "$top/bin/gh" ] || exit 4
+    mkdir -p "$(dirname "$dest")"
+    rm -rf "$dest"
+    mv "$top" "$dest"
+    mkdir -p "$cfg"
+    chmod 700 "$cfg"
+  ' guildwise "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${file}" "${sum}" "${dest}" \
+    "${DATA_DIR}/secrets/gh" "${file}" >/dev/null 2>&1; then
+    step_ok "GitHub's sign-in tool installed (only for ${APP_NAME}, not on PATH)"
+  else
+    step_warn "Could not install GitHub's sign-in tool now; ${APP_NAME} tries again when you connect GitHub"
+  fi
+  return 0
 }
 
 # ---- Claude sign-in ------------------------------------------------------------------------------------------------------
@@ -1186,6 +1350,7 @@ sign_in_runner_user() {
 }
 
 sign_in_to_claude() {
+  if app_install; then note "Skipped: sign in from the Guildwise app or the Workstations page later."; return 0; fi
   if [ -n "${RUNNER_AS}" ]; then
     sign_in_runner_user
     return
@@ -1563,6 +1728,7 @@ approvals_port() {
 pair_browser() { runner approvals pair "$1" </dev/tty; }
 
 open_approvals_page() {
+  [ "${OPT_APP}" = 1 ] && return 0
   local port url code tries=0
   for _ in $(seq 1 10); do port="$(approvals_port)"; [ -n "${port}" ] && break; sleep 1; done
   if [ -z "${port}" ]; then
@@ -1591,6 +1757,13 @@ open_approvals_page() {
 
 summary() {
   say ""
+  # an install the app started: the app shows the checks, fixes them and connects this computer
+  if app_install && [ "${FAILED}" = 0 ]; then
+    printf '%s%s is installed.%s\n' "${C_GREEN}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    say "  The Guildwise app shows the checks, fixes what it can and connects this computer."
+    report "summary" "done" "success"
+    return
+  fi
   # the projects' own state (Linux "Preparing your projects"): Ready only when the doctor and every project are ok
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = missing ]; then
     printf '%s%s is installed, but these are still missing:%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"

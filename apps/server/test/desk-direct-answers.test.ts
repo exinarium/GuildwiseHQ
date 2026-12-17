@@ -176,18 +176,18 @@ describe('the notification buttons', () => {
 describe('the setting', () => {
   it('is off without a phone, on with one, and the person can turn it either way', async () => {
     let r = await t.req('GET', '/api/push/answer-setting', { cookie: owner.cookie });
-    expect(r.body).toEqual({ enabled: false, explicit: null, phoneAdded: false });
+    expect(r.body).toEqual({ enabled: false, explicit: null, phoneAdded: false, wristPolicy: 'routine' });
     await subscribe(owner, ANDROID);
     r = await t.req('GET', '/api/push/answer-setting', { cookie: owner.cookie });
-    expect(r.body).toEqual({ enabled: true, explicit: null, phoneAdded: true });
+    expect(r.body).toEqual({ enabled: true, explicit: null, phoneAdded: true, wristPolicy: 'routine' });
     r = await t.req('PUT', '/api/push/answer-setting', { cookie: owner.cookie, body: { enabled: false } });
-    expect(r.body).toEqual({ enabled: false, explicit: false, phoneAdded: true });
+    expect(r.body).toEqual({ enabled: false, explicit: false, phoneAdded: true, wristPolicy: 'nothing' });
     await q('DELETE FROM push_subscriptions');
     r = await t.req('PUT', '/api/push/answer-setting', { cookie: owner.cookie, body: { enabled: true } });
-    expect(r.body).toEqual({ enabled: true, explicit: true, phoneAdded: false });
+    expect(r.body).toEqual({ enabled: true, explicit: true, phoneAdded: false, wristPolicy: 'routine' });
   });
 
-  it('off: buttons open the confirm page and the server refuses a direct answer, leaving the token unspent', async () => {
+  it('off (the wrist policy "nothing"): the server refuses a direct answer and the confirm page, and new pushes carry only Review', async () => {
     const { id, token } = await routineApprove();
     await t.req('PUT', '/api/push/answer-setting', { cookie: owner.cookie, body: { enabled: false } });
     const r = await direct(token, owner.cookie);
@@ -195,15 +195,17 @@ describe('the setting', () => {
     expect(r.body.error.code).toBe('setting_off');
     expect((await q('SELECT used_at FROM desk_action_tokens'))[0]?.used_at ?? null).toBeNull();
     expect((await audits(id)).at(-1)).toMatchObject({ outcome: 'refused', reason: 'setting_off' });
-    // the confirm page still works with the same link
+    // the confirm page re-checks the policy too: refused, audited, the token spent
     const applied = await t.req('POST', `/api/m/desk/${encodeURIComponent(token)}/apply`, {
       cookie: owner.cookie,
     });
-    expect(applied.status).toBe(200);
-    expect(await itemStatus(id)).not.toBe('open');
+    expect(applied.status).toBe(403);
+    expect(applied.body.error.code).toBe('wrist_nothing');
+    expect(await itemStatus(id)).toBe('open');
+    expect((await audits(id)).at(-1)).toMatchObject({ outcome: 'refused', reason: 'wrist_nothing' });
     send.mockClear();
     await approval();
-    expect(payloads()[0].actions.map((a: any) => a.mode)).toEqual([undefined, undefined]);
+    expect(payloads()[0].actions.map((a: any) => [a.title, a.mode])).toEqual([['Review', 'review']]);
   });
 });
 
@@ -240,6 +242,27 @@ describe('answering from the notification', () => {
     expect(a[0]).toMatchObject({ channel: 'notification', userId: owner.id, deviceLabel: ANDROID });
     expect(a[0]?.deviceId).toBeTruthy();
     expect(a[0]?.undoUntil).toBeTruthy();
+  });
+
+  it('records the decision as made with a one-tap answer, for an approval and a question option', async () => {
+    const { id, token, endpoint } = await routineApprove();
+    expect((await direct(token, owner.cookie, endpoint)).status).toBe(200);
+    t.clock.advance(ANSWER_UNDO_WINDOW_MS);
+    await deliverDuePendingAnswers(ctx());
+    const row = (await q('SELECT status, decided_device FROM desk_items WHERE id=$1', [id]))[0];
+    expect(row?.status).not.toBe('open');
+    expect(row?.decided_device).toBe('one_tap_link');
+
+    const qid = await question([
+      { id: 'pg', label: 'Postgres' },
+      { id: 'my', label: 'MySQL' },
+    ]);
+    const p = payloads().at(-1);
+    expect((await direct(tokenOf(p.actions[0].url), owner.cookie)).status).toBe(200);
+    t.clock.advance(ANSWER_UNDO_WINDOW_MS);
+    await deliverDuePendingAnswers(ctx());
+    const qrow = (await q('SELECT status, decided_device FROM desk_items WHERE id=$1', [qid]))[0];
+    expect(qrow).toMatchObject({ status: 'answered', decided_device: 'one_tap_link' });
   });
 
   it('a quick option of a question is answered with that option after the window', async () => {

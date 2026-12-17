@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
 import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
-import { DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
+import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
+import { DeskDecisionDevice, DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
 import { LedgerScope } from '../events/ledger.ts';
 import { EscalationStepSchema } from '../intake/index.ts';
 import { ReleaseProposalViewSchema, ShipReleaseApprovalSchema } from '../release/dto.ts';
@@ -99,7 +100,11 @@ export const DeskItemDtoSchema = z.object({
     agentId: z.uuid().nullable(),
     agentName: z.string().nullable(),
     role: z.string().nullable(),
+    /** A colleague who asks: their name (null for agents and the system). */
+    userName: z.string().nullable().optional(),
   }),
+  /** The project's key (the Desk row shows it next to the asker). */
+  project: z.object({ key: z.string() }).nullable().optional(),
   card: z
     .object({
       id: z.uuid(),
@@ -416,6 +421,8 @@ export const DeskItemDtoSchema = z.object({
   level: DeskLevel.optional(),
   levelReason: DeskLevelReason.optional(),
   levelText: z.string().optional(),
+  /** Set exactly when approving this item needs a passkey bound to its version (a merge, an approval step, a release). */
+  passkeyApproval: DeskPasskeyApprovalSchema.nullable().optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
@@ -451,6 +458,55 @@ export type DeskListResponse = z.infer<typeof DeskListResponseSchema>;
 
 export const DeskItemParamsSchema = z.object({ id: z.uuid() });
 
+/** What was decided on a closed Desk item (the history line). */
+export const DeskDecision = z.enum(['answered', 'approved', 'rejected', 'acknowledged', 'dismissed']);
+export type DeskDecision = z.infer<typeof DeskDecision>;
+
+/** One line of "What you decided": a closed item the caller could act on, newest first. */
+export const DeskHistoryEntrySchema = z.object({
+  id: z.uuid(),
+  kind: DeskItemKind,
+  subkind: z.string().nullable(),
+  title: z.string(),
+  askedBy: z.object({
+    kind: z.enum(['agent', 'user', 'system']),
+    agentId: z.uuid().nullable(),
+    agentName: z.string().nullable(),
+    role: z.string().nullable(),
+    userName: z.string().nullable(),
+  }),
+  project: z.object({ key: z.string() }).nullable(),
+  card: z.object({ ref: z.string(), title: z.string() }).nullable(),
+  decision: DeskDecision,
+  /** The answer text or the chosen option's label (max 500 characters). */
+  answer: z.string().nullable(),
+  decidedBy: z.object({
+    kind: z.enum(['user', 'agent', 'system']),
+    name: z.string().nullable(),
+    userId: z.uuid().nullable(),
+    agentId: z.uuid().nullable(),
+    avatar: UserAvatarSchema.nullable(),
+  }),
+  decidedAt: IsoTime,
+  /** Null with a person deciding: decided before the device was recorded. */
+  device: DeskDecisionDevice.nullable(),
+  restorable: z.boolean(),
+});
+export type DeskHistoryEntry = z.infer<typeof DeskHistoryEntrySchema>;
+
+export const DeskHistoryQuerySchema = z.object({
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+  projectId: z.uuid().optional(),
+});
+export type DeskHistoryQuery = z.infer<typeof DeskHistoryQuerySchema>;
+
+export const DeskHistoryResponseSchema = z.object({
+  entries: z.array(DeskHistoryEntrySchema),
+  nextCursor: z.string().nullable(),
+});
+export type DeskHistoryResponse = z.infer<typeof DeskHistoryResponseSchema>;
+
 /** `POST /api/desk/:id/answer` */
 export const AnswerDeskItemRequestSchema = z.object({
   answer: z.string().min(1).max(20000),
@@ -481,6 +537,8 @@ export const ResolveDeskItemRequestSchema = z.object({
   workstationId: z.uuid().optional(),
   /** Approving a Ship release item: the version, component levels and notes the owner chose. */
   release: ShipReleaseApprovalSchema.optional(),
+  /** Approving a merge or a release that needs a passkey: the signed assertion for the challenge of this item. */
+  passkey: DeskPasskeyAssertionSchema.optional(),
   /**
    * A DevOps switch item: `always` also turns the switch on (the same as `POST /api/devops/requests/:id/resolve`);
    * ignored for other items.

@@ -9,6 +9,8 @@ import {
   normalizeRemoteUrl,
   SWITCH_PLACES,
 } from '@aom/shared';
+import { type AccessRead, type GuardGitHubLimit, readGuardLimit } from '../forge/github-access.ts';
+import { boundAccess, checkGitHubRepo, type RepoOp, type RepoTarget } from '../forge/repo-limit.ts';
 import { redactSecrets } from '../redact.ts';
 import { HOME_SECRET_ENTRIES } from './home-secrets.ts';
 
@@ -55,6 +57,12 @@ export interface GuardConfig {
   appRepos?: Array<{ remote: string; label: string; botEmail: string }>;
   /** The commit e-mail of the session's environment (the bot's on a card request for an app repository). */
   identityEmail?: string;
+  /**
+   * GWP-247: where the team may work on GitHub, kept on this computer (the record's file and a snapshot). The hook runs
+   * in its own process, so the limit comes from here. Present: git and gh commands that reach a GitHub repository
+   * outside it are refused (`repo_limit`), and a section that cannot be read refuses them all. Absent: legacy, no rule.
+   */
+  githubLimit?: GuardGitHubLimit;
   /**
    * uat-runner-fixes-3 finding 2: the card worktrees folder (`<runner root>/worktrees`). The DevOps engineer never writes
    * or commits there and never moves a card branch, whatever a request, a prompt or an approval says: a command that runs
@@ -128,6 +136,8 @@ export interface GuardDeps {
   headBranch?: (dir: string) => string | null | 'unknown';
   /** The normalized origin URL of the repository a directory is in; null when none or not a repository. */
   originUrl?: (dir: string) => string | null;
+  /** Reads the record's file for `githubLimit` (tests); the file system by default. */
+  readLimitFile?: (file: string) => string;
 }
 
 export interface GuardVerdict {
@@ -1160,6 +1170,7 @@ function offWorkstation(c: Ctx, seg: Segment, what: string): GuardVerdict {
 /** git subcommands that talk to a remote, and those that make or move commits (HEAD). */
 const GIT_NETWORK = new Set(['push', 'fetch', 'pull', 'ls-remote', 'clone']);
 const GIT_HEAD_MOVING = new Set(['commit', 'merge', 'rebase', 'cherry-pick', 'revert', 'am', 'pull']);
+const isLocalPath = (w: string): boolean => w.startsWith('/') || w.startsWith('.') || w.startsWith('file://');
 const looksLikeUrl = (w: string): boolean =>
   /^[a-z][a-z0-9+.-]*:\/\//i.test(w) || /^[^\s/@]+@[^\s:]+:/.test(w);
 
@@ -1258,6 +1269,91 @@ function appRepoGh(words: string[], c: Ctx): GuardVerdict | null {
     app.remote,
     'pull requests, merges, comments and releases there are made by the runner as the app (the card finishes through it), not with your gh login.',
   );
+}
+
+/** The remote url of a remote name in a folder (`git remote get-url`); null when it cannot be read. */
+function remoteUrlIn(dir: string, name: string, c: Ctx): string | null {
+  if (name === 'origin' && c.deps.originUrl) return c.deps.originUrl(dir);
+  const r = spawnSync('git', ['-C', dir, 'remote', 'get-url', '--', name], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 5_000,
+  });
+  return r.status === 0 ? r.stdout.trim() || null : null;
+}
+
+/**
+ * The GitHub record the guard decides with. The hook process has nothing bound: the configuration's `githubLimit`
+ * (written by the runner at session start) decides, failing closed when it is there but cannot be read. Without it, the
+ * record bound in this process (the runner's own in-process checks), which is none in the hook: legacy.
+ */
+function guardAccess(c: Ctx): AccessRead {
+  if (c.cfg.githubLimit !== undefined) return readGuardLimit(c.cfg.githubLimit, c.deps.readLimitFile);
+  return boundAccess();
+}
+
+/**
+ * `repo_limit` (GWP-247): where the team may work on GitHub, kept on this computer. A git or gh command that reaches a
+ * GitHub repository outside the limit is refused before it runs, with the same message as the runner's own git; when
+ * a GitHub limit is kept and the repository cannot be named, it is refused (fail closed). Legacy mode: no rule.
+ */
+function limitGit(cmd: string, words: string[], c: Ctx): GuardVerdict | null {
+  const read = guardAccess(c);
+  if (read.kind === 'none') return null;
+  const computer =
+    c.cfg.githubLimit &&
+    typeof c.cfg.githubLimit === 'object' &&
+    typeof c.cfg.githubLimit.computer === 'string'
+      ? c.cfg.githubLimit.computer
+      : undefined;
+  const check = (op: RepoOp, target: RepoTarget | null): GuardVerdict | null => {
+    const v = checkGitHubRepo(read, op, target ?? '', {
+      defaultHost: 'github.com',
+      ...(computer ? { computer } : {}),
+    });
+    if (v.ok) return null;
+    return refuse('repo_limit', v.message);
+  };
+  if (cmd === 'git') {
+    let i = 1;
+    let dir = c.cwd;
+    while (i < words.length) {
+      const w = words[i] as string;
+      if (w === '-C') {
+        dir = resolve(c.cwd, words[i + 1] ?? '.');
+        i += 2;
+      } else if (w === '-c' || w === '--git-dir' || w === '--work-tree' || w === '--namespace') i += 2;
+      else if (w.startsWith('-')) i++;
+      else break;
+    }
+    const sub = words[i];
+    const positional = words.slice(i + 1).filter((a) => !a.startsWith('-'));
+    if (sub === 'clone') {
+      const url = positional[0];
+      return url ? check('clone', url) : null;
+    }
+    if (sub === 'push' || sub === 'fetch' || sub === 'pull' || sub === 'ls-remote') {
+      const op: RepoOp = sub === 'push' ? 'push' : 'fetch';
+      const first = positional[0] ?? 'origin';
+      const url = looksLikeUrl(first) || isLocalPath(first) ? first : remoteUrlIn(dir, first, c);
+      // a local repository or a remote that is not GitHub is not ours to judge; an unreadable one is refused
+      if (url && isLocalPath(url)) return null;
+      return check(op, url);
+    }
+    return null;
+  }
+  // gh
+  const args = words.slice(1);
+  const r = args.findIndex((w) => w === '-R' || w === '--repo');
+  const named = r >= 0 ? args[r + 1] : args.find((w) => w.startsWith('--repo='))?.slice(7);
+  const asTarget = (x: string): RepoTarget =>
+    looksLikeUrl(x) || x.split('/').length > 2 ? x : { host: 'github.com', fullName: x };
+  const [group, action, arg] = args.filter((w) => !w.startsWith('-'));
+  if (group === 'repo' && (action === 'clone' || action === 'fork'))
+    return arg ? check(action === 'clone' ? 'clone' : 'api', asTarget(arg)) : null;
+  if (group === 'repo' && action === 'create') return arg ? check('create', asTarget(arg)) : null;
+  if (named) return check('api', asTarget(named));
+  return null;
 }
 
 function gitPush(words: string[], cfg: GuardConfig): GuardVerdict | null {
@@ -1854,6 +1950,8 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     return ok('delete_inside');
   }
   if (cmd === 'git') {
+    const limited = limitGit('git', words, c);
+    if (limited) return limited;
     const app = appRepoGit(words, c);
     if (app) return app;
     const push = gitPush(words, c.cfg);
@@ -1873,6 +1971,8 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   }
 
   if (cmd === 'gh') {
+    const limited = limitGit('gh', words, c);
+    if (limited) return limited;
     const app = appRepoGh(words, c);
     if (app) return app;
   }

@@ -356,7 +356,7 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
                 value={`desk ${d.title} ${d.kind}`}
                 icon={Inbox}
                 hint={d.blocking ? `${d.kind} · blocking` : d.kind}
-                onSelect={go(`/desk#${d.id}`)}
+                onSelect={go(`/desk/${d.id}`)}
               >
                 {d.title}
               </Item>

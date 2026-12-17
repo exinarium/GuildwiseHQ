@@ -64,9 +64,11 @@ import {
   OfficeRefusalNotice,
 } from '../components/workstations/OfficeOnly.tsx';
 import { departmentsOf, inDepartment } from '../lib/designer.ts';
+import { integrationsLink } from '../lib/integrations.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words.ts';
+import { CONNECT_IT, keepHere, NOT_CONNECTED_CALLOUT } from '../words/local-code.ts';
 
 const TYPE_ICON = { code: Code2, research: FlaskConical, feed: Rss } as const;
 
@@ -388,6 +390,12 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   // Office work only: when every computer is office only, a code project cannot run anywhere: explain what is needed
   const stations = (useWorkstations().data ?? []).filter((w) => w.status === 'active');
   const officeBlocked = !noRepo && stations.length > 0 && stations.every((w) => isOfficeOnly(w));
+  // "Keep it on {computer} for now": offered only while no git host is connected on any computer of the user
+  const hostConnected = stations.some((w) => (w.git?.connections ?? []).some((c) => c.state === 'connected'));
+  const keepers = stations.filter((w) => w.keepsCode && !isOfficeOnly(w));
+  const offerKeep = !noRepo && !hostConnected && keepers.length > 0;
+  const [keepOn, setKeepOn] = useState<string | null>(null);
+  const keeper = keepers.find((w) => w.id === keepOn) ?? null;
 
   const onName = (v: string) => {
     setName(v);
@@ -411,6 +419,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       name: name.trim(),
       workflowKey,
       ...(commit?.success ? { commitAs: commit.data } : {}),
+      ...(offerKeep && keeper ? { code: { kind: 'local', workstationId: keeper.id } } : {}),
     });
     if (!parsed.success || (commit && !commit.success)) {
       const errs: Record<string, string> = {};
@@ -433,6 +442,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         setKeyTouched(false);
         setCommitName(null);
         setCommitEmail(null);
+        setKeepOn(null);
         onOpenChange(false);
       },
     });
@@ -528,6 +538,47 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                 error={errors.commitAs}
               />
             </div>
+          </fieldset>
+        )}
+        {offerKeep && (
+          <fieldset className="flex flex-col gap-2" data-testid="new-project-code-lives">
+            <legend className="mb-1.5 text-sm font-medium text-fg">Code lives in</legend>
+            <p className="-mt-1 text-sm text-muted" data-testid="github-not-connected">
+              {NOT_CONNECTED_CALLOUT}{' '}
+              <Link className="underline" to={integrationsLink(keepers[0]?.id, 'github', { connect: true })}>
+                {CONNECT_IT}
+              </Link>
+            </p>
+            <label className="flex cursor-pointer items-start gap-3 rounded-card border border-control p-3">
+              <input
+                type="checkbox"
+                className="mt-1 size-4"
+                checked={!!keeper}
+                onChange={(e) => setKeepOn(e.target.checked ? (keepers[0]?.id ?? null) : null)}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-medium text-fg">
+                  {keepHere(keeper?.name ?? keepers[0]?.name ?? 'this computer').title}
+                </span>
+                <span className="block text-sm text-muted">
+                  {keepHere(keeper?.name ?? keepers[0]?.name ?? 'this computer').text}
+                </span>
+              </span>
+            </label>
+            {keeper && keepers.length > 1 && (
+              <select
+                aria-label="Computer"
+                className="rounded-card border border-control bg-surface p-2 text-sm"
+                value={keeper.id}
+                onChange={(e) => setKeepOn(e.target.value)}
+              >
+                {keepers.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </fieldset>
         )}
         <p className="-mt-2 text-xs text-subtle" data-testid="workflow-hint">

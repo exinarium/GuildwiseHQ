@@ -33,6 +33,7 @@ import { DeskActionConfirm } from './pages/DeskActionConfirm.tsx';
 import { DiscoveryList } from './pages/Discovery.tsx';
 import { DiscoverySession } from './pages/DiscoverySession.tsx';
 import { DocumentsList, DocumentView } from './pages/Documents.tsx';
+import { DeskHistory } from './pages/desk/DeskHistory.tsx';
 import { ForgotPassword } from './pages/ForgotPassword.tsx';
 import { FormBuilderPage } from './pages/FormBuilderPage.tsx';
 import { Forms } from './pages/Forms.tsx';
@@ -55,6 +56,7 @@ import { OrgDesigner } from './pages/OrgDesigner.tsx';
 import { OrgProviders } from './pages/OrgProviders.tsx';
 import { OrgSettings } from './pages/OrgSettings.tsx';
 import { OwnershipTransfer } from './pages/OwnershipTransfer.tsx';
+import { Pair } from './pages/Pair.tsx';
 import { PersonaChat } from './pages/PersonaChat.tsx';
 import { Phase } from './pages/Phase.tsx';
 import { PlatformTeamDesk } from './pages/PlatformTeamDesk.tsx';
@@ -81,6 +83,8 @@ import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { SettingsTools } from './pages/SettingsTools.tsx';
 import { SetupHub } from './pages/SetupHub.tsx';
+import { StartDevices } from './pages/StartDevices.tsx';
+import { Devices } from './pages/settings/Devices.tsx';
 import { Team } from './pages/Team.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
@@ -126,6 +130,8 @@ export const routes = [
   { path: '/reset-password/:token', element: <ResetPassword />, errorElement: <RouteError /> },
   // R17-2: the mailed "Lost your authenticator?" link (the token is in the fragment)
   { path: '/recover-2fa', element: <RecoverTwoFactor />, errorElement: <RouteError /> },
+  // C4: a phone opening the code shown on the computer (the token is in the fragment)
+  { path: '/pair', element: <Pair />, errorElement: <RouteError /> },
   { path: '/invite/:token', element: <AcceptInvite />, errorElement: <RouteError /> },
   // S-B1: the page a notification button opens; it signs the person in first and applies nothing until they press the button
   { path: '/m/desk/:token', element: <DeskActionConfirm />, errorElement: <RouteError /> },
@@ -186,6 +192,8 @@ export const routes = [
       { path: '/settings', element: <Settings /> },
       { path: '/settings/vaults', element: <Vaults /> },
       { path: '/settings/tools', element: <SettingsTools /> },
+      { path: '/settings/devices', element: <Devices /> },
+      { path: '/start/devices', element: <StartDevices /> },
       { path: '/settings/capabilities', element: <Capabilities /> },
       { path: '/persona-chats/:id', element: <PersonaChat /> },
       { path: '/settings/providers', element: <OrgProviders /> },
@@ -194,6 +202,8 @@ export const routes = [
       { path: '/org-transfer/:id', element: <OwnershipTransfer /> },
       { path: '/admin', element: <Navigate to="/settings/org" replace /> },
       { path: '/desk', element: <Desk /> },
+      { path: '/desk/history', element: <DeskHistory /> },
+      { path: '/desk/:id', element: <Desk /> },
       {
         path: RELEASES_PATH,
         element: (

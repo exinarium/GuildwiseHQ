@@ -84,6 +84,7 @@ import {
   ForgeKindSchema,
   ForgeReposPayloadSchema,
   GitConnectionsSchema,
+  GitHubAccessPayloadSchema,
   GitSshPayloadSchema,
   RepoAccessPayloadSchema,
 } from '../forge/index.ts';
@@ -133,8 +134,10 @@ import {
   CommitAsSchema,
   ComponentRuleSchema,
   ComponentRulesSchema,
+  RepoCreateLocalPayloadSchema,
   RepoCreatePayloadSchema,
   RepoIdentityFactSchema,
+  RepoMoveToHostPayloadSchema,
 } from '../repo/index.ts';
 import { AppAccessCheckPayloadSchema, PostAsPlanSchema, TrackerAppSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
@@ -1510,6 +1513,8 @@ export const RunnerCommandNameSchema = z.enum([
   'finalize.execute',
   'outbound.post',
   'repo.create',
+  'repo.create_local',
+  'repo.move_to_host',
   'branch.check_merged',
   'worktrees.sweep',
   'integration.run',
@@ -1524,6 +1529,7 @@ export const RunnerCommandNameSchema = z.enum([
   'git.status',
   'forge.repos',
   'git.ssh',
+  'github.access',
   'repo.access',
   'repo.open_pr',
   'repo.release_facts',
@@ -1660,6 +1666,8 @@ export const CommandPayloadSchemas = {
   'finalize.execute': FinalizeExecutePayloadSchema,
   'outbound.post': OutboundPostPayloadSchema,
   'repo.create': RepoCreatePayloadSchema,
+  'repo.create_local': RepoCreateLocalPayloadSchema,
+  'repo.move_to_host': RepoMoveToHostPayloadSchema,
   'branch.check_merged': BranchCheckMergedPayloadSchema,
   'worktrees.sweep': WorktreesSweepPayloadSchema,
   'integration.run': IntegrationRunPayloadSchema,
@@ -1674,6 +1682,7 @@ export const CommandPayloadSchemas = {
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
+  'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,
   'repo.open_pr': RepoOpenPrPayloadSchema,
   'repo.release_facts': RepoReleaseFactsPayloadSchema,

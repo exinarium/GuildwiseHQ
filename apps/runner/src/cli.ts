@@ -25,6 +25,8 @@ import {
   unregisterAccount,
 } from './adapters/claude-account-provision.ts';
 import { displayDir, expandHome } from './adapters/claude-accounts.ts';
+import { fixPlatformOf, readOsRelease, startAppApiFromLink } from './app-api/link.ts';
+import { pairForApp } from './app-api/pair.ts';
 import {
   type AppsConnectOptions,
   appProviderOf,
@@ -40,6 +42,7 @@ import { realDoctorProbes } from './doctor/probes.ts';
 import { evaluateDoctor, exitCodeOf, renderJson, renderText } from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
+import { gitCredential } from './forge/git-credential.ts';
 import { AzureDevOpsForge, defaultHost, FileTokenStore, gitConnections } from './forge/index.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import {
@@ -90,6 +93,7 @@ import { HeldStore } from './policy/held.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { decideStartup, probeHost, STARTUP_REFUSED_EXIT } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
+import { type RunnerFixDeps, renderFixJson, runRunnerFixes } from './preflight/fixes.ts';
 import { addRelayIntegration, removeRelayIntegration } from './relay/config.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-token-cli.ts';
@@ -444,6 +448,58 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
         });
   if (window)
     windowState = { port: window.port, ...(window.windowError ? { error: window.windowError } : {}) };
+  // The desktop app's loopback API: only when `guildwise-admin app-link` made a link for this runner.
+  if (!mock && first.action !== 'refuse')
+    await startAppApiFromLink({
+      root: paths.root,
+      platform: fixPlatformOf(platform(), process.env, readOsRelease()),
+      status: () => {
+        const running = [...(hostRef?.running.values() ?? [])];
+        let pairings: PairingEntry[] = [];
+        try {
+          pairings = loadIndex(paths.root).pairings;
+        } catch {
+          // not paired yet
+        }
+        return {
+          version: RUNNER_VERSION,
+          instance: instanceOfUser(userInfo().username),
+          runnerUser: userInfo().username,
+          paired: pairings.length > 0,
+          computerName: hostname(),
+          organizations: pairings.map((e) => ({
+            name: new URL(e.serverUrl).host,
+            connected: running.some((r) => r.serverUrl === e.serverUrl && r.runner.client.isReady),
+          })),
+        };
+      },
+      report: async () => {
+        const entries = (() => {
+          try {
+            return loadIndex(paths.root).pairings;
+          } catch {
+            return [];
+          }
+        })();
+        const firstEntry = entries[0];
+        const probes = realDoctorProbes({
+          root: paths.root,
+          paths: firstEntry ? runnerPaths(entryDir(paths.root, firstEntry)) : runnerPaths(paths.root),
+          others: entries.slice(1),
+        });
+        return JSON.parse(renderJson(await evaluateDoctor(probes)));
+      },
+      fix: async (ids) =>
+        (
+          await runRunnerFixes(
+            ids,
+            realRunnerFixDeps((l) => log.info(l)),
+          )
+        ).results,
+      pair: (req) => pairForApp(paths.root, req),
+      pairLink: (req) => pairForApp(paths.root, req),
+      log: (l) => log.info(l),
+    });
   const host = new RunnerHost({
     root: paths.root,
     log,
@@ -1668,6 +1724,42 @@ async function extrasInstall(name: string): Promise<void> {
   console.log(r.detail);
 }
 
+/** The real installers behind the runner fixes (the same code as `pdf-renderer install` and `extras install`). */
+export function realRunnerFixDeps(log: (l: string) => void): RunnerFixDeps {
+  return {
+    async installPdfRenderer() {
+      const r = chromiumPdfRenderer();
+      try {
+        const st = await r.status();
+        if (st.ready) return { ok: true, detail: 'The PDF renderer is already installed.' };
+        if (st.reason === 'unpinned') return { ok: false, detail: `${st.detail}; nothing was downloaded.` };
+        const res = await keepingToolPin(policyDir(), () => installE2eBrowserNow(log), undefined, log);
+        return { ok: res.ok, detail: res.ok ? `The PDF renderer is installed (${res.detail}).` : res.detail };
+      } finally {
+        await r.close();
+      }
+    },
+    async installYtDlp() {
+      if (typeof process.getuid === 'function' && process.getuid() === 0)
+        return { ok: false, detail: 'Run this as the runner user, not as root.' };
+      return keepingToolPin(policyDir(), () => installExtra('yt-dlp', { log }), undefined, log);
+    },
+  };
+}
+
+/** `guildwise-runner fix <id...>`: the runner-user fixes from the shared fix registry, in order. */
+async function fixCmd(ids: string[], opts: { json?: boolean }): Promise<void> {
+  const log = opts.json ? (l: string) => console.error(l) : (l: string) => console.log(l);
+  const { refused, results } = await runRunnerFixes(ids, realRunnerFixDeps(log));
+  if (refused.length) {
+    process.exitCode = 64;
+    throw new Error(`not a fix this account runs: ${refused.join(', ')}`);
+  }
+  if (opts.json) process.stdout.write(renderFixJson(results));
+  else for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.id}: ${r.detail}`);
+  if (results.some((r) => !r.ok)) process.exitCode = 1;
+}
+
 export function buildProgram(): Command {
   const program = new Command('aom-runner').description('Guildwise HQ runner').version(RUNNER_VERSION);
   program
@@ -1758,12 +1850,36 @@ export function buildProgram(): Command {
     .option(...dataDirOpt)
     .action(status);
   program
+    .command('git-credential <operation>', { hidden: true })
+    .description(
+      "git's credential helper for GitHub signed in with the runner's own gh (checks the repository limit)",
+    )
+    .requiredOption('--data-dir <path>', 'the data dir of the pairing')
+    .action(async (operation: string, o: { dataDir: string }) => {
+      process.exitCode = await gitCredential(operation, o, {
+        input: async () => {
+          const chunks: Buffer[] = [];
+          for await (const c of process.stdin) chunks.push(c as Buffer);
+          return Buffer.concat(chunks).toString('utf8');
+        },
+        write: (s) => process.stdout.write(s),
+        error: (s) => process.stderr.write(s),
+      });
+    });
+  program
     .command('doctor')
     .description('check git, node, claude, docker and server connectivity')
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .option('--json', 'print the checks as one JSON document (version 1)')
     .action(doctor);
+  program
+    .command('fix <ids...>')
+    .description(
+      'run the fixes the doctor names that this account may run (e.g. install-pdf-renderer, install-yt-dlp)',
+    )
+    .option('--json', 'print the results as one JSON document (version 1)')
+    .action(fixCmd);
   program
     .command('ready')
     .description(

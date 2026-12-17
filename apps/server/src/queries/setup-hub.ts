@@ -36,6 +36,8 @@ export interface SetupHubFacts {
   agentsHired: number;
   /** The old way: a project repository (`owner/name` and its host). */
   repository: { host: string; fullName: string } | null;
+  /** Code kept on a computer (no git host): the name of the computer that holds it. */
+  localCodeOn?: string | null;
   /** The viewer's push subscription labels. */
   devices: string[];
   pushEnabled: boolean;
@@ -157,6 +159,8 @@ function codeStep(
       values: { provider: hostLabel(f.repository.host), repository: clip(f.repository.fullName, 400) },
     };
   }
+  if (f.localCodeOn)
+    return { state: 'done', reason: null, values: { computerName: clip(f.localCodeOn, 200) } };
   if (problem) {
     const values: SetupHubValues = { provider: problem.provider };
     if (problem.detail) values.detail = problem.detail;

@@ -1,5 +1,6 @@
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
+import { signedApproval } from '../support/passkey.ts';
 import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/board.ts';
@@ -208,7 +209,15 @@ test('record the board video', async ({ browser }) => {
       'waiting for approval',
       (x) => x.stage === 'owner_approval' && x.status === 'waiting',
     );
-    const r = await api.post(`/api/cards/${c.id}/approval/approve`, { data: {} });
+    // the owner approval needs the owner's passkey, signed over this exact version
+    const item = (
+      await q<{ id: string }>(
+        `SELECT id FROM desk_items WHERE card_id=$1 AND subkind='approval_step' AND status='open'`,
+        [c.id],
+      )
+    )[0];
+    const proof = item ? await signedApproval(api, ws as string, item.id) : {};
+    const r = await api.post(`/api/cards/${c.id}/approval/approve`, { data: proof });
     expect(r.ok(), await r.text()).toBe(true);
   };
   const qaPass = async (title: string) => {

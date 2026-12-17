@@ -424,7 +424,7 @@ test('record the overview video', async ({ browser }) => {
     await pause(1200);
     await click(page, link(/^Desk/));
     await expect(page.getByTestId('desk-list')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Your desk' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Desk', exact: true })).toBeVisible();
   });
   await narrate('c5-b', async () => {
     await itemEl.evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));

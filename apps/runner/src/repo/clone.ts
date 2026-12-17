@@ -12,6 +12,7 @@ import {
 } from '@aom/shared';
 import { devopsWrittenFolderOf, devopsWrittenRoot, releaseAbsentGrantFolder } from '../box/grant-record.ts';
 import { forgeForUrl } from '../forge/index.ts';
+import { privateGhFor, repoLimit, resolveCreateName } from '../forge/repo-limit.ts';
 import { defaultMethodFor, sshGitAuth } from '../forge/ssh.ts';
 import type { ForgeEnv, GitAuth } from '../forge/types.ts';
 import { emptyRepoDetail, repoStartState } from '../git/empty-repo.ts';
@@ -30,6 +31,20 @@ export function dirNameFromUrl(url: string): string | null {
     .pop();
   const name = (last ?? '').replace(/\.git$/i, '');
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name) && name !== '.' && name !== '..' ? name : null;
+}
+
+/**
+ * The create decision for a clone request with "Create new" on GitHub: the full name (a bare name takes the default
+ * owner) must have an owner inside where the team may work. Other providers keep their own flow (no limit record).
+ */
+function createLimitFor(p: RepoClonePayload): { ok: true } | { ok: false; message: string } {
+  const c = p.create;
+  if (!c || (c.provider && c.provider !== 'github')) return { ok: true };
+  const host = c.host ?? 'github.com';
+  const named = resolveCreateName(c.name, host);
+  if (!named.ok) return named;
+  const v = repoLimit('create', { host, fullName: named.name });
+  return v.ok ? { ok: true } : { ok: false, message: v.message };
 }
 
 const AUTH =
@@ -107,7 +122,9 @@ export class RepoCloner {
         '-c',
         `credential.https://${host}.helper=`,
         '-c',
-        `credential.https://${host}.helper=!${this.deps.ghBin ?? 'gh'} auth git-credential`,
+        `credential.https://${host}.helper=${privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`}`,
+        // the limit check of the runner's helper needs the repository path
+        ...(privateGhFor(host) ? ['-c', `credential.https://${host}.useHttpPath=true`] : []),
       ],
       env: {},
     };
@@ -218,6 +235,15 @@ export class RepoCloner {
       };
     }
 
+    // where the team may work on GitHub: refused before the probe reaches the network. "Create new" is the create
+    // decision (the owner must be inside the limit): a repository that does not exist yet is never on the created list,
+    // so the clone decision would refuse every create under "only repositories Guildwise creates".
+    const cloneLimit = repoLimit('clone', p.remoteUrl);
+    if (p.create) {
+      const createLimit = createLimitFor(p);
+      if (!createLimit.ok) return { ok: false, state: 'failed', error: createLimit.message };
+    } else if (!cloneLimit.ok) return { ok: false, state: 'failed', error: cloneLimit.message };
+
     const rootDir = this.deps.repoRoots()[0];
     if (!rootDir)
       return {
@@ -269,7 +295,11 @@ export class RepoCloner {
       // an empty folder is fine to clone into
     }
 
-    const probe = await this.probe(remoteUrl, p.forge);
+    // a create whose repository is not inside the clone limit yet is never probed or cloned as an existing repository:
+    // the creator makes it (or reuses an empty one of the account) and records it as created first
+    const probe = cloneLimit.ok
+      ? await this.probe(remoteUrl, p.forge)
+      : { exists: false, auth: null, error: '' };
     if (probe.exists) {
       const auth = probe.auth?.args ?? [];
       const r = await this.git([...auth, 'clone', '--', remoteUrl, target], root, 600_000, probe.auth?.env);
@@ -283,9 +313,15 @@ export class RepoCloner {
         const host = new URL(remoteUrl).host;
         // Later fetches and pushes in this clone keep using gh's login (token-based hosts pass theirs per command).
         await this.git(
-          ['config', `credential.https://${host}.helper`, `!${this.deps.ghBin ?? 'gh'} auth git-credential`],
+          [
+            'config',
+            `credential.https://${host}.helper`,
+            privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`,
+          ],
           target,
         );
+        if (privateGhFor(host))
+          await this.git(['config', `credential.https://${host}.useHttpPath`, 'true'], target);
       }
       if (isSshRemote(remoteUrl)) {
         const ssh = this.deps.forge?.().ssh;

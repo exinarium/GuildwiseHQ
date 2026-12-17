@@ -5,6 +5,7 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, E2E_DIR, paths } from '../support/env.ts';
+import { addPasskeyInPage, addVirtualAuthenticator, signedApproval } from '../support/passkey.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 
 // Release prep (docs and videos): the per-project switch, a run with "Analyse changes" and "Commit results" on a
@@ -29,6 +30,7 @@ let guest: APIRequestContext;
 let page: Page;
 let guestPage: Page;
 let projectId: string;
+let workstationId: string;
 const repoIds: Record<string, string> = {};
 
 const gitEnv = {
@@ -120,10 +122,13 @@ async function factsHead(repo: string): Promise<string> {
 /** Approves the Ship release item through the API, as the Approve button does. */
 async function approveShip(repo: string) {
   const p = await proposalFor(repo);
+  const release = { version: p.recommended_version, components: [], factsHeadSha: await factsHead(repo) };
+  // a release needs the owner's passkey, signed over this exact version
   return owner.post(`/api/desk/${p.desk_item_id}/resolve`, {
     data: {
       resolution: 'approved',
-      release: { version: p.recommended_version, components: [], factsHeadSha: await factsHead(repo) },
+      release,
+      ...(await signedApproval(owner, workstationId, p.desk_item_id, release)),
     },
   });
 }
@@ -178,6 +183,10 @@ test('setup: two origins with a release branch, a paired mock runner holding bot
     (w) => w[0]?.connected === true,
     30_000,
   );
+  workstationId = (await json(await owner.get('/api/workstations'))).workstations[0].id as string;
+  // a release is approved with the owner's passkey: a virtual platform authenticator in the page, registered here
+  await addVirtualAuthenticator(page);
+  await addPasskeyInPage(page, workstationId);
   const devops = (await json(await owner.get('/api/agents'))).agents.find(
     (a: { isDevops: boolean }) => a.isDevops,
   );
@@ -230,10 +239,10 @@ test('AC1: a new project has release prep off; Releases has no Release prep tab 
 
   const p = await proposalFor('alpha');
   await factsHead('alpha');
-  await page.goto('/desk');
+  await page.goto(`/desk/${p.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${p.desk_item_id}`);
   await expect(item.getByTestId('ship-release')).toBeVisible();
-  await expect(item.getByRole('button', { name: /^Approve release/ })).toBeEnabled();
+  await expect(item.getByRole('button', { name: /^Release with passkey/ })).toBeEnabled();
   await expect(item.getByTestId('ship-docs-prep-blocked')).toHaveCount(0);
   await expect(item).not.toContainText('Release prep');
 });
@@ -350,11 +359,11 @@ test('AC3: with prep on and no run, the server refuses the ship naming release p
   ).toBe(0);
 
   const p = await proposalFor('alpha');
-  await page.goto('/desk');
+  await page.goto(`/desk/${p.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${p.desk_item_id}`);
   const blocked = item.getByTestId('ship-docs-prep-blocked');
   await expect(blocked).toContainText(NAME);
-  await expect(item.getByRole('button', { name: /^Approve release/ })).toBeDisabled();
+  await expect(item.getByRole('button', { name: /^Release with passkey/ })).toBeDisabled();
   await blocked.getByRole('link', { name: 'See release prep' }).click();
   await expect(page).toHaveURL(/tab=prep/);
   const prep = page.getByTestId('release-docs-prep-REL');
@@ -432,16 +441,95 @@ test('AC4/AC5/AC8: Run release prep analyses both repositories; a second run is 
   expect({ alpha: originSha('alpha'), beta: originSha('beta') }).toEqual(before);
 });
 
+test('passkey: a release is refused without a proof, for another version and on a replay; every refusal is audited and the item stays open', async () => {
+  const p = await proposalFor('alpha');
+  const release = { version: p.recommended_version, components: [], factsHeadSha: await factsHead('alpha') };
+  const itemState = async () =>
+    (await q<{ status: string }>('SELECT status FROM desk_items WHERE id=$1', [p.desk_item_id]))[0]?.status;
+  const audits = async () =>
+    (
+      await q<{ n: string }>(
+        `SELECT count(*)::text AS n FROM events WHERE type='DeskPasskeyApprovalChecked' AND payload->>'outcome'='refused'`,
+      )
+    )[0]!.n;
+  const before = Number(await audits());
+
+  // no proof: 403 passkey_required, never a password or code step-up
+  const none = await owner.post(`/api/desk/${p.desk_item_id}/resolve`, {
+    data: { resolution: 'approved', release },
+  });
+  expect(none.status()).toBe(403);
+  expect(JSON.stringify(await none.json())).toContain('passkey_required');
+
+  // a proof signed over another version of the release does not approve this one
+  const other = { ...release, version: `${p.recommended_version}.9` };
+  const wrong = await owner.post(`/api/desk/${p.desk_item_id}/resolve`, {
+    data: {
+      resolution: 'approved',
+      release,
+      ...(await signedApproval(owner, workstationId, p.desk_item_id, other)),
+    },
+  });
+  expect([400, 409], await wrong.text()).toContain(wrong.status());
+
+  // a replayed proof is refused
+  const proof = await signedApproval(owner, workstationId, p.desk_item_id, release);
+  const bad = {
+    passkey: { ...proof.passkey, clientDataJSON: proof.passkey.clientDataJSON.slice(0, -4) + 'AAAA' },
+  };
+  const tampered = await owner.post(`/api/desk/${p.desk_item_id}/resolve`, {
+    data: { resolution: 'approved', release, ...bad },
+  });
+  expect(tampered.status()).toBeGreaterThanOrEqual(400);
+  expect(tampered.status()).toBeLessThan(500);
+  const replay = await owner.post(`/api/desk/${p.desk_item_id}/resolve`, {
+    data: { resolution: 'approved', release, ...proof },
+  });
+  expect(replay.status()).toBeGreaterThanOrEqual(400);
+  expect(replay.status()).toBeLessThan(500);
+
+  expect(await itemState()).toBe('open');
+  expect(Number(await audits())).toBeGreaterThanOrEqual(before + 3);
+});
+
+test('passkey on a phone: a device without the owner passkey shows the failed state, the release stays pending and Try again is offered', async ({
+  browser,
+}) => {
+  const p = await proposalFor('alpha');
+  const ctx = await browser.newContext({
+    storageState: await owner.storageState(),
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const phone = await ctx.newPage();
+  // an authenticator that holds no passkey of the owner: the prompt fails
+  await addVirtualAuthenticator(phone);
+  await phone.goto('/desk');
+  // on a phone the row opens the item on its own page
+  await phone.getByTestId(`desk-card-${p.desk_item_id}`).tap();
+  const item = phone.getByTestId('desk-item-view');
+  await item.getByRole('button', { name: /^Release with passkey/ }).click();
+  await phone.getByTestId('passkey-use').click();
+  await expect(phone.getByTestId('passkey-cancelled').or(phone.getByTestId('passkey-failed'))).toBeVisible();
+  await expect(phone.getByTestId('passkey-retry')).toBeVisible();
+  expect(
+    (await q<{ status: string }>('SELECT status FROM desk_items WHERE id=$1', [p.desk_item_id]))[0]?.status,
+  ).toBe('open');
+  await ctx.close();
+});
+
 test('AC6: after the passed run the existing ship flow starts and completes as today', async () => {
   test.setTimeout(240_000);
   const p = await proposalFor('alpha');
-  await page.goto('/desk');
+  await page.goto(`/desk/${p.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${p.desk_item_id}`);
   await expect(item.getByTestId('ship-release')).toBeVisible();
   await expect(item.getByTestId('ship-docs-prep-blocked')).toHaveCount(0);
-  const approve = item.getByRole('button', { name: /^Approve release/ });
+  const approve = item.getByRole('button', { name: /^Release with passkey/ });
   await expect(approve).toBeEnabled();
   await approve.click();
+  await page.getByTestId('passkey-use').click();
   const ship = await waitFor(
     'the alpha release is published',
     () => shipOf('alpha'),
@@ -500,7 +588,7 @@ test('AC7: a step that fails in one repository commits nothing anywhere, keeps t
   const refused = await approveShip('beta');
   expect(refused.status(), await refused.text()).toBe(409);
   expect(JSON.stringify(await json(refused))).toContain('release_docs_prep_required');
-  await page.goto('/desk');
+  await page.goto(`/desk/${pb.desk_item_id}`);
   await expect(
     page.getByTestId(`desk-item-${pb.desk_item_id}`).getByTestId('ship-docs-prep-blocked'),
   ).toContainText(NAME);
@@ -557,12 +645,13 @@ test('AC7: Skip prep for this release is recorded with who and when and lets the
   );
 
   const pb = await proposalFor('beta');
-  await page.goto('/desk');
+  await page.goto(`/desk/${pb.desk_item_id}`);
   const item = page.getByTestId(`desk-item-${pb.desk_item_id}`);
   await expect(item.getByTestId('ship-docs-prep-blocked')).toHaveCount(0);
-  const approve = item.getByRole('button', { name: /^Approve release/ });
+  const approve = item.getByRole('button', { name: /^Release with passkey/ });
   await expect(approve).toBeEnabled();
   await approve.click();
+  await page.getByTestId('passkey-use').click();
   const ship = await waitFor(
     'the beta release is published',
     () => shipOf('beta'),

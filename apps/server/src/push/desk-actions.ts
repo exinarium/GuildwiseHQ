@@ -8,6 +8,7 @@ import {
   type PushAction,
   STEP_UP_APPROVALS,
   streamId,
+  type WristPolicy,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import { signValue, verifySigned } from '../auth/secrets.ts';
@@ -15,6 +16,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { orgScope, userActor } from '../commands/common.ts';
 import { answerDeskItem, resolveDeskItem } from '../commands/desk.ts';
+import { sweepDeskPasskeyChallenges } from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
@@ -123,7 +125,11 @@ export async function pushActionsFor(ctx: Ctx, userId: string, itemId: string): 
   if (!isRoutine(item)) return [{ action: 'review', title: 'Review', url: deskUrl, mode: 'review' }, notNow];
   const quick = quickActionsOf(item);
   if (quick.length === 0) return [];
-  const direct = (await answerSettingFor(ctx, userId)).enabled;
+  const setting = await answerSettingFor(ctx, userId);
+  // The wrist policy "Nothing: just tell me": the notification only opens the item.
+  if (setting.explicit === false)
+    return [{ action: 'review', title: 'Review', url: deskUrl, mode: 'review' }];
+  const direct = setting.enabled;
   const out: PushAction[] = [];
   for (const q of quick) {
     const token = await issueDeskActionToken(ctx, {
@@ -140,6 +146,16 @@ export async function pushActionsFor(ctx: Ctx, userId: string, itemId: string): 
     });
   }
   return direct && out.some((a) => a.mode === 'direct') ? [...out, notNow] : out;
+}
+
+/** The buttons of a test notification: what the wrist policy allows on a routine decision. They open the devices page and change nothing. */
+export function testPushActions(policy: WristPolicy): PushAction[] {
+  const url = '/settings/devices';
+  if (policy === 'nothing') return [{ action: 'test-review', title: 'Review', url, mode: 'test' }];
+  return [
+    { action: 'test-approve', title: 'Approve', url, mode: 'test' },
+    { action: 'test-notnow', title: 'Not now', url, mode: 'test' },
+  ];
 }
 
 /** The item row the push and direct-answer paths read (the level needs kind, sub-kind and data). */
@@ -264,6 +280,22 @@ export async function applyDeskAction(
     return refuse('used', conflict('link_used', 'this link was already used: open the Desk to see the item'));
   const item = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [t.desk_item_id]);
   if (!item) return refuse('missing', notFound('desk item not found'));
+  // Re-checked on the server whatever the notification carried: the item's level and the person's wrist policy.
+  const leveled = await loadDeskItemForPush(ctx, item.id);
+  if (!leveled || directRefusal(leveled, t.action) === 'passkey_level')
+    return refuse(
+      'passkey_level',
+      new HttpError(
+        403,
+        'passkey_level',
+        'this decision needs your passkey: open it on your phone or computer',
+      ),
+    );
+  if ((await answerSettingFor(ctx, user.id)).explicit === false)
+    return refuse(
+      'wrist_nothing',
+      new HttpError(403, 'wrist_nothing', 'answers from notifications are off: open it on the Desk'),
+    );
   const label = labelOf(item, t.action);
   try {
     if (t.action === 'approve' || t.action === 'reject') {
@@ -303,5 +335,6 @@ export async function sweepDeskActionTokens(ctx: Ctx): Promise<number> {
   await ctx.pool.query(`DELETE FROM desk_pending_answers WHERE state <> 'pending' AND settled_at < $1`, [
     new Date(now - 30 * 24 * 3600_000),
   ]);
+  await sweepDeskPasskeyChallenges(ctx);
   return r.rowCount ?? 0;
 }
