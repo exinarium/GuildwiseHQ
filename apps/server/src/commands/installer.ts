@@ -281,7 +281,8 @@ export async function appendInstallerStep(
     at: now.toISOString(),
   };
   const paired =
-    (input.step === 'Paired' && input.status === 'ok') || (input.step === 'Pairing' && input.status === 'info');
+    (input.step === 'Paired' && input.status === 'ok') ||
+    (input.step === 'Pairing' && input.status === 'info');
   await exec(
     tx,
     `UPDATE installer_sessions SET

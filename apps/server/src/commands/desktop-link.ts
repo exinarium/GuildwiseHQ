@@ -111,8 +111,13 @@ export async function noteDesktopDownload(ctx: Ctx, token: string | undefined): 
 export const GUIDE_HELP_PATH = '/help/install-troubleshooting#windows-virtualization';
 
 /** The e-mail with the virtualization guide (fixed content: the maker's 4 steps, nothing from the request but the model). */
-export function virtualizationGuideMail(guide: FirmwareGuide, helpUrl: string): { subject: string; text: string } {
-  const title = guide.displayName ? `Switch on virtualization: ${guide.displayName}` : 'Switch on virtualization';
+export function virtualizationGuideMail(
+  guide: FirmwareGuide,
+  helpUrl: string,
+): { subject: string; text: string } {
+  const title = guide.displayName
+    ? `Switch on virtualization: ${guide.displayName}`
+    : 'Switch on virtualization';
   const steps = guide.steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
   return {
     subject: title,
@@ -181,7 +186,12 @@ export async function sendFirmwareGuide(
   try {
     const u = await one<{ email: string | null }>(ctx.pool, 'SELECT email FROM users WHERE id=$1', [userId]);
     if (u?.email) {
-      await ctx.mailer.send({ to: u.email, subject: mail.subject, text: mail.text, kind: 'installer.virtualization-guide' });
+      await ctx.mailer.send({
+        to: u.email,
+        subject: mail.subject,
+        text: mail.text,
+        kind: 'installer.virtualization-guide',
+      });
       mailOk = true;
     }
   } catch {

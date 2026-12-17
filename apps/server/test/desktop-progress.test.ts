@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { virtualizationGuideMail } from '../src/commands/desktop-link.ts';
 import { LOG_REDACT } from '../src/app.ts';
+import { virtualizationGuideMail } from '../src/commands/desktop-link.ts';
 import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { ok } from './helpers/world.ts';
@@ -14,7 +14,10 @@ const report = (token: string, body: Record<string, unknown>) =>
   t.req('POST', '/desktop/progress', { headers: { authorization: `Bearer ${token}` }, body });
 
 async function download(cookie: string) {
-  const s = await ok<any>(t.req('POST', '/api/workstations/desktop-links', { cookie, body: { os: 'windows' } }), 201);
+  const s = await ok<any>(
+    t.req('POST', '/api/workstations/desktop-links', { cookie, body: { os: 'windows' } }),
+    201,
+  );
   return { id: s.id as string, token: tokenOf(s) };
 }
 
@@ -77,14 +80,18 @@ describe('POST /desktop/progress (Windows setup in the desktop app)', () => {
     const email = uniqueEmail('noadmin');
     const user = await t.userSession(email);
     const { id, token } = await download(user.cookie);
-    expect((await report(token, { step: 'linux-feature', status: 'needs_you', reason: 'no_admin' })).body).toEqual({
+    expect(
+      (await report(token, { step: 'linux-feature', status: 'needs_you', reason: 'no_admin' })).body,
+    ).toEqual({
       ok: true,
       guideSent: false,
     });
-    expect((await report(token, { step: 'linux-feature', status: 'needs_you', restart: true })).body).toEqual({
-      ok: true,
-      guideSent: false,
-    });
+    expect((await report(token, { step: 'linux-feature', status: 'needs_you', restart: true })).body).toEqual(
+      {
+        ok: true,
+        guideSent: false,
+      },
+    );
     expect(sent.filter((m) => m.to === email)).toHaveLength(0);
     const status = await ok<any>(t.req('GET', `/api/workstations/installers/${id}`, { cookie: user.cookie }));
     expect(status.steps.at(-1)).toMatchObject({ step: 'linux-feature', restart: true });
@@ -103,7 +110,9 @@ describe('POST /desktop/progress (Windows setup in the desktop app)', () => {
   it('refuses unknown, missing, malformed and expired tokens', async () => {
     expect((await report('gwpl_' + 'A'.repeat(43), { step: 'x', status: 'info' })).status).toBe(404);
     expect((await report('nope', { step: 'x', status: 'info' })).status).toBe(404);
-    expect((await t.req('POST', '/desktop/progress', { body: { step: 'x', status: 'info' } })).status).toBe(404);
+    expect((await t.req('POST', '/desktop/progress', { body: { step: 'x', status: 'info' } })).status).toBe(
+      404,
+    );
     const user = await t.userSession(uniqueEmail('expired'));
     const { token } = await download(user.cookie);
     t.clock.advance(31 * 60_000);
