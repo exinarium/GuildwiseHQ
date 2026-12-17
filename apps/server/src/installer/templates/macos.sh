@@ -179,7 +179,7 @@ PLIST
 main() {
   parse_flags "$@"
   if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
-  STEP_TOTAL=18
+  STEP_TOTAL=19
   say "${C_BOLD}${APP_NAME}: set up this Mac as a workstation${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "macos"
