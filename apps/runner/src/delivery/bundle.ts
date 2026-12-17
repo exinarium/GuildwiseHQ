@@ -244,7 +244,7 @@ export function exportBundle(bundle: Bundle, dest: string): void {
   }
 }
 
-const isText = (b: Buffer): boolean => !b.subarray(0, 4096).includes(0);
+export const isText = (b: Buffer): boolean => !b.subarray(0, 4096).includes(0);
 
 /** Parses the recipe of a bundle and lints what only the files can show: secrets, missing and non-executable scripts. */
 export function inspectBundle(bundle: Bundle, vaultCommit: string | null): RecipeInspectResult {

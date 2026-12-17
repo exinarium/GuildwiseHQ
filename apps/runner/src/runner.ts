@@ -43,6 +43,7 @@ import {
   DEPLOY_DIRECT_CAPABILITY,
   DEPLOY_MOVE_CAPABILITY,
   DEPLOY_OWN_SCRIPT_CAPABILITY,
+  RECIPE_FILES_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
   DEVOPS_PARK_FEATURE,
@@ -3063,6 +3064,7 @@ export class Runner {
         DEPLOY_DIRECT_CAPABILITY,
         // The project's own deploy script from the vault: checked against its pinned hash right before a deploy
         DEPLOY_OWN_SCRIPT_CAPABILITY,
+        RECIPE_FILES_CAPABILITY,
         // Guided connect, dedicated deploy keys and server preparation (design v2)
         ...(platform() === 'win32'
           ? []
@@ -6058,6 +6060,9 @@ export class Runner {
       } else if (command === 'deploy.scripts') {
         // Read-only: the vault's script files for the own deploy script picker (a failure is an answer).
         done(true, await this.delivery.scripts(CommandPayloadSchemas['deploy.scripts'].parse(payload)));
+      } else if (command === 'recipe.files') {
+        // Read-only: the text of delivery/ for review before approval (a failure is an answer).
+        done(true, await this.delivery.files(CommandPayloadSchemas['recipe.files'].parse(payload)));
       } else if (command === 'recipe.write') {
         // Writes the generated delivery/ files into the project vault; a refusal is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.write(CommandPayloadSchemas['recipe.write'].parse(payload)));

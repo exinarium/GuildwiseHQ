@@ -23,7 +23,12 @@ import {
   parseCiDefinition,
   parseRecipe,
   RECIPE_FILE,
+  RECIPE_FILE_MAX_TEXT,
+  RECIPE_FILES_MAX_TOTAL,
   type Recipe,
+  type RecipeFilesPayload,
+  type RecipeFilesResult,
+  type RecipeFileText,
   type RecipeInspectPayload,
   type RecipeInspectResult,
   type RecipeWritePayload,
@@ -33,8 +38,10 @@ import { type Logger, nullLogger } from '../log.ts';
 import type { DeliveryFile } from '../vaults/delivery.ts';
 import {
   BundleError,
+  type Bundle,
   headCommit,
   inspectBundle,
+  isText,
   MAX_BUNDLE_BYTES,
   MAX_BUNDLE_FILES,
   readBundleAtCommit,
@@ -181,6 +188,39 @@ export class DeliveryService {
       });
     } catch (err) {
       this.log.warn(`deploy.scripts failed: ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 400) };
+    }
+  }
+
+  /**
+   * `recipe.files` (read-only): every file of `<folder>/delivery/` with its text, for review before approval. A git vault is
+   * read at `p.commit` (default HEAD; an unknown commit is pulled once), a local vault as the folder is. A file the secret scan
+   * flags, a binary file and a file over the size limits are listed without their content. Never throws.
+   */
+  async files(p: RecipeFilesPayload): Promise<RecipeFilesResult> {
+    const read = () =>
+      this.deps.vaults.exclusive(p.vault.vaultId, async (dir): Promise<{ bundle: Bundle; commit: string | null }> => {
+        if (p.vault.storage === 'local')
+          return {
+            bundle: readBundleFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR)),
+            commit: null,
+          };
+        const commit = p.commit ?? (await headCommit(dir));
+        if (!commit) return { bundle: readBundleFromDir(join(dir, '.aom-none')), commit: null };
+        return { bundle: await readBundleAtCommit(dir, p.vault.folder, commit), commit };
+      });
+    try {
+      let got: { bundle: Bundle; commit: string | null };
+      try {
+        got = await read();
+      } catch (err) {
+        if (!(err instanceof BundleError && err.code === 'no_commit' && this.deps.vaults.syncNow)) throw err;
+        await this.deps.vaults.syncNow(p.vault.vaultId).catch(() => undefined);
+        got = await read();
+      }
+      return { ok: true, vaultCommit: got.commit, hash: got.bundle.hash, files: recipeFileTexts(got.bundle) };
+    } catch (err) {
+      this.log.warn(`recipe.files failed: ${err instanceof Error ? err.message : String(err)}`);
       return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 400) };
     }
   }
@@ -513,4 +553,22 @@ export class DeliveryService {
       },
     };
   }
+}
+
+/** The files of a bundle as `recipe.files` sends them: `recipe.yaml` first, then by path; text only when it is safe to show. */
+export function recipeFileTexts(bundle: Bundle): RecipeFileText[] {
+  const ordered = [...bundle.files].sort((a, b) =>
+    a.path === RECIPE_FILE ? -1 : b.path === RECIPE_FILE ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+  );
+  let total = 0;
+  return ordered.map((f) => {
+    const base = { path: f.path, mode: f.mode, sha256: f.sha256, size: f.content.length };
+    if (!isText(f.content)) return { ...base, omitted: 'binary' as const };
+    const text = f.content.toString('utf8');
+    if (findSecret(text)) return { ...base, omitted: 'secret' as const };
+    if (text.length > RECIPE_FILE_MAX_TEXT) return { ...base, omitted: 'too_big' as const };
+    if (total + text.length > RECIPE_FILES_MAX_TOTAL) return { ...base, omitted: 'total_limit' as const };
+    total += text.length;
+    return { ...base, content: text };
+  });
 }
