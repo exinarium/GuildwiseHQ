@@ -222,6 +222,41 @@ export class BootstrapExecutor {
       if (text.includes(marker)) return { ok: true, facts: { sha: remoteSha.slice(0, 40) } };
       return fail('repo_not_empty');
     }
+    // a re-run after a failed or interrupted push: the commit is already made here, only the push is left
+    const madeHere = (await tip(`refs/heads/${branch}`)).includes(marker);
+    if (!madeHere) {
+      const made = await this.makeCommit(clone, p, branch, marker);
+      if (made) return made;
+    } else {
+      const head = await git(clone, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+      if (head.exitCode !== 0) return fail('create_refused');
+    }
+    const push = await git(clone, ['push', '-u', 'origin', branch]);
+    if (push.exitCode !== 0) {
+      this.deps.log?.(`bootstrap commit: ${String(push.stderr).slice(0, 300)}`);
+      return fail(
+        /could not (read|resolve)|unable to access|connect|does not appear to be a git repository/i.test(
+          String(push.stderr),
+        )
+          ? 'origin_unreachable'
+          : 'push_refused',
+      );
+    }
+    const sha = String((await git(clone, ['rev-parse', 'HEAD'])).stdout).trim();
+    return { ok: true, facts: /^[0-9a-f]{7,64}$/.test(sha) ? { sha } : {} };
+  }
+
+  /** Makes the one first commit; returns a failure, or nothing when the commit is there. */
+  private async makeCommit(
+    clone: string,
+    p: BootstrapStepPayload,
+    branch: string,
+    marker: string,
+  ): Promise<BootstrapStepResult | undefined> {
+    const tip = async (ref: string) => {
+      const r = await git(clone, ['log', '-1', '--format=%H%n%B', ref, '--']);
+      return r.exitCode === 0 ? String(r.stdout) : '';
+    };
     const who = await resolveCommitIdentity(clone, (p.commitAs ?? null) as CommitAs | null, null);
     if (!who) return fail('no_identity');
     const head = await git(clone, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
@@ -247,16 +282,6 @@ export class BootstrapExecutor {
       },
     );
     if (commit.exitCode !== 0 && !(await tip('HEAD')).includes(marker)) return fail('create_refused');
-    const push = await git(clone, ['push', '-u', 'origin', branch]);
-    if (push.exitCode !== 0) {
-      this.deps.log?.(`bootstrap commit: ${String(push.stderr).slice(0, 300)}`);
-      return fail(
-        /could not (read|resolve)|unable to access|connect/i.test(String(push.stderr))
-          ? 'origin_unreachable'
-          : 'push_refused',
-      );
-    }
-    const sha = String((await git(clone, ['rev-parse', 'HEAD'])).stdout).trim();
-    return { ok: true, facts: /^[0-9a-f]{7,64}$/.test(sha) ? { sha } : {} };
+    return undefined;
   }
 }

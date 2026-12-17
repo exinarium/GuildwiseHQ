@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type BootstrapStepPayload, BootstrapStepResultSchema } from '@aom/shared';
@@ -72,6 +72,29 @@ describe('bootstrap step executor', () => {
     expect(again).toEqual(first);
     expect(sh(origin, 'rev-list', '--count', 'main').trim()).toBe('1');
     expect(sh(origin, 'log', '-1', '--format=%B', 'main')).toContain(`Bootstrap-Job: ${JOB}`);
+  });
+
+  it('a re-run after a failed push pushes the commit already made, and makes no second one', async () => {
+    writeFileSync(join(clone, 'a.txt'), 'a');
+    // origin can be read but refuses to take objects
+    const objects = join(origin, 'objects');
+    chmodSync(objects, 0o555);
+    const ex = new BootstrapExecutor(deps());
+    let first: Awaited<ReturnType<BootstrapExecutor['run']>>;
+    try {
+      first = await ex.run(payload({}));
+    } finally {
+      chmodSync(objects, 0o755);
+    }
+    expect(first.ok).toBe(false);
+    expect(sh(clone, 'rev-list', '--count', 'main').trim()).toBe('1');
+    expect(sh(origin, 'branch', '--list', 'main').trim()).toBe('');
+
+    const again = await ex.run(payload({ attempt: 2 }));
+    expect(again.ok).toBe(true);
+    expect(sh(clone, 'rev-list', '--count', 'main').trim()).toBe('1');
+    expect(sh(origin, 'rev-list', '--count', 'main').trim()).toBe('1');
+    expect(sh(origin, 'log', '--format=%B', 'main').split(`Bootstrap-Job: ${JOB}`).length - 1).toBe(1);
   });
 
   it('an empty starter still gets one empty commit so the branch exists', async () => {

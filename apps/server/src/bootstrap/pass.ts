@@ -4,7 +4,7 @@ import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { advanceBootstrap, loadSteps } from './engine.ts';
+import { advanceBootstrap, loadSteps, toolDeskOf } from './engine.ts';
 
 /**
  * The backstop for what no answer arrives for: a command the queue gave up on, a test copy that came up or failed, and a
@@ -34,6 +34,30 @@ async function settle(ctx: Ctx, jobId: string): Promise<void> {
         actor: userActor(job.started_by as string),
         scope: orgScope(job.org_id as string),
       }) as AppendInput;
+    if (STEP_WHERE[step.key] === 'runner' && step.waitingOnDesk !== null) {
+      // tools held on the Desk: once nothing is left open, a decline fails the step, otherwise it is sent again and the
+      // re-run installs what was approved (installed tools are reused)
+      const row = await one(tx, 'SELECT started_at FROM bootstrap_steps WHERE job_id=$1 AND step=$2', [
+        jobId,
+        step.key,
+      ]);
+      const desk = await toolDeskOf(
+        tx,
+        job.project_id as string,
+        job.workstation_id as string,
+        (row?.started_at as Date | null) ?? null,
+      );
+      if (desk.open > 0) return;
+      if (desk.declined) {
+        await ctx.store.append([ev('BootstrapStepFailed', { code: 'tools_declined', facts: {} })], { tx });
+        return;
+      }
+      await ctx.store.append(
+        [ev('BootstrapStepRetried', { attempt: step.attempt + 1, by: job.started_by as string })],
+        { tx },
+      );
+      return;
+    }
     if (STEP_WHERE[step.key] === 'runner') {
       const c = step.commandId
         ? await one(tx, 'SELECT status FROM runner_commands WHERE id=$1', [step.commandId])

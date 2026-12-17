@@ -96,6 +96,28 @@ function mapHttp(e: HttpError, step: BootstrapStepKey): { code: BootstrapErrorCo
   return { code: 'internal', facts };
 }
 
+/**
+ * The tool Desk items a held tools step waits on (this project, this computer): how many are still open, and whether one
+ * answered since the step started was not approved.
+ */
+export async function toolDeskOf(
+  db: Queryable,
+  projectId: string,
+  workstationId: string,
+  since: Date | string | null,
+): Promise<{ open: number; declined: boolean }> {
+  const r = await one(
+    db,
+    `SELECT count(*) FILTER (WHERE status='open')::int AS open,
+            count(*) FILTER (WHERE status <> 'open' AND answer_option IS DISTINCT FROM 'approved'
+                               AND ($3::timestamptz IS NULL OR answered_at >= $3::timestamptz))::int AS declined
+       FROM desk_items
+      WHERE kind='tool' AND project_id=$1 AND data->>'workstationId' = $2`,
+    [projectId, workstationId, since],
+  );
+  return { open: (r?.open as number) ?? 0, declined: ((r?.declined as number) ?? 0) > 0 };
+}
+
 /** Adds the repository row of a job once; a redelivered answer finds it and adds nothing. */
 async function ensureRepoRow(
   ctx: Ctx,
@@ -382,6 +404,23 @@ export async function applyBootstrapStepResult(
       return true;
     }
     if (r.held) {
+      // nothing on the Desk to answer (for example a tool that cannot be fetched here): the step fails so the user
+      // gets Try again and Skip instead of a step that waits for ever
+      const desk = await toolDeskOf(tx, job.project_id as string, job.workstation_id as string, null);
+      if (desk.open === 0) {
+        await ctx.store.append(
+          [
+            ev(job, 'BootstrapStepFailed', {
+              step: key,
+              attempt,
+              code: 'tool_install_failed',
+              facts: r.facts.toolId ? { toolId: r.facts.toolId } : {},
+            }),
+          ],
+          { tx },
+        );
+        return true;
+      }
       await ctx.store.append(
         [ev(job, 'BootstrapStepNeedsYou', { step: key, attempt, waitingOnDesk: r.facts.waitingOnDesk ?? 0 })],
         { tx },

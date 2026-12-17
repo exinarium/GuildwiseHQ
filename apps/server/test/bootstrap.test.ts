@@ -284,6 +284,65 @@ describe('bootstrap job', () => {
     expect(await n('SELECT count(*)::int AS n FROM cards WHERE project_id=$1')).toBe(2);
   });
 
+  it('a tools step held on the Desk is sent again once approved, fails when declined or when nothing is asked', async () => {
+    const from = r.received.length;
+    const { jobId, projectId } = await startJob('HELD');
+    await answer(await stepCommand(from, 'repository'), true, {
+      ok: true,
+      facts: {},
+      remoteUrl: 'https://github.com/acme/held',
+    });
+    const [{ org_id: orgId, workstation_id: wsId }] = await qa(
+      'SELECT org_id, workstation_id FROM bootstrap_jobs WHERE id=$1',
+      [jobId],
+    );
+    const toolItem = async () => {
+      const [{ id }] = await qa(
+        `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, title, data, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'tool', 'off_list', 'Install a tool', $3, now(), now()) RETURNING id`,
+        [orgId, projectId, JSON.stringify({ workstationId: wsId, requestId: 'r1', toolId: 'node' })],
+      );
+      return id as string;
+    };
+    const held = { ok: true, held: true, facts: { waitingOnDesk: 1 } };
+
+    // held with nothing on the Desk: the step fails and offers Try again and Skip
+    await answer(await stepCommand(from, 'tools'), true, held);
+    let tools = (await job(jobId)).steps.find((s) => s.key === 'tools')!;
+    expect(tools.state).toBe('failed');
+    expect(tools.lastError?.code).toBe('tool_install_failed');
+    expect(tools.canRetry).toBe(true);
+    expect(tools.canSkip).toBe(true);
+
+    // held with an open Desk item: it waits; once approved the pass sends the step again
+    expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/tools/retry`)).status).toBe(200);
+    const approvedItem = await toolItem();
+    await answer(await stepCommand(from, 'tools', 2), true, held);
+    await bootstrapPass(w.t.app.ctx);
+    tools = (await job(jobId)).steps.find((s) => s.key === 'tools')!;
+    expect(tools.state).toBe('running');
+    expect(tools.needsYou).toEqual({ kind: 'desk', count: 1 });
+    await qa(
+      `UPDATE desk_items SET status='answered', answer_option='approved', answered_at=now() + interval '1 second' WHERE id=$1`,
+      [approvedItem],
+    );
+    await bootstrapPass(w.t.app.ctx);
+    const third = await stepCommand(from, 'tools', 3);
+
+    // held again, and this time the user says Not now: the step fails with tools_declined
+    const declinedItem = await toolItem();
+    await answer(third, true, held);
+    await qa(
+      `UPDATE desk_items SET status='answered', answer_option='rejected', answered_at=now() + interval '1 second' WHERE id=$1`,
+      [declinedItem],
+    );
+    await bootstrapPass(w.t.app.ctx);
+    tools = (await job(jobId)).steps.find((s) => s.key === 'tools')!;
+    expect(tools.state).toBe('failed');
+    expect(tools.lastError?.code).toBe('tools_declined');
+    expect(tools.canSkip).toBe(true);
+  });
+
   it('another member cannot read the job', async () => {
     const res = await w.t.req('GET', `/api/bootstrap-jobs/00000000-0000-4000-8000-000000000000`, {
       cookie: w.owner.cookie,
