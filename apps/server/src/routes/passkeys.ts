@@ -5,6 +5,7 @@ import {
   PasskeyApprovalResponseSchema,
   PasskeyRegistrationOptionsResponseSchema,
   SafetyChangeSchema,
+  WorkstationSafetyResponseSchema,
   WorkstationApprovalsResponseSchema,
   WorkstationPasskeyDtoSchema,
   WorkstationPasskeysResponseSchema,
@@ -22,7 +23,7 @@ import {
   removePasskey,
   workstationApprovals,
 } from '../commands/passkeys.ts';
-import { relaySafetyRequest } from '../commands/safety.ts';
+import { relaySafetyRequest, workstationSafety } from '../commands/safety.ts';
 import { relayHeldDeny } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
 import { typed } from './util.ts';
@@ -108,6 +109,16 @@ export function passkeyRoutes(ctx: Ctx) {
         const r = await relayHeldDeny(ctx, s.user, req.params.id, req.params.itemId);
         reply.code(202);
         return PasskeyApprovalResponseSchema.parse(r);
+      },
+    );
+
+    // A6: the safety settings this computer last reported, and the last change asked (display only)
+    app.get(
+      '/api/workstations/:id/safety',
+      { schema: { params: z.object({ id: z.uuid() }) } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return WorkstationSafetyResponseSchema.parse(await workstationSafety(ctx, s.user, req.params.id));
       },
     );
 

@@ -56,3 +56,78 @@ describe('proposing a change of the safety settings', () => {
 });
 
 const ctx = () => w.t.app.ctx;
+
+const STATE = {
+  preset: 'strict',
+  choiceOpen: false,
+  canChange: 'passkey',
+  settings: [
+    { id: 'profile', value: 'Strict' },
+    { id: 'helpers', value: 'Yes for 0 of 1', items: [{ key: 'org', name: 'Acme', on: false }] },
+  ],
+  switches: {
+    devopsRequests: 'ask',
+    deploy: 'ask',
+    devopsInstall: false,
+    toolInstall: false,
+    hygiene: 'run',
+    ceilingDocker: true,
+    containerEgress: false,
+  },
+};
+
+describe('the safety settings a computer reports', () => {
+  it('shows nothing until the runner reports, then what it reported; a request ends with the runner answer', async () => {
+    const before = await w.t.req('GET', `/api/workstations/${w.workstationId}/safety`, {
+      cookie: w.owner.cookie,
+    });
+    expect(before.status).toBe(200);
+    const runner = await w.connectRunner();
+    await until(async () => ctx().services.runners.isOnline(w.workstationId), 3000, 'online');
+    runner.send('safety.state', STATE);
+    await until(
+      async () => {
+        const r = await w.t.req('GET', `/api/workstations/${w.workstationId}/safety`, { cookie: w.owner.cookie });
+        return (r.body as { state: unknown }).state !== null;
+      },
+      3000,
+      'state stored',
+    );
+    const got = await w.t.req('GET', `/api/workstations/${w.workstationId}/safety`, { cookie: w.owner.cookie });
+    const body = got.body as { state: typeof STATE; request: { status: string; id: string } | null };
+    expect(body.state.preset).toBe('strict');
+    expect(body.state.settings[1]?.items?.[0]?.name).toBe('Acme');
+
+    // the last request of the test above is still open: a second one waits for it
+    const open = (await q(
+      `SELECT command_id FROM workstation_safety_requests WHERE workstation_id=$1 AND status='sent'
+        ORDER BY created_at DESC LIMIT 1`,
+      [w.workstationId],
+    ))[0] as { command_id: string } | undefined;
+    expect(open, 'the request of the test above is still waiting').toBeDefined();
+    if (!open) return;
+    const again = await w.t.req('POST', url(), {
+      cookie: w.owner.cookie,
+      body: { kind: 'preset', preset: 'strict' },
+    });
+    expect(again.status).toBe(409);
+    // the runner refuses it (the passkey was not touched): the request ends as refused and nothing else is claimed
+    runner.send('command.result', { commandId: open.command_id, ok: false, error: 'denied on this computer' });
+    await until(
+      async () => {
+        const r = await w.t.req('GET', `/api/workstations/${w.workstationId}/safety`, { cookie: w.owner.cookie });
+        return (r.body as typeof body).request?.status === 'refused';
+      },
+      3000,
+      'refused',
+    );
+    runner.close();
+  });
+
+  it('an unknown computer is not found', async () => {
+    const r = await w.t.req('GET', '/api/workstations/00000000-0000-4000-8000-000000000000/safety', {
+      cookie: w.owner.cookie,
+    });
+    expect(r.status).toBe(404);
+  });
+});

@@ -1,8 +1,10 @@
+import { applySafetyRequestResult, storeSafetyState } from '../commands/safety.ts';
 import {
   CAPABILITY_REGISTRY_FEATURE,
   CHAT_ACTIVITY_FEATURE,
   DELEGATE_GRANTS_FEATURE,
   DEVOPS_PARK_FEATURE,
+  SAFETY_STATE_FEATURE,
   DEVOPS_STATE_CAPABILITY,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
@@ -612,6 +614,13 @@ export class RunnerHandlers {
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
         return;
+      case 'safety.state':
+        // A6: the twelve safety settings of this computer, kept for Settings > Computers (display only)
+        {
+          const { v: _v, id: _id, type: _t, ts: _ts, ...state } = msg;
+          await storeSafetyState(this.ctx, conn.workstationId, state);
+        }
+        return;
       case 'devops.state':
         // A20: the grants and box setups this computer has now: parked DevOps work whose cause is gone resumes
         if (await resumeFromState(this.ctx, ws, msg)) this.ctx.services.dispatcher.trigger();
@@ -881,6 +890,10 @@ export class RunnerHandlers {
         msg.result,
         msg.error,
       );
+    } else if (cmd?.type === 'safety.request') {
+      // Terminal: applied on the computer after its passkey, or why nothing changed (refused, expired, stale, failed)
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applySafetyRequestResult(this.ctx, msg.commandId, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'runner.update.check') {
       // Terminal: the outcome (up to date, found, paused, disabled, failed) is stored for the Workstations page.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
@@ -1412,6 +1425,7 @@ export class RunnerHandlers {
       features: [
         CHAT_ACTIVITY_FEATURE,
         DEVOPS_PARK_FEATURE,
+        SAFETY_STATE_FEATURE,
         RUN_USAGE_FEATURE,
         RUN_STATUS_ACK_FEATURE,
         DELEGATE_GRANTS_FEATURE,
