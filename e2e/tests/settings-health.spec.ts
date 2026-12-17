@@ -354,3 +354,12 @@ test('two-factor setup still starts from /settings/account', async () => {
   await expect(dlg.getByText('No camera? Enter this key by hand:')).toBeVisible();
   await page.keyboard.press('Escape');
 });
+
+test('the pages around Settings still open: the approvals of a computer and what each AI plan allows', async () => {
+  await page.goto(`/workstations/${ws.up}/approvals`);
+  await expect(page.getByRole('heading', { name: 'Approvals', exact: true })).toBeVisible();
+  await expect(page.getByTestId('held-items')).toBeVisible();
+  await page.goto('/ai/plans');
+  await expect(page.getByRole('heading', { name: 'What each plan allows', level: 1 })).toBeVisible();
+  await expect(page.getByTestId('plans-claude')).toBeVisible();
+});
