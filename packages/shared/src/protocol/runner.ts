@@ -124,6 +124,7 @@ import {
 } from '../models/direct.ts';
 import { PrivateEndpointsSetSchema } from '../models/private-endpoints.ts';
 import { BaTaskShiftSchema, BranchCheckMergedPayloadSchema } from '../phases/index.ts';
+import { RepoInspectPayloadSchema } from '../projects/repo-inspection.ts';
 import { LocalTestServiceSchema } from '../projects/test-services.ts';
 import { RELAY_BODY_HARD_MAX_BYTES, RELAY_RESPONSE_MAX_BYTES, RelayKindSchema } from '../relay/index.ts';
 import { ReleaseDocsPrepPayloadSchema } from '../release/docs-prep-dto.ts';
@@ -1530,6 +1531,7 @@ export const RunnerCommandNameSchema = z.enum([
   'env.secret.clear',
   'git.status',
   'forge.repos',
+  'repo.inspect',
   'git.ssh',
   'github.access',
   'repo.access',
@@ -1684,6 +1686,7 @@ export const CommandPayloadSchemas = {
   'env.secret.clear': EnvSecretClearPayloadSchema,
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
+  'repo.inspect': RepoInspectPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
   'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,

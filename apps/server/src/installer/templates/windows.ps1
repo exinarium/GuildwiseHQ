@@ -30,9 +30,23 @@ $UbuntuRootfs = @{
 # Installer choices that may be set in Windows and are passed on to the Linux installer (never values from the server).
 $ForwardedVars = @('GUILDWISE_YES', 'GUILDWISE_LEGACY', 'GUILDWISE_DEVOPS_ORGS', 'GUILDWISE_DOCKER', 'GUILDWISE_DOCKER_SOCKET', 'GUILDWISE_ACCEPT_ROOT_EQUIVALENT', 'GUILDWISE_ACCEPT_SHARED_DAEMON', 'GUILDWISE_SKIP_BASELINE', 'GUILDWISE_DEPLOY', 'GUILDWISE_DEPLOY_PIN_COMMIT', 'GUILDWISE_ALLOW_UNSIGNED_FROM', 'GUILDWISE_WITH_YTDLP', 'GUILDWISE_WITH_PLAYWRIGHT_BROWSER','GUILDWISE_SKIP_CLAUDE_INSTALL', 'GUILDWISE_DEVOPS_REQUESTS', 'GUILDWISE_ALLOW_SCRIPTS', 'GUILDWISE_WSL_DISTRO_NAME', 'GUILDWISE_NEW_WORKSTATION')
 
+# App mode (--app-phase=...): the Guildwise app runs a phase unelevated in a hidden window and reads one GWAPP line per
+# event from stdout. In the terminal nothing below prints such a line.
+$script:AppMode = $false
+function Write-AppEvent([hashtable]$E) {
+  if ($script:AppMode) { [Console]::Out.WriteLine('GWAPP ' + ($E | ConvertTo-Json -Compress -Depth 5)) }
+}
+# The terminal waits for Enter before its window closes; the app's hidden window has nobody to press it.
+function Wait-Close {
+  if (-not $script:AppMode) { Read-Host 'Press Enter to close this window' | Out-Null }
+}
+
 function Write-Info([string]$Text) { Write-Host "    $Text" -ForegroundColor DarkGray }
 function Write-Good([string]$Text) { Write-Host "    [ok] $Text" -ForegroundColor Green }
-function Write-Warn([string]$Text) { Write-Host "    [!]  $Text" -ForegroundColor Yellow }
+function Write-Warn([string]$Text) {
+  Write-Host "    [!]  $Text" -ForegroundColor Yellow
+  Write-AppEvent @{ type = 'step'; step = $script:CurrentStep; status = 'warn'; detail = $Text }
+}
 
 function Send-Report([string]$Step, [string]$Status, [string]$Detail = '', [string]$Reason = '') {
   if (-not $SessionToken) { return }
@@ -51,10 +65,19 @@ function Start-Step([string]$Title) {
   Write-Host ''
   Write-Host ("[{0}/{1}] {2}" -f $script:StepNumber, $script:StepTotal, $Title) -ForegroundColor White
   Send-Report $Title 'start'
+  Write-AppEvent @{ type = 'step'; step = $Title; status = 'start' }
 }
-function Complete-Step([string]$Text) { Write-Good $Text; Send-Report $script:CurrentStep 'ok' $Text }
+function Complete-Step([string]$Text) {
+  Write-Good $Text
+  Send-Report $script:CurrentStep 'ok' $Text
+  Write-AppEvent @{ type = 'step'; step = $script:CurrentStep; status = 'ok'; detail = $Text }
+}
 
 function Stop-Install([string]$What, [string]$Todo = '') {
+  if ($script:AppMode) {
+    Write-AppEvent @{ type = 'failed'; step = $script:CurrentStep; detail = $What; help = $Todo }
+    exit 1
+  }
   Write-Host ''
   Write-Host "[x] $What" -ForegroundColor Red
   if ($Todo) { Write-Host "    $Todo" }
@@ -64,7 +87,7 @@ function Stop-Install([string]$What, [string]$Todo = '') {
   Write-Host "$AppName did not finish. Nothing is broken: run the same command again and it carries on where it stopped."
   Write-Host "  Help:        $ServerUrl/help#install-troubleshooting"
   Write-Host "  Contact us:  $ServerUrl/contact?from=installer"
-  Read-Host 'Press Enter to close this window' | Out-Null
+  Wait-Close
   exit 1
 }
 
@@ -135,6 +158,16 @@ function Request-Restart([string]$Reason) {
 }
 
 $WslFeatureNames = @('Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform')
+
+# A Windows feature's state read through Win32_OptionalFeature, which a standard user may read (Get-WindowsOptionalFeature
+# needs administrator rights): 'Enabled', 'Disabled' or 'unknown'. Throws when it cannot be read. The same reading as
+# Get-Virtualization -NoElevation, which keeps its own copy so the terminal path does not change.
+function Get-FeatureStateNoElevation([string]$Name) {
+  $f = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='$Name'" -ErrorAction Stop
+  if ($f -and [int]$f.InstallState -eq 1) { return 'Enabled' }
+  if ($f) { return 'Disabled' }
+  return 'unknown'
+}
 
 # Whether this PC can run the virtual machine WSL2 needs, read from Windows itself (never from wsl.exe: an older wsl.exe
 # looks fine on a PC with virtualization off). 'pass': a hypervisor runs, or the firmware has virtualization on.
@@ -261,7 +294,7 @@ function Show-NeedsYou([string]$Reason) {
           Write-Host $note
           Write-Host '    (copied to the clipboard)' -ForegroundColor DarkGray
           Send-Report 'summary' 'done' 'failed: waiting for an administrator'
-          Read-Host 'Press Enter to close this window' | Out-Null
+          Wait-Close
           exit 0
         }
         try { Start-Process $VirtHelp } catch { Write-Host "    $VirtHelp" }
@@ -270,7 +303,7 @@ function Show-NeedsYou([string]$Reason) {
         Write-Host ''
         Write-Host "Add another computer or a server on $ServerUrl/workstations. You still run everything from this PC's browser."
         Send-Report 'summary' 'done' 'failed: another computer or a server'
-        Read-Host 'Press Enter to close this window' | Out-Null
+        Wait-Close
         exit 0
       }
       3 {
@@ -287,12 +320,16 @@ function Show-NeedsYou([string]$Reason) {
 }
 
 function Stop-Office([string]$What) {
+  if ($script:AppMode) {
+    Write-AppEvent @{ type = 'failed'; step = 'office'; detail = $What; help = $OfficeHelp }
+    exit 1
+  }
   Write-Host ''
   Write-Host "[x] $What" -ForegroundColor Red
   Send-Report 'office' 'fail' $What
   Send-Report 'summary' 'done' "failed: $What"
   Write-Host "    Help: $OfficeHelp"
-  Read-Host 'Press Enter to close this window' | Out-Null
+  Wait-Close
   exit 1
 }
 
@@ -350,7 +387,12 @@ function Install-Office([string]$Reason) {
   Write-Good "Runner $($m.version) is ready"
   # 3. pair in office mode
   $name = if ($DefaultName) { $DefaultName } else { $env:COMPUTERNAME }
-  & $nodeExe $cli pair --server $ServerUrl --code $PairingCode --name $name --office --office-reason $Reason
+  if ($script:AppLinkToken) {
+    # the app's download link token, on stdin only (never on a command line or in the environment)
+    $script:AppLinkToken | & $nodeExe $cli pair --server $ServerUrl --link-token-stdin --name $name --office --office-reason $Reason
+  } else {
+    & $nodeExe $cli pair --server $ServerUrl --code $PairingCode --name $name --office --office-reason $Reason
+  }
   if ($LASTEXITCODE -ne 0) { Send-Report 'office' 'fail' 'This PC did not connect.'; Stop-Office 'This PC did not connect.' }
   Send-Report 'Paired' 'ok' 'office work only'
   # 4. start at sign-in for this user only (HKCU, no administrator rights), and now, never as administrator
@@ -382,7 +424,8 @@ function Install-Office([string]$Reason) {
         Write-Host "$AppName is ready for office work only." -ForegroundColor Green
         Write-Host "  Open $ServerUrl/workstations and meet your office agent."
         Write-Host '  Code projects need the Linux feature: run the same command again once it can run on this PC.'
-        Read-Host 'Press Enter to close this window' | Out-Null
+        Write-AppEvent @{ type = 'done'; detail = 'office' }
+        Wait-Close
         return
       }
     } catch { }
@@ -659,17 +702,135 @@ function Install-DedicatedDistro {
 
   Start-Step 'Finishing'
   Complete-Step "The runner runs in $DedicatedDistro and starts when you sign in to Windows"
+  if ($script:AppMode) {
+    Write-AppEvent @{ type = 'done'; detail = $DedicatedDistro }
+    exit 0
+  }
   Write-Host ''
   Write-Host "$AppName is ready." -ForegroundColor Green
   Write-Host "  Open $ServerUrl/workstations to see this PC, then hire an agent onto it."
   Write-Host "  The runner works only in its own clones inside $DedicatedDistro; you get its work through git."
   Write-Host "  The runner has no sudo inside $DedicatedDistro; its Docker is its own rootless engine there (not Docker Desktop)."
   Write-Host '  Run the same command again any time to upgrade or repair.'
-  Read-Host 'Press Enter to close this window' | Out-Null
+  Wait-Close
   exit 0
 }
 
+# ---- app mode: what the Guildwise app runs, unelevated and hidden (the terminal path below does not use it) ----------------
+# The one step that needs administrator rights (the Windows features and the WSL package) is the app's own elevated
+# helper, asked once. Nothing here elevates, restarts Windows, asks a question or waits for Enter.
+
+# A restart Windows itself is waiting for (component servicing).
+function Test-RebootPending {
+  return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
+}
+# This user's WSL distributions, read from the registry (no wsl.exe: it may not be there yet, and must not be started).
+function Get-DistrosFromRegistry {
+  $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+  return @(Get-ChildItem -Path $lxss -ErrorAction SilentlyContinue | ForEach-Object {
+      [string](Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).DistributionName
+    } | Where-Object { $_ })
+}
+function Get-FreeGb([string]$Drive) {
+  try {
+    $d = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$Drive'" -ErrorAction Stop
+    return [math]::Round($d.FreeSpace / 1GB)
+  } catch { return 0 }
+}
+# A runner the terminal installer put in the user's own Ubuntu before 2.0: its keep-alive task is ours and names that
+# distribution. Returns the distribution's name, or ''. Reads only (Get-ScheduledTask needs no administrator rights).
+function Get-OlderRunnerDistro([string[]]$Distros) {
+  foreach ($d in @($Distros | Where-Object { $_ -like 'Ubuntu*' })) {
+    foreach ($t in @($RunnerTaskName, $OldTaskName)) {
+      $task = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+      if ($task -and (Test-OurKeepAliveTask $task $d)) { return $d }
+    }
+  }
+  return ''
+}
+
+# Facts about this PC, read only: no wsl.exe, nothing changed, nothing sent.
+function Invoke-AppPreflight {
+  $script:CurrentStep = 'computer'
+  $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction SilentlyContinue
+  $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+  $csp = Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction SilentlyContinue
+  $cpu = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue)[0]
+  $virt = Get-Virtualization -NoElevation
+  $feat = @{}
+  foreach ($n in $WslFeatureNames) {
+    $feat[$n] = try { Get-FeatureStateNoElevation $n } catch { 'unknown' }
+  }
+  $wslExe = Join-Path $env:ProgramFiles 'WSL\wsl.exe'
+  $wslVer = if (Test-Path $wslExe) { [string](Get-Item $wslExe).VersionInfo.ProductVersion } else { '' }
+  $distros = @(Get-DistrosFromRegistry)
+  $memory = if ($cs) { [math]::Round($cs.TotalPhysicalMemory / 1GB) } else { 0 }
+  Write-AppEvent @{
+    type = 'facts'; build = [int][Environment]::OSVersion.Version.Build; caption = [string]$os.Caption
+    memoryGb = [int]$memory; freeGb = [int](Get-FreeGb $env:SystemDrive)
+    maker = [string]$cs.Manufacturer; model = [string]$cs.Model; modelName = [string]$csp.Version
+    cpuVendor = [string]$cpu.Manufacturer; arch = [string]$env:PROCESSOR_ARCHITECTURE
+    canElevate = [bool](Test-CanElevate); elevated = [bool](Test-Admin)
+    virtualization = [string]$virt.State; virtualizationDetail = [string]$virt.Detail
+    features = $feat; wslPackage = $wslVer; rebootPending = [bool](Test-RebootPending)
+    distros = $distros; dedicated = [bool]($distros -contains $DedicatedDistro)
+    olderRunner = [string](Get-OlderRunnerDistro $distros); officeAvailable = [bool](Test-OfficeAvailable)
+    bootTime = [string](Get-BootTime)
+  }
+}
+
+# After the app's elevated helper (or with WSL already there): the runner's own distribution, as this user. An existing
+# guildwise-runner is reused; the user's own distributions are left alone.
+function Invoke-AppContinue {
+  $script:StepTotal = 1
+  Start-Step 'Checking WSL2'
+  $vmp = try { Get-FeatureStateNoElevation 'VirtualMachinePlatform' } catch { 'unknown' }
+  $null = & wsl.exe --status 2>&1
+  if ($LASTEXITCODE -ne 0 -or $vmp -ne 'Enabled') {
+    Stop-Install 'Windows did not finish turning on the Linux feature.' "$ServerUrl/help/install-troubleshooting#windows-restart"
+  }
+  $virt = Get-Virtualization -NoElevation
+  $script:VirtState = $virt.State
+  if ($virt.State -eq 'off') {
+    Stop-Install "WSL2 cannot run: virtualization is off in the BIOS/UEFI of this PC. ($($virt.Detail))" $VirtHelp
+  }
+  & wsl.exe --set-default-version 2 2>&1 | Out-Null
+  Complete-Step 'WSL2 is on'
+  try { Invoke-WebRequest -UseBasicParsing -Uri $LinuxScriptUrl -OutFile $LinuxScriptPath -ErrorAction Stop }
+  catch { Stop-Install "Could not download the Linux installer from $ServerUrl." 'Check that this PC can open the address in a browser, then try again.' }
+  Install-DedicatedDistro
+}
+
+# Office work only, chosen in the app (fr-09 or fr-10). The app writes its download link token to stdin; it pairs
+# through the runner's stdin as well.
+function Invoke-AppOffice([string]$Reason) {
+  if ($Reason -notin @('no_admin', 'virtualization_off', 'linux_feature_failed')) {
+    Stop-Office 'The app did not say why office work only was chosen.'
+  }
+  if (-not (Test-OfficeAvailable)) { Stop-Office "This server's runner release cannot install office work only yet." }
+  $script:AppLinkToken = ([string][Console]::In.ReadLine()).Trim()
+  if ($script:AppLinkToken -notmatch '^gwpl_[A-Za-z0-9_-]{40,64}$') { Stop-Office 'This PC did not connect.' }
+  Install-Office $Reason
+}
+
 trap { Stop-Install "Unexpected problem: $($_.Exception.Message)" 'Run the command again; if it repeats, contact us.' }
+
+# App mode: the Guildwise app runs one of these phases unelevated with a hidden window; the terminal path below is unchanged.
+$AppPhase = ''
+$AppOfficeReason = ''
+foreach ($a in $args) {
+  if ([string]$a -match '^--app-phase=(preflight|continue|office)$') { $AppPhase = $Matches[1] }
+  elseif ([string]$a -match '^--office-reason=([a-z_]+)$') { $AppOfficeReason = $Matches[1] }
+}
+if ($AppPhase) {
+  $script:AppMode = $true
+  New-Item -ItemType Directory -Path $WorkDir -Force -ErrorAction Stop | Out-Null
+  switch ($AppPhase) {
+    'preflight' { Invoke-AppPreflight; exit 0 }
+    'continue' { Invoke-AppContinue; exit 0 }
+    'office' { Invoke-AppOffice $AppOfficeReason; exit 0 }
+  }
+}
 
 # ---- 0. administrator rights, and keep a copy of ourselves for the restart --------------------------------------------
 New-Item -ItemType Directory -Path $WorkDir -Force -ErrorAction Stop | Out-Null

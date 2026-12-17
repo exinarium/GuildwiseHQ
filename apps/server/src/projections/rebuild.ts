@@ -114,6 +114,12 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     table: 'project_plan_drafts',
     restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
   },
+  // What a runner found when it read a repository (migration 3052): operational, written by the runner's answer.
+  {
+    table: 'repo_inspections',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users) AND workstation_id IN (SELECT id FROM workstations)',
+  },
 ];
 
 /**

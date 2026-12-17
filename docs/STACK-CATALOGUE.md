@@ -19,6 +19,10 @@ does not replace it. A starter is a framework on a runtime.
   starter is installed with those same steps.
 - `identifyStarters(view)` (`toolchain/detect.ts`) tells which starter a repository was made from, with the declarative
   `identify` rules. It adds to `detectStacks`; it changes nothing there.
+- Bringing in existing code (`repo.inspect`, see `RUNNER.md`) uses only these two: `detectStacks` for the runtimes and
+  `identifyStarters` for the framework name, accepted only when the starter's `identify.runtime` was also detected. A
+  stack added here or in `stacks.ts` is recognised there without other changes. A `StackSpec` with `role: 'support'`
+  (Docker, Playwright) adds tools but never makes a repository recognised on its own.
 - The tool pins here are the versions the starter was verified with. Where `pins.ts` names the same tool (uv), a runner
   test requires the two to be equal.
 
@@ -33,7 +37,7 @@ does not replace it. A starter is a framework on a runtime.
 | `tools` | `{ tool, name, version }`: the runner tool id, the shown name and an exact version (`22.23.5`; no range, no `latest`). Empty only for `empty`. |
 | `create.steps` | Argument lists, never a shell string. `run` steps (`argv`, `cwd`: `parent` or `project`, optional `env`) and `write` steps (a file in the project). Placeholders: `{name}` the project folder, `{port}`. Every prompt is answered by flags. |
 | `create.pins` | The package versions the steps pin; each must appear in the command (`pkg@1.2.3`, `pkg==1.2.3`, `pkg=1.2.3` or `-v 1.2.3`). |
-| `identify` | `runtime` (a `STACKS` id) and `allOf` rules: `file` (glob; a pattern without `/` matches the file name up to three folders down), `contains` (a file with a text), `dependency` (a name in `package.json`, `pyproject.toml`, `Gemfile`, `composer.json` or `go.mod`), `empty`. All rules must hold. |
+| `identify` | `runtime` (a `STACKS` id) and `allOf` rules: `file` (glob; a pattern without `/` matches the file name up to three folders down), `contains` (a file with a text), `dependency` (a name in `package.json`, `pyproject.toml`, `Gemfile`, `composer.json` or `go.mod`; a `pyproject.toml` rule also holds when the name is in `requirements.txt`), `empty`. All rules must hold. |
 | `start` | `http` (command, `{port}`, path, status 200, seconds to wait), `process` (still alive after N seconds) or `none` (the empty repository). |
 
 `commandText(steps)` writes the create command for a person to read; it is derived from the steps and never stored twice.

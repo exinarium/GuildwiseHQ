@@ -20,6 +20,7 @@ import { writeResearchIndex } from '../commands/convert.ts';
 import { onMergeLanded, seedProjectGraphsOfProject } from '../commands/graph.ts';
 import { dispatchOrgGraph } from '../commands/org-graph.ts';
 import { failPlanDraftsOffline } from '../commands/project-plan.ts';
+import { failInspectionsOfWorkstation } from '../commands/repo-inspections.ts';
 import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
@@ -152,6 +153,7 @@ export class RunnerGateway {
       const gone = conn as RunnerConn | null;
       if (gone) void ctx.services.webhookRelay.disconnected(gone);
       if (gone) ctx.services.commitProbe.onDisconnect(gone.workstationId);
+      if (gone) void failInspectionsOfWorkstation(ctx, gone.workstationId).catch(() => undefined);
       if (gone) ctx.services.ciSourceRead.onDisconnect(gone.workstationId);
       if (gone) ctx.services.ciLog.onDisconnect(gone.workstationId);
       if (gone) ctx.services.storage.onDisconnect(gone.workstationId);
