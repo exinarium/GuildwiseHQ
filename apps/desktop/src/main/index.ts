@@ -31,9 +31,9 @@ import {
 } from '../core/link-pairing.ts';
 import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState } from '../core/service.ts';
 import { trayModel } from '../core/tray-model.ts';
+import { DESKTOP_VERSION } from '../core/update/trust.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import { WORDS } from '../core/words.ts';
-import { DESKTOP_VERSION } from '../core/update/trust.ts';
 import { startUpdates } from './updates.ts';
 
 const os: OsKind =

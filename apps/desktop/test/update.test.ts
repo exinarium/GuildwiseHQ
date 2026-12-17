@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { type DesktopFile, type DesktopReleaseManifest, desktopTrustedComment } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { minisign, TEST_PUBKEY } from '../../server/test/helpers/signed-release.ts';
+import { trayModel } from '../src/core/tray-model.ts';
 import { linuxApply, MAC_SWAP_SCRIPT, macApply, windowsApply } from '../src/core/update/apply.ts';
 import { type Fetch, fetchSignedManifest } from '../src/core/update/check.ts';
 import { downloadUpdate, sha256OfFile } from '../src/core/update/download.ts';
@@ -26,7 +27,6 @@ import {
 } from '../src/core/update/state.ts';
 import { desktopReleasePubkey } from '../src/core/update/trust.ts';
 import { autoApplyDue, firstCheckDelayMs, nextCheckDelayMs, Updater } from '../src/core/update/updater.ts';
-import { trayModel } from '../src/core/tray-model.ts';
 import { updateWords, WORDS } from '../src/core/words.ts';
 
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');

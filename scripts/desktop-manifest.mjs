@@ -12,11 +12,26 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const PATTERNS = [
-  [/^Guildwise-Setup-(.+)-(x64|arm64)\.exe$/, (m) => ({ os: 'windows', arch: m[2], kind: 'nsis', role: 'both' })],
-  [/^Guildwise-(.+)-universal\.dmg$/, () => ({ os: 'macos', arch: 'universal', kind: 'dmg', role: 'download' })],
-  [/^Guildwise-(.+)-universal-mac\.zip$/, () => ({ os: 'macos', arch: 'universal', kind: 'mac-zip', role: 'update' })],
-  [/^guildwise_(.+)_(amd64|arm64)\.deb$/, (m) => ({ os: 'linux', arch: m[2] === 'amd64' ? 'x64' : 'arm64', kind: 'deb', role: 'both' })],
-  [/^guildwise-(.+)\.(x86_64|aarch64)\.rpm$/, (m) => ({ os: 'linux', arch: m[2] === 'x86_64' ? 'x64' : 'arm64', kind: 'rpm', role: 'both' })],
+  [
+    /^Guildwise-Setup-(.+)-(x64|arm64)\.exe$/,
+    (m) => ({ os: 'windows', arch: m[2], kind: 'nsis', role: 'both' }),
+  ],
+  [
+    /^Guildwise-(.+)-universal\.dmg$/,
+    () => ({ os: 'macos', arch: 'universal', kind: 'dmg', role: 'download' }),
+  ],
+  [
+    /^Guildwise-(.+)-universal-mac\.zip$/,
+    () => ({ os: 'macos', arch: 'universal', kind: 'mac-zip', role: 'update' }),
+  ],
+  [
+    /^guildwise_(.+)_(amd64|arm64)\.deb$/,
+    (m) => ({ os: 'linux', arch: m[2] === 'amd64' ? 'x64' : 'arm64', kind: 'deb', role: 'both' }),
+  ],
+  [
+    /^guildwise-(.+)\.(x86_64|aarch64)\.rpm$/,
+    (m) => ({ os: 'linux', arch: m[2] === 'x86_64' ? 'x64' : 'arm64', kind: 'rpm', role: 'both' }),
+  ],
 ];
 
 export function describeFile(name) {
@@ -29,7 +44,9 @@ export function describeFile(name) {
 
 export function buildManifest(dir, version, { requireSigned = false, now = new Date() } = {}) {
   const files = [];
-  for (const meta of readdirSync(dir).filter((n) => n.endsWith('.meta.json')).sort()) {
+  for (const meta of readdirSync(dir)
+    .filter((n) => n.endsWith('.meta.json'))
+    .sort()) {
     const { name, signed } = JSON.parse(readFileSync(join(dir, meta), 'utf8'));
     const d = describeFile(name);
     if (!d) throw new Error(`${name}: not a desktop package name`);
@@ -47,7 +64,9 @@ export function buildManifest(dir, version, { requireSigned = false, now = new D
   if (!files.length) throw new Error(`no packages in ${dir}`);
   const unsigned = files.filter((f) => f.os !== 'linux' && !f.signed);
   if (requireSigned && unsigned.length)
-    throw new Error(`a release needs signed Windows and macOS files; unsigned: ${unsigned.map((f) => f.name).join(', ')}`);
+    throw new Error(
+      `a release needs signed Windows and macOS files; unsigned: ${unsigned.map((f) => f.name).join(', ')}`,
+    );
   return { product: 'guildwise-desktop', version, releasedAt: now.toISOString(), files };
 }
 

@@ -1,15 +1,15 @@
 import { createReadStream, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  CreateDesktopLinkRequestSchema,
+  CreateInstallerRequestSchema,
   DESKTOP_MANIFEST_FILE,
   DESKTOP_MINISIG_FILE,
   DESKTOP_SHA256SUMS_FILE,
   DESKTOP_UPDATES_PAUSED_HEADER,
-  desktopSha256Sums,
-  CreateDesktopLinkRequestSchema,
-  CreateInstallerRequestSchema,
   DesktopLinkSessionSchema,
   DesktopReleaseResponseSchema,
+  desktopSha256Sums,
   IdParamsSchema,
   InstallerOsSchema,
   InstallerProgressRequestSchema,
