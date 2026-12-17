@@ -3,38 +3,53 @@ import { useParams } from 'react-router';
 import { useBootstrapJob } from '../../api/queries/bootstrap.ts';
 import { BootstrapStepList } from '../../components/bootstrap/BootstrapStepList.tsx';
 import { StarterCopyAddress } from '../../components/copy-address/CopyAddress.tsx';
-import { ButtonLink, ErrorBox, PageSkeleton } from '../../components/ui.tsx';
+import { ButtonLink, ErrorBox, Skeleton } from '../../components/ui.tsx';
 
 /** "Setting up {project}" (boards np-06 and np-07), and the ready page (np-08) once the job is done. */
 export function SettingUp() {
   const { jobId = '' } = useParams();
   const job = useBootstrapJob(jobId);
-  if (job.isPending) return <PageSkeleton label="Loading" />;
-  if (job.isError) return <ErrorBox error={job.error} onRetry={() => void job.refetch()} />;
+  // a failed poll keeps the last good job on screen; the next poll recovers
+  if (job.isError && !job.data) return <ErrorBox error={job.error} onRetry={() => void job.refetch()} />;
+  if (!job.data) return <SettingUpView />;
   return job.data.state === 'done' ? <SetupReady job={job.data} /> : <SettingUpView job={job.data} />;
 }
 
-export function SettingUpView({ job }: { job: BootstrapJobDto }) {
+/** The page frame; without a job (still loading) the title is a placeholder and every line is drawn empty. */
+export function SettingUpView({ job }: { job?: BootstrapJobDto }) {
+  const doneCount = job?.doneCount ?? 0;
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4" data-testid="setting-up">
-      <h1 className="text-xl font-semibold">{BOOTSTRAP_WORDS.pageTitle(job.projectName)}</h1>
-      <p className="text-muted">{BOOTSTRAP_WORDS.lead}</p>
-      <div
-        role="progressbar"
-        aria-label="Setup"
-        aria-valuemin={0}
-        aria-valuemax={8}
-        aria-valuenow={job.doneCount}
-        className="h-2 rounded-full bg-sunken"
-      >
-        <div className="h-2 rounded-full bg-brand" style={{ width: `${(job.doneCount / 8) * 100}%` }} />
-      </div>
-      <BootstrapStepList job={job} />
-      <div>
-        <ButtonLink to="/" variant="ghost">
+      <div className="flex justify-end">
+        <ButtonLink to="/" variant="ghost" size="sm" data-testid="setup-save-close">
           {BOOTSTRAP_WORDS.saveAndClose}
         </ButtonLink>
       </div>
+      {job ? (
+        <h1 id="setup-title" className="text-2xl font-semibold">
+          {BOOTSTRAP_WORDS.pageTitle(job.projectName)}
+        </h1>
+      ) : (
+        <div role="status">
+          <span className="sr-only">Loading...</span>
+          <Skeleton className="h-7 w-64" />
+        </div>
+      )}
+      <p className="text-muted">{BOOTSTRAP_WORDS.lead}</p>
+      <section className="rounded-card border border-line bg-surface p-4">
+        <div
+          role="progressbar"
+          aria-labelledby={job ? 'setup-title' : undefined}
+          aria-valuemin={0}
+          aria-valuemax={8}
+          aria-valuenow={doneCount}
+          aria-valuetext={BOOTSTRAP_WORDS.homeProgress(doneCount)}
+          className="h-1.5 rounded-full bg-sunken"
+        >
+          <div className="h-1.5 rounded-full bg-brand" style={{ width: `${(doneCount / 8) * 100}%` }} />
+        </div>
+        <BootstrapStepList job={job} />
+      </section>
     </div>
   );
 }
