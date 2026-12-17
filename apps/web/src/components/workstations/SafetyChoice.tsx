@@ -95,10 +95,13 @@ export function SafetyChoice({
   workstationId,
   name,
   online,
+  summary = true,
 }: {
   workstationId: string;
   name: string;
   online: boolean;
+  /** false: only the "Safety settings" button and its sheet (Settings > Computers shows the preset in its own row). */
+  summary?: boolean;
 }) {
   const q = useWorkstationSafety(workstationId);
   const req = useRequestSafetyChange(workstationId);
@@ -114,27 +117,41 @@ export function SafetyChoice({
     req.reset();
   };
 
-  if (q.isPending) return <ListSkeleton rows={1} />;
+  if (q.isPending)
+    return summary ? (
+      <ListSkeleton rows={1} />
+    ) : (
+      <Button variant="secondary" size="sm" disabled>
+        {W.settingsButton}
+      </Button>
+    );
   if (q.isError) return <Callout tone="danger">{errorMessage(q.error)}</Callout>;
 
   const change = state ? changeOf(state, picked, edits) : null;
   const send = () => {
     if (change) req.mutate(change, { onSuccess: () => setEdits({}) });
   };
+  const button = (
+    <Button variant="secondary" size={summary ? 'md' : 'sm'} disabled={!state} onClick={() => setOpen(true)}>
+      {W.settingsButton}
+    </Button>
+  );
 
   return (
-    <section data-testid="safety-settings" className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <p className="font-medium">{W.settingsRow}</p>
-          <p className="text-sm text-muted" data-testid="safety-summary">
-            {state ? safetySettingsValue(state.preset) : S.empty(name)}
-          </p>
+    <section data-testid="safety-settings" className={summary ? 'space-y-2' : 'contents'}>
+      {summary ? (
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="font-medium">{W.settingsRow}</p>
+            <p className="text-sm text-muted" data-testid="safety-summary">
+              {state ? safetySettingsValue(state.preset) : S.empty(name)}
+            </p>
+          </div>
+          {button}
         </div>
-        <Button variant="secondary" disabled={!state} onClick={() => setOpen(true)}>
-          {W.settingsButton}
-        </Button>
-      </div>
+      ) : (
+        button
+      )}
       <Dialog
         open={open}
         onOpenChange={(o) => {

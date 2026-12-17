@@ -76,13 +76,15 @@ describe('A6: the runner applies an approved safety.request', () => {
     const { m, store, sent, run, result } = await runnerOn();
     const base = safetyHash(store.get());
     const original = PolicyStore.prototype.update;
-    const spy = vi
-      .spyOn(PolicyStore.prototype, 'update')
-      .mockImplementationOnce(function (this: PolicyStore, change, opts) {
-        // the terminal writes after the runner started on the request and before its own write
-        original.call(new PolicyStore(dirname(m.file)), (p) => ({ ...p, deploy: 'off' }));
-        return original.call(this, change, opts);
-      });
+    const spy = vi.spyOn(PolicyStore.prototype, 'update').mockImplementationOnce(function (
+      this: PolicyStore,
+      change,
+      opts,
+    ) {
+      // the terminal writes after the runner started on the request and before its own write
+      original.call(new PolicyStore(dirname(m.file)), (p) => ({ ...p, deploy: 'off' }));
+      return original.call(this, change, opts);
+    });
     try {
       await run({ change: { kind: 'preset', preset: 'balanced' }, requestedBy: 'Sam', base });
     } finally {

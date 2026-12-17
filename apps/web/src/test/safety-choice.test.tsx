@@ -1,9 +1,17 @@
-import { SAFETY_STATE_WORDS, type SafetyState } from '@aom/shared';
+import {
+  type HealthComputer,
+  type OrgHealthResponse,
+  SAFETY_STATE_WORDS,
+  type SafetyState,
+} from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeOf, SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
+import { SettingsComputers } from '../pages/settings/SettingsComputers.tsx';
+import { SettingsLayout } from '../pages/settings/SettingsLayout.tsx';
 
 const WS = '0192f3a0-0000-7000-8000-000000000001';
 const ORG = '0192f3a0-0000-7000-8000-000000000009';
@@ -36,6 +44,27 @@ const STATE: SafetyState = {
   },
 };
 
+const computer = (over: Partial<HealthComputer> = {}): HealthComputer => ({
+  id: WS,
+  name: 'devbox',
+  platform: 'linux',
+  mine: true,
+  canManage: true,
+  ownerName: 'Mia',
+  cloudKind: null,
+  connected: true,
+  lastSeenAt: new Date().toISOString(),
+  runnerVersion: '1.12.0',
+  preflight: null,
+  preflightSupport: 'yes',
+  check: { state: 'idle', requestedAt: null },
+  agentsWorking: 0,
+  agentCount: 0,
+  waiting: null,
+  ...over,
+});
+let health: OrgHealthResponse = { computers: [computer()], devices: { phones: 0, watches: 0 } };
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const fetchMock = vi.fn();
@@ -44,6 +73,7 @@ let post: () => Response;
 const posts: unknown[] = [];
 beforeEach(() => {
   safety = { state: STATE, request: null };
+  health = { computers: [computer()], devices: { phones: 0, watches: 0 } };
   post = () => json({ id: '0192f3a0-0000-7000-8000-0000000000aa', commandId: 'c' }, 202);
   posts.length = 0;
   fetchMock.mockReset();
@@ -53,6 +83,7 @@ beforeEach(() => {
       return post();
     }
     if (String(url).endsWith('/safety')) return json(safety);
+    if (String(url).includes('/org/health')) return json(health);
     return json({}, 404);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -188,5 +219,62 @@ describe('Settings, Computers: the safety settings of a computer', () => {
   it('a click on the preset the computer already has, or an edit back to the same value, changes nothing', () => {
     expect(changeOf(STATE, 'strict', {})).toBeNull();
     expect(changeOf(STATE, null, { deploy: 'ask', helpers: { [ORG]: false } })).toBeNull();
+  });
+});
+
+const renderComputers = () =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}
+    >
+      <MemoryRouter initialEntries={['/settings/computers']}>
+        <Routes>
+          <Route path="/settings" element={<SettingsLayout />}>
+            <Route path="computers" element={<SettingsComputers />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+describe('Settings > Computers page (board s-03)', () => {
+  it('shows "Careful by default" with the preset, and Safety settings opens the twelve settings', async () => {
+    renderComputers();
+    const card = await screen.findByTestId(`computer-${WS}`);
+    const row = await within(card).findByTestId(`safety-preset-${WS}`);
+    await waitFor(() => expect(row.textContent).toBe('Careful by defaultStrict · 12 settings'));
+    await userEvent.click(within(card).getByRole('button', { name: 'Safety settings' }));
+    const d = screen.getByRole('dialog');
+    expect(within(d).getAllByRole('row')).toHaveLength(12);
+    // nothing is chosen when the sheet opens, and nothing was asked
+    for (const name of [/Balanced/, /Strict/])
+      expect(within(d).getByRole('button', { name }).getAttribute('aria-pressed')).toBe('false');
+    expect(posts).toHaveLength(0);
+    // the old link to the approvals page is replaced by the sheet
+    expect(within(card).queryByRole('link', { name: 'Safety settings' })).toBeNull();
+  });
+
+  it('shows the empty state while the computer has not reported its settings', async () => {
+    safety = { state: null, request: null };
+    renderComputers();
+    const card = await screen.findByTestId(`computer-${WS}`);
+    const row = await within(card).findByTestId(`safety-preset-${WS}`);
+    await waitFor(() => expect(row.textContent).toContain(SAFETY_STATE_WORDS.empty('devbox')));
+    await waitFor(() =>
+      expect(
+        (within(card).getByRole('button', { name: 'Safety settings' }) as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+  });
+
+  it("someone else's computer keeps the link to its approvals and does not ask for its settings", async () => {
+    health = { computers: [computer({ mine: false })], devices: { phones: 0, watches: 0 } };
+    renderComputers();
+    const card = await screen.findByTestId(`computer-${WS}`);
+    expect(within(card).getByRole('link', { name: 'Safety settings' }).getAttribute('href')).toBe(
+      `/workstations/${WS}/approvals`,
+    );
+    expect(within(card).queryByTestId(`safety-preset-${WS}`)).toBeNull();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/safety'))).toBe(false);
   });
 });
