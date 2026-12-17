@@ -222,6 +222,8 @@ export async function appInstallerScript(
         ...params,
         scriptUrl: `${origin}/install/app/windows.ps1`,
         linuxScriptUrl: `${origin}/install/app/linux.sh`,
+        // office work only from the app (fr-09/fr-10) needs the same pinned Node as the terminal script
+        officeNode: OFFICE_NODE_PINS,
       }),
       fileName: scriptFileName('windows'),
     };
