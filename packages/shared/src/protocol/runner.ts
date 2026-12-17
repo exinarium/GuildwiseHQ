@@ -124,6 +124,7 @@ import {
 import { PrivateEndpointsSetSchema } from '../models/private-endpoints.ts';
 import { BaTaskShiftSchema, BranchCheckMergedPayloadSchema } from '../phases/index.ts';
 import { PreflightReportSchema } from '../preflight/index.ts';
+import { RepoInspectPayloadSchema } from '../projects/repo-inspection.ts';
 import { LocalTestServiceSchema } from '../projects/test-services.ts';
 import { RELAY_BODY_HARD_MAX_BYTES, RELAY_RESPONSE_MAX_BYTES, RelayKindSchema } from '../relay/index.ts';
 import { ReleaseDocsPrepPayloadSchema } from '../release/docs-prep-dto.ts';
@@ -1529,6 +1530,7 @@ export const RunnerCommandNameSchema = z.enum([
   'env.secret.clear',
   'git.status',
   'forge.repos',
+  'repo.inspect',
   'git.ssh',
   'github.access',
   'repo.access',
@@ -1538,6 +1540,9 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.commit_status',
   'repo.list_merged_prs',
   'pr_review.run',
+  /** Draft a project plan with Ada's model; payloads in projects/plan-run.ts (kept apart: no import cycle). */
+  'project.plan',
+  'project.plan.cancel',
   'pr_review.cancel',
   'devops.cancel',
   /** A DevOps request reached a terminal status: stop and remove the containers it started. */
@@ -1681,6 +1686,7 @@ export const CommandPayloadSchemas = {
   'env.secret.clear': EnvSecretClearPayloadSchema,
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
+  'repo.inspect': RepoInspectPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
   'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,

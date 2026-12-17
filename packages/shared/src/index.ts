@@ -1,5 +1,6 @@
 export * from './accounts/provider-accounts.ts';
 export * from './agent-ux/index.ts';
+export * from './ai-plans/index.ts';
 export * from './api/index.ts';
 export * from './apps/index.ts';
 export * from './attachments/index.ts';

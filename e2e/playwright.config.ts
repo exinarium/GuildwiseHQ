@@ -97,6 +97,10 @@ const config = defineConfig({
     { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
     { name: 'public-analytics', testMatch: 'public-analytics.spec.ts' },
     { name: 'crews', testMatch: 'crews.spec.ts', dependencies: ['auth'] },
+    // A project from one sentence (2.0 B4): its own user, organization with its CEO, and a paired mock runner.
+    { name: 'project-plan', testMatch: 'project-plan.spec.ts', dependencies: ['ceo-chat'] },
+    // Bring in existing code (2.0 B6): its own user and paired mock runner with three sample clones under its own repo root.
+    { name: 'bring-in-existing-code', testMatch: 'bring-in-existing-code.spec.ts', dependencies: ['auth'] },
     { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },

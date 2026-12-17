@@ -8,6 +8,8 @@ import {
   DESKTOP_SHA256SUMS_FILE,
   DESKTOP_UPDATES_PAUSED_HEADER,
   DesktopLinkSessionSchema,
+  DesktopProgressRequestSchema,
+  DesktopProgressResponseSchema,
   DesktopReleaseResponseSchema,
   desktopSha256Sums,
   IdParamsSchema,
@@ -24,7 +26,7 @@ import { z } from 'zod';
 import { requireUser } from '../auth/guards.ts';
 import { securitySetting } from '../auth/security-settings.ts';
 import { requireStepUp } from '../auth/step-up.ts';
-import { createDesktopLink, noteDesktopDownload } from '../commands/desktop-link.ts';
+import { createDesktopLink, noteDesktopDownload, recordDesktopProgress } from '../commands/desktop-link.ts';
 import {
   appInstallerScript,
   createInstallerSession,
@@ -265,6 +267,22 @@ export function installerRoutes(ctx: Ctx) {
       async (req) => {
         if (!(await recordInstallerProgress(ctx, req.params.token, req.body))) throw notFound();
         return { ok: true };
+      },
+    );
+
+    // Windows setup in the desktop app reports with the download link's token (Bearer, never in the URL, not spent).
+    app.post(
+      '/desktop/progress',
+      {
+        schema: { body: DesktopProgressRequestSchema },
+        config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+      },
+      async (req) => {
+        const auth = String(req.headers.authorization ?? '');
+        const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+        const r = token ? await recordDesktopProgress(ctx, token, req.body) : null;
+        if (!r) throw notFound();
+        return DesktopProgressResponseSchema.parse({ ok: true, guideSent: r.guideSent });
       },
     );
 

@@ -521,6 +521,71 @@ function makeLog(deps: EnsureDeps): { log: (line: string) => void; logTail: stri
 type Run = { name: string; localPath: string; detections: Detection[]; remote: string; projectPath: string };
 type Tables = { stacks: typeof STACKS; tools: Record<string, ToolSpec> };
 
+/**
+ * The tools the detected stacks need (tool id -> spec, merged params, first stack). Two detections asking for different
+ * versions of one tool: the higher one wins. Adds to `into` when given.
+ */
+function toolNeeds(
+  detections: Detection[],
+  tables: Tables,
+  platform: Platform,
+  onlyTools?: readonly string[],
+  into: Map<string, { spec: ToolSpec; params: Params; stack: string }> = new Map(),
+) {
+  for (const d of detections) {
+    const stack = tables.stacks.find((s) => s.id === d.id);
+    for (const toolId of stack?.tools(d, platform) ?? []) {
+      const spec = tables.tools[toolId];
+      if (!spec) continue;
+      if (onlyTools && !onlyTools.includes(toolId)) continue;
+      const seen = into.get(toolId);
+      if (!seen) into.set(toolId, { spec, params: { ...d.params }, stack: d.id });
+      else seen.params = mergeParams(seen.params, d.params);
+    }
+  }
+  return into;
+}
+
+/** One tool of a read-only check: on this computer (`present`) or not (`missing`, with the plain reason). */
+export interface CheckedTool {
+  id: string;
+  name: string;
+  stack: string;
+  state: 'present' | 'missing';
+  version?: string;
+  note?: string;
+}
+
+/**
+ * Which tools the detected stacks need and whether each is on this computer (in the same tool box the agents use).
+ * Read-only: it runs only the tools' own checks and never the installer, a resolver or a dependency step.
+ */
+export async function checkTools(detections: Detection[], deps: EnsureDeps): Promise<CheckedTool[]> {
+  const tables = deps.tables ?? { stacks: STACKS, tools: TOOLS };
+  const out: CheckedTool[] = [];
+  for (const [id, t] of toolNeeds(detections, tables, deps.platform)) {
+    const { spec, params } = t;
+    if (spec.id === PLAYWRIGHT_TOOL_ID) {
+      const r = chromiumRequestFor(params, deps.platform, process.arch);
+      if (r.kind === 'skip') continue;
+      if (r.kind === 'fail') {
+        out.push({ id, name: spec.name, stack: t.stack, state: 'missing', note: r.message.slice(0, 300) });
+        continue;
+      }
+    }
+    const r = await probe(spec, params, deps);
+    out.push({
+      id,
+      name: spec.name,
+      stack: t.stack,
+      state: r.ok ? 'present' : 'missing',
+      ...(r.version ? { version: r.version.slice(0, 60) } : {}),
+      ...(r.ok ? {} : { note: (r.detail ?? r.output).trim().slice(0, 300) || 'not found' }),
+    });
+  }
+  return out;
+}
+
 /** Step 1 of `ensureEnvironment` (read-only): what the repositories use, shared with `planEnvironment`. */
 async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables, log: (l: string) => void) {
   const reports: ToolReport[] = [];
@@ -601,19 +666,8 @@ async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables,
       remote: r.remoteUrlNormalized,
       projectPath: projectDir === repo.localPath ? '.' : relative(repo.localPath, projectDir),
     });
-    for (const d of detections) {
-      stackList.push({ id: d.id, name: d.name, repo: r.name });
-      const stack = tables.stacks.find((s) => s.id === d.id);
-      for (const toolId of stack?.tools(d, deps.platform) ?? []) {
-        const spec = tables.tools[toolId];
-        if (!spec) continue;
-        if (deps.onlyTools && !deps.onlyTools.includes(toolId)) continue;
-        const seen = need.get(toolId);
-        // Two repositories asking for different versions: the higher one wins.
-        if (!seen) need.set(toolId, { spec, params: { ...d.params }, stack: d.id });
-        else seen.params = mergeParams(seen.params, d.params);
-      }
-    }
+    for (const d of detections) stackList.push({ id: d.id, name: d.name, repo: r.name });
+    toolNeeds(detections, tables, deps.platform, deps.onlyTools, need);
   }
 
   for (const toolId of deps.extraTools ?? []) {

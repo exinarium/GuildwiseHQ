@@ -7,6 +7,7 @@ import {
   useInstallerStatus,
 } from '../../api/queries/workstations.ts';
 import { Button, ErrorBox, Spinner } from '../ui.tsx';
+import { DesktopSetupNotice } from './DesktopSetupNotice.tsx';
 import { DESKTOP_WORDS as W } from './desktop-app-words.ts';
 
 const SYSTEMS: InstallerOs[] = ['windows', 'macos', 'linux'];
@@ -96,6 +97,7 @@ export function DesktopAppDownload({
         data-testid="desktop-waiting"
       >
         <h3 className="text-base font-semibold text-fg">{W.waitingTitle}</h3>
+        <DesktopSetupNotice steps={s?.steps ?? []} />
         {s?.downloadedAt && (
           <span className="flex items-center gap-1 text-xs text-ok" data-testid="desktop-downloaded">
             <CircleCheck aria-hidden className="size-4" /> {W.downloaded}

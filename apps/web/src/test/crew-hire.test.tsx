@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CrewHireDialog } from '../components/crew/CrewHireDialog.tsx';
 import { ToastProvider } from '../components/ui.tsx';
+import { fakeAiCapacity } from './ai-capacity-fake.ts';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const USER = ID(1);
@@ -58,6 +59,7 @@ beforeEach(() => {
     if (path === '/api/crews/hire' && method === 'POST')
       return hireResponse ? hireResponse() : json({ crewId: 'product', workstationId: WS, agents: [] }, 201);
     if (path === '/api/workstations') return json({ workstations: stations });
+    if (path === '/api/ai-capacity') return json(fakeAiCapacity(stations as never));
     if (path === '/api/agents') return json({ agents: [] });
     if (path === '/api/projects')
       return json({ projects: [{ id: ID(70), key: 'APP', name: 'App', orgId: USER, orgName: null }] });

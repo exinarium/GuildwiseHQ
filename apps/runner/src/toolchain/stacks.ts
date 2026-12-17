@@ -305,6 +305,7 @@ const node: StackSpec = {
 const playwright: StackSpec = {
   id: 'playwright',
   name: 'Playwright (E2E)',
+  role: 'support',
   detect: detectPlaywright,
   tools: () => ['playwright-chromium'],
 };
@@ -369,6 +370,7 @@ const python: StackSpec = {
 const docker: StackSpec = {
   id: 'docker',
   name: 'Docker',
+  role: 'support',
   detect: (repo) => {
     const f = findFiles(
       repo,

@@ -47,3 +47,11 @@ A named account belongs to one workstation and spends its owner's own key or log
 ## Per project {#projects}
 
 In a project's settings, **Accounts for other providers** (and **Claude account**) choose which account the project's tickets use. If the account is out (usage limit, login or key), the tickets pause, or use the main account if you ticked the fallback box. A notice on your desk says which account needs attention.
+
+## Agents at once {#agents-at-once}
+
+After you sign in, Guildwise shows how many agents your AI plan runs at once (for example **Room for about 3 agents at once**). The number comes from a table per plan that the platform administrator keeps; only the plan name leaves your computer, never a sign-in, token or key. When your computer cannot read the plan, choose it on this screen (**Which Claude plan is this?**). An API key uses the **An API key** row. The same number is on the Team page and the project plan. See [what each plan allows](/ai/plans).
+
+## When the plan runs out {#run-out}
+
+**Wait until it resets.** Agents pause, you get one note. Nothing is charged. The board shows when work resumes, and it resumes by itself.

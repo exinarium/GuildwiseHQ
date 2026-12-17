@@ -34,6 +34,7 @@ const acct = (extra: object = {}) => ({
   source: 'config_dir',
   email: 'teamer@example.test',
   plan: 'claude_max',
+  planFacts: { type: 'max', tier: 'default_claude_max_5x' },
   login: 'ok',
   usage: 'ok',
   ...extra,
@@ -98,6 +99,8 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   await page.goto('/team');
   await page.getByRole('button', { name: 'Hire', exact: true }).first().click();
   const sheet = page.getByRole('form', { name: 'Hire an agent' });
+  const more = sheet.getByText('More roles', { exact: true });
+  if (await more.isVisible()) await more.click();
   // the sheet can re-render right after it opens; retry until the role is really chosen
   const builder = sheet.getByRole('radio', { name: /Builder/ }).first();
   await expect(async () => {
@@ -187,4 +190,53 @@ test('the old way: /agents and the one-agent Hire agent form still work', async 
   await form.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByTestId('agent-Old Way Ollie')).toBeVisible();
   void projectId;
+});
+
+test('AI plan capacity: a known plan shows its number on the Team page and the AI screen, the run-out card explains the pause', async () => {
+  await setRuntimes([acct()]);
+  await page.goto('/team');
+  await expect(page.getByTestId('team-capacity')).toContainText('of 3 seats busy');
+  await page.goto(`/workstations/${workstationId}/integrations`);
+  await expect(page.getByTestId('account-plan-line').first()).toContainText(
+    'Claude Max 5x · 3 agents at once',
+  );
+  await expect(page.getByText('When the plan runs out')).toBeVisible();
+  await expect(page.getByText('Agents pause, you get one note. Nothing is charged.')).toBeVisible();
+});
+
+test('AI plan capacity: an unreadable plan asks for a choice and the number follows it; an API key shows its own row', async () => {
+  await setRuntimes([acct({ plan: 'claude_max', planFacts: { type: 'max' } })]);
+  await page.goto('/team');
+  await expect(page.getByTestId('team-capacity')).toContainText('Not known yet');
+  await expect(
+    page.getByTestId('team-capacity').getByRole('link', { name: 'Choose your plan' }),
+  ).toBeVisible();
+
+  await page.goto(`/workstations/${workstationId}/integrations`);
+  const picker = page.getByTestId('plan-picker');
+  await expect(picker).toContainText('Which Claude plan is this?');
+  await picker.getByRole('radio', { name: /Claude Max 20x/ }).check();
+  await picker.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByTestId('account-plan-line').first()).toContainText(
+    'Claude Max 20x · 3 agents at once',
+  );
+  await page.goto('/team');
+  await expect(page.getByTestId('team-capacity')).toContainText('of 3 seats busy');
+
+  // an API key sign-in reads as the API key row
+  await setRuntimes([acct({ source: 'api_key', plan: undefined, planFacts: { apiKey: true } })]);
+  await page.goto(`/workstations/${workstationId}/integrations`);
+  await expect(page.getByTestId('account-plan-line').first()).toContainText('An API key · 4 agents at once');
+  await page.goto('/team');
+  await expect(page.getByTestId('team-capacity')).toContainText('of 4 seats busy');
+  await setRuntimes([acct()]);
+});
+
+test('AI plan capacity: no sign-in, token or key is kept or returned, only plan names and numbers', async () => {
+  const res = await api.get('/api/ai-capacity');
+  expect(res.status()).toBe(200);
+  const text = await res.text();
+  expect(text).not.toMatch(/token|secret|password|sk-ant|id_token|credentials/i);
+  const body = JSON.parse(text);
+  expect(Object.keys(body)).toContain('accounts');
 });

@@ -2,6 +2,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node
 import {
   type OfficeReason,
   OfficeReasonSchema,
+  PAIRING_LINK_TOKEN_PATTERN,
   type PairingLinkRefusal,
   PairingLinkRefusalSchema,
   type RunnerPairResponse,
@@ -73,6 +74,26 @@ export function parseOfficeFlags(o: {
   const r = OfficeReasonSchema.safeParse(o.officeReason);
   if (!r.success) throw new Error(`--office-reason must be one of ${OfficeReasonSchema.options.join(', ')}`);
   return { reason: r.data };
+}
+
+/**
+ * What `pair` pairs with: the typed `--code`, or a download link's token read from stdin (`--link-token-stdin`, used by
+ * the desktop app's office setup on Windows so the token is never on a command line or in the environment). Exactly
+ * one. The token is checked against its pattern and never repeated in an error.
+ */
+export async function pairCredential(
+  o: { code?: string; linkTokenStdin?: boolean },
+  readLine: () => Promise<string>,
+): Promise<{ code: string } | { linkToken: string }> {
+  if (o.linkTokenStdin) {
+    if (o.code) throw new Error('Use --code or --link-token-stdin, not both.');
+    const token = (await readLine()).trim();
+    if (!PAIRING_LINK_TOKEN_PATTERN.test(token))
+      throw new Error('stdin did not hold a download link token (gwpl_...).');
+    return { linkToken: token };
+  }
+  if (!o.code) throw new Error('Pass --code <code>, or --link-token-stdin with the token on stdin.');
+  return { code: o.code };
 }
 
 /** What a new workstation means, in the words the installer and the CLI show before asking. */

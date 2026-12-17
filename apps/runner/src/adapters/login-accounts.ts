@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
+import { type AiPlanFacts, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
 import {
   CodexRuntimeConfigSchema,
   GeminiRuntimeConfigSchema,
@@ -43,6 +43,8 @@ export interface LoginRuntimeDef {
   emailOf(folder: string): string | undefined;
   /** The command that signs a folder in from a terminal (display). */
   terminalLogin(rootDisplay: string): string;
+  /** Non-secret plan facts of the login, when it says them. Never a token. */
+  planFactsOf?(folder: string): AiPlanFacts | undefined;
 }
 
 const readJson = (file: string): Record<string, unknown> | undefined => {
@@ -67,6 +69,33 @@ function emailOfJwt(token: unknown): string | undefined {
   }
 }
 
+/** The ChatGPT plan claim of an id token (`chatgpt_plan_type`), unverified, for display only. */
+export function chatgptPlanOfJwt(token: unknown): string | undefined {
+  if (typeof token !== 'string') return undefined;
+  try {
+    const body = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as Record<
+      string,
+      unknown
+    >;
+    const auth = body['https://api.openai.com/auth'];
+    const t =
+      auth && typeof auth === 'object' ? (auth as Record<string, unknown>).chatgpt_plan_type : undefined;
+    return typeof t === 'string' && /^[\w .-]{1,60}$/.test(t.trim()) ? t.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Codex plan facts: the id token's plan claim, or an API key login (`OPENAI_API_KEY` without tokens). */
+export function codexPlanFacts(folder: string): AiPlanFacts | undefined {
+  const j = readJson(join(folder, 'auth.json'));
+  if (!j) return undefined;
+  const tokens = j.tokens as { id_token?: unknown } | undefined;
+  if (!tokens && typeof j.OPENAI_API_KEY === 'string' && j.OPENAI_API_KEY.length > 0) return { apiKey: true };
+  const type = chatgptPlanOfJwt(tokens?.id_token);
+  return type ? { type } : undefined;
+}
+
 export const CODEX_DEF: LoginRuntimeDef = {
   runtime: 'codex',
   label: 'Codex',
@@ -86,6 +115,7 @@ export const CODEX_DEF: LoginRuntimeDef = {
   emailOf: (folder) =>
     emailOfJwt((readJson(join(folder, 'auth.json'))?.tokens as { id_token?: unknown })?.id_token),
   terminalLogin: (root) => `CODEX_HOME=${root} codex login --device-auth`,
+  planFactsOf: codexPlanFacts,
 };
 
 const GEMINI_FILES = ['oauth_creds.json', 'gemini-credentials.json'] as const;
@@ -167,6 +197,7 @@ export class LoginAccount {
     const limited = this.usage.state === 'limited';
     const until = this.usage.limitedUntil;
     const email = this.def.emailOf(this.folder);
+    const planFacts = this.def.planFactsOf?.(this.folder);
     const login = this.auth.state;
     const detail =
       login === 'none'
@@ -180,6 +211,7 @@ export class LoginAccount {
       source: 'config_dir',
       configDir: displayDir(this.root, this.ctx.home),
       ...(email ? { email } : {}),
+      ...(planFacts ? { planFacts } : {}),
       login,
       usage: limited ? 'limited' : 'ok',
       ...(limited && until

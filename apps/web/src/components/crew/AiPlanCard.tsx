@@ -1,5 +1,6 @@
 import { type AiSeats, type CrewPreset, seatCheck } from '@aom/shared';
 import { Link } from 'react-router';
+import { ChoosePlanLink } from '../ai-capacity/AccountCapacity.tsx';
 import { Skeleton } from '../ui.tsx';
 import {
   AGENTS_AT_ONCE,
@@ -37,6 +38,7 @@ export function AiPlanCard({ crew, seats }: { crew: CrewPreset; seats: AiSeats }
         <div className="mt-1" data-testid="ai-plan-unknown">
           <p className="font-medium text-fg">{SEATS_UNKNOWN_VALUE}</p>
           <p className="text-muted">{SEATS_UNKNOWN_TEXT}</p>
+          <ChoosePlanLink />
         </div>
       )}
       {seats.state === 'known' && (

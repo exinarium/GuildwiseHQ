@@ -63,6 +63,17 @@ function dependencyNames(manifest: string, text: string): string[] {
   return [];
 }
 
+/** The package names of a requirements.txt (one requirement per line; comments, options and extras are dropped). */
+function requirementNames(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.replace(/#.*$/, '').trim())
+    .filter((l) => l && !l.startsWith('-'))
+    .map((l) => /^([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(l)?.[1])
+    .filter((n): n is string => !!n)
+    .map(normName);
+}
+
 function ruleHolds(rule: IdentifyRule, view: StarterRepoView): boolean {
   switch (rule.kind) {
     case 'file':
@@ -71,9 +82,14 @@ function ruleHolds(rule: IdentifyRule, view: StarterRepoView): boolean {
       return matchFiles(view.files, rule.pattern).some((f) => (view.read(f) ?? '').includes(rule.text));
     case 'dependency': {
       const text = view.read(rule.manifest);
-      if (text === null) return false;
-      const want = rule.manifest === 'pyproject.toml' ? normName(rule.name) : rule.name;
-      return dependencyNames(rule.manifest, text).includes(want);
+      const python = rule.manifest === 'pyproject.toml';
+      // a Python project may declare its packages in requirements.txt instead of pyproject.toml: either counts
+      const names = text === null ? [] : dependencyNames(rule.manifest, text);
+      if (python) {
+        const req = view.read('requirements.txt');
+        if (req !== null) names.push(...requirementNames(req));
+      }
+      return names.includes(python ? normName(rule.name) : rule.name);
     }
     case 'empty':
       return view.files.length === 0;

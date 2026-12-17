@@ -176,7 +176,7 @@ Decision: projections update synchronously in the append transaction. A command'
 - Projectors must be deterministic functions of the event and prior projection state: they use `e.createdAt`, never `now()`, and never call external services.
 - `pnpm --filter @aom/server projections:rebuild` truncates every projection table (list in `projections/index.ts`) and replays all events in `seq` order in batches of 1000 within one transaction. Operational columns (lease expiry, `connected`, `last_seen_at`) are reset to safe values (leases recomputed as `claimed_at + 1h`).
 
-**Operational tables survive a rebuild.** The `TRUNCATE ... RESTART IDENTITY CASCADE` of the projection tables also empties every table with a foreign key (direct or indirect) to them, so `projections/rebuild.ts` copies those tables to temp tables first (`SAVED`) and re-inserts them after the replay, parents before children, keeping only rows whose users, organizations, workstations or projects exist again (a rebuild reproduces the same ids). Saved: `auth_sessions`, `pairing_codes`, `installer_sessions`, `user_totp`, `user_recovery_codes`, `login_challenges`, `password_resets`, `email_verifications`, `billing_subscriptions`, `billing_invoices`, `billing_profiles`, `support_tickets`, `support_messages`, `support_attachments`, `forge_repo_lists`, `runner_commands`, `workstation_keys`, `runner_token_rotations`, `workstation_repos`, `workstation_vaults`, `transcripts`. Login sessions are kept on purpose (nobody is signed out by a rebuild). Tables without a foreign key to a projection (`mail_inboxes`, `mail_addresses`, `mail_threads`, `mail_messages`, `inbound_counters`, `billing_fx_rates`, `billing_notices`, `blog_api_keys`, `blog_writer_runs`, `blog_api_log`, `blog_digests`, `social_*`, `cloud_workstations`, `assistant` counters, `data_migrations`, ...) are never touched. Two guards stop a new table from being lost: `rebuildProjections` first calls `unsavedCascadeTargets` and aborts, before truncating anything, if the CASCADE would empty a table that is neither a projection nor in `SAVED`; and `rebuild-operational.test.ts` asserts the same and that billing, support, verification, API key and cloud workstation rows survive. A new operational table with a foreign key to a projection table must be added to `SAVED`.
+**Operational tables survive a rebuild.** The `TRUNCATE ... RESTART IDENTITY CASCADE` of the projection tables also empties every table with a foreign key (direct or indirect) to them, so `projections/rebuild.ts` copies those tables to temp tables first (`SAVED`) and re-inserts them after the replay, parents before children, keeping only rows whose users, organizations, workstations or projects exist again (a rebuild reproduces the same ids). Saved: `auth_sessions`, `pairing_codes`, `installer_sessions`, `user_totp`, `user_recovery_codes`, `login_challenges`, `password_resets`, `email_verifications`, `billing_subscriptions`, `billing_invoices`, `billing_profiles`, `support_tickets`, `support_messages`, `support_attachments`, `forge_repo_lists`, `runner_commands`, `workstation_keys`, `runner_token_rotations`, `workstation_repos`, `workstation_vaults`, `transcripts`, `project_plan_drafts`. Login sessions are kept on purpose (nobody is signed out by a rebuild). Tables without a foreign key to a projection (`mail_inboxes`, `mail_addresses`, `mail_threads`, `mail_messages`, `inbound_counters`, `billing_fx_rates`, `billing_notices`, `blog_api_keys`, `blog_writer_runs`, `blog_api_log`, `blog_digests`, `social_*`, `cloud_workstations`, `assistant` counters, `data_migrations`, ...) are never touched. Two guards stop a new table from being lost: `rebuildProjections` first calls `unsavedCascadeTargets` and aborts, before truncating anything, if the CASCADE would empty a table that is neither a projection nor in `SAVED`; and `rebuild-operational.test.ts` asserts the same and that billing, support, verification, API key and cloud workstation rows survive. A new operational table with a foreign key to a projection table must be added to `SAVED`.
 
 **Deleted projects and rebuild.** The event log is append-only and a project's events (its `project-`, `card-`, `thread-`, `shift-`... streams) are never purged. `ProjectDeleted` is a tombstone: its projector runs `deleteProjectRows()`, which deletes every row of the project in foreign-key order (cards and what hangs off them: transitions, handoffs, activity, dependencies, blockers, test runs, intake links, agent stats and review log, digest items, research publications, outbound drafts, shifts; threads and messages; desk items and project/card ledger entries; schedules, `feed_seen`, `transcripts`, repo requests, project repos and their `workstation_repos`, the project vault registration, members, the project row) and detaches rows that merely point at its cards (a parent/worktree reference from another project, a DevOps request's `card_id`, an intake's `mapped_project_id`). A rebuild replays the events in `seq` order, so the project's rows are recreated by its earlier events and removed again when the tombstone is reached: the end state equals the live state, and nothing is resurrected. Chosen over purging the streams because purging needs an exception to the append-only trigger (§3.5), leaves holes in `seq`/`stream_version` that subscribers and the optimistic-concurrency check do not expect, and loses the audit trail; the cost is that the deleted project's payloads (card titles, messages) remain in the `events` table, which is the accepted trade-off of an event-sourced audit log (the database *rows* the application reads are gone). Agents belong to the organization and are kept: `agents.hired_for_project_id` keeps the id as history (it has no foreign key), the project leaves every allow-list and focus (an agent allowed on that project only ends with an empty allow-list: benched, and `deleteProject` raises one org-level desk notice, subkind `agents_benched`, naming those agents), and nothing is retired or wiped. The vault folder is never touched. Covered by `apps/server/test/project-archive.test.ts` (including a rebuild after the delete).
 
@@ -588,6 +588,31 @@ CREATE TABLE runner_inbox (                     -- idempotency for runner->serve
   received_at    timestamptz NOT NULL DEFAULT now()
 );
 ```
+
+### 4.1b `project_plan_drafts` (2.0 B4, migration 3049)
+
+The plan Ada drafted from one sentence, with the user's edits, until "Start the project". An operational table, not a
+projection. One open draft per user per organization (`UNIQUE (org_id, user_id) WHERE state <> 'started'`). Its
+foreign keys to `organizations` and `users` put it in the rebuild's CASCADE, so it is in `SAVED` (section 3.3): drafts and
+their edits survive `projections:rebuild` (`project-plan.test.ts` checks).
+
+`id, org_id, user_id, version` (bumped on every change; edits carry it, a stale one is 409 `plan_changed`), `state`
+(`drafting | question | ready | failed | started`), `phase` (`sent | received` while drafting; `received` once the queue
+has delivered the command on the computer's live connection), `source` (jsonb: a sentence or a starting point),
+`exchanges` (jsonb: Ada's questions and the answers, at most 5), `question`, `plan` (jsonb, `ProjectPlanSchema`),
+`failure`, `workstation_id`, `request_id` (the current request; a result for another one is ignored), `command_id`,
+`attempt`, `sent_at` (a draft in `drafting` for more than 6 minutes becomes `failed/timeout` when read), `project_id`,
+`created_at, updated_at`.
+
+No column holds a git, AI or database sign-in. Text is checked for secrets on the way in (422 `plan_secret`) and the
+plan's schemas are strict. Throwing the draft away **deletes** the row and cancels the command; the queue row's payload
+is blanked once answered or cancelled, so the sentence does not stay in `runner_commands`. A started draft is kept as the
+hand-over record for the project bootstrap.
+
+Routes (`apps/server/src/routes/project-plan.ts`) are on the **active organization** (the `x-aom-org` header), like
+`/api/projects`: `GET|POST|PUT|DELETE /api/project-plan`, `POST /api/project-plan/{answer,retry,redraft,start}`. Only
+`startFromPlan` calls `createProject`; nothing else in the flow creates a project, repository, agent or card. The server
+files of this flow import no model or provider code (`apps/server/test/project-plan-no-model.test.ts`).
 
 ### 4.2 Later-milestone tables (columns fixed here; DDL written in the milestone)
 
@@ -1704,6 +1729,15 @@ Presence: server marks `connected=true` + `WorkstationConnected` on `welcome`, `
 ### 11.3 Runner command queue
 
 `runner_commands` gives durable delivery to offline runners (`agent.wipe` after a firing, `worktree.remove` after finalize, `vault.write` after an answer, `finalize.execute`, `outbound.post`, `worktrees.sweep` with each repository hygiene run, `integration.run` for an issue poll of a schedule). Delivered on connect and immediately if connected; marked `done` on `command.result ok`; retried with backoff (max 10 attempts, then `failed` + desk escalation). Command handlers on the runner must be idempotent (wiping a missing dir is success; writing an identical vault file is success).
+
+`project.plan` (capability `project-plan:1`) drafts a project plan with Ada's model on the user's computer, and
+`project.plan.cancel` stops it (see RUNNER.md, "Drafting a project plan"). The server queues it only for a computer that
+is online and announces the capability: otherwise the draft fails at once as `offline` or `outdated`, and a computer that
+disconnects fails its waiting drafts as `offline`. The request is delivered after the draft's transaction commits. The
+result is applied by `applyPlanResult` (`commands/project-plan.ts`): parsed with `ProjectPlanRunResultSchema`, the key
+checked against the organization again, and any failure becomes `failed/bad_output`. The payload and result schemas
+live in `packages/shared/src/projects/plan-run.ts` and are not in `CommandPayloadSchemas`, because the plan type reads
+the crews, which read the agent API types, which read the protocol (an import cycle); each side parses them itself.
 
 ---
 

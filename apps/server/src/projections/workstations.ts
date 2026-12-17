@@ -48,6 +48,21 @@ export const workstationProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'WorkstationAccountSharingSet'>).payload;
     await exec(tx, 'UPDATE workstations SET share_accounts=$2 WHERE id=$1', [p.workstationId, p.allow]);
   },
+  WorkstationAiPlanChosen: async (tx, e) => {
+    const p = (e.event as EventOf<'WorkstationAiPlanChosen'>).payload;
+    const k = `${p.scope}|${p.account}`;
+    if (p.planId === null)
+      await exec(tx, 'UPDATE workstations SET ai_plan_choices = ai_plan_choices - $2::text WHERE id=$1', [
+        p.workstationId,
+        k,
+      ]);
+    else
+      await exec(
+        tx,
+        'UPDATE workstations SET ai_plan_choices = ai_plan_choices || jsonb_build_object($2::text, $3::text) WHERE id=$1',
+        [p.workstationId, k, p.planId],
+      );
+  },
   WorkstationRenamed: async (tx, e) => {
     const p = (e.event as EventOf<'WorkstationRenamed'>).payload;
     await exec(tx, 'UPDATE workstations SET name=$2 WHERE id=$1', [p.workstationId, p.name]);

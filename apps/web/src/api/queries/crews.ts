@@ -1,7 +1,7 @@
-import { type AiSeats, aiSeatsOf, type HireCrewRequest, HireCrewResponseSchema } from '@aom/shared';
+import { type AiSeats, type HireCrewRequest, HireCrewResponseSchema } from '@aom/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { post } from '../client.ts';
-import { useWorkstations } from './workstations.ts';
+import { useAiCapacity } from './ai-capacity.ts';
 
 /** Hires a whole crew in one call; the Team screen refetches, so the agents show with no reload. */
 export function useHireCrew() {
@@ -9,19 +9,26 @@ export function useHireCrew() {
   return useMutation({
     mutationFn: (b: HireCrewRequest) => post('/crews/hire', b, HireCrewResponseSchema),
     onSuccess: () => {
-      for (const key of ['agents', 'hr', 'org-chart', 'workstations'])
+      for (const key of ['agents', 'hr', 'org-chart', 'workstations', 'ai-capacity'])
         void qc.invalidateQueries({ queryKey: [key] });
     },
   });
 }
 
 /**
- * How many agents the user's AI plan runs at once, from what the computers already report about the AI sign-ins. Nothing is
- * asked of a model and no sign-in is read: `waiting` until the computers have loaded, `unknown` when a plan cannot be sized.
+ * How many agents the organization's AI plan runs at once (the operator's table and the plan of each AI sign-in, worked
+ * out on the server; no sign-in leaves the computers): `waiting` while it loads, `unknown` when it cannot be loaded or a
+ * plan is not known.
  */
 export function useAiSeats(): AiSeats {
-  const stations = useWorkstations();
-  if (stations.isPending) return { state: 'waiting' };
-  if (stations.isError || !stations.data) return { state: 'unknown' };
-  return aiSeatsOf(stations.data);
+  const cap = useAiCapacity();
+  if (cap.isPending) return { state: 'waiting' };
+  if (cap.isError || !cap.data?.org) return { state: 'unknown' };
+  return cap.data.org;
+}
+
+/** The viewer has an account whose plan they can choose (the "Choose your plan" link). */
+export function useHasPlanToChoose(): boolean {
+  const cap = useAiCapacity();
+  return !!cap.data?.accounts?.some((a) => a.candidates.length > 0);
 }

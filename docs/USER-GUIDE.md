@@ -34,6 +34,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [3.4c Approvals on this computer](#34c-approvals-on-this-computer)
   - [3.5 Hire your first agents (2 minutes)](#35-hire-your-first-agents-2-minutes)
   - [3.6 Create your first project (1 minute)](#36-create-your-first-project-1-minute)
+  - [3.6a Bring in existing code](#36a-bring-in-existing-code)
   - [3.7 Create your first card (2 minutes)](#37-create-your-first-card-2-minutes)
   - [3.8 Watch it happen](#38-watch-it-happen)
 - [4. For Owners and Admins](#4-for-owners-and-admins)
@@ -69,6 +70,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [4.24 When the Claude usage limit is reached](#424-when-the-claude-usage-limit-is-reached)
   - [4.24a Claude accounts per project](#424a-claude-accounts-per-project)
   - [4.24b AI runtimes and accounts per provider](#424b-ai-runtimes-and-accounts-per-provider)
+  - [4.24c How many agents your AI plan runs at once](#424c-how-many-agents-your-ai-plan-runs-at-once)
   - [4.25 How many shifts a workstation runs at once](#425-how-many-shifts-a-workstation-runs-at-once)
   - [4.26 The lean team workflow (code version 6)](#426-the-lean-team-workflow-code-version-6)
   - [4.27 Environments and deploying with a recipe](#427-environments-and-deploying-with-a-recipe)
@@ -325,6 +327,18 @@ A workstation is the computer where your agents will work. The guided installer 
    - **"… is installed, but these are still missing:"** followed by one line per problem in plain words, with how to fix it (for example *Docker is not available to the runner*, a repository that could not be cloned, or a step that waits for your yes on Approvals on this computer). Fix each as its line says; the computer carries on by itself, you do not run the installer again.
    - **"… is installed and still preparing your projects."** It took longer than 15 minutes. The computer carries on by itself; follow it on the Workstations page (Development environment).
 
+**Windows with the Guildwise app.** Instead of the command, you can download the Guildwise app on the Add a workstation page and open it. It sets up Windows without a terminal:
+
+- It first checks the PC, before it changes anything: the Windows version, memory and free space, whether you may approve changes on this PC, and whether virtualization is on in the BIOS/UEFI.
+- **"Windows asks once."** Windows asks for your permission one time, only to turn on its Linux feature (WSL2). Everything else runs as you, without asking again.
+- **"Windows needs one restart to finish this."** If Windows needs a restart, choose **Restart now**, or **Later** (the tray icon reminds you). After the restart, sign in as usual: setup opens again by itself and carries on, with no second question and no second restart. The entry that reopens it is for your Windows account only, is never run as administrator, and is removed when setup finishes, fails or is cancelled.
+- It never asks for an Ubuntu user name or password: Guildwise gets its own Linux, with its user made for you. If WSL is already set up on the PC, the app reuses it (no permission, no restart) and leaves your own Linux distributions alone.
+- **"A setting inside this PC is switched off."** When virtualization is off, the app shows the steps for your PC's maker and model (general steps if the model is not recognised). If you started from the download link, the same steps are e-mailed to you and sent to your phone once, so you can read them while the PC restarts into its settings. Then choose **I switched it on, check again**.
+- **"This PC is managed by someone else."** When your Windows account may not approve changes, the app changes nothing and offers three ways forward: a note to send to your IT team, set up another computer, or office work only on this PC.
+- The Add a workstation page follows the app: it shows the restart, virtualization or rights notice while the app waits for you, and drops it once setup carries on.
+
+See also the help articles *Windows asked me to restart*, *It says virtualization is off* and *No administrator rights*. The terminal installer above still works as before.
+
 **Pair with a code.** If you would rather not paste the long command, use **Pair with a code** at the top of the Workstations page (or **Pair with a code** on an empty page, or **Pair it with a code instead** at the bottom of the wizard). Press **Generate pairing code**, then run the command it shows on the machine that will host your agents; the page updates when the runner connects.
 
 ![The installer wizard, step 1: choose the computer](guide/assets/installer-choose.jpg)
@@ -576,6 +590,42 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
 
 ### 3.6 Create your first project (1 minute)
 
+**From one sentence (Ada drafts the plan).** With no projects yet, the Projects page says **No projects yet** and offers
+**Start your first project** (you can also open `/new` directly). Owners and Admins only.
+
+1. Under **What do you want to build?**, write one sentence (for example "A booking site for my dog-grooming salon, with
+   text reminders and a deposit at booking.") and click **Draft the plan**, or pick a tile under **Or start from** (A
+   website, An online shop, A phone app, A web app, An API, An automation, Research, no code, Office work, no code).
+2. **Ada is drafting the plan.** Ada, your chief of staff, works on your own computer: the request goes to the Guildwise
+   app there and her AI sign-in on that computer does the thinking. The server never calls an AI for this and stores no
+   git, AI or database sign-in. The steps show what is happening: reading what you asked for, checking what your computer
+   can run, choosing a stack and a team.
+3. If the sentence is too vague to plan from, Ada does not guess: she asks one question that starts with **I need to
+   know...**. Answer it on the same screen and click **Draft the plan** again.
+4. **Here is the plan for {name}.** The plan has six sections. Click a section (**Change**) to open it, change it, and
+   click it again (**Close**) to save. The change is checked first: an empty name ("Name is required"), a malformed key
+   or a key another project uses ("This key is already used by another project.") keeps the section open with the
+   message on the field.
+   - **Built with**: Ada's pick (marked **Ada's pick**) and two alternatives, each with its reason. **I know what I
+     want** lists every option. Changing it changes the tools, and a no-code choice needs no repository.
+   - **Code lives in**: the **Project name** and **Key**, then a new private repository, a repository you already have,
+     or keeping the code on your computer for now.
+   - **Team**: the crew (Solo, Product or Full) and who is in it.
+   - **Tools to install on {computer}**: what will be installed in the agents' private space; switch off any you do not
+     want now.
+   - **Where it runs**: a test copy on your computer now; with more than one computer you can choose which.
+   - **First cards**: the first cards with a title and a short description; add, change or remove them.
+5. The plan is kept as a draft with your edits. Reload the page, sign out and back in, or click **Save and close**: the
+   same plan is there when you come back to `/new`. **Throw away this plan** deletes the draft and leaves nothing behind.
+6. Nothing is created until you click **Start the project**. Then the project is created from the plan and its board
+   opens. A double click sends one request and creates one project. If the start is refused, the message shows above
+   the button, the draft is kept, and you can click **Start the project** again.
+
+If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a
+complete plan, the screen says so and offers **Try again**. Nothing of a broken plan is shown.
+
+**Set it up yourself (the New project dialog).** The **New project** button and dialog work as before:
+
 1. Open **Projects** and click **New project** (Owners and Admins only).
 2. Give it a **Name** and a short **Key** (for example `WEB`; card references look like `WEB-1`). Choose the **Workflow**: **Code** for software, **Research** for investigations, or a custom workflow your organization designed. Click **Create project**.
 3. For a code project, open the project's **Settings** (the gear on the Projects page) and, under **Repositories**, add your repository: a name and the address of your code (or create a new one). The git host (GitHub, GitLab, Bitbucket, Azure DevOps or a plain git server) is detected from the address, and you can pick another one. If the app lives in a folder of the repository (a monorepo, `src/app`), fill in **Project path**; leave it empty when the app is at the top. Each repository has a **Main branch** (where pull requests go) and a **Working branch** (where finished work is combined), both the repository's default branch unless you change them; finished work is committed and pushed to the working branch automatically after review and test, and you can change **How finished work lands** in the same settings (see 4.4). A research project needs no repository.
@@ -585,6 +635,23 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
 > **In the app:** Help, "Projects" (`/help/projects`).
 
 > **In the app:** watch the video "Projects and their settings" (Help, "Projects", `/help/projects#ranking`). The page's own help panel (**?** in the top bar) has it too, under **Watch the video**.
+
+### 3.6a Bring in existing code
+
+**I already have code.** On `/new`, pick the **I already have code** tile instead of writing a sentence. Choose a
+repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and only the files
+the stack catalogue's rules look at (manifests such as `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`,
+`composer.json`, `go.mod`, and version files such as `.nvmrc`). A pasted address is
+cloned into a temporary folder on your computer (latest version only) and removed again. The server never calls an AI for
+this and never sees a git, AI or database sign-in; an address with a user name or password is refused.
+
+The result opens the same plan screen as a project from one sentence. **Built with** shows what was found (for example
+*Next.js web app*, with **Found in your repository: Node.js**), and the tools that stack needs are marked **Installed** or
+**Not installed** on your computer. Nothing is installed or changed until **Start the project**. A repository that no catalogue
+rule recognises (also one with only a Dockerfile or an end-to-end test setup) is said to be unrecognised: **Built with**
+stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read (not found, no access,
+empty, the folder is gone, the computer is offline or its Guildwise app is too old, or getting the code stopped) you see
+**Atlas could not read** it with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
 
 ### 3.7 Create your first card (2 minutes)
 
@@ -1448,6 +1515,8 @@ If a member loses their phone and their recovery codes, you reset their two-fact
 
 ![Plan and limits](guide/assets/org-plan.jpg)
 
+The Guildwise plan is not your AI plan. How many agents your AI plan (Claude, ChatGPT, Gemini or an API key) runs at once is shown on the AI screen, the Team page and the project plan; see 4.24c.
+
 ### 4.17 Billing
 
 Self-hosted servers have no billing: every feature, no limits. A hosting service may add a **Billing** tab for the Owner; its own help explains it.
@@ -1630,6 +1699,8 @@ Unit tests of the changed files are run by the runner at a builder's handoff (4.
 
 A Claude subscription has a session limit and a weekly limit. When it is reached, Guildwise **pauses the work** instead of letting every card fail and retry. The board and the project settings show **Paused until 18:00 (usage limit on <workstation>)** in your time zone. Cards stay in their queue with a note ("Paused: the model usage limit resets at 18:00"), no shift is counted as failed, and nothing needs doing: when the limit resets the workstation checks with one tiny request and work continues by itself. Your desk gets one notice (and one e-mail) *Claude usage limit reached on <workstation>*, which closes by itself. Projects that also have agents on another workstation keep working there. A chat started meanwhile says when it can be used again.
 
+**What happens when the plan runs out.** The AI screen (Integrations, AI runtime) shows the card **When the plan runs out**: **Wait until it resets**. Agents pause, you get one note. Nothing is charged. This is the pause described above: the board shows the paused banner and work resumes by itself at the reset time.
+
 ### 4.24a Claude accounts per project
 
 By default every project's tickets run on each workstation's main Claude account. On the project's settings page, under
@@ -1695,6 +1766,16 @@ chooses it.
 
 **Notices.** Per workstation and account, your desk gets a notice when an account a project names needs a sign-in or a key, and
 an information notice when a login account reaches its usage limit. They close by themselves when the account works again.
+
+### 4.24c How many agents your AI plan runs at once
+
+After you sign in to an AI, the sign-in screen says **Room for about 3 agents at once** (the number of your plan). The number comes from a table with one row per plan (Claude Pro, Claude Max 5x and 20x, Claude Team and Enterprise, the ChatGPT plans, the Google AI plan, and **An API key**). Guildwise reads only the plan name your computer reports; your sign-in, token or key never leaves the computer.
+
+- When the computer cannot read the plan (a token sign-in, or a Max plan without its tier), the AI screen asks **Which Claude plan is this?** and the number follows your choice. Only the owner of the computer can choose. On the Team page and the project plan an unknown number shows **Choose your plan**, which opens the AI screen.
+- An API key always uses the **An API key** row.
+- Accounts add up, computers do not: the same account signed in on two computers counts once. The Team page shows the total as seats ("3 of 3 seats busy"); the project plan shows it in **Your AI plan**.
+- **What each plan allows** (linked from the sign-in screen, at `/ai/plans`) lists each AI company's plans with their numbers. Each company's rules about using a personal plan for automated work are not written yet; check the company's own terms.
+- The platform administrator changes the numbers under **Platform, AI plans** (a whole number from 1 to 50, or **Reset to default**). Every screen shows the new number after a refresh. Each change is in the platform audit log.
 
 ### 4.25 How many shifts a workstation runs at once
 
