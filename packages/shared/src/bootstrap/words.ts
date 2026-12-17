@@ -19,6 +19,14 @@ export const BOOTSTRAP_WORDS = {
   askAtlas: 'Ask Atlas to look',
   askAtlasToast: 'Atlas is looking. You will get a Desk note.',
   saveAndClose: 'Save and close',
+  /** The state of a line, read out to screen readers (B2r: "waiting, running, done or failed"). */
+  stepState: {
+    waiting: 'Waiting',
+    running: 'Running',
+    done: 'Done',
+    failed: 'Failed',
+    skipped: 'Skipped',
+  },
   notNeeded: 'Not needed for this project.',
   skipped: (step: BootstrapStepKey) =>
     step === 'tools'

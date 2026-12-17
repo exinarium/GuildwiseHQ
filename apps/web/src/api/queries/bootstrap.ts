@@ -1,4 +1,9 @@
-import { type BootstrapJobDto, BootstrapJobDtoSchema, type BootstrapStepKey } from '@aom/shared';
+import {
+  type BootstrapJobDto,
+  BootstrapJobDtoSchema,
+  type BootstrapJobState,
+  type BootstrapStepKey,
+} from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { get, post } from '../client.ts';
@@ -6,13 +11,19 @@ import { get, post } from '../client.ts';
 export const bootstrapKey = (id: string) => ['bootstrap-job', id] as const;
 export const OPEN_BOOTSTRAP_KEY = ['bootstrap-jobs', 'open'] as const;
 
-/** One job, followed while it runs (2 s), while it waits on a failed step (10 s), and not at all once it is done. */
+/**
+ * How often the setup page asks for the job: 2 s while it runs, 5 s while a failed step waits on the person,
+ * and not at all once it is done or when the job cannot be read.
+ */
+export const bootstrapPollMs = (state: BootstrapJobState | undefined, hasError: boolean): number | false =>
+  state === 'done' ? false : hasError && !state ? false : state === 'failed' ? 5_000 : 2_000;
+
+/** One job, followed live while it is open (see `bootstrapPollMs`). Leaving the page stops the polling. */
 export function useBootstrapJob(jobId: string) {
   return useQuery({
     queryKey: bootstrapKey(jobId),
     queryFn: () => get(`/bootstrap-jobs/${jobId}`, BootstrapJobDtoSchema),
-    refetchInterval: (q) =>
-      q.state.data?.state === 'done' ? false : q.state.data?.state === 'failed' ? 10_000 : 2_000,
+    refetchInterval: (q) => bootstrapPollMs(q.state.data?.state, q.state.status === 'error'),
   });
 }
 
