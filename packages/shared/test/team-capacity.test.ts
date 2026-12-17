@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type AiSeats, aiSeatsOf, teamCapacity } from '../src/crews/index.ts';
+import { type AiSeats, teamCapacity } from '../src/crews/index.ts';
 import type { RuntimeInfo } from '../src/protocol/runner.ts';
 
 const NOW = new Date('2026-12-16T10:00:00.000Z');
@@ -25,10 +25,18 @@ const claude = (accounts: Array<{ key: string; usage: 'ok' | 'limited'; until?: 
 
 const ws = (id: string, runtimes: RuntimeInfo[]) => ({ id, status: 'active', runtimes });
 const agent = (workstationId: string | null, runtime = 'claude-code') => ({ workstationId, runtime });
+/** Every signed-in account of these tests is on a three-seat plan; the same e-mail on two computers counts once. */
+const seatsOf = (workstations: ReadonlyArray<{ runtimes: RuntimeInfo[] }>): AiSeats => {
+  const emails = new Set<string>();
+  for (const w of workstations)
+    for (const r of w.runtimes)
+      for (const a of r.accounts ?? []) if (a.login === 'ok') emails.add(a.email ?? a.key);
+  return emails.size === 0 ? { state: 'none' } : { state: 'known', seats: 3 * emails.size, label: 'Claude' };
+};
 const run = (over: Partial<Parameters<typeof teamCapacity>[0]>) => {
   const workstations = over.workstations ?? [ws('w1', [claude([{ key: 'main', usage: 'ok' }])])];
   return teamCapacity({
-    seats: aiSeatsOf(workstations),
+    seats: seatsOf(workstations),
     workstations,
     agents: Array.from({ length: 6 }, () => agent('w1')),
     runningShifts: 2,
