@@ -9,8 +9,12 @@ import {
   type FixResult,
   fixIdsFor,
   type LinkPairRequest,
+  PASSKEY_REGISTRATION_ID,
   type PairRequest,
   type PairResult,
+  type PasskeyRegistration,
+  type PasskeyStart,
+  PasskeyStartRequestSchema,
 } from '@aom/shared';
 
 /**
@@ -33,6 +37,13 @@ export interface AppApiDeps {
   pair(req: PairRequest): Promise<PairResult>;
   /** Pairing with a desktop download link's token (absent: link requests are refused with 400). */
   pairLink?(req: LinkPairRequest): Promise<PairResult>;
+  /**
+   * Starts the registration of this computer's approval passkey in the runner's own policy folder (absent: 404). The
+   * runner already runs as its own account, so the app needs no elevation or path of its own for this.
+   */
+  passkeyStart?(name: string | undefined): PasskeyStart | Promise<PasskeyStart>;
+  /** Where a registration started by `passkeyStart` stands. */
+  passkeyState?(id: string): PasskeyRegistration | Promise<PasskeyRegistration>;
   log?: (line: string) => void;
   now?: () => number;
   host?: string;
@@ -184,6 +195,18 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
         if (code === undefined || linkToken !== undefined) return send(res, 400, { error: 'bad request' });
         log('app: pairing with a code');
         return send(res, 200, await deps.pair({ server, code, ...named }));
+      }
+      if (req.method === 'POST' && path === 'passkey' && deps.passkeyStart) {
+        const parsed = PasskeyStartRequestSchema.safeParse(body);
+        if (!parsed.success) return send(res, 400, { error: 'bad request' });
+        log('app: approval passkey registration started');
+        // the link carries a one-time token: answered to the app, never logged
+        return send(res, 200, await deps.passkeyStart(parsed.data.name));
+      }
+      const pm = /^passkey\/([^/]+)$/.exec(path);
+      if (req.method === 'GET' && pm?.[1] && deps.passkeyState) {
+        if (!PASSKEY_REGISTRATION_ID.test(pm[1])) return send(res, 400, { error: 'bad request' });
+        return send(res, 200, await deps.passkeyState(pm[1]));
       }
       return send(res, 404, { error: 'not found' });
     } catch {

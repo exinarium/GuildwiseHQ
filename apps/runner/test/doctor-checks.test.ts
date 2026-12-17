@@ -184,6 +184,15 @@ describe('approval passkey', () => {
     const r = passkeyCheck({ policy: pol([key('ws-1')]), offers: () => [], workstationId: 'ws-1' });
     expect(r.record).toMatchObject({ state: 'ok', detail: 'Created on this computer.' });
   });
+  it('a setup passkey made on this computer is ok', () => {
+    const r = passkeyCheck({
+      policy: pol([]),
+      offers: () => [],
+      workstationId: 'ws-1',
+      localPasskeys: () => 1,
+    });
+    expect(r.record).toMatchObject({ state: 'ok', detail: 'Created on this computer.' });
+  });
   it('none: needs_you with create-approval-passkey', () => {
     const r = passkeyCheck({ policy: pol([]), offers: () => [], workstationId: 'ws-1' });
     expect(r.record).toMatchObject({ state: 'needs_you', fixId: 'create-approval-passkey' });

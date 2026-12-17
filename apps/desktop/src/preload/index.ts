@@ -12,6 +12,7 @@ const api = {
   runner: (verb: 'start' | 'stop' | 'restart') => ipcRenderer.invoke('runner', verb),
   install: (server: string, code?: string) => ipcRenderer.invoke('install', server, code),
   pair: (server: string, code: string) => ipcRenderer.invoke('pair', server, code),
+  passkey: () => ipcRenderer.invoke('passkey'),
   refresh: () => ipcRenderer.invoke('refresh'),
   link: (decision: 'connect' | 'cancel') => ipcRenderer.invoke('link', decision),
   windows: (action: string) => ipcRenderer.invoke('windows', action),

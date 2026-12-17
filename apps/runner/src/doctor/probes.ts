@@ -23,7 +23,7 @@ import type { RunnerPaths } from '../paths.ts';
 import { daemonSocket } from '../policy/docker-env.ts';
 import { PasskeyStore } from '../policy/passkey-store.ts';
 import { daemonIsRootless, trustedDockerCli } from '../policy/startup.ts';
-import { PolicyStore } from '../policy/store.ts';
+import { PolicyStore, policyDir } from '../policy/store.ts';
 import { probeLocalPort, type TestServicesSeen } from '../sandbox/test-services.ts';
 import { RunnerKeys } from '../secrets/keys.ts';
 import { adminDirOf, currentUser, instanceOfUser } from '../setup/admin-command.ts';
@@ -31,6 +31,7 @@ import { chromiumPdfRenderer } from '../storage/pdf.ts';
 import { clamdClient } from '../storage/scan.ts';
 import { ytDlpDoctorLines } from '../toolchain/extras.ts';
 import { PgpTool } from '../toolchain/pgp-verify.ts';
+import { LocalPasskeyStore } from '../window/local-passkeys.ts';
 import type { AiRuntime } from './checks/ai-sign-in.ts';
 import type { DoctorProbes } from './run.ts';
 
@@ -183,6 +184,7 @@ export function realDoctorProbes(o: {
       policy: () => new PolicyStore().get(),
       offers: () => new PasskeyStore().offers(),
       workstationId: tryConfig(paths.config)?.workstationId,
+      localPasskeys: () => new LocalPasskeyStore(policyDir()).list().length,
     },
     virtualization: {
       platform: platform(),

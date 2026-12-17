@@ -13,6 +13,8 @@ export interface PasskeyInput {
   policy(): Pick<Policy, 'passkeys'>;
   offers(): PasskeyOfferRecord[];
   workstationId: string | undefined;
+  /** How many approval passkeys made during setup (the local ones) this computer has. */
+  localPasskeys?(): number;
 }
 
 /** Is an approval passkey registered for this computer? */
@@ -27,6 +29,11 @@ export function passkeyCheck(input: PasskeyInput): Evaluated {
     trusted = trustedPasskeysFor(input.policy(), input.workstationId).length;
   } catch {
     return ev('failed', 'The approval settings of this computer cannot be read.');
+  }
+  try {
+    trusted += input.localPasskeys?.() ?? 0;
+  } catch {
+    // the local list is unreadable: it trusts nothing
   }
   if (trusted === 1) return ev('ok', 'Created on this computer.');
   if (trusted > 1) return ev('ok', `${trusted} approval passkeys work on this computer.`);
