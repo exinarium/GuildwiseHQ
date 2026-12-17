@@ -197,7 +197,24 @@ test('setup: project DVO with the toy repo and a builder', async () => {
 });
 
 /** The mock runtime has no safety box: every DevOps request is held on the workstation for the owner's local yes. */
-async function approveHold(summary: string): Promise<void> {
+async function approveHold(summary: string, optional = false): Promise<void> {
+  if (optional) {
+    // the resume normally routes outside (no new hold): approve one only when it shows up
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const open = await q<{ hold_id: string }>(
+        `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
+         WHERE r.workstation_id=$1 AND r.summary=$2 AND h.closed_at IS NULL`,
+        [workstationId, summary],
+      );
+      if (open.length === 1) {
+        approveHeld(HOME, open[0]!.hold_id);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+    return;
+  }
   const hold = await waitFor(
     `the hold of "${summary}"`,
     () =>
@@ -282,6 +299,7 @@ test('AC5a: a builder running `aom devops "start the app"` opens a request threa
 test('AC5b: a request outside the granted access waits on an approval and resumes after it', async () => {
   test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const ref = await createCard('Needs docker', { build: ['devops_install'] });
+  await approveHold('install docker');
   await waitFor(
     'approval requested',
     () => q<{ status: string }>(`SELECT status FROM devops_requests WHERE summary='install docker'`),
@@ -317,7 +335,7 @@ test('AC5b: a request outside the granted access waits on an approval and resume
   expect(closed).toEqual([{ status: 'answered', answer_option: 'approved' }]);
   await page.goto('/workstations');
   await expandWorkstation(page.getByTestId('workstation-Dev Box'));
-  await approveHold('install docker');
+  await approveHold('install docker', true);
   await expect(row).toHaveAttribute('data-status', 'done', { timeout: 60_000 });
   const changes = await q('SELECT 1 FROM environment_changes WHERE workstation_id=$1', [workstationId]);
   expect(changes).toHaveLength(2);
