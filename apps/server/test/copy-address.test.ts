@@ -334,3 +334,32 @@ describe('the copy host', () => {
     expect(r.body).toContain('http-equiv="refresh"');
   });
 });
+
+describe('switching the listener on', () => {
+  it('registers its close hooks before the app listens, then listens on its own port and closes cleanly', async () => {
+    const { prepareCopyListener } = await import('../src/copy-address/boot.ts');
+    const { createApp } = await import('../src/app.ts');
+    const { loadConfig } = await import('../src/config.ts');
+    const config = loadConfig({
+      ...process.env,
+      AOM_COPY_DOMAIN: 'copy.localhost',
+      AOM_COPY_SCHEME: 'http',
+    });
+    const app = await createApp(config, { background: false });
+    const start = prepareCopyListener(app, {
+      ...config,
+      host: '127.0.0.1',
+      copy: { ...config.copy, port: 0 },
+    });
+    expect(start).not.toBeNull();
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    await start?.();
+    await app.close();
+  });
+
+  it('does nothing without a copy domain', async () => {
+    const { prepareCopyListener } = await import('../src/copy-address/boot.ts');
+    const config = { ...ctx().config, copy: { ...ctx().config.copy, domain: null } };
+    expect(prepareCopyListener(w.t.app, config as never)).toBeNull();
+  });
+});
