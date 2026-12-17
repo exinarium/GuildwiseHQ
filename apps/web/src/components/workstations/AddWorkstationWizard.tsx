@@ -3,7 +3,6 @@ import { CircleAlert, CircleCheck, CircleDashed, Download, LifeBuoy } from 'luci
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useCreateInstaller, useInstallerStatus } from '../../api/queries/workstations.ts';
-import { ComputerChecklist } from '../setup/ComputerChecklist.tsx';
 import { ext } from '../../extension/index.ts';
 import {
   detectOs,
@@ -14,6 +13,7 @@ import {
   whatItDoes,
 } from '../../lib/installer-guide.ts';
 import { copyText } from '../../lib/secure.ts';
+import { ComputerChecklist } from '../setup/ComputerChecklist.tsx';
 import {
   Badge,
   Button,

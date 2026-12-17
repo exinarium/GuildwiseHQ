@@ -29,12 +29,18 @@ function StateIcon({ state }: { state: InstallerCheckState }) {
 export function ComputerChecklist({ checks }: { checks: readonly InstallerCheck[] }) {
   if (checks.length === 0)
     return (
-      <p className="rounded-card border border-line bg-surface p-3 text-sm text-muted" data-testid="computer-checks-empty">
+      <p
+        className="rounded-card border border-line bg-surface p-3 text-sm text-muted"
+        data-testid="computer-checks-empty"
+      >
         Waiting for the installer to check this computer.
       </p>
     );
   return (
-    <ul className="grid gap-1 rounded-card border border-line bg-surface p-3 text-sm" data-testid="computer-checks">
+    <ul
+      className="grid gap-1 rounded-card border border-line bg-surface p-3 text-sm"
+      data-testid="computer-checks"
+    >
       {checks.map((c) => (
         <li key={c.id} className="flex items-start gap-2" data-testid={`check-${c.id}`} data-state={c.state}>
           <StateIcon state={c.state} />

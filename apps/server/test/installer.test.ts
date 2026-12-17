@@ -314,12 +314,12 @@ describe('progress', () => {
     expect(st.checks[1].fixId).toBe('userns-bwrap');
     // check lines are not install steps
     expect(st.steps.map((x: any) => x.step)).toEqual(['installer', 'Paired']);
-    expect((await report({ step: 'x', status: 'info', check: { id: 'Bad Id', state: 'ok' } })).statusCode).toBe(
-      400,
-    );
-    expect((await report({ step: 'x', status: 'info', check: { id: 'node', state: 'great' } })).statusCode).toBe(
-      400,
-    );
+    expect(
+      (await report({ step: 'x', status: 'info', check: { id: 'Bad Id', state: 'ok' } })).statusCode,
+    ).toBe(400);
+    expect(
+      (await report({ step: 'x', status: 'info', check: { id: 'node', state: 'great' } })).statusCode,
+    ).toBe(400);
   });
 
   it('records a failure and rejects bad reports', async () => {

@@ -1649,8 +1649,74 @@ set_local_permissions() {
 }
 
 # ---- doctor and finish -----------------------------------------------------------------------------------------------------
+# The runner version prints the checks as tab-separated records (`doctor --lines`): the same list the desktop app shows.
+lines_supported() {
+  local h
+  h="$(runner doctor --help 2>/dev/null)" || true
+  case "${h}" in *"--lines"*) return 0 ;; esac
+  return 1
+}
+
+# report_check <id> <state> <title> <fixId> <detail>: one check result for the install page (no secret ever goes in it).
+report_check() {
+  [ -n "${SESSION_TOKEN}" ] || return 0
+  have curl || return 0
+  local fix=""
+  [ "$4" = "-" ] || [ -z "$4" ] || fix=",\"fixId\":\"$(json_escape "$4")\""
+  local detail="${5:-}"
+  detail="${detail:0:400}"
+  server_curl -fsS -m 6 -X POST -H 'content-type: application/json' \
+    --data "{\"step\":\"check:$(json_escape "$1")\",\"status\":\"info\",\"detail\":\"$(json_escape "${detail}")\",\"check\":{\"id\":\"$(json_escape "$1")\",\"state\":\"$2\",\"title\":\"$(json_escape "${3:0:80}")\"${fix}}}" \
+    "${SERVER_URL}/install/${SESSION_TOKEN}/progress" >/dev/null 2>&1 || true
+}
+
+# One plain line per check: "<title> … done", "… failed: <sentence>", "… waiting: <sentence>". A failed check with a fix
+# this account may run offers it (default yes; yes with no keyboard), runs `runner fix <id>`, re-runs the check and says
+# "fixed" when it passes now. Returns 1 when a check is still failed.
+run_checks() {
+  local out line state id fix title detail again ok=0 records=()
+  out="$(runner doctor --lines 2>/dev/null)" || true
+  while IFS= read -r line; do [ -n "${line}" ] && records+=("${line}"); done <<<"${out}"
+  for line in "${records[@]}"; do
+    IFS=$'\t' read -r state id fix title detail <<<"${line}"
+    case "${state}" in
+      ok)
+        say "${title} … done"
+        report_check "${id}" ok "${title}" "${fix}" "${detail}"
+        ;;
+      waiting|running)
+        say "${title} … waiting: ${detail}"
+        report_check "${id}" waiting "${title}" "${fix}" "${detail}"
+        ;;
+      *)
+        say "${title} … ${state/needs_you/needs you}: ${detail}"
+        report_check "${id}" "${state}" "${title}" "${fix}" "${detail}"
+        if [ "${fix}" != "-" ] && [ -n "${fix}" ] && ask_yn "    Fix it now?" y; then
+          runner fix "${fix}" >/dev/null 2>&1 || true
+          again="$(runner doctor --lines --only "${id}" 2>/dev/null | head -n 1)" || true
+          IFS=$'\t' read -r state _ _ _ detail <<<"${again}"
+          if [ "${state}" = "ok" ]; then
+            say "${title} … fixed"
+            report_check "${id}" fixed "${title}" "${fix}" "${detail}"
+            continue
+          fi
+          say "${title} … failed: ${detail}"
+          report_check "${id}" "${state:-failed}" "${title}" "${fix}" "${detail}"
+        fi
+        [ "${state}" = "failed" ] && ok=1
+        ;;
+    esac
+  done
+  return "${ok}"
+}
+
 run_doctor() {
   local out line status rest name
+  if lines_supported; then
+    run_checks
+    return
+  fi
+  # an older runner: its text lines, reported as doctor:<name> (the install page's old list)
   out="$(runner doctor 2>&1)" || true
   printf '%s\n' "${out}" | sed 's/^/    /'
   while IFS= read -r line; do

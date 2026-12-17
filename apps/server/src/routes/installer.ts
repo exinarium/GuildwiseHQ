@@ -234,9 +234,7 @@ export function installerRoutes(ctx: Ctx) {
               `${kind === 'windows' ? 'text/plain' : 'text/x-shellscript'}; charset=utf-8`,
             )
             .header('cache-control', 'no-store')
-            .send(
-              renderLinkFailed(kind === 'windows' ? 'powershell' : 'bash', ctx.config.publicOrigin),
-            );
+            .send(renderLinkFailed(kind === 'windows' ? 'powershell' : 'bash', ctx.config.publicOrigin));
         }
         reply
           .header(

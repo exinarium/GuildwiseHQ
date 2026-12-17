@@ -22,7 +22,9 @@ describe('doctor --lines', () => {
     const lines = renderLines(report).split('\n').filter(Boolean);
     expect(lines).toHaveLength(4);
     expect(lines[0]).toBe('ok\tfree-disk\t-\tFree disk\t212 GB free.');
-    expect(lines[1]).toBe('failed\tsandbox\tuserns-bwrap\tSandbox\tbubblewrap cannot start. The kernel refuses it.');
+    expect(lines[1]).toBe(
+      'failed\tsandbox\tuserns-bwrap\tSandbox\tbubblewrap cannot start. The kernel refuses it.',
+    );
     for (const l of lines) expect(l.split('\t')).toHaveLength(5);
   });
 
