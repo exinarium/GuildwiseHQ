@@ -152,6 +152,8 @@ const config = defineConfig({
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run
     // with the mocked web app (playwright.environments-msw.config.ts).
     { name: 'environments', testMatch: 'environments.spec.ts', dependencies: ['pairing'] },
+    // A deploy recipe written by hand (no setup.json): cards, script review, dry run, approve, deploy, 375 px. Own runner and project.
+    { name: 'recipe-script', testMatch: 'environments-recipe-script.spec.ts', dependencies: ['auth'] },
     // Owner-only addresses of test copies (2.0 B7): who may ask for them and that refusals look the same.
     { name: 'copy-address', testMatch: 'copy-address.spec.ts', dependencies: ['pairing'] },
     // The 2.0 project page: four tabs with their own addresses, Where it runs before going live, More menu.

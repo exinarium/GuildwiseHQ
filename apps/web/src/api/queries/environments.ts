@@ -70,6 +70,12 @@ export interface EnvStatusDto {
   ciManual?: EnvironmentStatusDto['ciManual'];
   /** The own deploy script the environment runs, and whether it needs a new approval. */
   ownScript?: EnvironmentStatusDto['ownScript'];
+  /** From a recipe written by hand (no setup.json): reviewed, tried and approved on its own card. */
+  handWritten?: boolean;
+  /** A successful dry run of this version is required before approval (the server's rule). */
+  dryRunRequired?: boolean;
+  /** The newest dry run per place (any version), newest first. */
+  dryRuns?: NonNullable<EnvironmentStatusDto['dryRuns']>;
 }
 
 export const statusKey = (projectId: string) => ['env-status', projectId] as const;
@@ -131,6 +137,9 @@ export function adaptStatus(
     ci: d.ci ?? null,
     ciManual: d.ciManual ?? null,
     ...(d.ownScript ? { ownScript: d.ownScript } : {}),
+    ...(d.handWritten
+      ? { handWritten: true, dryRunRequired: d.dryRunRequired ?? false, dryRuns: d.dryRuns ?? [] }
+      : {}),
   };
 }
 
@@ -140,7 +149,13 @@ export function useEnvStatus(projectId: string | undefined) {
     queryKey: statusKey(projectId ?? ''),
     // a manual CI check is running: follow it closely
     refetchInterval: (q) =>
-      q.state.data?.some((e) => e.ciManual?.manualCheck && !e.ciManual.manualCheck.settled) ? 5_000 : 15_000,
+      q.state.data?.some((e) =>
+        (e.dryRuns ?? []).some((r) => ['requested', 'queued', 'running'].includes(r.status)),
+      )
+        ? 3_000
+        : q.state.data?.some((e) => e.ciManual?.manualCheck && !e.ciManual.manualCheck.settled)
+          ? 5_000
+          : 15_000,
     retry: false,
     queryFn: async (): Promise<EnvStatusDto[]> => {
       const queue = await get<{ items: ReleaseQueueItem[] }>('/delivery/queue').catch(() => ({ items: [] }));
