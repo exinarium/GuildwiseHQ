@@ -104,7 +104,13 @@ describe('the desktop release workflow', () => {
   it('fails a signed Windows build loudly when the Azure sign-in is not set up', () => {
     const guard = wf.slice(wf.indexOf('- name: Check the Azure sign-in for signing'));
     expect(guard).toMatch(/^- name: Check the Azure sign-in for signing\n\s+if: env\.SIGNED == 'true'/);
-    for (const n of ['WIN_SIGNING_ACCOUNT', 'WIN_CERT_PROFILE', 'WIN_PUBLISHER_NAME', 'AZURE_TENANT_ID', 'AZURE_CLIENT_ID'])
+    for (const n of [
+      'WIN_SIGNING_ACCOUNT',
+      'WIN_CERT_PROFILE',
+      'WIN_PUBLISHER_NAME',
+      'AZURE_TENANT_ID',
+      'AZURE_CLIENT_ID',
+    ])
       expect(guard.slice(0, guard.indexOf('- name: Azure workload identity token'))).toContain(n);
     expect(guard).toContain('::error::No Azure sign-in for signing');
     // the guard runs before the signed package step

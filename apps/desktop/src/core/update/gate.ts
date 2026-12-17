@@ -74,9 +74,7 @@ export const LINUX_PACKAGE_NAME = 'guildwise';
 
 // ------------------------------------------------------------------------------------------ the gate
 
-export interface Run {
-  (cmd: Command): Promise<{ code: number; stdout: string; stderr: string }>;
-}
+export type Run = (cmd: Command) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 export interface GateInput {
   os: OsKind;

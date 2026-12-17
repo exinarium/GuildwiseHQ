@@ -108,7 +108,12 @@ export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: ()
       spawn(plan.command.file, plan.command.args, { detached: true, stdio: 'ignore' }).unref();
       host.quit();
     } else if (host.os === 'darwin') {
-      const plan = macApply(process.pid, runningPath('darwin'), ready.install, join(updatesDir, 'backup.app'));
+      const plan = macApply(
+        process.pid,
+        runningPath('darwin'),
+        ready.install,
+        join(updatesDir, 'backup.app'),
+      );
       spawn(plan.command.file, plan.command.args, { detached: true, stdio: 'ignore' }).unref();
       host.quit();
     } else {

@@ -1,14 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type DesktopFile, type DesktopReleaseManifest, desktopTrustedComment } from '@aom/shared';
@@ -523,9 +515,13 @@ describe('the root-side Linux install', () => {
   it('installs the copy root checked when the sha256 and the package name match', () => {
     const r = runInstall({ body: 'pkg-bytes', signed: 'pkg-bytes' });
     expect(r.code).toBe(0);
-    expect(r.log).toMatch(/^apt-get install -y --no-install-recommends .*\/private\/guildwise\.deb\npkg-bytes/);
+    expect(r.log).toMatch(
+      /^apt-get install -y --no-install-recommends .*\/private\/guildwise\.deb\npkg-bytes/,
+    );
     expect(r.privateLeft).toBe(false);
-    expect(runInstall({ body: 'x', signed: 'x', kind: 'rpm' }).log).toMatch(/^dnf install -y .*guildwise\.rpm/);
+    expect(runInstall({ body: 'x', signed: 'x', kind: 'rpm' }).log).toMatch(
+      /^dnf install -y .*guildwise\.rpm/,
+    );
   });
   it('refuses a package swapped after the app checked it: nothing is installed', () => {
     const r = runInstall({ body: 'evil-bytes', signed: 'pkg-bytes' });

@@ -38,7 +38,10 @@ export interface UpdaterDeps {
    * The gate for the downloaded file (macOS: the caller extracts the .app first). Runs at download and again just
    * before install; `install` is what the installer is given (macOS: the freshly extracted .app), default `path`.
    */
-  gate: (path: string, expected: Pick<DesktopFile, 'sha256' | 'kind'>) => Promise<GateResult & { install?: string }>;
+  gate: (
+    path: string,
+    expected: Pick<DesktopFile, 'sha256' | 'kind'>,
+  ) => Promise<GateResult & { install?: string }>;
   remove: (path: string) => Promise<void>;
   load: () => Promise<UpdateState>;
   save: (s: UpdateState) => Promise<void>;
@@ -183,7 +186,11 @@ export class Updater {
     }
     if (!g.ok) {
       await d.remove(r.path);
-      await d.save({ ...s, ready: null, refused: { version: r.version, sha256: r.sha256, reason: g.reason } });
+      await d.save({
+        ...s,
+        ready: null,
+        refused: { version: r.version, sha256: r.sha256, reason: g.reason },
+      });
       this.set({ state: 'refused', version: r.version, reason: g.reason });
       return { ok: false, reason: g.reason };
     }
