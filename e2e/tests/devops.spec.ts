@@ -75,7 +75,8 @@ test('setup: the organization vault and the HOB project vault are registered bef
   // one the approval is written into this runner's own policy folder before it starts, so both vaults are registered first.
   test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto('/settings/vaults');
-  await page.getByRole('button', { name: 'Register a vault' }).click();
+  // the empty page offers the button twice (header and empty state); both open the same form
+  await page.getByRole('button', { name: 'Register a vault' }).first().click();
   const form = page.getByRole('form', { name: 'Register vault' });
   await form.getByLabel('Kind').selectOption({ label: 'Organization vault (for the whole organization)' });
   await form.getByLabel('Git URL').fill(WORK.origin);

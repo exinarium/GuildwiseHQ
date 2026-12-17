@@ -101,10 +101,12 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   const sheet = page.getByRole('form', { name: 'Hire an agent' });
   const more = sheet.getByText('More roles', { exact: true });
   if (await more.isVisible()) await more.click();
-  await sheet
-    .getByRole('radio', { name: /Builder/ })
-    .first()
-    .check({ force: true });
+  // the sheet can re-render right after it opens; retry until the role is really chosen
+  const builder = sheet.getByRole('radio', { name: /Builder/ }).first();
+  await expect(async () => {
+    await builder.check({ force: true });
+    await expect(builder).toBeChecked({ timeout: 1000 });
+  }).toPass();
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByText('Model, effort, computer').click();
   await sheet.getByLabel('Effort').selectOption('high');

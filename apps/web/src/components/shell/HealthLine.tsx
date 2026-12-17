@@ -69,7 +69,7 @@ export function HealthLine({
     title,
     className,
   };
-  const to = health.state === 'setup' ? '/start' : health.state === 'check' ? '/workstations' : '/settings';
+  const to = health.state === 'setup' ? '/start' : '/settings';
   const control = (
     <Link to={to} onClick={onNavigate} {...common}>
       {body}

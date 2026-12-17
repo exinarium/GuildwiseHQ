@@ -207,8 +207,8 @@ test('the tool policy defaults to the trusted list (Recommended) and Settings > 
   expect(overview).toMatchObject({ policy: 'trusted', canChange: true, waiting: [] });
   expect(overview.computers).toEqual([{ workstationId: pc.workstationId, name: 'Tools PC', tools: [] }]);
 
-  // reached from Settings like the other Organization pages (owner and admin)
-  await page.goto('/settings');
+  // reached from Settings > More pages like the other Organization pages (owner and admin)
+  await page.goto('/settings/more');
   await page.getByTestId('settings-link-tools').click();
   await expect(page).toHaveURL(/\/settings\/tools$/);
   await expect(page.getByTestId('settings-tools')).toBeVisible();

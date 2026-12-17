@@ -55,7 +55,6 @@ import { NewProject } from './pages/new-project/NewProject.tsx';
 import { OrgChartPage } from './pages/OrgChart.tsx';
 import { OrgDesigner } from './pages/OrgDesigner.tsx';
 import { OrgProviders } from './pages/OrgProviders.tsx';
-import { OrgSettings } from './pages/OrgSettings.tsx';
 import { OwnershipTransfer } from './pages/OwnershipTransfer.tsx';
 import { Pair } from './pages/Pair.tsx';
 import { PersonaChat } from './pages/PersonaChat.tsx';
@@ -87,6 +86,10 @@ import { SettingsTools } from './pages/SettingsTools.tsx';
 import { SetupHub } from './pages/SetupHub.tsx';
 import { StartDevices } from './pages/StartDevices.tsx';
 import { Devices } from './pages/settings/Devices.tsx';
+import { SettingsComputers } from './pages/settings/SettingsComputers.tsx';
+import { SettingsLayout } from './pages/settings/SettingsLayout.tsx';
+import { SettingsOverview } from './pages/settings/SettingsOverview.tsx';
+import { SettingsAi, SettingsCode, SettingsMore, SettingsOrg } from './pages/settings/SettingsSections.tsx';
 import { Team } from './pages/Team.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
@@ -192,15 +195,26 @@ export const routes = [
       { path: '/integrations', element: <IntegrationsIndex /> },
       { path: '/start/ai', element: <AiSignIn /> },
       { path: '/ai/plans', element: <AiPlans /> },
-      { path: '/settings', element: <Settings /> },
+      {
+        path: '/settings',
+        element: <SettingsLayout />,
+        children: [
+          { index: true, element: <SettingsOverview /> },
+          { path: '/settings/computers', element: <SettingsComputers /> },
+          { path: '/settings/ai', element: <SettingsAi /> },
+          { path: '/settings/code', element: <SettingsCode /> },
+          { path: '/settings/tools', element: <SettingsTools /> },
+          { path: '/settings/devices', element: <Devices /> },
+          { path: '/settings/org', element: <SettingsOrg /> },
+          { path: '/settings/account', element: <Settings /> },
+          { path: '/settings/more', element: <SettingsMore /> },
+        ],
+      },
       { path: '/settings/vaults', element: <Vaults /> },
-      { path: '/settings/tools', element: <SettingsTools /> },
-      { path: '/settings/devices', element: <Devices /> },
       { path: '/start/devices', element: <StartDevices /> },
       { path: '/settings/capabilities', element: <Capabilities /> },
       { path: '/persona-chats/:id', element: <PersonaChat /> },
       { path: '/settings/providers', element: <OrgProviders /> },
-      { path: '/settings/org', element: <OrgSettings /> },
       // R17-3: the Owner's consent page for an ownership transfer support asked for
       { path: '/org-transfer/:id', element: <OwnershipTransfer /> },
       { path: '/admin', element: <Navigate to="/settings/org" replace /> },

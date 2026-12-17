@@ -35,7 +35,7 @@ type TabId =
   | (string & {});
 
 /** `/settings/org`: General, Members, Invitations, Guests, Plan & limits (docs/design/organizations.md section 11.2). */
-export function OrgSettings() {
+export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
   const me = useMe();
   const org = useOrg(!!me.data?.activeOrg);
   const [params, setParams] = useSearchParams();
@@ -79,13 +79,18 @@ export function OrgSettings() {
     );
   if (org.isPending) return <PageSkeleton label="Loading organization" />;
   if (!org.data) return <ErrorBox error={org.error} />;
+  const whoLine = `${org.data.name} · you are ${role === 'admin' ? 'an Admin' : role === 'owner' ? 'the Owner' : 'a Member'}`;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col">
-      <PageHeader
-        title="Organization"
-        sub={`${org.data.name} · you are ${role === 'admin' ? 'an Admin' : role === 'owner' ? 'the Owner' : 'a Member'}`}
-      />
+      {framed ? (
+        // inside Settings, the section frame already shows the "Organization" header
+        <p className="mb-3 text-sm text-subtle" data-testid="org-who">
+          {whoLine}
+        </p>
+      ) : (
+        <PageHeader title="Organization" sub={whoLine} />
+      )}
       <Tabs
         label="Organization settings"
         prefix="org"

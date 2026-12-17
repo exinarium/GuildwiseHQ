@@ -88,6 +88,7 @@ import {
   PR_NOTICE_CAPABILITY,
   PR_REVIEW_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
+  PREFLIGHT_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROJECT_PLAN_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
@@ -246,6 +247,9 @@ import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './
 import { verifyRights } from './devops/rights.ts';
 import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
+import { realDoctorProbes } from './doctor/probes.ts';
+import { PreflightReporter } from './doctor/reporter.ts';
+import { buildReport, evaluateDoctor } from './doctor/run.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
 import { JiraCredentialStore, jiraFile, resolveJira } from './external/jira-store.ts';
@@ -771,6 +775,8 @@ export class Runner {
   private sweeping: Promise<WorktreeSweepResult> | null = null;
   private devopsSweeping: Promise<DevopsSweepResult> | null = null;
   private timers: NodeJS.Timeout[] = [];
+  /** Settings "Is everything working?": the doctor's records, a minute after welcome and every six hours. */
+  private readonly preflight: PreflightReporter;
   /** The machine seam of the git-host adapters (GitHub via gh, GitLab/Azure/Bitbucket over REST). */
   readonly forgeEnv: ForgeEnv;
   private readonly agentGit: AgentGit;
@@ -866,6 +872,14 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    this.preflight = new PreflightReporter({
+      evaluate: async () =>
+        buildReport(
+          await evaluateDoctor(realDoctorProbes({ root: this.paths.root, paths: this.paths, others: [] })),
+        ),
+      send: (report) => this.client.send('preflight.report', report),
+      log: this.log,
+    });
     this.readiness = new ReadinessLog(this.paths.readiness);
     // review 22-3: the runner's git and the grant check know the folders DevOps boxes were given for writing
     configureDevopsWritten({ dataRoot: this.paths.root, repoRoots: () => this.freshConfig().repoRoots });
@@ -1609,6 +1623,7 @@ export class Runner {
         return;
       }
       if (this.onWelcomeSecurity(w.requireSignedRunners === true)) return;
+      this.preflight.schedule();
       // easy-runner-setup: a runner that never ran setup says so with the exact command
       // office work only asks none of the first-time questions (no sandbox, Docker, toolchains or repositories to choose)
       if (this.opts.config.mode !== 'office' && setupPending(this.authority.policy()))
@@ -2313,6 +2328,7 @@ export class Runner {
 
   async stop(): Promise<void> {
     for (const t of this.timers) clearInterval(t);
+    this.preflight.stop();
     this.approvals.stop();
     if (this.refusedReason) {
       await this.client.stop();
@@ -2924,6 +2940,8 @@ export class Runner {
         RELEASE_PUBLISH_CAPABILITY,
         RUNNER_PIN_CAPABILITY,
         RUNNER_UPDATE_CHECK_CAPABILITY,
+        // Sends the doctor's records (`preflight.report`) and answers `preflight.check` (Settings "Is everything working?")
+        PREFLIGHT_CAPABILITY,
         DELIVERY_CAPABILITY,
         // Keeps delivery/ci/ out of the recipe bundle and answers `ci.inspect` / `ci.write` (CI checks per repository)
         CI_CHECKS_CAPABILITY,
@@ -5783,6 +5801,11 @@ export class Runner {
         // The CEO's full-power owner turn reads this runner's logs and status through the server: read-only, secrets masked.
         const p = CommandPayloadSchemas['runner.diagnostics'].parse(payload);
         done(true, await this.diagnostics(p));
+      } else if (command === 'preflight.check') {
+        // "Check again" on Settings: answered at once; the report follows when the checks are done
+        CommandPayloadSchemas['preflight.check'].parse(payload);
+        done(true, { ok: true });
+        void this.preflight.runOnce();
       } else if (command === 'runner.update.check') {
         // "Check for updates": the answer is ok:true whatever the outcome (up to date, found, paused, disabled, failed).
         CommandPayloadSchemas['runner.update.check'].parse(payload);

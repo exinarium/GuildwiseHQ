@@ -278,7 +278,7 @@ describe('the health line', () => {
     await waitFor(() => expect(state()).toBe('check'));
     const line = screen.getByTestId('health-line');
     expect(line).toHaveTextContent('3 things to check');
-    expect(line).toHaveAttribute('href', '/workstations');
+    expect(line).toHaveAttribute('href', '/settings');
     expect(line).toHaveAttribute('title', 'Computers: 1 offline, 2 waiting for your approval');
   });
 

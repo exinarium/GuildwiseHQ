@@ -77,7 +77,7 @@ describe('buildSetupHub', () => {
     expect(step(hub, 'ai').link).toBe('/integrations?focus=claude-code');
     expect(step(hub, 'code').link).toBe('/integrations?focus=github');
     expect(step(hub, 'project').link).toBe('/projects?new=1');
-    expect(step(hub, 'devices')).toMatchObject({ optional: true, link: '/settings#notifications' });
+    expect(step(hub, 'devices')).toMatchObject({ optional: true, link: '/settings/devices' });
     expect(SetupHubSchema.parse(hub)).toEqual(hub);
   });
 

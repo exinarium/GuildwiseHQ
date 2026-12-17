@@ -1841,7 +1841,7 @@ step('the daily report of the next morning (the test clock moves; keep this step
   const ZONE = 'Africa/Johannesburg';
   const ctx = await browser.newContext({ storageState: await p.storageState(), timezoneId: ZONE });
   const page = await ctx.newPage();
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await waitFor(
     'the browser time zone is stored',
     async () => q<any>(`SELECT timezone FROM users WHERE email=$1`, [PIETER.email]),
@@ -2534,6 +2534,8 @@ cap('organization', async () => {
   await pPage.getByRole('button', { name: 'View support v1' }).click();
   await snap(pPage, 'org-workflows', { maxH: 1500, content: true });
   await open(pPage, '/settings');
+  await snap(pPage, 'settings-overview', { maxH: 1300, content: true });
+  await open(pPage, '/settings/account');
   await snap(pPage, 'settings', { maxH: 1300, content: true });
   await pPage.getByRole('button', { name: 'Set up', exact: true }).click();
   await snap(pPage, 'security-2fa', { sel: pPage.getByRole('dialog') });

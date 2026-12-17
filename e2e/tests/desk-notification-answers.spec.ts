@@ -77,7 +77,7 @@ test('the setting is per user: it can be turned off and on and is kept', async (
   expect(got.explicit).toBe(false);
 
   // the switch itself is only drawn when the server has push keys; this stack has none
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await expect(page.getByTestId('push-disabled')).toBeVisible();
 
   const on = await api.put('/api/push/answer-setting', { data: { enabled: true } });

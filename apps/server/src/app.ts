@@ -117,6 +117,7 @@ import { formRoutes } from './routes/forms.ts';
 import { formsOfflineRoutes } from './routes/forms-offline.ts';
 import { governanceRoutes } from './routes/governance.ts';
 import { graphRoutes } from './routes/graph.ts';
+import { healthRoutes } from './routes/health.ts';
 import { homeRoutes } from './routes/home.ts';
 import { hookRoutes } from './routes/hooks.ts';
 import { hrRoutes } from './routes/hr.ts';
@@ -692,6 +693,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(journeyWaitRoutes(ctx));
   await app.register(formsOfflineRoutes(ctx));
   await app.register(agentUxRoutes(ctx));
+  await app.register(healthRoutes(ctx));
   await app.register(delegationRoutes(ctx));
   await app.register(governanceRoutes(ctx));
   await app.register(packRoutes(ctx));

@@ -93,7 +93,7 @@ test('setup: a project, a standing order, a decision and an org and project vaul
 
 test('dev org: the old words are shown', async () => {
   expect((await (await api.get('/api/org')).json()).mode).toBe('dev');
-  await visit('/settings');
+  await visit('/settings/more');
   await expect(page.getByTestId('settings-link-ledger')).toContainText(/Ledger/);
   await visit('/ledger');
   await expect(page.getByRole('heading', { name: 'Ledger', exact: true })).toBeVisible();
@@ -119,7 +119,7 @@ test('business org: the main pages never say Vault, Ledger or standing order', a
 });
 
 test('business org: Rules & decisions and Knowledge pages, same routes and test-ids, user content unchanged', async () => {
-  await visit('/settings');
+  await visit('/settings/more');
   await expect(page.getByTestId('settings-link-ledger')).toContainText(/Rules & decisions/);
   await visit('/ledger');
   expect(new URL(page.url()).pathname).toBe('/ledger');
