@@ -79,6 +79,10 @@ import { PlatformRunners } from './pages/platform/PlatformRunners.tsx';
 import { PlatformSecurity } from './pages/platform/PlatformSecurity.tsx';
 import { PlatformTeam } from './pages/platform/PlatformTeam.tsx';
 import { PlatformUsers } from './pages/platform/PlatformUsers.tsx';
+import { ProjectAlias } from './pages/project/ProjectAlias.tsx';
+import { ProjectOverview } from './pages/project/ProjectOverview.tsx';
+import { ProjectStack } from './pages/project/ProjectStack.tsx';
+import { ProjectWhereItRuns } from './pages/project/ProjectWhereItRuns.tsx';
 import { RecoverTwoFactor } from './pages/RecoverTwoFactor.tsx';
 import { Releases } from './pages/Releases.tsx';
 import { ResearchTab } from './pages/ResearchTab.tsx';
@@ -150,7 +154,15 @@ export const routes = [
       { path: '/home', element: <Navigate to="/" replace /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
+      { path: '/p/:projectKey', element: <ProjectOverview /> },
       { path: '/p/:projectKey/board', element: <Board /> },
+      { path: '/p/:projectKey/stack', element: <ProjectStack /> },
+      { path: '/p/:projectKey/where-it-runs', element: <ProjectWhereItRuns /> },
+      { path: '/p/:projectKey/overview', element: <ProjectAlias to="" /> },
+      { path: '/p/:projectKey/setup', element: <ProjectAlias to="stack" /> },
+      { path: '/p/:projectKey/env', element: <ProjectAlias to="where-it-runs" /> },
+      { path: '/project/:projectKey', element: <ProjectAlias to="" /> },
+      { path: '/project/:projectKey/:tab', element: <ProjectAlias /> },
       { path: '/p/:projectKey/archive', element: <Archive /> },
       { path: '/p/:projectKey/backlog', element: <Backlog /> },
       { path: '/p/:projectKey/pull-requests', element: <PullRequests /> },

@@ -83,6 +83,36 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
   },
+  '/p/:projectKey': {
+    title: 'Overview',
+    intro:
+      'How the project is going: the current phase and its progress, who is working on it now, what needs you and the cards that come next.',
+    controls: [
+      { name: 'Open Desk', text: 'Opens the Desk, where the questions and approvals that need you wait.' },
+      { name: 'Next up', text: 'The first cards that are not done yet. Click one to open it.' },
+    ],
+    article: 'board-and-cards',
+  },
+  '/p/:projectKey/stack': {
+    title: 'Stack and tools',
+    intro:
+      'What the project is built with, the tools on each computer that works on it, where its code lives and who is on its team. This tab only shows; nothing here changes the project.',
+    controls: [
+      { name: 'Built with', text: 'The languages and frameworks found in the repositories of the project.' },
+      { name: 'Team', text: 'Opens the team page, where you hire and manage agents.' },
+    ],
+    article: 'board-and-cards',
+  },
+  '/p/:projectKey/where-it-runs': {
+    title: 'Where it runs',
+    intro:
+      'Test copies run on your own computer, one per card. The test site is a shared address for people you invite. The live site comes later, when you choose to go live.',
+    controls: [
+      { name: 'Go live', text: 'Starts choosing where the live site runs. Nothing changes until you save.' },
+      { name: 'Test copies', text: 'Each running copy shows its card, when it stops and its address.' },
+    ],
+    article: 'board-and-cards',
+  },
   '/p/:projectKey/board': {
     title: 'Board',
     intro:

@@ -20,6 +20,23 @@ export function crumbsFor(
 ): Crumb[] {
   const name = (k?: string) => projects.find((p) => p.key === k)?.name ?? k ?? '';
   const table: Array<[string, (p: Record<string, string | undefined>) => Crumb[]]> = [
+    ['/p/:key', (p) => [{ label: 'Projects', to: '/projects' }, { label: name(p.key) }]],
+    [
+      '/p/:key/stack',
+      (p) => [
+        { label: 'Projects', to: '/projects' },
+        { label: name(p.key), to: `/p/${p.key}` },
+        { label: 'Stack and tools' },
+      ],
+    ],
+    [
+      '/p/:key/where-it-runs',
+      (p) => [
+        { label: 'Projects', to: '/projects' },
+        { label: name(p.key), to: `/p/${p.key}` },
+        { label: 'Where it runs' },
+      ],
+    ],
     ['/p/:key/board', (p) => [{ label: name(p.key) }, { label: 'Board' }]],
     ['/p/:key/archive', (p) => [{ label: name(p.key), to: `/p/${p.key}/board` }, { label: 'Archive' }]],
     ['/p/:key/feed', (p) => [{ label: name(p.key), to: `/p/${p.key}/board` }, { label: 'Feed' }]],

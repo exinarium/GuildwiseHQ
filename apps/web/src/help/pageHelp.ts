@@ -10,6 +10,12 @@ export const NO_PAGE_HELP = [
   '/home',
   '/admin',
   '/p/:projectKey/feed',
+  // the design's addresses of the project page's tabs: redirects
+  '/p/:projectKey/overview',
+  '/p/:projectKey/setup',
+  '/p/:projectKey/env',
+  '/project/:projectKey',
+  '/project/:projectKey/:tab',
   '/schedules',
   '/deploys',
   '/releases',

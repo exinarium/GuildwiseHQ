@@ -20,7 +20,6 @@ import { BoardView, NO_FILTER } from '../components/BoardView.tsx';
 import { BudgetBanner } from '../components/BudgetBanner.tsx';
 import { BuildSomething } from '../components/BuildSomething.tsx';
 import { ConvertProjectDialog } from '../components/ConvertProjectDialog.tsx';
-import { StarterCopyAddress } from '../components/copy-address/CopyAddress.tsx';
 import { PhaseFilter } from '../components/PhaseFilter.tsx';
 import { PauseProjectButton, ProjectPausedBanner } from '../components/ProjectPause.tsx';
 import { ProjectTabs } from '../components/ProjectTabs.tsx';
@@ -28,7 +27,7 @@ import { PlatformPauseBanner } from '../components/platform/PlatformPauseBanner.
 import { RegressionDialog } from '../components/RegressionDialog.tsx';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunList } from '../components/runs/RunPanel.tsx';
-import { projectTypeLabel } from '../components/shell/ProjectSwitcher.tsx';
+import { KeyChip, projectTypeLabel } from '../components/shell/ProjectSwitcher.tsx';
 import { UsageLimitBanner } from '../components/UsageLimitBanner.tsx';
 import {
   BottomSheet,
@@ -255,6 +254,7 @@ export function Board() {
     <div className="pb-20 md:pb-0">
       <PageHeader
         title={project.name}
+        eyebrow={<KeyChip className="mb-1">{project.key}</KeyChip>}
         documentTitle={`${project.name} board`}
         sub={
           <span className="tnum">
@@ -295,7 +295,6 @@ export function Board() {
         }
       />
       <ProjectTabs projectKey={project.key} projectId={project.id} active="board" />
-      <StarterCopyAddress projectId={project.id} projectName={project.name} />
       {board.data && <StageStrip columns={board.data.columns} />}
       <ProjectPausedBanner project={project} />
       <UsageLimitBanner limit={project.usageLimit} />

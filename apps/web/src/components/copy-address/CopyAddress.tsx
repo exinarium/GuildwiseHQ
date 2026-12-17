@@ -166,6 +166,49 @@ export function CopyAddressTile({ address }: { address: CopyAddressDto | undefin
   );
 }
 
+/**
+ * One test copy's address on a line (w-15 Test copies): the link and "Copy" while it runs, the host while it starts, the
+ * reason when it failed. Nothing for an empty or missing address.
+ */
+export function CopyAddressRow({ address }: { address: CopyAddressDto | null | undefined }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  if (!address || address.state === 'empty') return null;
+  return (
+    <div
+      className="flex min-w-0 items-center gap-2 text-sm"
+      data-testid="copy-address-row"
+      data-state={address.state}
+    >
+      {address.state === 'failed' ? (
+        <span className="text-danger-text">
+          {address.failure
+            ? copyFailureText(address.failure.code, {
+                computer: address.computerName,
+                detail: address.failure.detail,
+              })
+            : COPY_ADDRESS_WORDS.startStep}
+        </span>
+      ) : (
+        <>
+          <Lock aria-hidden="true" className="size-3.5 shrink-0 text-subtle" />
+          {address.state === 'running' ? (
+            <>
+              <span ref={ref} className="min-w-0 flex-1 truncate">
+                <AddressLink address={address} />
+              </span>
+              <CopyButton text={address.url} target={ref} />
+            </>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-muted" data-testid="copy-address-host">
+              {address.host}
+            </span>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /** The starter's frame of a project, loaded for the owner (renders nothing for anyone else). */
 export function StarterCopyAddress({ projectId, projectName }: { projectId: string; projectName: string }) {
   // only the owner may see an address: nobody else even asks

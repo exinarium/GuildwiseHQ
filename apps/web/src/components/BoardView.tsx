@@ -409,7 +409,7 @@ export function BoardView({
                   ))}
                   {col.cards.length === 0 && (
                     <li className="rounded-control border border-dashed border-control/60 px-3 py-4 text-center text-sm text-subtle">
-                      No cards
+                      Nothing here yet
                     </li>
                   )}
                 </ul>
