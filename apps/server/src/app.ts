@@ -276,6 +276,8 @@ export function redactUrl(url: string): string {
         '$1[redacted]',
       )
       .replace(/(\/(?:reset-password|verify-email)\/)[^/?#\s]+/gi, '$1[redacted]')
+      // the terminal installer's short-lived session token (the desktop app's `/install/app/<file>` holds none)
+      .replace(/(\/install\/)(?!app\/)[^/?#\s]+/gi, '$1[redacted]')
       .replace(/([?&](?:token|code|invite|pairing[_-]?code)=)[^&#\s]*/gi, '$1[redacted]')
       // the signed links of the render job API (R16): the signature and its expiry
       .replace(/([?&](?:sig|exp)=)[^&#\s]*/gi, '$1[redacted]')
@@ -393,6 +395,10 @@ export const LOG_REDACT = {
     'req.body.new',
     'req.body.code',
     'req.body.token',
+    // a desktop download link's one-time token (`gwpl_…`)
+    'req.body.linkToken',
+    '*.linkToken',
+    'body.linkToken',
     'req.body.secret',
     'req.body.apiKey',
     'req.headers.authorization',

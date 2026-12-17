@@ -15,6 +15,13 @@ import {
   progressName,
   progressPath,
 } from '../core/installer.ts';
+import {
+  linkFromArgv,
+  type PendingLink,
+  trustedServers,
+  URL_HANDLER_DESKTOP_FILE,
+  urlHandlerEntry,
+} from '../core/link-pairing.ts';
 import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState } from '../core/service.ts';
 import { trayModel } from '../core/tray-model.ts';
 import { WORDS } from '../core/words.ts';
@@ -118,6 +125,51 @@ const controller = new Controller({
   prepareInstall,
   readProgress: (name) => readFile(progressPath(name), 'utf8').catch(() => ''),
   onInstalled: startAtLogin,
+  trusted: trustedServers(process.env),
+});
+
+/**
+ * `guildwise://` links open this app (the web page's "Open the Guildwise app"). The link and its token are never logged
+ * and never sent to the window: the controller keeps them.
+ */
+function registerLinkScheme(): void {
+  if (process.defaultApp && process.argv[1])
+    app.setAsDefaultProtocolClient('guildwise', process.execPath, [process.argv[1]]);
+  else app.setAsDefaultProtocolClient('guildwise');
+  // an AppImage has no package to declare the scheme: a per-user handler entry, made the default for the scheme
+  if (os === 'linux' && process.env.APPIMAGE) {
+    try {
+      const dir = join(homedir(), '.local', 'share', 'applications');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, URL_HANDLER_DESKTOP_FILE), urlHandlerEntry(process.env.APPIMAGE), {
+        mode: 0o644,
+      });
+      void run({
+        file: 'xdg-mime',
+        args: ['default', URL_HANDLER_DESKTOP_FILE, 'x-scheme-handler/guildwise'],
+      });
+    } catch {
+      // the code field stays the way to connect
+    }
+  }
+}
+
+let earlyLink: PendingLink | null = linkFromArgv(process.argv);
+function takeLink(link: PendingLink | null): void {
+  if (!link) return;
+  if (!app.isReady()) {
+    earlyLink = link;
+    return;
+  }
+  showWindow();
+  void controller.acceptLink(link);
+}
+// macOS hands links over as an event, possibly before the app is ready
+app.on('will-finish-launching', () => {
+  app.on('open-url', (e, url) => {
+    e.preventDefault();
+    takeLink(linkFromArgv([url]));
+  });
 });
 
 let win: BrowserWindow | null = null;
@@ -208,6 +260,9 @@ function wireIpc(): void {
     typeof server === 'string' && typeof code === 'string' ? controller.pair(server, code) : undefined,
   );
   ipcMain.handle('refresh', () => controller.refresh());
+  ipcMain.handle('link', (_e, d: unknown) =>
+    d === 'connect' || d === 'cancel' ? controller.linkDecision(d) : undefined,
+  );
   controller.subscribe((s) => {
     win?.webContents.send('state', s);
     updateTray(s);
@@ -216,7 +271,11 @@ function wireIpc(): void {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', showWindow);
+  // Windows and Linux start a second instance with the link in its argv
+  app.on('second-instance', (_e, argv) => {
+    showWindow();
+    takeLink(linkFromArgv(argv));
+  });
   app.on('before-quit', () => {
     quitting = true;
   });
@@ -224,11 +283,19 @@ else {
   app.on('window-all-closed', () => {});
   void app.whenReady().then(() => {
     wireIpc();
+    registerLinkScheme();
     tray = new Tray(nativeImage.createFromPath(join(__dirname, '../../build/tray.png')));
     tray.on('click', showWindow);
     updateTray(controller.get());
     createWindow();
-    void controller.refresh();
+    void controller.refresh().then(() => {
+      const first = earlyLink;
+      earlyLink = null;
+      if (first) {
+        startHidden = false;
+        takeLink(first);
+      }
+    });
     const poll = () => controller.refresh().catch(() => {});
     setInterval(() => (win?.isVisible() ? poll() : undefined), 5_000);
     setInterval(() => (win?.isVisible() ? undefined : poll()), 30_000);

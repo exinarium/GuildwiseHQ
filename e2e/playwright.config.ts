@@ -193,6 +193,8 @@ const config = defineConfig({
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
     // the desktop app's window against the app API and the app-mode installer (makes its own account)
     { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
+    // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
+    { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
     // Journeys (designer, instances, handoffs, the shared record): its own user, organization and project.
     { name: 'journeys', testMatch: 'journeys.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },

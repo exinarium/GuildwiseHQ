@@ -2,6 +2,8 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node
 import {
   type OfficeReason,
   OfficeReasonSchema,
+  type PairingLinkRefusal,
+  PairingLinkRefusalSchema,
   type RunnerPairResponse,
   RunnerPairResponseSchema,
 } from '@aom/shared';
@@ -31,6 +33,22 @@ export class RelinkRefusedError extends Error {
   ) {
     super(message);
     this.name = 'RelinkRefusedError';
+  }
+}
+
+/** The server refused a desktop download link's token (`401 pairing_link_refused`): used, expired or unknown. */
+export class PairingLinkRefusedError extends Error {
+  constructor(readonly reason: PairingLinkRefusal) {
+    super(`the server refused the download link (${reason})`);
+    this.name = 'PairingLinkRefusedError';
+  }
+}
+
+/** The server accepts only signed runners and this one did not prove it (`403 signed_runner_required`). */
+export class SignedRunnerRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SignedRunnerRequiredError';
   }
 }
 
@@ -64,7 +82,8 @@ export const NEW_WORKSTATION_CONSEQUENCES =
 export interface PairInput {
   root: string;
   server: string;
-  code: string;
+  /** The typed code, when pairing by code (the credential itself travels in `body`). */
+  code?: string;
   name: string;
   body: Record<string, unknown>;
   mock?: boolean;
@@ -190,6 +209,20 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
         err.details?.reason ?? 'unknown',
         err.details?.workstationName,
       );
+  }
+  if (res.status === 401 || res.status === 403) {
+    let err: { code?: string; message?: string; details?: { reason?: string } } = {};
+    try {
+      err = (JSON.parse(text) as { error?: typeof err }).error ?? {};
+    } catch {
+      // not JSON: reported below as a plain failure
+    }
+    if (err.code === 'pairing_link_refused') {
+      const r = PairingLinkRefusalSchema.safeParse(err.details?.reason);
+      throw new PairingLinkRefusedError(r.success ? r.data : 'unknown');
+    }
+    if (err.code === 'signed_runner_required')
+      throw new SignedRunnerRequiredError(err.message ?? 'this server accepts only signed runners');
   }
   if (!res.ok) throw new Error(`pairing failed (HTTP ${res.status}): ${text.slice(0, 300)}`);
   const paired = RunnerPairResponseSchema.parse(JSON.parse(text));

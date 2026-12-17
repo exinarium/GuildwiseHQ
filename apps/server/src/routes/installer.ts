@@ -1,7 +1,11 @@
 import { createReadStream } from 'node:fs';
 import {
+  CreateDesktopLinkRequestSchema,
   CreateInstallerRequestSchema,
+  DesktopLinkSessionSchema,
+  DesktopReleaseResponseSchema,
   IdParamsSchema,
+  InstallerOsSchema,
   InstallerProgressRequestSchema,
   InstallerSessionSchema,
   InstallerStatusSchema,
@@ -14,6 +18,7 @@ import { z } from 'zod';
 import { requireUser } from '../auth/guards.ts';
 import { securitySetting } from '../auth/security-settings.ts';
 import { requireStepUp } from '../auth/step-up.ts';
+import { createDesktopLink, noteDesktopDownload } from '../commands/desktop-link.ts';
 import {
   appInstallerScript,
   createInstallerSession,
@@ -24,6 +29,7 @@ import {
 } from '../commands/installer.ts';
 import type { Ctx } from '../context.ts';
 import { conflict, gone, notFound } from '../errors.ts';
+import { desktopRelease, desktopReleaseByFile } from '../installer/desktop-release.ts';
 import {
   belowPairableFloor,
   findRelease,
@@ -81,6 +87,74 @@ export function installerRoutes(ctx: Ctx) {
         requireStepUp(ctx, s);
         reply.code(201);
         return InstallerSessionSchema.parse(await createInstallerSession(ctx, s.user, req.body));
+      },
+    );
+
+    // The desktop app download (A4b): a one-time link token for this user, with a code as the fallback.
+    app.post(
+      '/api/workstations/desktop-links',
+      {
+        schema: { body: CreateDesktopLinkRequestSchema },
+        config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        requireStepUp(ctx, s);
+        reply.code(201);
+        return DesktopLinkSessionSchema.parse(await createDesktopLink(ctx, s.user, req.body));
+      },
+    );
+
+    // Whether this server offers the desktop app for a system (public: the release is not a secret).
+    app.get(
+      '/api/desktop/release/:os',
+      { schema: { params: z.object({ os: InstallerOsSchema }) } },
+      async (req) => {
+        const r = desktopRelease(ctx.config, req.params.os);
+        return DesktopReleaseResponseSchema.parse({
+          available: !!r,
+          version: r?.version ?? null,
+          size: r?.size ?? null,
+        });
+      },
+    );
+
+    // The download through the link: notes it, never spends the token, and sends the file's own (token-free) address.
+    app.get(
+      '/desktop/download/:os',
+      {
+        schema: {
+          params: z.object({ os: InstallerOsSchema }),
+          querystring: z.object({ token: z.string().max(100).optional() }),
+        },
+        config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const r = desktopRelease(ctx.config, req.params.os);
+        if (!r) throw notFound('this server has no desktop app release', 'no_desktop_release');
+        await noteDesktopDownload(ctx, req.query.token);
+        return reply
+          .header('cache-control', 'no-store')
+          .header('referrer-policy', 'no-referrer')
+          .redirect(`/api/desktop/releases/${encodeURIComponent(r.fileName)}`, 302);
+      },
+    );
+
+    app.get(
+      '/api/desktop/releases/:file',
+      {
+        schema: { params: z.object({ file: z.string().max(130) }) },
+        config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const r = desktopReleaseByFile(ctx.config, req.params.file);
+        if (!r) throw notFound('no such desktop app file', 'no_desktop_release');
+        return reply
+          .type('application/octet-stream')
+          .header('cache-control', 'no-cache')
+          .header('content-length', r.size)
+          .header('content-disposition', `attachment; filename="${r.fileName}"`)
+          .send(createReadStream(r.file));
       },
     );
 

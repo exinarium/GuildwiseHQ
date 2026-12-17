@@ -19,6 +19,7 @@ import { HeldItemSchema, LocalStepSchema, SetupOffersWireSchema } from '../proto
 import { SignedReleaseProofSchema } from '../security/index.ts';
 import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
+import { PairingLinkTokenSchema } from './desktop-link.ts';
 
 /** Where a repository's working branch stands against origin on one workstation (the runner's last check). */
 export const RepoSyncDtoSchema = RepoSyncStatusSchema.omit({ repoId: true });
@@ -311,7 +312,10 @@ export const PAIRING_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4
 
 /** `POST /api/runner/pair` (unauthenticated). */
 export const RunnerPairRequestSchema = z.object({
-  code: z.string().min(1),
+  /** A typed pairing code. Exactly one of `code` and `linkToken` (checked by the server). */
+  code: z.string().min(1).optional(),
+  /** A desktop app download link's one-time token (`gwpl_…`). */
+  linkToken: PairingLinkTokenSchema.optional(),
   name: z.string().min(1).max(80),
   platform: z.string(),
   hostname: z.string(),

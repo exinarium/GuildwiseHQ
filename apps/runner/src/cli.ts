@@ -11,8 +11,6 @@ import {
   devcontainerText,
   FORGE_LABELS,
   INTEGRATION_STATE_LABELS,
-  type PairRequest,
-  type PairResult,
   RunnerPairRequestSchema,
 } from '@aom/shared';
 import { Command } from 'commander';
@@ -28,6 +26,7 @@ import {
 } from './adapters/claude-account-provision.ts';
 import { displayDir, expandHome } from './adapters/claude-accounts.ts';
 import { fixPlatformOf, readOsRelease, startAppApiFromLink } from './app-api/link.ts';
+import { pairForApp } from './app-api/pair.ts';
 import {
   type AppsConnectOptions,
   appProviderOf,
@@ -101,7 +100,7 @@ import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-to
 import { FileReviewerTokenStore } from './review/reviewer-tokens.ts';
 import { fileKeyOf, RunnerKeys } from './secrets/keys.ts';
 import { legacyDockerNote, removeLegacySudoVault } from './secrets/legacy-sudo.ts';
-import { redactSecrets, registerSecret } from './secrets/redact.ts';
+import { registerSecret } from './secrets/redact.ts';
 import {
   ADMIN_DIR,
   adminDirOf,
@@ -234,40 +233,6 @@ async function pair(opts: {
       ? 'Office work only: business agents on an AI API key, no files and no shell. Next: `guildwise-runner start`, then enter the key on the page it opens.'
       : 'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
   );
-}
-
-/** The desktop app's pairing (app API `POST pair`): the same request as `pair`, answered in one plain sentence. */
-export async function pairForApp(root: string, req: PairRequest): Promise<PairResult> {
-  const name = req.name ?? hostname();
-  try {
-    const release = currentReleaseProof(RUNNER_VERSION);
-    const body = RunnerPairRequestSchema.parse({
-      code: req.code,
-      name,
-      platform: platform(),
-      hostname: hostname(),
-      runnerVersion: RUNNER_VERSION,
-      ...(release ? { release } : {}),
-    });
-    const { paired, added } = await pairWithServer({ root, server: req.server, code: req.code, name, body });
-    if (paired.setupOffers)
-      try {
-        writeOffers(entryDir(root, added.entry), paired.setupOffers);
-      } catch {
-        // the next welcome brings them again
-      }
-    return { ok: true, detail: 'This computer is connected.' };
-  } catch (err) {
-    if (err instanceof RelinkRefusedError)
-      return {
-        ok: false,
-        detail: 'Nothing was changed. Use a pairing code made while signed in to the same account.',
-      };
-    return {
-      ok: false,
-      detail: redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 600),
-    };
-  }
 }
 
 /** Pair if needed (idempotent), then run. For servers and containers nobody sits at. */
@@ -532,6 +497,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           )
         ).results,
       pair: (req) => pairForApp(paths.root, req),
+      pairLink: (req) => pairForApp(paths.root, req),
       log: (l) => log.info(l),
     });
   const host = new RunnerHost({
