@@ -1736,15 +1736,64 @@ report_check() {
     "${SERVER_URL}/install/${SESSION_TOKEN}/progress" >/dev/null 2>&1 || true
 }
 
-# One plain line per check: "<title> … done", "… failed: <sentence>", "… waiting: <sentence>". A failed check with a fix
-# this account may run offers it (default yes; yes with no keyboard), runs `runner fix <id>`, re-runs the check and says
-# "fixed" when it passes now. Returns 1 when a check is still failed.
+# state_word <state>: the outcome word a check line ends with (words, never colour only).
+state_word() {
+  case "$1" in
+    ok) printf 'done' ;;
+    needs_you) printf 'needs you' ;;
+    waiting|running) printf 'waiting' ;;
+    *) printf 'failed' ;;
+  esac
+}
+
+# fix_runnable <runas>: true when this run can do a fix itself: a runner fix always, an administrator fix only once this
+# run has installed the root-owned guildwise-admin (it runs it with the one sudo it already has).
+fix_runnable() {
+  case "$1" in
+    runner) return 0 ;;
+    admin) [ "${ADMIN_TOOLS_READY}" = 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# run_fix <runas> <fixId>: the fix, as the account the shared fix registry names.
+run_fix() {
+  case "$1" in
+    runner) runner fix "$2" >/dev/null 2>&1 ;;
+    admin) run_admin fix "$2" >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# fix_hint <runas> <fixId>: the one line for a fix this run does not do itself: the command to run, or what to do.
+fix_hint() {
+  if [ "$1" = admin ]; then
+    if [ -x "${ADMIN}" ]; then printf 'To fix it, run: sudo %s fix %s' "${ADMIN_HINT}" "$2"
+    else printf 'To fix it, run this installer again with its own runner user (the default) or use the Guildwise app.'; fi
+    return
+  fi
+  case "$2" in
+    create-approval-passkey) printf 'To do: create your approval passkey on the approvals page of this computer%s.' "${APPROVALS_URL:+ (${APPROVALS_URL})}" ;;
+    trust-approval-passkey) printf 'To do: run guildwise-runner passkey trust' ;;
+    sign-in-ai|install-ai-runtime) printf 'To do: run guildwise-runner connect ai --terminal' ;;
+    connect-code-hosting) printf 'To do: run guildwise-runner connect github --terminal' ;;
+    add-ssh-key) printf "To do: add this computer's SSH key to your code host, or connect it under Settings > Code hosting." ;;
+    free-disk-space) printf 'To do: free some disk space, then run guildwise-runner doctor' ;;
+    *) printf 'To do: see this check on the install page.' ;;
+  esac
+}
+
+# One plain line per check: "<title> … done", "… failed: <sentence>", "… needs you: <sentence>", "… waiting: <sentence>".
+# A check that is not ok with a fix this run can do (the runner's own fixes; administrator fixes once guildwise-admin is
+# installed) offers it (default yes; yes with no keyboard), runs it, re-runs the check and says "fixed" when it passes
+# now, or its real state otherwise. Any other fix is one more line with the command or what to do, and no question.
+# Returns 1 when a check is still failed.
 run_checks() {
-  local out line state id fix title detail again ok=0 records=()
+  local out line state id fix runas title detail again before ok=0 records=()
   out="$(runner doctor --lines 2>/dev/null)" || true
   while IFS= read -r line; do [ -n "${line}" ] && records+=("${line}"); done <<<"${out}"
-  for line in "${records[@]}"; do
-    IFS=$'\t' read -r state id fix title detail <<<"${line}"
+  for line in ${records[@]+"${records[@]}"}; do
+    IFS=$'\t' read -r state id fix runas title detail <<<"${line}"
     case "${state}" in
       ok)
         say "${title} … done"
@@ -1755,21 +1804,31 @@ run_checks() {
         report_check "${id}" waiting "${title}" "${fix}" "${detail}"
         ;;
       *)
-        say "${title} … ${state/needs_you/needs you}: ${detail}"
+        [ "${state}" = needs_you ] || state=failed
+        say "${title} … $(state_word "${state}"): ${detail}"
         report_check "${id}" "${state}" "${title}" "${fix}" "${detail}"
-        if [ "${fix}" != "-" ] && [ -n "${fix}" ] && ask_yn "    Fix it now?" y; then
-          runner fix "${fix}" >/dev/null 2>&1 || true
-          again="$(runner doctor --lines --only "${id}" 2>/dev/null | head -n 1)" || true
-          IFS=$'\t' read -r state _ _ _ detail <<<"${again}"
-          if [ "${state}" = "ok" ]; then
-            say "${title} … fixed"
-            report_check "${id}" fixed "${title}" "${fix}" "${detail}"
-            continue
+        if [ "${fix}" != "-" ] && [ -n "${fix}" ]; then
+          if fix_runnable "${runas}"; then
+            if ask_yn "Fix it now?" y; then
+              run_fix "${runas}" "${fix}" || true
+              again="$(runner doctor --lines --only "${id}" 2>/dev/null | head -n 1)" || true
+              before="${detail}"
+              IFS=$'\t' read -r state _ _ _ _ detail <<<"${again}"
+              detail="${detail:-${before}}"
+              if [ "${state}" = ok ]; then
+                say "${title} … fixed"
+                report_check "${id}" fixed "${title}" "${fix}" "${detail}"
+                continue
+              fi
+              case "${state}" in needs_you|waiting|running) ;; *) state=failed ;; esac
+              say "${title} … $(state_word "${state}"): ${detail}"
+              report_check "${id}" "${state/running/waiting}" "${title}" "${fix}" "${detail}"
+            fi
+          else
+            say "    $(fix_hint "${runas}" "${fix}")"
           fi
-          say "${title} … failed: ${detail}"
-          report_check "${id}" "${state:-failed}" "${title}" "${fix}" "${detail}"
         fi
-        [ "${state}" = "failed" ] && ok=1
+        [ "${state}" = failed ] && ok=1
         ;;
     esac
   done

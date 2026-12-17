@@ -1,4 +1,11 @@
-import { PREFLIGHT_REPORT_VERSION, type PreflightReport, PreflightReportSchema } from '@aom/shared';
+import {
+  type FixPlatform,
+  type FixRunAs,
+  PREFLIGHT_REPORT_VERSION,
+  type PreflightReport,
+  PreflightReportSchema,
+  resolveFix,
+} from '@aom/shared';
 import { redactSecrets } from '../secrets/redact.ts';
 import { AI_SIGN_IN_TITLE, type AiSignInInput, aiSignInCheck } from './checks/ai-sign-in.ts';
 import { FREE_DISK_TITLE, freeDiskCheck } from './checks/disk.ts';
@@ -122,15 +129,36 @@ export function renderJson(evals: Evaluated[]): string {
 const oneField = (s: string): string => s.replace(/[\t\r\n]+/g, ' ').trim();
 
 /**
- * `doctor --lines`: one tab-separated record per check, in report order, for the terminal installer (bash reads it with
- * `IFS=$'\t' read -r state id fix title detail`; no JSON in shell). An empty fix is `-`. `only` keeps the records of one
- * check id (`repo-broken` keeps `repo-broken:web`), to re-run a check after its fix.
+ * Who runs a record's fix on this platform, from the shared fix registry: `runner` or `admin` when that account can run it
+ * here, `manual` when only the person can (also a fix that does not apply to this platform), `-` for no fix.
  */
-export function renderLines(report: PreflightReport, only?: string): string {
+export function fixRunnerOf(fixId: string | undefined, platform: FixPlatform): FixRunAs | '-' {
+  if (!fixId) return '-';
+  const fix = resolveFix(fixId, platform);
+  if (!fix?.available) return 'manual';
+  return fix.runAs;
+}
+
+/**
+ * `doctor --lines`: one tab-separated record per check, in report order, for the terminal installer (bash reads it with
+ * `IFS=$'\t' read -r state id fix runas title detail`; no JSON in shell). An empty fix is `-`; `runas` is who runs the
+ * fix here (`fixRunnerOf`). `only` keeps the records of one check id (`repo-broken` keeps `repo-broken:web`), to re-run a
+ * check after its fix.
+ */
+export function renderLines(report: PreflightReport, platform: FixPlatform, only?: string): string {
   const keep = (id: string) => !only || id === only || id.startsWith(`${only}:`);
   return report.checks
     .filter((c) => keep(c.id))
-    .map((c) => [c.state, c.id, c.fixId ?? '-', oneField(c.title), oneField(c.detail)].join('\t'))
+    .map((c) =>
+      [
+        c.state,
+        c.id,
+        c.fixId ?? '-',
+        fixRunnerOf(c.fixId, platform),
+        oneField(c.title),
+        oneField(c.detail),
+      ].join('\t'),
+    )
     .map((l) => `${l}\n`)
     .join('');
 }

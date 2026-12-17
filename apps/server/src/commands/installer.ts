@@ -239,12 +239,6 @@ export async function appInstallerScript(
 }
 
 /**
- * Only the hash of a pairing code is stored, so the code in a script is minted when the script is fetched: the session's
- * code row gets a fresh code (same expiry), and only the latest fetched copy of the script can pair. A code that was
- * already used stays used: the script is still served (a re-run upgrades or repairs a paired machine) with a code that
- * will not pair, and says so if it has to.
- */
-/**
  * The expiry of a code minted when the script is fetched: the session's end, but never less than the installer window from
  * now, so a script fetched in the session's last minute still pairs after a slow install. The link itself still dies at
  * the session's end.
@@ -253,6 +247,12 @@ export function codeExpiry(sessionExpiresAt: Date, now: Date): Date {
   return new Date(Math.max(sessionExpiresAt.getTime(), now.getTime() + INSTALLER_TTL_MS));
 }
 
+/**
+ * Only the hash of a pairing code is stored, so the code in a script is minted when the script is fetched: the session's
+ * code row gets a fresh code (same expiry), and only the latest fetched copy of the script can pair. A code that was
+ * already used stays used: the script is still served (a re-run upgrades or repairs a paired machine) with a code that
+ * will not pair, and says so if it has to.
+ */
 async function mintCode(ctx: Ctx, codeId: string, expiresAt: Date): Promise<string> {
   const code = generatePairingCode();
   const n = await exec(

@@ -32,6 +32,8 @@ export interface TerminalLoginDeps {
   /** Reads a pasted value without echo. */
   secret(question: string): Promise<string>;
   limitMs?: number;
+  /** The integration instance the sign-in is for (GitHub: the host `begin` signs in to); default github.com, or '' for the AI. */
+  instance?: string;
 }
 
 const signedInDetail = (target: ConnectTarget, st: IntegrationStatus): string =>
@@ -109,7 +111,7 @@ async function oneTry(d: TerminalLoginDeps, step: string): Promise<{ code: numbe
   session = new LoginSession(
     `terminal-${d.target}`,
     d.target === 'ai' ? 'claude-code' : 'github',
-    d.target === 'ai' ? '' : 'github.com',
+    d.instance ?? (d.target === 'ai' ? '' : 'github.com'),
     spec,
     d.spawn,
     (m) => {

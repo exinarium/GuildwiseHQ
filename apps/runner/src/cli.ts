@@ -811,7 +811,11 @@ async function doctor(opts: {
   } finally {
     Object.assign(console, saved);
   }
-  process.stdout.write(opts.lines ? renderLines(buildReport(evals), opts.only) : renderJson(evals));
+  process.stdout.write(
+    opts.lines
+      ? renderLines(buildReport(evals), fixPlatformOf(platform(), process.env, readOsRelease()), opts.only)
+      : renderJson(evals),
+  );
   if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }
 
@@ -1489,7 +1493,6 @@ async function gitConnectSsh(
   return code;
 }
 
-/** `aom-runner integrations`: every integration of this workstation, as the Integrations page shows them. */
 /** `connect <ai|github> --terminal`: the sign-in for a computer with no screen (the installer's last two steps). */
 async function connectCommand(
   target: string,
@@ -1522,9 +1525,11 @@ async function connectCommand(
     confirm: (q, d) => terminalPrompter.confirm(q, d),
     secret: (q) => terminalPrompter.secret(q),
     ...(Number.isFinite(seconds) && seconds > 0 ? { limitMs: seconds * 1000 } : {}),
+    instance,
   });
 }
 
+/** `aom-runner integrations`: every integration of this workstation, as the Integrations page shows them. */
 async function integrationsList(opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const { root, entries } = selectPairings(opts);
   const index = loadIndex(root);
@@ -1963,7 +1968,10 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .option('--json', 'print the checks as one JSON document (version 1)')
-    .option('--lines', 'print one tab-separated line per check: state, id, fix id, title, detail')
+    .option(
+      '--lines',
+      'print one tab-separated line per check: state, id, fix id, who runs the fix here, title, detail',
+    )
     .option('--only <id>', 'with --lines: only the records of this check id')
     .action(doctor);
   program

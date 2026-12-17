@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderLines } from '../src/doctor/run.ts';
+import { fixRunnerOf, renderLines } from '../src/doctor/run.ts';
 
 const report = {
   version: 1 as const,
@@ -19,18 +19,31 @@ const report = {
 
 describe('doctor --lines', () => {
   it('prints one tab-separated record per check in report order, with - for no fix', () => {
-    const lines = renderLines(report).split('\n').filter(Boolean);
+    const lines = renderLines(report, 'linux').split('\n').filter(Boolean);
     expect(lines).toHaveLength(4);
-    expect(lines[0]).toBe('ok\tfree-disk\t-\tFree disk\t212 GB free.');
+    expect(lines[0]).toBe('ok\tfree-disk\t-\t-\tFree disk\t212 GB free.');
     expect(lines[1]).toBe(
-      'failed\tsandbox\tuserns-bwrap\tSandbox\tbubblewrap cannot start. The kernel refuses it.',
+      'failed\tsandbox\tuserns-bwrap\tadmin\tSandbox\tbubblewrap cannot start. The kernel refuses it.',
     );
-    for (const l of lines) expect(l.split('\t')).toHaveLength(5);
+    for (const l of lines) expect(l.split('\t')).toHaveLength(6);
   });
 
   it('--only keeps one check id and its instances', () => {
-    expect(renderLines(report, 'sandbox').trim().split('\n')).toHaveLength(1);
-    expect(renderLines(report, 'repo-broken').trim().split('\n')).toHaveLength(2);
-    expect(renderLines(report, 'repo')).toBe('');
+    expect(renderLines(report, 'linux', 'sandbox').trim().split('\n')).toHaveLength(1);
+    expect(renderLines(report, 'linux', 'repo-broken').trim().split('\n')).toHaveLength(2);
+    expect(renderLines(report, 'linux', 'repo')).toBe('');
+  });
+
+  it('marks a fix that does not apply to this platform as one for the person', () => {
+    expect(renderLines(report, 'darwin', 'sandbox').split('\t')[3]).toBe('manual');
+  });
+
+  it('says who runs each fix on this platform, from the shared fix registry', () => {
+    expect(fixRunnerOf(undefined, 'linux')).toBe('-');
+    expect(fixRunnerOf('install-pdf-renderer', 'linux')).toBe('runner');
+    expect(fixRunnerOf('userns-bwrap', 'linux')).toBe('admin');
+    // a manual fix and an unknown id: only the person can
+    expect(fixRunnerOf('create-approval-passkey', 'linux')).toBe('manual');
+    expect(fixRunnerOf('no-such-fix', 'linux')).toBe('manual');
   });
 });
