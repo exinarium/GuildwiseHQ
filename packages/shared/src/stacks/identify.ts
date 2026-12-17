@@ -84,8 +84,7 @@ function ruleHolds(rule: IdentifyRule, view: StarterRepoView): boolean {
       const text = view.read(rule.manifest);
       const python = rule.manifest === 'pyproject.toml';
       // a Python project may declare its packages in requirements.txt instead of pyproject.toml: either counts
-      const names =
-        text === null ? [] : dependencyNames(rule.manifest, text);
+      const names = text === null ? [] : dependencyNames(rule.manifest, text);
       if (python) {
         const req = view.read('requirements.txt');
         if (req !== null) names.push(...requirementNames(req));

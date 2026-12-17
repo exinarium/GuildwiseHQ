@@ -51,9 +51,7 @@ export async function inspectRepository(view: RepoView, deps: EnsureDeps): Promi
     role: STACKS.find((s) => s.id === d.id)?.role ?? 'runtime',
   }));
   const recognised = stacks.some((s) => s.role === 'runtime');
-  const starter = recognised
-    ? matchStarter(view, new Set(detections.map((d) => d.id)))
-    : null;
+  const starter = recognised ? matchStarter(view, new Set(detections.map((d) => d.id))) : null;
   const checked = await checkTools(detections, deps);
   const tools: InspectedTool[] = checked.map((t) => ({ ...t }));
   return {
@@ -63,7 +61,12 @@ export async function inspectRepository(view: RepoView, deps: EnsureDeps): Promi
       ? {
           id: starter.id,
           name: starter.name,
-          evidence: starter.identify.allOf.map(describeRule).filter(Boolean).slice(0, 2).join(', ').slice(0, 300),
+          evidence: starter.identify.allOf
+            .map(describeRule)
+            .filter(Boolean)
+            .slice(0, 2)
+            .join(', ')
+            .slice(0, 300),
         }
       : null,
     recognised,

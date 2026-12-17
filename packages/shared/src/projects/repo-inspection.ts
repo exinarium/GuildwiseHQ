@@ -26,7 +26,10 @@ export const RepoInspectSourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type RepoInspectSource = z.infer<typeof RepoInspectSourceSchema>;
 
-export const RepoInspectPayloadSchema = z.strictObject({ requestId: z.uuid(), source: RepoInspectSourceSchema });
+export const RepoInspectPayloadSchema = z.strictObject({
+  requestId: z.uuid(),
+  source: RepoInspectSourceSchema,
+});
 export type RepoInspectPayload = z.infer<typeof RepoInspectPayloadSchema>;
 
 export const INSPECT_FAILURES = [

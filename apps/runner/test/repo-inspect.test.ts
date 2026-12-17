@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join } from 'node:path';
 import { RepoInspectPayloadSchema, RepoInspectResultSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { RepoInspector } from '../src/repo/inspect.ts';
 import { gateCommand } from '../src/policy/gate.ts';
 import { DEFAULT_POLICY } from '../src/policy/schema.ts';
+import { RepoInspector } from '../src/repo/inspect.ts';
 import { viewOf } from '../src/toolchain/detect.ts';
 import type { EnsureDeps } from '../src/toolchain/ensure.ts';
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
@@ -121,13 +121,22 @@ describe('inspectRepository', () => {
   });
 
   it('a framework is never claimed without its runtime: a stray manage.py without a Python rule match', async () => {
-    const r = await inspectRepository(viewOf(write(tmp(), { 'README.md': 'x\n' }), 'linux'), deps(new Machine()));
+    const r = await inspectRepository(
+      viewOf(write(tmp(), { 'README.md': 'x\n' }), 'linux'),
+      deps(new Machine()),
+    );
     expect(r.starter).toBeNull();
   });
 });
 
 /** git as the inspector uses it: probe, clone (creates the folder from a fixture) and rev-parse. */
-function fakeAccess(opts: { exists?: boolean; error?: string; cloneExit?: number; empty?: boolean; fixture?: () => string }) {
+function fakeAccess(opts: {
+  exists?: boolean;
+  error?: string;
+  cloneExit?: number;
+  empty?: boolean;
+  fixture?: () => string;
+}) {
   const calls: string[][] = [];
   return {
     calls,
@@ -224,7 +233,9 @@ describe('RepoInspector', () => {
 
 describe('repo.inspect payload and gate', () => {
   it('refuses a credential in the address and any extra field', () => {
-    expect(RepoInspectPayloadSchema.safeParse(git('https://user:pw@example.test/a/b.git')).success).toBe(false);
+    expect(RepoInspectPayloadSchema.safeParse(git('https://user:pw@example.test/a/b.git')).success).toBe(
+      false,
+    );
     expect(RepoInspectPayloadSchema.safeParse(git('https://token@example.test/a/b.git')).success).toBe(false);
     expect(RepoInspectPayloadSchema.safeParse({ ...git(), token: 'x' }).success).toBe(false);
   });

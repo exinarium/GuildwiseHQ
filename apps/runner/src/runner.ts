@@ -36,7 +36,6 @@ import {
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
   DEPLOY_COMMIT_PROBE_CAPABILITY,
-  REPO_INSPECT_CAPABILITY,
   DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
@@ -108,6 +107,7 @@ import {
   RELEASE_REF_CLEANUP_CAPABILITY,
   RELEASE_SHIP_CAPABILITY,
   REPLAY_CAPABILITY,
+  REPO_INSPECT_CAPABILITY,
   type ReleasePreparePayload,
   ReleaseSignPayloadSchema,
   type RepoInitialCommitPayload,
@@ -379,11 +379,11 @@ import { noopIntake, whatsAppHandler } from './relay/whatsapp/handler.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
 import { RepoCloner } from './repo/clone.ts';
-import { RepoInspector } from './repo/inspect.ts';
-import { RemoteAccess } from './repo/remote-access.ts';
 import { RepoCreator } from './repo/create.ts';
+import { RepoInspector } from './repo/inspect.ts';
 import { LocalRepoCreator } from './repo/local.ts';
 import { RepoMover } from './repo/move.ts';
+import { RemoteAccess } from './repo/remote-access.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
@@ -437,7 +437,6 @@ import {
   ensureEnvironment,
   planEnvironment,
 } from './toolchain/ensure.ts';
-import { inspectRepository } from './toolchain/inspect.ts';
 import {
   ensureBusy,
   outsideState,
@@ -446,6 +445,7 @@ import {
   withEnsureLock,
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
+import { inspectRepository } from './toolchain/inspect.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
@@ -3713,8 +3713,7 @@ export class Runner {
     };
     const platform = this.platform();
     return withEnsureLock(
-      () =>
-        this.ensureEnvLocked(p, {}, (_p, deps) => inspectRepository(viewOf(dir, platform), deps)),
+      () => this.ensureEnvLocked(p, {}, (_p, deps) => inspectRepository(viewOf(dir, platform), deps)),
       () => this.log.info('repo.inspect: waiting for another environment preparation to end'),
     );
   }

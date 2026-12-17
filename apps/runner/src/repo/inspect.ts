@@ -53,7 +53,8 @@ export class RepoInspector {
   sweep(): void {
     const dir = join(this.deps.root, 'inspect');
     if (!existsSync(dir)) return;
-    for (const e of readdirSync(dir)) (this.deps.rm ?? ((d) => rmSync(d, { recursive: true, force: true })))(join(dir, e));
+    for (const e of readdirSync(dir))
+      (this.deps.rm ?? ((d) => rmSync(d, { recursive: true, force: true })))(join(dir, e));
   }
 
   run(p: RepoInspectPayload): Promise<RepoInspectResult> {
