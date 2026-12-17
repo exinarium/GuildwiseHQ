@@ -1,7 +1,7 @@
 import { COPY_ADDRESS_WORDS, type CopyAddressDto, copyFailureText } from '@aom/shared';
 import { Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useCopyAddresses, useRetryCopyAddress } from '../../api/queries/copy-addresses.ts';
+import { useCopyAddresses, useIsOwnerCached, useRetryCopyAddress } from '../../api/queries/copy-addresses.ts';
 import { Button } from '../ui.tsx';
 
 /** Copies the address; "Copied" for two seconds. Falls back to selecting the text when the clipboard is not allowed. */
@@ -168,12 +168,20 @@ export function CopyAddressTile({ address }: { address: CopyAddressDto | undefin
 
 /** The starter's frame of a project, loaded for the owner (renders nothing for anyone else). */
 export function StarterCopyAddress({ projectId, projectName }: { projectId: string; projectName: string }) {
-  const q = useCopyAddresses(projectId);
-  return <CopyAddressFrame address={q.data?.find((a) => a.kind === 'starter')} projectName={projectName} />;
+  // only the owner may see an address: nobody else even asks
+  const q = useCopyAddresses(projectId, useIsOwnerCached());
+  return (
+    <CopyAddressFrame
+      address={(Array.isArray(q.data) ? q.data : []).find((a) => a.kind === 'starter')}
+      projectName={projectName}
+    />
+  );
 }
 
 /** The tile of one card on its Desk item. */
 export function CardCopyTile({ projectId, cardId }: { projectId: string; cardId: string }) {
-  const q = useCopyAddresses(projectId);
-  return <CopyAddressTile address={q.data?.find((a) => a.card?.id === cardId)} />;
+  const q = useCopyAddresses(projectId, useIsOwnerCached());
+  return (
+    <CopyAddressTile address={(Array.isArray(q.data) ? q.data : []).find((a) => a.card?.id === cardId)} />
+  );
 }

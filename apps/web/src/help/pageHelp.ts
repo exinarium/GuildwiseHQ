@@ -14,6 +14,8 @@ export const NO_PAGE_HELP = [
   '/deploys',
   '/releases',
   '/login',
+  // the hand-over page of a test copy's address: a redirect, nothing to explain
+  '/copy-access',
   '/invite/:token',
   '/m/desk/:token',
   '/forgot-password',

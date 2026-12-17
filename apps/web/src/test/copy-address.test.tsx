@@ -3,7 +3,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CopyAddressFrame, CopyAddressTile } from '../components/copy-address/CopyAddress.tsx';
+import {
+  CopyAddressFrame,
+  CopyAddressTile,
+  StarterCopyAddress,
+} from '../components/copy-address/CopyAddress.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 
 const ID = '0192f3a0-0000-7000-8000-000000000001';
@@ -123,5 +127,68 @@ describe('CopyAddressTile', () => {
     }
     wrap(<CopyAddressTile address={undefined} />);
     expect(screen.queryByTestId('copy-address-tile')).toBeNull();
+  });
+});
+
+describe('who asks for an address', () => {
+  const seeded = (role: string | null) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(['me'], role ? { activeOrg: { role } } : null);
+    return qc;
+  };
+  const project = '0192f3a0-0000-7000-8000-000000000002';
+
+  it('asks only when the signed-in user is the owner', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify([addr()]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    render(
+      <QueryClientProvider client={seeded('member')}>
+        <ToastProvider>
+          <StarterCopyAddress projectId={project} projectName="Paw" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('copy-address-frame')).toBeNull();
+  });
+
+  it('shows the starter frame for the owner', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify([addr()]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    render(
+      <QueryClientProvider client={seeded('owner')}>
+        <ToastProvider>
+          <StarterCopyAddress projectId={project} projectName="Paw" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId('copy-address-frame')).toHaveAttribute('data-state', 'running');
+  });
+
+  it('shows nothing when the server refuses (403)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ code: 'forbidden', message: 'no' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    render(
+      <QueryClientProvider client={seeded('owner')}>
+        <ToastProvider>
+          <StarterCopyAddress projectId={project} projectName="Paw" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('copy-address-frame')).toBeNull();
   });
 });
