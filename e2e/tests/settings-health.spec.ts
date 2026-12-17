@@ -28,8 +28,10 @@ async function pair(as: APIRequestContext, name: string): Promise<string> {
 }
 
 /**
- * The server's (test) clock. Global setup pins it and other specs move it on by hours or days, so a row stamped with the
- * database's now() would be far in the server's past: its heartbeat reaper would mark the computer offline at once.
+ * The server's (test) clock. Global setup pins it and other specs move it on by hours or days, so an online computer's
+ * heartbeat stamped with the database's now() would be far in the server's past: its heartbeat reaper would mark the
+ * computer offline at once. The browser keeps the real clock, so what the page measures against it (the offline span,
+ * "checked …") stays on the database's now().
  */
 async function serverNow(): Promise<string> {
   const r = await api.post('/api/test/clock', { data: { advanceMs: 0 } });
@@ -105,12 +107,13 @@ test('a computer that is offline says since when, what waits for it, and offers 
     });
     expect(r.status(), await r.text()).toBe(201);
   }
-  const now = await serverNow();
-  await q(
-    `UPDATE workstations SET connected=false, last_seen_at = $2::timestamptz - interval '2 days' WHERE id=$1`,
-    [ws.down, now],
-  );
-  await q(`UPDATE workstations SET connected=true, last_seen_at = $2::timestamptz WHERE id=$1`, [ws.up, now]);
+  await q(`UPDATE workstations SET connected=false, last_seen_at = now() - interval '2 days' WHERE id=$1`, [
+    ws.down,
+  ]);
+  await q(`UPDATE workstations SET connected=true, last_seen_at = $2::timestamptz WHERE id=$1`, [
+    ws.up,
+    await serverNow(),
+  ]);
 
   await page.goto('/settings');
   const line = page.getByTestId('health-lines').locator('li', { hasText: 'Hlt Down' });
@@ -221,7 +224,7 @@ test('a failing check shows its one fix, the fix opens the right screen, and pas
     { id: 'docker-cli', title: 'Docker', detail: 'Docker is installed.', state: 'ok' },
   ];
   await q(
-    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=$3::timestamptz, preflight_requested_at=NULL,
+    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=now(), preflight_requested_at=NULL,
             connected=true, last_seen_at=$3::timestamptz WHERE id=$1`,
     [ws.up, JSON.stringify(checks), await serverNow()],
   );
@@ -258,7 +261,7 @@ async function reportCodeHosting(git: Record<string, string>): Promise<void> {
     { id: 'docker-cli', title: 'Docker', detail: 'Docker is installed.', state: 'ok' },
   ];
   await q(
-    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=$3::timestamptz, preflight_requested_at=NULL,
+    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=now(), preflight_requested_at=NULL,
             connected=true, last_seen_at=$3::timestamptz WHERE id=$1`,
     [ws.up, JSON.stringify(checks), await serverNow()],
   );
