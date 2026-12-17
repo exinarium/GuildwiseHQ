@@ -15,7 +15,7 @@ import { groupDetail, groupsOf } from '../policy/held-groups.ts';
 import { localCommand } from '../policy/local-command.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import { listsTarget, normalizeTargetId } from '../policy/target-id.ts';
-import { profileOf, STANDARD_ACCEPT_PHRASE, standardContents } from '../policy/trust-profile.ts';
+import { profileOf, standardContents } from '../policy/trust-profile.ts';
 import {
   type AlwaysWritesTarget,
   alwaysWritesTarget,
@@ -24,6 +24,7 @@ import {
   writeFoldersRoom,
 } from '../policy/write-folders.ts';
 import { freshestFirst, SETUP_OFFERS_FILE, SetupOfferSchema } from '../setup/offers.ts';
+import { policyForPreset } from '../setup/safety-apply.ts';
 import { audit } from './audit.ts';
 import { LocalPasskeyStore } from './local-passkeys.ts';
 import type { ApprovalsWindowDeps } from './server.ts';
@@ -140,6 +141,25 @@ const HELD_WHAT: Record<string, string> = {
 
 /** Kinds the page shows but never approves: `release.sign` signs at the keyboard (a passphrase key). */
 const TERMINAL_ONLY = new Set(['release.sign']);
+
+/**
+ * A6: the twelve safety settings. They change only after a verified touch of this computer's approval passkey (or in the
+ * terminal as the runner user); a paired browser session alone is refused.
+ */
+export const SAFETY_ACTIONS: ReadonlySet<string> = new Set([
+  'trust.profile',
+  'trust.depsRepo.remove',
+  'devops.grant',
+  'devops.revoke',
+  'devops.requests',
+  'devops.install',
+  'devops.toolInstall',
+  'devops.hygiene',
+  'ceiling.set',
+  'repo.scripts',
+  'deploy.mode',
+]);
+export const SAFETY_NEEDS_PASSKEY = 'Confirm this with your approval passkey.';
 
 export interface WindowContext {
   deps: ApprovalsWindowDeps;
@@ -306,7 +326,6 @@ export function buildState(
       // A12: the trust profile (never set by the server); the page shows the contents and the phrase to widen
       trustProfile: profileOf(p),
       trustProfileContents: standardContents(),
-      trustProfilePhrase: STANDARD_ACCEPT_PHRASE,
       // A12.4: the repositories whose dependency installs run without asking (empty under Strict)
       dependencyInstallRepos:
         profileOf(p) === 'standard' ? Object.keys(p.dependencyInstallRepos ?? {}).sort() : [],
@@ -457,14 +476,8 @@ export const ChangeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('devops.requests'), mode: z.enum(['ask', 'auto']) }).strict(),
   z.object({ action: z.literal('devops.install'), on: z.boolean() }).strict(),
   z.object({ action: z.literal('devops.toolInstall'), on: z.boolean() }).strict(),
-  // A12: strict is one click; standard needs the exact typed sentence (checked in `applyChange`)
-  z
-    .object({
-      action: z.literal('trust.profile'),
-      profile: z.enum(['strict', 'standard']),
-      accept: z.string().max(200).optional(),
-    })
-    .strict(),
+  // A6: Balanced (standard) or Strict, with no typed sentence; like every safety setting it needs the passkey touch
+  z.object({ action: z.literal('trust.profile'), profile: z.enum(['strict', 'standard']) }).strict(),
   // A12.4: one click narrows; there is no add (repositories are added only by setup's typed acceptance)
   z.object({ action: z.literal('trust.depsRepo.remove'), repo: z.string().min(1).max(500) }).strict(),
   z.object({ action: z.literal('devops.hygiene'), mode: z.enum(['run', 'ask']) }).strict(),
@@ -506,7 +519,13 @@ export type ChangeResult = { status: number; body: Record<string, unknown> };
 const refuse = (status: number, error: string): ChangeResult => ({ status, body: { error } });
 
 /** Applies one change from the page. `device` is the session's key hash (for the audit line). */
-export async function applyChange(ctx: WindowContext, device: string, body: unknown): Promise<ChangeResult> {
+export async function applyChange(
+  ctx: WindowContext,
+  device: string,
+  body: unknown,
+  /** 'passkey' only from `/api/passkey/change`, after the touch was verified. Never inferred from the device string. */
+  touch: 'passkey' | 'none' = 'none',
+): Promise<ChangeResult> {
   const { deps, dir } = ctx;
   const parsed = ChangeSchema.safeParse(body);
   if (!parsed.success) {
@@ -518,6 +537,10 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
     return refuse(403, 'This cannot be changed on this page. Use the command shown next to it.');
   }
   const c = parsed.data;
+  if (SAFETY_ACTIONS.has(c.action) && touch !== 'passkey') {
+    audit(dir, deps.log, { action: 'refused', target: c.action, device }, ctx.now);
+    return refuse(403, SAFETY_NEEDS_PASSKEY);
+  }
   const offers = () => deps.offers();
   const policyChange = (target: string, change: (p: Policy) => Policy, view: (p: Policy) => unknown) => {
     const before = view(deps.policy.get());
@@ -674,13 +697,12 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           (p) => p.devopsInstall ?? null,
         );
       case 'trust.profile': {
-        if (c.profile === 'standard' && c.accept !== STANDARD_ACCEPT_PHRASE) {
-          audit(dir, deps.log, { action: 'refused', target: 'trust.profile', device }, ctx.now);
-          return refuse(400, 'Type the sentence exactly to switch to Standard.');
-        }
         return policyChange(
           'trustProfile',
-          (p) => grants.trustProfile(p, c.profile),
+          (p) =>
+            deps.safetyInputs
+              ? policyForPreset(p, c.profile === 'standard' ? 'balanced' : 'strict', deps.safetyInputs())
+              : grants.trustProfile(p, c.profile),
           (p) => p.trustProfile ?? null,
         );
       }

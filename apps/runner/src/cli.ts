@@ -111,6 +111,8 @@ import {
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import { writeOffers } from './setup/offers.ts';
+import { safetyService } from './setup/safety-service.ts';
+import { pairingDirsOf } from './setup/setup.ts';
 import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
@@ -434,6 +436,13 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           policy: policyStore,
           passkeys: new PasskeyStore(policyDir()),
           offers: () => localWindowOffers(paths.root),
+          safetyInputs: () => ({
+            pairingDirs: pairingDirsOf(paths.root),
+            home: homedir(),
+            runnerRoot: paths.root,
+            policyFile: policyStore.file,
+            platform: platform(),
+          }),
           blocked: () => [...(hostRef?.running.values() ?? [])].flatMap((r) => r.runner.blockedDevops()),
           log,
           decide: (id, state, extra, expectedVersion) =>
@@ -515,6 +524,18 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       pairLink: (req) => pairForApp(paths.root, req),
       passkeyStart: (name) => startPasskeyRegistration(policyDir(), name),
       passkeyState: (id) => passkeyRegistrationState(policyDir(), id),
+      ...safetyService({
+        root: paths.root,
+        store: policyStore,
+        inputs: () => ({
+          pairingDirs: pairingDirsOf(paths.root),
+          home: homedir(),
+          runnerRoot: paths.root,
+          policyFile: policyStore.file,
+          platform: platform(),
+        }),
+        log: (l) => log.info(l),
+      }),
       log: (l) => log.info(l),
     });
   const host = new RunnerHost({

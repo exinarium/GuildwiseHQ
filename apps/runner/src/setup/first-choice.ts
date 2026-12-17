@@ -3,7 +3,13 @@ import { join } from 'node:path';
 import { assertNotAgentSession } from '../policy/integrity.ts';
 import type { Policy } from '../policy/schema.ts';
 import type { PolicyStore } from '../policy/store.ts';
-import { hasOffers, policyForPreset, SAFETY_PRESETS, type SafetyInputs, type SafetyPreset } from './safety-apply.ts';
+import {
+  hasOffers,
+  policyForPreset,
+  SAFETY_PRESETS,
+  type SafetyInputs,
+  type SafetyPreset,
+} from './safety-apply.ts';
 
 /**
  * The first safety choice of a new computer (A6). There is no typed sentence and no passkey yet at that point, so the
@@ -28,13 +34,21 @@ export interface FirstChoiceDeps {
 
 export type ChooseResult =
   | { ok: true; preset: SafetyPreset }
-  | { ok: false; status: 400 | 409 | 500; reason: 'bad_preset' | 'closed' | 'not_paired' | 'write_failed'; detail?: string };
+  | {
+      ok: false;
+      status: 400 | 409 | 500;
+      reason: 'bad_preset' | 'closed' | 'not_paired' | 'write_failed';
+      detail?: string;
+    };
 
 const ticketFile = (root: string) => join(root, FIRST_CHOICE_FILE);
 
 function ticketAge(root: string, now: number): number | null {
   try {
-    const t = JSON.parse(readFileSync(ticketFile(root), 'utf8')) as { version?: unknown; createdAt?: unknown };
+    const t = JSON.parse(readFileSync(ticketFile(root), 'utf8')) as {
+      version?: unknown;
+      createdAt?: unknown;
+    };
     if (t.version !== 1 || typeof t.createdAt !== 'string') return null;
     const at = Date.parse(t.createdAt);
     return Number.isFinite(at) ? now - at : null;

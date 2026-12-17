@@ -4,16 +4,18 @@ import { PAIR_CODE_RE } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DeployTargetsSeen } from '../src/policy/deploy-targets-seen.ts';
 import { type HeldRecord, heldVersion } from '../src/policy/held.ts';
+import { ensurePolicyKey } from '../src/policy/integrity.ts';
 import { PolicyStore } from '../src/policy/store.ts';
+import { SAFETY_ACTIONS } from '../src/window/api.ts';
 import { readAudit } from '../src/window/audit.ts';
 import { approvalsPair, approvalsPort } from '../src/window/cli.ts';
 import { DeviceStore, readPort } from '../src/window/pairing.ts';
 import { type ApprovalsWindow, startApprovalsWindow } from '../src/window/server.ts';
+import { Authn, register, signInPasskey, touch } from './window-authn.ts';
 import {
   AGENT_A,
   authed,
   type Browser,
-  change,
   type Env,
   freePort,
   http,
@@ -23,6 +25,7 @@ import {
   ORG_A,
   ORG_B,
   occupy,
+  change as pairedChange,
   post,
   REPO,
   sign,
@@ -39,10 +42,33 @@ const open: ApprovalsWindow[] = [];
 afterEach(async () => {
   while (open.length) await (open.pop() as ApprovalsWindow).close();
 });
+let lastEnv: Env | undefined;
+const passkeys = new WeakMap<Env, { a: Authn; token: string }>();
 async function up(e: Env): Promise<ApprovalsWindow> {
   const w = await startEnv(e);
   open.push(w);
+  lastEnv = e;
   return w;
+}
+
+/**
+ * A6: the safety settings change only with the touch of this computer's approval passkey, so the tests of what each
+ * setting writes make that touch; every other change stays on the paired browser session.
+ */
+async function change(port: number, token: string, body: Record<string, unknown>) {
+  if (!lastEnv || typeof body.action !== 'string' || !SAFETY_ACTIONS.has(body.action))
+    return pairedChange(port, token, body);
+  const e = lastEnv;
+  let k = passkeys.get(e);
+  if (!k) {
+    ensurePolicyKey(e.dir);
+    e.policy.accept();
+    const a = new Authn();
+    await register(e, a);
+    k = { a, token: await signInPasskey(e, a) };
+    passkeys.set(e, k);
+  }
+  return touch(e, k.a, k.token, body);
 }
 
 /** Pairs a browser the way a person does: the page asks, the terminal confirms. */
@@ -517,59 +543,51 @@ describe('what the page may change [S1]', () => {
     expect(e.policy.get().devops.agents).toEqual({});
   });
 
-  it('the trust profile: Strict is one click, Standard needs the exact sentence; both are sealed and audited (A12)', async () => {
-    const { e, b, token } = await signedIn();
+  it('the trust profile: no typed sentence; a paired browser alone is refused, the passkey touch applies it, sealed and audited (A6)', async () => {
+    const { e, token } = await signedIn();
     const state = async () =>
       (await authed(e.port, token, '/api/state')).json().allows as {
         trustProfile: string;
-        trustProfilePhrase: string;
+        trustProfilePhrase?: string;
         trustProfileContents: string[];
       };
     expect((await state()).trustProfile).toBe('strict');
-    expect((await state()).trustProfilePhrase).toBe('I accept the Standard profile');
+    expect((await state()).trustProfilePhrase).toBeUndefined();
     expect((await state()).trustProfileContents.length).toBeGreaterThan(0);
     const before = readFileSync(e.policy.file, 'utf8');
-    // no sentence, a wrong one, another case: refused, nothing written, a refused audit line each
-    for (const accept of [
-      undefined,
-      'yes',
-      'i accept the standard profile',
-      'I accept the Standard profile ',
-    ]) {
-      const r = await change(e.port, token, { action: 'trust.profile', profile: 'standard', accept });
-      expect(r.status).toBe(400);
+    // a paired browser session without the touch: refused, nothing written, one refused audit line each
+    for (const profile of ['standard', 'strict']) {
+      const r = await pairedChange(e.port, token, { action: 'trust.profile', profile });
+      expect(r.status).toBe(403);
     }
     expect(readFileSync(e.policy.file, 'utf8')).toBe(before);
     expect(
       readAudit(e.dir).filter((l) => l.action === 'refused' && l.target === 'trust.profile'),
-    ).toHaveLength(4);
-    // the exact sentence widens
-    const ok = await change(e.port, token, {
-      action: 'trust.profile',
-      profile: 'standard',
-      accept: 'I accept the Standard profile',
-    });
-    expect(ok.status).toBe(200);
+    ).toHaveLength(2);
+    // a sentence is no longer part of the change: the field is not on the list
+    expect(
+      (
+        await pairedChange(e.port, token, {
+          action: 'trust.profile',
+          profile: 'standard',
+          accept: 'I accept the Standard profile',
+        })
+      ).status,
+    ).toBe(403);
+    expect(readFileSync(e.policy.file, 'utf8')).toBe(before);
+    // with the touch it applies, sealed
+    expect((await change(e.port, token, { action: 'trust.profile', profile: 'standard' })).status).toBe(200);
     expect(e.policy.get().trustProfile).toBe('standard');
     expect(new PolicyStore(e.dir).read().error).toBeNull();
     expect((await state()).trustProfile).toBe('standard');
     expect(readAudit(e.dir).find((l) => l.action === 'trust.profile')).toMatchObject({
-      device: b.keyHash.slice(0, 12),
       target: 'trustProfile',
       before: null,
       after: 'standard',
+      method: 'setup-passkey',
     });
-    // narrowing is one click, no sentence
     expect((await change(e.port, token, { action: 'trust.profile', profile: 'strict' })).status).toBe(200);
     expect(e.policy.get().trustProfile).toBe('strict');
-    expect(
-      readAudit(e.dir)
-        .filter((l) => l.action === 'trust.profile')
-        .at(-1),
-    ).toMatchObject({
-      before: 'standard',
-      after: 'strict',
-    });
     // another value or an extra field is not on the page's list
     for (const body of [
       { action: 'trust.profile', profile: 'open' },

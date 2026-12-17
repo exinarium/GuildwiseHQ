@@ -121,7 +121,7 @@ async function dockerGroupsOf(deps: SetupDeps): Promise<string[]> {
 const ROOT_EQUIVALENT_PHRASE = 'root-equivalent';
 const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 
-function pairingDirsOf(dataRoot: string): string[] {
+export function pairingDirsOf(dataRoot: string): string[] {
   try {
     return loadIndex(dataRoot).pairings.map((e) => entryDir(dataRoot, e));
   } catch {

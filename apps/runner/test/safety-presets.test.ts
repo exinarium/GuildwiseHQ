@@ -29,7 +29,8 @@ async function fresh(opts: { ticket?: string | false; passkeys?: number; now?: (
   const m = machine();
   await runSetup(m.deps(null), parseSetupOptions({ yes: true }, {}));
   const ticket = opts.ticket === undefined ? new Date().toISOString() : opts.ticket;
-  if (ticket) writeFileSync(join(m.dataRoot, FIRST_CHOICE_FILE), JSON.stringify({ version: 1, createdAt: ticket }));
+  if (ticket)
+    writeFileSync(join(m.dataRoot, FIRST_CHOICE_FILE), JSON.stringify({ version: 1, createdAt: ticket }));
   const store = new PolicyStore(dirname(m.file));
   const inputs: SafetyInputs = {
     pairingDirs: [m.dataRoot],
@@ -116,14 +117,22 @@ describe('A6: the first choice ticket', () => {
 
   it('no ticket: closed', async () => {
     const { deps } = await fresh({ ticket: false });
-    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({ ok: false, status: 409, reason: 'closed' });
+    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({
+      ok: false,
+      status: 409,
+      reason: 'closed',
+    });
   });
 
   it('is single use', async () => {
     const { m, deps } = await fresh();
     expect(chooseFirst(deps, { preset: 'balanced' }).ok).toBe(true);
     const after = readFileSync(m.file, 'utf8');
-    expect(chooseFirst(deps, { preset: 'strict' })).toMatchObject({ ok: false, status: 409, reason: 'closed' });
+    expect(chooseFirst(deps, { preset: 'strict' })).toMatchObject({
+      ok: false,
+      status: 409,
+      reason: 'closed',
+    });
     expect(readFileSync(m.file, 'utf8')).toBe(after);
   });
 
@@ -157,7 +166,11 @@ describe('A6: the first choice ticket', () => {
     const { m, deps } = await fresh();
     writeFileSync(join(m.dataRoot, 'setup-offers.json'), JSON.stringify({ orgs: [], repos: [] }));
     const before = readFileSync(m.file, 'utf8');
-    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({ ok: false, status: 409, reason: 'not_paired' });
+    expect(chooseFirst(deps, { preset: 'balanced' })).toMatchObject({
+      ok: false,
+      status: 409,
+      reason: 'not_paired',
+    });
     expect(readFileSync(m.file, 'utf8')).toBe(before);
   });
 

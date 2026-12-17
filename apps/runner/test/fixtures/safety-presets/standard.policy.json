@@ -36,9 +36,7 @@
   "hygiene": "run",
   "ceiling": {
     "docker": true,
-    "mountRoots": [
-      "<ROOT>/src"
-    ],
+    "mountRoots": ["<ROOT>/src"],
     "containerEgress": false
   }
 }
