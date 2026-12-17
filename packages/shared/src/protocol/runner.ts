@@ -73,6 +73,7 @@ import {
   SudoKeySchema,
 } from '../devops/environment.ts';
 import { DevopsShiftSchema } from '../devops/index.ts';
+import { RepoInspectPayloadSchema } from '../projects/repo-inspection.ts';
 import { Usage } from '../events/define.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { GuardViolation, ShiftKind } from '../events/shift.ts';
@@ -1528,6 +1529,7 @@ export const RunnerCommandNameSchema = z.enum([
   'env.secret.clear',
   'git.status',
   'forge.repos',
+  'repo.inspect',
   'git.ssh',
   'github.access',
   'repo.access',
@@ -1681,6 +1683,7 @@ export const CommandPayloadSchemas = {
   'env.secret.clear': EnvSecretClearPayloadSchema,
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
+  'repo.inspect': RepoInspectPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
   'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,
