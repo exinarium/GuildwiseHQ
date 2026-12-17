@@ -381,7 +381,7 @@ test.beforeAll(async ({ browser }) => {
   await p.goto('/login');
   await p.getByLabel('Email').fill(SA.email);
   await p.getByLabel('Password').fill(SA.password);
-  await p.getByRole('button', { name: 'Sign in' }).click();
+  await p.getByRole('button', { name: 'Sign in', exact: true }).click();
   await p.getByLabel('Your password').fill(SA.password);
   await p.getByRole('button', { name: 'Continue' }).click();
   const secret = (await p.locator('code').first().innerText()).trim();

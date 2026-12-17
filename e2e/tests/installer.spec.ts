@@ -84,10 +84,22 @@ test('the link serves a script with a one-time code and no long-lived secret; th
   expect(res.status).toBe(200);
   expect(res.headers.get('cache-control')).toBe('no-store');
   expect((await res.text()).startsWith('#!/usr/bin/env bash')).toBe(true);
-  // a wrong token is not served
+  // a wrong token is not served the installer: it gets the tiny failed-link script (a 404 under `curl -fsSL | bash`
+  // would print only "error 22"), and the script carries no pairing code
+  const wrong = await fetch(
+    urlOf(command).replace(/\/install\/[^/]+\//, '/install/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/'),
+  );
+  expect(wrong.status).toBe(200);
+  const wrongText = await wrong.text();
+  expect(wrongText).toContain('expired or was already used');
+  expect(wrongText).not.toContain('PAIRING_CODE');
+  // the download button's variant of a dead link stays a plain 404
   expect(
-    (await fetch(urlOf(command).replace(/\/install\/[^/]+\//, '/install/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/')))
-      .status,
+    (
+      await fetch(
+        `${urlOf(command).replace(/\/install\/[^/]+\//, '/install/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/')}?download=1`,
+      )
+    ).status,
   ).toBe(404);
 });
 
@@ -146,4 +158,94 @@ test('a failed install shows help; starting over retires the old code', async ()
   // "Contact us" is a help tab a hosting business plugs in (5b196b6f): the core app has none, so it offers no such link
   await expect(failure.getByTestId('install-contact')).toHaveCount(0);
   writeFileSync(join(scratch, 'ok'), '1');
+});
+
+// ---- the terminal route (always-on server): one command, the live computer check list, the failed-link script ----
+
+const reportCheck = (token: string, id: string, state: string, title: string, detail = '', fixId?: string) =>
+  report(token, {
+    step: `check:${id}`,
+    status: 'info',
+    detail,
+    check: { id, state, title, ...(fixId ? { fixId } : {}) },
+  } as unknown as Record<string, string>);
+
+test('"A server that is always on" shows the one-line Linux command and keeps the VPS form as another choice', async () => {
+  await page.goto('/workstations');
+  await page.getByTestId('add-workstation-button').click();
+  await expect(page.getByTestId('add-workstation')).toBeVisible();
+  const tile = page.getByTestId('where-server');
+  await expect(tile).toContainText('A server that is always on');
+  await tile.click();
+  await expect(tile).toHaveAttribute('aria-checked', 'true');
+  const command = page.getByTestId('install-command');
+  await expect(command).toContainText(`curl -fsSL '${BASE_URL}/install/`);
+  await expect(command).toContainText('| bash');
+  await expect(page.getByTestId('os-linux')).toHaveAttribute('aria-checked', 'true');
+  // the SSH form is still there for the old way
+  await page.getByTestId('where-vps').click();
+  await expect(page.getByTestId('where-vps')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('where-server').click();
+  await expect(command).toContainText('| bash');
+  await page.screenshot({ path: join(paths.vaults, 'installer-always-on.png'), fullPage: true });
+});
+
+test('the computer check list follows the installer live: waiting, passed, failed, fixed, needs you', async () => {
+  const command = (await page.getByTestId('install-command').innerText()).trim();
+  const token = tokenOf(command);
+  // waiting: nothing reported yet
+  await report(token, { step: 'installer', status: 'start', detail: 'linux' });
+  await expect(page.getByTestId('install-progress')).toHaveAttribute('data-state', 'running');
+
+  await reportCheck(token, 'git', 'ok', 'Git', 'git version 2.47.1');
+  await expect(page.getByTestId('computer-checks')).toBeVisible();
+  await expect(page.getByTestId('check-git')).toHaveAttribute('data-state', 'ok');
+  await expect(page.getByTestId('check-git')).toContainText('Done');
+
+  await reportCheck(token, 'yt-dlp', 'failed', 'Video downloader', 'not installed', 'install-yt-dlp');
+  await expect(page.getByTestId('check-yt-dlp')).toHaveAttribute('data-state', 'failed');
+  await expect(page.getByTestId('check-yt-dlp')).toContainText('Failed');
+  await expect(page.getByTestId('check-yt-dlp')).toContainText('not installed');
+
+  // the fix ran and the re-run passed: same row, now Fixed
+  await reportCheck(token, 'yt-dlp', 'fixed', 'Video downloader', 'installed');
+  await expect(page.getByTestId('check-yt-dlp')).toHaveAttribute('data-state', 'fixed');
+  await expect(page.getByTestId('check-yt-dlp')).toContainText('Fixed');
+  await expect(page.getByTestId('computer-checks').locator('li')).toHaveCount(2);
+
+  // needs_you is shown in words as "Needs you", never as failed
+  await reportCheck(
+    token,
+    'approval-passkey',
+    'needs_you',
+    'Approval passkey',
+    'No approval passkey yet',
+    'create-approval-passkey',
+  );
+  await expect(page.getByTestId('check-approval-passkey')).toHaveAttribute('data-state', 'needs_you');
+  await expect(page.getByTestId('check-approval-passkey')).toContainText('Needs you');
+  await expect(page.getByTestId('check-approval-passkey')).not.toContainText('Failed');
+  await page.screenshot({ path: join(paths.vaults, 'installer-checks.png'), fullPage: true });
+
+  // an invalid check (bad id, unknown state) is rejected and changes nothing
+  expect((await reportCheck(token, 'Bad Id!', 'ok', 'x')).status).toBe(400);
+  expect((await reportCheck(token, 'git', 'nonsense', 'x')).status).toBe(400);
+  await expect(page.getByTestId('computer-checks').locator('li')).toHaveCount(3);
+});
+
+test('an unknown or used link prints the failed-link lines and installs nothing', async () => {
+  const res = await fetch(`${BASE_URL}/install/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/install.sh`);
+  const text = await res.text();
+  // a plain 404 under `curl -fsSL | bash` would print only "error 22": the server answers with a tiny script instead
+  expect(res.status).toBe(200);
+  expect(text.startsWith('#!/usr/bin/env bash')).toBe(true);
+  expect(text).toContain('expired or was already used');
+  expect(text).toContain('Add a workstation');
+  expect(text).not.toMatch(/PAIRING_CODE|sudo|useradd/);
+  const f = join(scratch, 'failed-link.sh');
+  writeFileSync(f, text);
+  expect(spawnSync('bash', ['-n', f]).status).toBe(0);
+  const run = spawnSync('bash', [f], { encoding: 'utf8' });
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain('expired or was already used');
 });
