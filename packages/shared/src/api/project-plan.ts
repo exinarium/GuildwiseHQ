@@ -52,5 +52,5 @@ export const RedraftPlanRequestSchema = z.strictObject({
 export type RedraftPlanRequest = z.infer<typeof RedraftPlanRequestSchema>;
 
 export const StartFromPlanRequestSchema = z.strictObject({ version: z.number().int() });
-export const StartFromPlanResponseSchema = z.object({ projectId: z.uuid() });
+export const StartFromPlanResponseSchema = z.object({ projectId: z.uuid(), jobId: z.uuid() });
 export type StartFromPlanResponse = z.infer<typeof StartFromPlanResponseSchema>;

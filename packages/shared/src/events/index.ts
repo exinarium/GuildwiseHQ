@@ -6,6 +6,7 @@ import { appIntegrationEvents } from './apps.ts';
 import { backlogEvents } from './backlog.ts';
 import { blogEvents } from './blog.ts';
 import { boardEvents } from './board.ts';
+import { bootstrapEvents } from './bootstrap.ts';
 import { capabilityEvents } from './capability.ts';
 import { cardEvents } from './card.ts';
 import { catalogueEvents } from './catalogue.ts';
@@ -128,6 +129,7 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...sessionEvents,
   ...discoveryEvents,
   ...boardEvents,
+  ...bootstrapEvents,
   ...documentEvents,
   ...capabilityEvents,
   ...packEvents,
@@ -155,6 +157,7 @@ export * from './apps.ts';
 export * from './backlog.ts';
 export * from './blog.ts';
 export * from './board.ts';
+export * from './bootstrap.ts';
 export * from './capability.ts';
 export * from './card.ts';
 export * from './catalogue.ts';
