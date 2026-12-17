@@ -154,6 +154,8 @@ const config = defineConfig({
     { name: 'environments', testMatch: 'environments.spec.ts', dependencies: ['pairing'] },
     // Owner-only addresses of test copies (2.0 B7): who may ask for them and that refusals look the same.
     { name: 'copy-address', testMatch: 'copy-address.spec.ts', dependencies: ['pairing'] },
+    // The 2.0 project page: four tabs with their own addresses, Where it runs before going live, More menu.
+    { name: 'project-page', testMatch: 'project-page.spec.ts', dependencies: ['pairing'] },
     // The deploy-setup journey: a stack outside /opt with a literal tag on a throwaway sshd + fake docker, a real registry container,
     // every update method, a second environment, merge of a DevOps proposal, removal. Own runner and project.
     {
