@@ -194,7 +194,7 @@ describe('an install session', () => {
     expect((await t.app.inject({ method: 'GET', url: `/install/${token}/evil.sh` })).statusCode).toBe(404);
   });
 
-  it('the link stops working after 30 minutes; a bad token is a 404', async () => {
+  it('the link stops working after 30 minutes; an expired or bad link serves the failed-link script', async () => {
     const s = await ok<any>(
       t.req('POST', '/api/workstations/installers', { cookie: user.cookie, body: { os: 'linux' } }),
       201,
@@ -202,11 +202,19 @@ describe('an install session', () => {
     const url = path(/'([^']+)'/.exec(s.oneLiner)?.[1] as string);
     expect((await t.app.inject({ method: 'GET', url })).statusCode).toBe(200);
     t.clock.advance(31 * 60_000);
-    expect((await t.app.inject({ method: 'GET', url })).statusCode).toBe(404);
-    expect(
-      (await t.app.inject({ method: 'GET', url: '/install/not-a-real-token-0123456789/install.sh' }))
-        .statusCode,
-    ).toBe(404);
+    const gone = await t.app.inject({ method: 'GET', url });
+    expect(gone.statusCode).toBe(200);
+    expect(gone.headers['content-type']).toContain('text/x-shellscript');
+    expect(gone.body).toContain('This install link has expired or was already used.');
+    expect(gone.body).toContain('http://aom.test/workstations');
+    expect(gone.body).toContain('exit 1');
+    expect(gone.body).not.toContain('PAIRING_CODE');
+    expect(gone.body).not.toContain(url.split('/')[2] as string);
+    const bad = await t.app.inject({ method: 'GET', url: '/install/not-a-real-token-0123456789/install.sh' });
+    expect(bad.statusCode).toBe(200);
+    expect(bad.body).toContain('This install link has expired or was already used.');
+    // the download link of an expired session is still a 404 (nothing to save)
+    expect((await t.app.inject({ method: 'GET', url: `${url}?download=1` })).statusCode).toBe(404);
     expect((await t.app.inject({ method: 'GET', url: '/install/short/install.sh' })).statusCode).toBe(400);
     const st = await ok<any>(t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }));
     expect(st.state).toBe('expired');
@@ -277,6 +285,41 @@ describe('progress', () => {
     expect(
       (await t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: other.cookie })).status,
     ).toBe(404);
+  });
+
+  it('keeps the latest result per computer check, in the order they were first reported', async () => {
+    const s = await ok<any>(
+      t.req('POST', '/api/workstations/installers', { cookie: user.cookie, body: { os: 'linux' } }),
+      201,
+    );
+    const token = /\/install\/([^/]+)\//.exec(s.oneLiner)?.[1] as string;
+    const report = (body: unknown) =>
+      t.app.inject({ method: 'POST', url: `/install/${token}/progress`, payload: body as object });
+    const status = async () =>
+      ok<any>(t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }));
+    expect((await status()).checks).toEqual([]);
+    await report({ step: 'installer', status: 'start', detail: 'linux' });
+    await report({ step: 'Paired', status: 'ok', detail: 'Box' });
+    const check = (id: string, state: string, detail: string, extra: object = {}) =>
+      report({ step: `check:${id}`, status: 'info', detail, check: { id, state, ...extra } });
+    expect((await check('free-disk', 'ok', '212 GB free.', { title: 'Free disk' })).statusCode).toBe(200);
+    await check('sandbox', 'failed', 'bubblewrap cannot start.', { title: 'Sandbox', fixId: 'userns-bwrap' });
+    await check('sandbox', 'fixed', 'Ready.');
+    const st = await status();
+    expect(st.state).toBe('checking');
+    expect(st.checks.map((c: any) => [c.id, c.state, c.title, c.detail])).toEqual([
+      ['free-disk', 'ok', 'Free disk', '212 GB free.'],
+      ['sandbox', 'fixed', 'Sandbox', 'Ready.'],
+    ]);
+    expect(st.checks[1].fixId).toBe('userns-bwrap');
+    // check lines are not install steps
+    expect(st.steps.map((x: any) => x.step)).toEqual(['installer', 'Paired']);
+    expect((await report({ step: 'x', status: 'info', check: { id: 'Bad Id', state: 'ok' } })).statusCode).toBe(
+      400,
+    );
+    expect((await report({ step: 'x', status: 'info', check: { id: 'node', state: 'great' } })).statusCode).toBe(
+      400,
+    );
   });
 
   it('records a failure and rejects bad reports', async () => {
