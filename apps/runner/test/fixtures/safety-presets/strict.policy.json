@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "devops": {
+    "agents": {}
+  },
+  "deploy": "ask",
+  "deployPins": [],
+  "deployPinCommitTargets": [],
+  "devopsRequests": "ask",
+  "allowUnsignedUpdatesFrom": [],
+  "docker": "rootless",
+  "setupDone": true,
+  "installScripts": {},
+  "installRegistries": [],
+  "installNetworkConfig": false,
+  "vaultRemotes": [],
+  "formatterPins": [],
+  "devopsAgentRequests": "ask",
+  "ceo": {
+    "fullPower": false
+  },
+  "acceptRootEquivalent": false,
+  "startupRefusal": true,
+  "passkeys": [],
+  "signingKeys": [],
+  "toolchainPins": [],
+  "toolInstall": true,
+  "hygiene": "run",
+  "ceiling": {
+    "docker": true,
+    "mountRoots": [],
+    "containerEgress": false
+  }
+}
