@@ -8,6 +8,7 @@ import {
   type AppStatus,
   type FixPlatform,
   type FixResult,
+  type LinkPairRequest,
   type PairRequest,
   type PairResult,
   resolveFixes,
@@ -56,6 +57,7 @@ export interface AppApiFromLinkDeps {
   report(): Promise<AppChecks['report']>;
   fix(ids: string[]): Promise<FixResult[]>;
   pair(req: PairRequest): Promise<PairResult>;
+  pairLink?(req: LinkPairRequest): Promise<PairResult>;
   log: (line: string) => void;
 }
 
@@ -74,6 +76,7 @@ export async function startAppApiFromLink(d: AppApiFromLinkDeps): Promise<Server
       },
       fix: d.fix,
       pair: d.pair,
+      ...(d.pairLink ? { pairLink: d.pairLink } : {}),
       log: d.log,
     });
   } catch (err) {

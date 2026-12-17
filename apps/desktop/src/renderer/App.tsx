@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { ControllerState } from '../core/controller.ts';
 import type { OsKind } from '../core/elevate.ts';
+import type { LinkView } from '../core/link-pairing.ts';
 import type { CheckLine, StepLine } from '../core/setup-steps.ts';
 import { stateWords } from '../core/tray-model.ts';
-import { connectedWords, WORDS } from '../core/words.ts';
+import { connectedWords, linkWords, WORDS } from '../core/words.ts';
 
 export interface Bridge {
   getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string }>;
@@ -12,6 +13,8 @@ export interface Bridge {
   runner(verb: 'start' | 'stop' | 'restart'): Promise<void>;
   install(server: string, code?: string): Promise<void>;
   pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
+  /** The answer to "Connect this computer to {host}?" for a download link. */
+  link(decision: 'connect' | 'cancel'): Promise<void>;
 }
 
 const ICON: Record<CheckLine['state'], string> = {
@@ -77,10 +80,16 @@ export function PairPanel({
   defaultServer,
   submitLabel,
   onSubmit,
+  link = null,
+  computer = '',
+  onLinkDecision = () => {},
 }: {
   defaultServer: string;
   submitLabel: string;
   onSubmit: (server: string, code: string) => void;
+  link?: LinkView | null;
+  computer?: string;
+  onLinkDecision?: (d: 'connect' | 'cancel') => void;
 }) {
   const [server, setServer] = useState(defaultServer);
   const [code, setCode] = useState('');
@@ -92,7 +101,7 @@ export function PairPanel({
         onSubmit(server, code);
       }}
     >
-      <LinkPairingSlot />
+      <LinkPairingSlot link={link} computer={computer} onDecision={onLinkDecision} />
       <label>
         {WORDS.serverAddress}
         <input value={server} onChange={(e) => setServer(e.target.value)} />
@@ -108,9 +117,51 @@ export function PairPanel({
   );
 }
 
-/** Pairing by download link registers itself here; until then it renders nothing. */
-export function LinkPairingSlot() {
-  return null;
+/**
+ * Pairing by the download link: waiting, asking about an unknown server, connecting, or failed with the code below as
+ * the way on. Nothing without a link. The token is never here: only the host.
+ */
+export function LinkPairingSlot({
+  link,
+  computer,
+  onDecision,
+}: {
+  link: LinkView | null;
+  computer: string;
+  onDecision: (d: 'connect' | 'cancel') => void;
+}) {
+  if (!link) return null;
+  if (link.state === 'confirm')
+    return (
+      <div className="link link-confirm" data-testid="link-confirm">
+        <p>
+          <strong>{linkWords.confirm(link.host)}</strong> {WORDS.linkConfirmBody}
+        </p>
+        <button type="button" className="primary" onClick={() => onDecision('connect')}>
+          {WORDS.connect}
+        </button>
+        <button type="button" onClick={() => onDecision('cancel')}>
+          {WORDS.cancel}
+        </button>
+      </div>
+    );
+  if (link.state === 'failed')
+    return (
+      <div className="callout link link-failed" role="alert" data-testid="link-failed">
+        <strong>{linkWords.failed(link.reason ?? 'unknown')}</strong> {WORDS.linkFallback}
+      </div>
+    );
+  if (link.state === 'already')
+    return (
+      <p className="link" data-testid="link-already">
+        {linkWords.already(computer)}
+      </p>
+    );
+  return (
+    <p className="link" data-testid="link-waiting">
+      {link.state === 'pairing' ? WORDS.linkPairing : linkWords.waiting(link.host)}
+    </p>
+  );
 }
 
 export function SetupWindow({
@@ -170,18 +221,31 @@ export function SetupWindow({
       )}
       {phase === 'not-installed' ? (
         <PairPanel
-          defaultServer={defaultServer}
+          key={state.link?.server ?? 'default'}
+          defaultServer={state.link?.server ?? defaultServer}
           submitLabel={banner?.retry === 'install' ? WORDS.tryAgainAdmin : WORDS.setUp}
           onSubmit={(server, code) => void bridge.install(server, code || undefined)}
+          link={state.link}
+          computer={status?.computerName ?? ''}
+          onLinkDecision={(d) => void bridge.link(d)}
         />
       ) : (
         <>
           {!status?.paired && phase === 'ready' && (
             <PairPanel
-              defaultServer={defaultServer}
+              key={state.link?.server ?? 'default'}
+              defaultServer={state.link?.server ?? defaultServer}
               submitLabel={WORDS.connect}
               onSubmit={(s, c) => void bridge.pair(s, c)}
+              link={state.link}
+              computer={status?.computerName ?? ''}
+              onLinkDecision={(d) => void bridge.link(d)}
             />
+          )}
+          {status?.paired && state.link?.state === 'already' && (
+            <p className="link" data-testid="link-already">
+              {linkWords.already(status.computerName)}
+            </p>
           )}
           <RunnerBar state={state} bridge={bridge} />
         </>

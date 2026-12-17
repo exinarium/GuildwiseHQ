@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PairingLinkRefusalSchema, PairingLinkTokenSchema } from '../api/desktop-link.ts';
 import { ResolvedFixSchema } from '../preflight/fixes.ts';
 import { PreflightReportSchema } from '../preflight/index.ts';
 
@@ -46,6 +47,7 @@ export const FixJobSchema = z.object({
 });
 export type FixJob = z.infer<typeof FixJobSchema>;
 
+/** Pairing with the typed code. */
 export const PairRequestSchema = z.object({
   server: z.string().url().max(500),
   code: z.string().min(4).max(20),
@@ -53,7 +55,40 @@ export const PairRequestSchema = z.object({
 });
 export type PairRequest = z.infer<typeof PairRequestSchema>;
 
-export const PairResultSchema = z.object({ ok: z.boolean(), detail: z.string().max(600) });
+/** Pairing with a desktop download link's one-time token. */
+export const LinkPairRequestSchema = z.object({
+  server: z.string().url().max(500),
+  linkToken: PairingLinkTokenSchema,
+  name: z.string().max(120).optional(),
+});
+export type LinkPairRequest = z.infer<typeof LinkPairRequestSchema>;
+
+/**
+ * What `POST /app/v1/pair` accepts: a code or a link token, exactly one (checked by the runner; no refine, so the object
+ * stays extendable).
+ */
+export const AppPairRequestSchema = z.object({
+  server: z.string().url().max(500),
+  code: z.string().min(4).max(20).optional(),
+  linkToken: PairingLinkTokenSchema.optional(),
+  name: z.string().max(120).optional(),
+});
+export type AppPairRequest = z.infer<typeof AppPairRequestSchema>;
+
+export const PAIR_ERRORS = [
+  'pairing_link_refused',
+  'relink_refused',
+  'signed_runner_required',
+  'pairing_failed',
+] as const;
+export const PairResultSchema = z.object({
+  ok: z.boolean(),
+  detail: z.string().max(600),
+  /** Why it failed (absent from older runners). */
+  error: z.enum(PAIR_ERRORS).optional(),
+  /** With `pairing_link_refused`: used, expired or unknown. */
+  reason: PairingLinkRefusalSchema.optional(),
+});
 export type PairResult = z.infer<typeof PairResultSchema>;
 
 /** The runner's own copy (runner user, 0600): only the token's hash. */

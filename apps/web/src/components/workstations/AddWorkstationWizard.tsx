@@ -26,6 +26,8 @@ import {
   useToast,
 } from '../ui.tsx';
 import { AddCodespaceForm, AddVpsForm } from './AddCloudWorkstation.tsx';
+import { DesktopAppDownload } from './DesktopAppDownload.tsx';
+import { DESKTOP_WORDS } from './desktop-app-words.ts';
 import { InstallArt } from './InstallArt.tsx';
 import { OfficeProgress, officeView } from './OfficeSetup.tsx';
 import { SignedRunnersInstallNote } from './SignedRunners.tsx';
@@ -193,6 +195,8 @@ export function AddWorkstationWizard({
                 }}
               />
             </div>
+
+            <DesktopAppSection os={os} onOsChange={setOs} name={name} />
 
             {create.isPending && !session && <Spinner label="Preparing your install command" />}
             <ErrorBox error={create.error} onRetry={() => create.mutate({ os })} />
@@ -491,5 +495,14 @@ export function InstallFailure({
         )}
       </p>
     </Callout>
+  );
+}
+
+/** The desktop app download, when this server offers it; the terminal installer below stays as it is. */
+function DesktopAppSection(props: { os: InstallerOs; onOsChange: (os: InstallerOs) => void; name: string }) {
+  return (
+    <section aria-label={DESKTOP_WORDS.section} className="flex flex-col gap-2">
+      <DesktopAppDownload {...props} />
+    </section>
   );
 }

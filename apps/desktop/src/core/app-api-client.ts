@@ -9,6 +9,7 @@ import {
   type FixJob,
   FixJobSchema,
   type FixResult,
+  type LinkPairRequest,
   type PairRequest,
   type PairResult,
   PairResultSchema,
@@ -109,7 +110,7 @@ export class AppApiClient {
     }
   }
 
-  pair(req: PairRequest): Promise<PairResult> {
+  pair(req: PairRequest | LinkPairRequest): Promise<PairResult> {
     return this.call('POST', 'pair', PairResultSchema, req);
   }
 }

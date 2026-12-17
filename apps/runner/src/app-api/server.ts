@@ -3,12 +3,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import {
   APP_API_PREFIX,
   type AppChecks,
+  AppPairRequestSchema,
   type AppStatus,
   FixRequestSchema,
   type FixResult,
   fixIdsFor,
+  type LinkPairRequest,
   type PairRequest,
-  PairRequestSchema,
   type PairResult,
 } from '@aom/shared';
 
@@ -20,7 +21,7 @@ import {
  * - Every request: Host exactly `127.0.0.1:<port>` (421), no Origin header at all (403: a web page's fetch always sends
  *   one, the app's main process never does), `Authorization: Bearer <token>` compared by SHA-256 in constant time (401),
  *   body at most 16 KB (413), at most 120 requests a minute (429). No CORS headers.
- * - Nothing secret is returned; the token and pairing codes are never logged.
+ * - Nothing secret is returned; the token, pairing codes and pairing links are never logged.
  */
 export interface AppApiDeps {
   port: number;
@@ -30,6 +31,8 @@ export interface AppApiDeps {
   /** Runs runner fixes (the server has already refused every other id). */
   fix(ids: string[]): Promise<FixResult[]>;
   pair(req: PairRequest): Promise<PairResult>;
+  /** Pairing with a desktop download link's token (absent: link requests are refused with 400). */
+  pairLink?(req: LinkPairRequest): Promise<PairResult>;
   log?: (line: string) => void;
   now?: () => number;
   host?: string;
@@ -169,10 +172,18 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
         return send(res, 200, { jobId: jm[1], state: job.state, results: job.results });
       }
       if (req.method === 'POST' && path === 'pair') {
-        const parsed = PairRequestSchema.safeParse(body);
+        const parsed = AppPairRequestSchema.safeParse(body);
         if (!parsed.success) return send(res, 400, { error: 'bad request' });
+        const { server, code, linkToken, name } = parsed.data;
+        const named = name !== undefined ? { name } : {};
+        // exactly one credential; never logged: only which kind it was
+        if (linkToken !== undefined && code === undefined && deps.pairLink) {
+          log('app: pairing with a link');
+          return send(res, 200, await deps.pairLink({ server, linkToken, ...named }));
+        }
+        if (code === undefined || linkToken !== undefined) return send(res, 400, { error: 'bad request' });
         log('app: pairing with a code');
-        return send(res, 200, await deps.pair(parsed.data));
+        return send(res, 200, await deps.pair({ server, code, ...named }));
       }
       return send(res, 404, { error: 'not found' });
     } catch {
