@@ -610,9 +610,54 @@ is blanked once answered or cancelled, so the sentence does not stay in `runner_
 hand-over record for the project bootstrap.
 
 Routes (`apps/server/src/routes/project-plan.ts`) are on the **active organization** (the `x-aom-org` header), like
-`/api/projects`: `GET|POST|PUT|DELETE /api/project-plan`, `POST /api/project-plan/{answer,retry,redraft,start}`. Only
-`startFromPlan` calls `createProject`; nothing else in the flow creates a project, repository, agent or card. The server
+`/api/projects`: `GET|POST|PUT|DELETE /api/project-plan`, `POST /api/project-plan/{answer,retry,redraft,start}`.
+Nothing in the drafting flow creates a project, repository, agent or card: `startFromPlan` (`POST /api/project-plan/start`
+with `{version}`) locks the draft, checks the plan again and starts one bootstrap job (4.1c), answering
+`{projectId, jobId}`. A second click or a concurrent request with the same version answers with the same job. The server
 files of this flow import no model or provider code (`apps/server/test/project-plan-no-model.test.ts`).
+
+### 4.1c `bootstrap_jobs` and `bootstrap_steps` (2.0 B5, migration 3052)
+
+"Start the project" as one tracked job. A projection of the `bootstrap-<jobId>` streams (events in
+`packages/shared/src/events/bootstrap.ts`, projector `projections/bootstrap.ts`), listed in `PROJECTION_TABLES`.
+
+`bootstrap_jobs`: `id, org_id, project_id` (reserved when the job starts, `UNIQUE`), `started_by, workstation_id`,
+`draft_id` (`UNIQUE`: one job per plan draft), `spec` (jsonb, the frozen plan: `specFromPlan`), `state`
+(`running | failed | done`), `created_at, updated_at, finished_at`.
+
+`bootstrap_steps`: one row per step, `PRIMARY KEY (job_id, step)`, `position` 1 to 8, `state`
+(`waiting | running | done | failed | skipped`), `attempt` (bumped by Try again; an answer for another attempt is ignored),
+`command_id`, `env_id` (the test copy's run), `error_code, error_facts, error_at` (the last failure), `facts` (strict
+facts such as tool id, counts, `~`-relative folder, sha; `notApplicable` on a step that does not apply),
+`waiting_on_desk`, `started_at, finished_at, updated_at`.
+
+The eight steps, in order (`packages/shared/src/bootstrap/steps.ts`): `project`, `repository`, `tools`, `starter`,
+`commit`, `testcopy`, `crew`, `handover`. The job state follows from the steps (`jobStateOf`): any failed step fails the
+job, every step done or skipped finishes it. The engine (`apps/server/src/bootstrap/engine.ts`) always runs the first step
+that is not done or skipped:
+
+- **Server steps** (`project`, `crew`, `handover`) run in the same transaction as their `BootstrapStepDone`, under
+  `FOR UPDATE` on the job row: the project with the reserved id, the plan's crew (`hireCrewIn`) and the analyst's intake
+  with the first cards. A re-run finds its own work and creates nothing new.
+- **Machine steps** (`repository`, `tools`, `starter`, `commit`) are sent to the job's workstation as `bootstrap.step`
+  (section 11.3, docs/RUNNER.md). A computer that is offline leaves the step waiting; it carries on when the computer is
+  back.
+- **The test copy** (`testcopy`) is a run of the starter's plan on the workstation (`startRunIn`).
+
+Steps that do not apply (`stepsNotApplicable`: a project with no code, existing code, the empty starter, no tools) start
+as skipped with `notApplicable` and never offer a button. Only `tools` and `testcopy` may be skipped, and only from the
+failed state (`STEP_SKIPPABLE`). A start whose plan needs the runner is refused with 409 `runner_too_old` when the
+workstation does not announce `bootstrap:1`.
+
+A project made by a bootstrap job never gets the empty-repository Desk item, and its environment is not prepared from a
+clone report (`repo_cloned`, `repo_found`) until the commit step is done or skipped: the job asks for it itself.
+
+Routes (`apps/server/src/routes/bootstrap.ts`, active organization; the person who started the job, or an Owner or Admin):
+`GET /api/bootstrap-jobs` (the jobs that are not done, for Home), `GET /api/bootstrap-jobs/:id`,
+`POST /api/bootstrap-jobs/:id/steps/:step/{retry,skip,ask-atlas}`. Retry and skip answer 409 `not_failed` for a step that
+has not failed, skip answers 409 `not_skippable` for a step that may not be skipped, and ask-atlas opens a DevOps request
+for the job's workstation (202). Every sentence the web app shows comes from `packages/shared/src/bootstrap/words.ts`; no
+row holds a git, AI or database sign-in.
 
 ### 4.2 Later-milestone tables (columns fixed here; DDL written in the milestone)
 

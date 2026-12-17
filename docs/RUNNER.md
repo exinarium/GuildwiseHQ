@@ -4747,7 +4747,10 @@ All additive; an older server never sends the new fields and an older runner ign
 
 A runner that announces `bootstrap:1` can do the machine steps of "Start the project" (docs/USER-GUIDE.md, section 3.6): `repository`
 (create the repository on the host or the local code folder, or clone existing code; a created repository gets no first
-commit), `tools` (the same installer as `env.ensure`, tools only), `starter` (the starter's create command in the deps tool
+commit), `tools` (the same installer as `env.ensure`, tools only; the installer's report, which names tools by display
+name, is mapped to catalogue ids with `toolReportsById`, and every wanted tool gets one answer: one that is missing,
+failed, not reported at all or skipped while "waiting for" another tool fails the step with its tool id and the
+done/total counts, one that needs the owner's yes holds the step on the Desk), `starter` (the starter's create command in the deps tool
 box, in a temporary folder next to the clone, then moved into it) and `commit` (one first commit with a `Bootstrap-Job:
 <jobId>` trailer, pushed without force). Each step checks the world first: an existing clone, starter files or a commit with
 this job's trailer on origin answer "done", so the command can be delivered again after a restart. A step answers with a code
