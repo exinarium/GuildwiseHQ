@@ -333,3 +333,16 @@ test('the personal settings on /settings/account still save', async () => {
   await expect(page.getByTestId('timezone')).toHaveValue(target);
   await expect(page.getByTestId('git-expert')).toBeChecked({ checked: !was });
 });
+
+test('two-factor setup still starts from /settings/account', async () => {
+  await page.goto('/settings/account');
+  await page.getByTestId('set-up-2fa').click();
+  const dlg = page.getByRole('dialog', { name: 'Set up two-factor login' });
+  await expect(dlg).toBeVisible();
+  await dlg.getByLabel('Your password').fill(HEALTHY.password);
+  await dlg.getByRole('button', { name: 'Continue' }).click();
+  // the key to scan: the server started the setup for this account (not finished here, so later logins stay one-step)
+  await expect(dlg.getByRole('form', { name: 'Confirm the code' })).toBeVisible();
+  await expect(dlg.getByText('No camera? Enter this key by hand:')).toBeVisible();
+  await page.keyboard.press('Escape');
+});
