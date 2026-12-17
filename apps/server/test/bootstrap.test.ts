@@ -102,7 +102,14 @@ describe('bootstrap job', () => {
     const { jobId, projectId } = await startJob('SALON');
     let j = await job(jobId);
     expect(j.steps.map((s) => s.key)).toEqual([
-      'project', 'repository', 'tools', 'starter', 'commit', 'testcopy', 'crew', 'handover',
+      'project',
+      'repository',
+      'tools',
+      'starter',
+      'commit',
+      'testcopy',
+      'crew',
+      'handover',
     ]);
     expect(stateOf(j, 'project')).toBe('done');
     expect(stateOf(j, 'repository')).toBe('running');
@@ -110,17 +117,27 @@ describe('bootstrap job', () => {
 
     const repo = await stepCommand(from, 'repository');
     // an answer for an old attempt changes nothing
-    await answer({ commandId: repo.commandId }, true, { ok: true, facts: {}, remoteUrl: 'https://github.com/acme/salon' });
+    await answer({ commandId: repo.commandId }, true, {
+      ok: true,
+      facts: {},
+      remoteUrl: 'https://github.com/acme/salon',
+    });
     j = await job(jobId);
     expect(stateOf(j, 'repository')).toBe('done');
     expect(stateOf(j, 'tools')).toBe('running');
-    expect((await qa('SELECT count(*)::int AS n FROM project_repos WHERE project_id=$1', [projectId]))[0].n).toBe(1);
+    expect(
+      (await qa('SELECT count(*)::int AS n FROM project_repos WHERE project_id=$1', [projectId]))[0].n,
+    ).toBe(1);
     // no environment is prepared before the first version is saved
     expect(r.received.slice(from).some((c: any) => c.command === 'env.ensure')).toBe(false);
 
     // the download fails: the drawn failed state, the error, no Skip on a step that cannot be skipped
     const tools = await stepCommand(from, 'tools');
-    await answer(tools, true, { ok: false, code: 'download_failed', facts: { toolId: 'playwright-browser', percent: 61 } });
+    await answer(tools, true, {
+      ok: false,
+      code: 'download_failed',
+      facts: { toolId: 'playwright-browser', percent: 61 },
+    });
     j = await job(jobId);
     const failed = j.steps.find((s) => s.key === 'tools')!;
     expect(j.state).toBe('failed');
@@ -135,7 +152,10 @@ describe('bootstrap job', () => {
     expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/tools/retry`)).status).toBe(200);
     const tools2 = (await r.waitFor(
       'command',
-      (c) => c.command === 'bootstrap.step' && (c.payload as any).step === 'tools' && (c.payload as any).attempt === 2,
+      (c) =>
+        c.command === 'bootstrap.step' &&
+        (c.payload as any).step === 'tools' &&
+        (c.payload as any).attempt === 2,
       5000,
       from,
     )) as unknown as { commandId: string };
@@ -155,7 +175,11 @@ describe('bootstrap job', () => {
     // the environment is prepared now that the first version is saved (no clone is known here, so nothing is queued)
     // a project made by the job never gets the empty repository item
     expect(
-      (await qa(`SELECT count(*)::int AS n FROM desk_items WHERE project_id=$1 AND subkind LIKE '%empty%'`, [projectId]))[0].n,
+      (
+        await qa(`SELECT count(*)::int AS n FROM desk_items WHERE project_id=$1 AND subkind LIKE '%empty%'`, [
+          projectId,
+        ])
+      )[0].n,
     ).toBe(0);
 
     // Skip is refused on a step that cannot be skipped and on one that has not failed
@@ -184,8 +208,16 @@ describe('bootstrap job', () => {
   it('skips a failed tools step and carries on; a refused step 1 key is a failed project step', async () => {
     const from = r.received.length;
     const { jobId } = await startJob('SKIPT');
-    await answer(await stepCommand(from, 'repository'), true, { ok: true, facts: {}, remoteUrl: 'https://github.com/acme/skipt' });
-    await answer(await stepCommand(from, 'tools'), true, { ok: false, code: 'tool_unsupported', facts: { toolId: 'node' } });
+    await answer(await stepCommand(from, 'repository'), true, {
+      ok: true,
+      facts: {},
+      remoteUrl: 'https://github.com/acme/skipt',
+    });
+    await answer(await stepCommand(from, 'tools'), true, {
+      ok: false,
+      code: 'tool_unsupported',
+      facts: { toolId: 'node' },
+    });
     expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/tools/skip`)).status).toBe(200);
     const j = await job(jobId);
     expect(stateOf(j, 'tools')).toBe('skipped');

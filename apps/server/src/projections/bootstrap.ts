@@ -1,7 +1,7 @@
-import { BOOTSTRAP_STEPS, type EventOf, jobStateOf, type BootstrapStepState } from '@aom/shared';
+import { BOOTSTRAP_STEPS, type BootstrapStepState, type EventOf, jobStateOf } from '@aom/shared';
 import { exec, rows } from '../db/sql.ts';
-import type { Projector } from '../eventstore/types.ts';
 import type { Tx } from '../db/tx.ts';
+import type { Projector } from '../eventstore/types.ts';
 
 /**
  * Bootstrap jobs (projection of the `Bootstrap*` events): `bootstrap_jobs` and one `bootstrap_steps` row per step.
@@ -30,7 +30,16 @@ export const bootstrapProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO bootstrap_jobs (id, org_id, project_id, started_by, workstation_id, draft_id, spec, state, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',$8,$8) ON CONFLICT (id) DO NOTHING`,
-      [p.jobId, p.orgId, p.projectId, p.startedBy, p.workstationId, p.draftId, JSON.stringify(p.spec), e.createdAt],
+      [
+        p.jobId,
+        p.orgId,
+        p.projectId,
+        p.startedBy,
+        p.workstationId,
+        p.draftId,
+        JSON.stringify(p.spec),
+        e.createdAt,
+      ],
     );
     for (const [i, step] of BOOTSTRAP_STEPS.entries()) {
       const na = p.notApplicable.includes(step);
@@ -38,7 +47,14 @@ export const bootstrapProjectors: Record<string, Projector> = {
         tx,
         `INSERT INTO bootstrap_steps (job_id, step, position, state, facts, updated_at)
          VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (job_id, step) DO NOTHING`,
-        [p.jobId, step, i + 1, na ? 'skipped' : 'waiting', JSON.stringify(na ? { notApplicable: true } : {}), e.createdAt],
+        [
+          p.jobId,
+          step,
+          i + 1,
+          na ? 'skipped' : 'waiting',
+          JSON.stringify(na ? { notApplicable: true } : {}),
+          e.createdAt,
+        ],
       );
     }
     await refreshJob(tx, p.jobId, e.createdAt);
@@ -78,12 +94,11 @@ export const bootstrapProjectors: Record<string, Projector> = {
   },
   BootstrapStepNeedsYou: async (tx, e) => {
     const p = (e.event as EventOf<'BootstrapStepNeedsYou'>).payload;
-    await exec(tx, `UPDATE bootstrap_steps SET waiting_on_desk=$3, updated_at=$4 WHERE job_id=$1 AND step=$2`, [
-      p.jobId,
-      p.step,
-      p.waitingOnDesk,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE bootstrap_steps SET waiting_on_desk=$3, updated_at=$4 WHERE job_id=$1 AND step=$2`,
+      [p.jobId, p.step, p.waitingOnDesk, e.createdAt],
+    );
   },
   BootstrapStepRetried: async (tx, e) => {
     const p = (e.event as EventOf<'BootstrapStepRetried'>).payload;
@@ -107,9 +122,10 @@ export const bootstrapProjectors: Record<string, Projector> = {
   },
   BootstrapJobFinished: async (tx, e) => {
     const p = (e.event as EventOf<'BootstrapJobFinished'>).payload;
-    await exec(tx, `UPDATE bootstrap_jobs SET finished_at=COALESCE(finished_at, $2), updated_at=$2 WHERE id=$1`, [
-      p.jobId,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE bootstrap_jobs SET finished_at=COALESCE(finished_at, $2), updated_at=$2 WHERE id=$1`,
+      [p.jobId, e.createdAt],
+    );
   },
 };

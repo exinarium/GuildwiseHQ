@@ -3,6 +3,7 @@ import { useMe } from '../api/queries/auth.ts';
 import { useDesk } from '../api/queries/desk.ts';
 import { useHomeSummary } from '../api/queries/home.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { BootstrapProgressCard } from '../components/bootstrap/BootstrapProgressCard.tsx';
 import { SectionBoundary, SectionFailed, SectionLoading } from '../components/home/SectionState.tsx';
 import {
   CurrentProjectHero,
@@ -13,7 +14,6 @@ import {
   LiveNow,
   NeedsYouBanner,
 } from '../components/home/sections.tsx';
-import { BootstrapProgressCard } from '../components/bootstrap/BootstrapProgressCard.tsx';
 import { FinishSetupCard } from '../components/setup/FinishSetupCard.tsx';
 import { pickCurrentProject } from '../components/shell/useCurrentProject.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';

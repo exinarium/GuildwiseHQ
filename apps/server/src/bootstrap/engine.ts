@@ -4,27 +4,23 @@ import {
   type BootstrapFacts,
   BootstrapFactsSchema,
   type BootstrapSpec,
-  type BootstrapStepState,
   BootstrapSpecSchema,
   type BootstrapStepKey,
   type BootstrapStepPayload,
   BootstrapStepPayloadSchema,
   BootstrapStepResultSchema,
+  type BootstrapStepState,
   CreateProjectRequestSchema,
+  DevOpsAccessSchema,
   nextStepOf,
   normalizeRemoteUrl,
   runPlanForStarter,
   STARTERS,
   STEP_WHERE,
-  streamId,
   type StartRunRequest,
+  streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
-import type { Ctx } from '../context.ts';
-import { one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
-import { HttpError } from '../errors.ts';
-import type { AppendInput } from '../eventstore/types.ts';
 import { baIntakeIn } from '../commands/ba-intake.ts';
 import { orgScope, userActor } from '../commands/common.ts';
 import { hireCrewIn } from '../commands/crews.ts';
@@ -32,8 +28,12 @@ import { addRepoIn, createProjectIn } from '../commands/projects.ts';
 import { startRunIn } from '../commands/runs.ts';
 import { orgToolPolicy } from '../commands/tools.ts';
 import { deliver, environmentRequestEvents } from '../commands/workstation-setup.ts';
+import type { Ctx } from '../context.ts';
+import { one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
+import { HttpError } from '../errors.ts';
+import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
-import { DevOpsAccessSchema } from '@aom/shared';
 
 /**
  * The bootstrap engine ("Start the project"). One job per project, eight steps in order. The server steps (project, crew,
@@ -150,7 +150,9 @@ async function payloadFor(ctx: Ctx, tx: Tx, job: Row, step: StepRow): Promise<Bo
       orgId: job.org_id as string,
       toolPolicy: await orgToolPolicy(tx, job.org_id as string),
       access: DevOpsAccessSchema.parse(ws?.devops_access ?? {}),
-      ...(repo ? { repoId: repo.id as string, repoRemoteUrlNormalized: repo.remote_url_normalized as string } : {}),
+      ...(repo
+        ? { repoId: repo.id as string, repoRemoteUrlNormalized: repo.remote_url_normalized as string }
+        : {}),
     };
   }
   return base;
@@ -181,17 +183,29 @@ async function advanceOnce(ctx: Ctx, jobId: string): Promise<Outcome> {
     }
     if (where === 'runner') {
       if (step.key === 'repository' && spec.repository.kind === 'existing')
-        await ensureRepoRow(ctx, tx, job, { name: spec.repository.name, remoteUrl: spec.repository.remote }, false);
+        await ensureRepoRow(
+          ctx,
+          tx,
+          job,
+          { name: spec.repository.name, remoteUrl: spec.repository.remote },
+          false,
+        );
       const ws = job.workstation_id as string;
       const commandId = await enqueueRunnerCommand(
         tx,
         ws,
         'bootstrap.step',
-        BootstrapStepPayloadSchema.parse(await payloadFor(ctx, tx, job, step)) as unknown as Record<string, unknown>,
+        BootstrapStepPayloadSchema.parse(await payloadFor(ctx, tx, job, step)) as unknown as Record<
+          string,
+          unknown
+        >,
       );
-      await ctx.store.append([ev(job, 'BootstrapStepStarted', { step: step.key, attempt: step.attempt, commandId })], {
-        tx,
-      });
+      await ctx.store.append(
+        [ev(job, 'BootstrapStepStarted', { step: step.key, attempt: step.attempt, commandId })],
+        {
+          tx,
+        },
+      );
       afterCommit(tx, () => deliver(ctx, [ws]));
       return { again: false, deliverTo: ws };
     }
@@ -211,7 +225,11 @@ async function advanceOnce(ctx: Ctx, jobId: string): Promise<Outcome> {
       await ctx.store.append(
         [
           started,
-          ev(job, 'BootstrapStepDone', { step: step.key, attempt: step.attempt, facts: { notApplicable: true } }),
+          ev(job, 'BootstrapStepDone', {
+            step: step.key,
+            attempt: step.attempt,
+            facts: { notApplicable: true },
+          }),
         ],
         { tx },
       );
@@ -278,7 +296,11 @@ async function runServerStep(
   const crew = steps.find((s) => s.key === 'crew');
   const ids = crew?.facts.agentIds ?? [];
   const ba = ids.length
-    ? await one(tx, `SELECT id FROM agents WHERE id = ANY($1::uuid[]) AND role_key='ba' AND status <> 'retired'`, [ids])
+    ? await one(
+        tx,
+        `SELECT id FROM agents WHERE id = ANY($1::uuid[]) AND role_key='ba' AND status <> 'retired'`,
+        [ids],
+      )
     : undefined;
   if (!ba) throw new HttpError(409, 'no_ba', 'the crew has no analyst');
   const cardIds: string[] = [];
@@ -376,7 +398,13 @@ export async function applyBootstrapStepResult(
           return true;
         }
         try {
-          await ensureRepoRow(ctx, tx, job, { name: repoNameOf(spec), remoteUrl: r.remoteUrl }, spec.repository.kind === 'local');
+          await ensureRepoRow(
+            ctx,
+            tx,
+            job,
+            { name: repoNameOf(spec), remoteUrl: r.remoteUrl },
+            spec.repository.kind === 'local',
+          );
         } catch (e) {
           if (!(e instanceof HttpError)) throw e;
           ctx.log.warn({ jobId, code: e.code }, 'bootstrap repository was refused');
@@ -388,9 +416,12 @@ export async function applyBootstrapStepResult(
         }
       }
     }
-    await ctx.store.append([ev(job, 'BootstrapStepDone', { step: key, attempt, facts: BootstrapFactsSchema.parse(r.facts) })], {
-      tx,
-    });
+    await ctx.store.append(
+      [ev(job, 'BootstrapStepDone', { step: key, attempt, facts: BootstrapFactsSchema.parse(r.facts) })],
+      {
+        tx,
+      },
+    );
     // The environment is prepared once the first version is saved (or, with no first version to make, once the code is here).
     const after = await loadSteps(tx, jobId);
     const commit = after.find((s) => s.key === 'commit');
@@ -412,7 +443,12 @@ export async function applyBootstrapStepResult(
 }
 
 /** Try again: only from failed. The step goes back to waiting with a new attempt, and the job carries on by itself. */
-export async function retryStep(ctx: Ctx, userId: string, jobId: string, key: BootstrapStepKey): Promise<boolean> {
+export async function retryStep(
+  ctx: Ctx,
+  userId: string,
+  jobId: string,
+  key: BootstrapStepKey,
+): Promise<boolean> {
   const ok = await withAppendTx(ctx.pool, async (tx) => {
     const job = await one(tx, 'SELECT * FROM bootstrap_jobs WHERE id=$1 FOR UPDATE', [jobId]);
     if (!job) return false;
@@ -428,7 +464,12 @@ export async function retryStep(ctx: Ctx, userId: string, jobId: string, key: Bo
   return ok;
 }
 
-export async function skipStep(ctx: Ctx, userId: string, jobId: string, key: BootstrapStepKey): Promise<boolean> {
+export async function skipStep(
+  ctx: Ctx,
+  userId: string,
+  jobId: string,
+  key: BootstrapStepKey,
+): Promise<boolean> {
   const ok = await withAppendTx(ctx.pool, async (tx) => {
     const job = await one(tx, 'SELECT * FROM bootstrap_jobs WHERE id=$1 FOR UPDATE', [jobId]);
     if (!job) return false;

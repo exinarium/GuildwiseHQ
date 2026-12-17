@@ -1,5 +1,6 @@
 import { UNLIMITED_SHIFTS } from '@aom/shared';
 import pg from 'pg';
+import { bootstrapPass } from '../bootstrap/pass.ts';
 import { ceoPass } from '../ceo/pass.ts';
 import { sweepCeoReviews } from '../ceo/review.ts';
 import { withCommitAs } from '../commands/commit-as.ts';
@@ -30,7 +31,6 @@ import {
 } from './candidates.ts';
 import { type ClaimResult, claim } from './claim.ts';
 import { devopsPass } from './devops.ts';
-import { bootstrapPass } from '../bootstrap/pass.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
 import { regressionLoopPass } from './regression-loop.ts';

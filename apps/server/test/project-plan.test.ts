@@ -1,6 +1,6 @@
 import {
-  completePlan,
   BOOTSTRAP_CAPABILITY,
+  completePlan,
   PROJECT_PLAN_CAPABILITY,
   type ProjectPlan,
   type ProjectPlanPayload,
@@ -311,9 +311,9 @@ describe('project plan draft', () => {
     expect(again.status).toBe(201);
     expect(again.body).toEqual(res.body);
     expect((await counts()).projects).toBe(before.projects + 1);
-    const [{ n }] = (await qa('SELECT count(*)::int AS n FROM bootstrap_jobs WHERE project_id=$1', [
+    const jobs = await qa('SELECT count(*)::int AS n FROM bootstrap_jobs WHERE project_id=$1', [
       res.body.projectId,
-    ])) as { n: number }[];
-    expect(n).toBe(1);
+    ]);
+    expect(jobs[0].n).toBe(1);
   });
 });

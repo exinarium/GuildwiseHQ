@@ -700,9 +700,7 @@ export async function startRunIn(
     );
   const replayPlanRow = found.planRow;
   // every environment gets its own names (compose project, ...)
-  const replay = found.replay
-    ? { ...found.replay, plan: expandEnvId(found.replay.plan, envId) }
-    : undefined;
+  const replay = found.replay ? { ...found.replay, plan: expandEnvId(found.replay.plan, envId) } : undefined;
   await exec(
     tx,
     `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,

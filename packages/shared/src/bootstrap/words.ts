@@ -1,5 +1,5 @@
-import { commandText } from '../stacks/command.ts';
 import { STARTERS } from '../stacks/catalogue.ts';
+import { commandText } from '../stacks/command.ts';
 import type { BootstrapErrorCode, BootstrapFacts } from './errors.ts';
 import type { BootstrapSpec } from './spec.ts';
 import type { BootstrapStepKey } from './steps.ts';
@@ -37,7 +37,12 @@ export const BOOTSTRAP_WORDS = {
   emptyStarter: 'Nothing to create: the repository starts empty.',
 } as const;
 
-export function stepTitle(step: BootstrapStepKey, spec: BootstrapSpec, computer: string, ba = 'the analyst'): string {
+export function stepTitle(
+  step: BootstrapStepKey,
+  spec: BootstrapSpec,
+  computer: string,
+  ba = 'the analyst',
+): string {
   switch (step) {
     case 'project':
       return 'Create the project';
@@ -121,7 +126,9 @@ export function failureText(
   switch (code) {
     case 'download_failed': {
       const left =
-        facts.toolsTotal !== undefined && facts.toolsDone !== undefined && facts.toolsDone < facts.toolsTotal - 1
+        facts.toolsTotal !== undefined &&
+        facts.toolsDone !== undefined &&
+        facts.toolsDone < facts.toolsTotal - 1
           ? `; ${facts.toolsDone} of ${facts.toolsTotal} tools are installed.`
           : '; the other tools are installed.';
       return {
@@ -138,15 +145,30 @@ export function failureText(
         body: 'Nothing was installed. Try again; if it happens again, ask Atlas to look.',
       };
     case 'tool_unsupported':
-      return { title: `The ${tool} cannot be installed on ${computer}.`, body: 'Skip it for now, or ask Atlas to look.' };
+      return {
+        title: `The ${tool} cannot be installed on ${computer}.`,
+        body: 'Skip it for now, or ask Atlas to look.',
+      };
     case 'tool_not_allowed':
-      return { title: `The ${tool} is not on your trusted list.`, body: 'Change the trusted list under Settings, then try again.' };
+      return {
+        title: `The ${tool} is not on your trusted list.`,
+        body: 'Change the trusted list under Settings, then try again.',
+      };
     case 'tools_declined':
-      return { title: `The ${tool} was declined.`, body: 'Skip it for now, or try again and say yes on the Desk.' };
+      return {
+        title: `The ${tool} was declined.`,
+        body: 'Skip it for now, or try again and say yes on the Desk.',
+      };
     case 'tool_install_failed':
-      return { title: `The ${tool} was not installed.`, body: 'Nothing is broken. Try again, or ask Atlas to look.' };
+      return {
+        title: `The ${tool} was not installed.`,
+        body: 'Nothing is broken. Try again, or ask Atlas to look.',
+      };
     case 'not_signed_in':
-      return { title: `Guildwise is not signed in to GitHub on ${computer}.`, body: 'Connect your code, then try again.' };
+      return {
+        title: `Guildwise is not signed in to GitHub on ${computer}.`,
+        body: 'Connect your code, then try again.',
+      };
     case 'no_default_owner':
       return {
         title: 'Guildwise does not know where to create new repositories.',
@@ -168,7 +190,10 @@ export function failureText(
         body: 'Nothing was changed. Pick another name on the plan, or ask Atlas to look.',
       };
     case 'create_refused':
-      return { title: `${repo || 'The repository'} was not created.`, body: 'Nothing was changed. Try again, or ask Atlas to look.' };
+      return {
+        title: `${repo || 'The repository'} was not created.`,
+        body: 'Nothing was changed. Try again, or ask Atlas to look.',
+      };
     case 'clone_failed':
       return {
         title: `${repo} could not be copied to ${computer}.`,
@@ -184,15 +209,30 @@ export function failureText(
       };
     }
     case 'no_identity':
-      return { title: 'There is no name to commit as.', body: 'Set Commit as in the project settings, then try again.' };
+      return {
+        title: 'There is no name to commit as.',
+        body: 'Set Commit as in the project settings, then try again.',
+      };
     case 'push_refused':
-      return { title: `The first version was not saved to ${repo}.`, body: 'The host refused it. Nothing was changed. Ask Atlas to look.' };
+      return {
+        title: `The first version was not saved to ${repo}.`,
+        body: 'The host refused it. Nothing was changed. Ask Atlas to look.',
+      };
     case 'origin_unreachable':
-      return { title: `The first version was not saved to ${repo}.`, body: `${computer} could not reach it. Try again.` };
+      return {
+        title: `The first version was not saved to ${repo}.`,
+        body: `${computer} could not reach it. Try again.`,
+      };
     case 'repo_not_empty':
-      return { title: `The first version was not saved to ${repo}.`, body: 'The repository already has code in it. Nothing was changed.' };
+      return {
+        title: `The first version was not saved to ${repo}.`,
+        body: 'The repository already has code in it. Nothing was changed.',
+      };
     case 'start_failed':
-      return { title: 'The test copy did not start.', body: 'Atlas can look at why; the team can work without it.' };
+      return {
+        title: 'The test copy did not start.',
+        body: 'Atlas can look at why; the team can work without it.',
+      };
     case 'hire_refused':
       return {
         title: 'The team was not hired.',
@@ -201,11 +241,17 @@ export function failureText(
     case 'runner_offline':
       return { title: `${computer} is offline.`, body: 'Bring it back online, then try again.' };
     case 'runner_too_old':
-      return { title: `The Guildwise app on ${computer} is too old.`, body: `Update the Guildwise app on ${computer}, then try again.` };
+      return {
+        title: `The Guildwise app on ${computer} is too old.`,
+        body: `Update the Guildwise app on ${computer}, then try again.`,
+      };
     case 'runner_lost':
       return { title: `${computer} stopped answering.`, body: 'Nothing was changed. Try again.' };
     case 'key_taken':
-      return { title: `The key ${spec.projectKey} is already used.`, body: 'Go back to the plan and pick another key.' };
+      return {
+        title: `The key ${spec.projectKey} is already used.`,
+        body: 'Go back to the plan and pick another key.',
+      };
     case 'no_ba':
       return { title: 'The analyst is not on the team.', body: 'Hire one, then try again.' };
     case 'no_workstation':

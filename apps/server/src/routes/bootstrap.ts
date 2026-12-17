@@ -1,4 +1,10 @@
-import { BootstrapStepKeySchema, askAtlasSummary, type BootstrapErrorCode, canSkip, isOrgManager } from '@aom/shared';
+import {
+  askAtlasSummary,
+  type BootstrapErrorCode,
+  BootstrapStepKeySchema,
+  canSkip,
+  isOrgManager,
+} from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
@@ -20,10 +26,18 @@ export function bootstrapRoutes(ctx: Ctx) {
     const app = typed(fastify);
     const who = async (req: Parameters<typeof requireOrg>[1]) => {
       const a = await requireOrg(ctx, req);
-      return { userId: a.session.user.id, user: a.session.user, orgId: a.orgId, manager: isOrgManager({ orgRole: a.role }) };
+      return {
+        userId: a.session.user.id,
+        user: a.session.user,
+        orgId: a.orgId,
+        manager: isOrgManager({ orgRole: a.role }),
+      };
     };
     const own = async (w: Awaited<ReturnType<typeof who>>, id: string) => {
-      const job = await one(ctx.pool, 'SELECT * FROM bootstrap_jobs WHERE id=$1 AND org_id=$2', [id, w.orgId]);
+      const job = await one(ctx.pool, 'SELECT * FROM bootstrap_jobs WHERE id=$1 AND org_id=$2', [
+        id,
+        w.orgId,
+      ]);
       if (!job || (job.started_by !== w.userId && !w.manager)) throw notFound('job not found');
       return job;
     };
@@ -63,36 +77,41 @@ export function bootstrapRoutes(ctx: Ctx) {
         throw conflict('not_failed', 'this step has not failed');
       return (await loadJobDto(ctx, job.id as string))!;
     });
-    app.post('/api/bootstrap-jobs/:id/steps/:step/ask-atlas', { schema: { params: StepParams } }, async (req, reply) => {
-      const w = await who(req);
-      const job = await own(w, req.params.id);
-      const step = await one(ctx.pool, 'SELECT state, error_code FROM bootstrap_steps WHERE job_id=$1 AND step=$2', [
-        job.id,
-        req.params.step,
-      ]);
-      if (!step || step.state !== 'failed') throw conflict('not_failed', 'this step has not failed');
-      const project = await one(ctx.pool, 'SELECT name FROM projects WHERE id=$1', [job.project_id]);
-      await withAppendTx(ctx.pool, (tx) =>
-        createDevOpsRequestIn(ctx, tx, {
-          workstationId: job.workstation_id as string,
-          orgId: w.orgId,
-          summary: askAtlasSummary(
-            (project?.name as string | undefined) ?? 'the project',
-            req.params.step,
-            step.error_code as BootstrapErrorCode,
-          ),
-          requestedBy: { kind: 'user', id: w.userId, name: w.user.displayName },
-          origin: 'workstation',
-          context: {
-            projectId: job.project_id as string,
+    app.post(
+      '/api/bootstrap-jobs/:id/steps/:step/ask-atlas',
+      { schema: { params: StepParams } },
+      async (req, reply) => {
+        const w = await who(req);
+        const job = await own(w, req.params.id);
+        const step = await one(
+          ctx.pool,
+          'SELECT state, error_code FROM bootstrap_steps WHERE job_id=$1 AND step=$2',
+          [job.id, req.params.step],
+        );
+        if (!step || step.state !== 'failed') throw conflict('not_failed', 'this step has not failed');
+        const project = await one(ctx.pool, 'SELECT name FROM projects WHERE id=$1', [job.project_id]);
+        await withAppendTx(ctx.pool, (tx) =>
+          createDevOpsRequestIn(ctx, tx, {
             workstationId: job.workstation_id as string,
-            requestKind: 'bootstrap',
-            jobId: job.id as string,
-            step: req.params.step,
-          },
-        } as never),
-      );
-      return reply.code(202).send({ ok: true });
-    });
+            orgId: w.orgId,
+            summary: askAtlasSummary(
+              (project?.name as string | undefined) ?? 'the project',
+              req.params.step,
+              step.error_code as BootstrapErrorCode,
+            ),
+            requestedBy: { kind: 'user', id: w.userId, name: w.user.displayName },
+            origin: 'workstation',
+            context: {
+              projectId: job.project_id as string,
+              workstationId: job.workstation_id as string,
+              requestKind: 'bootstrap',
+              jobId: job.id as string,
+              step: req.params.step,
+            },
+          } as never),
+        );
+        return reply.code(202).send({ ok: true });
+      },
+    );
   };
 }

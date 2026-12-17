@@ -11,7 +11,8 @@ export function useBootstrapJob(jobId: string) {
   return useQuery({
     queryKey: bootstrapKey(jobId),
     queryFn: () => get(`/bootstrap-jobs/${jobId}`, BootstrapJobDtoSchema),
-    refetchInterval: (q) => (q.state.data?.state === 'done' ? false : q.state.data?.state === 'failed' ? 10_000 : 2_000),
+    refetchInterval: (q) =>
+      q.state.data?.state === 'done' ? false : q.state.data?.state === 'failed' ? 10_000 : 2_000,
   });
 }
 

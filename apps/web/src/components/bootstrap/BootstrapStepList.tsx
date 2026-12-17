@@ -2,7 +2,7 @@ import { BOOTSTRAP_WORDS, type BootstrapJobDto, type BootstrapStepDto } from '@a
 import { AlertCircle, Check, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { useAskAtlas, useRetryStep, useSkipStep } from '../../api/queries/bootstrap.ts';
-import { Button, ButtonLink, ErrorBox, cx } from '../ui.tsx';
+import { Button, ButtonLink, cx, ErrorBox } from '../ui.tsx';
 
 const marker = (s: BootstrapStepDto) =>
   s.state === 'done' || s.state === 'skipped' ? (
@@ -12,7 +12,10 @@ const marker = (s: BootstrapStepDto) =>
   ) : (
     <span
       aria-hidden
-      className={cx('block h-3 w-3 rounded-full border', s.state === 'running' ? 'border-brand bg-brand' : 'border-line')}
+      className={cx(
+        'block h-3 w-3 rounded-full border',
+        s.state === 'running' ? 'border-brand bg-brand' : 'border-line',
+      )}
     />
   );
 
@@ -39,12 +42,15 @@ export function BootstrapStepList({ job }: { job: BootstrapJobDto }) {
           >
             <span className="mt-1">{marker(s)}</span>
             <div className="min-w-0 flex-1">
-              <p className={cx(s.state === 'running' && 'font-semibold', s.state === 'failed' && 'font-semibold')}>
+              <p
+                className={cx(
+                  s.state === 'running' && 'font-semibold',
+                  s.state === 'failed' && 'font-semibold',
+                )}
+              >
                 {s.title}
               </p>
-              {s.subtitle && (
-                <p className={cx('text-sm text-muted', s.mono && 'font-mono')}>{s.subtitle}</p>
-              )}
+              {s.subtitle && <p className={cx('text-sm text-muted', s.mono && 'font-mono')}>{s.subtitle}</p>}
               {s.note && <p className="text-sm text-muted">{s.note}</p>}
               {s.needsYou?.kind === 'desk' && (
                 <p className="text-sm">
@@ -58,7 +64,11 @@ export function BootstrapStepList({ job }: { job: BootstrapJobDto }) {
                 <p className="text-sm text-muted">{BOOTSTRAP_WORDS.offline(s.needsYou.computer)}</p>
               )}
               {s.state === 'failed' && s.error && (
-                <div role="alert" className="mt-2 rounded-card border border-danger p-3" data-testid="bootstrap-error">
+                <div
+                  role="alert"
+                  className="mt-2 rounded-card border border-danger p-3"
+                  data-testid="bootstrap-error"
+                >
                   <p className="font-semibold">{s.error.title}</p>
                   <p className="text-sm">{s.error.body}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -101,7 +111,9 @@ export function BootstrapStepList({ job }: { job: BootstrapJobDto }) {
           {BOOTSTRAP_WORDS.askAtlasToast}
         </p>
       )}
-      {(retry.error || skip.error || atlas.error) && <ErrorBox error={retry.error ?? skip.error ?? atlas.error} />}
+      {(retry.error || skip.error || atlas.error) && (
+        <ErrorBox error={retry.error ?? skip.error ?? atlas.error} />
+      )}
     </>
   );
 }

@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { CrewIdSchema } from '../crews/index.ts';
-import { builtWithOption } from '../projects/plan-catalogue.ts';
 import type { ProjectPlan } from '../projects/plan.ts';
+import { builtWithOption } from '../projects/plan-catalogue.ts';
 import { CommitAsSchema } from '../repo/commit-identity.ts';
-import { BootstrapRepositorySchema, type BootstrapRepository } from './repository.ts';
 import { STARTERS, type StarterId, starterIdSchema } from '../stacks/catalogue.ts';
+import { type BootstrapRepository, BootstrapRepositorySchema } from './repository.ts';
 
 /** The job's frozen inputs, snapshotted from the plan at start. */
 export const BootstrapSpecSchema = z.strictObject({
@@ -21,11 +21,15 @@ export const BootstrapSpecSchema = z.strictObject({
     .max(40),
   workstationId: z.uuid(),
   crewId: CrewIdSchema,
-  firstCards: z.array(z.strictObject({ title: z.string().min(1).max(120), description: z.string().max(500) })).min(1).max(8),
+  firstCards: z
+    .array(z.strictObject({ title: z.string().min(1).max(120), description: z.string().max(500) }))
+    .min(1)
+    .max(8),
 });
 export type BootstrapSpec = z.infer<typeof BootstrapSpecSchema>;
 
-const isStarterId = (id: string): id is StarterId => (starterIdSchema.options as readonly string[]).includes(id);
+const isStarterId = (id: string): id is StarterId =>
+  (starterIdSchema.options as readonly string[]).includes(id);
 
 /** The only place that reads the plan's shapes. Visibility is always private. */
 export function specFromPlan(plan: ProjectPlan): BootstrapSpec {

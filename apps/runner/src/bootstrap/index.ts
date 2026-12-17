@@ -170,7 +170,8 @@ export class BootstrapExecutor {
       return fail(code, { toolId: bad.tool.slice(0, 60), toolsDone: done, toolsTotal: total });
     }
     const waiting = mine.filter((t) => t.status === 'needs_access').length;
-    if (waiting > 0) return { ok: true, held: true, facts: { waitingOnDesk: waiting, toolsDone: done, toolsTotal: total } };
+    if (waiting > 0)
+      return { ok: true, held: true, facts: { waitingOnDesk: waiting, toolsDone: done, toolsTotal: total } };
     return { ok: true, facts: { toolsDone: done, toolsTotal: total } };
   }
 
@@ -192,7 +193,10 @@ export class BootstrapExecutor {
     } catch (err) {
       const e = err as { exitCode?: number; timedOut?: boolean; output?: string };
       this.deps.log?.(`bootstrap starter: ${e.output ?? (err instanceof Error ? err.message : String(err))}`);
-      return fail(e.timedOut ? 'starter_timeout' : 'starter_failed', e.exitCode !== undefined ? { exitCode: e.exitCode } : {});
+      return fail(
+        e.timedOut ? 'starter_timeout' : 'starter_failed',
+        e.exitCode !== undefined ? { exitCode: e.exitCode } : {},
+      );
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -226,19 +230,33 @@ export class BootstrapExecutor {
     const commit = await execa(
       'git',
       hardenedGitArgs([
-        '-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`,
-        'commit', '--allow-empty', '-m', `First version, built with Guildwise\n\n${marker}`,
+        '-c',
+        `user.name=${who.name}`,
+        '-c',
+        `user.email=${who.email}`,
+        'commit',
+        '--allow-empty',
+        '-m',
+        `First version, built with Guildwise\n\n${marker}`,
       ]),
-      { cwd: clone, reject: false, stdin: 'ignore', env: { ...process.env, ...GIT_HARDEN_ENV, ...commitEnv(who) } },
+      {
+        cwd: clone,
+        reject: false,
+        stdin: 'ignore',
+        env: { ...process.env, ...GIT_HARDEN_ENV, ...commitEnv(who) },
+      },
     );
     if (commit.exitCode !== 0 && !(await tip('HEAD')).includes(marker)) return fail('create_refused');
     const push = await git(clone, ['push', '-u', 'origin', branch]);
     if (push.exitCode !== 0) {
       this.deps.log?.(`bootstrap commit: ${String(push.stderr).slice(0, 300)}`);
-      return fail(/could not (read|resolve)|unable to access|connect/i.test(String(push.stderr)) ? 'origin_unreachable' : 'push_refused');
+      return fail(
+        /could not (read|resolve)|unable to access|connect/i.test(String(push.stderr))
+          ? 'origin_unreachable'
+          : 'push_refused',
+      );
     }
     const sha = String((await git(clone, ['rev-parse', 'HEAD'])).stdout).trim();
     return { ok: true, facts: /^[0-9a-f]{7,64}$/.test(sha) ? { sha } : {} };
   }
 }
-

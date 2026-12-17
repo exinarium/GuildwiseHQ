@@ -1,5 +1,11 @@
 import type { BootstrapSpec } from './spec.ts';
-import { BOOTSTRAP_STEPS, type BootstrapJobState, type BootstrapStepKey, type BootstrapStepState, STEP_SKIPPABLE } from './steps.ts';
+import {
+  BOOTSTRAP_STEPS,
+  type BootstrapJobState,
+  type BootstrapStepKey,
+  type BootstrapStepState,
+  STEP_SKIPPABLE,
+} from './steps.ts';
 
 type StepLike = { key: BootstrapStepKey; state: BootstrapStepState };
 
@@ -24,7 +30,8 @@ export const canSkip = (s: StepLike): boolean => s.state === 'failed' && STEP_SK
 export function stepsNotApplicable(spec: BootstrapSpec): BootstrapStepKey[] {
   const out = new Set<BootstrapStepKey>();
   const kind = spec.repository.kind;
-  if (kind === 'none') for (const k of ['repository', 'tools', 'starter', 'commit', 'testcopy'] as const) out.add(k);
+  if (kind === 'none')
+    for (const k of ['repository', 'tools', 'starter', 'commit', 'testcopy'] as const) out.add(k);
   if (kind === 'existing') {
     out.add('starter');
     out.add('commit');

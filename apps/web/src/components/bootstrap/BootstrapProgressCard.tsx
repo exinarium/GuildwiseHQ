@@ -22,12 +22,17 @@ export function BootstrapProgressCardView({ job, className }: { job: BootstrapJo
     <section
       aria-label={BOOTSTRAP_WORDS.homeTitle(job.projectName)}
       data-testid="bootstrap-progress-card"
-      className={cx('flex flex-wrap items-center gap-4 rounded-card border border-line bg-surface p-4', className)}
+      className={cx(
+        'flex flex-wrap items-center gap-4 rounded-card border border-line bg-surface p-4',
+        className,
+      )}
     >
       <div className="min-w-[min(100%,14rem)] flex-1">
         <h2 className="font-semibold text-fg">{BOOTSTRAP_WORDS.homeTitle(job.projectName)}</h2>
         <p className="text-sm text-muted" data-testid="bootstrap-progress-count">
-          {needsYou ? BOOTSTRAP_WORDS.homeNeedsYou(needsYou.title) : BOOTSTRAP_WORDS.homeProgress(job.doneCount)}
+          {needsYou
+            ? BOOTSTRAP_WORDS.homeNeedsYou(needsYou.title)
+            : BOOTSTRAP_WORDS.homeProgress(job.doneCount)}
         </p>
         <div
           role="progressbar"
@@ -42,7 +47,11 @@ export function BootstrapProgressCardView({ job, className }: { job: BootstrapJo
               key={s.key}
               className={cx(
                 'h-1.5 flex-1 rounded-full',
-                s.state === 'done' || s.state === 'skipped' ? 'bg-brand' : s.state === 'failed' ? 'bg-danger' : 'bg-sunken',
+                s.state === 'done' || s.state === 'skipped'
+                  ? 'bg-brand'
+                  : s.state === 'failed'
+                    ? 'bg-danger'
+                    : 'bg-sunken',
               )}
             />
           ))}

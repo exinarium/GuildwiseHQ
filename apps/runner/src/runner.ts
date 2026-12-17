@@ -15,6 +15,7 @@ import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
+  BOOTSTRAP_CAPABILITY,
   type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
@@ -55,7 +56,6 @@ import {
   DIRECT_MODEL_CAPABILITY,
   defaultHost,
   type EnvEnsurePayload,
-  type Starter,
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
@@ -63,7 +63,6 @@ import {
   type IntegrationKindId,
   type IpcRpcResponse,
   isKeyScope,
-  BOOTSTRAP_CAPABILITY,
   LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
   MAX_TOOLS_REPORTED,
@@ -138,6 +137,7 @@ import {
   type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
+  type Starter,
   shiftLimitSourceOf,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
@@ -170,6 +170,7 @@ import { appTokenProbe, checkAppAccess } from './apps/access-check.ts';
 import { AppTokenBroker } from './apps/broker.ts';
 import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
+import { BootstrapExecutor } from './bootstrap/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
@@ -379,9 +380,6 @@ import { FileRelaySink, genericHandler } from './relay/generic.ts';
 import { noopIntake, whatsAppHandler } from './relay/whatsapp/handler.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
-import { BootstrapExecutor } from './bootstrap/index.ts';
-import { identifyStarters, viewOf } from './toolchain/detect.ts';
-import { createStarter } from './toolchain/starter-run.ts';
 import { RepoCloner } from './repo/clone.ts';
 import { RepoCreator } from './repo/create.ts';
 import { LocalRepoCreator } from './repo/local.ts';
@@ -430,6 +428,7 @@ import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
 import { InstalledStore } from './toolbox/installed.ts';
 import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
+import { identifyStarters, viewOf } from './toolchain/detect.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
 import {
   CHANGED_SINCE_APPROVAL,
@@ -458,6 +457,7 @@ import {
 import { prepareWorktree } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
+import { createStarter } from './toolchain/starter-run.ts';
 import type { Platform } from './toolchain/types.ts';
 import {
   accountHome,
@@ -3418,7 +3418,10 @@ export class Runner {
           const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
           const home = join(this.paths.root, 'toolbox-deps-home', 'starter');
           mkdirSync(home, { recursive: true, mode: 0o700 });
-          exec = toolBoxExecutor(this.exec, depsBoxPlan(existsSync(tcRoot) ? [tcRoot] : [], parent, home, tcRoot));
+          exec = toolBoxExecutor(
+            this.exec,
+            depsBoxPlan(existsSync(tcRoot) ? [tcRoot] : [], parent, home, tcRoot),
+          );
         }
         return createStarter(starter, parent, name, exec);
       },

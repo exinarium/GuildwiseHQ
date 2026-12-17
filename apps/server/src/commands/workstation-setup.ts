@@ -331,7 +331,10 @@ export async function environmentRequestEvents(
   ]);
   if (!project) return [];
   // A project the bootstrap job is making is prepared by the job, once its first version is saved.
-  if ((reason === 'repo_cloned' || reason === 'repo_found') && (await bootstrapHoldsEnvironment(tx, projectId)))
+  if (
+    (reason === 'repo_cloned' || reason === 'repo_found') &&
+    (await bootstrapHoldsEnvironment(tx, projectId))
+  )
     return [];
   const repos = await rows(
     tx,

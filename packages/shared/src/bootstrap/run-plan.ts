@@ -1,6 +1,6 @@
-import { fillArgv, fillText } from '../stacks/command.ts';
 import type { RunPlan } from '../runs/plan.ts';
 import type { Starter } from '../stacks/catalogue.ts';
+import { fillArgv, fillText } from '../stacks/command.ts';
 
 /** The dependency install of each runtime (a fresh run worktree has no installed packages). */
 export const STARTER_DEPS_CMD: Record<string, string[]> = {

@@ -27,7 +27,10 @@ async function settle(ctx: Ctx, jobId: string): Promise<void> {
     const ev = (type: string, payload: Record<string, unknown>): AppendInput =>
       ({
         streamId: streamId.bootstrap(jobId),
-        event: { type, payload: { jobId, step: step.key as BootstrapStepKey, attempt: step.attempt, ...payload } },
+        event: {
+          type,
+          payload: { jobId, step: step.key as BootstrapStepKey, attempt: step.attempt, ...payload },
+        },
         actor: userActor(job.started_by as string),
         scope: orgScope(job.org_id as string),
       }) as AppendInput;

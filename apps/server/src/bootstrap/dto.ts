@@ -19,7 +19,9 @@ import { loadSteps, repoNameOf, specOf } from './engine.ts';
 /** The job as the web app reads it. Every sentence comes from the shared words file. */
 export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<BootstrapJobDto> {
   const spec = specOf(job);
-  const stepRows = await rows(db, 'SELECT * FROM bootstrap_steps WHERE job_id=$1 ORDER BY position', [job.id]);
+  const stepRows = await rows(db, 'SELECT * FROM bootstrap_steps WHERE job_id=$1 ORDER BY position', [
+    job.id,
+  ]);
   const parsed = await loadSteps(db, job.id as string);
   const ws = await one(db, 'SELECT name FROM workstations WHERE id=$1', [job.workstation_id]);
   const computer = (ws?.name as string | undefined) ?? 'this computer';
@@ -51,20 +53,28 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
       state,
       attempt: r.attempt as number,
       title: stepTitle(key, spec, computer, ba),
-      subtitle: stepSubtitle(key, spec, { computer, facts, crewNames: ordered.map((c) => c.name), ...(ba ? { ba } : {}), slug }),
+      subtitle: stepSubtitle(key, spec, {
+        computer,
+        facts,
+        crewNames: ordered.map((c) => c.name),
+        ...(ba ? { ba } : {}),
+        slug,
+      }),
       mono: key === 'starter',
       notApplicable,
       canRetry: canRetry({ state }),
       canSkip: canSkip({ key, state }),
       updatedAt: iso(r.updated_at as Date) ?? '',
     };
-    if (canSkip({ key, state })) dto.skipLabel = key === 'tools' ? BOOTSTRAP_WORDS.skipTools : BOOTSTRAP_WORDS.skipTestCopy;
+    if (canSkip({ key, state }))
+      dto.skipLabel = key === 'tools' ? BOOTSTRAP_WORDS.skipTools : BOOTSTRAP_WORDS.skipTestCopy;
     if (state === 'failed' && errCode && text) dto.error = { code: errCode, ...text };
     if (errCode && r.error_at) dto.lastError = { code: errCode, at: iso(r.error_at as Date) ?? '' };
     if (notApplicable) dto.note = BOOTSTRAP_WORDS.notNeeded;
     else if (state === 'skipped') dto.note = BOOTSTRAP_WORDS.skipped(key);
     if (state === 'running' && p.waitingOnDesk) dto.needsYou = { kind: 'desk', count: p.waitingOnDesk };
-    else if (state === 'running' && STEP_RUNNER.has(key) && !online) dto.needsYou = { kind: 'computer_offline', computer };
+    else if (state === 'running' && STEP_RUNNER.has(key) && !online)
+      dto.needsYou = { kind: 'computer_offline', computer };
     if (r.started_at) dto.startedAt = iso(r.started_at as Date) ?? '';
     if (r.finished_at) dto.finishedAt = iso(r.finished_at as Date) ?? '';
     return dto;
@@ -95,7 +105,13 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
       ...(cards[0] ? { firstCardRef: cards[0] } : {}),
       crewNames: ordered.map((c) => c.name),
       builtWith: spec.builtWith.name,
-      code: repoFacts?.repoFullName ?? (repoFacts?.localFolder ? `On ${computer}` : spec.repository.kind === 'none' ? 'No code' : `On ${computer}`),
+      code:
+        repoFacts?.repoFullName ??
+        (repoFacts?.localFolder
+          ? `On ${computer}`
+          : spec.repository.kind === 'none'
+            ? 'No code'
+            : `On ${computer}`),
       toolsInstalled: parsed.find((s) => s.key === 'tools')?.facts.toolsDone ?? 0,
     };
   }

@@ -1,4 +1,3 @@
-import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
 import {
   CAPABILITY_REGISTRY_FEATURE,
   CHAT_ACTIVITY_FEATURE,
@@ -27,6 +26,7 @@ import {
   TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
+import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';
 import { ceoRpc } from '../ceo/gateway.ts';
 import { announceRestart } from '../ceo/restart.ts';

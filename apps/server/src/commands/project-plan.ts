@@ -29,14 +29,14 @@ import {
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
+import { advanceBootstrap } from '../bootstrap/engine.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
+import { assertWithinLimit } from '../orgs/limits.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
-import { advanceBootstrap } from '../bootstrap/engine.ts';
-import { assertWithinLimit } from '../orgs/limits.ts';
-import { withAppendTx } from '../db/tx.ts';
 import { orgScope, userActor } from './common.ts';
 
 type User = AuthSession['user'];
@@ -435,7 +435,8 @@ export async function startFromPlan(
         `SELECT 1 FROM workstation_capabilities c WHERE c.workstation_id=$1 AND $2 = ANY(c.capabilities)`,
         [spec.workstationId, BOOTSTRAP_CAPABILITY],
       );
-      if (!caps) throw conflict('runner_too_old', 'the Guildwise app on that computer is too old: update it first');
+      if (!caps)
+        throw conflict('runner_too_old', 'the Guildwise app on that computer is too old: update it first');
     }
     const jobId = randomUUID();
     const projectId = randomUUID();

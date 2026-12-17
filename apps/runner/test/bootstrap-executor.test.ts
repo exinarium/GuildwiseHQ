@@ -4,12 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type BootstrapStepPayload, BootstrapStepResultSchema } from '@aom/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { BootstrapExecutor, type BootstrapDeps } from '../src/bootstrap/index.ts';
+import { type BootstrapDeps, BootstrapExecutor } from '../src/bootstrap/index.ts';
 
 const JOB = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d01';
 const PROJECT = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d02';
 const sh = (cwd: string, ...args: string[]) =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
+  execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
+  });
 
 let root: string;
 let origin: string;
@@ -90,10 +94,22 @@ describe('bootstrap step executor', () => {
   it('answers with a code and facts only, every time', async () => {
     const results = [
       await new BootstrapExecutor(deps()).run(payload({ step: 'repository' })),
-      await new BootstrapExecutor(deps({ createRepo: async () => ({ ok: false, error: 'fatal: https://x:ghp_secret@github.com', code: 'not_signed_in' }) })).run(
-        payload({ step: 'repository' }),
-      ),
-      await new BootstrapExecutor(deps({ createRepo: async () => { throw new Error('ghp_boom'); } })).run(payload({ step: 'repository' })),
+      await new BootstrapExecutor(
+        deps({
+          createRepo: async () => ({
+            ok: false,
+            error: 'fatal: https://x:ghp_secret@github.com',
+            code: 'not_signed_in',
+          }),
+        }),
+      ).run(payload({ step: 'repository' })),
+      await new BootstrapExecutor(
+        deps({
+          createRepo: async () => {
+            throw new Error('ghp_boom');
+          },
+        }),
+      ).run(payload({ step: 'repository' })),
     ];
     for (const r of results) expect(BootstrapStepResultSchema.safeParse(r).success).toBe(true);
     expect(results[1]).toEqual({ ok: false, code: 'not_signed_in', facts: {} });
@@ -105,14 +121,18 @@ describe('bootstrap step executor', () => {
     const r = await new BootstrapExecutor(deps({ createRepo })).run(
       payload({ step: 'repository', repository: { kind: 'github', owner: 'acme', name: 'salon' } }),
     );
-    expect(createRepo).toHaveBeenCalledWith(expect.objectContaining({ firstCommit: false, requestId: JOB, name: 'acme/salon' }));
+    expect(createRepo).toHaveBeenCalledWith(
+      expect.objectContaining({ firstCommit: false, requestId: JOB, name: 'acme/salon' }),
+    );
     expect(r).toMatchObject({ ok: true, facts: { repoFullName: 'acme/salon' } });
   });
 
   it('a local repository reports a folder under the home folder only', async () => {
-    const r = await new BootstrapExecutor(deps({ createLocalRepo: async () => ({ ok: true, remoteUrl: origin, localPath: '/srv/elsewhere/salon' }) })).run(
-      payload({ step: 'repository', repository: { kind: 'local', name: 'salon' } }),
-    );
+    const r = await new BootstrapExecutor(
+      deps({
+        createLocalRepo: async () => ({ ok: true, remoteUrl: origin, localPath: '/srv/elsewhere/salon' }),
+      }),
+    ).run(payload({ step: 'repository', repository: { kind: 'local', name: 'salon' } }));
     expect(r).toEqual({ ok: true, remoteUrl: origin, facts: {} });
   });
 
@@ -125,7 +145,9 @@ describe('bootstrap step executor', () => {
   });
 
   it('the starter step moves the created files into the clone, and reports a failing create with its exit code', async () => {
-    const ok = await new BootstrapExecutor(deps()).run(payload({ step: 'starter', starter: { id: 'nextjs' } }));
+    const ok = await new BootstrapExecutor(deps()).run(
+      payload({ step: 'starter', starter: { id: 'nextjs' } }),
+    );
     expect(ok.ok).toBe(true);
     expect(readdirSync(clone)).toContain('package.json');
     const clone2 = join(root, 'second');
@@ -143,25 +165,46 @@ describe('bootstrap step executor', () => {
 
   it('a folder with other files is not touched', async () => {
     writeFileSync(join(clone, 'notes.txt'), 'mine');
-    const r = await new BootstrapExecutor(deps()).run(payload({ step: 'starter', starter: { id: 'nextjs' } }));
+    const r = await new BootstrapExecutor(deps()).run(
+      payload({ step: 'starter', starter: { id: 'nextjs' } }),
+    );
     expect(r).toMatchObject({ ok: false, code: 'folder_exists' });
   });
 
   it('tools: a download failure is a code with the tool and counts; waiting tools are held', async () => {
-    const tools = [{ id: 'node', version: '22.0.0' }, { id: 'playwright-browser', version: '1.0.0' }];
+    const tools = [
+      { id: 'node', version: '22.0.0' },
+      { id: 'playwright-browser', version: '1.0.0' },
+    ];
     const failed = await new BootstrapExecutor(
-      deps({ ensureTools: async () => [
-        { tool: 'node', status: 'ok' },
-        { tool: 'playwright-browser', status: 'failed', detail: 'download stopped: connection reset' },
-      ] }),
+      deps({
+        ensureTools: async () => [
+          { tool: 'node', status: 'ok' },
+          { tool: 'playwright-browser', status: 'failed', detail: 'download stopped: connection reset' },
+        ],
+      }),
     ).run(payload({ step: 'tools', tools }));
-    expect(failed).toEqual({ ok: false, code: 'download_failed', facts: { toolId: 'playwright-browser', toolsDone: 1, toolsTotal: 2 } });
+    expect(failed).toEqual({
+      ok: false,
+      code: 'download_failed',
+      facts: { toolId: 'playwright-browser', toolsDone: 1, toolsTotal: 2 },
+    });
     const held = await new BootstrapExecutor(
-      deps({ ensureTools: async () => [{ tool: 'node', status: 'ok' }, { tool: 'playwright-browser', status: 'needs_access' }] }),
+      deps({
+        ensureTools: async () => [
+          { tool: 'node', status: 'ok' },
+          { tool: 'playwright-browser', status: 'needs_access' },
+        ],
+      }),
     ).run(payload({ step: 'tools', tools }));
     expect(held).toMatchObject({ ok: true, held: true, facts: { waitingOnDesk: 1 } });
     const ok = await new BootstrapExecutor(
-      deps({ ensureTools: async () => [{ tool: 'node', status: 'installed' }, { tool: 'playwright-browser', status: 'ok' }] }),
+      deps({
+        ensureTools: async () => [
+          { tool: 'node', status: 'installed' },
+          { tool: 'playwright-browser', status: 'ok' },
+        ],
+      }),
     ).run(payload({ step: 'tools', tools }));
     expect(ok).toEqual({ ok: true, facts: { toolsDone: 2, toolsTotal: 2 } });
   });

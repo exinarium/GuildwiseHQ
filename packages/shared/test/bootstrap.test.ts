@@ -20,7 +20,13 @@ import {
 } from '../src/index.ts';
 
 const WS = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d01';
-const facts: PlanFacts = { workstationId: WS, computerName: 'Studio', repoOwner: 'acme', takenKeys: [], seats: 3 };
+const facts: PlanFacts = {
+  workstationId: WS,
+  computerName: 'Studio',
+  repoOwner: 'acme',
+  takenKeys: [],
+  seats: 3,
+};
 const booking: AdaPlanProposal = {
   kind: 'plan',
   name: 'Salon bookings',
@@ -49,7 +55,9 @@ describe('derive', () => {
     expect(jobStateOf(steps([]))).toBe('running');
     expect(jobStateOf(steps(['done', 'failed']))).toBe('failed');
     expect(jobStateOf(steps(Array(8).fill('done')))).toBe('done');
-    expect(jobStateOf(steps(['done', 'skipped', 'done', 'done', 'done', 'skipped', 'done', 'done']))).toBe('done');
+    expect(jobStateOf(steps(['done', 'skipped', 'done', 'done', 'done', 'skipped', 'done', 'done']))).toBe(
+      'done',
+    );
   });
   it('next step is the first not done or skipped', () => {
     expect(nextStepOf(steps(['done', 'done', 'skipped']))?.key).toBe('starter');
@@ -84,9 +92,16 @@ describe('specFromPlan and not applicable steps', () => {
       'commit',
       'testcopy',
     ]);
-    const existing = { ...s, repository: { kind: 'existing' as const, remote: 'https://github.com/a/b', name: 'a/b' } };
+    const existing = {
+      ...s,
+      repository: { kind: 'existing' as const, remote: 'https://github.com/a/b', name: 'a/b' },
+    };
     expect(stepsNotApplicable(existing)).toEqual(['starter', 'commit']);
-    expect(stepsNotApplicable({ ...existing, starter: { id: null } })).toEqual(['starter', 'commit', 'testcopy']);
+    expect(stepsNotApplicable({ ...existing, starter: { id: null } })).toEqual([
+      'starter',
+      'commit',
+      'testcopy',
+    ]);
     expect(stepsNotApplicable({ ...s, starter: { id: 'empty' }, tools: [] })).toEqual(['tools', 'testcopy']);
     expect(stepsNotApplicable({ ...s, tools: [] })).toEqual(['tools']);
   });
@@ -100,7 +115,9 @@ describe('facts and results', () => {
     expect(BootstrapFactsSchema.safeParse({ repoFullName: 'a'.repeat(201) }).success).toBe(false);
   });
   it('a failed result needs a known code', () => {
-    expect(BootstrapStepResultSchema.safeParse({ ok: false, code: 'download_failed', facts: {} }).success).toBe(true);
+    expect(
+      BootstrapStepResultSchema.safeParse({ ok: false, code: 'download_failed', facts: {} }).success,
+    ).toBe(true);
     expect(BootstrapStepResultSchema.safeParse({ ok: false, code: 'boom', facts: {} }).success).toBe(false);
   });
 });
@@ -109,11 +126,34 @@ describe('words', () => {
   const s = spec();
   it('every code has a title and a body', () => {
     for (const code of [
-      'download_failed', 'checksum_failed', 'tool_unsupported', 'tool_not_allowed', 'tools_declined',
-      'tool_install_failed', 'not_signed_in', 'no_default_owner', 'outside_limit', 'repo_exists_other',
-      'folder_exists', 'create_refused', 'clone_failed', 'starter_failed', 'starter_timeout', 'no_identity',
-      'push_refused', 'origin_unreachable', 'repo_not_empty', 'start_failed', 'hire_refused', 'runner_offline',
-      'runner_too_old', 'runner_lost', 'key_taken', 'no_ba', 'no_workstation', 'internal',
+      'download_failed',
+      'checksum_failed',
+      'tool_unsupported',
+      'tool_not_allowed',
+      'tools_declined',
+      'tool_install_failed',
+      'not_signed_in',
+      'no_default_owner',
+      'outside_limit',
+      'repo_exists_other',
+      'folder_exists',
+      'create_refused',
+      'clone_failed',
+      'starter_failed',
+      'starter_timeout',
+      'no_identity',
+      'push_refused',
+      'origin_unreachable',
+      'repo_not_empty',
+      'start_failed',
+      'hire_refused',
+      'runner_offline',
+      'runner_too_old',
+      'runner_lost',
+      'key_taken',
+      'no_ba',
+      'no_workstation',
+      'internal',
     ] as const) {
       const t = failureText(code, { toolId: 'playwright-browser', exitCode: 1 }, s, 'Studio');
       expect(t.title.length).toBeGreaterThan(0);
@@ -121,7 +161,12 @@ describe('words', () => {
     }
   });
   it('the download failure follows np-07, with and without percent', () => {
-    const withPercent = failureText('download_failed', { toolId: 'playwright-browser', percent: 61 }, s, 'Studio');
+    const withPercent = failureText(
+      'download_failed',
+      { toolId: 'playwright-browser', percent: 61 },
+      s,
+      'Studio',
+    );
     expect(withPercent).toEqual({
       title: 'The browser for tests did not download.',
       body: 'The connection dropped at 61%. Nothing is broken; the other tools are installed.',

@@ -22,7 +22,10 @@ const step = (key: BootstrapStepDto['key'], over: Partial<BootstrapStepDto> = {}
   updatedAt: new Date(0).toISOString(),
   ...over,
 });
-const job = (over: Partial<BootstrapJobDto> = {}, overrides: Record<string, Partial<BootstrapStepDto>> = {}): BootstrapJobDto => ({
+const job = (
+  over: Partial<BootstrapJobDto> = {},
+  overrides: Record<string, Partial<BootstrapStepDto>> = {},
+): BootstrapJobDto => ({
   id: ID,
   orgId: ID,
   projectId: ID,
@@ -36,7 +39,8 @@ const job = (over: Partial<BootstrapJobDto> = {}, overrides: Record<string, Part
   ...over,
 });
 const fetchMock = vi.fn();
-const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+const json = (b: unknown) =>
+  new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
 const mount = (ui: React.ReactNode) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -53,13 +57,19 @@ describe('Setting up', () => {
   it('shows the eight lines with their states and the screen words', () => {
     mount(
       <SettingUpView
-        job={job({}, {
-          project: { state: 'done' },
-          repository: { state: 'done' },
-          tools: { state: 'running' },
-          starter: { notApplicable: true, state: 'skipped', note: 'Not needed for this project.' },
-          testcopy: { state: 'skipped', note: 'Skipped. You can start a test copy from the project later.' },
-        })}
+        job={job(
+          {},
+          {
+            project: { state: 'done' },
+            repository: { state: 'done' },
+            tools: { state: 'running' },
+            starter: { notApplicable: true, state: 'skipped', note: 'Not needed for this project.' },
+            testcopy: {
+              state: 'skipped',
+              note: 'Skipped. You can start a test copy from the project later.',
+            },
+          },
+        )}
       />,
     );
     expect(screen.getByRole('heading', { name: 'Setting up Salon' })).toBeInTheDocument();
@@ -74,29 +84,38 @@ describe('Setting up', () => {
   it('a failed step shows the drawn error; Try again and Skip call the right endpoints', async () => {
     mount(
       <SettingUpView
-        job={job({ state: 'failed' }, {
-          tools: {
-            state: 'failed',
-            canRetry: true,
-            canSkip: true,
-            skipLabel: 'Skip, install it later',
-            error: {
-              code: 'download_failed',
-              title: 'The browser for tests did not download.',
-              body: 'The connection dropped at 61%. Nothing is broken; the other tools are installed.',
+        job={job(
+          { state: 'failed' },
+          {
+            tools: {
+              state: 'failed',
+              canRetry: true,
+              canSkip: true,
+              skipLabel: 'Skip, install it later',
+              error: {
+                code: 'download_failed',
+                title: 'The browser for tests did not download.',
+                body: 'The connection dropped at 61%. Nothing is broken; the other tools are installed.',
+              },
             },
           },
-        })}
+        )}
       />,
     );
     expect(screen.getByText('The browser for tests did not download.')).toBeInTheDocument();
     await userEvent.click(screen.getByTestId('bootstrap-retry-tools'));
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(`/api/bootstrap-jobs/${ID}/steps/tools/retry`, expect.objectContaining({ method: 'POST' })),
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/bootstrap-jobs/${ID}/steps/tools/retry`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
     );
     await userEvent.click(screen.getByTestId('bootstrap-skip-tools'));
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(`/api/bootstrap-jobs/${ID}/steps/tools/skip`, expect.objectContaining({ method: 'POST' })),
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/bootstrap-jobs/${ID}/steps/tools/skip`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
     );
     expect(screen.getByText('Skip, install it later')).toBeInTheDocument();
     await userEvent.click(screen.getByText('Ask Atlas to look'));
@@ -106,9 +125,16 @@ describe('Setting up', () => {
   it('a failed step that cannot be skipped has no Skip button', () => {
     mount(
       <SettingUpView
-        job={job({ state: 'failed' }, {
-          commit: { state: 'failed', canRetry: true, error: { code: 'push_refused', title: 'x', body: 'y' } },
-        })}
+        job={job(
+          { state: 'failed' },
+          {
+            commit: {
+              state: 'failed',
+              canRetry: true,
+              error: { code: 'push_refused', title: 'x', body: 'y' },
+            },
+          },
+        )}
       />,
     );
     expect(screen.getByTestId('bootstrap-retry-commit')).toBeInTheDocument();
@@ -116,7 +142,9 @@ describe('Setting up', () => {
   });
 
   it('a step waiting on the Desk says so, with a link', () => {
-    mount(<SettingUpView job={job({}, { tools: { state: 'running', needsYou: { kind: 'desk', count: 2 } } })} />);
+    mount(
+      <SettingUpView job={job({}, { tools: { state: 'running', needsYou: { kind: 'desk', count: 2 } } })} />,
+    );
     expect(screen.getByText(/Waiting for your answer on the Desk \(2\)/)).toBeInTheDocument();
     expect(screen.getByText('Open Desk')).toBeInTheDocument();
   });
@@ -124,7 +152,17 @@ describe('Setting up', () => {
   it('the ready page says the project is running', () => {
     mount(
       <SetupReady
-        job={job({ state: 'done', doneCount: 8, ready: { boardPath: '/p/SALON/board', crewNames: ['Ada'], builtWith: 'Next.js', code: 'acme/salon', toolsInstalled: 2 } })}
+        job={job({
+          state: 'done',
+          doneCount: 8,
+          ready: {
+            boardPath: '/p/SALON/board',
+            crewNames: ['Ada'],
+            builtWith: 'Next.js',
+            code: 'acme/salon',
+            toolsInstalled: 2,
+          },
+        })}
       />,
     );
     expect(screen.getByRole('heading', { name: 'Salon is running' })).toBeInTheDocument();

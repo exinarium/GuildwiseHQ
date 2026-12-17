@@ -20,7 +20,10 @@ export const BootstrapStepPayloadSchema = z.object({
   commitAs: CommitAsSchema.optional(),
   starter: z.object({ id: starterIdSchema }).optional(),
   repoName: z.string().max(200).optional(),
-  tools: z.array(z.object({ id: z.string().max(60), version: z.string().max(40) })).max(40).optional(),
+  tools: z
+    .array(z.object({ id: z.string().max(60), version: z.string().max(40) }))
+    .max(40)
+    .optional(),
   orgId: z.uuid().optional(),
   toolPolicy: ToolPolicySchema.optional(),
   access: DevOpsAccessSchema.optional(),
