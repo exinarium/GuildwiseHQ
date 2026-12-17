@@ -4,16 +4,15 @@
  */
 export function ScriptViewer({ label, text, testId }: { label: string; text: string; testId?: string }) {
   return (
-    <div className="min-w-0">
+    <section className="min-w-0" aria-label={label}>
       <pre
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable from the keyboard
         tabIndex={0}
-        aria-label={label}
         className="max-h-[60vh] max-w-full overflow-auto rounded-control bg-sunken p-3 font-mono text-xs whitespace-pre text-fg"
         data-testid={testId}
       >
         {text}
       </pre>
-    </div>
+    </section>
   );
 }
