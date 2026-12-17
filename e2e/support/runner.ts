@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -78,6 +78,59 @@ export function writeOwnerPolicy(dir: string, policy: Record<string, unknown>): 
     throw new Error('the local approval settings are never written from an agent session');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, 'policy.json'), `${JSON.stringify(policy)}\n`, { mode: 0o600 });
+}
+
+function assertOwnerTerminal(): void {
+  if (process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID)
+    throw new Error('the local approval settings are never written from an agent session');
+}
+
+/** The runner of `home` has started (and sealed its policy) already. */
+export const runnerStarted = (home: string): boolean =>
+  existsSync(join(runnerPolicyDir(home), 'policy.key')) || existsSync(join(home, 'keys', 'policy-sealed'));
+
+/**
+ * The owner's choices made at setup, written before the runner's first start (the runner adopts and seals them then):
+ * merged into what this run already wrote there (the vault approvals), never replacing it.
+ */
+export function ownerSetupBeforeStart(
+  home: string,
+  settings: { setupDone?: true; hygiene?: 'run' | 'ask' },
+): void {
+  assertOwnerTerminal();
+  if (runnerStarted(home))
+    throw new Error(`the runner of ${home} has started already: set this before its first start`);
+  const dir = runnerPolicyDir(home);
+  const file = join(dir, 'policy.json');
+  const cur = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { version: 1 };
+  writeOwnerPolicy(dir, { ...cur, ...settings });
+}
+
+/** `guildwise-runner devops grant <org> --agent <agent>` on the runner of `home`, as the owner would type it. */
+export function grantDevops(home: string, grant: { orgId: string; agentId: string }): string {
+  assertOwnerTerminal();
+  return execFileSync('node', [paths.runnerBin, 'devops', 'grant', grant.orgId, '--agent', grant.agentId], {
+    env: runnerEnv(home),
+    encoding: 'utf8',
+  });
+}
+
+/** `guildwise-runner approve <id>` at a terminal (it asks; `yes` is typed), as the owner would. Linux and macOS. */
+export function approveHeld(home: string, holdId: string): string {
+  assertOwnerTerminal();
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  const cmd = [process.execPath, paths.runnerBin, 'approve', holdId].map(quote).join(' ');
+  const args =
+    process.platform === 'darwin' ? ['-q', '/dev/null', 'sh', '-c', cmd] : ['-qec', cmd, '/dev/null'];
+  const r = spawnSync('script', args, {
+    env: runnerEnv(home),
+    input: 'yes\n',
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.replace(/\r/g, '');
+  if (r.status !== 0) throw new Error(`approve ${holdId} failed (${r.status}): ${out}`);
+  return out;
 }
 
 export function addRepoRoot(dir: string, home = paths.runnerData): void {
