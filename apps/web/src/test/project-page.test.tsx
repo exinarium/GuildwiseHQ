@@ -49,7 +49,65 @@ const card = (n: number, stage: string) => ({
   priority: 5,
 });
 
-function stub(opts: { canEdit?: boolean; cards?: boolean; runs?: unknown[] } = {}) {
+const WS = '0192f3a0-0000-7000-8000-0000000000b1';
+const REPO = '0192f3a0-0000-7000-8000-0000000000c1';
+const DESK = '0192f3a0-0000-7000-8000-0000000000d1';
+
+/** A project with one GitHub repository on Sam’s PC, a commit name and a tool asked about on the Desk. */
+const STACKED = {
+  detail: {
+    project,
+    members: [],
+    repos: [
+      {
+        id: REPO,
+        projectId: PROJECT,
+        name: 'web',
+        remoteUrl: 'https://github.com/paw/web.git',
+        remoteUrlNormalized: 'github.com/paw/web',
+        workingBranch: 'main',
+        removedAt: null,
+        accessMethod: null,
+      },
+    ],
+    environments: [
+      {
+        workstationId: WS,
+        workstationName: 'Sam’s PC',
+        state: 'needs_access',
+        summary: null,
+        updatedAt: '2026-12-01T10:00:00.000Z',
+        report: {
+          state: 'needs_access',
+          stacks: [{ id: 'node', name: 'Node', repo: 'web' }],
+          tools: [
+            { stack: 'node', tool: 'node', status: 'ok', version: '22' },
+            { stack: 'node', tool: 'pnpm', status: 'needs_access' },
+          ],
+          summary: 'pnpm needs your approval',
+        },
+      },
+    ],
+  },
+  commitAs: { commitAs: { name: 'Sam Okafor', email: 'sam@example.com' }, clones: [] },
+  tools: {
+    policy: 'ask',
+    canChange: true,
+    computers: [],
+    waiting: [{ deskItemId: DESK, title: 'Install pnpm?', label: 'pnpm', onList: true }],
+  },
+};
+
+function stub(
+  opts: {
+    canEdit?: boolean;
+    cards?: boolean;
+    runs?: unknown[];
+    detail?: unknown;
+    commitAs?: unknown;
+    tools?: unknown;
+  } = {},
+) {
   const board = {
     projectId: PROJECT,
     workflowKey: 'code',
@@ -59,6 +117,9 @@ function stub(opts: { canEdit?: boolean; cards?: boolean; runs?: unknown[] } = {
     ],
   };
   const body = (url: string): unknown => {
+    if (opts.detail && url === `/api/projects/${PROJECT}`) return opts.detail;
+    if (opts.commitAs && url.endsWith('/commit-as')) return opts.commitAs;
+    if (opts.tools && url === '/api/tools') return opts.tools;
     if (url.startsWith('/api/auth/me'))
       return {
         user: { id: 'u1' },
@@ -154,6 +215,17 @@ describe('the project page tabs', () => {
     expect(screen.getByText('Card 2')).toBeInTheDocument();
     expect(screen.queryByTestId('copy-address-frame')).toBeNull();
   });
+
+  it('the board tab: an empty column says Nothing here yet, and the header has the key chip', async () => {
+    stub();
+    renderAt('/p/TOY/board');
+    expect(await screen.findByText('Card 1')).toBeInTheDocument();
+    const done = screen.getByTestId('column-Done');
+    if (done.getAttribute('data-folded') === 'true') await userEvent.click(done);
+    expect(screen.getByText('Nothing here yet')).toBeInTheDocument();
+    expect(screen.queryByText('No cards')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Toy' }).parentElement).toHaveTextContent('TOY');
+  });
 });
 
 describe('Overview', () => {
@@ -183,6 +255,35 @@ describe('Stack and tools', () => {
     expect(screen.getByTestId('stack-built-with-state')).toHaveAttribute('data-state', 'unknown');
     expect(screen.getByText('Not known yet')).toBeInTheDocument();
     expect(screen.queryByTestId('stack-ask-ada')).toBeNull();
+  });
+
+  it('Code shows Repository, Access, Commits as and Main branch in the drawn order', async () => {
+    stub(STACKED);
+    renderAt('/p/TOY/stack');
+    const block = await screen.findByTestId(`stack-code-${REPO}`);
+    const terms = within(block)
+      .getAllByRole('term')
+      .map((t) => t.textContent);
+    expect(terms).toEqual(['Repository', 'Access', 'Commits as', 'Main branch']);
+    expect(block).toHaveTextContent('github.com/paw/web');
+    expect(block).toHaveTextContent('GitHub sign-in on Sam’s PC. No keys.');
+    expect(block).toHaveTextContent('Sam Okafor');
+  });
+
+  it('a tool asked about on the Desk is waiting for you, and Decide opens that Desk item', async () => {
+    stub(STACKED);
+    renderAt('/p/TOY/stack');
+    const decide = await screen.findByTestId('stack-decide-pnpm');
+    expect(decide).toHaveTextContent('Decide');
+    expect(decide).toHaveAttribute('href', `/desk/${DESK}`);
+    expect(screen.getByTestId(`stack-tools-${WS}`)).toHaveTextContent('Waiting for you');
+    expect(screen.getByTestId(`stack-tools-${WS}`)).toHaveTextContent('Installed');
+  });
+
+  it('with no commit name, Commits as is Not set', async () => {
+    stub({ ...STACKED, commitAs: { commitAs: null, clones: [] } });
+    renderAt('/p/TOY/stack');
+    expect(await screen.findByTestId(`stack-code-${REPO}`)).toHaveTextContent(/Commits as\s*Not set/);
   });
 });
 

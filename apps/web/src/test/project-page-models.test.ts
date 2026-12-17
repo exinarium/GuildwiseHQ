@@ -2,7 +2,7 @@ import type { CopyAddressDto } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { addressOf } from '../pages/project/copies.ts';
 import { overviewOf } from '../pages/project/overview-model.ts';
-import { builtWithOf, type StackEnv, toolCardsOf } from '../pages/project/stack-model.ts';
+import { builtWithOf, codeRowsOf, type StackEnv, toolCardsOf } from '../pages/project/stack-model.ts';
 import { type WhereRun, type WhereSite, whereItRuns } from '../pages/project/where-model.ts';
 
 const card = (ref: string) => ({ ref, title: `Title ${ref}` });
@@ -235,5 +235,95 @@ describe('stack model', () => {
     expect(cards[0]?.title).toBe('Tools on Sam’s PC');
     expect(cards[0]?.rows.map((r) => r.chip.label)).toEqual(['Installed', 'Missing', 'Failed']);
     expect(cards[0]?.rows[2]?.detail).toBe('no access');
+    expect(cards[0]?.rows.map((r) => r.decide)).toEqual([null, null, null]);
+  });
+
+  it('a missing tool asked about on the Desk is waiting for you, with Decide on that item', () => {
+    const DESK = '0192f3a0-0000-7000-8000-0000000000d1';
+    const cards = toolCardsOf(
+      [
+        env({
+          report: {
+            stacks: [],
+            summary: '',
+            tools: [
+              { tool: 'nodejs', status: 'needs_access' },
+              { tool: 'pnpm', status: 'missing' },
+              { tool: 'git', status: 'ok' },
+            ],
+          },
+        }),
+      ],
+      [
+        { deskItemId: DESK, label: 'Node.js' },
+        { deskItemId: 'other', label: 'Git' },
+      ],
+    );
+    const rows = cards[0]?.rows ?? [];
+    expect(rows[0]?.chip).toEqual({ label: 'Waiting for you', tone: 'amber' });
+    expect(rows[0]?.decide).toBe(`/desk/${DESK}`);
+    expect(rows[1]?.chip.label).toBe('Missing');
+    expect(rows[1]?.decide).toBeNull();
+    // An installed tool is installed even when an old request waits.
+    expect(rows[2]?.chip.label).toBe('Installed');
+    expect(rows[2]?.decide).toBeNull();
+  });
+
+  it('code rows: repository, access, commits as and main branch', () => {
+    const rows = codeRowsOf({
+      repos: [
+        {
+          id: 'r1',
+          name: 'web',
+          remoteUrl: 'https://github.com/paw/web.git',
+          remoteUrlNormalized: 'github.com/paw/web',
+          accessMethod: null,
+          workingBranch: 'develop',
+        },
+        {
+          id: 'r2',
+          name: 'api',
+          remoteUrl: 'git@gitlab.com:paw/api.git',
+          remoteUrlNormalized: 'gitlab.com/paw/api',
+          accessMethod: 'ssh',
+          workingBranch: null,
+        },
+        { id: 'r3', name: 'notes', local: { workstationName: 'Lab' }, workingBranch: null },
+      ],
+      projectBranch: 'main',
+      commitAs: 'Sam Okafor',
+      clones: [{ repoId: 'r2', workstationName: 'Build box' }],
+      envs: [{ workstationName: 'Sam’s PC' }],
+    });
+    expect(rows).toEqual([
+      {
+        id: 'r1',
+        repository: 'github.com/paw/web',
+        access: 'GitHub sign-in on Sam’s PC. No keys.',
+        commitsAs: 'Sam Okafor',
+        mainBranch: 'develop',
+      },
+      {
+        id: 'r2',
+        repository: 'gitlab.com/paw/api',
+        access: 'SSH key on Build box.',
+        commitsAs: 'Sam Okafor',
+        mainBranch: 'main',
+      },
+      { id: 'r3', repository: 'notes', access: null, commitsAs: 'Sam Okafor', mainBranch: 'main' },
+    ]);
+  });
+
+  it('code rows: no commit name and no computer', () => {
+    const [row] = codeRowsOf({
+      repos: [{ id: 'r1', name: 'web', remoteUrl: 'https://github.com/paw/web.git', workingBranch: null }],
+      projectBranch: null,
+      commitAs: null,
+      clones: [],
+      envs: [],
+    });
+    expect(row?.access).toBe('GitHub sign-in. No keys.');
+    expect(row?.commitsAs).toBe('Not set');
+    expect(row?.mainBranch).toBe('Not set');
   });
 });

@@ -2,11 +2,13 @@ import { Link, useParams } from 'react-router';
 import { useAgents } from '../../api/queries/agents.ts';
 import { useMe } from '../../api/queries/auth.ts';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
+import { useCommitAs } from '../../api/queries/commit-as.ts';
 import { useProject } from '../../api/queries/projects.ts';
+import { useTools } from '../../api/queries/tools.ts';
 import { type FrameProject, ProjectFrame } from '../../components/project/ProjectFrame.tsx';
 import { ButtonLink, ErrorBox, Skeleton } from '../../components/ui.tsx';
 import { useProjectWorkflowTraits } from '../../lib/projectWorkflow.ts';
-import { builtWithOf, type StackEnv, toolCardsOf } from './stack-model.ts';
+import { builtWithOf, codeRowsOf, type StackEnv, toolCardsOf } from './stack-model.ts';
 import { ToneChip } from './ToneChip.tsx';
 import { W } from './words.ts';
 
@@ -20,6 +22,8 @@ function StackBody({ project }: { project: FrameProject }) {
   const detail = useProject(project.id);
   const traits = useProjectWorkflowTraits(project.id, project.workflowKey);
   const agents = useAgents(project.id);
+  const commitAs = useCommitAs(project.id);
+  const toolsOverview = useTools();
   const me = useMe();
   const owner = me.data?.activeOrg?.role === 'owner';
   const ceo = useCeoStatus(owner);
@@ -39,8 +43,16 @@ function StackBody({ project }: { project: FrameProject }) {
   const envs = (detail.data?.environments ?? []) as StackEnv[];
   const repos = (detail.data?.repos ?? []).filter((r) => !r.removedAt);
   const built = builtWithOf({ usesRepos: traits.usesRepos, envs });
-  const tools = toolCardsOf(envs);
+  const tools = toolCardsOf(envs, toolsOverview.data?.waiting ?? []);
+  const code = codeRowsOf({
+    repos,
+    projectBranch: project.workingBranch,
+    commitAs: commitAs.data?.commitAs?.name,
+    clones: commitAs.data?.clones ?? [],
+    envs,
+  });
   const team = (agents.data ?? []).filter((a) => a.status === 'active' && a.roleKey !== 'ceo');
+  const devops = team.find((a) => a.roleKey === 'devops')?.name ?? W.devopsFallback;
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -93,7 +105,7 @@ function StackBody({ project }: { project: FrameProject }) {
         {tools.map((t) => (
           <Card key={t.id} testId={`stack-tools-${t.id}`}>
             <h2 className="font-semibold">{t.title}</h2>
-            <p className="text-sm text-muted">{W.devopsFallback} keeps these up to date</p>
+            <p className="text-sm text-muted">{devops} keeps these up to date</p>
             {t.rows.length === 0 ? (
               <p className="mt-2 text-sm text-muted">{W.noToolsYet}</p>
             ) : (
@@ -105,6 +117,11 @@ function StackBody({ project }: { project: FrameProject }) {
                       {r.version && <span className="text-muted"> {r.version}</span>}
                     </span>
                     <ToneChip tone={r.chip.tone}>{r.chip.label}</ToneChip>
+                    {r.decide && (
+                      <ButtonLink to={r.decide} size="sm" data-testid={`stack-decide-${r.tool}`}>
+                        Decide
+                      </ButtonLink>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -115,15 +132,27 @@ function StackBody({ project }: { project: FrameProject }) {
       <div className="grid content-start gap-4">
         <Card testId="stack-code">
           <h2 className="font-semibold">Code</h2>
-          {repos.length === 0 ? (
+          {code.length === 0 ? (
             <p className="mt-2 text-sm text-muted">{W.noCode}</p>
           ) : (
-            repos.map((r) => (
-              <dl key={r.id} className="mt-2 grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
+            code.map((r) => (
+              <dl
+                key={r.id}
+                data-testid={`stack-code-${r.id}`}
+                className="mt-2 grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm"
+              >
                 <dt className="text-muted">Repository</dt>
-                <dd className="min-w-0 truncate">{r.local ? r.name : r.remoteUrlNormalized || r.name}</dd>
+                <dd className="min-w-0 truncate">{r.repository}</dd>
+                {r.access && (
+                  <>
+                    <dt className="text-muted">Access</dt>
+                    <dd>{r.access}</dd>
+                  </>
+                )}
+                <dt className="text-muted">Commits as</dt>
+                <dd className="min-w-0 truncate">{r.commitsAs}</dd>
                 <dt className="text-muted">Main branch</dt>
-                <dd>{r.workingBranch ?? project.workingBranch ?? W.notSet}</dd>
+                <dd>{r.mainBranch}</dd>
               </dl>
             ))
           )}

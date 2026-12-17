@@ -32,6 +32,9 @@ export const W = {
   toolFailed: 'Failed',
   noComputerYet: 'No computer has this project yet.',
   noToolsYet: 'No tools needed yet.',
+  access: (host: string, computer: string | null) =>
+    computer ? `${host} sign-in on ${computer}. No keys.` : `${host} sign-in. No keys.`,
+  accessSsh: (computer: string | null) => (computer ? `SSH key on ${computer}.` : 'SSH key.'),
   notSet: 'Not set',
   noTeamYet: 'No one works on this project yet.',
   devopsFallback: 'The team',
