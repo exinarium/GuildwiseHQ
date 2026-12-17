@@ -339,7 +339,7 @@ test('an unknown stack says plainly it was not recognised; Built with is empty; 
   await page.getByTestId('plan-key').fill('MYST');
   await closeSection('code');
   await page.getByTestId('plan-start').click();
-  await expect(page).toHaveURL(/\/p\/MYST\/board/, { timeout: 60_000 });
+  await expect(page).toHaveURL(/\/new\/[0-9a-f-]{36}$/, { timeout: 60_000 });
   expect(
     Number(
       (await q<{ n: string }>("SELECT count(*) n FROM projects WHERE org_id=$1 AND key='MYST'", [orgId]))[0]
@@ -575,4 +575,24 @@ test("docs: the help article and the what's-new entry describe bringing in exist
   const list = page.getByTestId('whats-new-list');
   await expect(list).toContainText('Bring in existing code');
   await expect(list).toContainText('A stack it does not know is said to be unknown; nothing is guessed.');
+});
+
+test('Edit on a plan from a repository redrafts and keeps the repository as the source', async () => {
+  await toPicker();
+  await page.getByTestId('bring-local-shop-next').click();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('plan-redraft')).toBeVisible();
+  await expect(page.getByTestId('plan-view')).toContainText('Read from shop-next');
+  const before = await planCommands();
+  await page.getByTestId('plan-redraft').click();
+  await page.getByTestId('plan-tile-existing-code').click();
+  await page.getByTestId('bring-local-shop-next').click();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  const [row] = await q<{ source: any }>(
+    "SELECT source FROM project_plan_drafts WHERE org_id=$1 AND state='ready'",
+    [orgId],
+  );
+  expect(row?.source.kind).toBe('repository');
+  expect(await planCommands()).toBe(before);
+  await discard();
 });

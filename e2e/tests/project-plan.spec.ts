@@ -622,3 +622,111 @@ test('a refused Start shows the error, keeps the plan, and a retry opens the set
   expect((await counts()).projects).toBe(before.projects + 1);
   expect(await draftRows()).toBe(0);
 });
+
+// ---- A starting point from the stack catalogue (B4 follow-up) ----
+test('a stack picked from the catalogue gives a plan through the same screen, built by code, and Edit keeps the starter', async () => {
+  await page.goto('/new');
+  await expect(page.getByTestId('plan-tiles').getByRole('button')).toHaveCount(9);
+  const pick = page.getByTestId('plan-pick-stack');
+  await expect(pick).toHaveText('Start from a stack');
+  // reachable from the keyboard
+  await pick.focus();
+  await expect(pick).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('plan-starter-pick')).toBeVisible();
+  await page.getByTestId('plan-starter-nextjs').click();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  for (const id of ['built', 'code', 'team', 'tools', 'runs', 'cards'])
+    await expect(page.getByTestId(`plan-section-${id}`)).toBeVisible();
+  await expect(page.getByTestId('plan-start')).toBeVisible();
+  await expect(page.getByTestId('plan-summary-built')).toContainText('Next.js');
+  await expect(page.getByTestId('plan-redraft')).toBeVisible();
+  const [row] = await q<{ plan: any; source: any; state: string }>(
+    "SELECT plan, source, state FROM project_plan_drafts WHERE org_id=$1 AND state='ready'",
+    [orgId],
+  );
+  expect(row?.source).toEqual({ kind: 'starter', starterId: 'nextjs' });
+  expect(row?.plan.builtWith.chosen).toBe('nextjs');
+  expect(row?.plan.builtWith.alternatives).toHaveLength(2);
+  expect(row?.plan.firstCards.length).toBeGreaterThanOrEqual(1);
+  expect(row?.plan.key).toMatch(/^[A-Z][A-Z0-9]{1,9}$/);
+
+  // Edit: pick another stack; the source follows
+  await page.getByTestId('plan-redraft').click();
+  await page.getByTestId('plan-pick-stack').click();
+  await page.getByTestId('plan-starter-django').click();
+  await expect(page.getByTestId('plan-summary-built')).toContainText('Django', { timeout: 60_000 });
+  const [row2] = await q<{ plan: any; source: any }>(
+    "SELECT plan, source FROM project_plan_drafts WHERE org_id=$1 AND state='ready'",
+    [orgId],
+  );
+  expect(row2?.source).toEqual({ kind: 'starter', starterId: 'django' });
+  expect(row2?.plan.builtWith.chosen).toBe('django');
+  expect(await draftRows()).toBe(1);
+  await discard();
+});
+
+test('a starter plan can be started: one project is created and the setup page opens', async () => {
+  const before = await counts();
+  await page.goto('/new');
+  await page.getByTestId('plan-pick-stack').click();
+  await page.getByTestId('plan-starter-nextjs').click();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await open('code');
+  await page.getByTestId('plan-key').fill('STRT');
+  await close('code');
+  await page.getByTestId('plan-start').click();
+  await expect(page).toHaveURL(SETUP_URL, { timeout: 60_000 });
+  expect(await jobsOf('STRT')).toBe(1);
+  expect((await counts()).projects).toBe(before.projects + 1);
+  expect(await draftRows()).toBe(0);
+});
+
+test('a starter plan Try again after a failure becomes ready without asking the computer', async () => {
+  await page.goto('/new');
+  await page.getByTestId('plan-pick-stack').click();
+  await page.getByTestId('plan-starter-astro').click();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  const cmds = async () =>
+    Number(
+      (await q<{ n: string }>("SELECT count(*) n FROM runner_commands WHERE type LIKE 'project.plan%'"))[0]
+        ?.n,
+    );
+  const before = await cmds();
+  await q("UPDATE project_plan_drafts SET state='failed', failure='error', plan=NULL WHERE org_id=$1", [
+    orgId,
+  ]).catch(() => {});
+  await page.reload();
+  if (await page.getByTestId('plan-failed').isVisible()) {
+    await page.getByTestId('plan-retry').click();
+    await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  }
+  expect(await cmds()).toBe(before);
+  const [row] = await q<{ source: any; state: string }>(
+    "SELECT source, state FROM project_plan_drafts WHERE org_id=$1 AND state <> 'started'",
+    [orgId],
+  );
+  expect(row?.state).toBe('ready');
+  expect(row?.source).toEqual({ kind: 'starter', starterId: 'astro' });
+  await discard();
+});
+
+test('an unknown starter id is refused with a 4xx and a readable message; no draft is made', async () => {
+  const res = await api.post('/api/project-plan', {
+    headers: { 'x-aom-org': orgId },
+    data: { source: { kind: 'starter', starterId: 'no-such-stack' } },
+  });
+  expect(res.status(), await res.text()).toBe(400);
+  expect(await res.text()).toMatch(/stack/i);
+  expect(await draftRows()).toBe(0);
+});
+
+test('a sentence that contains a secret is refused with a 4xx and no draft', async () => {
+  const res = await api.post('/api/project-plan', {
+    headers: { 'x-aom-org': orgId },
+    data: { source: { kind: 'sentence', text: 'A site. My key is sk-abcdefghijklmnopqrstuvwxyz123456' } },
+  });
+  expect(res.status()).toBeGreaterThanOrEqual(400);
+  expect(res.status()).toBeLessThan(500);
+  expect(await draftRows()).toBe(0);
+});
