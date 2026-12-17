@@ -78,7 +78,6 @@ export function RecipeEnvCard({
     (p) => fileList.find((f) => f.path === p) ?? { path: p, content: undefined, omitted: undefined },
   );
   const others = fileList.filter((f) => f.path !== 'recipe.yaml' && !own.has(f.path));
-  const label = status ? (status as { label?: string }).label : undefined;
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: deliveryKey(projectId) });
@@ -157,7 +156,7 @@ export function RecipeEnvCard({
       <section aria-labelledby={`recipe-env-title-${n}`} className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 id={`recipe-env-title-${n}`} className="min-w-0 font-semibold break-words text-fg">
-            {label ?? n}
+            {n}
           </h3>
           <Badge tone={live ? 'danger' : 'info'}>{live ? 'Live' : 'Test'}</Badge>
           <Badge tone="neutral">Script written by hand</Badge>
@@ -411,7 +410,7 @@ export function RecipeEnvCard({
         </Dialog>
       )}
       {releasing && (
-        <ReleaseSheet projectId={projectId} env={n} label={label ?? n} onClose={() => setReleasing(false)} />
+        <ReleaseSheet projectId={projectId} env={n} label={n} onClose={() => setReleasing(false)} />
       )}
     </li>
   );
