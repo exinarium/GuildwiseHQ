@@ -14,7 +14,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { generatePairingCode, normalizePairingCode, randomToken, sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row } from '../db/sql.ts';
-import { withTx } from '../db/tx.ts';
+import { type Tx, withTx } from '../db/tx.ts';
 import { notFound } from '../errors.ts';
 import { OFFICE_NODE_PINS } from '../installer/office-node.ts';
 import { latestRelease } from '../installer/release.ts';
@@ -82,6 +82,8 @@ const toStep = (s: Row): InstallerStep => ({
   status: s.status,
   detail: String(s.detail ?? ''),
   ...(OfficeReasonSchema.safeParse(s.reason).success ? { reason: s.reason } : {}),
+  ...(s.restart === true ? { restart: true } : {}),
+  ...(typeof s.model === 'string' && s.model ? { model: s.model } : {}),
   at: String(s.at),
 });
 
@@ -246,6 +248,64 @@ async function mintCode(ctx: Ctx, codeId: string, expiresAt: Date): Promise<stri
   return n > 0 ? code : 'USED-CODE';
 }
 
+/** One progress entry, as stored in installer_sessions.steps. */
+export interface InstallerStepEntry {
+  step: string;
+  status: InstallerProgressRequest['status'];
+  detail?: string | undefined;
+  reason?: InstallerProgressRequest['reason'];
+  restart?: true | undefined;
+  model?: string | undefined;
+}
+
+/**
+ * Appends one step to a locked installer session (both progress routes): at most MAX_STEPS, a reason only with
+ * needs_you, and the started/paired/finished times the steps imply.
+ */
+export async function appendInstallerStep(
+  tx: Tx,
+  sessionId: string,
+  stepCount: number,
+  input: InstallerStepEntry,
+  now: Date,
+): Promise<void> {
+  if (stepCount >= MAX_STEPS) return;
+  const entry = {
+    step: input.step,
+    status: input.status,
+    detail: input.detail ?? '',
+    // why the Linux feature cannot run on this PC (the setup screen shows it): only with needs_you
+    ...(input.status === 'needs_you' && input.reason ? { reason: input.reason } : {}),
+    ...(input.status === 'needs_you' && input.restart ? { restart: true } : {}),
+    ...(input.model ? { model: input.model } : {}),
+    at: now.toISOString(),
+  };
+  const paired =
+    (input.step === 'Paired' && input.status === 'ok') || (input.step === 'Pairing' && input.status === 'info');
+  await exec(
+    tx,
+    `UPDATE installer_sessions SET
+       steps = steps || $2::jsonb,
+       started_at = CASE WHEN $3 THEN COALESCE(started_at, $6) ELSE started_at END,
+       paired_at = CASE WHEN $4 THEN COALESCE(paired_at, $6) ELSE paired_at END,
+       finished_at = CASE WHEN $5::text IS NOT NULL THEN $6 ELSE finished_at END,
+       result = CASE WHEN $5::text IS NOT NULL THEN $5 ELSE result END
+     WHERE id=$1`,
+    [
+      sessionId,
+      JSON.stringify([entry]),
+      input.step === 'installer',
+      paired,
+      input.step === 'summary' && input.status === 'done'
+        ? input.detail === 'success'
+          ? 'success'
+          : 'failed'
+        : null,
+      now,
+    ],
+  );
+}
+
 /** A progress report from an install script (the token is the credential). */
 export async function recordInstallerProgress(
   ctx: Ctx,
@@ -260,40 +320,7 @@ export async function recordInstallerProgress(
       [sha256Hex(token), new Date(now.getTime() - PROGRESS_WINDOW_MS)],
     );
     if (!s) return false;
-    if (Number(s.n) >= MAX_STEPS) return true;
-    const entry = {
-      step: input.step,
-      status: input.status,
-      detail: input.detail ?? '',
-      // why the Linux feature cannot run on this PC (the setup screen shows it): only with needs_you
-      ...(input.status === 'needs_you' && input.reason ? { reason: input.reason } : {}),
-      at: now.toISOString(),
-    };
-    const paired =
-      (input.step === 'Paired' && input.status === 'ok') ||
-      (input.step === 'Pairing' && input.status === 'info');
-    await exec(
-      tx,
-      `UPDATE installer_sessions SET
-         steps = steps || $2::jsonb,
-         started_at = CASE WHEN $3 THEN COALESCE(started_at, $6) ELSE started_at END,
-         paired_at = CASE WHEN $4 THEN COALESCE(paired_at, $6) ELSE paired_at END,
-         finished_at = CASE WHEN $5::text IS NOT NULL THEN $6 ELSE finished_at END,
-         result = CASE WHEN $5::text IS NOT NULL THEN $5 ELSE result END
-       WHERE id=$1`,
-      [
-        s.id,
-        JSON.stringify([entry]),
-        input.step === 'installer',
-        paired,
-        input.step === 'summary' && input.status === 'done'
-          ? input.detail === 'success'
-            ? 'success'
-            : 'failed'
-          : null,
-        now,
-      ],
-    );
+    await appendInstallerStep(tx, s.id, Number(s.n), input, now);
     return true;
   });
 }

@@ -50,11 +50,38 @@ export const InstallerProgressRequestSchema = z.object({
 });
 export type InstallerProgressRequest = z.infer<typeof InstallerProgressRequestSchema>;
 
+const ModelField = z.string().trim().max(80).optional();
+
+/**
+ * `POST /desktop/progress` (Bearer: the download link's `gwpl_` token, never spent): what Windows setup in the desktop
+ * app found. A needed restart is `step:'linux-feature', status:'needs_you', restart:true`; virtualization off carries the
+ * computer's maker and model so the server can send the matching guide to the person's phone, once per setup.
+ */
+export const DesktopProgressRequestSchema = z.object({
+  step: z.string().trim().min(1).max(80),
+  status: InstallerStepStatusSchema,
+  detail: z.string().max(400).optional(),
+  reason: OfficeReasonSchema.optional(),
+  restart: z.literal(true).optional(),
+  maker: ModelField,
+  model: ModelField,
+  modelName: ModelField,
+  cpuVendor: ModelField,
+});
+export type DesktopProgressRequest = z.infer<typeof DesktopProgressRequestSchema>;
+
+export const DesktopProgressResponseSchema = z.object({ ok: z.literal(true), guideSent: z.boolean() });
+export type DesktopProgressResponse = z.infer<typeof DesktopProgressResponseSchema>;
+
 export const InstallerStepSchema = z.object({
   step: z.string(),
   status: InstallerStepStatusSchema,
   detail: z.string(),
   reason: OfficeReasonSchema.optional(),
+  /** Windows needs the one restart (desktop app setup). */
+  restart: z.boolean().optional(),
+  /** The computer's model, with virtualization off (desktop app setup): the web page names it. */
+  model: z.string().optional(),
   at: IsoTime,
 });
 export type InstallerStep = z.infer<typeof InstallerStepSchema>;
