@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { OFFICE_TEXT, WIN_SETUP_TEXT } from '@aom/shared';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { ControllerState } from '../core/controller.ts';
 import type { OsKind } from '../core/elevate.ts';
 import type { LinkView } from '../core/link-pairing.ts';
 import type { CheckLine, StepLine } from '../core/setup-steps.ts';
 import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
-import { connectedWords, linkWords, updateWords, WORDS } from '../core/words.ts';
+import type { WinSetupView } from '../core/windows-flow.ts';
+import { connectedWords, stepTitle, linkWords, updateWords, WORDS } from '../core/words.ts';
 
 export interface Bridge {
   getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string; version?: string }>;
@@ -19,7 +21,20 @@ export interface Bridge {
   /** The app's own update: restart into a ready one, check now, or read the current view. */
   update?(action: 'restart' | 'check' | 'view'): Promise<UpdateView | undefined>;
   onUpdate?(fn: (v: UpdateView) => void): () => void;
+  /** A button on the Windows setup screens (fr-04, fr-05, fr-09, fr-10). */
+  windows?(action: WindowsButton): Promise<void>;
 }
+
+export type WindowsButton =
+  | 'retry-admin'
+  | 'check-again'
+  | 'cancel'
+  | 'restart-now'
+  | 'later'
+  | 'ask-it'
+  | 'other-computer'
+  | 'server'
+  | 'office';
 
 const ICON: Record<CheckLine['state'], string> = {
   ok: '✓',
@@ -168,6 +183,206 @@ export function LinkPairingSlot({
   );
 }
 
+/** One of the three Windows setup lines this flow moves (line 1, 2 and 3 of the six). */
+function WinLine({
+  title,
+  state,
+  detail,
+  children,
+}: {
+  title: string;
+  state: CheckLine['state'];
+  detail?: string | null;
+  children?: ReactNode;
+}) {
+  return (
+    <li className={`step line-${state}`} data-state={state}>
+      <span className="icon" role="img" aria-label={state}>
+        {ICON[state]}
+      </span>
+      <div className="text">
+        <div className="title">{title}</div>
+        {detail && <div className="detail">{detail}</div>}
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/** fr-09's guide: the 4 steps for this PC's maker and model, and the phone sentence when it was sent. */
+export function GuideModal({ view, onDone }: { view: WinSetupView; onDone: () => void }) {
+  const g = view.guide;
+  if (!g) return null;
+  return (
+    <div className="modal" role="dialog" aria-modal="true" data-testid="win-guide">
+      <h2>{g.displayName ? WIN_SETUP_TEXT.guide.title(g.displayName) : WIN_SETUP_TEXT.guide.titleGeneric}</h2>
+      <ol>
+        {g.steps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      {view.guideSent && <div className="callout">{WIN_SETUP_TEXT.guide.sentToPhone}</div>}
+      <button type="button" className="primary" onClick={onDone}>
+        {WIN_SETUP_TEXT.guide.done}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Windows setup (2.0 A5): line 1 "Check this PC", line 2 the Windows feature, line 3 the private space, with the drawn
+ * fr-04 (the one prompt), fr-05 (the one restart), fr-09 (virtualization off) and fr-10 (no administrator rights)
+ * callouts and their waiting and failed states.
+ */
+export function WindowsSetupPanel({
+  view,
+  bridge,
+  guideOpen = false,
+  onGuide = () => {},
+  toast = null,
+  onToast = () => {},
+}: {
+  view: WinSetupView;
+  bridge: Bridge;
+  guideOpen?: boolean;
+  onGuide?: (open: boolean) => void;
+  toast?: string | null;
+  onToast?: (t: string | null) => void;
+}) {
+  const press = (a: WindowsButton) => void bridge.windows?.(a);
+  const { phase, lines } = view;
+  const v = OFFICE_TEXT.virtualization;
+  const n = OFFICE_TEXT.noAdmin;
+  return (
+    <section className="windows-setup" data-testid="windows-setup" data-phase={phase}>
+      <ul className="steps">
+        <WinLine
+          title={stepTitle('computer', 'win32')}
+          state={lines.computer}
+          detail={lines.computer === 'ok' ? view.computerDetail : phase === 'older-runner' ? view.detail : null}
+        >
+          {phase === 'no-admin' && (
+            <div className="callout" role="alert" data-testid="fr-10">
+              <strong>{n.title}</strong> {n.body}
+              <ul className="options">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      press('ask-it');
+                      onToast(WIN_SETUP_TEXT.itNote);
+                    }}
+                  >
+                    {n.askIt}
+                  </button>
+                  <span className="detail">{n.askItDetail}</span>
+                </li>
+                <li>
+                  <button type="button" onClick={() => press('other-computer')}>
+                    {n.otherComputer}
+                  </button>
+                  <span className="detail">{n.otherComputerDetail}</span>
+                </li>
+                <li>
+                  <button type="button" onClick={() => press('office')}>
+                    {OFFICE_TEXT.office.title}
+                  </button>
+                  <span className="detail">{OFFICE_TEXT.office.detail}</span>
+                </li>
+              </ul>
+              <button type="button" className="primary" onClick={() => press('retry-admin')}>
+                {n.retry}
+              </button>
+            </div>
+          )}
+        </WinLine>
+        <WinLine title={stepTitle('separation', 'win32')} state={lines.separation}>
+          {phase === 'asking' && <p className="note">{WIN_SETUP_TEXT.askedOnce}</p>}
+          {phase === 'virtualization-off' && (
+            <div className="callout" role="alert" data-testid="fr-09">
+              <strong>{v.title}</strong> {v.body}
+              {view.guide?.displayName && ` ${WIN_SETUP_TEXT.virtualization.foundModel(view.guide.displayName)}`}
+              <ul className="options">
+                <li>
+                  <button type="button" onClick={() => onGuide(true)}>
+                    {view.guide?.displayName ? v.showMeHowOn(view.guide.displayName) : v.showMeHow}
+                  </button>
+                  <span className="detail">
+                    {view.guideSent
+                      ? WIN_SETUP_TEXT.virtualization.showMeHowDetail
+                      : WIN_SETUP_TEXT.virtualization.showMeHowDetailNotSent}
+                  </span>
+                </li>
+                <li>
+                  <button type="button" onClick={() => press('server')}>
+                    {v.server}
+                  </button>
+                  <span className="detail">{v.serverDetail}</span>
+                </li>
+              </ul>
+              <button type="button" className="primary" onClick={() => press('check-again')}>
+                {v.retry}
+              </button>
+            </div>
+          )}
+          {phase === 'restart-needed' && (
+            <div className="callout" role="alert" data-testid="fr-05">
+              <strong>{WIN_SETUP_TEXT.restart.title}</strong> {WIN_SETUP_TEXT.restart.body}
+              <button type="button" className="primary" onClick={() => press('restart-now')}>
+                {WIN_SETUP_TEXT.restart.now}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onToast(WIN_SETUP_TEXT.restart.laterToast);
+                  press('later');
+                }}
+              >
+                {WIN_SETUP_TEXT.restart.later}
+              </button>
+            </div>
+          )}
+          {phase === 'refused' && (
+            <div className="callout" role="alert" data-testid="win-refused">
+              <strong>{WORDS.refusedTitle}</strong> {WORDS.refusedBody}
+              <button type="button" className="primary" onClick={() => press('retry-admin')}>
+                {WORDS.tryAgainAdmin}
+              </button>
+            </div>
+          )}
+          {phase === 'failed' && (
+            <div className="callout" role="alert" data-testid="win-failed">
+              <strong>{WORDS.installFailed}</strong> {view.detail}
+            </div>
+          )}
+        </WinLine>
+        <WinLine title={stepTitle('private-space', 'win32')} state={lines.space} />
+      </ul>
+      {toast && (
+        <p className="toast" role="status">
+          {toast}
+        </p>
+      )}
+      {guideOpen && <GuideModal view={view} onDone={() => onGuide(false)} />}
+    </section>
+  );
+}
+
+function WindowsSetup({ view, bridge }: { view: WinSetupView; bridge: Bridge }) {
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  return (
+    <WindowsSetupPanel
+      view={view}
+      bridge={bridge}
+      guideOpen={guideOpen}
+      onGuide={setGuideOpen}
+      toast={toast}
+      onToast={setToast}
+    />
+  );
+}
+
 export function SetupWindow({
   state,
   os,
@@ -207,12 +422,18 @@ export function SetupWindow({
           <strong>{banner.title}</strong> {banner.body}
         </div>
       )}
-      {os === 'win32' && phase === 'installing' && <p className="note">{WORDS.installNoteWindows}</p>}
-      <ul className="steps">
-        {view.steps.map((s) => (
-          <Step key={s.id} step={s} onFix={fix} />
-        ))}
-      </ul>
+      {os === 'win32' && state.windows ? (
+        <WindowsSetup view={state.windows} bridge={bridge} />
+      ) : (
+        <>
+          {os === 'win32' && phase === 'installing' && <p className="note">{WORDS.installNoteWindows}</p>}
+          <ul className="steps">
+            {view.steps.map((s) => (
+              <Step key={s.id} step={s} onFix={fix} />
+            ))}
+          </ul>
+        </>
+      )}
       {view.more.length > 0 && (
         <details open={view.moreOpen}>
           <summary>{WORDS.moreChecks}</summary>

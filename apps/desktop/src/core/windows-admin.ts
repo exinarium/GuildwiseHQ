@@ -60,6 +60,45 @@ export function adminFixCommand(exePath: string, ids: readonly WindowsAdminFix[]
   return { file: exePath, args: ['--admin', 'fix', ...ids] };
 }
 
+export type AdminSpawn = (cmd: Command) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
+
+/**
+ * The headless elevated process (`Guildwise.exe --admin fix <ids…>`): runs the fixed steps of each allowed id and
+ * returns the exit code for the app (0, 3010, 20, 21 or 64). It opens no window and reads nothing but its argv.
+ */
+export async function runAdminFix(argv: readonly string[], spawn: AdminSpawn): Promise<number> {
+  const ids = parseAdminArgs(argv);
+  if (!ids) return ADMIN_EXIT.usage;
+  const results: { id: WindowsAdminFix; code: number }[] = [];
+  // the features first: the WSL package needs them, and a failed feature stops before the package
+  const order = WINDOWS_ADMIN_FIXES.filter((id) => ids.includes(id));
+  for (const id of order) {
+    for (const step of windowsAdminSteps(id)) {
+      const r = await spawn(step);
+      const code = r.exitCode ?? 1;
+      results.push({ id, code });
+      if (code !== 0 && code !== 3010 && !(id === 'install-wsl2' && code === 1641)) return adminExitCode(results);
+    }
+  }
+  return adminExitCode(results);
+}
+
+/** Asks Windows once (UAC) to run the app's own --admin fix, and reads the raw exit code (not elevationOutcome). */
+export async function elevateWindowsAdmin(
+  exePath: string,
+  ids: readonly WindowsAdminFix[],
+  spawn: AdminSpawn,
+  elevated: (cmd: Command) => Command,
+): Promise<WinAdminOutcome> {
+  const r = await spawn(elevated(adminFixCommand(exePath, ids)));
+  return windowsAdminOutcome({ code: r.exitCode, stderr: r.stderr });
+}
+
+/** Is this process the headless elevated helper? Checked before anything else in the main process starts. */
+export function isAdminStart(argv: readonly string[]): boolean {
+  return argv.includes('--admin');
+}
+
 /** On Windows, which of a plan's admin fixes go to the one elevated --admin fix and which go to WSL root. */
 export function splitWindowsAdmin(ids: readonly string[]): {
   elevated: WindowsAdminFix[];

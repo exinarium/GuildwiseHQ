@@ -6,6 +6,9 @@ import { hostOf, type LinkView, linkFailure, type PendingLink } from './link-pai
 import { codeRoute, normalizePairInput, type PairOutcome } from './pairing.ts';
 import type { ServiceState } from './service.ts';
 import { type FixMemory, type SetupView, setupView } from './setup-steps.ts';
+import type { WindowsAdminFix } from './windows-admin.ts';
+import type { WinSetupView } from './windows-flow.ts';
+import type { WinAction, WinAdminOutcome, WinPhase, WinSetupState } from './windows-setup.ts';
 import { WORDS } from './words.ts';
 
 export type Phase = 'not-installed' | 'installing' | 'loading' | 'ready';
@@ -24,6 +27,15 @@ export interface ControllerState {
   install: ProgressRecord[] | null;
   /** A download link the app was opened with: its host and state only (the token never leaves the main process). */
   link: LinkView | null;
+  /** Windows setup in the app (fr-04, fr-05, fr-09, fr-10): null on Linux and macOS and when it is not running. */
+  windows: WinSetupView | null;
+}
+
+/** Runs Windows setup (core/windows-flow.ts); its views come back through Controller.showWindows. */
+export interface WindowsSetupDriver {
+  start(): Promise<WinPhase>;
+  resume(saved: WinSetupState): Promise<WinPhase>;
+  act(a: WinAction): Promise<WinPhase>;
 }
 
 export interface ControllerDeps {
@@ -60,7 +72,16 @@ export interface ControllerDeps {
   now?(): number;
   /** Servers a download link may name without asking first (the build's default and trusted list). */
   trusted?: readonly string[];
+  /** Windows: the setup flow that replaces the one elevated installer run (one prompt, one restart, resume). */
+  windowsSetup?: WindowsSetupDriver;
+  /** Windows: the one UAC prompt for the Windows fix ids (`Guildwise.exe --admin fix …`). */
+  windowsAdmin?(ids: WindowsAdminFix[]): Promise<WinAdminOutcome>;
 }
+
+/** Windows setup phases after which the app goes back to "Set up". */
+const WIN_GONE: ReadonlySet<WinPhase> = new Set(['cancelled', 'other-way']);
+/** Windows setup phases that end it with a failed line and Try again. */
+const WIN_FAILED: ReadonlySet<WinPhase> = new Set(['failed', 'older-runner']);
 
 /** A link attempt restarts the runner: at most one a minute. */
 export const LINK_RETRY_MS = 60_000;
@@ -92,6 +113,7 @@ export class Controller {
       busy: false,
       install: null,
       link: null,
+      windows: null,
     };
   }
 
@@ -173,6 +195,63 @@ export class Controller {
     await this.refresh();
   }
 
+  /**
+   * Back after the restart: the link saved (encrypted) before it, without asking "Connect to …?" again; the person
+   * answered that before the restart.
+   */
+  restoreLink(link: PendingLink): void {
+    this.pending = link;
+    this.set({ link: { host: hostOf(link.server), server: link.server, state: 'waiting' } });
+  }
+
+  /** The waiting link (main process only: Windows setup reports with it and office work pairs with it). */
+  pendingLink(): PendingLink | null {
+    return this.pending;
+  }
+
+  /** The Windows setup flow's view changed. */
+  showWindows(view: WinSetupView | null): void {
+    this.set({ windows: view });
+  }
+
+  /** An action on the Windows setup screens (Try again as administrator, check again, other way, cancel). */
+  async windowsAction(a: WinAction): Promise<void> {
+    const driver = this.d.windowsSetup;
+    if (!driver || !this.state.windows) return;
+    await this.runWindows(() => driver.act(a));
+  }
+
+  /** Setup reopened after sign-in (`--resume-setup`): carries on where it stopped. */
+  async resumeWindows(saved: WinSetupState, link: PendingLink | null): Promise<void> {
+    const driver = this.d.windowsSetup;
+    if (!driver) return;
+    if (link) this.restoreLink(link);
+    await this.runWindows(() => driver.resume(saved));
+  }
+
+  private async runWindows(go: () => Promise<WinPhase>): Promise<void> {
+    this.set({ phase: 'installing', busy: true, banner: null, install: null });
+    let phase: WinPhase;
+    try {
+      phase = await go();
+    } catch {
+      phase = 'failed';
+    }
+    if (phase === 'done') {
+      this.set({ busy: false, phase: 'loading', windows: null });
+      try {
+        await this.d.onInstalled?.();
+      } catch {
+        // the login item is a convenience
+      }
+      return this.refresh();
+    }
+    if (WIN_GONE.has(phase)) return this.set({ busy: false, phase: 'not-installed', windows: null });
+    if (WIN_FAILED.has(phase)) return this.set({ busy: false, phase: 'not-installed' });
+    // waiting for the person (fr-05, fr-09, fr-10, refused): the screen stays
+    this.set({ busy: false });
+  }
+
   /** The server a waiting link names (the code panel and Set up use it); null when none waits. */
   linkServer(): string | null {
     return this.pending?.server ?? null;
@@ -228,6 +307,7 @@ export class Controller {
       adminTool: this.d.adminTool,
       elevate: (cmd) => this.d.elevate(cmd, WORDS.fixPromptMac),
       runnerFix: (r) => api.fix(r),
+      ...(this.d.os === 'win32' && this.d.windowsAdmin ? { windowsAdmin: this.d.windowsAdmin } : {}),
     });
     const results = { ...this.state.memory.results };
     for (const id of ids) delete results[id];
@@ -264,6 +344,14 @@ export class Controller {
   async install(server: string, code?: string): Promise<void> {
     const input = code ? normalizePairInput(server, code) : null;
     if (this.state.phase === 'installing') return;
+    // Windows: the setup flow (one prompt, one restart, resume), not one elevated installer run
+    const win = this.d.os === 'win32' ? this.d.windowsSetup : undefined;
+    if (win) {
+      await this.runWindows(() => win.start());
+      // a typed code pairs once the runner answers (a download link pairs by itself on refresh)
+      if (input && !this.state.windows && this.state.phase !== 'not-installed') await this.pair(input.server, input.code);
+      return;
+    }
     this.set({ phase: 'installing', busy: true, banner: null, install: [] });
     let prepared: { command: Command; progress: string };
     try {
