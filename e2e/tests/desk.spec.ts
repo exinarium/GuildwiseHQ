@@ -324,7 +324,7 @@ test('AC6: owner_only - a member sees the item read-only and cannot answer; no n
     await p.goto('/login');
     await p.getByLabel('Email').fill(OTHER.email);
     await p.getByLabel('Password').fill(OTHER.password);
-    await p.getByRole('button', { name: 'Sign in' }).click();
+    await p.getByRole('button', { name: 'Sign in', exact: true }).click();
     // OTHER's own organization has no project: sign-in lands on the bare setup page, so open the Desk directly
     await p.waitForURL((u) => u.pathname !== '/login');
     await p.goto('/desk');

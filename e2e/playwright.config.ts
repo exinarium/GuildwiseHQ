@@ -50,6 +50,8 @@ const config = defineConfig({
   projects: [
     { name: 'auth', testMatch: 'auth.spec.ts' },
     { name: 'pairing', testMatch: 'pairing.spec.ts', dependencies: ['auth'] },
+    // GWP-258: Phones and watches, adding a phone by scanning a code (virtual passkey), wrist policy, quiet hours, Send a test.
+    { name: 'phone-pairing', testMatch: 'phone-pairing.spec.ts', dependencies: ['auth'] },
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
     { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },

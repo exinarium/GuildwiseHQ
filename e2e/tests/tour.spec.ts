@@ -43,7 +43,7 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
   await page.goto('/login');
   await page.getByLabel('Email').fill(TOURIST.email);
   await page.getByLabel('Password').fill(TOURIST.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
   // the tourist's organization has no project and setup is open: sign-in ends on the setup hub
   await expect(page).toHaveURL(/\/start$/);
