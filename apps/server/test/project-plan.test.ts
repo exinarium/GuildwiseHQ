@@ -477,7 +477,10 @@ describe('project plan draft from a starter or a repository', () => {
   });
 
   it('a sentence draft with a secret is still refused', async () => {
-    const res = await post({ kind: 'sentence', text: 'My key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' });
+    const res = await post({
+      kind: 'sentence',
+      text: 'My key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789',
+    });
     expect(res.status).toBe(422);
     expect(await drafts()).toBe(0);
   });

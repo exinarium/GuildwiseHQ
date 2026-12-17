@@ -162,6 +162,15 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
   const pickId = plan.builtWith.pick?.id;
   const choices = plan.builtWith.pick ? [plan.builtWith.pick, ...plan.builtWith.alternatives] : [];
   const insp = local.inspection;
+  const src = draft.source;
+  const sourceLine =
+    src.kind === 'sentence'
+      ? `“${src.text}”`
+      : src.kind === 'starter'
+        ? W.W_FROM_STARTER(builtWithOption(src.starterId)?.name ?? src.starterId)
+        : src.kind === 'repository'
+          ? B.B_FROM_REPO(plan.inspection?.repoName ?? '')
+          : null;
   const found = insp?.recognised ? insp.stacks.map((s) => s.name).join(' / ') : '';
 
   return (
@@ -172,9 +181,9 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
           <h1 className="text-2xl font-semibold text-fg" data-testid="plan-heading">
             {W.W_PLAN_FOR(plan.name)}
           </h1>
-          {draft.source.kind === 'sentence' && (
+          {sourceLine && (
             <p className="text-muted">
-              “{draft.source.text}”{' '}
+              {sourceLine}{' '}
               <Button variant="link" size="sm" onClick={onRedraft} data-testid="plan-redraft">
                 {W.W_EDIT}
               </Button>

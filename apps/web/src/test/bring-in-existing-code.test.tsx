@@ -306,3 +306,40 @@ describe('bring in existing code: picker, waiting and failed', () => {
     expect(await screen.findByRole('heading', { name: 'Which repository?' })).toBeInTheDocument();
   });
 });
+
+describe('bring in existing code: the plan screen source and redraft', () => {
+  it('says where the plan was read from and offers Edit', async () => {
+    current = readyDraft(NEXT);
+    mount();
+    const view = await screen.findByTestId('plan-view');
+    expect(within(view).getByText(/Read from shop-web/)).toBeInTheDocument();
+    expect(within(view).getByTestId('plan-redraft')).toBeInTheDocument();
+  });
+
+  it('with an open draft, reading a repository redrafts it with the repository source', async () => {
+    current = readyDraft(UNKNOWN);
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url) === '/api/project-plan/redraft' && init?.method === 'POST') {
+        current = { ...readyDraft(NEXT), version: 2 };
+        return json(current);
+      }
+      return base(url, init);
+    });
+    inspected = inspection({ state: 'done', result: NEXT });
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-redraft'));
+    await userEvent.click(await screen.findByTestId('plan-tile-existing-code'));
+    await userEvent.type(await screen.findByTestId('bring-address'), 'https://github.com/sam/shop-web');
+    await userEvent.click(screen.getByTestId('bring-read'));
+    await waitFor(() => {
+      const re = fetchMock.mock.calls.find(([u]) => String(u) === '/api/project-plan/redraft');
+      expect(re).toBeDefined();
+      expect(JSON.parse(String((re?.[1] as RequestInit | undefined)?.body))).toEqual({
+        version: 1,
+        source: { kind: 'repository', inspectionId: ID(2) },
+      });
+    });
+    expect(await screen.findByTestId('plan-view')).toBeInTheDocument();
+  });
+});

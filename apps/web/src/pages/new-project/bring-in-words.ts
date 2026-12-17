@@ -54,3 +54,4 @@ export function failureLine(code: InspectFailure, computer: string, message: str
       return 'Getting the code stopped before it finished. Nothing was changed.';
   }
 }
+export const B_FROM_REPO = (repo: string) => `Read from ${repo}`;

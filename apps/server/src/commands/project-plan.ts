@@ -63,11 +63,7 @@ function assertNoSecret(...texts: (string | undefined)[]): void {
 // every kind is listed, so a new kind cannot skip the secret check; a repository is an id (its address was checked when
 // the inspection was made)
 const sourceTexts = (s: PlanSource): (string | undefined)[] =>
-  s.kind === 'sentence' || s.kind === 'starting_point'
-    ? [s.text]
-    : s.kind === 'starter'
-      ? [s.starterId]
-      : [];
+  s.kind === 'sentence' || s.kind === 'starting_point' ? [s.text] : s.kind === 'starter' ? [s.starterId] : [];
 
 /** The caller's active computers that work for the organization, most recently seen first. */
 async function userComputers(

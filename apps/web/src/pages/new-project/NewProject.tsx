@@ -19,6 +19,7 @@ import { Button, ButtonLink, ErrorBox, PageSkeleton, Spinner, TextArea } from '.
 import { BringIn } from './BringIn.tsx';
 import { B_TILE } from './bring-in-words.ts';
 import { PlanView } from './PlanView.tsx';
+import { StarterPick } from './StarterPick.tsx';
 import {
   failureWords,
   W_ANSWER_LABEL,
@@ -29,6 +30,7 @@ import {
   W_SAMPLE,
   W_SAVE_CLOSE,
   W_START_FROM,
+  W_STARTER_TILE,
   W_STEP_CHECK,
   W_STEP_CHOOSE,
   W_STEP_READ,
@@ -42,6 +44,7 @@ export function NewProject() {
   const draft = usePlanDraft();
   const [redrafting, setRedrafting] = useState(false);
   const [bringing, setBringing] = useState(false);
+  const [picking, setPicking] = useState(false);
   if (draft.isPending) return <PageSkeleton />;
   if (draft.isError) return <ErrorBox error={draft.error} onRetry={() => draft.refetch()} />;
   const d = draft.data;
@@ -56,8 +59,26 @@ export function NewProject() {
         }}
       />
     );
+  else if (picking)
+    body = (
+      <StarterPick
+        draft={d}
+        onDone={() => {
+          setPicking(false);
+          setRedrafting(false);
+        }}
+        onBack={() => setPicking(false)}
+      />
+    );
   else if (!d || redrafting)
-    body = <Describe draft={d} onDone={() => setRedrafting(false)} onBringIn={() => setBringing(true)} />;
+    body = (
+      <Describe
+        draft={d}
+        onDone={() => setRedrafting(false)}
+        onBringIn={() => setBringing(true)}
+        onPickStarter={() => setPicking(true)}
+      />
+    );
   else if (d.state === 'started') return <Navigate to="/projects" replace />;
   else if (d.state === 'drafting') body = <Waiting draft={d} />;
   else if (d.state === 'question') body = <Question draft={d} />;
@@ -77,23 +98,11 @@ export function NewProject() {
 
 const computerOf = (d: PlanDraftDto | null | undefined) => d?.computer?.name ?? W_THIS_COMPUTER;
 
-/** np-01 / p-10: one sentence or a starting point. Also "Edit" beside the quoted sentence (redraft). */
-function Describe({
-  draft,
-  onDone,
-  onBringIn,
-}: {
-  draft: PlanDraftDto | null | undefined;
-  onDone: () => void;
-  onBringIn: () => void;
-}) {
+/** Starts a draft from a source, or redrafts the open one; shared by the sentence box, the tiles and the stack list. */
+export function useSendPlanSource(draft: PlanDraftDto | null | undefined, onDone: () => void) {
   const start = useStartPlanDraft();
   const redraft = useRedraftPlan();
   const plans = usePlanDraft();
-  const initial = draft?.source.kind === 'sentence' ? draft.source.text : '';
-  const [text, setText] = useState(initial);
-  const busy = start.isPending || redraft.isPending;
-  const error = start.error ?? redraft.error;
   const send = async (source: PlanSource) => {
     try {
       if (draft) await redraft.mutateAsync({ version: draft.version, source });
@@ -107,6 +116,24 @@ function Describe({
       }
     }
   };
+  return { send, busy: start.isPending || redraft.isPending, error: start.error ?? redraft.error };
+}
+
+/** np-01 / p-10: one sentence or a starting point. Also "Edit" beside the quoted sentence (redraft). */
+function Describe({
+  draft,
+  onDone,
+  onBringIn,
+  onPickStarter,
+}: {
+  draft: PlanDraftDto | null | undefined;
+  onDone: () => void;
+  onBringIn: () => void;
+  onPickStarter: () => void;
+}) {
+  const { send, busy, error } = useSendPlanSource(draft, onDone);
+  const initial = draft?.source.kind === 'sentence' ? draft.source.text : '';
+  const [text, setText] = useState(initial);
   return (
     <section className="flex flex-col gap-5" data-testid="plan-describe">
       <div className="flex flex-col gap-2">
@@ -157,6 +184,11 @@ function Describe({
         ))}
         <Button variant="secondary" disabled={busy} onClick={onBringIn} data-testid="plan-tile-existing-code">
           {B_TILE}
+        </Button>
+      </div>
+      <div>
+        <Button variant="secondary" disabled={busy} onClick={onPickStarter} data-testid="plan-pick-stack">
+          {W_STARTER_TILE}
         </Button>
       </div>
     </section>
