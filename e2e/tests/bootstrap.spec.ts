@@ -55,7 +55,10 @@ const draftAndStart = async (
   key: string,
   opts: { builtWith?: string; name?: string; beforeStart?: () => Promise<void> },
 ) => {
-  if ((await n("SELECT count(*) n FROM project_plan_drafts WHERE org_id=$1 AND state <> 'started'", [orgId])) > 0) {
+  if (
+    (await n("SELECT count(*) n FROM project_plan_drafts WHERE org_id=$1 AND state <> 'started'", [orgId])) >
+    0
+  ) {
     await page.goto('/new');
     await page.getByTestId('plan-discard').first().click();
   }
@@ -105,9 +108,13 @@ test.beforeAll(async ({ browser }) => {
   });
   api = await apiAs(STARTER.email, STARTER.password);
   page = await (
-    await browser.newContext({ storageState: await api.storageState(), viewport: { width: 1280, height: 900 } })
+    await browser.newContext({
+      storageState: await api.storageState(),
+      viewport: { width: 1280, height: 900 },
+    })
   ).newPage();
-  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
   pairRunner(BASE_URL, code, COMPUTER, HOME);
   const root = `${E2E_DIR}/repos-bootstrap`;
   mkdirSync(root, { recursive: true });
@@ -202,7 +209,9 @@ test('starting the computer again resumes the same job; it finishes with one pro
     expect(j.steps.find((s) => s.key === k)!.state, k).toBe('done');
   for (const s of j.steps.filter((x) => x.state === 'done')) expect(s.finishedAt, s.key).toBeTruthy();
   // one job, one project, one repository
-  const project = (await q<{ id: string }>("SELECT id FROM projects WHERE org_id=$1 AND key='BOOK'", [orgId]))[0];
+  const project = (
+    await q<{ id: string }>("SELECT id FROM projects WHERE org_id=$1 AND key='BOOK'", [orgId])
+  )[0];
   expect(project).toBeTruthy();
   expect(await n('SELECT count(*) n FROM bootstrap_jobs WHERE project_id=$1', [project!.id])).toBe(1);
   const repos = await q<{ remote_url: string; local_workstation_id: string | null }>(
@@ -228,7 +237,9 @@ test('starting the computer again resumes the same job; it finishes with one pro
   const plan = (
     await q<{ spec: { firstCards: unknown[] } }>('SELECT spec FROM bootstrap_jobs WHERE id=$1', [bookJob])
   )[0]!.spec;
-  expect(await n('SELECT count(*) n FROM cards WHERE project_id=$1', [project!.id])).toBe(plan.firstCards.length);
+  expect(await n('SELECT count(*) n FROM cards WHERE project_id=$1', [project!.id])).toBe(
+    plan.firstCards.length,
+  );
 
   // the ready page (np-08) and Home no longer shows the progress
   await page.goto(`/new/${bookJob}`);
@@ -243,15 +254,18 @@ test('starting the computer again resumes the same job; it finishes with one pro
   // the job made the first commit itself: no empty-repository Desk item for this project
   await page.waitForTimeout(5_000);
   expect(
-    await n("SELECT count(*) n FROM desk_items WHERE project_id=$1 AND subkind ILIKE '%empty%'", [project!.id]),
+    await n("SELECT count(*) n FROM desk_items WHERE project_id=$1 AND subkind ILIKE '%empty%'", [
+      project!.id,
+    ]),
   ).toBe(0);
 });
 
 test('no git, AI or database sign-in is stored in the job or sent through its API', async () => {
   const stored = JSON.stringify(
-    await q('SELECT j.spec, s.facts, s.error_facts FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id=j.id WHERE j.org_id=$1', [
-      orgId,
-    ]),
+    await q(
+      'SELECT j.spec, s.facts, s.error_facts FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id=j.id WHERE j.org_id=$1',
+      [orgId],
+    ),
   );
   const served = JSON.stringify(await job(bookJob));
   for (const text of [stored, served])
@@ -302,7 +316,9 @@ test('a tool that cannot be downloaded fails the tools step with the drawn faile
 
   // Home says the job needs the person
   await page.goto('/');
-  await expect(page.getByTestId('bootstrap-progress-card').filter({ hasText: 'Groomer shop' })).toHaveCount(1);
+  await expect(page.getByTestId('bootstrap-progress-card').filter({ hasText: 'Groomer shop' })).toHaveCount(
+    1,
+  );
 
   // Try again: a new attempt of the same step is sent
   await page.goto(`/new/${nextJob}`);
@@ -319,7 +335,10 @@ test('Skip on the tools step marks it skipped and the job goes on by itself; ste
   const tools = await stepOf(nextJob, 'tools');
   test.skip(tools.state !== 'failed', 'the tools step did not fail');
   await page.goto(`/new/${nextJob}`);
-  await page.getByTestId('bootstrap-step-tools').getByRole('button', { name: 'Skip, install it later' }).click();
+  await page
+    .getByTestId('bootstrap-step-tools')
+    .getByRole('button', { name: 'Skip, install it later' })
+    .click();
   await expect(page.getByTestId('bootstrap-step-tools')).toHaveAttribute('data-state', 'skipped');
   // the job continues with the starter without a click
   await expect
@@ -327,12 +346,16 @@ test('Skip on the tools step marks it skipped and the job goes on by itself; ste
     .not.toBe('waiting');
   // skipping a step that is not safe to skip is refused by the server
   for (const k of ['project', 'repository', 'commit']) {
-    const res = await api.post(`/api/bootstrap-jobs/${nextJob}/steps/${k}/skip`, { headers: { 'x-aom-org': orgId } });
+    const res = await api.post(`/api/bootstrap-jobs/${nextJob}/steps/${k}/skip`, {
+      headers: { 'x-aom-org': orgId },
+    });
     expect(res.status(), `${k}: ${await res.text()}`).toBeGreaterThanOrEqual(400);
     expect(res.status()).toBeLessThan(500);
   }
   const j = await job(nextJob);
   for (const s of j.steps)
     if (!['tools', 'testcopy'].includes(s.key)) expect(s.canSkip, `${s.key}: ${summary(j)}`).toBe(false);
-  await expect(page.getByTestId('bootstrap-step-repository').getByRole('button', { name: /^Skip/ })).toHaveCount(0);
+  await expect(
+    page.getByTestId('bootstrap-step-repository').getByRole('button', { name: /^Skip/ }),
+  ).toHaveCount(0);
 });
