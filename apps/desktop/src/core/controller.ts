@@ -4,6 +4,15 @@ import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
 import { hostOf, type LinkView, linkFailure, type PendingLink } from './link-pairing.ts';
 import { codeRoute, normalizePairInput, type PairOutcome } from './pairing.ts';
+import {
+  PASSKEY_EMPTY,
+  PASSKEY_URL,
+  type PasskeyView,
+  parsePasskeyLine,
+  passkeyAfter,
+  passkeyCommand,
+  withPasskey,
+} from './passkey-setup.ts';
 import type { ServiceState } from './service.ts';
 import { type FixMemory, type SetupView, setupView } from './setup-steps.ts';
 import { WORDS } from './words.ts';
@@ -24,6 +33,8 @@ export interface ControllerState {
   install: ProgressRecord[] | null;
   /** A download link the app was opened with: its host and state only (the token never leaves the main process). */
   link: LinkView | null;
+  /** The approval passkey row: empty, waiting, failed or done. */
+  passkey: PasskeyView;
 }
 
 export interface ControllerDeps {
@@ -57,6 +68,13 @@ export interface ControllerDeps {
    * inside the runner's WSL distribution, no prompt). True when a link was written.
    */
   link?(): Promise<boolean>;
+  /**
+   * Runs the runner's `approvals passkey add --json` and hands over each output line as it arrives; resolves with the
+   * exit code (0 done, 2 failed, null when the command could not run).
+   */
+  runPasskey?(cmd: Command, onLine: (line: string) => void): Promise<number | null>;
+  /** Opens a link in the default browser (never a window of the app). */
+  openUrl?(url: string): void | Promise<void>;
   now?(): number;
   /** Servers a download link may name without asking first (the build's default and trusted list). */
   trusted?: readonly string[];
@@ -92,6 +110,7 @@ export class Controller {
       busy: false,
       install: null,
       link: null,
+      passkey: PASSKEY_EMPTY,
     };
   }
 
@@ -114,6 +133,7 @@ export class Controller {
       next.status?.organizations[0]?.name,
     );
     if (next.install) next.view = installView(next.view, next.install);
+    else next.view = withPasskey(next.view, next.passkey);
     this.state = next;
     for (const fn of this.listeners) fn(next);
   }
@@ -257,6 +277,36 @@ export class Controller {
             : { title: WORDS.failed, body: r.detail || WORDS.failedOther, retry: 'service' },
       });
     this.set({ busy: false });
+    await this.refresh();
+  }
+
+  /**
+   * Creates the approval passkey: the runner makes a one-time link, the app opens it in the default browser and follows
+   * the runner's state lines. A failed or cancelled run stores nothing; the button runs it again.
+   */
+  async createPasskey(): Promise<void> {
+    if (!this.d.runPasskey || this.state.passkey.state === 'waiting') return;
+    this.set({ passkey: { state: 'waiting', opened: false } });
+    let opened = false;
+    const onLine = (line: string): void => {
+      const e = parsePasskeyLine(line.trim());
+      if (!e) return;
+      if (e.state === 'waiting') {
+        if (opened || !PASSKEY_URL.test(e.url)) return;
+        opened = true;
+        void Promise.resolve(this.d.openUrl?.(e.url)).catch(() => {});
+      }
+      this.set({ passkey: passkeyAfter(this.state.passkey, e) });
+    };
+    const name = this.state.status?.computerName ?? 'This computer';
+    let code: number | null = null;
+    try {
+      code = await this.d.runPasskey(passkeyCommand(this.d.os, name), onLine);
+    } catch {
+      code = null;
+    }
+    if ((this.state.passkey as PasskeyView).state === 'waiting')
+      this.set({ passkey: { state: 'failed', reason: code === null ? 'unavailable' : 'refused' } });
     await this.refresh();
   }
 

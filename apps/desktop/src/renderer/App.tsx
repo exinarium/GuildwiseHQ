@@ -5,12 +5,14 @@ import type { LinkView } from '../core/link-pairing.ts';
 import type { CheckLine, StepLine } from '../core/setup-steps.ts';
 import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
-import { connectedWords, linkWords, updateWords, WORDS } from '../core/words.ts';
+import { connectedWords, linkWords, passkeyWords, updateWords, WORDS } from '../core/words.ts';
 
 export interface Bridge {
   getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string; version?: string }>;
   subscribe(fn: (s: ControllerState) => void): () => void;
   fix(selection: string): Promise<void>;
+  /** Creates the approval passkey (the runner's link opens in the default browser). */
+  passkey?(): Promise<void>;
   runner(verb: 'start' | 'stop' | 'restart'): Promise<void>;
   install(server: string, code?: string): Promise<void>;
   pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
@@ -58,7 +60,17 @@ export function Line({ line, onFix }: { line: CheckLine; onFix: (id: string) => 
   );
 }
 
-export function Step({ step, onFix }: { step: StepLine; onFix: (id: string) => void }) {
+export function Step({
+  step,
+  onFix,
+  onPasskey = () => {},
+  os = 'linux',
+}: {
+  step: StepLine;
+  onFix: (id: string) => void;
+  onPasskey?: () => void;
+  os?: OsKind;
+}) {
   return (
     <li className={`step line-${step.state}`}>
       <details open={step.open}>
@@ -75,6 +87,16 @@ export function Step({ step, onFix }: { step: StepLine; onFix: (id: string) => v
           ))}
         </ul>
       </details>
+      {step.callout && (
+        <div className="callout" role="alert">
+          <strong>{step.callout.title}</strong> {step.callout.body}
+        </div>
+      )}
+      {(step.button === 'create-passkey' || (step.step === 'passkey' && step.button === 'try-again')) && (
+        <button type="button" className="primary" onClick={onPasskey}>
+          {step.button === 'create-passkey' ? passkeyWords.create(os) : passkeyWords.retry}
+        </button>
+      )}
     </li>
   );
 }
@@ -210,7 +232,7 @@ export function SetupWindow({
       {os === 'win32' && phase === 'installing' && <p className="note">{WORDS.installNoteWindows}</p>}
       <ul className="steps">
         {view.steps.map((s) => (
-          <Step key={s.id} step={s} onFix={fix} />
+          <Step key={s.id} step={s} onFix={fix} os={os} onPasskey={() => void bridge.passkey?.()} />
         ))}
       </ul>
       {view.more.length > 0 && (
