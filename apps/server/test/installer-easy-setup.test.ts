@@ -229,3 +229,50 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
     expect(line).not.toMatch(/trust|standard|profile/i);
   });
 });
+
+describe('the one safety question (setup --guided)', () => {
+  const HELP = (withGuided: boolean) =>
+    `runner() { if [ "$1 $2" = "setup --help" ]; then echo "Usage: guildwise-runner setup [options]"; echo "  --yes"; ${withGuided ? 'echo "  --guided  the terminal installer";' : ''} return 0; fi; echo "runner $*" >> "$STUB_LOG"; }`;
+
+  it('guided_supported reads the runner help: a new runner has --guided, an old one does not', () => {
+    setup = shHome();
+    const yes = runSh(setup, `${HELP(true)}\nguided_supported && echo GUIDED || echo CLASSIC`);
+    expect(yes.stdout).toContain('GUIDED');
+    const no = runSh(setup, `${HELP(false)}\nguided_supported && echo GUIDED || echo CLASSIC`);
+    expect(no.stdout).toContain('CLASSIC');
+  });
+
+  it('with a keyboard and a new runner: setup --guided, and no typed-sentence or one-screen notes', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `parse_flags "$@"; ${STUB_SETUP}\n${HELP(true)}\ninteractive() { return 0; }\nset_local_permissions < /dev/null 2>&1 | cat`,
+      { env: { GUILDWISE_YES: '0' } },
+    );
+    // the runner call itself reads /dev/tty (not open in the test): the notes show which branch ran
+    expect(r.stdout).not.toMatch(/typing one sentence|One screen of choices/);
+  });
+
+  it('with a keyboard and an old runner: the old call and its notes', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `parse_flags "$@"; ${STUB_SETUP}\n${HELP(false)}\ninteractive() { return 0; }\nset_local_permissions < /dev/null 2>&1 | cat`,
+      { env: { GUILDWISE_YES: '0' } },
+    );
+    const line = r.log.split('\n').find((l) => l.startsWith('runner setup')) ?? '';
+    expect(line).not.toContain('--guided');
+    expect(r.stdout).toMatch(/typing one sentence/);
+  });
+
+  it('with no keyboard or --yes: setup --yes, never --guided', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `parse_flags "$@"; ${STUB_SETUP}\n${HELP(true)}\nset_local_permissions >/dev/null`,
+    );
+    const line = r.log.split('\n').find((l) => l.startsWith('runner setup')) ?? '';
+    expect(line).toContain('--yes');
+    expect(line).not.toContain('--guided');
+  });
+});

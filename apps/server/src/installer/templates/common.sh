@@ -1570,6 +1570,15 @@ apply_root_choices() {
 
 setup_supported() { runner setup --help >/dev/null 2>&1; }
 
+# The runner asks the one safety choice itself (`setup --guided`); an older runner gets today's call. Captured whole,
+# like record_supported.
+guided_supported() {
+  local h
+  h="$(runner setup --help 2>/dev/null)" || true
+  case "${h}" in *"--guided"*) return 0 ;; esac
+  return 1
+}
+
 # The runner version has the record step. commander prints the parent's help for an unknown verb, so the verb's own usage
 # line is what counts. Captured whole (no pipe into grep -q: with pipefail an early exit could read as "not supported").
 record_supported() {
@@ -1636,8 +1645,14 @@ set_local_permissions() {
   [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 1 ] && args+=(--with-playwright-browser)
   [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 0 ] && args+=(--no-playwright-browser)
   [ -n "${OPT_WSL_DISTRO_NAME}" ] && args+=(--wsl-distro-name "${OPT_WSL_DISTRO_NAME}")
-  note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
-  note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts, video transcripts and the browser for end-to-end tests. Press Enter to accept."
+  if [ "${OPT_YES}" != 1 ] && interactive && guided_supported; then
+    # The one safety choice (Balanced or Strict); everything else takes the safe value. The 12 settings stay in
+    # `guildwise-runner setup`.
+    args+=(--guided)
+  else
+    note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
+    note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts, video transcripts and the browser for end-to-end tests. Press Enter to accept."
+  fi
   if interactive; then
     runner "${args[@]}" </dev/tty || rc=$?
   else

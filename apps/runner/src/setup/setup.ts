@@ -9,7 +9,7 @@ import { localCli } from '../policy/local-command.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
-import { applyChoices, initialChoices, replacedGrants } from './choices.ts';
+import { applyChoices, initialChoices, presetChoices, replacedGrants } from './choices.ts';
 import { readAllOffers } from './offers.ts';
 import {
   DESKTOP_SOCKET_RE,
@@ -21,7 +21,7 @@ import {
 import { policyPath, readPolicy, writePolicy } from './policy-file.ts';
 import type { Prompter } from './prompt.ts';
 import { runScreen } from './screen.ts';
-import { askTrustProfile, codeFoldersOf } from './trust.ts';
+import { askSafetyLevel, askTrustProfile, codeFoldersOf } from './trust.ts';
 import { clonesDir, ensureClonesDir, gitVersionAtLeast, MIN_FETCH_GIT } from './workspace.ts';
 
 /**
@@ -153,8 +153,11 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   const instance = ownInstance ?? opts.instance ?? null;
   const DEDICATED_USER = dedicatedUserOf(instance);
   const adminCmd = (args: readonly string[]) => adminCommand(args, instance);
-  const p = opts.yes ? null : deps.prompter;
+  // guided (the terminal installer): every question takes the --yes value; only the safety choice is asked below
+  const p = opts.yes || opts.guided ? null : deps.prompter;
   const say = deps.out;
+  // guided: the installer prints one line for the step, so the long notes and the summary table stay quiet
+  const note = opts.guided ? (_line: string) => {} : say;
   const policyFile = deps.policyFile ?? policyPath(deps.home);
   const current = readPolicy(policyFile, sealMarkerFor(deps.dataRoot));
   const next: Policy = structuredClone(current);
@@ -210,7 +213,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   // ---- 2. own clones [rv6-3, rv7-13]
   const clones = clonesDir(deps.home, mode);
   ensureClonesDir(clones);
-  say(
+  note(
     `The runner works only in its own clones under ${clones}; you get its work through git (by default it pushes branches to your remote).`,
   );
   if (p && posix && mode === 'dedicated') {
@@ -246,13 +249,24 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     ...(deps.e2eBrowserStatus ? { e2eBrowser: safeE2eStatus(deps.e2eBrowserStatus) } : {}),
   });
   // A12.4: the Standard block, before the screen; only a person at this keyboard can type the sentence
-  if (p) {
-    const code = codeFoldersOf(dirs, clones, {
+  const codeFolders = () =>
+    codeFoldersOf(dirs, clones, {
       home: deps.home,
       policyRoot: dirname(policyFile),
       runnerRoot: deps.dataRoot,
       worktrees: join(deps.dataRoot, 'worktrees'),
     });
+  // A11: the one safety choice (A6), sealed through the same presetChoices + applyChoices as the app (GWP-30 repos
+  // included). Without a keyboard nothing is chosen here: the profile stays as it is (Strict on a fresh install).
+  if (opts.guided && !opts.yes && deps.prompter) {
+    const code = codeFolders();
+    const level = await askSafetyLevel(deps.prompter, say);
+    choices = presetChoices({ ...choices, codeFolders: code.folders }, level);
+    say(
+      `${level === 'balanced' ? 'Balanced' : 'Strict'}: see the 12 settings behind this choice: ${localCli({ username: deps.username, home: deps.home })} setup`,
+    );
+  } else if (p) {
+    const code = codeFolders();
     choices = await askTrustProfile({ ...choices, codeFolders: code.folders }, p, say, code.notes);
     choices = await runScreen(choices, p, say);
   }
@@ -459,26 +473,26 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     // a visibility record only; the policy is written
   }
   const orgName = (id: string) => offers.find((o) => o.orgId === id)?.orgName ?? id;
-  say('');
-  say(`Local policy written to ${policyFile} (mode 600):`);
-  say(
+  note('');
+  note(`Local policy written to ${policyFile} (mode 600):`);
+  note(
     `  runner user      ${mode === 'dedicated' ? `${deps.username} (dedicated${instance ? `, instance ${instance}` : ''})` : `${deps.username} (current user)`}`,
   );
-  say(`  clones           ${clones}`);
-  say(
+  note(`  clones           ${clones}`);
+  note(
     `  trust profile    ${written.trustProfile === 'standard' ? `Standard${choices.standardAccepted ? ' (accepted at this keyboard)' : ''}` : 'Strict'}`,
   );
   if (written.trustProfile === 'standard') {
     const n = Object.keys(written.dependencyInstallRepos ?? {}).length;
-    say(`  dependency installs ${n} ${n === 1 ? 'repository' : 'repositories'} without asking`);
+    note(`  dependency installs ${n} ${n === 1 ? 'repository' : 'repositories'} without asking`);
   }
-  say(`  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`);
-  say(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
-  say(
+  note(`  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`);
+  note(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
+  note(
     `  tool downloads   ${written.toolInstall === true ? 'without asking (checksum-checked)' : 'ask me first'}`,
   );
-  say(`  daily tidy-up    ${written.hygiene === 'run' ? 'fixed routine, without asking' : 'ask me first'}`);
-  say(
+  note(`  daily tidy-up    ${written.hygiene === 'run' ? 'fixed routine, without asking' : 'ask me first'}`);
+  note(
     `  Docker           ${written.docker}${written.acceptRootEquivalent ? ' (root-equivalence accepted)' : ''}${keep ? ', unchanged' : ''}`,
   );
   // quiet-approvals Rework 1 (REVIEW S4): DevOps needs bubblewrap 0.8 or newer for its safety box (Linux)
@@ -495,15 +509,15 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     if (t12) say(`  WARNING          ${t12}`);
   }
   const bound = written.deployPinCommitTargets;
-  say(
+  note(
     `  deploys          ${written.deploy}${bound.includes(PIN_COMMIT_ALL) ? ', pinned to the commit for every target' : bound.length ? `, pinned to the commit for ${bound.length} target${bound.length === 1 ? '' : 's'}` : ''}`,
   );
-  say(
+  note(
     `  install scripts  ${Object.keys(written.installScripts).length} repositor${Object.keys(written.installScripts).length === 1 ? 'y' : 'ies'} allowed`,
   );
   if (written.allowUnsignedUpdatesFrom.length > 0)
-    say(`  unsigned updates from ${written.allowUnsignedUpdatesFrom.join(', ')}`);
-  say('  start-up refusal on (a root-equivalent runner user refuses to start unless accepted)');
+    note(`  unsigned updates from ${written.allowUnsignedUpdatesFrom.join(', ')}`);
+  note('  start-up refusal on (a root-equivalent runner user refuses to start unless accepted)');
   // item 6: yt-dlp in the runner's own folder (never system-wide) [S5]
   if (choices.ytdlp) {
     if (deps.installExtra) {
@@ -554,16 +568,16 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       `  ${localCli({ username: deps.username, home: deps.home })} policy record-shared-docker${mode === 'current' ? '   (after logging out and in again, so the new group counts)' : ''}`,
     );
   }
-  say('');
-  say(`Sign in as ${deps.username} where the runner needs it (logins are never copied from another user):`);
+  note('');
+  note(`Sign in as ${deps.username} where the runner needs it (logins are never copied from another user):`);
   if (deps.platform === 'darwin' && mode === 'dedicated') {
-    say(
+    note(
       '  claude setup-token   then: guildwise-runner auth oauth-token   (a daemon user has no login keychain)',
     );
-    say(GITHUB_OPTIONAL);
+    note(GITHUB_OPTIONAL);
   } else {
-    say('  claude               (sign in, then /exit)');
-    say(GITHUB_OPTIONAL);
+    note('  claude               (sign in, then /exit)');
+    note(GITHUB_OPTIONAL);
   }
   return { policy: written, adminCommands: admin, exitCode: 0, wrote: true };
 }
