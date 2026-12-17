@@ -73,6 +73,7 @@ export async function ensureCopyAddressIn(
       i.workstationId,
       now,
     ]);
+    ctx.services.copyAddresses?.forget();
     return existing.id as string;
   }
   const project = await one(tx, 'SELECT key FROM projects WHERE id=$1', [i.projectId]);
@@ -222,11 +223,15 @@ export class CopyAddresses {
     return target;
   }
 
+  /** Drops every cached target (an address was re-pointed, or an environment changed). */
+  forget(): void {
+    this.cache.clear();
+  }
+
   /** An environment changed state: its address is looked at again, and the pipes of one that stopped are closed. */
   envChanged(envId: string): void {
-    for (const [label, v] of this.cache) if (v.target?.envId === envId) this.cache.delete(label);
-    // a label whose entry said "not running" may now run: forget those too
-    for (const [label, v] of this.cache) if (v.target === null) this.cache.delete(label);
+    // the answers are cheap to look up again: any change forgets them all (an address may now point somewhere else)
+    this.forget();
     for (const fn of this.listeners) fn(envId);
     void this.ctx.services.copyDial?.envChanged(envId, this);
   }

@@ -9,7 +9,7 @@ CREATE TABLE copy_addresses (
   kind text NOT NULL CHECK (kind IN ('starter', 'card')),
   card_id uuid REFERENCES cards(id) ON DELETE CASCADE,
   label text NOT NULL UNIQUE,
-  env_id uuid REFERENCES run_environments(id) ON DELETE SET NULL,
+  env_id uuid, -- the current copy; no foreign key: a rebuild of the projections may restore this table before the environments
   workstation_id uuid,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
