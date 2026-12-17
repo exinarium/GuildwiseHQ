@@ -5,7 +5,17 @@ import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WIN_SETUP_TEXT, type WinFacts } from '@aom/shared';
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  ipcMain,
+  Menu,
+  nativeImage,
+  safeStorage,
+  shell,
+  Tray,
+} from 'electron';
 import { AppApiClient, appLinkPath, parseAppLink, pickAppLink } from '../core/app-api-client.ts';
 import { serverConfig, updateServer } from '../core/build-config.ts';
 import { Controller, type ControllerState } from '../core/controller.ts';
@@ -32,8 +42,14 @@ import {
   URL_HANDLER_DESKTOP_FILE,
   urlHandlerEntry,
 } from '../core/link-pairing.ts';
-import { forgetSetupState, type LinkCrypto, type SetupStateStore, saveSetupState, takeSetupState } from '../core/setup-state.ts';
 import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState } from '../core/service.ts';
+import {
+  forgetSetupState,
+  type LinkCrypto,
+  type SetupStateStore,
+  saveSetupState,
+  takeSetupState,
+} from '../core/setup-state.ts';
 import { trayModel } from '../core/tray-model.ts';
 import { DESKTOP_VERSION } from '../core/update/trust.ts';
 import type { UpdateView } from '../core/update/updater.ts';
@@ -47,8 +63,13 @@ import {
   preflightFacts,
   type WinScriptPhase,
 } from '../core/win-script.ts';
-import { elevateWindowsAdmin, isAdminStart, runAdminFix, WINDOWS_ADMIN_FIXES } from '../core/windows-admin.ts';
-import { type WinReport, WindowsFlow } from '../core/windows-flow.ts';
+import {
+  elevateWindowsAdmin,
+  isAdminStart,
+  runAdminFix,
+  WINDOWS_ADMIN_FIXES,
+} from '../core/windows-admin.ts';
+import { WindowsFlow, type WinReport } from '../core/windows-flow.ts';
 import type { WinAction } from '../core/windows-setup.ts';
 import { WORDS } from '../core/words.ts';
 import { startUpdates } from './updates.ts';
@@ -261,8 +282,10 @@ async function reportProgress(kind: WinReport, facts: WinFacts | null): Promise<
 }
 
 const windowsFlow = new WindowsFlow({
-  preflight: async () => preflightFacts((await windowsPhase('preflight', { timeoutMs: PREFLIGHT_TIMEOUT_MS })).stdout),
-  elevate: () => elevateWindowsAdmin(exePath(), WINDOWS_ADMIN_FIXES, run, (c) => elevatedCommand('win32', c, '')),
+  preflight: async () =>
+    preflightFacts((await windowsPhase('preflight', { timeoutMs: PREFLIGHT_TIMEOUT_MS })).stdout),
+  elevate: () =>
+    elevateWindowsAdmin(exePath(), WINDOWS_ADMIN_FIXES, run, (c) => elevatedCommand('win32', c, '')),
   build: async () => {
     const r = await windowsPhase('continue', { timeoutMs: CONTINUE_TIMEOUT_MS });
     return phaseResult(r.stdout, r.exitCode, WIN_SETUP_TEXT.featureNotFinished);
@@ -287,7 +310,11 @@ async function startOffice(reason: 'no_admin' | 'virtualization_off'): Promise<v
     void shell.openExternal(`${winServer}/workstations`);
     return;
   }
-  await windowsPhase('office', { timeoutMs: CONTINUE_TIMEOUT_MS, reason, stdin: phaseStdin('office', link.token) });
+  await windowsPhase('office', {
+    timeoutMs: CONTINUE_TIMEOUT_MS,
+    reason,
+    stdin: phaseStdin('office', link.token),
+  });
 }
 
 /** The Windows setup screens' buttons. */
@@ -345,7 +372,8 @@ function makeController(): Controller {
       ? {
           link: windowsLink,
           windowsSetup: windowsFlow,
-          windowsAdmin: (ids) => elevateWindowsAdmin(exePath(), ids, run, (c) => elevatedCommand('win32', c, '')),
+          windowsAdmin: (ids) =>
+            elevateWindowsAdmin(exePath(), ids, run, (c) => elevatedCommand('win32', c, '')),
         }
       : {}),
     readService,

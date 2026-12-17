@@ -60,7 +60,9 @@ export function adminFixCommand(exePath: string, ids: readonly WindowsAdminFix[]
   return { file: exePath, args: ['--admin', 'fix', ...ids] };
 }
 
-export type AdminSpawn = (cmd: Command) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
+export type AdminSpawn = (
+  cmd: Command,
+) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
 
 /**
  * The headless elevated process (`Guildwise.exe --admin fix <ids…>`): runs the fixed steps of each allowed id and
@@ -77,7 +79,8 @@ export async function runAdminFix(argv: readonly string[], spawn: AdminSpawn): P
       const r = await spawn(step);
       const code = r.exitCode ?? 1;
       results.push({ id, code });
-      if (code !== 0 && code !== 3010 && !(id === 'install-wsl2' && code === 1641)) return adminExitCode(results);
+      if (code !== 0 && code !== 3010 && !(id === 'install-wsl2' && code === 1641))
+        return adminExitCode(results);
     }
   }
   return adminExitCode(results);

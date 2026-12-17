@@ -5,8 +5,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { Controller, type ControllerDeps, type WindowsSetupDriver } from '../src/core/controller.ts';
 import type { Command } from '../src/core/elevate.ts';
 import { runPlan } from '../src/core/fix-plan.ts';
-import { forgetSetupState, type LinkCrypto, saveSetupState, takeSetupState } from '../src/core/setup-state.ts';
-import { phaseCommand, phaseEvents, phaseResult, phaseStdin, preflightFacts } from '../src/core/win-script.ts';
+import {
+  forgetSetupState,
+  type LinkCrypto,
+  saveSetupState,
+  takeSetupState,
+} from '../src/core/setup-state.ts';
+import {
+  phaseCommand,
+  phaseEvents,
+  phaseResult,
+  phaseStdin,
+  preflightFacts,
+} from '../src/core/win-script.ts';
 import {
   ADMIN_EXIT,
   elevateWindowsAdmin,
@@ -14,7 +25,13 @@ import {
   runAdminFix,
   WINDOWS_ADMIN_FIXES,
 } from '../src/core/windows-admin.ts';
-import { computerDetail, type WindowsFlowDeps, WindowsFlow, type WinSetupView, winView } from '../src/core/windows-flow.ts';
+import {
+  computerDetail,
+  WindowsFlow,
+  type WindowsFlowDeps,
+  type WinSetupView,
+  winView,
+} from '../src/core/windows-flow.ts';
 import { initialWinState, type WinAdminOutcome, type WinSetupState } from '../src/core/windows-setup.ts';
 import { WORDS } from '../src/core/words.ts';
 import { type Bridge, GuideModal, WindowsSetupPanel } from '../src/renderer/App.tsx';
@@ -77,9 +94,9 @@ function machine(
       log.push('elevate');
       return o.elevate ?? 'done';
     }),
-    build: vi.fn(async () => {
+    build: vi.fn(async (): Promise<{ ok: true } | { ok: false; detail: string }> => {
       log.push('build');
-      return o.build ?? { ok: true };
+      return o.build ?? ({ ok: true } as const);
     }),
     arm: vi.fn(async () => void log.push('arm')),
     disarm: vi.fn(async () => void log.push('disarm')),
@@ -130,7 +147,9 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
   });
 
   it('existing WSL is reused: no prompt, no restart, straight to building', async () => {
-    const m = machine({ readings: [facts({ ...WSL_ON, dedicated: true, distros: ['Ubuntu', 'guildwise-runner'] })] });
+    const m = machine({
+      readings: [facts({ ...WSL_ON, dedicated: true, distros: ['Ubuntu', 'guildwise-runner'] })],
+    });
     expect(await m.flow.start()).toBe('done');
     expect(m.log).not.toContain('elevate');
     expect(m.log).not.toContain('arm');
@@ -148,7 +167,11 @@ describe('Windows setup flow (one prompt, one restart, resume)', () => {
   });
 
   it('an unknown model gets the generic guide', () => {
-    const s: WinSetupState = { ...initialWinState(), phase: 'virtualization-off', facts: facts({ maker: 'To be filled by O.E.M.', model: 'System Product Name' }) };
+    const s: WinSetupState = {
+      ...initialWinState(),
+      phase: 'virtualization-off',
+      facts: facts({ maker: 'To be filled by O.E.M.', model: 'System Product Name' }),
+    };
     const v = winView(s, false, true);
     expect(v.guide?.maker).toBe('generic');
     expect(v.guide?.displayName).toBeNull();
@@ -210,9 +233,12 @@ describe('the headless elevated helper (Guildwise.exe --admin fix)', () => {
 
   it('runs the fixed steps, features first, and exits 3010 when Windows needs a restart', async () => {
     const { spawn, calls } = spawnWith([0, 3010, 0]);
-    expect(await runAdminFix(['Guildwise.exe', '--admin', 'fix', 'install-wsl2', 'turn-on-windows-feature'], spawn)).toBe(
-      ADMIN_EXIT.restart,
-    );
+    expect(
+      await runAdminFix(
+        ['Guildwise.exe', '--admin', 'fix', 'install-wsl2', 'turn-on-windows-feature'],
+        spawn,
+      ),
+    ).toBe(ADMIN_EXIT.restart);
     expect(calls.map((c) => c.file)).toEqual(['dism.exe', 'dism.exe', 'wsl.exe']);
   });
 
@@ -229,12 +255,18 @@ describe('the headless elevated helper (Guildwise.exe --admin fix)', () => {
 
   it('the app reads the raw exit code of the one prompt (3010 is a restart, not a failure)', async () => {
     const elevated = (c: Command) => ({ file: 'powershell.exe', args: [c.file, ...c.args] });
-    const r = (exitCode: number, stderr = '') => vi.fn(async () => ({ exitCode, stdout: '', stderr }));
+    const r = (exitCode: number, stderr = '') =>
+      vi.fn(async (_c: Command) => ({ exitCode, stdout: '', stderr }));
     expect(await elevateWindowsAdmin('G.exe', WINDOWS_ADMIN_FIXES, r(3010), elevated)).toBe('restart');
     expect(await elevateWindowsAdmin('G.exe', WINDOWS_ADMIN_FIXES, r(0), elevated)).toBe('done');
-    expect(await elevateWindowsAdmin('G.exe', WINDOWS_ADMIN_FIXES, r(1, 'The operation was canceled by the user.'), elevated)).toBe(
-      'refused',
-    );
+    expect(
+      await elevateWindowsAdmin(
+        'G.exe',
+        WINDOWS_ADMIN_FIXES,
+        r(1, 'The operation was canceled by the user.'),
+        elevated,
+      ),
+    ).toBe('refused');
     const spawn = r(0);
     await elevateWindowsAdmin('G.exe', WINDOWS_ADMIN_FIXES, spawn, elevated);
     expect(spawn.mock.calls[0]?.[0]).toEqual({
@@ -303,7 +335,9 @@ describe('the hidden windows.ps1 phases', () => {
   it('run hidden and unelevated, with no question asked', () => {
     const c = phaseCommand('C:\\t\\windows.ps1', 'preflight');
     expect(c.file).toBe('powershell.exe');
-    expect(c.args).toEqual(expect.arrayContaining(['-NonInteractive', '-WindowStyle', 'Hidden', '--app-phase=preflight']));
+    expect(c.args).toEqual(
+      expect.arrayContaining(['-NonInteractive', '-WindowStyle', 'Hidden', '--app-phase=preflight']),
+    );
     expect(c.args.join(' ')).not.toMatch(/RunAs|gwpl_/);
     expect(phaseCommand('s', 'office', 'no_admin').args).toContain('--office-reason=no_admin');
   });
@@ -332,7 +366,10 @@ describe('the hidden windows.ps1 phases', () => {
 
 describe('Fix all on Windows: one prompt for the Windows features, WSL root for the rest', () => {
   it('sends the Windows fix ids to --admin fix and the others to guildwise-admin', async () => {
-    const elevate = vi.fn(async () => ({ ok: true as const, stdout: '{"id":"set-up-docker","ok":true,"detail":""}\n' }));
+    const elevate = vi.fn(async () => ({
+      ok: true as const,
+      stdout: '{"id":"set-up-docker","ok":true,"detail":""}\n',
+    }));
     const windowsAdmin = vi.fn(async () => 'restart' as const);
     const out = await runPlan(
       { admin: ['turn-on-windows-feature', 'set-up-docker', 'install-wsl2'], runner: [] },
@@ -347,8 +384,13 @@ describe('Fix all on Windows: one prompt for the Windows features, WSL root for 
 
   it('without the Windows route (Linux, macOS) everything goes to one elevated guildwise-admin', async () => {
     const elevate = vi.fn(async () => ({ ok: true as const, stdout: '' }));
-    await runPlan({ admin: ['turn-on-windows-feature', 'set-up-docker'], runner: [] }, { adminTool: '/a', elevate, runnerFix: async () => [] });
-    expect(elevate.mock.calls[0]).toEqual([{ file: '/a', args: ['fix', 'turn-on-windows-feature', 'set-up-docker', '--json'] }]);
+    await runPlan(
+      { admin: ['turn-on-windows-feature', 'set-up-docker'], runner: [] },
+      { adminTool: '/a', elevate, runnerFix: async () => [] },
+    );
+    expect(elevate.mock.calls[0]).toEqual([
+      { file: '/a', args: ['fix', 'turn-on-windows-feature', 'set-up-docker', '--json'] },
+    ]);
   });
 
   it('a refused prompt marks the Windows ids refused', async () => {
@@ -375,7 +417,11 @@ function controllerDeps(o: Partial<ControllerDeps> = {}): ControllerDeps {
 
 describe('the controller on Windows', () => {
   it('install goes through the Windows setup flow, not one elevated installer run', async () => {
-    const driver: WindowsSetupDriver = { start: vi.fn(async () => 'done' as const), resume: vi.fn(), act: vi.fn() };
+    const driver: WindowsSetupDriver = {
+      start: vi.fn(async () => 'done' as const),
+      resume: vi.fn(),
+      act: vi.fn(),
+    };
     const d = controllerDeps({ windowsSetup: driver, onInstalled: vi.fn() });
     const c = new Controller(d);
     await c.install('https://hq.example');
@@ -443,7 +489,9 @@ describe('the controller on Windows', () => {
       controllerDeps({
         windowsSetup: driver,
         trusted: [],
-        readService: vi.fn(async () => (running ? { state: 'running' as const } : { state: 'not-installed' as const })),
+        readService: vi.fn(async () =>
+          running ? { state: 'running' as const } : { state: 'not-installed' as const },
+        ),
         api: () => (running ? api : null),
       }),
     );
@@ -459,17 +507,34 @@ describe('the controller on Windows', () => {
     const windowsAdmin = vi.fn(async () => 'done' as const);
     const elevate = vi.fn(async () => ({ ok: true as const, stdout: '' }));
     const checks = {
-      report: { version: 1 as const, checks: [{ id: 'wsl', title: 'wsl', detail: '', state: 'failed' as const, fixId: 'turn-on-windows-feature' }] },
+      report: {
+        version: 1 as const,
+        checks: [
+          { id: 'wsl', title: 'wsl', detail: '', state: 'failed' as const, fixId: 'turn-on-windows-feature' },
+        ],
+      },
       fixes: { 'turn-on-windows-feature': { runAs: 'admin' as const, available: true } },
     };
     const api = {
-      status: vi.fn(async () => ({ version: '1', instance: null, runnerUser: 'r', paired: true, computerName: 'pc', organizations: [] })),
+      status: vi.fn(async () => ({
+        version: '1',
+        instance: null,
+        runnerUser: 'r',
+        paired: true,
+        computerName: 'pc',
+        organizations: [],
+      })),
       checks: vi.fn(async () => checks),
       fix: vi.fn(),
       pair: vi.fn(),
     };
     const c = new Controller(
-      controllerDeps({ windowsAdmin, elevate, readService: async () => ({ state: 'running' }), api: () => api }),
+      controllerDeps({
+        windowsAdmin,
+        elevate,
+        readService: async () => ({ state: 'running' }),
+        api: () => api,
+      }),
     );
     await c.refresh();
     await c.fix('all');
@@ -481,8 +546,11 @@ describe('the controller on Windows', () => {
 describe('the Windows setup screens (fr-04, fr-05, fr-09, fr-10)', () => {
   const bridge = (): Bridge & { windows: ReturnType<typeof vi.fn> } =>
     ({ windows: vi.fn(async () => {}) }) as unknown as Bridge & { windows: ReturnType<typeof vi.fn> };
-  const view = (phase: WinSetupState['phase'], over: Partial<WinFacts> = {}, guideSent = false): WinSetupView =>
-    winView({ ...initialWinState(), phase, facts: facts(over) }, guideSent, true);
+  const view = (
+    phase: WinSetupState['phase'],
+    over: Partial<WinFacts> = {},
+    guideSent = false,
+  ): WinSetupView => winView({ ...initialWinState(), phase, facts: facts(over) }, guideSent, true);
   const html = (v: WinSetupView, extra: Record<string, unknown> = {}) =>
     renderToStaticMarkup(createElement(WindowsSetupPanel, { view: v, bridge: bridge(), ...extra }));
 

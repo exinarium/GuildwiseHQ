@@ -73,7 +73,8 @@ export function takeSetupState(
   if (typeof file.pendingLink === 'string' && crypto.available()) {
     try {
       const l = JSON.parse(crypto.decrypt(file.pendingLink)) as Partial<PendingLink>;
-      if (typeof l.server === 'string' && typeof l.token === 'string') link = { server: l.server, token: l.token };
+      if (typeof l.server === 'string' && typeof l.token === 'string')
+        link = { server: l.server, token: l.token };
     } catch {
       // unreadable (another user, another PC): no link
     }

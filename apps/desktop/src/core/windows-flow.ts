@@ -30,7 +30,10 @@ export interface WinSetupView {
 
 /** Line 1's sentence: "Windows 11" from build 22000 on, otherwise the caption Windows gives. */
 export function computerDetail(f: WinFacts): string {
-  const name = f.build >= 22000 ? 'Windows 11' : f.caption.replace(/^Microsoft\s+/i, '').replace(/\s+(Home|Pro|Enterprise|Education).*$/i, '');
+  const name =
+    f.build >= 22000
+      ? 'Windows 11'
+      : f.caption.replace(/^Microsoft\s+/i, '').replace(/\s+(Home|Pro|Enterprise|Education).*$/i, '');
   return WIN_SETUP_TEXT.computerOk(name || 'Windows', f.memoryGb, f.freeGb);
 }
 
@@ -165,7 +168,9 @@ export class WindowsFlow {
         return null;
       case 'run-continue': {
         const r = await this.d.build().catch(() => ({ ok: false as const, detail: '' }));
-        return r.ok ? { type: 'built' } : { type: 'build-failed', detail: r.detail || WIN_SETUP_TEXT.featureNotFinished };
+        return r.ok
+          ? { type: 'built' }
+          : { type: 'build-failed', detail: r.detail || WIN_SETUP_TEXT.featureNotFinished };
       }
       case 'report-virtualization-off':
         this.guideSent = await this.d.report('virtualization_off', this.s.facts).catch(() => false);

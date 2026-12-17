@@ -349,7 +349,8 @@ export class Controller {
     if (win) {
       await this.runWindows(() => win.start());
       // a typed code pairs once the runner answers (a download link pairs by itself on refresh)
-      if (input && !this.state.windows && this.state.phase !== 'not-installed') await this.pair(input.server, input.code);
+      if (input && !this.state.windows && this.state.phase !== 'not-installed')
+        await this.pair(input.server, input.code);
       return;
     }
     this.set({ phase: 'installing', busy: true, banner: null, install: [] });

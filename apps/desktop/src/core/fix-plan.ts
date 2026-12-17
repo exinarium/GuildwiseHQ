@@ -115,9 +115,7 @@ export async function runPlan(plan: FixPlan, deps: FixDeps): Promise<FixOutcome>
     else if (r.reason === 'refused') refused = [...refused, ...admin];
     // a fix that reported keeps its own reason; only the ones that did not get the process's error
     else
-      results.push(
-        ...parseAdminResults(r.stdout ?? '', admin, r.detail || 'The fix stopped with an error.'),
-      );
+      results.push(...parseAdminResults(r.stdout ?? '', admin, r.detail || 'The fix stopped with an error.'));
   }
   if (plan.runner.length) {
     try {

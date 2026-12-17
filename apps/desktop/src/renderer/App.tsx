@@ -7,7 +7,7 @@ import type { CheckLine, StepLine } from '../core/setup-steps.ts';
 import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import type { WinSetupView } from '../core/windows-flow.ts';
-import { connectedWords, stepTitle, linkWords, updateWords, WORDS } from '../core/words.ts';
+import { connectedWords, linkWords, stepTitle, updateWords, WORDS } from '../core/words.ts';
 
 export interface Bridge {
   getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string; version?: string }>;
@@ -259,7 +259,9 @@ export function WindowsSetupPanel({
         <WinLine
           title={stepTitle('computer', 'win32')}
           state={lines.computer}
-          detail={lines.computer === 'ok' ? view.computerDetail : phase === 'older-runner' ? view.detail : null}
+          detail={
+            lines.computer === 'ok' ? view.computerDetail : phase === 'older-runner' ? view.detail : null
+          }
         >
           {phase === 'no-admin' && (
             <div className="callout" role="alert" data-testid="fr-10">
@@ -301,7 +303,8 @@ export function WindowsSetupPanel({
           {phase === 'virtualization-off' && (
             <div className="callout" role="alert" data-testid="fr-09">
               <strong>{v.title}</strong> {v.body}
-              {view.guide?.displayName && ` ${WIN_SETUP_TEXT.virtualization.foundModel(view.guide.displayName)}`}
+              {view.guide?.displayName &&
+                ` ${WIN_SETUP_TEXT.virtualization.foundModel(view.guide.displayName)}`}
               <ul className="options">
                 <li>
                   <button type="button" onClick={() => onGuide(true)}>
