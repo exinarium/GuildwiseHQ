@@ -14,8 +14,10 @@ export interface AuditEntry {
   action: string;
   /** What it was done to (an organization id, a held item id, a repository, a fingerprint, ...). */
   target: string;
-  /** The browser's key hash (only its prefix is written), or `cli` for a terminal command. */
+  /** The browser's key hash (only its prefix is written), `passkey:<credential id>` or `cli` for a terminal command. */
   device?: string;
+  /** How it was approved; absent for a paired browser. A passkey device always means `setup-passkey`. */
+  method?: 'paired-browser' | 'setup-passkey' | 'cli';
   before?: unknown;
   after?: unknown;
 }
@@ -23,8 +25,12 @@ export interface AuditEntry {
 export const AUDIT_FILE = 'audit.log';
 const PREFIX = 12;
 
-export const devicePrefix = (keyHash: string | undefined): string =>
-  !keyHash ? 'cli' : /^[0-9a-f]{64}$/.test(keyHash) ? keyHash.slice(0, PREFIX) : 'cli';
+export const devicePrefix = (keyHash: string | undefined): string => {
+  if (!keyHash) return 'cli';
+  const pk = /^passkey:([A-Za-z0-9_-]{1,1024})$/.exec(keyHash);
+  if (pk) return `passkey:${(pk[1] as string).slice(0, PREFIX)}`;
+  return /^[0-9a-f]{64}$/.test(keyHash) ? keyHash.slice(0, PREFIX) : 'cli';
+};
 
 export function auditFile(policyRoot: string): string {
   return join(windowDir(policyRoot), AUDIT_FILE);
@@ -40,6 +46,11 @@ export function audit(
   const line = {
     time: new Date(now()).toISOString(),
     device: devicePrefix(e.device),
+    ...(e.method
+      ? { method: e.method }
+      : e.device?.startsWith('passkey:')
+        ? { method: 'setup-passkey' }
+        : {}),
     action: e.action,
     target: e.target,
     ...(e.before !== undefined ? { before: e.before } : {}),

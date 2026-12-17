@@ -53,7 +53,11 @@ Both are optional. Docker is only needed if your testers run containers; yt-dlp 
 
 ## The Approvals page says it is not signed in, or asks me to pair {#approvals-pair}
 
-This browser is not paired with this runner, was forgotten, or the page moved to a new port. Click **Pair this browser**, copy the command, paste it in a terminal on that computer and type `yes`.
+This browser is not signed in to this runner, was forgotten, or the page moved to a new port.
+
+**With your approval passkey (the usual way).** If the Guildwise app on that computer created an approval passkey during setup, open the page at `http://localhost:<port>` (the same number as in the `127.0.0.1` address) and click **Sign in with your approval passkey**. Windows Hello, Touch ID or your security key asks once to sign in, and once more for each approval. If there is no passkey yet, run `guildwise-runner approvals passkey add` on that computer (or use **Create your approval passkey** in the Guildwise app) and open the link it prints. A page opened at `127.0.0.1` cannot use a passkey: use the `localhost` address.
+
+**Or pair this browser with a command.** Click **Pair this browser**, copy the command, paste it in a terminal on that computer and type `yes`. This always works, also without the app and without a passkey.
 
 ## The command asks for a password {#command-password}
 
@@ -65,7 +69,7 @@ The link opens only in a browser on the same computer as the runner, and on Wind
 
 ## Approvals page could not start: another program uses port N {#approvals-port}
 
-Stop the other program, or run `guildwise-runner approvals port <new number>` on that computer and pair the browser again. The copy-paste commands keep working meanwhile.
+Stop the other program, or run `guildwise-runner approvals port <new number>` on that computer and pair the browser again. Moving the page also forgets the approval passkey: create it again with `guildwise-runner approvals passkey add`. The copy-paste commands keep working meanwhile.
 
 ## I still need help {#still-need-help}
 

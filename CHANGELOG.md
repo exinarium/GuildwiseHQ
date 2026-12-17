@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Approval passkey for Approvals on this computer: `guildwise-runner approvals passkey add|list|remove` creates a passkey (Windows Hello, Touch ID or a security key) kept only on that computer, and the page signs in and approves with it at `http://localhost:<port>`. Each approval is a touch bound to the exact item and version; refusing needs no second touch. Terminal pairing keeps working. The page now also answers on `localhost:<port>` (other host names are still refused), and moving the page's port forgets the approval passkey too.
+
 ## [1.12.2] - 2026-12-10
 
 ### Added

@@ -981,15 +981,21 @@ Each runner serves a local page for its instance (`guildwise-runner approvals ..
 guildwise-runner approvals pair <code>           # pair the browser that shows <code> (needs a terminal; asks "yes")
 guildwise-runner approvals devices               # the page address and the paired browsers (fingerprints)
 guildwise-runner approvals forget <fingerprint>  # or --all: unpair a browser
-guildwise-runner approvals port <new>            # move the page (1024-65535); forgets every browser
+guildwise-runner approvals port <new>            # move the page (1024-65535); forgets every browser and approval passkey
+guildwise-runner approvals passkey add [--json] [--name <text>]   # create the approval passkey of this computer (prints a link; --json: one state per line, for the Guildwise app)
+guildwise-runner approvals passkey list [--json] # the approval passkeys (id start, name, dates; never the key)
+guildwise-runner approvals passkey remove <id>   # or --all: it can no longer approve anything
 ```
+
+**Approval passkey (the usual way in).** During setup the Guildwise app (or `approvals passkey add`) creates a passkey on this computer (Windows Hello, Touch ID or a security key) and the page signs in with it at `http://localhost:<port>`. Terminal pairing below still works, also at the same time.
 
 Security in brief:
 
 - It listens on `127.0.0.1` (and `[::1]`) only. The first start picks a free port in 47600-47699 and stores it in `~/.config/aom-runner/window/port`; it is never re-picked.
 - Fail closed: if the port is taken the page does not start, the runner log says `approvals page not started: another program uses port N`, the Desk shows a notice and the commands keep working. `approvals port <new>` forgets all paired browsers first, then pair again.
-- Every request must have `Host: 127.0.0.1:<port>`; changes also need a matching `Origin`, same-origin and JSON. No CORS headers, no inline script, no external files.
+- Every request must have `Host: 127.0.0.1:<port>` or `Host: localhost:<port>` (any other host is refused with 421, so a rebinding page cannot reach it); changes also need an `Origin` equal to that same host, same-origin and JSON. The passkey routes (`/api/passkey/...`) answer only on `localhost`, because WebAuthn cannot run on an IP address (RP id `localhost`). No CORS headers, no inline script, no external files.
 - Pairing: the browser makes a key that cannot be exported (stored in the browser), the page shows a code and fingerprint, and `approvals pair <code>` on a terminal as the runner user moves the public key into `window/devices.json`. The code is not secret.
+- Approval passkey: `approvals passkey add` makes a one-time registration (10 minutes) and a link `http://localhost:<port>/#passkey-new=<token>`; the page creates the credential with the operating system and the runner checks it (client data, origin `http://localhost:<port>`, rpIdHash, user presence and verification, the credential id) and stores it in `window/passkeys.json`, sealed like `window/devices.json` (a file without a good seal trusts nothing). The credential is never sent to or stored by the server, and the server never verifies it. Signing in with the passkey makes a session of its own; each approval (and every change that widens something) then needs a fresh touch over a challenge bound to the instance, the port, the credential, a single-use nonce (2 minutes) and the exact change, including the item id and its version, so an assertion for one item cannot approve another. Refusing a held item needs no second touch. Audit lines of a passkey carry `device: passkey:<first 12 characters>` and `method: setup-passkey`. Moving the port, or `approvals passkey remove`, ends passkey sessions. The setup passkey is a different, local thing from the Desk passkeys below and does not widen what the Desk can approve.
 - Each visit signs a single-use challenge. The session token lives in runner memory only, lasts 30 minutes idle and ends when the runner restarts.
 - The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, the trust profile, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
 - Every change is a JSON line in `window/audit.log` (mode 600).

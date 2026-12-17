@@ -147,10 +147,19 @@ describe('binding [B1]', () => {
 });
 
 describe('every request', () => {
-  it('Host must be exactly 127.0.0.1:<port> (421 otherwise, localhost too)', async () => {
+  it('Host must be exactly 127.0.0.1:<port> or localhost:<port> (421 otherwise)', async () => {
     const e = await makeEnv();
     await up(e);
-    for (const host of [`localhost:${e.port}`, 'evil.example', `[::1]:${e.port}`, '127.0.0.1', `127.0.0.1:1`])
+    // localhost answers on purpose (GWP-249): WebAuthn cannot run on an IP address
+    expect((await http(e.port, '/', { headers: { host: `localhost:${e.port}` } })).status).toBe(200);
+    for (const host of [
+      `localhost:${e.port + 1}`,
+      'localhost',
+      'evil.example',
+      `[::1]:${e.port}`,
+      '127.0.0.1',
+      `127.0.0.1:1`,
+    ])
       expect((await http(e.port, '/', { headers: { host } })).status, host).toBe(421);
     expect(
       (await http(e.port, '/api/challenge', { headers: { host: `evil.example:${e.port}` } })).status,
@@ -918,6 +927,8 @@ describe('header', () => {
       warn: true,
       serverHost: 'uat.example.com',
       port: uat.port,
+      approvalPasskey: false,
+      passkeyHost: `http://localhost:${uat.port}`,
     });
     expect((await http(prod.port, '/api/hello')).json()).toMatchObject({ instance: 'prod', warn: false });
     expect((await http(single.port, '/api/hello')).json()).toMatchObject({
@@ -936,7 +947,7 @@ describe('approvals CLI', () => {
     const program = new Command();
     registerApprovalsCommands(program);
     const a = program.commands.find((c) => c.name() === 'approvals');
-    expect(a?.commands.map((c) => c.name())).toEqual(['pair', 'devices', 'forget', 'port']);
+    expect(a?.commands.map((c) => c.name())).toEqual(['pair', 'devices', 'forget', 'passkey', 'port']);
 
     const e = await makeEnv();
     await up(e);
