@@ -342,6 +342,16 @@ export function acceptStandard(c: Choices): Choices {
   return next;
 }
 
+/**
+ * A6: a preset as today's terminal path makes it. Balanced is the typed Standard acceptance; Strict is Enter on a Strict
+ * policy (nothing changes) or item 0 narrowed from Standard. There is no third value and no default.
+ */
+export function presetChoices(c: Choices, preset: 'balanced' | 'strict'): Choices {
+  if (preset === 'balanced') return acceptStandard(c);
+  if (preset === 'strict') return c.trustProfile === 'standard' ? chooseStrict(c) : c;
+  throw new SetupError('choose Balanced or Strict');
+}
+
 /** The rows `chooseStrict` would put back to what they showed before the Standard acceptance (helpers, then '7'). */
 export function standardPresetRows(c: Choices): string[] {
   const p = c.standardPreset;
