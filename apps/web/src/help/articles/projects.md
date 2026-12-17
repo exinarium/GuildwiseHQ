@@ -44,7 +44,7 @@ If Ada cannot reach your computer (it is offline, or the Guildwise app on it nee
 3. **Install the tools**: the tools of the plan, as your trusted list and tool policy allow. A ticked tool that was not installed fails the step (on your computer).
 4. **Create the starter app**: the starter's create command (on your computer).
 5. **Save the first version**: one first commit, made as your **Commit as** name (on your computer).
-6. **Start a test copy**: the starter app runs on your computer; only you can open it.
+6. **Start a test copy**: the starter app runs on your computer; only you can open it, at its own address (see [The address of a test copy](#test-copy-address)).
 7. **Hire the team**: the crew of the plan (done by Guildwise).
 8. **Hand over to the analyst**: the analyst writes the first cards of the plan (done by Guildwise).
 
@@ -59,6 +59,16 @@ Leave the page if you like (**Save and close**): the job keeps going, and Home s
 - **Ask Atlas to look**: sends the failure to the DevOps engineer; you get a Desk note.
 
 When every line is done or skipped, the page shows **{name} is running** with **Open the project**, and the Home card goes away. A project made this way never gets the empty-repository Desk item, because the job makes the first commit itself.
+
+## The address of a test copy {#test-copy-address}
+
+A running test copy gets a web address that **only you, the owner of the organization, can open**: the starter app of a project, and the test copy of each card. It works from your phone on a mobile network too, not only on the same network as your computer.
+
+- **Where you see it.** On the page that ends **Start the project** (the preview of the starter app), at the top of the project's board page, and on a card's Desk item (**Test copy**, **Open it**, **Try the change**). Each has a **Copy** button next to the address.
+- **Who can open it.** Opening the address asks you to sign in to Guildwise, the same sign-in you use on your phone. Anyone else (another member, a signed-out visitor, someone you forwarded the link to) sees "Only the owner of this organization can open this test copy." and never any part of the copy. Knowing the address does not open it.
+- **What it shows.** The copy runs on your computer; Guildwise passes the page through and keeps none of it. Your computer must be on and the Guildwise app on it running.
+- **The states.** While the copy starts, the address is shown greyed with **Start a test copy** and "Runs on {computer}, only you can open it". When it runs, the address is a link. If it cannot, the screen says why in plain words: the copy did not start (with the reason; the starter offers **Try again**), the computer is offline, the Guildwise app on it is too old to give an address (update it), the copy has no web page, it did not start within 20 minutes, or this Guildwise server has no address for test copies yet (the person who runs the server switches it on).
+- **When it stops.** The address stops showing the copy as soon as the copy stops or is removed, for everyone including you ("This test copy is not running."). A card keeps the same address for its next test copy.
 
 ## PR-only repositories {#pr-only-repositories}
 

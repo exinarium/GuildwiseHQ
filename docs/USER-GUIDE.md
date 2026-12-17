@@ -648,6 +648,10 @@ it is finished.
 | 7 | Hire the team | The crew of the plan is hired. | Guildwise |
 | 8 | Hand over to the analyst | The analyst writes the first cards of the plan. | Guildwise |
 
+The test copy of the starter gets a web address that only you, the owner, can open, also from your phone. It shows as a
+preview on the **{name} is running** page, at the top of the project's board page, and (for a card's test copy) on the
+card's Desk item. See the help article **Projects**, "The address of a test copy", for the states and what to do when it fails.
+
 The steps run in this order, one at a time. Steps that do not apply to a project (a project with no code, code that
 already exists, an empty starter, no tools ticked) show **Not needed for this project.** and never need you. Nothing
 sign-in related is stored by Guildwise: your computer does the work with its own sign-ins. When a tool needs your yes,

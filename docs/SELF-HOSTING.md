@@ -356,6 +356,24 @@ trusting every hop. At startup the log has a `trusted proxy` line that shows wha
 If every visitor seems to share one address (limits trigger for everyone, the logs show only the proxy's address), the
 proxy is not trusted: set `AOM_TRUST_PROXY` to its address or network.
 
+### Test copy addresses
+
+Owner-only web addresses for a running copy (the starter app of a new project, and a card's test copy) are served by the Guildwise server on a **separate domain** and relayed to the copy on the owner's computer. It is off until you set `AOM_COPY_DOMAIN`; without it copies still run, and the address shows "This Guildwise server has no address for test copies yet".
+
+| Variable | Meaning |
+| --- | --- |
+| `AOM_COPY_DOMAIN` | The domain copies are served on, for example `guildwise.run`. Each copy gets one label under it (`paw-12-sams-pc-7xq2.guildwise.run`). |
+| `AOM_COPY_PORT` | The port of the copy listener (default 4601), separate from the app's. Put your reverse proxy in front of it for `*.<domain>`. |
+| `AOM_COPY_SCHEME` | `https` (default). `http` is accepted only for a `.localhost` domain (local development). |
+| `AOM_COPY_MAX_PIPES` | Most connections to computers at once (default 256); over it a copy answers 503 and retries. |
+
+- **A domain of its own.** Copies are code the team wrote; they must not share cookies with the app. The server refuses to start when `AOM_COPY_DOMAIN` is the app's host, a parent or child of it, or shares its last two labels. Use a different registrable domain.
+- **DNS:** a wildcard record `*.<domain>` to the server.
+- **TLS, option 1:** a wildcard certificate for `*.<domain>` (DNS-01). It keeps copy names out of the public Certificate Transparency logs.
+- **TLS, option 2:** on-demand certificates (for example Caddy `on_demand_tls`). Simpler, but every copy host name appears in public logs.
+- **Proxy:** send `*.<domain>` to `AOM_COPY_PORT` and leave the app's site as it is. Keep WebSocket upgrades on (live reload). The default `deploy/Caddyfile` is not changed; add a site block such as `*.guildwise.run { reverse_proxy app:4601 }`.
+- **Who can open an address:** the organization's owner, signed in to Guildwise, checked on every request. The runner needs the `copy-address:1` capability (this version of the Guildwise app); older apps show "too old to give the test copy an address".
+
 ## 8. Upgrades
 
 Back up first (section 9), then:
