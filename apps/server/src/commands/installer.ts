@@ -45,7 +45,7 @@ export async function createInstallerSession(
   // Starting over (another system, a new command) retires the earlier unused sessions and their codes.
   const prior = await ctx.pool.query(
     `SELECT i.id, i.pairing_code_id FROM installer_sessions i JOIN pairing_codes c ON c.id = i.pairing_code_id
-      WHERE i.user_id=$1 AND c.used_at IS NULL AND c.expires_at > $2`,
+      WHERE i.user_id=$1 AND i.channel='script' AND c.used_at IS NULL AND c.expires_at > $2`,
     [user.id, now],
   );
   const code = await createPairingCode(ctx, user, {
@@ -103,10 +103,12 @@ export function installerSessionState(s: Row, doctorLines: number, now: Date): I
 export async function installerStatus(ctx: Ctx, userId: string, id: string): Promise<InstallerStatus> {
   const s = await one(
     ctx.pool,
-    `SELECT i.*, c.used_at, c.workstation_id, w.name AS workstation_name
+    `SELECT i.*, COALESCE(c.used_at, f.used_at) AS used_at, COALESCE(c.workstation_id, f.workstation_id) AS workstation_id,
+            w.name AS workstation_name, (w.connected AND w.status = 'active') AS workstation_connected
        FROM installer_sessions i
        LEFT JOIN pairing_codes c ON c.id = i.pairing_code_id
-       LEFT JOIN workstations w ON w.id = c.workstation_id
+       LEFT JOIN pairing_codes f ON f.id = i.fallback_code_id
+       LEFT JOIN workstations w ON w.id = COALESCE(c.workstation_id, f.workstation_id)
       WHERE i.id=$1 AND i.user_id=$2`,
     [id, userId],
   );
@@ -127,6 +129,9 @@ export async function installerStatus(ctx: Ctx, userId: string, id: string): Pro
     workstationName: s.workstation_name ?? null,
     steps,
     doctor,
+    channel: s.channel === 'desktop' ? 'desktop' : 'script',
+    downloadedAt: iso(s.downloaded_at ?? null),
+    workstationConnected: s.workstation_connected === true,
   };
 }
 
@@ -142,7 +147,7 @@ export async function installerScript(
     `SELECT i.id, i.workstation_name, i.expires_at, i.created_at, c.expires_at AS code_expires_at, c.id AS code_id,
             COALESCE(u.git_expert, false) AS expert
        FROM installer_sessions i JOIN pairing_codes c ON c.id = i.pairing_code_id JOIN users u ON u.id = i.user_id
-      WHERE i.token_hash=$1 AND i.expires_at > $2`,
+      WHERE i.token_hash=$1 AND i.channel='script' AND i.expires_at > $2`,
     [sha256Hex(token), now],
   );
   if (!s) return null;
@@ -185,6 +190,45 @@ export async function installerScript(
 }
 
 /**
+ * The installer the desktop app runs (`GET /install/app/:file`): the same templates with no pairing code and no session
+ * token, so nothing in it is a secret and it reports progress only to the app's own file (`--app`). The app passes the
+ * person's code with `--pairing-code` when it has one.
+ */
+export async function appInstallerScript(
+  ctx: Ctx,
+  kind: ScriptKind,
+): Promise<{ text: string; fileName: string }> {
+  const now = ctx.clock.now();
+  const release = await latestRelease(ctx.config);
+  const requireSignedRunners = await securitySetting(ctx, 'requireSignedRunners');
+  const releasePubkey =
+    ctx.config.runnerReleasePubkey ??
+    (isPlaceholderReleaseKey(OFFICIAL_RUNNER_RELEASE_PUBKEY) ? null : OFFICIAL_RUNNER_RELEASE_PUBKEY);
+  const params = {
+    serverUrl: ctx.config.publicOrigin,
+    pairingCode: '',
+    sessionToken: '',
+    workstationName: '',
+    release: release ? { version: release.version, sha256: release.sha256 } : null,
+    expiresAt: now,
+    generatedAt: now,
+    requireSignedRunners,
+    releasePubkey,
+  };
+  const origin = ctx.config.publicOrigin;
+  if (kind === 'windows')
+    return {
+      text: renderPowerShell({
+        ...params,
+        scriptUrl: `${origin}/install/app/windows.ps1`,
+        linuxScriptUrl: `${origin}/install/app/linux.sh`,
+      }),
+      fileName: scriptFileName('windows'),
+    };
+  return { text: renderBash(kind, params), fileName: scriptFileName(kind) };
+}
+
+/**
  * Only the hash of a pairing code is stored, so the code in a script is minted when the script is fetched: the session's
  * code row gets a fresh code (same expiry), and only the latest fetched copy of the script can pair. A code that was
  * already used stays used: the script is still served (a re-run upgrades or repairs a paired machine) with a code that
@@ -194,7 +238,7 @@ async function mintCode(ctx: Ctx, codeId: string, expiresAt: Date): Promise<stri
   const code = generatePairingCode();
   const n = await exec(
     ctx.pool,
-    `UPDATE pairing_codes SET code_hash=$2, expires_at=$3, attempts=0 WHERE id=$1 AND used_at IS NULL`,
+    `UPDATE pairing_codes SET code_hash=$2, expires_at=$3, attempts=0 WHERE id=$1 AND kind='code' AND used_at IS NULL`,
     [codeId, sha256Hex(normalizePairingCode(code)), expiresAt],
   );
   return n > 0 ? code : 'USED-CODE';

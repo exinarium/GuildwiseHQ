@@ -60,6 +60,7 @@ import { one, rows } from './db/sql.ts';
 import { CiSourceReadHub } from './delivery/ci-import.ts';
 import { CiLogHub } from './delivery/ci-log.ts';
 import { CommitProbeHub } from './delivery/commit-probe.ts';
+import { createDecisionDeviceInterceptor, deviceHint, withDecisionDevice } from './desk/decision-device.ts';
 import { LogRing } from './diagnostics/log-ring.ts';
 import { Dispatcher } from './dispatcher/dispatcher.ts';
 import { Reaper } from './dispatcher/reaper.ts';
@@ -105,6 +106,7 @@ import { delegationRoutes } from './routes/delegation.ts';
 import { deliveryRoutes } from './routes/delivery.ts';
 import { designerRoutes } from './routes/designer.ts';
 import { deskRoutes } from './routes/desk.ts';
+import { deviceRoutes } from './routes/devices.ts';
 import { devopsRoutes } from './routes/devops.ts';
 import { devopsAuditRoutes } from './routes/devops-audit.ts';
 import { digestRoutes } from './routes/digests.ts';
@@ -276,6 +278,8 @@ export function redactUrl(url: string): string {
         '$1[redacted]',
       )
       .replace(/(\/(?:reset-password|verify-email)\/)[^/?#\s]+/gi, '$1[redacted]')
+      // the terminal installer's short-lived session token (the desktop app's `/install/app/<file>` holds none)
+      .replace(/(\/install\/)(?!app\/)[^/?#\s]+/gi, '$1[redacted]')
       .replace(/([?&](?:token|code|invite|pairing[_-]?code)=)[^&#\s]*/gi, '$1[redacted]')
       // the signed links of the render job API (R16): the signature and its expiry
       .replace(/([?&](?:sig|exp)=)[^&#\s]*/gi, '$1[redacted]')
@@ -393,6 +397,10 @@ export const LOG_REDACT = {
     'req.body.new',
     'req.body.code',
     'req.body.token',
+    // a desktop download link's one-time token (`gwpl_…`)
+    'req.body.linkToken',
+    '*.linkToken',
+    'body.linkToken',
     'req.body.secret',
     'req.body.apiKey',
     'req.headers.authorization',
@@ -478,6 +486,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   store.intercept(createOrgStatusInterceptor(ctx));
   // Prices are stamped on shift events when they are appended, so a price-table change never reprices history on rebuild.
   store.intercept(createCostStampInterceptor());
+  // The coarse device a person decided a Desk item on (never the user-agent or address).
+  store.intercept(createDecisionDeviceInterceptor());
   // Backlog items linked to a card drop when it finishes (and are unlinked when it is cancelled), whichever path ended it.
   store.react(createBacklogLinkReactor(ctx));
   store.react(createDevopsClosedReactor(ctx));
@@ -563,6 +573,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cookie);
   if (config.rateLimit) await app.register(rateLimit, { global: false, hook: 'preHandler' });
 
+  // Each request runs with its coarse device class, so the Desk decisions it makes record where they were made.
+  app.addHook('onRequest', (req, _reply, done) => withDecisionDevice(deviceHint(req.headers), done));
   app.addHook('onRequest', async (req) => {
     checkOrigin(config, req, originExempt);
     checkContentType(req, formPostPaths);
@@ -688,6 +700,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(setupChecklistRoutes(ctx));
   await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
+  await app.register(deviceRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(formRoutes(ctx));
   await app.register(publicFormAdminRoutes(ctx));

@@ -223,6 +223,15 @@ async function hubFacts(ctx: Ctx, userId: string, orgId: string): Promise<SetupH
     ctx.pool,
     `SELECT r.remote_url_normalized AS n FROM project_repos r JOIN projects p ON p.id = r.project_id
       WHERE p.org_id=$1 AND p.kind <> 'interest' AND p.status = 'active' AND r.removed_at IS NULL
+        AND r.local_workstation_id IS NULL
+      ORDER BY p.created_at LIMIT 1`,
+    [orgId],
+  );
+  // Code kept on a computer is not a host repository: it marks the code step done "on {computer}".
+  const local = await one<{ name: string }>(
+    ctx.pool,
+    `SELECT w.name FROM project_repos r JOIN projects p ON p.id = r.project_id JOIN workstations w ON w.id = r.local_workstation_id
+      WHERE p.org_id=$1 AND p.kind <> 'interest' AND p.status = 'active' AND r.removed_at IS NULL
       ORDER BY p.created_at LIMIT 1`,
     [orgId],
   );
@@ -243,6 +252,7 @@ async function hubFacts(ctx: Ctx, userId: string, orgId: string): Promise<SetupH
     project: project ?? null,
     agentsHired: agents?.n ?? 0,
     repository: repo ? splitRemote(repo.n) : null,
+    localCodeOn: local?.name ?? null,
     devices,
     pushEnabled,
   };

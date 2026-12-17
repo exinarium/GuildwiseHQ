@@ -62,6 +62,7 @@ import {
   type IntegrationKindId,
   type IpcRpcResponse,
   isKeyScope,
+  LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
   MAX_TOOLS_REPORTED,
   type McpAuthState,
@@ -296,6 +297,7 @@ import {
   resolveCommitIdentity,
   setGitHubIdentity,
 } from './git/identity.ts';
+import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
 import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
@@ -379,6 +381,8 @@ import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
 import { RepoCloner } from './repo/clone.ts';
 import { RepoCreator } from './repo/create.ts';
+import { LocalRepoCreator } from './repo/local.ts';
+import { RepoMover } from './repo/move.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
@@ -669,6 +673,8 @@ export class Runner {
   private readonly outboundDelivery: OutboundDelivery;
   private readonly journeyWebhook: JourneyWebhookCaller;
   readonly repoCreator: RepoCreator;
+  readonly localRepoCreator: LocalRepoCreator;
+  readonly repoMover: RepoMover;
   readonly repoCloner: RepoCloner;
   /** The project graph: indexes repositories into the project vault and answers `aom graph` (docs/design/project-graphs.md). */
   readonly graph: GraphService;
@@ -1485,6 +1491,19 @@ export class Runner {
       repoRoots: () => this.opts.config.repoRoots,
     });
     this.outbound = new OutboundExecutor({ dir: this.paths.outbound, adapters: this.external });
+    setLocalOriginsRoot(this.paths.root);
+    this.localRepoCreator = new LocalRepoCreator({
+      dir: this.paths.outbound,
+      repoRoots: () => this.opts.config.repoRoots,
+      afterClone: () => this.rescan(),
+    });
+    this.repoMover = new RepoMover({
+      dir: this.paths.outbound,
+      dataDir: this.paths.root,
+      findRepo: (n) => this.findRepo(n),
+      afterMove: () => this.rescan(),
+      ...(process.env.AOM_GH_BIN ? { ghBin: process.env.AOM_GH_BIN } : {}),
+    });
     this.repoCreator = new RepoCreator({
       dir: this.paths.outbound,
       repoRoots: () => this.opts.config.repoRoots,
@@ -2879,6 +2898,7 @@ export class Runner {
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
         RELEASE_SHIP_CAPABILITY,
+        LOCAL_REPO_CAPABILITY,
         RELEASE_REF_CLEANUP_CAPABILITY,
         // The runner runs the project's confirmed checks (lint, format, typecheck) at `aom handoff`
         CHECKS_CAPABILITY,
@@ -6188,6 +6208,13 @@ export class Runner {
       } else if (command === 'repo.create') {
         // Failures are answered as `ok:true, result.ok:false`: the server puts them on the desk.
         done(true, await this.repoCreator.run(CommandPayloadSchemas['repo.create'].parse(payload)));
+      } else if (command === 'repo.create_local') {
+        done(
+          true,
+          await this.localRepoCreator.run(CommandPayloadSchemas['repo.create_local'].parse(payload)),
+        );
+      } else if (command === 'repo.move_to_host') {
+        done(true, await this.repoMover.run(CommandPayloadSchemas['repo.move_to_host'].parse(payload)));
       } else if (command === 'repo.clone') {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
         const p = CommandPayloadSchemas['repo.clone'].parse(payload);

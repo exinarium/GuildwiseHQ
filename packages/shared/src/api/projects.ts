@@ -51,6 +51,23 @@ import { IsoTime } from './common.ts';
 import { BudgetDtoSchema } from './costs.ts';
 import { RepoSyncDtoSchema } from './workstations.ts';
 
+export const REPO_MOVE_STATUS = [
+  'waiting_for_host',
+  'waiting_for_team',
+  'moving',
+  'moved',
+  'failed',
+] as const;
+export type RepoMoveStatus = (typeof REPO_MOVE_STATUS)[number];
+export const RepoMoveDtoSchema = z.object({
+  id: z.uuid(),
+  status: z.enum(REPO_MOVE_STATUS),
+  error: z.string().nullable(),
+  targetName: z.string().nullable(),
+  at: z.string(),
+});
+export type RepoMoveDto = z.infer<typeof RepoMoveDtoSchema>;
+
 export const ProjectRepoDtoSchema = z.object({
   id: z.uuid(),
   projectId: z.uuid(),
@@ -66,6 +83,10 @@ export const ProjectRepoDtoSchema = z.object({
   accessMethod: GitAccessMethodSchema.nullable().optional(),
   /** PR-only review: open pull requests of this repository are recorded for review and no card is built for them. */
   prOnly: z.boolean().optional(),
+  /** Set when the code is kept on a computer (no git host): which computer holds it. Null/absent: a hosted repository. */
+  local: z.object({ workstationId: z.uuid(), workstationName: z.string() }).nullable().optional(),
+  /** The latest move to a git host, when one was asked for. */
+  move: RepoMoveDtoSchema.nullable().optional(),
   /** The repository's "Sign off commits (DCO)" override: null = inherit the project value. */
   signOff: SignOffOverrideSchema.optional(),
   /** The "Sign off commits (DCO)" value in effect for this repository (override, else the project value). */
@@ -495,6 +516,9 @@ export const ProjectDetailResponseSchema = z.object({
 });
 export type ProjectDetailResponse = z.infer<typeof ProjectDetailResponseSchema>;
 
+export const LocalCodeSchema = z.object({ kind: z.literal('local'), workstationId: z.uuid() }).strict();
+export type LocalCode = z.infer<typeof LocalCodeSchema>;
+
 export const CreateProjectRequestSchema = z.object({
   key: ProjectKeySchema,
   name: z.string().min(1).max(120),
@@ -509,8 +533,24 @@ export const CreateProjectRequestSchema = z.object({
    * stop on `no_commit_identity`. Absent: the clone's or the workstation's git identity (Project settings > Commit as).
    */
   commitAs: CommitAsSchema.optional(),
+  /**
+   * "Keep it on {computer} for now": the code starts in a git repository on that computer, made by its runner. Strict:
+   * no URL or credential can ride along. Absent: unchanged.
+   */
+  code: LocalCodeSchema.optional(),
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>;
+
+/** `POST /api/projects/:id/repos/:repoId/move-to-host` (project owner, or an organization Owner or Admin). */
+export const MoveRepoToHostRequestSchema = z
+  .object({
+    provider: z.literal('github'),
+    /** `owner/repo` or a bare name (the computer's default owner is filled in by its runner). */
+    name: z.string().min(1).max(200).optional(),
+    visibility: z.enum(['private', 'public']).default('private'),
+  })
+  .strict();
+export type MoveRepoToHostRequest = z.infer<typeof MoveRepoToHostRequestSchema>;
 
 /** `POST /api/projects/:id/repos/:repoId/initial-commit` (project owner): the first commit of an empty repository. */
 export const InitialCommitRequestSchema = z.object({ workstationId: z.uuid() });

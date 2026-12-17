@@ -22,6 +22,8 @@ The runner on each workstation:
 
 First choose **where your agents should run**: **My computer** (below), **A VPS (SSH)** or **GitHub Codespaces**. The last two are explained in [Cloud workstations](/help/cloud-workstations).
 
+On **My computer**, when this server offers it, the page first shows **Guildwise for Windows / macOS / Linux**: the [Guildwise app](#desktop-app) sets the computer up with buttons and connects it from its download link, so you copy no code. The terminal installer below it works as before.
+
 1. Go to **Workstations** (sidebar: Organization) and click **Add a workstation** (or the button in the middle if the list is empty).
 2. **Pick the system**: Windows, Linux or macOS. The page guesses from your browser; change it if needed. Optionally type a name for the workstation.
 3. **Read the steps and click Copy command**: the command contains a link (works 30 minutes) and a pairing code (one time only). It never contains a password. You can also read the whole script first with **Download the script**. If 30 minutes pass, choose your system again for a new one.
@@ -57,6 +59,50 @@ See the installer's help links for your system's commands. On Windows, install t
 While the installer runs, this page lists the health checks as they finish: Node, git, Claude, the sandbox, Docker, yt-dlp, your repositories and server connectivity. Each shows **ok**, **warn** or **fail**. A **fail** means something is missing or broken and the line says what. A **warn** (Docker, yt-dlp) is optional.
 
 Afterwards, a workstation's card on the **Workstations** page shows its name and runner version, whether it is **Connected** or **Offline**, and an **Unpair** button. Click the name to expand it: its runtimes (with a sandbox warning if one cannot sandbox agents), how many shifts are running, its repositories, its git hosts and the DevOps engineer panel. To run the checks again, run `guildwise-runner doctor` on that computer.
+
+## The Guildwise app {#desktop-app}
+
+The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal. The runner still does all the work; the app only shows what it needs and runs its fixes.
+
+- **The setup list.** The window, **Guildwise setup**, shows six lines: check this computer, keep the agents separate, build the agents' private space, choose how careful to be, create your approval passkey and connect to your organization, each with a short sentence on what it is for. Each line shows whether it is ok, running, needs you, failed or waiting; before the first check it says **Not checked yet.** Open a line to see the checks under it. Everything else the runner checks is under **More checks**. These are the same checks `guildwise-runner doctor` and the terminal installer run.
+- **Fix and Fix all.** A line that is not green and has a fix shows **Fix**. **Fix all** runs every fix at once. Fixes that need administrator rights are collected and run behind **one** system prompt (UAC on Windows, your password on macOS, the system's own prompt on Linux); the others run without a prompt. After a fix the line is checked again. If you cancel the prompt, the lines say **Administrator rights were not given.** and nothing that needed them was changed: press **Try again as administrator**. A fix that fails shows why, with **Try again**.
+- **Setting up.** On a computer without the runner, **Set up this computer** installs it behind one system prompt, starts it and checks the list.
+- **Start, Stop and Restart.** The window shows whether the runner is running, stopped or could not start, with **Start**, **Stop** and **Restart**. Each asks the system prompt once, because the runner runs as its own account.
+- **Tray and menu bar.** The app sits in the system tray (Windows, Linux) or the menu bar (macOS). Its item shows the runner's state and has **Open**, **Start** or **Stop**, **Restart to update** when an update is ready, and **Quit**. Closing the window keeps the app there. Some Linux desktops (GNOME without the AppIndicator extension) show no tray.
+- **Connecting.** Under **Connect to your organization**, enter the server address and the **Pairing code** from the **Workstations** page, then **Connect**. The page then shows the computer connected. You can also connect from the download link instead (below).
+- **Connecting from the download link.** On **Add a workstation**, press **Download and open**. The download is tied to your sign-in: it carries a one-time link that works **30 minutes** and **once**. Open the downloaded file, then press **Open the Guildwise app** on the page; the browser asks once whether to open Guildwise. The app fills in the server, sets up the computer behind one system prompt when it is not set up yet, and connects. The page waits ("Waiting for the Guildwise app"; "This page follows along; you can close it.") and shows **{computer} is connected** and **Online** as soon as the computer connects, without a reload. The link itself is never shown on the page or in the app.
+- **When the link does not work.** A link that was already used, is older than 30 minutes, or comes from an earlier download (each **Download and open** makes a new link and stops the old one) shows "This download link was already used." or "This download link is older than 30 minutes." in the app. Type the code the page shows under the waiting steps ("No link? Type this code in the app: XXXX-XXXX") into **Pairing code** instead; it works for the same 30 minutes, and only one of the two can connect. **Download again** on the page makes a new link and code. An app that is already connected ignores links, and a link to a server the app does not know asks "Connect this computer to …?" first.
+- **Connected.** When every line passes, the window says **<computer> is connected** and **Online**. Until the choice of how careful to be comes to the app, that line waits and the installer's safest setting applies.
+
+The terminal installer keeps working as before.
+
+### Downloads per system {#desktop-downloads}
+
+The page offers the download for the system it thinks your computer runs; **Not this computer's system?** switches to another one.
+
+- **Windows**: an installer, `Guildwise-Setup-<version>-x64.exe`. It installs for you only, so it asks no administrator question of its own.
+- **macOS**: a disk image, `Guildwise-<version>-universal.dmg`, for Intel and Apple silicon. Open it and drag **Guildwise** to **Applications**.
+- **Linux**: a `.deb` (Ubuntu, Debian) or a `.rpm` (Fedora), for x64 or Arm; choose under the button. Double-click it to open your software centre, or install it with your package manager. Arch and other systems use the terminal installer.
+
+Under the button the page shows the file's **SHA-256** (copy it to compare with `sha256sum <file>`); every file's checksum is also in `SHA256SUMS` on the server. A download marked "a test build that is not signed" comes from a server that offers an unsigned test build: use it only when you know you are testing.
+
+### The system prompt {#desktop-system-prompt}
+
+Setting the computer up needs administrator rights once; the app asks with the system's own prompt and never with a window of its own.
+
+- **Windows**: the user account control prompt, with **Guildwise** as the verified publisher. A brand-new version may first show "Windows protected your PC" until Windows knows it; **More info** shows the publisher **Guildwise**, then **Run anyway**.
+- **macOS**: on first open, macOS confirms that you want to open an app downloaded from the internet. Then "Guildwise wants to make changes." asks for your password once.
+- **Linux**: installing the package asks for your password; then the system's prompt asks once more when the app sets the computer up.
+
+Approve it once and the app sets everything up and connects.
+
+### How the app updates {#desktop-updates}
+
+The app keeps itself up to date. A few minutes after it starts and then about every 6 hours it asks the server which app version is current. A newer one is downloaded and **checked before anything is installed**: the release must carry the Guildwise signature, the file must match its checksum, and on Windows and macOS it must be signed by the same publisher as the app you run. An update that fails any of these is refused ("An update was refused."): it is deleted and the app keeps running the version you have.
+
+When an update is ready the window says "An update is ready." and the tray has **Restart to update**. Press **Restart now** (on Linux **Install now**, which asks for your password once), or leave it: after a day the app installs it by itself while its window is closed and nothing is running. Afterwards the window says "Updated to {version} on {date}." for a week. When the platform administrator pauses updates, the pause covers the app too. On Linux the app updates itself only when it was installed from the `.deb` or `.rpm`.
+
+**The app does not update the runner.** The runner updates itself, as before ([Runner updates](#runner-updates)).
 
 ## Shifts at once {#shifts-at-once}
 
@@ -130,6 +176,24 @@ A personal access token for one organization and `az login` (also `az login --se
 
 A **plain git** server needs no connection, but no pull request is opened: the branch is pushed and the desk tells you to open the request yourself. If a project's main or working branch is protected on the host, finished work arrives as a pull request instead of being pushed directly (see [Testing and finalization](/help/testing-and-finalization#finalization)).
 
+## Keep the code on this computer {#local-code}
+
+You do not need a GitHub account to start. When you create a code project and no git host is connected, **Code lives in** offers **Keep it on {computer} for now**. Your computer makes a git repository for the project and keeps it in a private folder of the runner; the team works on it exactly as it would on a hosted repository, and no terminal step is needed.
+
+What it limits:
+
+- One computer holds the code. Agents hired on other computers do not get this project's cards.
+- There are no pull requests. Finished work is merged after review and test, and the project shows "Pull requests are not available until you connect a git host" where a pull request would be.
+- Uninstalling the runner removes its private copy, but the clone in your repository folder still holds every commit.
+
+To connect GitHub later, open the project's repositories and press **Connect GitHub**. If GitHub is not connected on that computer yet, you are sent to its Git hosts to sign in; sign in on the computer that holds the code. Then:
+
+1. The runner creates an empty private repository under your default owner, which counts as one Guildwise created, so **Only repositories Guildwise creates** allows it.
+2. It pushes every branch and every tag, including the branches of cards that are still open. Nothing is forced.
+3. When the host has exactly what the computer has, the project switches to the GitHub repository. Cards that were waiting pause while this happens and carry on afterwards; nobody has to create them again.
+
+If something fails, for example a repository of that name already has commits, the project stays on this computer with all its history, shows the reason the host gave and offers **Try again**.
+
 ## Runner updates {#runner-updates}
 
 The runner on a workstation keeps itself up to date. A few minutes after it starts, and then once a day, it asks the server which runner version is current. When a newer one exists it downloads it, checks that the file is intact, and waits until no agent is working on that workstation before it restarts into the new version. It never cuts a running job short. If the workstation stays busy for a very long time (about six hours) it updates anyway.
@@ -145,7 +209,7 @@ The runner version is shown under the workstation's name. When there is somethin
 
 Every update is checked before it is installed: the runner verifies the signature on the release and never installs, or rolls back to, a version below its floor (the lowest version Guildwise 1.10.0 accepts). On a self-hosted server with **Only signed runners** off, runners from before 1.10.0 keep working and, with automatic updates on, move to the runner that ships with Guildwise 1.10.0 by themselves, normally within about a day. The new runner then starts in "setup pending": sandboxed card shifts keep running, but DevOps, deploys and other steps outside the sandbox wait until you run `guildwise-runner setup` once on that machine (see [Setting local permissions](#local-permissions)). With **Only signed runners** on, an old runner cannot update itself; it must be reinstalled (see [Reinstalling a runner](#reinstall)).
 
-You do not need to do anything else. Running the install command again still upgrades a runner at any time. To switch automatic updates off on one computer, set `AOM_RUNNER_AUTO_UPDATE=0` for the runner.
+The Guildwise app does not update the runner; the runner updates itself. You do not need to do anything else. Running the install command again still upgrades a runner at any time. To switch automatic updates off on one computer, set `AOM_RUNNER_AUTO_UPDATE=0` for the runner.
 
 **Check for updates.** Next to the runner version on the workstation card, **Check for updates** asks the runner to run its update check now instead of waiting for its timer. The usual rules still apply: it downloads and checks the new version, and waits until no agent is working before it restarts. The runner's answer appears beside the button. The button is disabled when the workstation is offline, or when its runner is too old to report updates.
 

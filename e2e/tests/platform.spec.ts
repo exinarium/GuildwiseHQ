@@ -14,7 +14,7 @@ test('the platform administrator is held at the two-factor setup, then lands in 
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
   // no work shell: the setup comes first
   await page.getByLabel('Your password').fill(SUPER.password);
@@ -41,7 +41,7 @@ test('signing in again needs a code; a wrong one is refused', async ({ page }) =
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill('000000');
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page.getByRole('alert').first()).toBeVisible();
@@ -58,7 +58,7 @@ test('invites a new organization, the invitee starts it, and the platform suspen
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);
@@ -124,7 +124,7 @@ test('an invitee starts an organization with the Business view as default: deliv
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);
@@ -207,7 +207,7 @@ test('the Videos tab shows each video worker version and flags an older or unver
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);

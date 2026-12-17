@@ -19,10 +19,13 @@ export const NO_PAGE_HELP = [
   '/forgot-password',
   '/reset-password/:token',
   '/recover-2fa',
+  '/pair',
 ];
 
 /** Routes that show another route's page (the Help centre's articles and glossary): they use its help. */
 export const PAGE_HELP_ALIAS: Record<string, string> = {
+  '/desk/:id': '/desk',
+  '/desk/history': '/desk',
   '/journeys/:id': '/journeys',
   '/journeys/instances/:id': '/journeys',
   '/workstations/:id/integrations': '/integrations',
@@ -30,7 +33,6 @@ export const PAGE_HELP_ALIAS: Record<string, string> = {
   '/settings/computers': '/settings',
   '/settings/ai': '/settings',
   '/settings/code': '/settings',
-  '/settings/devices': '/settings',
   '/settings/more': '/settings',
   '/ceo-chat/:threadId': '/ceo-chat',
   '/help/glossary': '/help',

@@ -1,0 +1,116 @@
+import {
+  APP_API_PREFIX,
+  type AppChecks,
+  AppChecksSchema,
+  type AppLinkFile,
+  AppLinkFileSchema,
+  type AppStatus,
+  AppStatusSchema,
+  type FixJob,
+  FixJobSchema,
+  type FixResult,
+  type LinkPairRequest,
+  type PairRequest,
+  type PairResult,
+  PairResultSchema,
+} from '@aom/shared';
+import { z } from 'zod';
+import type { OsKind } from './elevate.ts';
+
+/** Where `guildwise-admin app-link` writes the person's link file. */
+export function appLinkPath(os: OsKind, home: string, instance: string | null = null): string {
+  const file = `app-link${instance ? `-${instance}` : ''}.json`;
+  if (os === 'darwin') return `${home}/Library/Application Support/Guildwise/${file}`;
+  if (os === 'win32') return `${home}\\AppData\\Roaming\\Guildwise\\${file}`;
+  return `${home}/.config/guildwise/${file}`;
+}
+
+export function parseAppLink(text: string): AppLinkFile | null {
+  try {
+    const r = AppLinkFileSchema.safeParse(JSON.parse(text));
+    return r.success ? r.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `guildwise-admin app-link --stdout` prints notes and then the link as its last JSON line. */
+export function pickAppLink(stdout: string): AppLinkFile | null {
+  const lines = stdout.split('\n').map((l) => l.trim());
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i] ?? '';
+    if (!line.startsWith('{')) continue;
+    const link = parseAppLink(line);
+    if (link) return link;
+  }
+  return null;
+}
+
+export type Fetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
+) => Promise<{ status: number; json(): Promise<unknown> }>;
+
+export class AppApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/** The typed client of the runner's loopback app API. The token is sent only to 127.0.0.1. */
+export class AppApiClient {
+  constructor(
+    private readonly link: AppLinkFile,
+    private readonly fetch: Fetch,
+    private readonly timeoutMs = 20_000,
+  ) {}
+
+  private async call<T>(method: string, path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetch(`http://127.0.0.1:${this.link.port}${APP_API_PREFIX}/${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.link.token}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: ctrl.signal,
+      });
+      if (res.status < 200 || res.status >= 300)
+        throw new AppApiError(`the runner answered ${res.status}`, res.status);
+      return schema.parse(await res.json());
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  status(): Promise<AppStatus> {
+    return this.call('GET', 'status', AppStatusSchema);
+  }
+
+  checks(): Promise<AppChecks> {
+    return this.call('GET', 'checks', AppChecksSchema);
+  }
+
+  async fix(
+    ids: string[],
+    pollMs = 1000,
+    sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+  ): Promise<FixResult[]> {
+    const { jobId } = await this.call('POST', 'fix', z.object({ jobId: z.string().max(60) }), { ids });
+    for (;;) {
+      const job: FixJob = await this.call('GET', `jobs/${encodeURIComponent(jobId)}`, FixJobSchema);
+      if (job.state === 'done') return job.results;
+      await sleep(pollMs);
+    }
+  }
+
+  pair(req: PairRequest | LinkPairRequest): Promise<PairResult> {
+    return this.call('POST', 'pair', PairResultSchema, req);
+  }
+}

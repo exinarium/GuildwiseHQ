@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { OFFBOARDING_GRACE_DAYS, type OffboardingReport, type OffboardingStep, streamId } from '@aom/shared';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import { orgScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { queueClear } from '../commands/org-provider-keys.ts';
 import { unlinkWorkstationIn } from '../commands/workstations.ts';
@@ -291,6 +292,7 @@ export async function runOffboardingIn(
   if (last) {
     await exec(tx, 'DELETE FROM pairing_codes WHERE user_id=$1 AND used_at IS NULL', [userId]);
     await exec(tx, 'DELETE FROM push_subscriptions WHERE user_id=$1', [userId]);
+    await revokeUserPasskeys(tx, userId);
   }
 
   // 4. org packs off their workstations (credentials and pending assignments go with them)

@@ -15,13 +15,14 @@ export const SESSION_METHODS = [
   'invitation',
   'email_verification',
   'demo',
+  'passkey',
 ] as const;
 export const SessionMethodSchema = z.enum(SESSION_METHODS);
 export type SessionMethod = z.infer<typeof SessionMethodSchema>;
 
 /**
  * Only a sign-in that proved the password (and the second factor, when the account has one) makes the session fresh for
- * step-up (`auth_sessions.second_factor_at`). Invitation, email verification and demo sessions never do [rv 9].
+ * step-up (`auth_sessions.second_factor_at`). Invitation, email verification, demo and passkey sessions never do [rv 9].
  */
 export const sessionMethodProvesFactor = (m: SessionMethod): boolean => m.startsWith('password');
 

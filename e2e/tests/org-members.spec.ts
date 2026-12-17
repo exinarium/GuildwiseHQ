@@ -9,7 +9,7 @@ async function signIn(page: import('@playwright/test').Page, who: { email: strin
   await page.goto('/login');
   await page.getByLabel('Email').fill(who.email);
   await page.getByLabel('Password').fill(who.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   // an organization with no project and setup open lands on the setup hub (no shell there): open the shell explicitly
   await page.waitForURL((u) => u.pathname !== '/login');
   await page.goto('/desk');

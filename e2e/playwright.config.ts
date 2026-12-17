@@ -50,6 +50,8 @@ const config = defineConfig({
   projects: [
     { name: 'auth', testMatch: 'auth.spec.ts' },
     { name: 'pairing', testMatch: 'pairing.spec.ts', dependencies: ['auth'] },
+    // GWP-258: Phones and watches, adding a phone by scanning a code (virtual passkey), wrist policy, quiet hours, Send a test.
+    { name: 'phone-pairing', testMatch: 'phone-pairing.spec.ts', dependencies: ['auth'] },
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
     { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
@@ -193,6 +195,12 @@ const config = defineConfig({
     { name: 'org-chart', testMatch: 'org-chart.spec.ts', dependencies: ['budgets'] },
     { name: 'installer', testMatch: 'installer.spec.ts', dependencies: ['org-chart'] },
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
+    // the desktop app's window against the app API and the app-mode installer (makes its own account)
+    { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
+    // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
+    { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
+    // signed desktop releases and the app's own update: a second server with a release signed by the test-only key
+    { name: 'desktop-release', testMatch: 'desktop-release.spec.ts' },
     // Journeys (designer, instances, handoffs, the shared record): its own user, organization and project.
     { name: 'journeys', testMatch: 'journeys.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },
@@ -200,6 +208,8 @@ const config = defineConfig({
     { name: 'journey-waits', testMatch: 'journey-waits.spec.ts', dependencies: ['auth'] },
     // The setup hub (/start): its own owner and organization; the last test needs project TOY from the pairing spec.
     { name: 'setup-hub', testMatch: 'setup-hub.spec.ts', dependencies: ['pairing'] },
+    // Keep the code on this computer: its own owner, organization, runner and local repository (no git host).
+    { name: 'local-code', testMatch: 'local-code.spec.ts', dependencies: ['auth'] },
     // Mobile (PWA) flows at iPhone size: WebKit when the browser is installed (AOM_E2E_WEBKIT=1), else Chromium with the
     // iPhone 15 viewport, touch and user agent. Needs only the paired workstation and project TOY (pairing); the spec hires its own builders and reviewer.
     {

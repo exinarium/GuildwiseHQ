@@ -184,6 +184,30 @@ describe('passkey approval of a merge', () => {
     expect((await audit(itemId))[0]).toMatchObject({ outcome: 'refused', reason: 'bad_signature' });
   });
 
+  it('records a passkey approval as made with the passkey, even from a phone', async () => {
+    const { itemId } = await mergeItem('Device');
+    const res = await w.t.req('POST', `/api/desk/${itemId}/resolve`, {
+      cookie: w.owner.cookie,
+      body: { resolution: 'approved', ...(await passkeyFor(w, itemId)) },
+      headers: { 'x-aom-device': 'phone' },
+    });
+    expect(res.status).toBe(200);
+    const [row] = await q('SELECT decided_device FROM desk_items WHERE id=$1', [itemId]);
+    expect(row!.decided_device).toBe('passkey');
+  });
+
+  it('a rejection without a passkey keeps the device of the screen', async () => {
+    const { itemId } = await mergeItem('Device reject');
+    const res = await w.t.req('POST', `/api/desk/${itemId}/resolve`, {
+      cookie: w.owner.cookie,
+      body: { resolution: 'rejected', note: 'not yet' },
+      headers: { 'x-aom-device': 'phone' },
+    });
+    expect(res.status).toBe(200);
+    const [row] = await q('SELECT decided_device FROM desk_items WHERE id=$1', [itemId]);
+    expect(row!.decided_device).toBe('phone');
+  });
+
   it('rejecting needs no passkey', async () => {
     const { itemId } = await mergeItem('Reject');
     const res = await resolve(itemId, { resolution: 'rejected', note: 'not yet' });

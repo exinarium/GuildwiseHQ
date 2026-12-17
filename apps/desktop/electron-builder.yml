@@ -1,0 +1,45 @@
+# The desktop app packages. Local `pnpm --filter @aom/desktop package` builds unsigned. The release workflow
+# (.github/workflows/desktop-release.yml) signs Windows and macOS only when its signing settings exist; the identities
+# come from that workflow's environment secrets and variables, never from this file.
+appId: com.guildwisehq.app
+productName: Guildwise
+directories:
+  output: release
+files:
+  - dist/**
+  - build/tray.png
+  - package.json
+# The web page's "Open the Guildwise app" opens guildwise://connect links: Info.plist on macOS, the .desktop MimeType
+# in the deb and rpm. Windows registers the scheme for the person when the app starts.
+protocols:
+  - name: Guildwise
+    schemes: [guildwise]
+linux:
+  target: [deb, rpm]
+  executableName: guildwise
+  category: Utility
+  maintainer: Guildwise
+  artifactName: '${name}-${version}-${arch}.${ext}'
+# The package name the updater checks (dpkg-query / rpm -q guildwise, and root's check before install). Without it
+# fpm names the rpm after the product, 'Guildwise' (it lowercases only deb names). The linux: section has no such key.
+deb:
+  packageName: guildwise
+  artifactName: 'guildwise_${version}_${arch}.${ext}'
+rpm:
+  packageName: guildwise
+  artifactName: 'guildwise-${version}.${arch}.${ext}'
+mac:
+  target: [dmg, zip]
+  hardenedRuntime: true
+  category: public.app-category.developer-tools
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+dmg:
+  artifactName: 'Guildwise-${version}-universal.${ext}'
+win:
+  target: [nsis]
+# Per-user, one click: no administrator prompt for the app itself (the runner setup asks once).
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: 'Guildwise-Setup-${version}-${arch}.${ext}'

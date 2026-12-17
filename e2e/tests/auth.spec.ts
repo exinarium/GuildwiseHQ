@@ -18,10 +18,10 @@ test('AC1: the owner invites an admin who accepts via the mailed link and logs i
   await expect(page).toHaveURL(/\/login/);
   await page.getByLabel('Email').fill(ADMIN.email);
   await page.getByLabel('Password').fill('wrong-password-xx');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('alert').first()).toBeVisible();
   await page.getByLabel('Password').fill(ADMIN.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 
   await openFromSettings(page, 'organization');
@@ -55,7 +55,7 @@ test('AC1: the owner invites an admin who accepts via the mailed link and logs i
   await expect(mp).toHaveURL(/\/login/);
   await mp.getByLabel('Email').fill(MEMBER.email);
   await mp.getByLabel('Password').fill(MEMBER.password);
-  await mp.getByRole('button', { name: 'Sign in' }).click();
+  await mp.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(mp).toHaveURL(/\/(start|desk|projects)/);
   await mp.goto('/desk');
   await expect(mp.getByRole('navigation', { name: 'Main' })).toBeVisible();

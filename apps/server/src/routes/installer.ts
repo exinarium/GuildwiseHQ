@@ -1,7 +1,17 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
+  CreateDesktopLinkRequestSchema,
   CreateInstallerRequestSchema,
+  DESKTOP_MANIFEST_FILE,
+  DESKTOP_MINISIG_FILE,
+  DESKTOP_SHA256SUMS_FILE,
+  DESKTOP_UPDATES_PAUSED_HEADER,
+  DesktopLinkSessionSchema,
+  DesktopReleaseResponseSchema,
+  desktopSha256Sums,
   IdParamsSchema,
+  InstallerOsSchema,
   InstallerProgressRequestSchema,
   InstallerSessionSchema,
   InstallerStatusSchema,
@@ -14,7 +24,9 @@ import { z } from 'zod';
 import { requireUser } from '../auth/guards.ts';
 import { securitySetting } from '../auth/security-settings.ts';
 import { requireStepUp } from '../auth/step-up.ts';
+import { createDesktopLink, noteDesktopDownload } from '../commands/desktop-link.ts';
 import {
+  appInstallerScript,
   createInstallerSession,
   installerScript,
   installerStatus,
@@ -23,6 +35,12 @@ import {
 } from '../commands/installer.ts';
 import type { Ctx } from '../context.ts';
 import { conflict, gone, notFound } from '../errors.ts';
+import {
+  desktopChoices,
+  desktopRelease,
+  desktopReleaseByFile,
+  loadDesktopRelease,
+} from '../installer/desktop-release.ts';
 import {
   belowPairableFloor,
   findRelease,
@@ -45,6 +63,12 @@ const FILES: Record<string, ScriptKind> = {
   'install-linux-wsl.sh': 'linux',
   'install-mac.sh': 'macos',
   'install.ps1': 'windows',
+};
+/** The files the desktop app fetches (`GET /install/app/:file`). */
+const APP_FILES: Record<string, ScriptKind> = {
+  'linux.sh': 'linux',
+  'macos.sh': 'macos',
+  'windows.ps1': 'windows',
 };
 
 /**
@@ -77,6 +101,108 @@ export function installerRoutes(ctx: Ctx) {
       },
     );
 
+    // The desktop app download (A4b): a one-time link token for this user, with a code as the fallback.
+    app.post(
+      '/api/workstations/desktop-links',
+      {
+        schema: { body: CreateDesktopLinkRequestSchema },
+        config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        requireStepUp(ctx, s);
+        reply.code(201);
+        return DesktopLinkSessionSchema.parse(await createDesktopLink(ctx, s.user, req.body));
+      },
+    );
+
+    // Whether this server offers the desktop app for a system (public: the release is not a secret).
+    const DesktopPickQuery = z.object({
+      arch: z.enum(['x64', 'arm64']).optional(),
+      pkg: z.enum(['deb', 'rpm']).optional(),
+    });
+    app.get(
+      '/api/desktop/release/:os',
+      { schema: { params: z.object({ os: InstallerOsSchema }), querystring: DesktopPickQuery } },
+      async (req) => {
+        const r = await desktopRelease(ctx.config, req.params.os, req.query);
+        return DesktopReleaseResponseSchema.parse({
+          available: !!r,
+          version: r?.version ?? null,
+          size: r?.size ?? null,
+          verified: r?.verified ?? false,
+          fileName: r?.fileName ?? null,
+          sha256: r?.verified ? r.sha256 : null,
+          autoUpdatePaused: await runnerUpdatesPaused(ctx.pool),
+          choices: r ? await desktopChoices(ctx.config, req.params.os) : [],
+        });
+      },
+    );
+
+    // The download through the link: notes it, never spends the token, and sends the file's own (token-free) address.
+    app.get(
+      '/desktop/download/:os',
+      {
+        schema: {
+          params: z.object({ os: InstallerOsSchema }),
+          querystring: DesktopPickQuery.extend({ token: z.string().max(100).optional() }),
+        },
+        config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const { token, ...pick } = req.query;
+        const r = await desktopRelease(ctx.config, req.params.os, pick);
+        if (!r) throw notFound('this server has no desktop app release', 'no_desktop_release');
+        await noteDesktopDownload(ctx, token);
+        return reply
+          .header('cache-control', 'no-store')
+          .header('referrer-policy', 'no-referrer')
+          .redirect(`/api/desktop/releases/${encodeURIComponent(r.fileName)}`, 302);
+      },
+    );
+
+    // The release files; from a verified release also its signed manifest, the signature and SHA256SUMS (the app's
+    // updater reads them). Only names the manifest lists are reachable.
+    app.get(
+      '/api/desktop/releases/:file',
+      {
+        schema: { params: z.object({ file: z.string().max(130) }) },
+        config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const name = req.params.file;
+        if (
+          name === DESKTOP_MANIFEST_FILE ||
+          name === DESKTOP_MINISIG_FILE ||
+          name === DESKTOP_SHA256SUMS_FILE
+        ) {
+          const state = await loadDesktopRelease(ctx.config, ctx.log);
+          if (!state.ok || !state.verified)
+            throw notFound('no signed desktop app release', 'no_desktop_release');
+          const paused = await runnerUpdatesPaused(ctx.pool);
+          const body =
+            name === DESKTOP_MANIFEST_FILE
+              ? readFileSync(join(state.dir, DESKTOP_MANIFEST_FILE))
+              : name === DESKTOP_MINISIG_FILE
+                ? state.minisig
+                : desktopSha256Sums(state.manifest);
+          return reply
+            .type(name === DESKTOP_MANIFEST_FILE ? 'application/json' : 'text/plain; charset=utf-8')
+            .header('cache-control', 'no-cache')
+            .header(DESKTOP_UPDATES_PAUSED_HEADER, paused ? 'true' : 'false')
+            .send(body);
+        }
+        const r = await desktopReleaseByFile(ctx.config, name);
+        if (!r) throw notFound('no such desktop app file', 'no_desktop_release');
+        return reply
+          .type('application/octet-stream')
+          .header('cache-control', 'no-cache')
+          .header('content-length', r.size)
+          .header('content-disposition', `attachment; filename="${r.fileName}"`)
+          .send(createReadStream(r.file));
+      },
+    );
+
     app.get('/api/workstations/installers/:id', { schema: { params: IdParamsSchema } }, async (req) => {
       const s = await requireUser(ctx, req);
       return InstallerStatusSchema.parse(await installerStatus(ctx, s.user.id, req.params.id));
@@ -106,6 +232,27 @@ export function installerRoutes(ctx: Ctx) {
         if (req.query.download)
           reply.header('content-disposition', `attachment; filename="${script.fileName}"`);
         return script.text;
+      },
+    );
+
+    // The desktop app's installer (unauthenticated: it holds no code, token or other secret).
+    app.get(
+      '/install/app/:file',
+      {
+        schema: { params: z.object({ file: z.string().max(40) }) },
+        config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const kind = APP_FILES[req.params.file];
+        if (!kind) throw notFound();
+        const script = await appInstallerScript(ctx, kind);
+        return reply
+          .header(
+            'content-type',
+            `${kind === 'windows' ? 'text/plain' : 'text/x-shellscript'}; charset=utf-8`,
+          )
+          .header('cache-control', 'no-store')
+          .send(script.text);
       },
     );
 

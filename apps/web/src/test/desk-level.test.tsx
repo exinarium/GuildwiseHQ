@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
 import { ToastProvider } from '../components/ui.tsx';
-import { DeskCard, DeskItem } from '../pages/Desk.tsx';
+import { DeskItem, DeskListRow } from '../pages/Desk.tsx';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -138,19 +138,19 @@ describe('Desk level on the phone list row', () => {
   it('shows the level icon and label on each row', () => {
     wrap(
       <>
-        <DeskCard item={item()} onOpen={() => {}} />
-        <DeskCard item={merge()} onOpen={() => {}} />
+        <DeskListRow item={item()} onOpen={() => {}} />
+        <DeskListRow item={merge()} onOpen={() => {}} />
       </>,
     );
     const routine = screen.getByTestId(`desk-card-${item().id}`);
     expect(within(routine).getByTestId('desk-level-icon')).toHaveAttribute('data-level', 'routine');
-    expect(within(routine).getByText('Routine')).toBeInTheDocument();
+    expect(routine).toHaveAccessibleDescription('Routine');
     expect(screen.getAllByTestId('desk-level-icon')[1]).toHaveAttribute('data-level', 'passkey');
-    expect(screen.getAllByText('Needs your passkey').length).toBeGreaterThan(0);
+    expect(screen.getByTestId(`desk-card-${merge().id}`)).toHaveAccessibleDescription('Needs your passkey');
   });
 
   it('shows passkey on a row with no level', () => {
-    wrap(<DeskCard item={item({ level: undefined, levelText: undefined })} onOpen={() => {}} />);
+    wrap(<DeskListRow item={item({ level: undefined, levelText: undefined })} onOpen={() => {}} />);
     expect(screen.getByTestId('desk-level-icon')).toHaveAttribute('data-level', 'passkey');
   });
 });

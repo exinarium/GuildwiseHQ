@@ -1,6 +1,5 @@
 import { SECTION_WORDS as S } from '../../components/health/words.ts';
 import { MorePagesPanel } from '../../components/settings/MorePagesPanel.tsx';
-import { NotificationSettings } from '../../components/settings/NotificationSettings.tsx';
 import { ButtonLink, PageHeader } from '../../components/ui.tsx';
 import { OrgSettings } from '../OrgSettings.tsx';
 
@@ -59,15 +58,6 @@ export function SettingsCode() {
   return (
     <Frame title={S.codeTitle} sub={S.codeSub}>
       <Today text={S.codeBody} to="/integrations" label={S.codeConnect} />
-    </Frame>
-  );
-}
-
-/** s-08 */
-export function SettingsDevices() {
-  return (
-    <Frame title={S.devicesTitle} sub={S.devicesSub}>
-      <NotificationSettings />
     </Frame>
   );
 }

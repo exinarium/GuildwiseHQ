@@ -25,6 +25,7 @@ import {
 } from '@aom/shared';
 import { type OrgAccess, orgRoleOf } from '../auth/org-context.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import { hasOtherAccess } from '../authz/other-access.ts';
 import { ceoOwnerChangeEvents } from '../ceo/provision.ts';
 import { withdrawTopicsOfOrgs } from '../ceo/topics-handoff.ts';
@@ -698,6 +699,7 @@ export async function resetMemberPassword(
     );
     await tx.query('DELETE FROM login_challenges WHERE user_id=$1', [userId]);
     await tx.query('DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
+    await revokeUserPasskeys(tx, userId);
     return target;
   });
   ctx.services.browser.closeUser(userId);

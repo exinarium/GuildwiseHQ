@@ -135,6 +135,8 @@ export const projectEvents = [
       accessMethod: GitAccessMethodSchema.optional(),
       /** The main branch (where pull requests go); absent: the repository's default branch. */
       mainBranch: GitRefSchema.optional(),
+      /** Set when the code is kept on that computer (a runner-made local repository, no git host). */
+      localWorkstationId: Id.optional(),
     }),
   ),
   /**

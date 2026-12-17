@@ -515,3 +515,17 @@ export function useResumeProject(id: string) {
     onSuccess: () => invalidateAfterLifecycle(qc, id),
   });
 }
+
+/** "Connect GitHub" on code kept on a computer: push the whole history to GitHub and switch the project over. */
+export function useMoveRepoToHost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { projectId: string; repoId: string; name?: string }) =>
+      post(`/projects/${v.projectId}/repos/${v.repoId}/move-to-host`, {
+        provider: 'github',
+        visibility: 'private',
+        ...(v.name ? { name: v.name } : {}),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['project'] }),
+  });
+}

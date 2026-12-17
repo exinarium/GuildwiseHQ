@@ -16,7 +16,7 @@ async function signIn(page: Page) {
   await page.goto('/login');
   await page.getByLabel('Email').fill(HUB.email);
   await page.getByLabel('Password').fill(HUB.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
 test.beforeAll(async () => {
@@ -210,7 +210,7 @@ test('an existing organization with a project is not redirected to /start', asyn
   await page.goto('/login');
   await page.getByLabel('Email').fill(ADMIN.email);
   await page.getByLabel('Password').fill(ADMIN.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();

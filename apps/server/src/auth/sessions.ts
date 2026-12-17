@@ -56,6 +56,8 @@ export interface AuthSession {
   method: SessionMethod | null;
   /** When the user last proved a second factor (or, without 2FA, the password) in this session: step-up freshness (R5). */
   secondFactorAt: Date | null;
+  /** The sign-in passkey of a passkey session (a phone added by scanning a code). */
+  passkeyId?: string | null;
 }
 
 /**
@@ -70,6 +72,7 @@ export async function createSession(
   userId: string,
   meta: { userAgent?: string | undefined; ip?: string | undefined },
   method: SessionMethod,
+  opts: { passkeyId?: string } = {},
 ): Promise<{ token: string; maxAgeSec: number; sessionId: string }> {
   const token = randomToken(32);
   const sessionId = sha256Hex(token);
@@ -89,8 +92,8 @@ export async function createSession(
     await exec(
       tx,
       `INSERT INTO auth_sessions (id, user_id, created_at, last_seen_at, expires_at, user_agent, ip, active_org_id, method,
-         second_factor_at, mac)
-       VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10)`,
+         second_factor_at, mac, passkey_id)
+       VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [
         sessionId,
         userId,
@@ -102,6 +105,7 @@ export async function createSession(
         method,
         secondFactorAt,
         mac,
+        opts.passkeyId ?? null,
       ],
     );
     await exec(tx, 'UPDATE users SET last_login_at=$2 WHERE id=$1', [userId, now]);
@@ -208,7 +212,7 @@ export async function lookupSession(ctx: Ctx, token: string | undefined): Promis
   const id = sha256Hex(token);
   const r = await one(
     ctx.pool,
-    `SELECT s.id AS sid, s.user_id AS s_user_id, s.last_seen_at, s.expires_at, s.active_org_id, s.method, s.second_factor_at, s.mac, s.ip AS s_ip,
+    `SELECT s.id AS sid, s.user_id AS s_user_id, s.last_seen_at, s.expires_at, s.active_org_id, s.method, s.second_factor_at, s.mac, s.passkey_id, s.ip AS s_ip,
             s.user_agent AS s_user_agent, u.id, u.email, u.display_name, u.legacy_role,
             u.kind, u.status, u.created_at, u.last_login_at, u.last_org_id, u.two_factor_enabled, u.must_change_password,
             ${TWO_FACTOR_REQUIRED_SQL} AS two_factor_required
@@ -353,6 +357,7 @@ function toSession(r: Record<string, any>, sessionId: string): AuthSession {
     mustChangePassword: Boolean(r.must_change_password),
     method: r.method ?? null,
     secondFactorAt: r.second_factor_at ? new Date(r.second_factor_at) : null,
+    passkeyId: r.passkey_id ?? null,
     user: {
       id: r.id,
       email: r.email,

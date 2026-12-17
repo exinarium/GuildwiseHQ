@@ -54,9 +54,7 @@ export const SECTION_WORDS = {
   codeBody: 'Sign in once. No keys to make.',
   codeConnect: 'Connect GitHub',
   // s-07 is the Tools page (pages/SettingsTools.tsx, its own words)
-  // s-08
-  devicesTitle: 'Phones and watches',
-  devicesSub: 'Where decisions reach you, and what each device may decide.',
+  // s-08 is the Phones and watches page (pages/settings/Devices.tsx, its own words)
   // s-09
   orgTitle: 'Organization',
   orgSub: 'Name, people and what leaves your computer.',

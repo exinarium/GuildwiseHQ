@@ -30,6 +30,7 @@ import { loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { withDecisionDevice } from '../desk/decision-device.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { workflowView } from './cards.ts';
@@ -530,7 +531,8 @@ export async function approveStep(
   }
   let r: 'stale' | undefined;
   try {
-    r = await decide(ctx, user, idOrRef, 'approved', req.note?.trim() || undefined, req.sha, proof);
+    const run = () => decide(ctx, user, idOrRef, 'approved', req.note?.trim() || undefined, req.sha, proof);
+    r = await (proof ? withDecisionDevice('passkey', run) : run());
   } catch (err) {
     const reason = refusalReasonOf(err);
     if (proof && item && reason) await auditPasskeyRefusal(ctx, user.id, item, reason, proof);

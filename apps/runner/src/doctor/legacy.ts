@@ -43,6 +43,8 @@ export interface LegacyProbes {
   uid: number | null;
   rootlessDaemon(sockPath: string): Promise<boolean>;
   probeBwrap(): BwrapProbe;
+  /** Linux: `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` is 1 (the `userns-bwrap` admin fix applies). */
+  usernsRestricted?(): boolean;
   t12Warning(dockerHost: string | undefined): string | null;
   sealingKeyId(): string;
   scanAllRepos(roots: string[]): Promise<ScannedRepo[]>;
@@ -69,6 +71,13 @@ const serviceKey = (detail: string): string => detail.split(' ').slice(0, 2).joi
 /** The doctor's checks as they were before preflight records: same lines, same order, now with a record each. */
 export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
   const evals: Evaluated[] = [];
+  // The administrator fix for a box that cannot start because user namespaces are restricted (read once, Linux only).
+  let restricted: boolean | undefined;
+  const bwrapFix = (ok: LegacyOk): 'userns-bwrap' | undefined => {
+    if (ok === true || p.platform !== 'linux') return undefined;
+    restricted ??= p.usernsRestricted?.() ?? false;
+    return restricted ? 'userns-bwrap' : undefined;
+  };
   const line = (ok: LegacyOk, name: string, detail: string, id: string, title: string, fixId?: string) => {
     evals.push({
       record: { id, title, detail: clip(detail), state: stateOfLegacy(ok), ...(fixId ? { fixId } : {}) },
@@ -178,7 +187,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     }
     if (windowsSteps.length > 0 && !evals.some((e) => e.record.id === 'sandbox-windows-steps'))
       evals.push(windowsRecord(windowsSteps));
-    if (l.name === 'sandbox') line(l.ok, l.name, l.detail, 'sandbox', 'Private space');
+    if (l.name === 'sandbox') line(l.ok, l.name, l.detail, 'sandbox', 'Private space', bwrapFix(l.ok));
     else if (l.name === 'test service')
       line(l.ok, l.name, l.detail, instanceId('test-service', serviceKey(l.detail)), 'Test service');
     else if (l.name === 'test services') line(l.ok, l.name, l.detail, 'test-services', 'Test services');
@@ -229,7 +238,8 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
   // The runner's Docker (deps-without-sudo §4): its own rootless daemon, the accepted installed or shared one, or none.
   if (p.platform !== 'win32') {
     const pol = p.policy();
-    const docker = (ok: LegacyOk, detail: string) => line(ok, 'docker', detail, 'docker-daemon', 'Docker');
+    const docker = (ok: LegacyOk, detail: string, fixId?: 'set-up-docker') =>
+      line(ok, 'docker', detail, 'docker-daemon', 'Docker', fixId);
     if (pol.docker === 'rootless' && p.uid !== null) {
       const sockPath = `/run/user/${p.uid}/docker.sock`;
       (await p.rootlessDaemon(sockPath))
@@ -237,6 +247,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
         : docker(
             'warn',
             `the runner's rootless daemon is not running: as this user run \`systemctl --user start docker\`, or run the installer again`,
+            'set-up-docker',
           );
     } else if (pol.docker === 'shared')
       docker(
@@ -256,6 +267,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
           : `DevOps cannot work on this computer yet: ${bw.reason}`,
         'devops-box',
         'DevOps safety box',
+        bwrapFix(bw.ok ? true : 'warn'),
       );
     }
     // quiet-approvals T12: the runner's daemon also runs a Guildwise server stack (accepted for a local UAT only)
