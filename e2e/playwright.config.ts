@@ -15,7 +15,7 @@ export const DOCKER_PROJECTS = [
   'journey-containers-teardown',
   'deploy-setup-journey',
 ];
-export const LOCAL_APPROVAL_PROJECTS = ['storage-vault'];
+export const LOCAL_APPROVAL_PROJECTS = ['storage-vault', 'approval-passkey'];
 export { LOCAL_APPROVAL_REASON };
 
 const NO_DOCKER = process.env.AOM_E2E_NO_DOCKER === '1';
@@ -199,6 +199,9 @@ const config = defineConfig({
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
     // the desktop app's window against the app API and the app-mode installer (makes its own account)
     { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
+    // the approval passkey made from the desktop app's setup list, then used on the runner's approvals page (own policy
+    // folder; writes local approval settings, so it runs outside tester shifts)
+    { name: 'approval-passkey', testMatch: 'approval-passkey.spec.ts' },
     // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
     { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
     // signed desktop releases and the app's own update: a second server with a release signed by the test-only key

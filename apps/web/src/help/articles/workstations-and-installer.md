@@ -297,6 +297,8 @@ Each workstation runs a small private page, **Approvals on this computer**, at a
 
 ## Passkey approvals {#passkeys}
 
+On the computer itself, the **approval passkey** created during setup in the Guildwise app (Windows Hello, Touch ID or a security key) signs you in to **Approvals on this computer** at `http://localhost:<port>` and approves or refuses each held item with one touch. It stays on that computer. Pairing a browser with a terminal command is the alternative and keeps working. The rest of this section is about approving from the Desk with a passkey from the website.
+
 The **Approvals** button on a workstation card opens the approvals page. **Waiting for your yes** lists held items. **Approve with passkey** appears only for routine items: a redeploy at a new commit, a recipe change, internet for test services, an environment check that only installs checksum-verified tools or script-free dependencies, and a group made only of these. It is on the Desk item of the hold too. Everything else shows the `guildwise-runner approve <id>` command. Grants, DevOps, install scripts, folder writes and CEO turns always need the machine.
 
 1. Under **Passkeys**, type a name and click **Add a passkey** (**Confirm it's you** is asked).

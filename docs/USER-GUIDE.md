@@ -510,6 +510,8 @@ Every workstation runs a small private web page where you see what the computer 
 - On the Workstations page, each workstation has a link **Open Approvals on this computer**. Click it on that computer. On another computer, it will not open.
 - Or type the address in a browser on that computer. The installer and `guildwise-runner approvals devices` print it.
 
+**Sign in with your approval passkey.** If you created an approval passkey in the Guildwise app during setup (Windows Hello, Touch ID or a security key), open the page at `http://localhost:<port>` and click **Sign in with your approval passkey**. Each approval asks for one touch and is bound to that exact item; refusing needs no touch. Remove it on the page under **Approval passkey**, or with `guildwise-runner approvals passkey remove`. Without a passkey, pair the browser as below.
+
 **Pair the browser once.** The first time, the page says **Pair this browser**. This is so that only you, on this computer, can change what it allows.
 
 1. Click **Pair this browser**. The page shows a short code (like `K7M2-Q9`) and a command.

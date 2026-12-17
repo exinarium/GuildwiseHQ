@@ -91,6 +91,30 @@ export const PairResultSchema = z.object({
 });
 export type PairResult = z.infer<typeof PairResultSchema>;
 
+/**
+ * `POST /app/v1/passkey`: the runner (its own account) starts the registration of this computer's approval passkey and
+ * answers with the record id and the link to open in the browser on this computer (http://localhost:PORT/#passkey-new=…).
+ */
+export const PasskeyStartRequestSchema = z.object({ name: z.string().max(120).optional() });
+export type PasskeyStartRequest = z.infer<typeof PasskeyStartRequestSchema>;
+
+export const PASSKEY_REGISTRATION_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+export const PasskeyStartSchema = z.object({
+  id: z.string().regex(PASSKEY_REGISTRATION_ID),
+  url: z.string().max(400),
+});
+export type PasskeyStart = z.infer<typeof PasskeyStartSchema>;
+
+/** `GET /app/v1/passkey/<id>`: where it stands (the same states as `approvals passkey add --json`). */
+export const PasskeyRegistrationSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('waiting') }),
+  z.object({ state: z.literal('opened') }),
+  z.object({ state: z.literal('done'), name: z.string().max(120), credentialId: z.string().max(20) }),
+  z.object({ state: z.literal('failed'), reason: z.string().max(40) }),
+]);
+export type PasskeyRegistration = z.infer<typeof PasskeyRegistrationSchema>;
+
 /** The runner's own copy (runner user, 0600): only the token's hash. */
 export const AppLinkRunnerFileSchema = z.object({
   version: z.literal(1),

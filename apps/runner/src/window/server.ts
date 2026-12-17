@@ -9,11 +9,30 @@ import type { Logger } from '../log.ts';
 import type { SeenTarget } from '../policy/deploy-targets-seen.ts';
 import type { HeldRecord, HeldStore } from '../policy/held.ts';
 import { localCommand, runnerCli } from '../policy/local-command.ts';
+import { CHANGED_AFTER_SHOWN } from '../policy/passkey.ts';
 import type { PasskeyStore } from '../policy/passkey-store.ts';
 import { type PolicyStore, policyDir } from '../policy/store.ts';
-import { applyChange, buildState, headerInfo, type WindowContext, type WindowOffers } from './api.ts';
+import {
+  applyChange,
+  buildState,
+  ChangeSchema,
+  headerInfo,
+  type WindowContext,
+  type WindowOffers,
+} from './api.ts';
 import { audit } from './audit.ts';
-import { DeviceStore, PORT_MAX, PORT_MIN, readPort, SessionStore, writePort } from './pairing.ts';
+import { LocalPasskeyStore } from './local-passkeys.ts';
+import {
+  changeHashOf,
+  DeviceStore,
+  PORT_MAX,
+  PORT_MIN,
+  passkeyChangeChallenge,
+  readPort,
+  SessionStore,
+  writePort,
+} from './pairing.ts';
+import { completeRegistration, failReason, localOrigin, registrationOptions } from './passkey-register.ts';
 
 /**
  * Approvals on this computer (DESIGN "Approvals window", easy-runner-setup 1.10.0): a small page the runner serves for
@@ -327,6 +346,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
   const cli = deps.cli ?? runnerCli(deps.policy.get());
   const instanceName = instanceLabel(deps.instance);
   const devices = new DeviceStore(dir, now);
+  const localPasskeys = new LocalPasskeyStore(dir, now);
   const assets = loadAssets(log);
 
   const officeToken = deps.office ? writeOfficeToken(dir) : null;
@@ -346,8 +366,12 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     if (!ctx || !sessions) return send(res, 503, { error: 'starting' });
-    // DNS rebinding: only the literal address and port this page is served on
-    if (req.headers.host !== `127.0.0.1:${port}`) return send(res, 421, { error: 'use http://127.0.0.1' });
+    // DNS rebinding: only the two literal loopback names and the port this page is served on. WebAuthn works only on
+    // `localhost` (an IP address is no relying party id), so the passkey routes answer there alone.
+    const host = req.headers.host;
+    const onLocalhost = host === `localhost:${port}`;
+    if (host !== `127.0.0.1:${port}` && !onLocalhost)
+      return send(res, 421, { error: 'use http://127.0.0.1' });
     const method = req.method ?? 'GET';
     if (method !== 'GET') {
       const site = req.headers['sec-fetch-site'];
@@ -356,7 +380,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
         ?.trim()
         .toLowerCase();
       if (
-        req.headers.origin !== `http://127.0.0.1:${port}` ||
+        req.headers.origin !== `http://${host}` ||
         (site !== undefined && site !== 'same-origin') ||
         type !== 'application/json'
       )
@@ -373,7 +397,13 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
         res.end(a.body);
         return;
       }
-      if (path === '/api/hello') return send(res, 200, { ...headerInfo(ctx), port });
+      if (path === '/api/hello')
+        return send(res, 200, {
+          ...headerInfo(ctx),
+          port,
+          approvalPasskey: localPasskeys.list().length > 0,
+          passkeyHost: localOrigin(port),
+        });
       if (path === '/api/challenge') return send(res, 200, sessions.challenge());
     } else if (path === '/api/pair' && readPort(dir) !== port) {
       // `approvals port` moved the page: until the restart this old port pairs nothing (a key paired here would survive)
@@ -418,6 +448,12 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
       return send(res, 200, { token: r.token });
     }
 
+    // ---- the approval passkey of this computer: localhost only
+    if (path.startsWith('/api/passkey/')) {
+      if (!onLocalhost) return send(res, 421, { error: `use ${localOrigin(port)}` });
+      return passkeyRoute(req, res, path, method);
+    }
+
     // ---- office work only: the key page's calls, with the one-time token the installer opened the page with
     if (path === '/api/office/key' || path === '/api/office/state') {
       if (!deps.office || !officeToken) return send(res, 404, { error: 'not found' });
@@ -443,13 +479,201 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
     }
 
     // ---- everything else needs a session
-    const device = sessions.check(bearer(req));
-    if (!device) return send(res, 401, { error: 'not signed in' });
-    if (method === 'GET' && path === '/api/state') return send(res, 200, buildState(ctx));
+    const who = sessions.check(bearer(req));
+    if (!who) return send(res, 401, { error: 'not signed in' });
+    const device = who.type === 'device' ? who.keyHash : `passkey:${who.credentialId}`;
+    if (method === 'GET' && path === '/api/state')
+      return send(res, 200, buildState(ctx, who.type === 'passkey' ? 'setup-passkey' : 'paired-browser'));
     if (method === 'POST' && path === '/api/change') {
       const body = await jsonBody(req, res);
       if (body === undefined) return;
+      // a passkey session may refuse and remove its passkey without a second touch; anything else needs one (below)
+      if (who.type === 'passkey') {
+        const action = (body as { action?: unknown } | null)?.action;
+        if (action !== 'held.deny' && action !== 'held.denyGroup' && action !== 'localPasskey.remove')
+          return send(res, 403, { error: 'Confirm this with your passkey.' });
+      }
       const r = await applyChange(ctx, device, body);
+      return send(res, r.status, r.body);
+    }
+    return send(res, 404, { error: 'not found' });
+  }
+
+  /** The passkey routes (Host is already `localhost:<port>`). */
+  async function passkeyRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    method: string,
+  ): Promise<void> {
+    if (!ctx || !sessions) return send(res, 503, { error: 'starting' });
+    if (method !== 'POST') return send(res, 404, { error: 'not found' });
+    const body = await jsonBody(req, res);
+    if (body === undefined) return;
+    const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    const id12 = (v: unknown) =>
+      String(v)
+        .replace(/[^A-Za-z0-9_-]/g, '')
+        .slice(0, 12);
+
+    if (
+      (path === '/api/passkey/register/options' || path === '/api/passkey/register') &&
+      readPort(dir) !== port
+    )
+      return send(res, 409, {
+        error: 'The approvals page moved to another port. Restart the runner and start again.',
+      });
+    if (path === '/api/passkey/register/options') {
+      const p = localPasskeys.pendingByToken(b.token);
+      if (!p || (p.state !== 'waiting' && p.state !== 'opened'))
+        return send(res, 403, { error: 'This link has expired. Start again from the app.' });
+      localPasskeys.setPending(p.id, { state: 'opened' });
+      return send(
+        res,
+        200,
+        registrationOptions(p, {
+          instance: instanceName,
+          port,
+          registeredIds: localPasskeys.list().map((k) => k.credentialId),
+        }),
+      );
+    }
+    if (path === '/api/passkey/register') {
+      const p = localPasskeys.pendingByToken(b.token);
+      if (!p || (p.state !== 'waiting' && p.state !== 'opened'))
+        return send(res, 403, { error: 'This link has expired. Start again from the app.' });
+      const r = completeRegistration(localPasskeys, p, b, { port, now: now() });
+      if (!r.ok) {
+        localPasskeys.setPending(p.id, { state: 'failed', reason: 'refused' });
+        audit(
+          dir,
+          log,
+          {
+            action: 'passkey.refused',
+            target: 'register',
+            method: 'setup-passkey',
+            after: { reason: r.reason },
+          },
+          now,
+        );
+        return send(res, 400, { error: r.reason });
+      }
+      audit(
+        dir,
+        log,
+        {
+          action: 'passkey.register',
+          target: `passkey ${id12(r.passkey.credentialId)}`,
+          device: `passkey:${r.passkey.credentialId}`,
+        },
+        now,
+      );
+      return send(res, 200, { ok: true, name: r.passkey.name });
+    }
+    if (path === '/api/passkey/register/failed') {
+      const p = localPasskeys.pendingByToken(b.token);
+      if (!p || (p.state !== 'waiting' && p.state !== 'opened'))
+        return send(res, 403, { error: 'This link has expired. Start again from the app.' });
+      localPasskeys.setPending(p.id, { state: 'failed', reason: failReason(b.reason) });
+      return send(res, 200, { ok: true });
+    }
+    if (path === '/api/passkey/session-challenge') {
+      const c = sessions.passkeyChallenge();
+      return send(res, 200, {
+        nonce: c.nonce,
+        challenge: c.challenge,
+        allowCredentials: localPasskeys.list().map((k) => k.credentialId),
+        rpId: 'localhost',
+        timeout: 60_000,
+      });
+    }
+    if (path === '/api/passkey/session') {
+      const r = sessions.signInPasskey(b.nonce, b as never, localPasskeys);
+      if (!r.ok) {
+        audit(
+          dir,
+          log,
+          {
+            action: 'passkey.refused',
+            target: 'signin',
+            method: 'setup-passkey',
+            ...(r.credentialId ? { device: `passkey:${r.credentialId}` } : {}),
+            after: { reason: r.reason },
+          },
+          now,
+        );
+        return send(res, 401, { error: 'not signed in', reason: r.reason });
+      }
+      audit(
+        dir,
+        log,
+        {
+          action: 'passkey.signin',
+          target: `passkey ${id12(r.credentialId)}`,
+          device: `passkey:${r.credentialId}`,
+        },
+        now,
+      );
+      return send(res, 200, { token: r.token });
+    }
+
+    // ---- the touch for one change: a passkey session
+    const who = sessions.check(bearer(req));
+    if (!who) return send(res, 401, { error: 'not signed in' });
+    if (who.type !== 'passkey') return send(res, 403, { error: 'This needs the approval passkey.' });
+    const device = `passkey:${who.credentialId}`;
+    const parsed = ChangeSchema.safeParse(b.change);
+    if (path === '/api/passkey/change-challenge' || path === '/api/passkey/change') {
+      if (!parsed.success) {
+        // a refused shape is audited by the same path as on /api/change
+        await applyChange(ctx, device, b.change);
+        return send(res, 403, {
+          error: 'This cannot be changed on this page. Use the command shown next to it.',
+        });
+      }
+    }
+    if (path === '/api/passkey/change-challenge' && parsed.success) {
+      const nonce = sessions.changeNonce();
+      return send(res, 200, {
+        nonce,
+        challenge: passkeyChangeChallenge(
+          instanceName,
+          port,
+          who.credentialId,
+          nonce,
+          changeHashOf(parsed.data),
+        ),
+        allowCredentials: [who.credentialId],
+        rpId: 'localhost',
+        timeout: 60_000,
+      });
+    }
+    if (path === '/api/passkey/change' && parsed.success) {
+      const target = `${parsed.data.action}${'id' in parsed.data ? ` ${parsed.data.id}` : ''}`;
+      const v = sessions.verifyChange(localPasskeys, who, b, parsed.data);
+      if (!v.ok) {
+        audit(
+          dir,
+          log,
+          { action: 'passkey.refused', target, device, method: 'setup-passkey', after: { reason: v.reason } },
+          now,
+        );
+        return send(res, 403, { error: v.reason });
+      }
+      const r = await applyChange(ctx, device, parsed.data);
+      if (r.status === 409)
+        audit(
+          dir,
+          log,
+          {
+            action: 'passkey.refused',
+            target,
+            device,
+            method: 'setup-passkey',
+            after: { reason: CHANGED_AFTER_SHOWN },
+          },
+          now,
+        );
       return send(res, r.status, r.body);
     }
     return send(res, 404, { error: 'not found' });
@@ -504,7 +728,9 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
       // a fresh pick (no port file, e.g. it was lost): browsers paired under any earlier port never carry over
       const old = new DeviceStore(dir, now);
       const forgotten = old.devices().length;
-      if (forgotten > 0 || old.pending().length > 0) {
+      const forgottenPasskeys = localPasskeys.list().length;
+      if (forgottenPasskeys > 0 || localPasskeys.pending().length > 0) localPasskeys.clear();
+      if (forgotten > 0 || forgottenPasskeys > 0 || old.pending().length > 0) {
         old.writeDevices([]);
         rmSync(old.pendingDir, { recursive: true, force: true });
         audit(
@@ -513,8 +739,8 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
           {
             action: 'port-picked',
             target: `port ${p}`,
-            before: { devices: forgotten },
-            after: { devices: 0 },
+            before: { devices: forgotten, passkeys: forgottenPasskeys },
+            after: { devices: 0, passkeys: 0 },
           },
           now,
         );
@@ -536,7 +762,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
     log.warn(`approvals page not started: ${windowError}`);
     return { port, windowError, addresses: [], close: async () => {} };
   }
-  sessions = new SessionStore(devices, instanceName, port, now);
+  sessions = new SessionStore(devices, instanceName, port, now, localPasskeys);
   ctx = { deps, dir, cli, port, instanceName, now };
   log.info(`approvals page on http://127.0.0.1:${port}/ (instance ${instanceName})`);
   const servers = bound.servers;

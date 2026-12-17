@@ -242,3 +242,56 @@ describe('app link', () => {
     expect(fixPlatformOf('darwin', {}, null)).toBe('darwin');
   });
 });
+
+describe('app API approval passkey', () => {
+  const ID = 'A'.repeat(22);
+  it('POST passkey starts a registration (the name passed on) and GET passkey/<id> reports its state', async () => {
+    const passkeyStart = vi.fn((_n: string | undefined) => ({
+      id: ID,
+      url: 'http://localhost:4455/#passkey-new=tok',
+    }));
+    const passkeyState = vi.fn((_id: string) => ({
+      state: 'done' as const,
+      name: 'desk',
+      credentialId: 'abc',
+    }));
+    const { logs } = await start({ passkeyStart, passkeyState });
+    const r = await call('POST', '/app/v1/passkey', { body: JSON.stringify({ name: 'desk' }) });
+    expect(r).toEqual({ status: 200, body: { id: ID, url: 'http://localhost:4455/#passkey-new=tok' } });
+    expect(passkeyStart).toHaveBeenCalledWith('desk');
+    expect(await call('GET', `/app/v1/passkey/${ID}`)).toEqual({
+      status: 200,
+      body: { state: 'done', name: 'desk', credentialId: 'abc' },
+    });
+    expect(passkeyState).toHaveBeenCalledWith(ID);
+    // the link's one-time token is never logged
+    expect(logs.join('\n')).not.toContain('tok');
+  });
+
+  it('needs the token, refuses a bad id or body, and answers 404 on a runner without the route', async () => {
+    const passkeyStart = vi.fn(() => ({ id: ID, url: 'x' }));
+    const passkeyState = vi.fn(() => ({ state: 'opened' as const }));
+    await start({ passkeyStart, passkeyState });
+    expect((await call('POST', '/app/v1/passkey', { auth: null, body: '{}' })).status).toBe(401);
+    expect((await call('GET', '/app/v1/passkey/bad.id')).status).toBe(400);
+    expect((await call('POST', '/app/v1/passkey', { body: JSON.stringify({ name: 7 }) })).status).toBe(400);
+    expect(passkeyStart).not.toHaveBeenCalled();
+    expect(passkeyState).not.toHaveBeenCalled();
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+    await start();
+    expect((await call('POST', '/app/v1/passkey', { body: '{}' })).status).toBe(404);
+  });
+
+  it('a start that throws (the page has no port yet) answers 500 without details', async () => {
+    await start({
+      passkeyStart: () => {
+        throw new Error('The approvals page has not started yet.');
+      },
+      passkeyState: () => ({ state: 'opened' }),
+    });
+    expect(await call('POST', '/app/v1/passkey', { body: '{}' })).toEqual({
+      status: 500,
+      body: { error: 'The runner could not answer.' },
+    });
+  });
+});
