@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PREFLIGHT_FIXES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -169,6 +169,24 @@ describe('guildwise-admin app-link', () => {
     expect(statSync(join(f.root, RUNNER.home, '.aom-runner/app-link.json')).mode & 0o777).toBe(0o600);
     expect(f.calls).toContainEqual({ cmd: 'systemctl', args: ['restart', 'guildwise-runner'] });
     expect(f.out.join('\n')).not.toContain(person.token);
+  });
+
+  it('--first-choice opens the one safety choice only on the first link of the runner', async () => {
+    const f = machine();
+    const ticket = join(f.root, RUNNER.home, '.aom-runner/safety-first-choice.json');
+    expect(await admin.main(['app-link', '--for-user', 'alice', '--port', '47712', '--first-choice'], f.sys)).toBe(0);
+    expect(JSON.parse(readFileSync(ticket, 'utf8'))).toMatchObject({ version: 1 });
+    expect(statSync(ticket).mode & 0o777).toBe(0o600);
+    // used or closed by the runner; a re-link (or a rotation) never opens it again
+    rmSync(ticket);
+    await admin.main(['app-link', '--for-user', 'alice', '--port', '47712', '--first-choice'], f.sys);
+    expect(existsSync(ticket)).toBe(false);
+  });
+
+  it('without --first-choice no safety choice is opened', async () => {
+    const f = machine();
+    await admin.main(['app-link', '--for-user', 'alice', '--port', '47712'], f.sys);
+    expect(existsSync(join(f.root, RUNNER.home, '.aom-runner/safety-first-choice.json'))).toBe(false);
   });
 
   it('rotates the token when run again', async () => {

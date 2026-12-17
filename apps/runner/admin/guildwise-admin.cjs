@@ -2133,8 +2133,20 @@ async function appLink(sys, opts = {}) {
   const tokenSha256 = crypto.createHash('sha256').update(token).digest('hex');
   const dataRoot = runnerDataRoot(u, opts.dataDir);
   ensureUserDirs(sys, u, dataRoot);
+  // A6: the one safety choice of a new computer. Only the first link of this runner opens it (a stat, not a read of
+  // runner-owned content); a rotation or a re-link never does. The runner closes it when used, after 7 days, when any
+  // approval passkey exists or when its policy already holds a profile.
+  const firstLink = !fs.existsSync(P(sys, path.posix.join(dataRoot, 'app-link.json')));
   const operator = op ? op.name : 'windows';
   const runnerFile = { version: 1, tokenSha256, operator, port, createdAt: sys.now().toISOString() };
+  if (opts.firstChoice && firstLink)
+    writeUserFile(
+      sys,
+      u,
+      path.posix.join(dataRoot, 'safety-first-choice.json'),
+      `${JSON.stringify({ version: 1, createdAt: sys.now().toISOString() })}\n`,
+      0o600,
+    );
   writeUserFile(sys, u, path.posix.join(dataRoot, 'app-link.json'), `${JSON.stringify(runnerFile)}\n`, 0o600);
   const opFile = { version: 1, port, token, instance: L.instance };
   if (op) {
@@ -2182,6 +2194,7 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   fix <id...> [--json] | fix --needed   (administrator fixes: userns-bwrap, set-up-docker; --json: exit 0 once all ran)
   service start|stop|restart
   app-link --for-user <name> | --stdout (the Windows app, inside WSL) [--port <n>] [--data-dir <dir>]
+           [--first-choice] (a new computer: its first link allows one safety choice in the app)
   pair --server <url> --code <code>
 desktop app: --progress-file <name> on fix and service start|stop|restart (/var/run/guildwise-app/<name>.jsonl)
 every command: --dry-run (print what would change; changes nothing)
@@ -2218,6 +2231,7 @@ const OPTIONS = {
   needed: { type: 'boolean' },
   json: { type: 'boolean' },
   stdout: { type: 'boolean' },
+  'first-choice': { type: 'boolean' },
   'for-user': { type: 'string' },
   port: { type: 'string' },
   server: { type: 'string' },
@@ -2277,6 +2291,7 @@ async function main(argv, sys = realSystem()) {
         L,
         forUser: o['for-user'],
         stdout: o.stdout,
+        firstChoice: o['first-choice'],
         port: o.port,
         dataDir: o['data-dir'],
       });

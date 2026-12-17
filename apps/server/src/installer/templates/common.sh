@@ -189,6 +189,8 @@ OPT_NEW_WORKSTATION="${GUILDWISE_NEW_WORKSTATION:-0}"
 # --app: run by the desktop app as root, behind the one system prompt the person approved, for the person in --for-user.
 # Never asks a question; progress goes to a root-created file the app reads. Without --app nothing below changes.
 OPT_APP=0
+# A6: set when this run found no policy.json before setup (a new computer): its first app link allows one safety choice
+FRESH_POLICY=0
 OPT_FOR_USER=""
 OPT_PROGRESS_FILE=""
 OPT_PAIRING_CODE=""
@@ -434,7 +436,10 @@ app_report() {
 app_finish() {
   [ "${OPT_APP}" = 1 ] || return 0
   report "app-link" start
-  if run_admin app-link --for-user "${OPT_FOR_USER}"; then report "app-link" ok "the app can reach the runner"
+  # only a new computer gets the one safety choice in the app; a repair or re-run changes it with the passkey
+  local first=""
+  [ "${FRESH_POLICY}" = 1 ] && first="--first-choice"
+  if run_admin app-link --for-user "${OPT_FOR_USER}" ${first}; then report "app-link" ok "the app can reach the runner"
   else die "Could not link the Guildwise app to the runner." "Press the button in the app again."; fi
   run_admin fix --needed >/dev/null 2>&1 || warn "Some administrator fixes did not finish; the app lists them."
 }
@@ -1598,6 +1603,7 @@ set_local_permissions() {
     return
   fi
   local explicit=0 args rc=0
+  as_runner test -f "${RUNNER_HOME}/.config/aom-runner/policy.json" 2>/dev/null || FRESH_POLICY=1
   if [ -n "${OPT_DEVOPS_ORGS}${OPT_DOCKER}${OPT_DEPLOY}${OPT_ALLOW_UNSIGNED_FROM}${OPT_DEVOPS_REQUESTS}${OPT_ALLOW_SCRIPTS}" ] || [ "${OPT_ACCEPT_ROOT_EQ}" = 1 ] ||
     [ "${OPT_DEPLOY_PIN_COMMIT}" = 1 ]; then explicit=1; fi
   # An upgrade of a runner kept for your user, with no keyboard and no flags: nothing is decided for you. The runner keeps

@@ -156,7 +156,10 @@ function startAtLogin(): void {
  * 0600 where Windows honours it. Other systems get theirs from the installer's `app-link --for-user`.
  */
 async function windowsLink(): Promise<boolean> {
-  const r = await run(wslRootCommand({ file: ADMIN_TOOL, args: ['app-link', '--stdout'] }));
+  // A6: the admin tool opens the one safety choice only on the runner's first link; an older one without the flag
+  // refuses it, so the link is made again without it (that runner has no safety choice in the app)
+  let r = await run(wslRootCommand({ file: ADMIN_TOOL, args: ['app-link', '--stdout', '--first-choice'] }));
+  if (r.exitCode !== 0) r = await run(wslRootCommand({ file: ADMIN_TOOL, args: ['app-link', '--stdout'] }));
   const link = r.exitCode === 0 ? pickAppLink(r.stdout) : null;
   if (!link) return false;
   const file = appLinkPath(os, homedir());
