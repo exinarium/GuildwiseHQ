@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type BootstrapStepPayload, BootstrapStepResultSchema } from '@aom/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { type BootstrapDeps, BootstrapExecutor } from '../src/bootstrap/index.ts';
+import { type BootstrapDeps, BootstrapExecutor, toolReportsById } from '../src/bootstrap/index.ts';
+import { TOOL_FOLDER_CHANGED } from '../src/toolchain/ensure.ts';
+import { catalogueToolId } from '../src/toolchain/stacks.ts';
 
 const JOB = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d01';
 const PROJECT = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d02';
@@ -230,5 +232,82 @@ describe('bootstrap step executor', () => {
       }),
     ).run(payload({ step: 'tools', tools }));
     expect(ok).toEqual({ ok: true, facts: { toolsDone: 2, toolsTotal: 2 } });
+  });
+
+  it('tools: a wanted tool the installer did not report on fails the step (never done with 0 of 1)', async () => {
+    const tools = [{ id: 'go', version: '1.22' }];
+    const nothing = await new BootstrapExecutor(deps({ ensureTools: async () => [] })).run(
+      payload({ step: 'tools', tools }),
+    );
+    expect(nothing).toEqual({
+      ok: false,
+      code: 'tool_install_failed',
+      facts: { toolId: 'go', toolsDone: 0, toolsTotal: 1 },
+    });
+    const otherOnly = await new BootstrapExecutor(
+      deps({ ensureTools: async () => [{ tool: 'node', status: 'ok' }] }),
+    ).run(payload({ step: 'tools', tools }));
+    expect(otherOnly).toMatchObject({ ok: false, code: 'tool_install_failed', facts: { toolsDone: 0 } });
+  });
+
+  it('tools: a tool skipped while waiting for another fails; a skip with nothing to install counts as done', async () => {
+    const tools = [{ id: 'playwright-browser', version: '1.0.0' }];
+    const blocked = await new BootstrapExecutor(
+      deps({
+        ensureTools: async () => [
+          { tool: 'playwright-browser', status: 'skipped', detail: 'waiting for Node.js' },
+        ],
+      }),
+    ).run(payload({ step: 'tools', tools }));
+    expect(blocked).toMatchObject({ ok: false, code: 'tool_install_failed', facts: { toolsDone: 0 } });
+    const nothingHere = await new BootstrapExecutor(
+      deps({
+        ensureTools: async () => [
+          { tool: 'playwright-browser', status: 'skipped', detail: 'no pinned browser for this platform' },
+        ],
+      }),
+    ).run(payload({ step: 'tools', tools }));
+    expect(nothingHere).toEqual({ ok: true, facts: { toolsDone: 1, toolsTotal: 1 } });
+  });
+});
+
+describe('toolReportsById', () => {
+  const idOf = (name: string) => catalogueToolId(name);
+
+  it('maps the installer display names to the catalogue ids and keeps only the wanted tools', () => {
+    expect(
+      toolReportsById(
+        ['go'],
+        [
+          { stack: 'go', tool: 'Go', status: 'failed', detail: TOOL_FOLDER_CHANGED },
+          { stack: 'node', tool: 'Node.js', status: 'ok' },
+        ],
+        idOf,
+      ),
+    ).toEqual([{ tool: 'go', status: 'failed', detail: TOOL_FOLDER_CHANGED }]);
+  });
+
+  it('leaves out the repository lines, even when the repository is named like a tool', () => {
+    expect(
+      toolReportsById(
+        ['go'],
+        [{ stack: 'repository', tool: 'go', status: 'failed', detail: 'the repository is empty' }],
+        idOf,
+      ),
+    ).toEqual([]);
+  });
+
+  it('the failed Go install of a tool folder that did not verify fails the tools step', async () => {
+    const r = await new BootstrapExecutor(
+      deps({
+        ensureTools: async () =>
+          toolReportsById(
+            ['go'],
+            [{ stack: 'extra', tool: 'Go', status: 'failed', detail: TOOL_FOLDER_CHANGED }],
+            idOf,
+          ),
+      }),
+    ).run(payload({ step: 'tools', tools: [{ id: 'go', version: '1.22' }] }));
+    expect(r).toMatchObject({ ok: false, facts: { toolId: 'go', toolsDone: 0, toolsTotal: 1 } });
   });
 });

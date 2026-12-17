@@ -44,6 +44,31 @@ export interface ToolRunReport {
   detail?: string | undefined;
 }
 
+/**
+ * The installer reports a tool under its display name ("Go"); the bootstrap step asks for catalogue ids ("go"). Keeps
+ * only the wanted tools, keyed by id; entries of other tools and of the repository itself are left out.
+ */
+export function toolReportsById(
+  wantedIds: readonly string[],
+  reports: readonly {
+    stack?: string;
+    tool: string;
+    status: ToolRunReport['status'];
+    detail?: string | undefined;
+  }[],
+  idOf: (name: string) => string | null,
+): ToolRunReport[] {
+  const out: ToolRunReport[] = [];
+  for (const r of reports) {
+    // the repository's own lines (still empty at this step) are named after the repository, not a tool
+    if (r.stack === 'repository') continue;
+    const id = wantedIds.includes(r.tool) ? r.tool : idOf(r.tool);
+    if (!id || !wantedIds.includes(id) || out.some((o) => o.tool === id)) continue;
+    out.push({ tool: id, status: r.status, ...(r.detail !== undefined ? { detail: r.detail } : {}) });
+  }
+  return out;
+}
+
 export interface BootstrapDeps {
   repoRoot: () => string | undefined;
   createRepo: (p: RepoCreatePayload) => Promise<RepoCreateResult>;
@@ -149,10 +174,22 @@ export class BootstrapExecutor {
   private async tools(p: BootstrapStepPayload): Promise<BootstrapStepResult> {
     const wanted = p.tools ?? [];
     const reports = await this.deps.ensureTools(p);
-    const mine = reports.filter((t) => wanted.some((w) => w.id === t.tool));
+    // one answer per wanted tool; a wanted tool the installer did not report on was not installed
+    const mine: ToolRunReport[] = wanted.map(
+      (w) =>
+        reports.find((t) => t.tool === w.id) ?? {
+          tool: w.id,
+          status: 'missing',
+          detail: 'not installed',
+        },
+    );
     const total = wanted.length;
-    const done = mine.filter((t) => t.status === 'ok' || t.status === 'installed').length;
-    const bad = mine.find((t) => t.status === 'failed' || t.status === 'missing');
+    // a skip "waiting for" another tool means that tool is not there; any other skip has nothing to install here
+    const blocked = (t: ToolRunReport) => t.status === 'skipped' && /^waiting for/i.test(t.detail ?? '');
+    const done = mine.filter(
+      (t) => t.status === 'ok' || t.status === 'installed' || (t.status === 'skipped' && !blocked(t)),
+    ).length;
+    const bad = mine.find((t) => t.status === 'failed' || t.status === 'missing' || blocked(t));
     if (bad) {
       const d = bad.detail ?? '';
       const code: BootstrapErrorCode = /checksum/i.test(d)

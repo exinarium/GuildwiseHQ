@@ -171,7 +171,7 @@ import { appTokenProbe, checkAppAccess } from './apps/access-check.ts';
 import { AppTokenBroker } from './apps/broker.ts';
 import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
-import { BootstrapExecutor } from './bootstrap/index.ts';
+import { BootstrapExecutor, toolReportsById } from './bootstrap/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
@@ -1607,7 +1607,7 @@ export class Runner {
           { toolsOnly: true, onlyTools: ids, extraTools: ids },
         );
         void repo;
-        return report.tools.map((t) => ({ tool: t.tool, status: t.status, detail: t.detail }));
+        return toolReportsById(ids, report.tools, (name) => catalogueToolId(name));
       },
       createStarter: (starter, parent, name) => this.createStarterBoxed(starter, parent, name),
       cloneOf: async (p) => {
