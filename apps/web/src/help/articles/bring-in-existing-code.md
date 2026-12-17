@@ -9,7 +9,7 @@ If you already have code, pick the **I already have code** tile on the new-proje
 
 ## What is read {#what-is-read}
 
-Atlas, the DevOps engineer on your computer, reads the file names of the repository, down to three folders, and the manifest files that say what it uses: `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`, `composer.json` and `go.mod`. Nothing else is opened and no code leaves your computer.
+Atlas, the DevOps engineer on your computer, reads the file names of the repository, down to three folders, and only the files the stack catalogue's rules look at: the manifest files that say what it uses (such as `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`, `composer.json` and `go.mod`) and the files that pin a version (such as `.nvmrc` or `.python-version`). No code leaves your computer.
 
 You can pick a repository in two ways: a clone that is already on your computer, or the address of a repository you paste.
 
@@ -19,7 +19,7 @@ The reading happens on your own computer, with your own git access. A pasted add
 
 ## What you get {#what-you-get}
 
-The plan screen shows **Built with**, filled in from what was found (for example *Next.js web app · Node.js* or *Django web app · Python*), and the tools that stack needs. Each tool is marked **Installed** or listed as a tool to install on your computer. Nothing is installed, changed or pushed while Atlas reads. Missing tools are installed only when you press **Start the project**.
+The plan screen shows **Built with**, filled in from what was found (for example *Next.js web app*, with **Found in your repository: Node.js**, or *Django web app* with *Python*), and the tools that stack needs. Each tool is marked **Installed** or **Not installed** on your computer. Nothing is installed, changed or pushed while Atlas reads. Missing tools are installed only when you press **Start the project**.
 
 ## When Atlas does not recognise it {#not-recognised}
 
@@ -27,4 +27,4 @@ If no rule in the stack catalogue matches, the plan screen says so plainly: Atla
 
 ## When it cannot read the repository {#cannot-read}
 
-You see **Atlas could not read** the repository with one plain reason: it does not exist or your computer cannot see it, your computer has no access, the repository is empty, the folder is no longer on your computer, or your computer is offline. Choose **Try again** or **Back**.
+You see **Atlas could not read** the repository with one plain reason: it does not exist or your computer cannot see it, your computer has no access, the repository is empty, the folder is no longer on your computer, your computer is offline, the Guildwise app on your computer is too old for this (it updates itself), or getting the code stopped before it finished. Nothing is changed in any of these cases. Choose **Try again** or **Back**.

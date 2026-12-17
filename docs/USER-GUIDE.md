@@ -627,17 +627,19 @@ complete plan, the screen says so and offers **Try again**. Nothing of a broken 
 ### 3.6a Bring in existing code
 
 **I already have code.** On `/new`, pick the **I already have code** tile instead of writing a sentence. Choose a
-repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and the manifest
-files (`package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`, `composer.json`, `go.mod`). A pasted address is
+repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and only the files
+the stack catalogue's rules look at (manifests such as `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`,
+`composer.json`, `go.mod`, and version files such as `.nvmrc`). A pasted address is
 cloned into a temporary folder on your computer (latest version only) and removed again. The server never calls an AI for
 this and never sees a git, AI or database sign-in; an address with a user name or password is refused.
 
 The result opens the same plan screen as a project from one sentence. **Built with** shows what was found (for example
-*Next.js web app · Node.js*), and the tools that stack needs are marked **Installed** or listed under the tools to
-install on your computer. Nothing is installed or changed until **Start the project**. A repository that no catalogue
+*Next.js web app*, with **Found in your repository: Node.js**), and the tools that stack needs are marked **Installed** or
+**Not installed** on your computer. Nothing is installed or changed until **Start the project**. A repository that no catalogue
 rule recognises (also one with only a Dockerfile or an end-to-end test setup) is said to be unrecognised: **Built with**
-stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read you see why,
-with **Try again** and **Back**. Help article: *Bring in existing code*.
+stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read (not found, no access,
+empty, the folder is gone, the computer is offline or its Guildwise app is too old, or getting the code stopped) you see
+**Atlas could not read** it with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
 
 ### 3.7 Create your first card (2 minutes)
 
