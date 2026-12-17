@@ -130,6 +130,7 @@ test('the list view says the same in words and is the mobile layout; no serious 
 test('Settings > More pages lists Org chart under Organization', async () => {
   await page.goto('/agents');
   await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
   await expect(page.getByTestId('settings-link-org-chart')).toBeVisible();
   await page.getByTestId('settings-link-org-chart').click();
   await expect(page).toHaveURL(/\/org-chart$/);

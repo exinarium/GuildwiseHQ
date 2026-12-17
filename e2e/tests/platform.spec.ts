@@ -163,7 +163,7 @@ test('an invitee starts an organization with the Business view as default: deliv
   expect(created?.payload.mode).toBe('business');
 
   // no Releases entry (Settings > More pages); Ask for technical help stays; direct URLs show a gentle note, not "not available"
-  await op.goto('/settings');
+  await op.goto('/settings/more');
   await expect(op.getByTestId('more-pages')).toBeVisible();
   await expect(op.getByTestId('settings-link-releases')).toHaveCount(0);
   await expect(op.getByTestId('ask-devops-button')).toBeVisible();

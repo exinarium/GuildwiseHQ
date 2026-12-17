@@ -77,7 +77,7 @@ A push notification for a decision shows buttons that depend on its level (see t
 - **Needs your passkey** items (code merges, releases to your live site, new access for an agent, secrets, spending, deleting) only show **Review** and **Not now**. **Review** opens the item, where you confirm it the usual way. They can never be approved from a notification: the server refuses it even with a valid button.
 - **Not now** puts the notification away. It answers nothing, changes nothing on the item and never needs a passkey.
 
-**Answer from notifications** is in **Settings > Notifications**. It is on once you add a phone, and one switch turns it off for all your devices. If you never changed it and have no phone, a button opens a small page that shows the item and waits for you to press the button, as before: opening the link changes nothing.
+**Answer from notifications** is in **Settings > Your account > Notifications**. It is on once you add a phone, and one switch turns it off for all your devices. If you never changed it and have no phone, a button opens a small page that shows the item and waits for you to press the button, as before: opening the link changes nothing.
 
 The same setting is **What your wrist may decide** on **Settings > Phones and watches**: **Routine decisions** (on unless you change it) or **Nothing: just tell me**. With **Nothing: just tell me**, a notification only shows **Review**, which opens the item; the server refuses an answer from an older button too.
 

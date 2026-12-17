@@ -32,7 +32,7 @@ There are 30 short videos, one per screen, in the Help centre and on the website
 
 ## Your settings {#your-settings}
 
-**Settings** (sidebar, bottom) lists every page that is not in the main menu under **More pages**, and is your own account: your picture, your time zone, **Notifications** (push notifications on your devices, with quiet hours), the **Monday briefing**, **Two-factor login** (**Set up**), the weekly blog digest and expert mode for code changes. The time of the CEO's daily report is not here: the Owner sets it on the CEO's **Reporting & alerts** tab. Organization-wide settings are on **Organization**, under More pages.
+**Settings** (sidebar, bottom) opens on **Is everything working?**: one line for each thing your team depends on (computers, AI account, code hosting, tools, phone and watch, approval passkey), with one button on each line that is not green. The menu beside it opens **Computers**, **AI accounts**, **Code hosting**, **Tools**, **Phones and watches** and **Organization**. **More pages** lists every page that is not in the main menu, and **Your account** is your own account: your picture, your time zone, **Notifications** (push notifications on your devices, with quiet hours), the **Monday briefing**, **Two-factor login** (**Set up**), the weekly blog digest and expert mode for code changes. The time of the CEO's daily report is not here: the Owner sets it on the CEO's **Reporting & alerts** tab. Organization-wide settings are on **Organization**, under More pages.
 
 ## First login {#first-login}
 

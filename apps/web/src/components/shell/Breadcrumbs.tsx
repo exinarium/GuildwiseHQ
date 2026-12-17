@@ -120,6 +120,12 @@ export function crumbsFor(
     ['/desk', () => [{ label: 'Desk' }]],
     ['/automations', () => [{ label: 'Work' }, { label: 'Automations' }]],
     ['/settings/org', () => [{ label: 'Settings', to: '/settings' }, { label: 'Organization' }]],
+    ['/settings/computers', () => [{ label: 'Settings', to: '/settings' }, { label: 'Computers' }]],
+    ['/settings/ai', () => [{ label: 'Settings', to: '/settings' }, { label: 'AI accounts' }]],
+    ['/settings/code', () => [{ label: 'Settings', to: '/settings' }, { label: 'Code hosting' }]],
+    ['/settings/devices', () => [{ label: 'Settings', to: '/settings' }, { label: 'Phones and watches' }]],
+    ['/settings/account', () => [{ label: 'Settings', to: '/settings' }, { label: 'Your account' }]],
+    ['/settings/more', () => [{ label: 'Settings', to: '/settings' }, { label: 'More pages' }]],
   ];
   for (const [pattern, build] of table) {
     const m = matchPath(pattern, pathname);

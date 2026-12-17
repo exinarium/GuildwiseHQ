@@ -94,6 +94,7 @@ import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
 import { applySplitNoticeResult } from '../commands/pr-size-check.ts';
 import { applyCommitStatusResult } from '../commands/pr-size-status.ts';
+import { applyPreflightReport } from '../commands/preflight.ts';
 import { applyPlanResult } from '../commands/project-plan.ts';
 import { syncProviderAccountNotices } from '../commands/provider-account-notices.ts';
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';
@@ -378,6 +379,9 @@ export class RunnerHandlers {
         return;
       case 'toolchains.report':
         await applyToolchainsReport(this.ctx, conn.workstationId, msg);
+        return;
+      case 'preflight.report':
+        await applyPreflightReport(this.ctx, conn.workstationId, msg);
         return;
       case 'tool.request':
         await applyToolRequest(this.ctx, conn.workstationId, msg);

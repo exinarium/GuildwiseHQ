@@ -184,6 +184,7 @@ test('AC1: a research-first project has a Research tab, refuses repositories and
   );
   await page.goto('/p/RLD/board');
   await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
   const nav = page.getByTestId('settings-link-research');
   await expect(nav).toBeVisible();
   await nav.click();
@@ -282,6 +283,7 @@ test('AC2: convert to Code with an existing repository: keep one card, cancel on
   await expect(page.getByRole('form', { name: 'Add repository' })).toBeVisible();
   await page.goto('/p/RLD/board');
   await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
   await expect(page.getByTestId('settings-link-research')).toBeVisible();
 });
 

@@ -157,6 +157,7 @@ test('the Help centre: entries in Settings, the user menu and Ctrl+K, search, an
   const page = await signedIn(browser);
   await page.goto('/desk');
   await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
   await page.getByTestId('settings-link-help').click();
   await expect(page).toHaveURL(/\/help$/);
   await expect(page.getByTestId('help-replay-tour')).toHaveText('Replay the tour');

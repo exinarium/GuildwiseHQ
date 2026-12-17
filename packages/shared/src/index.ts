@@ -62,6 +62,7 @@ export * from './platform/index.ts';
 export * from './playbooks/index.ts';
 export * from './preflight/fixes.ts';
 export * from './preflight/index.ts';
+export * from './preflight/sections.ts';
 export * from './preflight/steps.ts';
 export * from './projects/index.ts';
 export * from './prompt/index.ts';

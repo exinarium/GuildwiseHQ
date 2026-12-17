@@ -247,6 +247,8 @@ const PAGES = [
   '/workstations',
   '/integrations',
   '/settings',
+  '/settings/computers',
+  '/settings/account',
   '/settings/vaults',
   '/settings/org',
   '/automations',

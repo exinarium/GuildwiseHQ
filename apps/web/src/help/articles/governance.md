@@ -15,7 +15,7 @@ Large changes, DevOps actions and outgoing posts wait for a person. Agents propo
 
 ## Approve from a notification {#notifications}
 
-A push for a routine decision shows its answers and **Not now**. With **Answer from notifications** on (Settings > Notifications; on once you add a phone), a tap answers at once and can be undone for 30 seconds; the agent gets the answer only after that. A decision that needs your passkey only shows **Review** and **Not now**, and the server refuses to approve it from a notification. **Not now** never needs a passkey and answers nothing. With the switch off, a button opens a page that waits for you to press it. A button works once, for 15 minutes, only for you.
+A push for a routine decision shows its answers and **Not now**. With **Answer from notifications** on (Settings > Phones and watches; on once you add a phone), a tap answers at once and can be undone for 30 seconds; the agent gets the answer only after that. A decision that needs your passkey only shows **Review** and **Not now**, and the server refuses to approve it from a notification. **Not now** never needs a passkey and answers nothing. With the switch off, a button opens a page that waits for you to press it. A button works once, for 15 minutes, only for you.
 
 ## The audit log {#audit-log}
 

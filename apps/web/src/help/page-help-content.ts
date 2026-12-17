@@ -1264,7 +1264,31 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     article: 'integrations',
   },
   '/settings': {
-    title: 'Settings',
+    title: 'Is everything working?',
+    intro:
+      'One list of what your team depends on, for the whole organization, from the checks each computer runs: computers, AI account, code hosting, tools, phone and watch, and the approval passkey.',
+    controls: [
+      {
+        name: 'Check again',
+        text: 'Asks every online computer you look after to run its checks now. At most once a minute per computer.',
+      },
+      {
+        name: 'Fix',
+        text: 'Each line that is not green has one button: it fixes the problem or opens the page where it is fixed. Green lines only open their section.',
+      },
+      {
+        name: 'Offline computer',
+        text: 'A computer that stopped answering gets its own line with what waits for it. Fix opens Computers, where you can try to reconnect it or move its work.',
+      },
+      {
+        name: 'Sections',
+        text: 'Computers, AI accounts, Code hosting, Tools, Phones and watches and Organization. Your account holds your personal preferences, More pages every page that left the sidebar.',
+      },
+    ],
+    article: 'getting-started#your-settings',
+  },
+  '/settings/account': {
+    title: 'Your account',
     intro:
       'Your personal preferences: picture, expert mode for code changes, the weekly blog digest, time zone and two-factor login.',
     controls: [
