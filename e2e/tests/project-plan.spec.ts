@@ -139,13 +139,13 @@ test('a starting point gives a valid plan through the same screen', async () => 
   await discard();
 });
 
-test('an existing repository as the input is refused for now (deferred to B6)', async () => {
+test('an existing repository as the input needs a repository this user had read (B6); an unknown one is refused', async () => {
   const res = await api.post('/api/project-plan', {
     headers: { 'x-aom-org': orgId },
     data: { source: { kind: 'repository', inspectionId: '3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b' } },
   });
-  expect(res.status(), await res.text()).toBe(400);
-  expect((await res.json()).error?.code ?? (await res.json()).code).toBe('unsupported_source');
+  expect(res.status(), await res.text()).toBe(404);
+  expect(await draftRows()).toBe(0);
 });
 
 test('every section opens to edit; edits are kept after a reload and after signing out and in', async () => {
