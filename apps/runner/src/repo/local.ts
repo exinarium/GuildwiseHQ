@@ -91,7 +91,12 @@ export class LocalRepoCreator {
     if (existsSync(target)) {
       const origin = await this.git(target, ['remote', 'get-url', 'origin']);
       const same = origin.exitCode === 0 && String(origin.stdout).trim() === remoteUrl;
-      if (!same) return { ok: false, error: `${target} already exists and is not the clone of this project` };
+      if (!same)
+        return {
+          ok: false,
+          error: `${target} already exists and is not the clone of this project`,
+          code: 'folder_exists',
+        };
     } else {
       const clone = await this.git(realRoot, ['clone', remoteUrl, target]);
       if (clone.exitCode !== 0)
@@ -99,7 +104,7 @@ export class LocalRepoCreator {
     }
 
     const published = await this.git(target, ['ls-remote', '--heads', 'origin', p.branch]);
-    if (!String(published.stdout).trim()) {
+    if (p.firstCommit !== false && !String(published.stdout).trim()) {
       const head = await this.git(target, ['symbolic-ref', 'HEAD', `refs/heads/${p.branch}`]);
       if (head.exitCode !== 0)
         return { ok: false, error: `git could not switch to ${p.branch}: ${String(head.stderr).trim()}` };

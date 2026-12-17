@@ -619,12 +619,58 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
    - **First cards**: the first cards with a title and a short description; add, change or remove them.
 5. The plan is kept as a draft with your edits. Reload the page, sign out and back in, or click **Save and close**: the
    same plan is there when you come back to `/new`. **Throw away this plan** deletes the draft and leaves nothing behind.
-6. Nothing is created until you click **Start the project**. Then the project is created from the plan and its board
-   opens. A double click sends one request and creates one project. If the start is refused, the message shows above
+6. Nothing is created until you click **Start the project**. Then the plan becomes one setup job with eight steps and
+   **Setting up {name}** opens (see below). A double click sends one request and starts one job. If the start is
+   refused (for example when the Guildwise app on the computer is too old to set up a project), the message shows above
    the button, the draft is kept, and you can click **Start the project** again.
 
 If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a
 complete plan, the screen says so and offers **Try again**. Nothing of a broken plan is shown.
+
+#### Start the project: the eight steps
+
+**Start the project** on the plan makes one job with eight lines, and opens **Setting up {name}**. Each line is something
+you used to do by hand. Leave the page if you like (**Save and close**): the job keeps going, and Home shows a
+**Setting up {name}** card with "{n} of 8 steps done" (or "{step} needs you" when a step failed) and **Continue** until
+it is finished.
+
+| # | Line | What happens | Where |
+| --- | --- | --- | --- |
+| 1 | Create the project | The project, its key and its board are made. | Guildwise |
+| 2 | Create the repository on GitHub (or Create the code folder on {computer}) | A private repository, or a folder kept on your computer. For existing code: Copy the code to {computer}. | Your computer |
+| 3 | Install the tools | The tools of the plan, as your trusted list and your tool policy allow. A ticked tool that was not installed fails the step. | Your computer |
+| 4 | Create the starter app | The starter's create command runs in the tool box. | Your computer |
+| 5 | Save the first version | One first commit ("Initial commit"), made as your Commit as name, pushed to the repository. | Your computer |
+| 6 | Start a test copy | The starter app runs on your computer; only you can open it. | Your computer |
+| 7 | Hire the team | The crew of the plan is hired. | Guildwise |
+| 8 | Hand over to the analyst | The analyst writes the first cards of the plan. | Guildwise |
+
+The steps run in this order, one at a time. Steps that do not apply to a project (a project with no code, code that
+already exists, an empty starter, no tools ticked) show **Not needed for this project.** and never need you. Nothing
+sign-in related is stored by Guildwise: your computer does the work with its own sign-ins. When a tool needs your yes,
+the line says **Waiting for your answer on the Desk ({n})** with **Open Desk**.
+
+**If your computer goes offline or the runner is stopped**, the line says "Waiting for {computer} to come back online.
+The step carries on by itself." When it is back, the same job carries on at the step it was on; nothing is made twice
+(no second project, repository, first commit, team or set of cards).
+
+**When a step fails** the job stops at that line. The line shows what went wrong in plain words (for example "The browser
+for tests did not download." or "The Go was not installed.") and its buttons:
+
+- **Try again** runs that step again; when it works the job carries on with the next step by itself. Every failed step
+  offers it.
+- **Skip, install it later** (the tools) or **Skip, start it later** (the test copy) skips the step and the job carries
+  on. Only these two can be skipped; agents ask for a missing tool on your Desk when they need it, and you can start a
+  test copy from the project later. The other steps (project, repository, starter, first version, team, hand-over)
+  cannot be skipped: fix what the message says, then **Try again**.
+- **Ask Atlas to look** sends the failure to the DevOps engineer on that computer; you get a Desk note.
+
+When all eight lines are done (or skipped), the page shows **{name} is running** with the code, what it is built with,
+the team and the tools installed, and **Open the project**. The Home card goes away.
+
+A project made this way never shows the "empty repository" Desk item, because the job makes the first commit itself.
+Projects made with the **New project** dialog work as before, one agent can still be hired at a time, and the terminal
+installer and SSH keys are unchanged.
 
 **Set it up yourself (the New project dialog).** The **New project** button and dialog work as before:
 

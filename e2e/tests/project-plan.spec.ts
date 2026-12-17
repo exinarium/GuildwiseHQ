@@ -27,6 +27,17 @@ const counts = async () => {
     agents: await one("SELECT count(*) n FROM agents WHERE org_id=$1 AND role_key <> 'ceo'"),
   };
 };
+// After "Start the project" the app opens the setup page of the new bootstrap job (np-06), /new/<jobId>.
+const SETUP_URL = /\/new\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const jobsOf = async (key: string) =>
+  Number(
+    (
+      await q<{ n: string }>(
+        'SELECT count(*) n FROM bootstrap_jobs j JOIN projects p ON p.id=j.project_id WHERE p.org_id=$1 AND p.key=$2',
+        [orgId, key],
+      )
+    )[0]?.n,
+  );
 const draftRows = async () =>
   Number(
     (
@@ -345,13 +356,27 @@ test('runner offline gives the failed state; Try again works once the runner is 
   expect((await counts()).projects).toBe(1);
 });
 
-test('Start the project creates exactly one project and opens its board; throwing away leaves nothing', async () => {
+test('Start the project creates exactly one project and opens its setup page; throwing away leaves nothing', async () => {
   const before = await counts();
   await open('code');
   await page.getByTestId('plan-key').fill('SALON');
   await close('code');
   await page.getByTestId('plan-start').click();
-  await expect(page).toHaveURL(/\/p\/SALON\/board/, { timeout: 60_000 });
+  await expect(page).toHaveURL(SETUP_URL, { timeout: 60_000 });
+  const jobId = page.url().split('/new/')[1];
+  // the setup page shows the eight steps of this job (np-06)
+  await expect(page.getByTestId('bootstrap-steps').or(page.getByTestId('setup-ready'))).toBeVisible();
+  expect(
+    Number(
+      (
+        await q<{ n: string }>(
+          'SELECT count(*) n FROM bootstrap_jobs j JOIN projects p ON p.id=j.project_id WHERE j.id=$1 AND p.key=$2',
+          [jobId, 'SALON'],
+        )
+      )[0]?.n,
+    ),
+  ).toBe(1);
+  expect(await jobsOf('SALON')).toBe(1);
   const after = await counts();
   expect(after.projects).toBe(before.projects + 1);
   expect(
@@ -403,7 +428,8 @@ test('two Start requests at once create exactly one project and no server error'
   );
   const statuses = responses.map((r) => r.status()).sort();
   expect(statuses).toHaveLength(2);
-  expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+  // the second Start either is refused or answers with the same job (one job per draft)
+  expect(statuses.filter((s) => s === 201).length).toBeGreaterThanOrEqual(1);
   expect(
     statuses.every((s) => s < 500),
     `statuses ${statuses.join(',')}`,
@@ -415,6 +441,10 @@ test('two Start requests at once create exactly one project and no server error'
     ),
   ).toBe(1);
   expect((await counts()).projects).toBe(before.projects + 1);
+  expect(await jobsOf('TWIN')).toBe(1);
+  const bodies = await Promise.all(responses.map((r) => r.json().catch(() => ({}))));
+  const jobIds = new Set(bodies.map((b: any) => b.jobId).filter(Boolean));
+  expect(jobIds.size, JSON.stringify(bodies)).toBe(1);
   expect(await draftRows()).toBe(0);
 });
 
@@ -493,7 +523,7 @@ test('regression: the Projects "New project" dialog still creates a project', as
     .toBe(1);
 });
 
-test('a double click on Start the project creates exactly one project and opens its board', async () => {
+test('a double click on Start the project creates exactly one project and opens its setup page', async () => {
   const before = await counts();
   await describeIt(RESEARCH);
   await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
@@ -515,14 +545,15 @@ test('a double click on Start the project creates exactly one project and opens 
   await expect.poll(keyCount).toBe(1);
   await expect.poll(() => starts.length).toBeGreaterThanOrEqual(1);
   expect((await counts()).projects).toBe(before.projects + 1);
-  // the person lands on the new project's board, not back on an empty describe screen
-  await expect(page, `start responses: ${starts.join(',')}`).toHaveURL(/\/p\/DBLC\/board/, {
+  // the person lands on the new project's setup page, not back on an empty describe screen
+  await expect(page, `start responses: ${starts.join(',')}`).toHaveURL(SETUP_URL, {
     timeout: 30_000,
   });
   page.off('response', onResponse);
+  expect(await jobsOf('DBLC')).toBe(1);
 });
 
-test('a triple click while the first Start is still slow sends one request and opens the board', async () => {
+test('a triple click while the first Start is still slow sends one request and opens the setup page', async () => {
   const before = await counts();
   await describeIt(BOOKING);
   await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
@@ -540,9 +571,10 @@ test('a triple click while the first Start is still slow sends one request and o
   await startButton.click({ clickCount: 3 });
   // and once more while the request is still on its way
   await startButton.click({ force: true, timeout: 1_000 }).catch(() => {});
-  await expect(page).toHaveURL(/\/p\/TRPL\/board/, { timeout: 30_000 });
+  await expect(page).toHaveURL(SETUP_URL, { timeout: 30_000 });
   await page.unroute('**/api/project-plan/start');
   expect(sent.filter((m) => m === 'POST')).toHaveLength(1);
+  expect(await jobsOf('TRPL')).toBe(1);
   expect(
     Number(
       (await q<{ n: string }>("SELECT count(*) n FROM projects WHERE org_id=$1 AND key='TRPL'", [orgId]))[0]
@@ -553,7 +585,7 @@ test('a triple click while the first Start is still slow sends one request and o
   expect(await draftRows()).toBe(0);
 });
 
-test('a refused Start shows the error, keeps the plan, and a retry opens the board', async () => {
+test('a refused Start shows the error, keeps the plan, and a retry opens the setup page', async () => {
   const before = await counts();
   await describeIt(PHONE);
   await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
@@ -583,9 +615,10 @@ test('a refused Start shows the error, keeps the plan, and a retry opens the boa
   expect((await counts()).projects).toBe(before.projects);
   expect(await draftRows()).toBe(1);
   await startButton.click();
-  await expect(page).toHaveURL(/\/p\/RTRY\/board/, { timeout: 30_000 });
+  await expect(page).toHaveURL(SETUP_URL, { timeout: 30_000 });
   await page.unroute('**/api/project-plan/start');
   expect(refused).toBe(1);
+  expect(await jobsOf('RTRY')).toBe(1);
   expect((await counts()).projects).toBe(before.projects + 1);
   expect(await draftRows()).toBe(0);
 });

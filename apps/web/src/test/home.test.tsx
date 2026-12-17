@@ -40,6 +40,7 @@ vi.mock('../api/queries/auth.ts', () => ({
     isPending: false,
   }),
 }));
+vi.mock('../api/queries/bootstrap.ts', () => ({ useOpenBootstrapJobs: () => ({ data: [] }) }));
 vi.mock('../api/queries/desk.ts', () => ({ useDesk: () => state.desk }));
 vi.mock('../api/queries/home.ts', () => ({ useHomeSummary: () => state.summary }));
 vi.mock('../api/queries/projects.ts', () => ({ useProjects: () => state.projects }));

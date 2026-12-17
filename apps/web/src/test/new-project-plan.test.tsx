@@ -349,7 +349,7 @@ describe('new project: Start the project', () => {
           <MemoryRouter initialEntries={['/new']}>
             <Routes>
               <Route path="/new" element={<NewProject />} />
-              <Route path="/p/:key/board" element={<p data-testid="board">board</p>} />
+              <Route path="/new/:jobId" element={<p data-testid="board">setting up</p>} />
             </Routes>
           </MemoryRouter>
         </ToastProvider>
@@ -371,12 +371,12 @@ describe('new project: Start the project', () => {
       if (n > 1) return json({ error: { code: 'conflict', message: 'draft already started' } }, 409);
       await gate;
       current = null;
-      return json({ projectId: ID(99) }, 201);
+      return json({ projectId: ID(99), jobId: ID(98) }, 201);
     });
     return () => release();
   }
 
-  it('sends one request on a double click and opens the new project’s board', async () => {
+  it('sends one request on a double click and opens the setup page of the new job', async () => {
     current = draft();
     const release = holdStart();
     mountWithBoard();
@@ -399,7 +399,7 @@ describe('new project: Start the project', () => {
       n += 1;
       if (n === 1) return json({ error: { code: 'internal', message: 'boom' } }, 500);
       current = null;
-      return json({ projectId: ID(99) }, 201);
+      return json({ projectId: ID(99), jobId: ID(98) }, 201);
     });
     mountWithBoard();
     await userEvent.click(await screen.findByTestId('plan-start'));

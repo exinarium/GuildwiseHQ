@@ -141,12 +141,12 @@ export class RepoCreator {
     if (p.provider && p.provider !== 'github') return this.createViaForge(p);
     // the default owner fills a bare name; the owner must be inside where the team may work (before any gh call)
     const named = resolveCreateName(p.name);
-    if (!named.ok) return { ok: false, error: named.message };
+    if (!named.ok) return { ok: false, error: named.message, code: 'no_default_owner' };
     if (named.name !== p.name) p = { ...p, name: named.name };
     const bad = repoNameError(p.name);
     if (bad) return { ok: false, error: bad };
     const limit = repoLimit('create', { host: 'github.com', fullName: p.name });
-    if (!limit.ok) return { ok: false, error: limit.message };
+    if (!limit.ok) return { ok: false, error: limit.message, code: 'outside_limit' };
     const repo = p.name.split('/')[1] as string;
 
     const root = this.deps.repoRoots()[0];
@@ -169,6 +169,7 @@ export class RepoCreator {
       return {
         ok: false,
         error: `gh is not logged in on this workstation (run \`gh auth login\`): ${String(who.stderr || who.stdout).trim()}`,
+        code: 'not_signed_in',
       };
     const login = String(who.stdout).trim();
 
@@ -189,6 +190,7 @@ export class RepoCreator {
         return {
           ok: false,
           error: `${p.name} already exists on GitHub and is not an empty repository of ${login}, so it was not touched`,
+          code: 'repo_exists_other',
         };
       url = v.url;
       sshUrl = v.sshUrl;
@@ -200,7 +202,11 @@ export class RepoCreator {
       if (p.description) args.push('--description', p.description);
       const made = await this.gh(args);
       if (made.exitCode !== 0)
-        return { ok: false, error: `gh repo create failed: ${String(made.stderr || made.stdout).trim()}` };
+        return {
+          ok: false,
+          error: `gh repo create failed: ${String(made.stderr || made.stdout).trim()}`,
+          code: 'create_refused',
+        };
       const again = await this.gh([
         'repo',
         'view',
@@ -262,7 +268,7 @@ export class RepoCreator {
     }
 
     const published = await this.git(target, [...auth, 'ls-remote', '--heads', 'origin', p.branch]);
-    if (!String(published.stdout).trim()) {
+    if (p.firstCommit !== false && !String(published.stdout).trim()) {
       const head = await this.git(target, ['symbolic-ref', 'HEAD', `refs/heads/${p.branch}`]);
       if (head.exitCode !== 0)
         return { ok: false, error: `git could not switch to ${p.branch}: ${String(head.stderr).trim()}` };

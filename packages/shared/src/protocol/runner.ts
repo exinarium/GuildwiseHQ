@@ -8,6 +8,7 @@ import {
   AppTestPayloadSchema,
 } from '../apps/index.ts';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
+import { BootstrapStepPayloadSchema } from '../bootstrap/protocol.ts';
 import { PackAgentBriefSchema } from '../capabilities/pack-team.ts';
 import {
   PackAuthorSavePayloadSchema,
@@ -1523,6 +1524,7 @@ export const RunnerCommandNameSchema = z.enum([
   'delivery.send',
   'journey.webhook.call',
   'repo.clone',
+  'bootstrap.step',
   'env.ensure',
   'repo.initial_commit',
   'rights.verify',
@@ -1679,6 +1681,7 @@ export const CommandPayloadSchemas = {
   'delivery.send': DeliverySendPayloadSchema,
   'journey.webhook.call': JourneyWebhookCallPayloadSchema,
   'repo.clone': RepoClonePayloadSchema,
+  'bootstrap.step': BootstrapStepPayloadSchema,
   'env.ensure': EnvEnsurePayloadSchema,
   'repo.initial_commit': RepoInitialCommitPayloadSchema,
   'rights.verify': RightsVerifyPayloadSchema,

@@ -31,9 +31,34 @@ With no projects yet, the Projects page says **No projects yet** and offers **St
 3. If the sentence is too vague, Ada does not guess: she asks a question that starts with **I need to know...**. Answer it on the same screen and click **Draft the plan** again.
 4. The plan has six sections: **Built with** (Ada's pick and two alternatives, each with a reason), **Code lives in** (the project name, key and repository), **Team**, **Tools to install on** your computer, **Where it runs** and **First cards**. Click a section to change it and click it again to save. An empty name, a malformed key or a key another project uses is refused with a message on the field.
 5. The plan and your changes are kept as a draft: reload, sign out and back in, or click **Save and close**, and it is there when you come back. **Throw away this plan** deletes the draft and leaves nothing behind.
-6. Nothing is created until you click **Start the project**. Then the project is created and its board opens; a double click creates one project. If the start is refused, the message shows, the plan is kept and you can try again.
+6. Nothing is created until you click **Start the project**. Then the plan becomes one setup job and **Setting up {name}** opens (see below); a double click starts one job. If the start is refused (for example when the Guildwise app on the computer is too old to set up a project), the message shows, the plan is kept and you can try again.
 
 If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a complete plan, the screen says so and offers **Try again**. The **New project** button and dialog above work as before.
+
+## Start the project: the eight steps {#start-the-project}
+
+**Start the project** runs one setup job of eight steps (project, code, tools, starter app, first version, test copy, team, first cards); **Setting up {name}** shows them as eight lines, run in order, one at a time, each with its state, and a failed step offers **Try again**. Each line is something you used to do by hand:
+
+1. **Create the project**: the project, its key and its board (done by Guildwise).
+2. **Create the repository on GitHub**, or **Create the code folder on {computer}**, or for existing code **Copy the code to {computer}** (done on your computer).
+3. **Install the tools**: the tools of the plan, as your trusted list and tool policy allow. A ticked tool that was not installed fails the step (on your computer).
+4. **Create the starter app**: the starter's create command (on your computer).
+5. **Save the first version**: one first commit, made as your **Commit as** name (on your computer).
+6. **Start a test copy**: the starter app runs on your computer; only you can open it.
+7. **Hire the team**: the crew of the plan (done by Guildwise).
+8. **Hand over to the analyst**: the analyst writes the first cards of the plan (done by Guildwise).
+
+Steps that do not apply (a project with no code, code that already exists, an empty starter, no tools ticked) show **Not needed for this project.** Your computer does its steps with its own sign-ins; Guildwise stores no git, AI or database sign-in. When a tool needs your yes, the line says **Waiting for your answer on the Desk** with **Open Desk**.
+
+Leave the page if you like (**Save and close**): the job keeps going, and Home shows a **Setting up {name}** card with the number of steps done (or which step needs you) and **Continue** until the job is done. If your computer goes offline or the Guildwise app on it is stopped, the line waits for it and the same job carries on at that step when it is back. Nothing is made twice: no second project, repository, first commit, team or set of cards.
+
+**When a step fails**, the job stops at that line and shows what went wrong in plain words, with:
+
+- **Try again**: runs the step again; when it works, the job carries on with the next step by itself.
+- **Skip, install it later** (tools) or **Skip, start it later** (test copy): only these two steps can be skipped; agents ask for a missing tool on your Desk when they need it. For any other step, fix what the message says and press **Try again**.
+- **Ask Atlas to look**: sends the failure to the DevOps engineer; you get a Desk note.
+
+When every line is done or skipped, the page shows **{name} is running** with **Open the project**, and the Home card goes away. A project made this way never gets the empty-repository Desk item, because the job makes the first commit itself.
 
 ## PR-only repositories {#pr-only-repositories}
 

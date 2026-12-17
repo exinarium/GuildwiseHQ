@@ -3,6 +3,7 @@ import { useMe } from '../api/queries/auth.ts';
 import { useDesk } from '../api/queries/desk.ts';
 import { useHomeSummary } from '../api/queries/home.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { BootstrapProgressCard } from '../components/bootstrap/BootstrapProgressCard.tsx';
 import { SectionBoundary, SectionFailed, SectionLoading } from '../components/home/SectionState.tsx';
 import {
   CurrentProjectHero,
@@ -89,6 +90,7 @@ export function Home() {
     <div className="mx-auto flex max-w-5xl flex-col gap-4 p-4" data-testid="home">
       <Greeting name={me.data?.user.displayName} now={new Date()} />
       <FinishSetupCard />
+      <BootstrapProgressCard />
       <SectionBoundary what="your Desk">{banner}</SectionBoundary>
       {body}
     </div>

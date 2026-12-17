@@ -303,6 +303,17 @@ export async function applyRepoCloneResult(
 
 // ------------------------------------------------------------------------------------------- environment
 
+/** True while a bootstrap job of the project has not yet finished its commit step (done, skipped or not needed). */
+async function bootstrapHoldsEnvironment(tx: Tx, projectId: string): Promise<boolean> {
+  const hold = await one(
+    tx,
+    `SELECT 1 FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id = j.id AND s.step = 'commit'
+      WHERE j.project_id=$1 AND s.state NOT IN ('done','skipped')`,
+    [projectId],
+  );
+  return !!hold;
+}
+
 /**
  * Queues `env.ensure` for a project on a workstation (the repositories it holds a clone of) and returns the event that
  * marks the environment as being prepared, which also holds back the project's build and test cards there. Nothing
@@ -313,12 +324,18 @@ export async function environmentRequestEvents(
   tx: Tx,
   projectId: string,
   workstationId: string,
-  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed' | 'tool_approved',
+  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed' | 'tool_approved' | 'bootstrap',
 ): Promise<AppendInput[]> {
   const project = await one(tx, `SELECT id, org_id FROM projects WHERE id=$1 AND status='active'`, [
     projectId,
   ]);
   if (!project) return [];
+  // A project the bootstrap job is making is prepared by the job, once its first version is saved.
+  if (
+    (reason === 'repo_cloned' || reason === 'repo_found') &&
+    (await bootstrapHoldsEnvironment(tx, projectId))
+  )
+    return [];
   const repos = await rows(
     tx,
     `SELECT pr.id, pr.name, pr.remote_url_normalized, pr.project_path, pr.working_branch FROM project_repos pr
@@ -452,6 +469,8 @@ export async function emptyRepoNoticeEvents(
   /** Set after a click that did not work: the new item says why (the old one is resolved by the caller). */
   lastError?: string,
 ): Promise<AppendInput[]> {
+  // A project made by the bootstrap job never gets this item: the job makes the first commit itself.
+  if (await one(tx, 'SELECT 1 FROM bootstrap_jobs WHERE project_id=$1', [project.id])) return [];
   const open = lastError
     ? null
     : await one(

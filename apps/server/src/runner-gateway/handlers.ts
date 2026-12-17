@@ -26,6 +26,7 @@ import {
   TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
+import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';
 import { ceoRpc } from '../ceo/gateway.ts';
 import { announceRestart } from '../ceo/restart.ts';
@@ -741,6 +742,10 @@ export class RunnerHandlers {
       // Terminal: cloned, created, or a reason that shows in the Repositories tab (the manager retries there).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyRepoCloneResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'bootstrap.step') {
+      // Terminal: the answer is applied once; a runner killed mid-step gets the command again (nothing is lost).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyBootstrapStepResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'env.ensure') {
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyEnvEnsureResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);

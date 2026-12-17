@@ -4742,3 +4742,16 @@ All additive; an older server never sends the new fields and an older runner ign
 - **Direct-model endpoints.** A base URL's host name is resolved by the runner (`direct/guarded-fetch.ts`, an undici `connect.lookup`) and judged on the address it resolves to: a name that points to a private address is refused unless the owner listed `host:port` under Private endpoints, so DNS cannot be used to reach the internal network.
 - **Project packs for a member's session.** A project's approved packs follow a session to its creator's workstation when the member opted in (`pack_assignments`, "follow sessions"); the existing `packs.sync` carries them.
 - **Reading an existing repository (`repo.inspect`, capability `repo-inspect:1`).** Read-only. The command carries a git address or the `localKey` of a clone in the runner's own catalogue (never a path). A git address is probed and shallow-cloned (`--depth 1`, no submodules, LFS not smudged) with this computer's own access (`repo/remote-access.ts`, shared with `repo.clone`) into `<runner data folder>/inspect/<requestId>`, never under a repository root; the folder is removed in every case and swept at start-up. Detection is `detectStacks(STACKS)` plus the stack catalogue's `identify` rules for the framework name; a stack with `role: 'support'` (Docker, Playwright) adds tools but never makes a repository "recognised". Present or missing comes from `checkTools()` (the tools' own checks in the same lock and tool box as `env.ensure`); nothing is installed. At most two run at once. A repository that cannot be read is an answer (`ok:true`, `result.ok:false`, `failure`), not an error.
+
+## Bootstrap steps (`bootstrap.step`)
+
+A runner that announces `bootstrap:1` can do the machine steps of "Start the project" (docs/USER-GUIDE.md, section 3.6): `repository`
+(create the repository on the host or the local code folder, or clone existing code; a created repository gets no first
+commit), `tools` (the same installer as `env.ensure`, tools only; the installer's report, which names tools by display
+name, is mapped to catalogue ids with `toolReportsById`, and every wanted tool gets one answer: one that is missing,
+failed, not reported at all or skipped while "waiting for" another tool fails the step with its tool id and the
+done/total counts, one that needs the owner's yes holds the step on the Desk), `starter` (the starter's create command in the deps tool
+box, in a temporary folder next to the clone, then moved into it) and `commit` (one first commit with a `Bootstrap-Job:
+<jobId>` trailer, pushed without force). Each step checks the world first: an existing clone, starter files or a commit with
+this job's trailer on origin answer "done", so the command can be delivered again after a restart. A step answers with a code
+and a few facts (tool id, counts, `~`-relative folder, sha); the runner's own error text stays in its log.

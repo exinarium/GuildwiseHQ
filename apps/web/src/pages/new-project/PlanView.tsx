@@ -99,14 +99,14 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
   const onStart = async () => {
     if (starting.current) return;
     starting.current = true;
-    const key = plan.key;
+    let jobId: string;
     try {
-      await start.mutateAsync({ version: draft.version });
+      jobId = (await start.mutateAsync({ version: draft.version })).jobId;
     } catch {
       starting.current = false; // start.error shows the refusal; the user may try again
       return;
     }
-    navigate(`/p/${key}/board`);
+    navigate(`/new/${jobId}`);
   };
 
   /** Checks and saves the open copy. True when the section may close. */

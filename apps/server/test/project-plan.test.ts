@@ -1,4 +1,5 @@
 import {
+  BOOTSTRAP_CAPABILITY,
   completePlan,
   PROJECT_PLAN_CAPABILITY,
   type ProjectPlan,
@@ -26,7 +27,7 @@ let orgId: string;
 
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
-  r = await w.connectRunner({ capabilities: [PROJECT_PLAN_CAPABILITY] });
+  r = await w.connectRunner({ capabilities: [PROJECT_PLAN_CAPABILITY, BOOTSTRAP_CAPABILITY] });
   await appoint(w);
   orgId = (await qa('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0].org_id;
 });
@@ -288,5 +289,31 @@ describe('project plan draft', () => {
     expect((await counts()).projects).toBe(before.projects + 1);
     // the open draft is gone; the started one is kept as the hand-over record
     expect((await owner('GET', '/api/project-plan')).status).toBe(204);
+    // the start made one job with eight steps: the project is done, the repository waits for the computer
+    expect(res.body.jobId).toMatch(/^[0-9a-f-]{36}$/);
+    const steps = await qa('SELECT step, state FROM bootstrap_steps WHERE job_id=$1 ORDER BY position', [
+      res.body.jobId,
+    ]);
+    expect(steps.map((x) => x.step)).toEqual([
+      'project',
+      'repository',
+      'tools',
+      'starter',
+      'commit',
+      'testcopy',
+      'crew',
+      'handover',
+    ]);
+    expect(steps[0]?.state).toBe('done');
+    expect(steps[1]?.state).toBe('running');
+    // a second click on the same version answers with the same job and makes nothing more
+    const again = await owner('POST', '/api/project-plan/start', { version: d.version });
+    expect(again.status).toBe(201);
+    expect(again.body).toEqual(res.body);
+    expect((await counts()).projects).toBe(before.projects + 1);
+    const jobs = await qa('SELECT count(*)::int AS n FROM bootstrap_jobs WHERE project_id=$1', [
+      res.body.projectId,
+    ]);
+    expect(jobs[0].n).toBe(1);
   });
 });

@@ -92,6 +92,7 @@ import { blogApiRoutes } from './routes/blog-api.ts';
 import { blogPlatformRoutes } from './routes/blog-platform.ts';
 import { blogPublicRoutes } from './routes/blog-public.ts';
 import { boardRoutes } from './routes/board.ts';
+import { bootstrapRoutes } from './routes/bootstrap.ts';
 import { briefPlaybookRoutes } from './routes/brief-playbooks.ts';
 import { capabilityRoutes } from './routes/capabilities.ts';
 import { cardAttachmentRoutes } from './routes/card-attachments.ts';
@@ -641,6 +642,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cloudRoutes(ctx));
   await app.register(projectRoutes(ctx));
   await app.register(projectPlanRoutes(ctx));
+  await app.register(bootstrapRoutes(ctx));
   await app.register(repoInspectionRoutes(ctx));
   await app.register(prReplayRoutes(ctx));
   await app.register(projectWorkflowRoutes(ctx));
