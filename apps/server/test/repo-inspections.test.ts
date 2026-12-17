@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { REPO_INSPECT_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, type World } from './helpers/world.ts';
@@ -66,6 +67,14 @@ describe('repo inspections', () => {
     expect(JSON.stringify(c.payload)).not.toContain('example.test');
     const [row] = await qa('SELECT * FROM repo_inspections WHERE id=$1', [res.body.id]);
     expect(row.remote_url_normalized).toBe('example.test/acme/shop');
+  });
+
+  it('a projection rebuild keeps the inspections', async () => {
+    const res = await start();
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
+    const rows = await qa('SELECT id FROM repo_inspections WHERE id=$1', [res.body.id]);
+    expect(rows).toHaveLength(1);
   });
 
   it('refuses a token or any extra field, and an address with a user name or password', async () => {

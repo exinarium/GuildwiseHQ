@@ -11,7 +11,7 @@ If you already have code, pick the **I already have code** tile on the new-proje
 
 Atlas, the DevOps engineer on your computer, reads the file names of the repository, down to three folders, and the manifest files that say what it uses: `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`, `composer.json` and `go.mod`. Nothing else is opened and no code leaves your computer.
 
-You can pick a repository in three ways: one of your repositories on GitHub (from the sign-in already on your computer), a clone that is already on your computer, or the address of a repository you paste.
+You can pick a repository in two ways: a clone that is already on your computer, or the address of a repository you paste.
 
 ## It runs on your computer {#on-your-computer}
 

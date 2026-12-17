@@ -627,8 +627,7 @@ complete plan, the screen says so and offers **Try again**. Nothing of a broken 
 ### 3.6a Bring in existing code
 
 **I already have code.** On `/new`, pick the **I already have code** tile instead of writing a sentence. Choose a
-repository (one of your repositories on a connected code host, a clone that is already on your computer, or a pasted git
-address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and the manifest
+repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and the manifest
 files (`package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`, `composer.json`, `go.mod`). A pasted address is
 cloned into a temporary folder on your computer (latest version only) and removed again. The server never calls an AI for
 this and never sees a git, AI or database sign-in; an address with a user name or password is refused.
