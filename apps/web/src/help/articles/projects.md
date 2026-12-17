@@ -31,7 +31,7 @@ With no projects yet, the Projects page says **No projects yet** and offers **St
 3. If the sentence is too vague, Ada does not guess: she asks a question that starts with **I need to know...**. Answer it on the same screen and click **Draft the plan** again.
 4. The plan has six sections: **Built with** (Ada's pick and two alternatives, each with a reason), **Code lives in** (the project name, key and repository), **Team**, **Tools to install on** your computer, **Where it runs** and **First cards**. Click a section to change it and click it again to save. An empty name, a malformed key or a key another project uses is refused with a message on the field.
 5. The plan and your changes are kept as a draft: reload, sign out and back in, or click **Save and close**, and it is there when you come back. **Throw away this plan** deletes the draft and leaves nothing behind.
-6. Nothing is created until you click **Start the project**.
+6. Nothing is created until you click **Start the project**. Then the project is created and its board opens; a double click creates one project. If the start is refused, the message shows, the plan is kept and you can try again.
 
 If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a complete plan, the screen says so and offers **Try again**. The **New project** button and dialog above work as before.
 

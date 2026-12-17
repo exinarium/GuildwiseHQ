@@ -603,7 +603,9 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
    - **First cards**: the first cards with a title and a short description; add, change or remove them.
 5. The plan is kept as a draft with your edits. Reload the page, sign out and back in, or click **Save and close**: the
    same plan is there when you come back to `/new`. **Throw away this plan** deletes the draft and leaves nothing behind.
-6. Nothing is created until you click **Start the project**. Then the project is created from the plan.
+6. Nothing is created until you click **Start the project**. Then the project is created from the plan and its board
+   opens. A double click sends one request and creates one project. If the start is refused, the message shows above
+   the button, the draft is kept, and you can click **Start the project** again.
 
 If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a
 complete plan, the screen says so and offers **Try again**. Nothing of a broken plan is shown.
