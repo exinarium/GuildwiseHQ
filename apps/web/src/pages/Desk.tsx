@@ -58,6 +58,7 @@ import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.ts
 import { PasskeyApprove } from '../components/desk/PasskeyApprove.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
 import { VideoManualPostBlock } from '../components/desk/VideoManualPostBlock.tsx';
+import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { EscalationTrail } from '../components/EscalationTrail.tsx';
@@ -841,6 +842,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           </Link>
         )}
       </div>
+      {item.card && item.projectId && <CardCopyTile projectId={item.projectId} cardId={item.card.id} />}
       {item.doing && (
         <p className="mt-1 text-xs text-subtle" data-testid="item-doing">
           Was doing: {item.doing}

@@ -2,6 +2,7 @@ import { BOOTSTRAP_WORDS, type BootstrapJobDto } from '@aom/shared';
 import { useParams } from 'react-router';
 import { useBootstrapJob } from '../../api/queries/bootstrap.ts';
 import { BootstrapStepList } from '../../components/bootstrap/BootstrapStepList.tsx';
+import { StarterCopyAddress } from '../../components/copy-address/CopyAddress.tsx';
 import { ButtonLink, ErrorBox, PageSkeleton } from '../../components/ui.tsx';
 
 /** "Setting up {project}" (boards np-06 and np-07), and the ready page (np-08) once the job is done. */
@@ -43,6 +44,7 @@ export function SetupReady({ job }: { job: BootstrapJobDto }) {
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4" data-testid="setup-ready">
       <h1 className="text-xl font-semibold">{BOOTSTRAP_WORDS.runningTitle(job.projectName)}</h1>
+      <StarterCopyAddress projectId={job.projectId} projectName={job.projectName} />
       <dl className="grid grid-cols-[8rem_1fr] gap-y-1 text-sm">
         <dt className="text-muted">Code</dt>
         <dd>{r?.code}</dd>
