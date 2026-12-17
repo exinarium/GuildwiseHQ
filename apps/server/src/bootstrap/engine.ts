@@ -140,7 +140,7 @@ async function payloadFor(ctx: Ctx, tx: Tx, job: Row, step: StepRow): Promise<Bo
   if (step.key === 'tools') {
     const repo = await one(
       tx,
-      `SELECT id, remote_url_normalized FROM project_repos WHERE project_id=$1 AND removed_at IS NULL ORDER BY created_at LIMIT 1`,
+      `SELECT id, remote_url_normalized FROM project_repos WHERE project_id=$1 AND removed_at IS NULL ORDER BY name, id LIMIT 1`,
       [job.project_id],
     );
     const ws = await one(tx, 'SELECT devops_access FROM workstations WHERE id=$1', [job.workstation_id]);
@@ -200,7 +200,7 @@ async function advanceOnce(ctx: Ctx, jobId: string): Promise<Outcome> {
       tx,
       `SELECT pr.id, pr.name FROM project_repos pr
          JOIN workstation_repos wr ON wr.project_repo_id = pr.id AND wr.workstation_id = $2
-        WHERE pr.project_id=$1 AND pr.removed_at IS NULL ORDER BY pr.created_at LIMIT 1`,
+        WHERE pr.project_id=$1 AND pr.removed_at IS NULL ORDER BY pr.name, pr.id LIMIT 1`,
       [job.project_id, job.workstation_id],
     );
     // the computer has not yet reported its clone: the pass looks again
