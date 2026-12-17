@@ -535,6 +535,10 @@ function wireIpc(): void {
     typeof server === 'string' && typeof code === 'string' ? controller.pair(server, code) : undefined,
   );
   ipcMain.handle('passkey', () => controller.createPasskey());
+  // A6: only a preset the window names; anything else is ignored (no default)
+  ipcMain.handle('safety', (_e, preset: unknown) =>
+    preset === 'balanced' || preset === 'strict' ? controller.chooseSafety(preset) : undefined,
+  );
   ipcMain.handle('refresh', () => controller.refresh());
   ipcMain.handle('update', (_e, a: unknown) =>
     a === 'restart' ? applyUpdate() : a === 'check' ? checkUpdate() : updateView,

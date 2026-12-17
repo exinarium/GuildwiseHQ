@@ -20,6 +20,7 @@ import {
 } from '@aom/shared';
 import { z } from 'zod';
 import type { OsKind } from './elevate.ts';
+import { type AppSafety, AppSafetySchema } from './safety-step.ts';
 
 /** Where `guildwise-admin app-link` writes the person's link file. */
 export function appLinkPath(os: OsKind, home: string, instance: string | null = null): string {
@@ -59,6 +60,8 @@ export class AppApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The runner's JSON answer, when it gave one (a reason code, never a secret). */
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -86,7 +89,11 @@ export class AppApiClient {
         signal: ctrl.signal,
       });
       if (res.status < 200 || res.status >= 300)
-        throw new AppApiError(`the runner answered ${res.status}`, res.status);
+        throw new AppApiError(
+          `the runner answered ${res.status}`,
+          res.status,
+          await res.json().catch(() => undefined),
+        );
       return schema.parse(await res.json());
     } finally {
       clearTimeout(timer);
@@ -116,6 +123,29 @@ export class AppApiClient {
 
   pair(req: PairRequest | LinkPairRequest): Promise<PairResult> {
     return this.call('POST', 'pair', PairResultSchema, req);
+  }
+
+  /** A6: the safety choice of this computer (read only). */
+  safety(): Promise<AppSafety> {
+    return this.call('GET', 'safety', AppSafetySchema);
+  }
+
+  /** A6: the first safety choice, the clicked preset only. The runner answers why when it does not save it. */
+  async safetyChoose(
+    preset: 'balanced' | 'strict',
+  ): Promise<{ ok: true } | { ok: false; reason?: string; detail?: string }> {
+    try {
+      await this.call('POST', 'safety/choose', z.object({ preset: z.string() }).passthrough(), { preset });
+      return { ok: true };
+    } catch (e) {
+      if (!(e instanceof AppApiError)) return { ok: false };
+      const body = e.body as { reason?: string; detail?: string } | undefined;
+      return {
+        ok: false,
+        ...(body?.reason ? { reason: body.reason } : {}),
+        ...(body?.detail ? { detail: body.detail } : {}),
+      };
+    }
   }
 
   /** The runner (its own account) starts this computer's approval passkey registration: its id and page link. */

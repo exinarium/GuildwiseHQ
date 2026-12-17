@@ -13,6 +13,7 @@ const api = {
   install: (server: string, code?: string) => ipcRenderer.invoke('install', server, code),
   pair: (server: string, code: string) => ipcRenderer.invoke('pair', server, code),
   passkey: () => ipcRenderer.invoke('passkey'),
+  safety: (preset: string) => ipcRenderer.invoke('safety', preset),
   refresh: () => ipcRenderer.invoke('refresh'),
   link: (decision: 'connect' | 'cancel') => ipcRenderer.invoke('link', decision),
   windows: (action: string) => ipcRenderer.invoke('windows', action),
