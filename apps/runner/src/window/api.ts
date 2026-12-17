@@ -129,6 +129,7 @@ const HELD_WHAT: Record<string, string> = {
   'devops.task': 'A DevOps helper task outside the safety box',
   'env.ensure': 'Set up the tools a project needs',
   'release.sign': 'Sign a release',
+  'safety.change': 'Change the safety settings',
   'release.prepare': 'Prepare a release',
   'vault.delivery': 'Send files out of a vault',
   'vault.trust': 'Change the list of trusted download keys',
@@ -159,6 +160,8 @@ export const SAFETY_ACTIONS: ReadonlySet<string> = new Set([
   'repo.scripts',
   'deploy.mode',
 ]);
+/** The held kind of a proposed change of the safety settings. */
+export const SAFETY_CHANGE_KIND = 'safety.change';
 export const SAFETY_NEEDS_PASSKEY = 'Confirm this with your approval passkey.';
 
 export interface WindowContext {
@@ -562,6 +565,8 @@ export async function applyChange(
         }
         const before = deps.held.list().filter((r) => r.state === 'held');
         const view = groupsOf(before, before[0]?.pairing ?? '').groups.find((g) => g.id === c.id);
+        if (approve && touch !== 'passkey' && view?.members.some((m) => m.kind === SAFETY_CHANGE_KIND))
+          return refuse(403, SAFETY_NEEDS_PASSKEY);
         if (approve && view?.members.some((m) => TERMINAL_ONLY.has(m.kind)))
           return refuse(409, `This one is approved in the terminal: ${cmd(ctx, 'approve', [c.id])}`);
         let decided: HeldRecord[];
@@ -602,6 +607,11 @@ export async function applyChange(
           return refuse(409, `Setup is not finished on this computer. Run: ${cmd(ctx, 'setup')}`);
         if (TERMINAL_ONLY.has(r.kind))
           return refuse(409, `This one is approved in the terminal: ${cmd(ctx, 'approve', [r.id])}`);
+        // A6: a change of the safety settings is approved only with a touch of this computer's approval passkey
+        if (r.kind === SAFETY_CHANGE_KIND && touch !== 'passkey') {
+          audit(dir, deps.log, { action: 'refused', target: `${r.kind} ${r.id}`, device }, ctx.now);
+          return refuse(403, SAFETY_NEEDS_PASSKEY);
+        }
         if (c.pin && !r.pin) return refuse(400, 'Only a deploy can be pinned.');
         // p8: "always" only for an item that names folders, for its own organization and engineer; a full list refuses
         let always: AlwaysWritesTarget | undefined;

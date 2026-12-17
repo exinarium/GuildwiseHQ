@@ -173,6 +173,7 @@ import {
   RunStopPayloadSchema,
 } from '../runs/types.ts';
 import { VaultFolderSchema } from '../safe.ts';
+import { SafetyRequestPayloadSchema } from '../safety.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
 import { localCommandOk } from '../security/local-steps.ts';
 import { SessionTurnSpecSchema } from '../sessions/index.ts';
@@ -1632,6 +1633,8 @@ export const RunnerCommandNameSchema = z.enum([
   'approval.passkey',
   // A24: refuse a held item from the web (never approves)
   'approval.deny',
+  // A6: a proposed change of the safety settings; the runner holds it for the approval passkey of that computer
+  'safety.request',
   'release.sign',
   // W14 (R30): package the runner for a deploy target with its public key before it is signed
   'release.prepare',
@@ -1805,6 +1808,7 @@ export const CommandPayloadSchemas = {
   'approval.passkey': ApprovalPasskeyPayloadSchema,
   /** A24: refuse a held item from the web. The runner only ever sets it to denied; the server cannot approve. */
   'approval.deny': ApprovalDenyPayloadSchema,
+  'safety.request': SafetyRequestPayloadSchema,
   /** Release signing per deploy target (R30): held until a local approval unless the key has `autoSign`. */
   'release.sign': ReleaseSignPayloadSchema,
   /** Packaging the runner for one target with that target's public key (R30, W14); answered by `release.artefact.prepared`. */

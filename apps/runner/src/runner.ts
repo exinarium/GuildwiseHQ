@@ -415,6 +415,8 @@ import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
+import { applySafetyChange, safetyHash } from './setup/safety-apply.ts';
+import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
@@ -4120,6 +4122,8 @@ export class Runner {
       if (dp.success) this.deployTargetsSeen.record(dp.data);
     }
     const policy = this.authority.policy();
+    // A6: the settings as they are now; a later approval applies the change only if they are still these
+    if (command === 'safety.request') payload = { ...payload, base: safetyHash(policy) };
     const d = gateCommand(policy, command, payload, {
       remoteOf: (id) => this.remoteOfRepo(id),
       codeRoots: this.freshConfig().repoRoots,
@@ -6546,6 +6550,31 @@ export class Runner {
         this.providers.clearPayload(CommandPayloadSchemas['provider.key.clear'].parse(payload));
         void this.reportRuntimes();
         done(true, { cleared: true });
+      } else if (command === 'safety.request') {
+        // A6: approved with the passkey of this computer (or in the terminal): applied through the same code as setup
+        const p = CommandPayloadSchemas['safety.request'].parse(payload);
+        const store = new PolicyStore(this.opts.policyDir ?? policyDir());
+        const before = store.read();
+        if (before.error) {
+          done(true, { ok: false, state: 'failed', reason: 'The local policy file is not valid.' });
+        } else if (before.policy && p.base !== safetyHash(before.policy)) {
+          done(true, {
+            ok: false,
+            state: 'stale',
+            reason: 'The settings changed after this was asked. Nothing changed.',
+          });
+        } else {
+          store.update((cur) =>
+            applySafetyChange(cur, p.change, {
+              pairingDirs: pairingDirsOf(this.paths.root),
+              home: homedir(),
+              runnerRoot: this.paths.root,
+              policyFile: store.file,
+              platform: process.platform,
+            }),
+          );
+          done(true, { ok: true, state: 'applied' });
+        }
       } else if (command === 'provider.endpoints.set') {
         // Exact host:port entries of private endpoints this workstation may reach (not secret); reported back with the runtimes.
         const r = this.providers.setEndpoints(

@@ -865,6 +865,31 @@ describe('what the page may change [S1]', () => {
     expect(e.policy.get().passkeys).toEqual([]);
   });
 
+  it('a held change of the safety settings is approved only with the passkey touch, never by a paired browser (A6)', async () => {
+    const { e, token } = await signedIn();
+    const r = heldItem(e, {
+      id: 'safe123456',
+      kind: 'safety.change',
+      summary: 'Change the safety settings of this computer: the choice Strict',
+      replay: { type: 'command', body: {} },
+      pin: undefined,
+    });
+    const version = heldVersion(r);
+    // a paired browser session alone: refused, audited, still waiting
+    const refused = await pairedChange(e.port, token, { action: 'held.approve', id: r.id, version });
+    expect(refused.status).toBe(403);
+    expect(e.held.get(r.id)?.state).toBe('held');
+    expect(
+      readAudit(e.dir).filter((l) => l.action === 'refused' && String(l.target).startsWith('safety.change')),
+    ).toHaveLength(1);
+    // saying no never needs a passkey
+    const k = passkeys.get(e) as { a: Authn; token: string };
+    // with the touch it is approved
+    const ok = await touch(e, k.a, k.token, { action: 'held.approve', id: r.id, version });
+    expect(ok.status, ok.text).toBe(200);
+    expect(e.held.get(r.id)).toMatchObject({ state: 'approved', decidedBy: 'local' });
+  });
+
   it('held items: one at a time through the decide hook, with "also pin" for deploys', async () => {
     const { e, token } = await signedIn();
     const r = heldItem(e);

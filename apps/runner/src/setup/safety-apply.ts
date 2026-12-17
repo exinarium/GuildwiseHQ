@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import type { SafetyChange } from '@aom/shared';
+import * as grants from '../policy/grants.ts';
 import type { Policy } from '../policy/schema.ts';
 import { applyChoices, initialChoices, presetChoices } from './choices.ts';
 import { readAllOffers } from './offers.ts';
@@ -9,6 +12,8 @@ import { clonesDir } from './workspace.ts';
 /** The two presets of the one safety choice (A6). Balanced is today's Standard, Strict is today's Strict. */
 export type SafetyPreset = 'balanced' | 'strict';
 export const SAFETY_PRESETS: readonly SafetyPreset[] = ['balanced', 'strict'];
+
+type SafetySettingsSet = Extract<SafetyChange, { kind: 'settings' }>['set'];
 
 /** What setup reads to build the same choices the terminal builds: the pairings' offers and the code folders. */
 export interface SafetyInputs {
@@ -52,4 +57,36 @@ export function policyForPreset(current: Policy, preset: SafetyPreset, inp: Safe
   const next = structuredClone(current);
   applyChoices(chosen, next);
   return next;
+}
+
+/** The settings a held change may set besides a preset. Each goes through the same function the page and the CLI use. */
+export function policyForSettings(current: Policy, set: SafetySettingsSet): Policy {
+  let next = current;
+  if (set.devopsRequests !== undefined) next = grants.devopsRequests(next, set.devopsRequests);
+  if (set.deploy !== undefined) next = grants.deployMode(next, set.deploy);
+  if (set.devopsInstall !== undefined) next = grants.devopsInstall(next, set.devopsInstall);
+  if (set.toolInstall !== undefined) next = grants.toolInstall(next, set.toolInstall);
+  if (set.hygiene !== undefined) next = grants.hygiene(next, set.hygiene);
+  return next;
+}
+
+export function applySafetyChange(current: Policy, ch: SafetyChange, inp: SafetyInputs): Policy {
+  return ch.kind === 'preset' ? policyForPreset(current, ch.preset, inp) : policyForSettings(current, ch.set);
+}
+
+/** sha256 of the twelve settings' fields: the compare-and-set base of a held change. */
+export function safetyHash(p: Policy): string {
+  const view = {
+    trustProfile: p.trustProfile ?? null,
+    devops: p.devops,
+    devopsRequests: p.devopsRequests ?? null,
+    deploy: p.deploy ?? null,
+    devopsInstall: p.devopsInstall ?? null,
+    toolInstall: p.toolInstall ?? null,
+    hygiene: p.hygiene ?? null,
+    installScripts: p.installScripts ?? null,
+    ceiling: p.ceiling ?? null,
+    dependencyInstallRepos: p.dependencyInstallRepos ?? null,
+  };
+  return createHash('sha256').update(JSON.stringify(view)).digest('hex');
 }
