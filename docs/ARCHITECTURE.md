@@ -642,7 +642,13 @@ that is not done or skipped:
 - **Machine steps** (`repository`, `tools`, `starter`, `commit`) are sent to the job's workstation as `bootstrap.step`
   (section 11.3, docs/RUNNER.md). A computer that is offline leaves the step waiting; it carries on when the computer is
   back.
-- **The test copy** (`testcopy`) is a run of the starter's plan on the workstation (`startRunIn`).
+- **The test copy** (`testcopy`) is a run of the starter's plan on the workstation (`startRunIn`). In the same transaction
+  it gives the starter its owner-only address (`ensureCopyAddressIn`, `apps/server/src/copy-address/`): one
+  `copy_addresses` row per subject (the starter, or a card), re-pointed at each new copy so the address does not change.
+  A card's test copy gets its address in `startTestRunIn`. The state shown is derived from the environment
+  (`copyAddressState`, packages/shared). The bytes are relayed on a separate domain (`AOM_COPY_DOMAIN`) by a separate
+  `node:http` listener; the owner is checked on every request, and the runner dials a pipe back for each connection
+  (`copy.dial`, docs/RUNNER.md).
 
 Steps that do not apply (`stepsNotApplicable`: a project with no code, existing code, the empty starter, no tools) start
 as skipped with `notApplicable` and never offer a button. Only `tools` and `testcopy` may be skipped, and only from the

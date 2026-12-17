@@ -29,6 +29,7 @@ import { startRunIn } from '../commands/runs.ts';
 import { orgToolPolicy } from '../commands/tools.ts';
 import { deliver, environmentRequestEvents } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
+import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
@@ -275,6 +276,13 @@ async function advanceOnce(ctx: Ctx, jobId: string): Promise<Outcome> {
       if (e instanceof HttpError && e.code === 'already_running' && d?.envId) adopted = d.envId;
       else throw e;
     }
+    await ensureCopyAddressIn(ctx, tx, {
+      orgId: job.org_id as string,
+      projectId: job.project_id as string,
+      kind: 'starter',
+      envId: adopted ?? envId,
+      workstationId: wsId,
+    });
     await ctx.store.append(
       [ev(job, 'BootstrapStepStarted', { step: step.key, attempt: step.attempt, envId: adopted ?? envId })],
       { tx },

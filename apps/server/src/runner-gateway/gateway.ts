@@ -153,6 +153,7 @@ export class RunnerGateway {
       const gone = conn as RunnerConn | null;
       if (gone) void ctx.services.webhookRelay.disconnected(gone);
       if (gone) ctx.services.commitProbe.onDisconnect(gone.workstationId);
+      if (gone) ctx.services.copyDial?.disconnected(gone.workstationId);
       if (gone) void failInspectionsOfWorkstation(ctx, gone.workstationId).catch(() => undefined);
       if (gone) ctx.services.ciSourceRead.onDisconnect(gone.workstationId);
       if (gone) ctx.services.ciLog.onDisconnect(gone.workstationId);

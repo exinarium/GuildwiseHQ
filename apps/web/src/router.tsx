@@ -28,6 +28,7 @@ import { CardNew } from './pages/CardNew.tsx';
 import { Ceo } from './pages/Ceo.tsx';
 import { CeoChat } from './pages/CeoChat.tsx';
 import { Chat } from './pages/Chat.tsx';
+import CopyAccess from './pages/CopyAccess.tsx';
 import { Costs } from './pages/Costs.tsx';
 import { Desk } from './pages/Desk.tsx';
 import { DeskActionConfirm } from './pages/DeskActionConfirm.tsx';
@@ -259,7 +260,10 @@ export const routes = [
   {
     element: <RequireAuth bare />,
     errorElement: <RouteError />,
-    children: [{ path: '/start', element: <SetupHub /> }],
+    children: [
+      { path: '/start', element: <SetupHub /> },
+      { path: '/copy-access', element: <CopyAccess /> },
+    ],
   },
   {
     element: <RequireAuth platform />,

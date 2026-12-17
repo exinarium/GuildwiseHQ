@@ -152,6 +152,8 @@ const config = defineConfig({
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run
     // with the mocked web app (playwright.environments-msw.config.ts).
     { name: 'environments', testMatch: 'environments.spec.ts', dependencies: ['pairing'] },
+    // Owner-only addresses of test copies (2.0 B7): who may ask for them and that refusals look the same.
+    { name: 'copy-address', testMatch: 'copy-address.spec.ts', dependencies: ['pairing'] },
     // The deploy-setup journey: a stack outside /opt with a literal tag on a throwaway sshd + fake docker, a real registry container,
     // every update method, a second environment, merge of a DevOps proposal, removal. Own runner and project.
     {

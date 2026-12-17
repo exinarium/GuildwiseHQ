@@ -1404,6 +1404,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
   });
   if (changed) {
     ctx.services.browser.runChanged(msg.envId);
+    ctx.services.copyAddresses?.envChanged(msg.envId);
     // A card may be waiting for its test environment (healthy), or need a new one (failed, stopped): look again.
     if (['healthy', 'failed', 'stopped'].includes(msg.state)) ctx.services.dispatcher.trigger();
   }

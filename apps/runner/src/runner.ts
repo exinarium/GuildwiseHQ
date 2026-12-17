@@ -33,6 +33,7 @@ import {
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
+  COPY_ADDRESS_CAPABILITY,
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
@@ -396,6 +397,7 @@ import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
+import { CopyDialer } from './runs/copy-dial.ts';
 import { localRunDockerOff } from './runs/docker-local.ts';
 import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
@@ -738,6 +740,8 @@ export class Runner {
   readonly toolchains: ToolchainRegistry;
   /** Run a branch (#58): detached run worktrees, setup steps and supervised services. */
   readonly runs: RunManager;
+  /** Owner-only addresses: pipes from the server to the local port of a running copy. */
+  private readonly copyDialer: CopyDialer;
   private readonly exec: Executor;
   /** Release prep's sandbox probe (bubblewrap is tried once per process). */
   private readonly docsPrepLauncher = new ServiceLauncher();
@@ -1286,6 +1290,13 @@ export class Runner {
       this.reportToolchains(false);
       this.askToolchainPins();
     };
+    this.copyDialer = new CopyDialer({
+      ports: (envId) => this.runs.testPorts(envId),
+      serverUrl: () => this.freshConfig().serverUrl,
+      token: () => this.freshConfig().runnerToken,
+      failed: (dialId, reason) => void this.client.send('copy.dial.failed', { dialId, reason }),
+      log: this.log,
+    });
     this.runs = new RunManager({
       paths: this.paths,
       localDockerOff: () => localRunDockerOff(this.authority.policy()),
@@ -3008,6 +3019,7 @@ export class Runner {
         RELEASE_SHIP_CAPABILITY,
         LOCAL_REPO_CAPABILITY,
         BOOTSTRAP_CAPABILITY,
+        COPY_ADDRESS_CAPABILITY,
         RELEASE_REF_CLEANUP_CAPABILITY,
         // The runner runs the project's confirmed checks (lint, format, typecheck) at `aom handoff`
         CHECKS_CAPABILITY,
@@ -4016,6 +4028,9 @@ export class Runner {
         break;
       case 'run.follow':
         this.runs.follow(msg.envId, msg.follow);
+        break;
+      case 'copy.dial':
+        this.copyDialer.handle(msg);
         break;
       case 'chat.start':
         if (this.refusedReason) break;

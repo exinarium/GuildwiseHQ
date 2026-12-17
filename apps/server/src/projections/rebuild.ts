@@ -7,6 +7,14 @@ import { PROJECTION_TABLES } from './index.ts';
 
 /** Operational tables that reference projection tables: saved before the truncate, restored after the replay. */
 export const SAVED: Array<{ table: string; restoreWhere: string }> = [
+  // owner-only addresses of running copies (migration 3053): operational; the state shown is derived from the environment
+  {
+    table: 'copy_addresses',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND project_id IN (SELECT id FROM projects) AND (card_id IS NULL OR card_id IN (SELECT id FROM cards))',
+  },
+  { table: 'copy_access_grants', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
+  { table: 'copy_sessions', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
   { table: 'auth_sessions', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   { table: 'pairing_codes', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   {

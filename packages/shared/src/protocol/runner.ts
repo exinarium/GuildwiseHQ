@@ -2808,6 +2808,21 @@ export const ChatStartSchema = msg('chat.start', {
 export const TokenRotatedSchema = msg('token.rotated', { token: z.string().min(1) });
 /** A browser started (or stopped) following the logs of a run environment: the runner sends `run.log` only meanwhile. */
 export const RunFollowSchema = msg('run.follow', { envId: z.uuid(), follow: z.boolean() });
+/**
+ * Owner-only copy addresses: the server asks the runner for one pipe to a copy's port. The runner checks that the
+ * environment is live and the port is its own, then dials back `/api/runner/copy-dial/<dialId>` (not through the queue:
+ * a dial that nobody answers in seconds is dropped, never sent again).
+ */
+export const CopyDialSchema = msg('copy.dial', {
+  dialId: z.uuid(),
+  envId: z.uuid(),
+  port: z.number().int().min(1).max(65535),
+});
+/** The runner would not or could not open the pipe. */
+export const CopyDialFailedSchema = msg('copy.dial.failed', {
+  dialId: z.uuid(),
+  reason: z.enum(['not_live', 'port_refused', 'connect_failed']),
+});
 export const ChatCancelSchema = msg('chat.cancel', { chatId: z.string() });
 export const CommandSchema = msg('command', {
   commandId: z.string(),
@@ -3223,6 +3238,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   DevopsStateSchema,
   SafetyStateMsgSchema,
   ReleaseArtefactPreparedSchema,
+  CopyDialFailedSchema,
   AckSchema,
 ]);
 export type RunnerToServer = z.infer<typeof RunnerToServerSchema>;
@@ -3240,6 +3256,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   CommandSchema,
   TokenRotatedSchema,
   RunFollowSchema,
+  CopyDialSchema,
   RelayServeResultSchema,
   RelayRequestSchema,
   RepoCommitProbeSchema,

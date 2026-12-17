@@ -54,6 +54,9 @@ import { recordWriteOutcome } from './commands/storage-connections.ts';
 import { registerTasteHook } from './commands/taste.ts';
 import type { Config } from './config.ts';
 import type { Ctx } from './context.ts';
+import { CopyAccess } from './copy-address/access.ts';
+import { CopyAddresses } from './copy-address/addresses.ts';
+import { CopyDialHub } from './copy-address/dial-hub.ts';
 import { createCostStampInterceptor } from './costs/stamp.ts';
 import { createPool } from './db/pool.ts';
 import { one, rows } from './db/sql.ts';
@@ -102,6 +105,7 @@ import { ceoRoutes } from './routes/ceo.ts';
 import { chatRoutes } from './routes/chats.ts';
 import { cloudRoutes } from './routes/cloud.ts';
 import { commitAsRoutes } from './routes/commit-as.ts';
+import { copyAddressRoutes } from './routes/copy-addresses.ts';
 import { costRoutes } from './routes/costs.ts';
 import { crewRoutes } from './routes/crews.ts';
 import { delegationRoutes } from './routes/delegation.ts';
@@ -754,6 +758,10 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   ctx.services.chat = new ChatRelay(ctx);
   ctx.services.webhookRelay = new RelayHub(ctx);
   ctx.services.webhookRelay.start();
+  ctx.services.copyAddresses = new CopyAddresses(ctx);
+  ctx.services.copyAccess = new CopyAccess(ctx);
+  ctx.services.copyAccess.start();
+  ctx.services.copyDial = new CopyDialHub(ctx);
   ctx.services.commitProbe = new CommitProbeHub(ctx);
   ctx.services.ciSourceRead = new CiSourceReadHub(ctx);
   ctx.services.ciLog = new CiLogHub(ctx);
@@ -823,6 +831,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     gateway.register(inner);
     browser.register(inner);
   });
+  // After the websocket plugin: its onRoute hook must see the runner's copy-dial route to wrap it.
+  await app.register(copyAddressRoutes(ctx));
 
   if (config.testClock) {
     app.post('/api/test/clock', async (req) => {
@@ -965,6 +975,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     await gateway.stop();
     await browser.stop();
     ctx.services.webhookRelay?.stop();
+    ctx.services.copyAccess?.stop();
     await notifier.stop();
     mailer.close();
     await pool.end();

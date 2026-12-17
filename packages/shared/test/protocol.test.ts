@@ -347,6 +347,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
       },
     ],
   },
+  'copy.dial.failed': { ...env('copy.dial.failed'), dialId: U.a, reason: 'not_live' },
   'release.artefact.prepared': {
     ...env('release.artefact.prepared'),
     releaseId: U.a,
@@ -465,6 +466,7 @@ const serverToRunner: Record<string, Record<string, unknown>> = {
     maxShiftMinutes: 60,
   },
   'run.follow': { ...env('run.follow'), envId: U.a, follow: true },
+  'copy.dial': { ...env('copy.dial'), dialId: U.a, envId: U.b, port: 3000 },
   'shift.stop': { ...env('shift.stop'), shiftId: U.a, reason: 'timeout' },
   'shift.kill_tools': { ...env('shift.kill_tools'), shiftId: U.a },
   'shift.report.result': { ...env('shift.report.result'), reportId: U.d, accepted: false, error: 'nope' },

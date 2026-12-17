@@ -48,6 +48,7 @@ import {
   CeoReportBlock,
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
+import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
 import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
 import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
@@ -841,6 +842,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           </Link>
         )}
       </div>
+      {item.card && item.projectId && <CardCopyTile projectId={item.projectId} cardId={item.card.id} />}
       {item.doing && (
         <p className="mt-1 text-xs text-subtle" data-testid="item-doing">
           Was doing: {item.doing}

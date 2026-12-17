@@ -59,6 +59,10 @@ Only people who may answer see the form; on a card with the default policy only 
 
 Dismissed items stay in **History**, marked **Dismissed**, with **Restore**. Restore puts the item back in the section it belongs in now. If the same thing happens again after you dismissed it, a new item shows on the desk.
 
+## The test copy of a card {#test-copy}
+
+When a card's test copy is running on your computer, its Desk item shows a **Test copy** line with **Open it** (the copy's own web address, opened in a new tab) and **Try the change**, and a **Copy** button for the address. Only you, the owner of the organization, see it and can open it, also from your phone; anyone who gets the link sees that only the owner can open it. The line is shown only while the copy runs and goes away when it stops. See [The address of a test copy](projects.md#test-copy-address) for the states and what each failure means.
+
 ## Waiting on a workstation {#workstation-holds}
 
 When one of your workstations holds something until you say yes (a DevOps task, an environment, a deploy, a recipe change), one pinned item appears on your desk: **Waiting for your approval on <workstation>**. Only you, as the workstation's owner, see it, in every organization you use. It shows what is asked, the card it is for, the workstation, how long it has waited and the exact command to approve it on that computer.
