@@ -402,10 +402,13 @@ import {
   type DirtySnapshot,
   discardOutOfScope,
   discardTestArtifacts,
+  branchRewritten,
   type GuardInput,
+  historyRuleApplies,
   mayEdit,
   type OriginReadFailure,
   ownerOf,
+  RollbackError,
   resetReadOnlyWorktree,
   runGuard,
   snapshotBranches,
@@ -770,6 +773,11 @@ interface ActiveShift {
   /** A release prep task: its detached worktree from the release work ref. */
   prepTask?: PrepTaskWorktree;
   startSha?: string;
+  /**
+   * Where a committing role that may not move its branch is rolled back to when it rewrote the branch (`branchRewritten`):
+   * the start, then the branch tip after each accepted report (absent: `startSha`).
+   */
+  restoreSha?: string;
   /** lean team: the paths changed since the commit the owner approved (reported on shift.started). */
   approvalDiff?: Awaited<ReturnType<typeof approvalDiff>>;
   /** lean team: the paths changed since the reviewed and tested commits (reported on shift.started). */
@@ -2881,6 +2889,9 @@ export class ShiftSupervisor {
       if (s.startSha && !(await mergeInProgress(s.worktree.path))) {
         await this.recordBaseTips(s, true);
         const input = await this.guardInput(s, s.worktree.path, s.startSha);
+        // a committing role that may not move its branch (tester, writer, ...) never rewrites it below its restore point:
+        // before anything is discarded, committed or recorded, the branch goes back there (GWP-317 G1)
+        if (historyRuleApplies(input)) await this.undoHistoryRewrite(s, input);
         const r = await discardOutOfScope(input);
         if (r.discarded.length > 0)
           this.log.warn(`discarded out-of-scope changes of shift ${msg.shiftId}: ${r.discarded.join(', ')}`);
@@ -2963,11 +2974,8 @@ export class ShiftSupervisor {
           },
           tip,
         ).catch(() => null));
-      const undone = await resetReadOnlyWorktree({
-        worktree: wt.path,
-        branchName: wt.branchName,
-        startSha: accepted ? tip : s.startSha,
-      });
+      const target = accepted ? tip : s.startSha;
+      const undone = await this.rollBack(s, target, 'read-only rollback');
       if (undone)
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
     }
@@ -4807,6 +4815,90 @@ export class ShiftSupervisor {
     };
   }
 
+  /**
+   * Rolls the card worktree back to `target` (`resetReadOnlyWorktree`, fail closed). When it does not complete, the shift
+   * ends with `readonly_rollback_failed` and the card says which branch should be where. Returns true when something
+   * was undone.
+   */
+  private async rollBack(s: ActiveShift, target: string, what: string): Promise<boolean> {
+    const wt = s.worktree;
+    if (!wt) return false;
+    try {
+      return await resetReadOnlyWorktree({
+        worktree: wt.path,
+        branchName: wt.branchName,
+        startSha: target,
+        otherShiftsUse: otherShiftsUse(wt.path, s.msg.shiftId),
+      });
+    } catch (err) {
+      const why = err instanceof RollbackError ? err.message : String(err);
+      const v = {
+        rule: 'readonly_rollback_failed',
+        detail: `the ${what} of ${wt.branchName} to ${target.slice(0, 8)} did not complete: ${why}`,
+      };
+      if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+      this.log.error(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}`);
+      await this.submit(s, {
+        kind: 'comment',
+        note: `The runner could not roll ${wt.branchName} back to ${target.slice(0, 8)} after this shift: ${why}. The branch may still hold changes this shift was not allowed to make; it should be at ${target}.`,
+      }).catch(() => undefined);
+      return false;
+    }
+  }
+
+  /**
+   * GWP-317 G1: a committing role that may not move its branch rewrote it below its restore point (a `reset --soft`, an
+   * amend of an earlier commit): the branch goes back to the restore point, the shift ends with `history_rewritten`
+   * and the card says what was discarded.
+   */
+  private async undoHistoryRewrite(s: ActiveShift, input: GuardInput): Promise<void> {
+    const wt = s.worktree;
+    const restoreSha = s.restoreSha ?? s.startSha;
+    if (!wt || !restoreSha) return;
+    const moved = await branchRewritten({
+      worktree: wt.path,
+      branchName: wt.branchName,
+      restoreSha,
+      cardRef: s.msg.brief.card.ref,
+      baseBranch: wt.baseBranch,
+    });
+    if (!moved) return;
+    const from = moved.from.slice(0, 8);
+    const to = moved.to.slice(0, 8) || 'nothing';
+    const v = {
+      rule: 'history_rewritten',
+      detail: `${input.roleKey} moved ${wt.branchName} from ${from} to ${to}, which does not descend from it`,
+    };
+    if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+    this.log.warn(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}; resetting it`);
+    // (a failed rollback already said so on the card)
+    if (!(await this.rollBack(s, restoreSha, 'history rollback'))) return;
+    await this.submit(s, {
+      kind: 'comment',
+      note: `The runner reset ${wt.branchName} from ${to} back to ${from}: a ${input.roleKey} shift may not rewrite the branch below its starting point. Changes of this shift after ${from} were discarded.`,
+    }).catch(() => undefined);
+  }
+
+  /**
+   * After an accepted report of a committing role, its branch tip (signed, committed by the runner) is the new restore
+   * point of `undoHistoryRewrite`; only when it descends from the current one, so a rewrite never becomes the baseline.
+   */
+  private async advanceRestorePoint(s: ActiveShift): Promise<void> {
+    const wt = s.worktree;
+    const current = s.restoreSha ?? s.startSha;
+    if (!wt || !current || !s.msg.agent.permissions.mayCommit) return;
+    const tip = (await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])).stdout.trim();
+    if (!tip || tip === current) return;
+    const moved = await branchRewritten({
+      worktree: wt.path,
+      branchName: wt.branchName,
+      restoreSha: current,
+      cardRef: s.msg.brief.card.ref,
+      baseBranch: wt.baseBranch,
+    }).catch(() => ({ from: current, to: tip }));
+    if (!moved) s.restoreSha = tip;
+  }
+
   /** `aom git push|fetch|merge-main|verify-merge`: the architect's runner-run git (investigate stages only). */
   private async architectGit(
     s: ActiveShift,
@@ -4815,6 +4907,9 @@ export class ShiftSupervisor {
   ): Promise<IpcRpcResponse> {
     const { msg } = s;
     const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
+    // a role that may not commit and edit never has the runner push or merge for it, whatever its stage is called
+    if (!msg.agent.permissions.mayCommit || !msg.agent.permissions.allowedTools.includes('edit'))
+      return denied('`aom git push|fetch|merge-main|verify-merge` are not available to a read-only role');
     if (msg.kind !== 'card' || !msg.brief.shift.stage.startsWith('investigate'))
       return denied(
         '`aom git push|fetch|merge-main|verify-merge` are for the architect in the Investigate & design stage',
@@ -6660,6 +6755,7 @@ export class ShiftSupervisor {
       return { accepted: true, message: `Queued. ${ACCEPTED_MESSAGE}` };
     }
     if (!result.accepted) return rejected(result.error ?? 'the server rejected the report', result.matches);
+    if (report.kind === 'outcome') await this.advanceRestorePoint(s);
     return {
       accepted: true,
       message: `${result.message ?? (terminal ? ACCEPTED_MESSAGE : 'Recorded.')}${checkNote ? ` ${checkNote}` : ''}`,
