@@ -1141,6 +1141,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'budgets-and-costs#monthly-budgets',
   },
+  '/costs/benchmark': {
+    title: 'Builder benchmark',
+    intro:
+      'Compare builder models on finished cards by card size: time to done, cost, rework, first-pass review approval and test failures. Read only.',
+    controls: [
+      {
+        name: 'Filters',
+        text: 'Range (default the last 90 days, by when the card finished), project and risk tier.',
+      },
+      {
+        name: 'too few to compare',
+        text: 'A cell with fewer than 5 cards hides its values. Every value shows how many cards it rests on (n).',
+      },
+      {
+        name: 'Export CSV',
+        text: 'Download the same rows and n values as a spreadsheet.',
+      },
+    ],
+    article: 'budgets-and-costs#builder-benchmark',
+  },
   '/delivery/releases': {
     title: 'Releases',
     intro:

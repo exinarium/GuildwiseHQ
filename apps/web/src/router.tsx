@@ -22,6 +22,7 @@ import { Backlog } from './pages/Backlog.tsx';
 import { Board } from './pages/Board.tsx';
 import { BoardroomList } from './pages/Boardroom.tsx';
 import { BoardroomSession } from './pages/BoardroomSession.tsx';
+import { BuilderBenchmark } from './pages/BuilderBenchmark.tsx';
 import { Capabilities } from './pages/Capabilities.tsx';
 import { CardDetail } from './pages/CardDetail.tsx';
 import { CardNew } from './pages/CardNew.tsx';
@@ -203,6 +204,7 @@ export const routes = [
       { path: '/org-chart', element: <OrgChartPage /> },
       { path: '/org/ceo', element: <Ceo /> },
       { path: '/costs', element: <Costs /> },
+      { path: '/costs/benchmark', element: <BuilderBenchmark /> },
       { path: '/workstations', element: <Workstations /> },
       { path: '/workstations/:id/devops-log', element: <WorkstationDevopsLog /> },
       { path: '/workstations/:id/integrations', element: <Integrations /> },

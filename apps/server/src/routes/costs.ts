@@ -1,4 +1,6 @@
 import {
+  BuilderBenchmarkQuerySchema,
+  BuilderBenchmarkReportSchema,
   CostByCauseSchema,
   CostsQuerySchema,
   CostsReportSchema,
@@ -21,6 +23,7 @@ import {
   setValueSettings,
 } from '../commands/budgets.ts';
 import type { Ctx } from '../context.ts';
+import { builderBenchmark, builderBenchmarkCsv } from '../costs/benchmark.ts';
 import { costByCause } from '../costs/causes.ts';
 import { graphContextReport } from '../costs/graph-context.ts';
 import { orgCostCtx } from '../costs/index.ts';
@@ -51,6 +54,30 @@ export function costRoutes(ctx: Ctx) {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       return CostsReportSchema.parse(await costsReport(ctx.pool, a.orgId, req.query, ctx.clock.now()));
     });
+
+    // The builder benchmark (read only): builder model x card size, for Owner and Admin like the Costs report.
+    app.get('/api/costs/benchmark', { schema: { querystring: BuilderBenchmarkQuerySchema } }, async (req) => {
+      const a = await requireOrg(ctx, req, { min: 'admin' });
+      return BuilderBenchmarkReportSchema.parse(
+        await builderBenchmark(ctx.pool, a.orgId, req.query, ctx.clock.now()),
+      );
+    });
+
+    app.get(
+      '/api/costs/benchmark/export.csv',
+      { schema: { querystring: BuilderBenchmarkQuerySchema } },
+      async (req, reply) => {
+        const a = await requireOrg(ctx, req, { min: 'admin' });
+        const r = await builderBenchmarkCsv(ctx.pool, a.orgId, req.query, ctx.clock.now());
+        reply
+          .header('content-type', 'text/csv; charset=utf-8')
+          .header(
+            'content-disposition',
+            `attachment; filename="aom-builder-benchmark-${r.from}-to-${r.to}.csv"`,
+          );
+        return r.csv;
+      },
+    );
 
     /** Cost by cause (working, asking, answering, reviewing, re-review after a conflict, rejected) per local day. */
     app.get('/api/costs/causes', { schema: { querystring: CostsQuerySchema } }, async (req) => {

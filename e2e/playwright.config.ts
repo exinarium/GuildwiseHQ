@@ -79,6 +79,8 @@ const config = defineConfig({
     { name: 'intake', testMatch: 'intake.spec.ts', dependencies: ['research'] },
     // Discovery Studio (phase B): its own user, runner and project; needs only the shared stack.
     { name: 'pr-only', testMatch: 'pr-only.spec.ts', dependencies: ['auth'] },
+    // The read-only builder benchmark under Costs: page, report, CSV, refusal without a session.
+    { name: 'builder-benchmark', testMatch: 'builder-benchmark.spec.ts', dependencies: ['auth'] },
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
