@@ -485,6 +485,9 @@ describe('the updater', () => {
 });
 
 describe('the root-side Linux install', () => {
+  /** The install script is a POSIX shell script root runs on Linux; the stub tools are #!/bin/sh scripts. */
+  const LINUX_ONLY = 'root-side Linux install: runs /bin/sh with POSIX stub tools; not on Windows';
+
   /** Runs the install script with stub tools on PATH; returns the exit code and what the stubs saw. */
   function runInstall(o: { body: string; signed: string; pkgName?: string; kind?: 'deb' | 'rpm' }) {
     const root = mkdtempSync(join(tmpdir(), 'linux-install-'));
@@ -512,7 +515,8 @@ describe('the root-side Linux install', () => {
     return { code: r.status, log: readFileSync(log, 'utf8'), privateLeft: existsSync(join(root, 'private')) };
   }
 
-  it('installs the copy root checked when the sha256 and the package name match', () => {
+  it('installs the copy root checked when the sha256 and the package name match', ({ skip }) => {
+    skip(process.platform === 'win32', LINUX_ONLY);
     const r = runInstall({ body: 'pkg-bytes', signed: 'pkg-bytes' });
     expect(r.code).toBe(0);
     expect(r.log).toMatch(
@@ -523,13 +527,15 @@ describe('the root-side Linux install', () => {
       /^dnf install -y .*guildwise\.rpm/,
     );
   });
-  it('refuses a package swapped after the app checked it: nothing is installed', () => {
+  it('refuses a package swapped after the app checked it: nothing is installed', ({ skip }) => {
+    skip(process.platform === 'win32', LINUX_ONLY);
     const r = runInstall({ body: 'evil-bytes', signed: 'pkg-bytes' });
     expect(r.code).toBe(3);
     expect(r.log).toBe('');
     expect(r.privateLeft).toBe(false);
   });
-  it('refuses a package with another name', () => {
+  it('refuses a package with another name', ({ skip }) => {
+    skip(process.platform === 'win32', LINUX_ONLY);
     expect(runInstall({ body: 'p', signed: 'p', pkgName: 'evil' })).toMatchObject({ code: 4, log: '' });
     expect(runInstall({ body: 'p', signed: 'p', pkgName: 'evil', kind: 'rpm' })).toMatchObject({
       code: 4,

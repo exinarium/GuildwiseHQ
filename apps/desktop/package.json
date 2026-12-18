@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "description": "The Guildwise desktop app: installs and manages the runner on this computer",
+  "homepage": "https://guildwisehq.com",
+  "author": {
+    "name": "Guildwise",
+    "email": "support@guildwisehq.com"
+  },
   "scripts": {
     "dev": "pnpm build && electron dist/main/index.cjs",
     "build": "vite build && tsup",

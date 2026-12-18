@@ -53,3 +53,6 @@ overrides:
   '@electron/universal@<3': '^3.0.6'
   # rimraf 2 (temp, under the unused Squirrel target) only calls glob.hasMagic and glob for magic patterns.
   'rimraf@<3>glob': '^14.0.6'
+  # npm-run-path 6 (under execa 10) asks for unicorn-magic ^0.3.0, whose exports have only `import` targets: a runner
+  # script that tsx loads as CommonJS fails with ERR_PACKAGE_PATH_NOT_EXPORTED. 0.4.1 has the same code with `default` targets.
+  'npm-run-path>unicorn-magic': '^0.4.1'

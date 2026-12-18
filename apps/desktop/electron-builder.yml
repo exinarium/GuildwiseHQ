@@ -18,7 +18,6 @@ linux:
   target: [deb, rpm]
   executableName: guildwise
   category: Utility
-  maintainer: Guildwise
   artifactName: '${name}-${version}-${arch}.${ext}'
 # The package name the updater checks (dpkg-query / rpm -q guildwise, and root's check before install). Without it
 # fpm names the rpm after the product, 'Guildwise' (it lowercases only deb names). The linux: section has no such key.
