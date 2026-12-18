@@ -25,13 +25,17 @@ const FILES = [
   'GW2-round1-boards-corrected.zip',
 ];
 
-test('the design folder holds the 15 design files and the README, nothing else', () => {
+// Later additions to the set (the Ada policy screens); the README of the original 15 does not list them.
+const EXTRA_FILES = ['GW2-06-ADA-POLICY-SCREENS.md', 'GW2-06-ada-policy-boards.html'];
+
+test('the design folder holds the design files and the README, nothing else', () => {
   expect(
     readdirSync(DIR)
       .filter((n) => !n.startsWith('.'))
       .sort(),
-  ).toEqual([...FILES, 'README.md'].sort());
-  for (const f of FILES) expect(readFileSync(resolve(DIR, f)).length, f).toBeGreaterThan(0);
+  ).toEqual([...FILES, ...EXTRA_FILES, 'README.md'].sort());
+  for (const f of [...FILES, ...EXTRA_FILES])
+    expect(readFileSync(resolve(DIR, f)).length, f).toBeGreaterThan(0);
   const readme = readFileSync(resolve(DIR, 'README.md'), 'utf8');
   for (const f of FILES) expect(readme, `README lists ${f}`).toContain(f);
   expect(readme).toContain('file://');
