@@ -28,15 +28,19 @@ class SessionAwareAdapter extends FakeChatAdapter {
   }
 }
 
-async function runner() {
+async function runner(fullPower = false) {
   h = await startHarness();
   const adapter = new SessionAwareAdapter();
   h.runner.chat.deps.adapters.set('mock', adapter);
   (h.runner as unknown as { opts: { config: { ceo: { fullPower: boolean } } } }).opts.config.ceo = {
-    fullPower: false,
+    fullPower,
   };
   return adapter;
 }
+
+const DELTA = '## New since your last turn: what the owner told you\n- nothing';
+const FRESH =
+  "## The owner's rules\n- correction: never merge on Fridays\n\n## The tasks the owner gave you\n- task t1 [open] Weekly digest";
 
 const HISTORY =
   '## The conversation so far\n\n### Owner\nList five options\n\n### Ada\n1. A\n2. Weekly digest';
@@ -84,6 +88,75 @@ describe('a chat turn and its history', () => {
     expect(done.resumed).toBe(false);
   });
 
+  it('the session is not here: the new session gets the full first-turn context, not the delta', async () => {
+    const adapter = await runner();
+    adapter.present = false;
+    const msg = ceoChatStart('add the second one too', {
+      resumeSessionId: 'sess-gone',
+      briefDelta: DELTA,
+      briefFresh: FRESH,
+      history: HISTORY,
+    });
+    h!.server.send('chat.start', msg);
+    const done = await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    const sent = adapter.chats[0]!.message;
+    expect(sent).toContain('never merge on Fridays');
+    expect(sent).toContain('task t1 [open] Weekly digest');
+    expect(sent).not.toContain('New since your last turn');
+    expect(sent).toContain('2. Weekly digest');
+    expect(done.resumed).toBe(false);
+  });
+
+  it('a resumed session gets the delta, not the full context again', async () => {
+    const adapter = await runner();
+    const msg = ceoChatStart('next', {
+      resumeSessionId: 'sess-1',
+      briefDelta: DELTA,
+      briefFresh: FRESH,
+      history: HISTORY,
+    });
+    h!.server.send('chat.start', msg);
+    await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    const sent = adapter.chats[0]!.message;
+    expect(sent).toContain('New since your last turn');
+    expect(sent).not.toContain('never merge on Fridays');
+  });
+
+  it('full power: the server asks to resume, the session is not here, so the turn starts fresh with the history and the full context', async () => {
+    const adapter = await runner(true);
+    adapter.present = false;
+    const msg = ceoChatStart('add the second one too', {
+      ceoMode: 'owner',
+      cwd: '/tmp',
+      resumeSessionId: 'sess-prev',
+      briefDelta: DELTA,
+      briefFresh: FRESH,
+      history: HISTORY,
+    });
+    h!.server.send('chat.start', msg);
+    const done = await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    expect(adapter.ownerTurns).toHaveLength(1);
+    const t = adapter.ownerTurns[0]!;
+    expect(t.resumeSessionId).toBeUndefined();
+    expect(t.message).toContain('<guildwise-context>');
+    expect(t.message).toContain('never merge on Fridays');
+    expect(t.message).toContain('task t1 [open] Weekly digest');
+    expect(t.message).not.toContain('New since your last turn');
+    expect(t.message).toContain('<conversation-history>');
+    expect(t.message).toContain('2. Weekly digest');
+    expect(t.message.endsWith('add the second one too')).toBe(true);
+    expect(done.resumed).toBe(false);
+  });
+
+  it('an older server sends no full context: a turn that cannot resume keeps the delta', () => {
+    const m = composeTurnMessage(
+      { message: 'hi', briefDelta: DELTA, history: HISTORY },
+      { withHistory: true, notResumed: true },
+    );
+    expect(m).toContain('New since your last turn');
+    expect(m).toContain('<conversation-history>');
+  });
+
   it('another agent gets the history but no context delta', () => {
     const m = composeTurnMessage({ message: 'hi', history: HISTORY }, { withHistory: true });
     expect(m).toContain('<conversation-history>');
@@ -106,5 +179,22 @@ describe('the direct-model memory', () => {
     expect(kept[0]!.content).toBe('m0');
     expect(kept[1]!.content).toBe('[… 10 earlier messages left out …]\n\nm11');
     expect(kept.at(-1)!.content).toBe('m49');
+  });
+
+  it("a new session's large first message does not push out the turns after it", () => {
+    const store = new ChatHistory(mkdtempSync(join(tmpdir(), 'direct-hist-')));
+    const id = store.newId();
+    // the context and ~67K of history in the first message, then 16 turns of 2K
+    const msgs = [
+      { role: 'user' as const, content: `<guildwise-context>x</guildwise-context>\n${'h'.repeat(67_000)}` },
+      ...Array.from({ length: 16 }, (_, i) => ({
+        role: (i % 2 === 0 ? 'assistant' : 'user') as 'user' | 'assistant',
+        content: `t${i} ${'y'.repeat(2_000)}`,
+      })),
+    ];
+    store.save(id, msgs);
+    const kept = store.load(id);
+    expect(kept).toHaveLength(17);
+    expect(kept.some((m) => m.content.includes('left out'))).toBe(false);
   });
 });

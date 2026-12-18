@@ -2787,6 +2787,12 @@ export const ChatStartSchema = msg('chat.start', {
    */
   briefDelta: z.string().optional(),
   /**
+   * Sent with a turn that asks to resume (`resumeSessionId`): the full first-turn context (rules, corrections, open tasks,
+   * Desk list, handover). The runner uses it instead of `briefDelta` when that session is not on this workstation, so a new
+   * session never starts with only the short delta.
+   */
+  briefFresh: z.string().optional(),
+  /**
    * The conversation so far (oldest first, without the message this turn answers), rendered by `renderConversationHistory`
    * with its trim rule. The runner puts it before the message only when it starts a new session (no `resumeSessionId`, or
    * that session is not on this workstation); a resumed session already has it.

@@ -173,10 +173,13 @@ export const leftOutMarker = (n: number): string =>
  * The same rule for a model memory of plain messages: the first user message and the newest messages are kept (at most
  * `maxMessages` and `maxChars` together); the first kept message after the gap starts with the counted marker. A marker from
  * an earlier trim is folded into the new count, so the count stays the number of messages left out since the start.
+ * The pinned first user message is budgeted on its own (`maxFirstChars`, default `maxChars`): it does not use up `maxChars`
+ * (a new session's first message carries the context and the history, and would otherwise leave room for the last exchange
+ * only), and one longer than that keeps its head and tail with the cut marker.
  */
 export function trimHistoryMessages<M extends PlainHistoryMessage>(
   messages: readonly M[],
-  opts: { maxMessages: number; maxChars: number },
+  opts: { maxMessages: number; maxChars: number; maxFirstChars?: number },
 ): M[] {
   const items = messages.map((m) => {
     const hit = LEFT_OUT.exec(m.content);
@@ -186,7 +189,7 @@ export function trimHistoryMessages<M extends PlainHistoryMessage>(
   });
   const firstPos = items.findIndex((x) => x.m.role === 'user');
   const first = firstPos >= 0 ? items[firstPos] : undefined;
-  let used = first?.m.content.length ?? 0;
+  let used = 0;
   let count = first ? 1 : 0;
   let stop = items.length;
   for (let i = items.length - 1; i > firstPos; i--) {
@@ -201,7 +204,7 @@ export function trimHistoryMessages<M extends PlainHistoryMessage>(
   const recent = items.slice(stop);
   const leftOut = dropped.reduce((n, x) => n + 1 + x.prior, 0) + (recent[0]?.prior ?? 0);
   const out: M[] = [];
-  if (first) out.push(first.m);
+  if (first) out.push(capFirst(first.m, opts.maxFirstChars ?? opts.maxChars));
   recent.forEach((x, i) => {
     out.push(
       i === 0 && leftOut
@@ -213,4 +216,15 @@ export function trimHistoryMessages<M extends PlainHistoryMessage>(
     );
   });
   return out;
+}
+
+/** The pinned first message within `max` characters: its head and its tail (a quarter) around the cut marker. */
+function capFirst<M extends PlainHistoryMessage>(m: M, max: number): M {
+  if (m.content.length <= max) return m;
+  const room = Math.max(0, max - MESSAGE_CUT_MARKER_MAX - 2);
+  const tailLen = Math.floor(room / 4);
+  const head = m.content.slice(0, room - tailLen);
+  const tail = tailLen ? m.content.slice(m.content.length - tailLen) : '';
+  const cut = m.content.length - head.length - tail.length;
+  return { ...m, content: `${head}\n${messageCutMarker(cut)}\n${tail}` };
 }

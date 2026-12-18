@@ -93,6 +93,10 @@ describe('a CEO conversation keeps its earlier turns', () => {
     send('add the second one too');
     const s5 = (await r?.waitFor('chat.start', (f: any) => f.message === 'add the second one too')) as any;
     expect(s5.resumeSessionId).toBe('sess-1');
+    // for a runner that does not have sess-1: the full first-turn context with the handover, not only the delta
+    expect(s5.briefFresh).toContain("The owner's rules");
+    expect(s5.briefFresh).toContain('Handover');
+    expect(s5.briefDelta ?? '').not.toContain("The owner's rules");
     expect(s5.history).toContain('List five options for the next release');
     expect(s5.history).toContain('2. Weekly digest by email');
     // the message this turn answers travels as `message`, not twice
@@ -111,6 +115,8 @@ describe('a CEO conversation keeps its earlier turns', () => {
     const s6 = (await r?.waitFor('chat.start', (f: any) => f.message === 'one more thing')) as any;
     expect(s6.resumeSessionId).toBeUndefined();
     expect(s6.briefDelta).toContain('Handover');
+    // a new session gets the full context in briefDelta already
+    expect(s6.briefFresh).toBeUndefined();
     expect(s6.history).toContain('2. Weekly digest by email');
     expect(s6.history).toContain('add the second one too');
     r?.send('chat.done', {

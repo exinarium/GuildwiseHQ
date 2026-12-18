@@ -859,7 +859,7 @@ export class ChatManager {
     chat.session = await adapter.startOwnerTurn({
       chatId: msg.chatId,
       mode,
-      message: composeTurnMessage(msg, { withHistory: resume.withHistory }),
+      message: composeTurnMessage(msg, resume),
       cwd,
       agent: msg.agent,
       env: {
@@ -952,7 +952,7 @@ export class ChatManager {
     adapter: RuntimeAdapter,
     sandbox: { configDir: string },
     cwd: string,
-  ): { sessionId?: string; withHistory: boolean } {
+  ): { sessionId?: string; withHistory: boolean; notResumed?: boolean } {
     const sid = chat.msg.resumeSessionId;
     if (!sid) return { withHistory: true };
     let present = true;
@@ -963,7 +963,7 @@ export class ChatManager {
     }
     if (present) return { sessionId: sid, withHistory: false };
     this.noResume(chat, 'the session is not on this workstation');
-    return { withHistory: true };
+    return { withHistory: true, notResumed: true };
   }
 
   private noResume(chat: ActiveChat, why: string): void {
@@ -973,10 +973,13 @@ export class ChatManager {
     );
   }
 
-  /** The turn's message: a CEO turn always carries its context delta (and the handover in it), whatever its profile. */
-  private turnMessage(msg: ChatStartMsg, withHistory: boolean): string {
-    if (msg.ceoMode || msg.agent.roleKey === 'ceo') return composeTurnMessage(msg, { withHistory });
-    return composeTurnMessage({ message: msg.message, history: msg.history }, { withHistory });
+  /**
+   * The turn's message: a CEO turn always carries its context (and the handover in it), whatever its profile; the full
+   * first-turn context when the session it asked to resume is not here.
+   */
+  private turnMessage(msg: ChatStartMsg, resume: { withHistory: boolean; notResumed?: boolean }): string {
+    if (msg.ceoMode || msg.agent.roleKey === 'ceo') return composeTurnMessage(msg, resume);
+    return composeTurnMessage({ message: msg.message, history: msg.history }, resume);
   }
 
   private async readTurn(
@@ -1294,7 +1297,7 @@ export class ChatManager {
     const resume = this.resumeFor(chat, adapter, sandbox, sandbox.scratch);
     chat.session = await adapter.startChat({
       chatId: msg.chatId,
-      message: this.turnMessage(msg, resume.withHistory),
+      message: this.turnMessage(msg, resume),
       cwd: sandbox.scratch,
       sandbox,
       agent: msg.agent,
@@ -1473,7 +1476,7 @@ export class ChatManager {
     const resume = this.resumeFor(chat, adapter, sandbox, cwd);
     chat.session = await adapter.startChat({
       chatId: msg.chatId,
-      message: this.turnMessage(msg, resume.withHistory),
+      message: this.turnMessage(msg, resume),
       cwd,
       sandbox,
       agent: msg.agent,

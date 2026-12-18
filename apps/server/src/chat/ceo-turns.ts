@@ -356,6 +356,14 @@ export async function buildChatStart(
     since: plan2.sessionId && lastDone?.finished_at ? new Date(lastDone.finished_at) : undefined,
     handover,
   });
+  // A turn that asks to resume also carries the full first-turn context: the runner starts a new session with it (and the
+  // history) when the session is not on its workstation, instead of starting one with only the delta.
+  const fresh = plan2.sessionId
+    ? await buildOwnerContext(ctx, ceo, {
+        since: undefined,
+        handover: await handoverSummary(ctx, turn.org_id, turn.thread_id),
+      })
+    : undefined;
   const spec = await agentSpecFor(ctx, agent);
   const agentSpec: AgentRuntimeSpec = {
     ...spec,
@@ -383,6 +391,7 @@ export async function buildChatStart(
     ...((thread.dirs as string[] | null)?.length ? { addDirs: thread.dirs } : {}),
     ...(turn.queued ? { queuedAt: new Date(turn.queued_at).toISOString() } : {}),
     ...(dyn ? { briefDelta: dyn } : {}),
+    ...(fresh ? { briefFresh: fresh } : {}),
     ...(history ? { history } : {}),
   };
   if (turn.mode === 'order' && opts.order) {

@@ -103,7 +103,8 @@ describe('trimHistoryMessages', () => {
 
   it('keeps within the character limit and folds an earlier marker into the count', () => {
     const once = trimHistoryMessages(plain(30, 1_000), { maxMessages: 40, maxChars: 10_000 });
-    expect(once.reduce((n, m) => n + m.content.length, 0)).toBeLessThan(10_200);
+    // the pinned first message has a budget of its own: the rest stays within maxChars
+    expect(once.slice(1).reduce((n, m) => n + m.content.length, 0)).toBeLessThan(10_200);
     expect(once[0]!.content.startsWith('m0 ')).toBe(true);
     const leftOut = Number(/\[… (\d+) earlier/.exec(once[1]!.content)?.[1]);
     expect(leftOut + once.length).toBe(30);
@@ -111,6 +112,30 @@ describe('trimHistoryMessages', () => {
     const leftOut2 = Number(/\[… (\d+) earlier/.exec(twice[1]!.content)?.[1]);
     expect(leftOut2 + twice.length).toBe(34);
     expect(twice.filter((m) => m.content.includes('earlier message')).length).toBe(1);
+  });
+
+  it('a large pinned first message does not crowd out the turns after it, and is capped with a marker', () => {
+    // a new session's first message: the context and ~67K of history
+    const msgs = [
+      { role: 'user' as const, content: `FIRST ${'h'.repeat(67_000)} END` },
+      ...plain(20, 1_000).slice(1),
+    ];
+    const out = trimHistoryMessages(msgs, { maxMessages: 40, maxChars: 60_000, maxFirstChars: 100_000 });
+    // every turn after it is still there (20 messages, ~20K characters), nothing left out
+    expect(out.length).toBe(20);
+    expect(out.some((m) => m.content.includes('left out'))).toBe(false);
+    expect(out[0]!.content).toBe(msgs[0]!.content);
+    // over its own budget it keeps head and tail around the cut marker, and stays within it
+    const capped = trimHistoryMessages(msgs, { maxMessages: 40, maxChars: 60_000, maxFirstChars: 20_000 });
+    expect(capped.length).toBe(20);
+    expect(capped[0]!.content.length).toBeLessThanOrEqual(20_000);
+    expect(capped[0]!.content.startsWith('FIRST ')).toBe(true);
+    expect(capped[0]!.content.endsWith(' END')).toBe(true);
+    expect(capped[0]!.content).toMatch(/\[… \d+ characters of this message cut …\]/);
+    // capping is stable: a second save keeps it as it was
+    expect(
+      trimHistoryMessages(capped, { maxMessages: 40, maxChars: 60_000, maxFirstChars: 20_000 })[0],
+    ).toEqual(capped[0]);
   });
 
   it('under the limits nothing changes', () => {
