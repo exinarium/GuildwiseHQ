@@ -29,7 +29,8 @@ export function carryBy(
   const { diff } = i;
   if (!diff)
     return lapse('the runner did not report the changed paths (update the runner on this workstation)');
-  if (diff.error) return lapse(`the changes since ${sha8(i.from)} could not be read: ${diff.error}`.slice(0, 500));
+  if (diff.error)
+    return lapse(`the changes since ${sha8(i.from)} could not be read: ${diff.error}`.slice(0, 500));
   if (diff.from !== i.from || diff.to !== i.headSha) return lapse('the runner compared other commits');
   if (diff.truncated) return lapse(`more than ${CHANGED_PATHS_MAX} paths changed`);
   const found = blocking(diff.paths);

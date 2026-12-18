@@ -34,7 +34,6 @@ import { withDecisionDevice } from '../desk/decision-device.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { workflowView } from './cards.ts';
-import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import {
   assertBoundVersion,
@@ -48,6 +47,7 @@ import {
 } from './desk-passkey.ts';
 import { qaOpenEvents } from './qa.ts';
 import { qaAssignee } from './qa-flow.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /**
  * Approval steps (backlog #16): a workflow step of kind `human` with `purpose: 'approval'`. A card that reaches it waits for

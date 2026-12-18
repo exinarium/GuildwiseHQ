@@ -98,13 +98,6 @@ import {
 import { workingBranchQuestionEvents } from './hygiene.ts';
 import { loopBreakerPlan, rejectionBackoffEvents } from './loop-breaker.ts';
 import { approvalCarry } from './owner-approval-carry.ts';
-import {
-  reviewCarry,
-  testCarry,
-  type VerdictCarry,
-  verdictLapse,
-  verdictLapsedEvents,
-} from './verdict-binding.ts';
 import { qaStepsEvents } from './qa.ts';
 import { QA_STEPS_STAGE } from './qa-flow.ts';
 import { affinityEvent } from './question-flow.ts';
@@ -124,6 +117,13 @@ import {
   stageEnvironmentOf,
 } from './test-environments.ts';
 import { environmentNotReadyEvents, suiteOutcomeEvents, testFailedEvents } from './testing.ts';
+import {
+  reviewCarry,
+  testCarry,
+  type VerdictCarry,
+  verdictLapse,
+  verdictLapsedEvents,
+} from './verdict-binding.ts';
 import { deliver, emptyRepoNoticeEvents, environmentRequestEvents } from './workstation-setup.ts';
 
 /** The refusal of a regression failure report without a target line on a regression-loop project (P4). */
@@ -1325,7 +1325,9 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
         actor: runnerActor(ws.id),
         scope: card ? projectScope(card.org_id, card.project_id) : orgScope(s.org_id),
       },
-      ...(card && msg.worktree ? await leanHeadEvents(tx, ws, card, s, msg.worktree, msg.approvalDiff, msg.verdictDiffs) : []),
+      ...(card && msg.worktree
+        ? await leanHeadEvents(tx, ws, card, s, msg.worktree, msg.approvalDiff, msg.verdictDiffs)
+        : []),
     ],
     { tx },
   );

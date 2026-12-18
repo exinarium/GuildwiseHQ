@@ -13,8 +13,8 @@ import {
   requirementGapEvents,
   waiverText,
 } from './finalize.ts';
-import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 import { investigationRecorded } from './investigation.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /**
  * `aom finalize` on an investigation-only card whose report lives in the vault has nothing to merge or push.

@@ -85,11 +85,17 @@ export function leanPipeline(w: World, r: FakeRunner) {
     report: Record<string, unknown>,
     extra: Record<string, unknown> = {},
     sha = SHA1,
-    startExtra: { rebased?: boolean; approvalDiff?: Record<string, unknown> } = {},
+    startExtra: {
+      rebased?: boolean;
+      approvalDiff?: Record<string, unknown>;
+      verdictDiffs?: Record<string, unknown>[];
+    } = {},
   ) {
     const start = await next(agentName);
     r.accepted(start.shiftId);
-    const { approvalDiff, ...wt } = startExtra;
+    // The runner diffs from every commit the server asks for; a test that gives one diff from SHA1 gives it for all.
+    const { approvalDiff, verdictDiffs: given, ...wt } = startExtra;
+    const verdictDiffs = given ?? (approvalDiff ? [approvalDiff] : undefined);
     r.started(
       start.shiftId,
       {
@@ -100,7 +106,7 @@ export function leanPipeline(w: World, r: FakeRunner) {
         headSha: sha,
         ...wt,
       },
-      approvalDiff ? { approvalDiff } : {},
+      { ...(approvalDiff ? { approvalDiff } : {}), ...(verdictDiffs ? { verdictDiffs } : {}) },
     );
     await until(
       async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'running']))[0],

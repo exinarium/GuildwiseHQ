@@ -75,9 +75,12 @@ describe('non-code path classifier', () => {
 });
 
 describe('narrowed docs classifier', () => {
-  it.each(['docs/evil.ts', 'docs/conf.py', 'docs/x.json', 'docs/build.js'])('%s under docs/ is code', (path) => {
-    expect(changeKindOf(path, E2E)).toBe('code');
-  });
+  it.each(['docs/evil.ts', 'docs/conf.py', 'docs/x.json', 'docs/build.js'])(
+    '%s under docs/ is code',
+    (path) => {
+      expect(changeKindOf(path, E2E)).toBe('code');
+    },
+  );
 
   it.each(['docs/a.md', 'docs/img/a.png', 'docs/notes.txt', 'CHANGELOG.md', 'README.md'])(
     '%s is non-code',
@@ -86,9 +89,16 @@ describe('narrowed docs classifier', () => {
     },
   );
 
-  it('lets only docs, changelog and what\'s-new through a test verdict', () => {
+  it("lets only docs, changelog and what's-new through a test verdict", () => {
     const r = classifyForTest(
-      ['docs/a.md', 'CHANGELOG.md', 'apps/web/src/whats-new/entries/x.md', 'e2e/a.spec.ts', 'src/a.test.ts', 'src/a.ts'],
+      [
+        'docs/a.md',
+        'CHANGELOG.md',
+        'apps/web/src/whats-new/entries/x.md',
+        'e2e/a.spec.ts',
+        'src/a.test.ts',
+        'src/a.ts',
+      ],
       E2E,
     );
     expect(r.docs).toEqual(['docs/a.md', 'CHANGELOG.md', 'apps/web/src/whats-new/entries/x.md']);

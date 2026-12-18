@@ -39,7 +39,6 @@ import { addBacklogItemIn } from './backlog.ts';
 import { loadManageable } from './cards.ts';
 import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
-import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
 import { assertNotLocalProject } from './local-repo.ts';
@@ -50,6 +49,7 @@ import { affinityEvent } from './question-flow.ts';
 import { finalizeFailureText, isRealConflict, rebaseConflictEvents } from './rebase.ts';
 import { isHighRisk, riskOf } from './review-risk.ts';
 import { spawnCardEvent } from './spawn.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /** A large-tier merge, the kind that waits for the manager unless the owner's project setting lets it through. */
 export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean =>
@@ -1054,31 +1054,31 @@ export async function applyFinalizeResult(
       // The server never observed that commit and cannot judge it: back to Build, also for owner-approval cards.
       const actualSha = result.headSha ?? (card.head_sha as string);
       events.push(
-          {
-            streamId: streamId.card(card.id),
-            event: {
-              type: 'EvidenceLapsed',
-              payload: {
-                cardId: card.id,
-                stage: card.stage,
-                expectedSha: card.head_sha as string,
-                actualSha,
-              },
+        {
+          streamId: streamId.card(card.id),
+          event: {
+            type: 'EvidenceLapsed',
+            payload: {
+              cardId: card.id,
+              stage: card.stage,
+              expectedSha: card.head_sha as string,
+              actualSha,
             },
-            actor: SYSTEM_ACTOR,
-            scope,
           },
-          cardMessage(
-            card,
-            { kind: 'system' },
-            'system',
-            // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
-            // the runner's reason, not "at X but X was reviewed"
-            actualSha === card.head_sha && result.error
-              ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
-              : `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
-          ),
-        );
+          actor: SYSTEM_ACTOR,
+          scope,
+        },
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
+          // the runner's reason, not "at X but X was reviewed"
+          actualSha === card.head_sha && result.error
+            ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
+            : `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
+        ),
+      );
     } else if (ok && result?.internalRef && !result.ok) {
       // An intake card's commits name its internal ref: nothing was pushed or merged; the builder rewords them.
       events.push(...internalRefEvents(card, result.internalRef));
