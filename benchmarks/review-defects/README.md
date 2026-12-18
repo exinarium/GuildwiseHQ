@@ -90,3 +90,32 @@ or secrets, base tests and type check, and per case: the change applies, its vis
 defect lies in the added lines, the samples classify as expected, the oracle fails on the change and passes on the fix,
 the mutant survives the visible tests, and nothing hidden leaks into the checkout. It runs in this package's unit tests
 (`pnpm --filter @aom/review-benchmark test`).
+
+## Running the benchmark
+
+The runner sends every case through the **PR-review path** of the runner (`PrReviewCommands.run` in offline replay
+mode: the same entry point, prompt, instructions, reviewer sandbox and parser as a live PR review). It does **not**
+measure the board's Review shift. The reviewer sees the title, the diff and a read-only checkout; the card text
+(`card.md`) is the head commit message. Each case is staged as a local merged pull request inside the runner data dir,
+so nothing is posted, pushed or sent to a server, and the daily review cap is not touched.
+
+```
+guildwise-runner review-benchmark run --model sonnet --samples 3 [--model opus] [--cases edge-01,clean-02] [--dry-run] [--yes]
+guildwise-runner review-benchmark compare <a>/result.json <b>/result.json [--threshold 15] [--force] [--out <dir>]
+```
+
+From the source tree: `pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run ...`.
+
+- `run` refuses without `--model` (there is no default model), when `CI` is set, or when the set's checksum does not
+  match the manifest. It prints the number of review calls (cases × models × samples) and asks before starting
+  (`--yes` on a non-terminal). It needs the Claude login and an enforced reviewer sandbox (bubblewrap) on the machine.
+- Output (default `results/<UTC stamp>/`, kept out of git): `result.json`, `report.md`, and per sample
+  `samples/<runtime>-<model>/<case>/<n>/` with the run result, the raw text the parser read, every runtime event, the
+  start input and the classification.
+- Verdicts use this package's `scoreCase`: caught, caught-wrong-reason, missed (seeded), clean or false-alarm (clean).
+  Timeouts, failures and samples whose tool calls reached the set folder are errored: reported separately, never counted
+  as missed. Rates use completed samples and carry a Wilson 95 % interval.
+- `compare` refuses (exit 2) when the set version, set checksum, prompt hash or instructions hash differ; `--force`
+  compares anyway with a NOT COMPARABLE banner. A model whose catch or false-alarm rate moved more than the threshold is
+  flagged.
+- The report uses plain tables: no shared report format exists yet.

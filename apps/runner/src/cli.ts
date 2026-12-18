@@ -104,6 +104,15 @@ import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
 import { type RunnerFixDeps, renderFixJson, runRunnerFixes } from './preflight/fixes.ts';
 import { addRelayIntegration, removeRelayIntegration } from './relay/config.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
+import {
+  askYes,
+  type CompareArgs as CompareBenchmarkArgs,
+  DEFAULT_SET as DEFAULT_BENCHMARK_SET,
+  type RunArgs as RunBenchmarkArgs,
+  reviewBenchmarkCompare,
+  reviewBenchmarkRun,
+} from './review/benchmark/cli.ts';
+import { realBenchmarkRuntime } from './review/benchmark/runtime.ts';
 import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-token-cli.ts';
 import { FileReviewerTokenStore } from './review/reviewer-tokens.ts';
 import { fileKeyOf, RunnerKeys } from './secrets/keys.ts';
@@ -2052,6 +2061,48 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(connectCommand);
+  const benchmark = program
+    .command('review-benchmark', { hidden: true })
+    .description('run the seeded-defect review benchmark through the PR-review path, or compare two runs');
+  benchmark
+    .command('run')
+    .description(
+      'review every case of the set with the named models; prints the number of review calls first',
+    )
+    .option('--set <dir>', `the set folder holding manifest.json (default ${DEFAULT_BENCHMARK_SET})`)
+    .option('--model <id>', 'a reviewer model (repeatable; required)', (v: string, all: string[] = []) => [
+      ...all,
+      v,
+    ])
+    .option('--runtime <id>', 'the runtime (default claude-code)')
+    .option('--samples <n>', 'samples per case (default 3)')
+    .option('--cases <ids>', 'only these case ids, comma separated (the report marks the run partial)')
+    .option('--out <dir>', 'the output folder (default <set>/results/<UTC stamp>)')
+    .option('--dry-run', 'print the plan and stop')
+    .option('--yes', 'start without asking')
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(async (opts: RunBenchmarkArgs & { dataDir?: string; pairing?: string }) => {
+      await reviewBenchmarkRun(opts, {
+        env: process.env,
+        isTTY: !!process.stdin.isTTY,
+        print: (l) => console.log(l),
+        confirm: askYes,
+        runtime: async () => realBenchmarkRuntime(pairingPaths(opts)),
+      });
+    });
+  benchmark
+    .command('compare <a> <b>')
+    .description('compare two result.json files of the same set version and prompt')
+    .option(
+      '--threshold <pp>',
+      'flag a model whose catch or false-alarm rate moved more than this (default 15)',
+    )
+    .option('--force', 'compare runs of different set versions or prompts (marked NOT COMPARABLE)')
+    .option('--out <dir>', 'also write compare.json and compare.md here')
+    .action((a: string, b: string, opts: CompareBenchmarkArgs) => {
+      process.exitCode = reviewBenchmarkCompare(a, b, opts, (l) => console.log(l));
+    });
   program
     .command('reviewer-token <action> [remote-url]')
     .description(
