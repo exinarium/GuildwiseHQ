@@ -95,7 +95,8 @@ export const codeV6Projectors: Record<string, Projector> = {
     // A clean rebase, a conflict that only merged and a documentation commit keep what was bound to the old commit.
     const carries = p.source === 'rebase' || p.source === 'conflict' || p.source === 'docs';
     // Events recorded with the review decision (changed paths) follow it for the build evidence; older ones the source.
-    const carry = (p.review ? p.review.kept : carries) && !!from;
+    // A conflict resolution is read by the merge review itself, so its evidence follows the source as before.
+    const carry = (p.review && p.source !== 'conflict' ? p.review.kept : carries) && !!from;
     const reviewCarry = !!p.review?.kept;
     const testCarry = !!p.test?.kept;
     // Events recorded with the owner's decision (changed paths) follow it; older events follow the source.
