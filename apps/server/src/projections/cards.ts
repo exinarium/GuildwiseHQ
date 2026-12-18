@@ -643,7 +643,7 @@ export const cardProjectors: Record<string, Projector> = {
        head_sha = COALESCE($5, head_sha), build_evidence = COALESCE($6::jsonb, build_evidence),
        high_risk = COALESCE($7::boolean, high_risk), high_risk_paths = COALESCE($8::jsonb, high_risk_paths),
        owner_approval_required = NULL, owner_approval_reason = NULL, owner_approved_sha = NULL,
-       test_deploy_state = NULL, merge_review = NULL`,
+       test_deploy_state = NULL, merge_review = NULL, reviewed_sha = NULL, tested_sha = NULL, tested_head_sha = NULL`,
       [
         p.riskTier,
         p.headSha ?? null,
@@ -667,6 +667,11 @@ export const cardProjectors: Record<string, Projector> = {
 
   ReviewApproved: async (tx, e) => {
     const p = ev<'ReviewApproved'>(e).payload;
+    // The commit the reviewer read (older events: the head at this position, which the review shift had to match).
+    await exec(tx, 'UPDATE cards SET reviewed_sha = COALESCE($2::text, head_sha) WHERE id=$1', [
+      p.cardId,
+      p.sha ?? null,
+    ]);
     // The reviewer's risk call (backlog #70): the highest risk of this round's approvals, with every analysis.
     {
       const cur = (await one(tx, 'SELECT review_risk FROM cards WHERE id=$1', [p.cardId])) as Row | null;
@@ -714,7 +719,14 @@ export const cardProjectors: Record<string, Projector> = {
 
   TestPassed: async (tx, e) => {
     const p = ev<'TestPassed'>(e).payload;
-    await moveTo(tx, e, p.cardId, p.toStage, `excluded_agent_ids = '{}'`);
+    await moveTo(
+      tx,
+      e,
+      p.cardId,
+      p.toStage,
+      `excluded_agent_ids = '{}', tested_sha = COALESCE($4::text, head_sha), tested_head_sha = $5::text`,
+      [p.sha ?? null, p.headSha ?? null],
+    );
   },
 
   TestFailed: async (tx, e) => {

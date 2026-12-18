@@ -94,7 +94,11 @@ export const codeV6Projectors: Record<string, Projector> = {
     const from = p.from ?? card?.head_sha ?? null;
     // A clean rebase, a conflict that only merged and a documentation commit keep what was bound to the old commit.
     const carries = p.source === 'rebase' || p.source === 'conflict' || p.source === 'docs';
-    const carry = carries && !!from;
+    // Events recorded with the review decision (changed paths) follow it for the build evidence; older ones the source.
+    // A conflict resolution is read by the merge review itself, so its evidence follows the source as before.
+    const carry = (p.review && p.source !== 'conflict' ? p.review.kept : carries) && !!from;
+    const reviewCarry = !!p.review?.kept;
+    const testCarry = !!p.test?.kept;
     // Events recorded with the owner's decision (changed paths) follow it; older events follow the source.
     const oa = p.ownerApproval;
     const ownerCarry = oa ? oa.kept : carry;
@@ -116,9 +120,24 @@ export const codeV6Projectors: Record<string, Projector> = {
               build_evidence = CASE WHEN $3::boolean AND build_evidence->>'sha' = $4::text THEN build_evidence || jsonb_build_object('sha', $2::text, 'rebasedFrom', $4::text) ELSE build_evidence END,
               owner_approved_sha = CASE WHEN $6::boolean AND owner_approved_sha = $7::text THEN $2 ELSE owner_approved_sha END,
               approval = CASE WHEN $8::text IS NOT NULL THEN COALESCE(approval, '{}'::jsonb) || $8::jsonb ELSE approval END,
+              reviewed_sha = CASE WHEN $9::boolean AND reviewed_sha = $10::text THEN $2 ELSE reviewed_sha END,
+              tested_sha = CASE WHEN $11::boolean AND tested_sha = $12::text THEN $2 ELSE tested_sha END,
               updated_at=$5
         WHERE id=$1`,
-      [p.cardId, p.sha, !!carry, from, e.createdAt, !!ownerCarry && !!ownerFrom, ownerFrom, cause],
+      [
+        p.cardId,
+        p.sha,
+        !!carry,
+        from,
+        e.createdAt,
+        !!ownerCarry && !!ownerFrom,
+        ownerFrom,
+        cause,
+        reviewCarry,
+        p.review?.from ?? null,
+        testCarry,
+        p.test?.from ?? null,
+      ],
     );
   },
 
@@ -130,11 +149,29 @@ export const codeV6Projectors: Record<string, Projector> = {
         tx,
         `UPDATE cards SET stage='build', status='queued', queued_at=$2, updated_at=$2, rework_round = rework_round + 1,
                 excluded_agent_ids='{}', review_approvals=0, build_evidence=NULL, head_sha=$3,
+                reviewed_sha=NULL, tested_sha=NULL, tested_head_sha=NULL,
                 finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
                 claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
                 claimed_at=NULL, lease_expires_at=NULL
           WHERE id=$1`,
         [p.cardId, e.createdAt, p.actualSha],
+      ),
+    );
+  },
+
+  // The tests changed after the test pass: back to be tested at the new commit (the review still holds).
+  TestPassLapsed: async (tx, e) => {
+    const p = ev<'TestPassLapsed'>(e).payload;
+    await mutateCard(tx, e, p.cardId, () =>
+      exec(
+        tx,
+        `UPDATE cards SET stage=$4, status='queued', queued_at=$2, updated_at=$2, head_sha=$3,
+                tested_sha=NULL, tested_head_sha=NULL, test_deploy_state=NULL, excluded_agent_ids='{}',
+                finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
+                claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
+                claimed_at=NULL, lease_expires_at=NULL
+          WHERE id=$1`,
+        [p.cardId, e.createdAt, p.actualSha, p.toStage],
       ),
     );
   },

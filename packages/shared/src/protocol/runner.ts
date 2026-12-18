@@ -2232,6 +2232,8 @@ export const ShiftStartedSchema = msg('shift.started', {
   runtimeSessionId: z.string().optional(),
   /** The paths changed between `prepare.approvalDiffFrom` and the shift's start commit (absent: not asked, or an older runner). */
   approvalDiff: ApprovalDiffSchema.optional(),
+  /** The paths changed between each `prepare.verdictDiffFrom` commit and the shift's start commit. */
+  verdictDiffs: z.array(ApprovalDiffSchema).max(3).optional(),
   worktree: z
     .object({
       path: z.string(),
@@ -2675,6 +2677,11 @@ export const ShiftStartSchema = msg('shift.start', {
     approvalDiffFrom: z
       .string()
       .regex(/^[0-9a-f]{7,64}$/)
+      .optional(),
+    /** lean team: the reviewed and tested commits; the runner reports the paths changed since each in `shift.started.verdictDiffs`. */
+    verdictDiffFrom: z
+      .array(z.string().regex(/^[0-9a-f]{7,64}$/))
+      .max(3)
       .optional(),
   }),
   /** The organization the shift belongs to (the runner resolves the organization source folder with it). */

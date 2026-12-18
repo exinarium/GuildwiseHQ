@@ -47,6 +47,7 @@ import {
 } from './desk-passkey.ts';
 import { qaOpenEvents } from './qa.ts';
 import { qaAssignee } from './qa-flow.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /**
  * Approval steps (backlog #16): a workflow step of kind `human` with `purpose: 'approval'`. A card that reaches it waits for
@@ -380,6 +381,12 @@ async function decide(
 ): Promise<'stale' | undefined> {
   const stale = await withAppendTx(ctx.pool, async (tx): Promise<'stale' | undefined> => {
     const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef);
+    // lean team: the review is for one commit; when the code moved since, the owner's approval cannot stand in for it.
+    const verdict = kind === 'approved' ? verdictLapse(card) : null;
+    if (verdict?.verdict === 'review') {
+      await ctx.store.append(await verdictLapsedEvents(tx, card, verdict), { tx });
+      return 'stale';
+    }
     // lean team: an approval is for the commit whose diff was shown. When the branch moved since, nothing is approved: the
     // card is asked again for the commit it is at now (the same desk item) and the approver reads the new diff first.
     if (kind === 'approved' && ap.sha && card.head_sha && ap.sha !== card.head_sha && ap.deskItemId) {

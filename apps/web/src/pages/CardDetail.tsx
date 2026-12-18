@@ -104,6 +104,7 @@ import { landingText } from '../lib/outcomes.ts';
 import { priorityLabel } from '../lib/priority.ts';
 import { stageStyle } from '../lib/stages.ts';
 import { formatDateTime } from '../lib/time.ts';
+import { verdictRows } from '../lib/verdict-rows.ts';
 
 type CardTab = 'brief' | 'thread' | 'shifts' | 'activity' | 'files';
 const TabContext = createContext<{ mobile: boolean; active: CardTab }>({ mobile: false, active: 'brief' });
@@ -769,6 +770,7 @@ export function CardDetailView({
                     </>
                   )}
                   {expert && card.branchName && <Meta k="Branch" v={card.branchName} mono />}
+                  {expert && verdictRows(card.lean).map((r) => <Meta key={r.k} k={r.k} v={r.v} mono />)}
                   {permissions.canEditPriority ? (
                     <PriorityControl card={card} />
                   ) : (

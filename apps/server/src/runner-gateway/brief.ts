@@ -921,13 +921,21 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
   // lean team: the runner reports the paths changed since the commit the owner approved
   const approval = await one(
     ctx.pool,
-    'SELECT owner_approval_required, owner_approved_sha FROM cards WHERE id=$1',
+    'SELECT owner_approval_required, owner_approved_sha, reviewed_sha, tested_sha FROM cards WHERE id=$1',
     [brief.card.id],
   );
   const approvalDiffFrom =
     approval?.owner_approval_required === true && /^[0-9a-f]{7,64}$/.test(approval.owner_approved_sha ?? '')
       ? (approval.owner_approved_sha as string)
       : undefined;
+  // lean team: and since the commits the review and the test pass were given for
+  const verdictDiffFrom = [
+    ...new Set(
+      [approval?.reviewed_sha, approval?.tested_sha].filter(
+        (sha): sha is string => typeof sha === 'string' && /^[0-9a-f]{7,64}$/.test(sha),
+      ),
+    ),
+  ];
   return {
     shiftId: claim.shiftId,
     claimId: claim.claimId,
@@ -939,6 +947,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
       rebase: claim.rebase,
       ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
       ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
+      ...(verdictDiffFrom.length ? { verdictDiffFrom } : {}),
     },
     orgId: agent.org_id,
     maxShiftMinutes: claim.maxShiftMinutes,

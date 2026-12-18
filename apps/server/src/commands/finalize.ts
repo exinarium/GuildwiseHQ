@@ -49,6 +49,7 @@ import { affinityEvent } from './question-flow.ts';
 import { finalizeFailureText, isRealConflict, rebaseConflictEvents } from './rebase.ts';
 import { isHighRisk, riskOf } from './review-risk.ts';
 import { spawnCardEvent } from './spawn.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /** A large-tier merge, the kind that waits for the manager unless the owner's project setting lets it through. */
 export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean =>
@@ -569,8 +570,9 @@ export interface FinalizeOutcome {
   state: 'awaiting_approval' | 'running';
   action: CompletionAction;
   deskItemId: string | null;
-  /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. */
-  gate?: 'requirement_gap';
+  /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. `verdict_lapsed`: the
+   * review or test verdict is for another commit; nothing was queued and the card went back. */
+  gate?: 'requirement_gap' | 'verdict_lapsed';
 }
 
 /**
@@ -593,6 +595,19 @@ export async function requestFinalize(
     if (!action) throw conflict('no_completion_action', 'the card has no completion action');
     // code kept on a computer has no pull requests: never queue one against the local origin
     if (action === 'pr') await assertNotLocalProject(tx, card.project_id);
+    // The review and test verdicts are for one commit: a branch that moved since goes back, nothing is landed.
+    const verdict = verdictLapse(card);
+    if (verdict) {
+      await ctx.store.append(await verdictLapsedEvents(tx, card, verdict), { tx });
+      return {
+        cardId: card.id,
+        ref: card.ref,
+        state: 'awaiting_approval',
+        action,
+        deskItemId: null,
+        gate: 'verdict_lapsed',
+      };
+    }
     const lapse = await ownerApprovalLapse(tx, card);
     if (lapse) {
       await ctx.store.append(ownerApprovalLapsedEvents(card, lapse), { tx });
@@ -798,6 +813,11 @@ export async function resolveRequirementGapIn(
     ),
   ];
   const fresh = { ...card, finalize_state: null, finalize_desk_item_id: null };
+  const verdict = verdictLapse(fresh);
+  if (verdict) {
+    await ctx.store.append([...events, ...(await verdictLapsedEvents(tx, card, verdict))], { tx });
+    return null;
+  }
   const lapse = await ownerApprovalLapse(tx, fresh);
   if (lapse) {
     await ctx.store.append([...events, ...ownerApprovalLapsedEvents(card, lapse)], { tx });
@@ -1031,41 +1051,34 @@ export async function applyFinalizeResult(
         });
     } else if (ok && result?.headMoved) {
       // lean team: the branch is not at the commit that was reviewed: nothing was landed.
+      // The server never observed that commit and cannot judge it: back to Build, also for owner-approval cards.
       const actualSha = result.headSha ?? (card.head_sha as string);
-      if (card.owner_approval_required === true)
-        events.push(
-          ...ownerApprovalLapsedEvents(card, {
-            approvedSha: (card.owner_approved_sha ?? card.head_sha) as string,
-            actualSha,
-          }),
-        );
-      else
-        events.push(
-          {
-            streamId: streamId.card(card.id),
-            event: {
-              type: 'EvidenceLapsed',
-              payload: {
-                cardId: card.id,
-                stage: card.stage,
-                expectedSha: card.head_sha as string,
-                actualSha,
-              },
+      events.push(
+        {
+          streamId: streamId.card(card.id),
+          event: {
+            type: 'EvidenceLapsed',
+            payload: {
+              cardId: card.id,
+              stage: card.stage,
+              expectedSha: card.head_sha as string,
+              actualSha,
             },
-            actor: SYSTEM_ACTOR,
-            scope,
           },
-          cardMessage(
-            card,
-            { kind: 'system' },
-            'system',
-            // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
-            // the runner's reason, not "at X but X was reviewed"
-            actualSha === card.head_sha && result.error
-              ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
-              : `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
-          ),
-        );
+          actor: SYSTEM_ACTOR,
+          scope,
+        },
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
+          // the runner's reason, not "at X but X was reviewed"
+          actualSha === card.head_sha && result.error
+            ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
+            : `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
+        ),
+      );
     } else if (ok && result?.internalRef && !result.ok) {
       // An intake card's commits name its internal ref: nothing was pushed or merged; the builder rewords them.
       events.push(...internalRefEvents(card, result.internalRef));

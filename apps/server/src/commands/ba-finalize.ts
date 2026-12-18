@@ -14,6 +14,7 @@ import {
   waiverText,
 } from './finalize.ts';
 import { investigationRecorded } from './investigation.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /**
  * `aom finalize` on an investigation-only card whose report lives in the vault has nothing to merge or push.
@@ -125,6 +126,15 @@ export async function baFinalizeEvents(
       error: `${card.ref} has no completion action: ask the manager to set one on the card or in the project settings`,
     };
   const by = `${agent.name} (BA)`;
+  // lean team: the review and test verdicts are for one commit; a branch that moved since goes back.
+  const verdict = verdictLapse(card);
+  if (verdict)
+    return {
+      ok: true,
+      events: await verdictLapsedEvents(tx, card, verdict),
+      message: `Recorded. The ${verdict.verdict === 'review' ? 'code' : 'tests'} changed after the ${verdict.verdict}, so nothing was merged: the card went back to be ${verdict.verdict === 'review' ? 'built and reviewed' : 'tested'} again. Finish now.`,
+      action,
+    };
   // lean team: the owner's approval is for the reviewed commit; a branch that moved since goes back to the approval step.
   const lapse = await ownerApprovalLapse(tx, card);
   if (lapse)
