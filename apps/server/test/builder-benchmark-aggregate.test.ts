@@ -3,6 +3,7 @@ import {
   aggregateBenchmark,
   BENCHMARK_CARDS_SQL,
   type BenchmarkCardRow,
+  benchmarkEffort,
   benchmarkSize,
 } from '../src/costs/benchmark.ts';
 
@@ -16,6 +17,9 @@ function card(over: Partial<BenchmarkCardRow> & { hours?: number } = {}): Benchm
     risk_tier: 'small',
     design_needed: false,
     models: ['claude-sonnet-4-5'],
+    builder_shifts: 1,
+    efforts: ['medium'],
+    effort_missing: false,
     first_build_at: new Date(T0),
     finished_at: new Date(T0 + hours * 3_600_000),
     cost_usd_micros: '1000000',
@@ -131,5 +135,54 @@ describe('aggregateBenchmark', () => {
 
   it('keeps the query read only', () => {
     expect(BENCHMARK_CARDS_SQL).not.toMatch(/\b(insert|update|delete)\b/i);
+  });
+});
+
+describe('effort split', () => {
+  it('names the effort of a card: not recorded wins, one level, or mixed', () => {
+    expect(benchmarkEffort({ efforts: [], effort_missing: true })).toBe('effort not recorded');
+    expect(benchmarkEffort({ efforts: [], effort_missing: false })).toBe('effort not recorded');
+    expect(benchmarkEffort({ efforts: ['high'], effort_missing: true })).toBe('effort not recorded');
+    expect(benchmarkEffort({ efforts: ['high'], effort_missing: false })).toBe('high');
+    expect(benchmarkEffort({ efforts: ['high', 'low'], effort_missing: false })).toBe('mixed');
+  });
+
+  it('splits model x size into effort cells whose cards and shifts add up to the unsplit cell', () => {
+    const cards = [
+      ...many(6, () => ({ efforts: ['medium'], builder_shifts: 2 })),
+      ...many(5, () => ({ efforts: ['xhigh'], builder_shifts: 1 })),
+      ...many(3, () => ({ efforts: [], effort_missing: true, builder_shifts: 1 })),
+      ...many(2, () => ({ efforts: ['high'], effort_missing: true, builder_shifts: 3 })),
+      ...many(1, () => ({ efforts: ['low', 'high'], builder_shifts: 2 })),
+      ...many(4, () => ({ efforts: ['high'], risk_tier: 'large', builder_shifts: 1 })),
+    ];
+    const r = aggregateBenchmark(cards, ctx);
+    expect(r.efforts).toEqual(['medium', 'high', 'xhigh', 'mixed', 'effort not recorded']);
+    const small = r.effortCells.filter((c) => c.size === 'small');
+    expect(small.map((c) => [c.effort, c.cards, c.shifts])).toEqual([
+      ['medium', 6, 12],
+      ['xhigh', 5, 5],
+      ['mixed', 1, 2],
+      ['effort not recorded', 5, 9],
+    ]);
+    expect(small.find((c) => c.effort === 'effort not recorded')?.tooFew).toBe(false);
+    expect(small.find((c) => c.effort === 'mixed')?.tooFew).toBe(true);
+    for (const total of r.cells) {
+      const parts = r.effortCells.filter((c) => c.model === total.model && c.size === total.size);
+      expect(parts.reduce((a, c) => a + c.cards, 0)).toBe(total.cards);
+      expect(parts.reduce((a, c) => a + c.shifts, 0)).toBe(total.shifts);
+      expect(parts.reduce((a, c) => a + c.accepted, 0)).toBe(total.accepted);
+    }
+    expect(r.cells.reduce((a, c) => a + c.cards, 0)).toBe(cards.length);
+  });
+
+  it('puts every card of a legacy-only range under effort not recorded', () => {
+    const r = aggregateBenchmark(
+      many(5, () => ({ efforts: [], effort_missing: true })),
+      ctx,
+    );
+    expect(r.effortCells).toHaveLength(1);
+    expect(r.effortCells[0]?.effort).toBe('effort not recorded');
+    expect(r.effortCells[0]?.cards).toBe(5);
   });
 });

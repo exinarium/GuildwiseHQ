@@ -16,6 +16,7 @@ import { orgCapPaused, type ProviderCapState } from '../provider-keys/caps.ts';
 import { releasePrepTaskPass } from '../release/docs-prep-tasks.ts';
 import { buildShiftStart } from '../runner-gateway/brief.ts';
 import { takesSlotSql } from '../runner-gateway/shift-limit.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { delegationSpecFor } from '../sessions/delegate-grants.ts';
 import { playbookGrantKeys } from '../sessions/playbooks.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
@@ -485,12 +486,7 @@ export class Dispatcher {
       ...(playbookGrants.length ? { playbookGrants } : {}),
       ...(delegation ? { delegation } : {}),
     };
-    const sent = this.ctx.services.runners.send(
-      c.workstationId,
-      'shift.start',
-      payload,
-      this.ctx.clock.now(),
-    );
+    const sent = await sendShiftStartMessage(this.ctx, c.workstationId, payload, this.ctx.clock.now());
     if (!sent)
       this.ctx.log.warn(
         { shiftId: c.shiftId, workstationId: c.workstationId },

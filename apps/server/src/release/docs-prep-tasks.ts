@@ -40,6 +40,7 @@ import { accountForAgent, loadProjectAccounts } from '../dispatcher/accounts.ts'
 import type { AppendInput } from '../eventstore/types.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
 import { accountOf, agentSpecFor, briefAgent } from '../runner-gateway/brief.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import {
   changeListFor,
   changelogDenyList,
@@ -462,7 +463,7 @@ export async function releasePrepTaskPass(
       lastWhy.delete(t.id);
       started.push({ taskId: t.id, shiftId, agentId: a.id, workstationId: a.ws_id });
       const built = await buildReleasePrepShiftStart(ctx, t.id, shiftId);
-      if (built) ctx.services.runners.send(a.ws_id, 'shift.start', built, ctx.clock.now());
+      if (built) await sendShiftStartMessage(ctx, a.ws_id, built, ctx.clock.now());
       break;
     }
   }

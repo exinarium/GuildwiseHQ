@@ -8,6 +8,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { buildDevopsShiftStart } from '../runner-gateway/brief.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { mainUsable } from './accounts.ts';
 import { projectPausedSql } from './project-hold.ts';
@@ -262,9 +263,9 @@ export async function devopsPass(
     started.push({ requestId: r.id, shiftId, workstationId: r.workstation_id, agentId: r.devops_agent_id });
     const built = await buildDevopsShiftStart(ctx, r.id, shiftId);
     if (built)
-      ctx.services.runners.send(
+      await sendShiftStartMessage(
+        ctx,
         r.workstation_id,
-        'shift.start',
         // No commitAs: DevOps commits on projects without an app keep today's identity.
         postAs.plan ? { ...built, postAs: postAs.plan } : built,
         ctx.clock.now(),

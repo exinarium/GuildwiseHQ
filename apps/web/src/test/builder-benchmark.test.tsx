@@ -13,6 +13,7 @@ const cell = (over: Partial<BenchmarkCell>): BenchmarkCell => ({
   model: 'Opus',
   size: 'large',
   cards: 13,
+  shifts: 15,
   accepted: 12,
   cancelled: 1,
   tooFew: false,
@@ -40,6 +41,7 @@ const report: BuilderBenchmarkReport = {
       model: 'Sonnet',
       size: 'small',
       cards: 4,
+      shifts: 4,
       accepted: 4,
       cancelled: 0,
       tooFew: true,
@@ -48,6 +50,22 @@ const report: BuilderBenchmarkReport = {
       reworkRounds: few(4),
       firstPassApproval: few(4),
     }),
+  ],
+  efforts: ['high', 'effort not recorded'],
+  effortCells: [
+    { ...cell({ cards: 8, shifts: 9, accepted: 8, cancelled: 0 }), effort: 'high' },
+    { ...cell({ cards: 5, shifts: 6, accepted: 4, cancelled: 1 }), effort: 'effort not recorded' },
+    {
+      ...cell({
+        model: 'Sonnet',
+        size: 'small',
+        cards: 4,
+        shifts: 4,
+        tooFew: true,
+        medianHoursToDone: few(4),
+      }),
+      effort: 'effort not recorded',
+    },
   ],
 };
 
@@ -90,6 +108,21 @@ describe('builder benchmark page', () => {
     expect(small.querySelector('[data-too-few="true"]')).toBeTruthy();
     expect(screen.getByTestId('benchmark-cell-Opus-small').textContent).toBe('-');
     expect(screen.getByTestId('benchmark-included').textContent).toContain('Included cards: 17');
+  });
+
+  it('splits each model by effort, shows shift counts and the literal effort not recorded', async () => {
+    mount();
+    await screen.findByTestId('benchmark-table');
+    const high = screen.getByTestId('benchmark-cell-Opus-high-large');
+    expect(high.textContent).toContain('8 cards');
+    expect(high.textContent).toContain('9 builder shifts');
+    const legacy = screen.getByTestId('benchmark-cell-Opus-effort-not-recorded-large');
+    expect(legacy.textContent).toContain('5 cards');
+    expect(legacy.textContent).toContain('6 builder shifts');
+    expect(screen.getAllByText('effort not recorded', { selector: 'th' })).toHaveLength(2);
+    expect(screen.getByTestId('benchmark-cell-Opus-large').textContent).toContain('15 builder shifts');
+    // Sonnet has no 'high' row: only the efforts present for the model are listed.
+    expect(screen.queryByTestId('benchmark-cell-Sonnet-high-small')).toBeNull();
   });
 
   it('links the export with the filters', async () => {

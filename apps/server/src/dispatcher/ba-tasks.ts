@@ -22,6 +22,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { agentCapBlocked, type ProviderCapState } from '../provider-keys/caps.ts';
 import { prepRunEnded } from '../release/docs-prep-changelog.ts';
 import { buildBaTaskShiftStart } from '../runner-gateway/ba-task-brief.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from './ba-agent-sql.ts';
 import { projectHeldSql } from './project-hold.ts';
@@ -221,12 +222,7 @@ export async function baTaskPass(
       started.push({ taskId: t.id, shiftId, agentId: a.id, workstationId: a.ws_id });
       const built = await buildBaTaskShiftStart(ctx, t.id, shiftId);
       if (built)
-        ctx.services.runners.send(
-          a.ws_id,
-          'shift.start',
-          await withCommitAs(ctx, built, a.ws_id),
-          ctx.clock.now(),
-        );
+        await sendShiftStartMessage(ctx, a.ws_id, await withCommitAs(ctx, built, a.ws_id), ctx.clock.now());
       break;
     }
   }

@@ -8,6 +8,7 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentCapBlocked, type ProviderCapState } from '../provider-keys/caps.ts';
 import { buildQuestionShiftStart, QUESTION_MAX_SHIFT_MINUTES } from '../runner-gateway/question-brief.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { projectPausedSql } from './project-hold.ts';
@@ -137,12 +138,7 @@ export async function questionPass(
     started.push({ deskItemId: r.id, shiftId, agentId: r.routed_agent_id, workstationId: r.ws_id });
     const built = await buildQuestionShiftStart(ctx, r.id, shiftId);
     if (built)
-      ctx.services.runners.send(
-        r.ws_id,
-        'shift.start',
-        await withCommitAs(ctx, built, r.ws_id),
-        ctx.clock.now(),
-      );
+      await sendShiftStartMessage(ctx, r.ws_id, await withCommitAs(ctx, built, r.ws_id), ctx.clock.now());
   }
   return started;
 }
