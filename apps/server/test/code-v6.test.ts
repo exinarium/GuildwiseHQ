@@ -508,13 +508,20 @@ describe('the owner approval after the review', () => {
     await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
     await p.runAt('Tess', testPass(), {}, SHA1);
     // the review was carried to SHA2 (a test-only move) but the test pass was not
-    await q('UPDATE cards SET head_sha=$2, reviewed_sha=$2, owner_approved_sha=$2 WHERE id=$1', [card.id, SHA2]);
+    await q('UPDATE cards SET head_sha=$2, reviewed_sha=$2, owner_approved_sha=$2 WHERE id=$1', [
+      card.id,
+      SHA2,
+    ]);
     const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
     expect(out).toMatchObject({ gate: 'verdict_lapsed' });
     expect(
       r.of('command').filter((c) => c.command === 'finalize.execute' && c.payload.cardId === card.id),
     ).toHaveLength(0);
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test_deploy', tested_sha: null, reviewed_sha: SHA2 });
+    expect(await cardRow(card.id)).toMatchObject({
+      stage: 'test_deploy',
+      tested_sha: null,
+      reviewed_sha: SHA2,
+    });
     expect((await eventsOfType('TestPassLapsed')).filter((e) => e.cardId === card.id)).toMatchObject([
       { testedSha: SHA1, actualSha: SHA2, toStage: 'test_deploy' },
     ]);
@@ -551,7 +558,10 @@ describe('the owner approval after the review', () => {
       await call('POST', `/api/cards/${card.id}/approval/approve`, {});
       await dispatcher().run();
       await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
-      await p.startOnly('Tess', SHA2, { ...(approvalDiff ? { approvalDiff } : {}), ...(rebased ? { rebased } : {}) });
+      await p.startOnly('Tess', SHA2, {
+        ...(approvalDiff ? { approvalDiff } : {}),
+        ...(rebased ? { rebased } : {}),
+      });
       await until(async () => (await cardRow(card.id)).stage === 'build', 5000, 'back to build');
       return card;
     }
@@ -586,25 +596,28 @@ describe('the owner approval after the review', () => {
       'Dockerfile',
       'docker-compose.yml',
       'apps/server/src/db/migrations/9_x.ts',
-    ])('a change to %s after the review lapses the review and the approval: back to Build, named on the card', async (path) => {
-      const card = await movedInTest(diffOf(['docs/a.md', path]));
-      expect(await cardRow(card.id)).toMatchObject({ stage: 'build', head_sha: SHA2, reviewed_sha: null });
-      expect(await reviewLapsedOf(card.id)).toMatchObject([
-        { verdict: 'review', expectedSha: SHA1, actualSha: SHA2, codePaths: [path] },
-      ]);
-      const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
-      expect(observed.at(-1)).toMatchObject({
-        review: { kept: false, codePaths: [path] },
-        ownerApproval: { kept: false, codePaths: [path] },
-      });
-      const thread = (await messages(card.id)).join('\n');
-      expect(thread).toContain(`The review approved ${SHA1.slice(0, 10)}`);
-      expect(thread).toContain(path);
-      expect((await messages(card.id)).some((m) => m.startsWith('Owner approval kept'))).toBe(false);
-      expect(
-        r.of('command').filter((c) => c.command === 'finalize.execute' && c.payload.cardId === card.id),
-      ).toHaveLength(0);
-    });
+    ])(
+      'a change to %s after the review lapses the review and the approval: back to Build, named on the card',
+      async (path) => {
+        const card = await movedInTest(diffOf(['docs/a.md', path]));
+        expect(await cardRow(card.id)).toMatchObject({ stage: 'build', head_sha: SHA2, reviewed_sha: null });
+        expect(await reviewLapsedOf(card.id)).toMatchObject([
+          { verdict: 'review', expectedSha: SHA1, actualSha: SHA2, codePaths: [path] },
+        ]);
+        const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
+        expect(observed.at(-1)).toMatchObject({
+          review: { kept: false, codePaths: [path] },
+          ownerApproval: { kept: false, codePaths: [path] },
+        });
+        const thread = (await messages(card.id)).join('\n');
+        expect(thread).toContain(`The review approved ${SHA1.slice(0, 10)}`);
+        expect(thread).toContain(path);
+        expect((await messages(card.id)).some((m) => m.startsWith('Owner approval kept'))).toBe(false);
+        expect(
+          r.of('command').filter((c) => c.command === 'finalize.execute' && c.payload.cardId === card.id),
+        ).toHaveLength(0);
+      },
+    );
 
     it.each([
       ['a renamed code file', ['apps/server/src/old.ts', 'docs/old.ts']],
@@ -656,7 +669,9 @@ describe('the owner approval after the review', () => {
         expect((await cardRow(card.id)).owner_approved_sha).toBe(SHA2);
         const lines = (await messages(card.id)).filter((m) => m.startsWith('Owner approval kept'));
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain(source === 'docs' ? 'docs/a.md, CHANGELOG.md' : 'docs/a.md, e2e/x.spec.ts');
+        expect(lines[0]).toContain(
+          source === 'docs' ? 'docs/a.md, CHANGELOG.md' : 'docs/a.md, e2e/x.spec.ts',
+        );
         expect(await lapsedOf(card.id)).toHaveLength(0);
       },
     );
@@ -683,7 +698,13 @@ describe('the owner approval after the review', () => {
         owner_approved_sha: SHA2,
       });
       expect((await eventsOfType('TestPassLapsed')).filter((e) => e.cardId === card.id)).toMatchObject([
-        { testedSha: SHA1, actualSha: SHA2, fromStage: 'docs', toStage: 'test_deploy', paths: ['e2e/x.spec.ts'] },
+        {
+          testedSha: SHA1,
+          actualSha: SHA2,
+          fromStage: 'docs',
+          toStage: 'test_deploy',
+          paths: ['e2e/x.spec.ts'],
+        },
       ]);
       expect((await messages(card.id)).join('\n')).toContain(`The tests passed at ${SHA1.slice(0, 10)}`);
     });
@@ -708,7 +729,9 @@ describe('the owner approval after the review', () => {
       await q('UPDATE cards SET stage=$2 WHERE id=$1', [card.id, 'docs']);
       dispatcher().cooldown.clear();
       await dispatcher().run();
-      await p.startOnly('Wren', SHA2, { approvalDiff: diffOf(['docs/a.md', 'apps/server/src/other-card.ts']) });
+      await p.startOnly('Wren', SHA2, {
+        approvalDiff: diffOf(['docs/a.md', 'apps/server/src/other-card.ts']),
+      });
       await until(async () => (await cardRow(card.id)).stage === 'build', 5000, 'back to build');
       expect(await reviewLapsedOf(card.id)).toMatchObject([
         { verdict: 'review', codePaths: ['apps/server/src/other-card.ts'] },
@@ -729,16 +752,27 @@ describe('the owner approval after the review', () => {
     });
 
     it.each([
-      ['the runner did not report the paths (a force-push the runner cannot judge)', undefined, /did not report the changed paths/],
-      ['git could not read them (a force-push dropped the old commit)', diffOf([], { error: 'bad object' }), /could not be read: bad object/],
+      [
+        'the runner did not report the paths (a force-push the runner cannot judge)',
+        undefined,
+        /did not report the changed paths/,
+      ],
+      [
+        'git could not read them (a force-push dropped the old commit)',
+        diffOf([], { error: 'bad object' }),
+        /could not be read: bad object/,
+      ],
       ['too many paths changed', diffOf(['docs/a.md'], { truncated: true }), /more than/],
       ['the runner compared other commits', diffOf(['docs/a.md'], { to: SHA1 }), /other commits/],
-    ])('fails closed when %s: the review lapses and the card goes back to Build', async (_n, diff, reason) => {
-      const card = await movedInTest(diff);
-      const [lapsed] = await reviewLapsedOf(card.id);
-      expect(lapsed.reason).toMatch(reason);
-      expect((await messages(card.id)).join('\n')).toMatch(reason);
-    });
+    ])(
+      'fails closed when %s: the review lapses and the card goes back to Build',
+      async (_n, diff, reason) => {
+        const card = await movedInTest(diff);
+        const [lapsed] = await reviewLapsedOf(card.id);
+        expect(lapsed.reason).toMatch(reason);
+        expect((await messages(card.id)).join('\n')).toMatch(reason);
+      },
+    );
   });
 
   it('a small low-risk card is approved automatically; the project can ask for the owner on every card', async () => {

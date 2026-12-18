@@ -107,10 +107,7 @@ export function leanPipeline(w: World, r: FakeRunner) {
       { ...(approvalDiff ? { approvalDiff } : {}), ...(verdictDiffs ? { verdictDiffs } : {}) },
     );
     await until(
-      async () =>
-        (
-          await q(`SELECT 1 FROM shifts WHERE id=$1 AND status <> 'starting'`, [start.shiftId])
-        )[0],
+      async () => (await q(`SELECT 1 FROM shifts WHERE id=$1 AND status <> 'starting'`, [start.shiftId]))[0],
       3000,
       'shift started',
     );
