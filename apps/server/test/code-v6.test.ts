@@ -481,6 +481,25 @@ describe('the owner approval after the review', () => {
     ]);
   });
 
+  it('a test pass is bound to the commit the test started at: the tester committing a spec does not lapse it at the next gate', async () => {
+    await team();
+    const card = await cardAtOwnerApproval();
+    await call('POST', `/api/cards/${card.id}/approval/approve`, {});
+    await dispatcher().run();
+    await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
+    // the runner reports the head after the tester's spec commit; the server has not observed SHA2 yet
+    await p.runAt('Tess', testPass(), { headSha: SHA2 }, SHA1);
+    expect(await cardRow(card.id)).toMatchObject({
+      stage: 'finalize',
+      head_sha: SHA1,
+      reviewed_sha: SHA1,
+      tested_sha: SHA1,
+    });
+    const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
+    expect(out.gate).toBeUndefined();
+    expect((await eventsOfType('TestPassLapsed')).filter((e) => e.cardId === card.id)).toHaveLength(0);
+  });
+
   it('a finalize after only the tested commit moved lapses the test pass: back to the test deploy', async () => {
     await team();
     const card = await cardAtOwnerApproval();
@@ -522,6 +541,20 @@ describe('the owner approval after the review', () => {
     });
     const lapsedOf = async (cardId: string) =>
       (await eventsOfType('OwnerApprovalLapsed')).filter((e) => e.cardId === cardId);
+    const reviewLapsedOf = async (cardId: string) =>
+      (await eventsOfType('EvidenceLapsed')).filter((e) => e.cardId === cardId);
+    /** Approved by the owner, then the tester's shift starts at SHA2 after a code move: the server refuses at the start. */
+    async function movedInTest(approvalDiff: Record<string, unknown> | undefined, rebased = false) {
+      await team();
+      await q('UPDATE projects SET e2e_globs=$1 WHERE id=$2', [['e2e/**'], w.projectId]);
+      const card = await cardAtOwnerApproval();
+      await call('POST', `/api/cards/${card.id}/approval/approve`, {});
+      await dispatcher().run();
+      await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
+      await p.startOnly('Tess', SHA2, { ...(approvalDiff ? { approvalDiff } : {}), ...(rebased ? { rebased } : {}) });
+      await until(async () => (await cardRow(card.id)).stage === 'build', 5000, 'back to build');
+      return card;
+    }
     const messages = async (cardId: string) =>
       (await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [cardId])).map((m) => String(m.body));
 
@@ -553,20 +586,33 @@ describe('the owner approval after the review', () => {
       'Dockerfile',
       'docker-compose.yml',
       'apps/server/src/db/migrations/9_x.ts',
-    ])('lapses the approval when %s changed, and names it', async (path) => {
-      const card = await approvedAtFinalizeAfterTester(diffOf(['docs/a.md', path]));
-      expect(await cardRow(card.id)).toMatchObject({ head_sha: SHA2, owner_approved_sha: SHA1 });
-      const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
-      expect(out.state).toBe('awaiting_approval');
-      expect(await lapsedOf(card.id)).toMatchObject([{ codePaths: [path] }]);
-      expect((await messages(card.id)).join('\n')).toContain(`Code changed: ${path}.`);
+    ])('a change to %s after the review lapses the review and the approval: back to Build, named on the card', async (path) => {
+      const card = await movedInTest(diffOf(['docs/a.md', path]));
+      expect(await cardRow(card.id)).toMatchObject({ stage: 'build', head_sha: SHA2, reviewed_sha: null });
+      expect(await reviewLapsedOf(card.id)).toMatchObject([
+        { verdict: 'review', expectedSha: SHA1, actualSha: SHA2, codePaths: [path] },
+      ]);
+      const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
+      expect(observed.at(-1)).toMatchObject({
+        review: { kept: false, codePaths: [path] },
+        ownerApproval: { kept: false, codePaths: [path] },
+      });
+      const thread = (await messages(card.id)).join('\n');
+      expect(thread).toContain(`The review approved ${SHA1.slice(0, 10)}`);
+      expect(thread).toContain(path);
       expect((await messages(card.id)).some((m) => m.startsWith('Owner approval kept'))).toBe(false);
-      await sweep();
-      const desk = await q(
-        `SELECT doing FROM desk_items WHERE card_id=$1 AND status='open' ORDER BY created_at DESC`,
-        [card.id],
-      );
-      expect(desk.map((d) => String(d.doing)).join('\n')).toContain(path);
+      expect(
+        r.of('command').filter((c) => c.command === 'finalize.execute' && c.payload.cardId === card.id),
+      ).toHaveLength(0);
+    });
+
+    it.each([
+      ['a renamed code file', ['apps/server/src/old.ts', 'docs/old.ts']],
+      ['a code file under docs/', ['docs/build.ts']],
+    ])('the docs exception does not carry %s past the review', async (_n, paths) => {
+      const card = await movedInTest(diffOf(paths));
+      expect((await cardRow(card.id)).stage).toBe('build');
+      expect((await reviewLapsedOf(card.id))[0]?.codePaths).toContain(paths.at(-1));
     });
 
     /** Approved, tested, then the head moves to SHA2 by the given source; returns the card. */
@@ -602,43 +648,94 @@ describe('the owner approval after the review', () => {
     it.each(['rebase', 'docs', 'conflict'] as const)(
       'a %s head move with only non-code paths keeps the approval, with one thread line',
       async (source) => {
-        const card = await movedBy(source, diffOf(['docs/a.md', 'e2e/x.spec.ts']));
+        // after the test pass (docs) a spec change would lapse the test pass: that case is tested on its own below
+        const card = await movedBy(
+          source,
+          diffOf(source === 'docs' ? ['docs/a.md', 'CHANGELOG.md'] : ['docs/a.md', 'e2e/x.spec.ts']),
+        );
         expect((await cardRow(card.id)).owner_approved_sha).toBe(SHA2);
         const lines = (await messages(card.id)).filter((m) => m.startsWith('Owner approval kept'));
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain('docs/a.md, e2e/x.spec.ts');
+        expect(lines[0]).toContain(source === 'docs' ? 'docs/a.md, CHANGELOG.md' : 'docs/a.md, e2e/x.spec.ts');
         expect(await lapsedOf(card.id)).toHaveLength(0);
       },
     );
 
-    it.each(['rebase', 'docs', 'conflict'] as const)(
-      'a %s head move that brings a product file lapses the approval and names the file',
-      async (source) => {
-        const card = await movedBy(source, diffOf(['docs/a.md', 'apps/server/src/other-card.ts']));
-        expect((await cardRow(card.id)).owner_approved_sha).toBe(SHA1);
-        expect((await messages(card.id)).some((m) => m.startsWith('Owner approval kept'))).toBe(false);
-        const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
-        expect(observed.at(-1)?.ownerApproval).toMatchObject({
-          kept: false,
-          codePaths: ['apps/server/src/other-card.ts'],
-        });
-        if (source === 'conflict') return; // the merge review moves on to the test deploy; the pin stays at the old commit
-        const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
-        expect(out.state).toBe('awaiting_approval');
-        expect(await lapsedOf(card.id)).toMatchObject([{ codePaths: ['apps/server/src/other-card.ts'] }]);
-      },
-    );
+    it('a spec change after the test pass lapses the test pass, keeps the review and the approval: back to the test deploy', async () => {
+      await team();
+      await q('UPDATE projects SET e2e_globs=$1 WHERE id=$2', [['e2e/**'], w.projectId]);
+      const card = await cardAtOwnerApproval();
+      await call('POST', `/api/cards/${card.id}/approval/approve`, {});
+      await dispatcher().run();
+      await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
+      await p.runAt('Tess', testPass(), {}, SHA1);
+      expect((await cardRow(card.id)).tested_sha).toBe(SHA1);
+      await w.hire('Wren', 'writer', 'junior');
+      await q('UPDATE cards SET stage=$2 WHERE id=$1', [card.id, 'docs']);
+      dispatcher().cooldown.clear();
+      await dispatcher().run();
+      await p.startOnly('Wren', SHA2, { approvalDiff: diffOf(['docs/a.md', 'e2e/x.spec.ts']) });
+      await until(async () => (await cardRow(card.id)).stage === 'test_deploy', 5000, 'back to test deploy');
+      expect(await cardRow(card.id)).toMatchObject({
+        head_sha: SHA2,
+        tested_sha: null,
+        reviewed_sha: SHA2,
+        owner_approved_sha: SHA2,
+      });
+      expect((await eventsOfType('TestPassLapsed')).filter((e) => e.cardId === card.id)).toMatchObject([
+        { testedSha: SHA1, actualSha: SHA2, fromStage: 'docs', toStage: 'test_deploy', paths: ['e2e/x.spec.ts'] },
+      ]);
+      expect((await messages(card.id)).join('\n')).toContain(`The tests passed at ${SHA1.slice(0, 10)}`);
+    });
+
+    it('a base merge (rebase) that brings a product file after the review lapses the review: back to Build', async () => {
+      const card = await movedInTest(diffOf(['docs/a.md', 'apps/server/src/other-card.ts']), true);
+      expect(await reviewLapsedOf(card.id)).toMatchObject([
+        { verdict: 'review', codePaths: ['apps/server/src/other-card.ts'] },
+      ]);
+      const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
+      expect(observed.at(-1)).toMatchObject({ source: 'rebase', ownerApproval: { kept: false } });
+    });
+
+    it('a docs head move that brings a product file after the test pass lapses the review: back to Build', async () => {
+      await team();
+      const card = await cardAtOwnerApproval();
+      await call('POST', `/api/cards/${card.id}/approval/approve`, {});
+      await dispatcher().run();
+      await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
+      await p.runAt('Tess', testPass(), {}, SHA1);
+      await w.hire('Wren', 'writer', 'junior');
+      await q('UPDATE cards SET stage=$2 WHERE id=$1', [card.id, 'docs']);
+      dispatcher().cooldown.clear();
+      await dispatcher().run();
+      await p.startOnly('Wren', SHA2, { approvalDiff: diffOf(['docs/a.md', 'apps/server/src/other-card.ts']) });
+      await until(async () => (await cardRow(card.id)).stage === 'build', 5000, 'back to build');
+      expect(await reviewLapsedOf(card.id)).toMatchObject([
+        { verdict: 'review', codePaths: ['apps/server/src/other-card.ts'] },
+      ]);
+      expect(
+        r.of('command').filter((c) => c.command === 'finalize.execute' && c.payload.cardId === card.id),
+      ).toHaveLength(0);
+    });
+
+    it('a conflict head move in the merge review that brings a product file records the lapse of the approval', async () => {
+      const card = await movedBy('conflict', diffOf(['docs/a.md', 'apps/server/src/other-card.ts']));
+      expect((await cardRow(card.id)).owner_approved_sha).toBe(SHA1);
+      const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
+      expect(observed.at(-1)?.ownerApproval).toMatchObject({
+        kept: false,
+        codePaths: ['apps/server/src/other-card.ts'],
+      });
+    });
 
     it.each([
-      ['the runner did not report the paths', undefined, /did not report the changed paths/],
-      ['git could not read them', diffOf([], { error: 'bad object' }), /could not be read: bad object/],
+      ['the runner did not report the paths (a force-push the runner cannot judge)', undefined, /did not report the changed paths/],
+      ['git could not read them (a force-push dropped the old commit)', diffOf([], { error: 'bad object' }), /could not be read: bad object/],
       ['too many paths changed', diffOf(['docs/a.md'], { truncated: true }), /more than/],
       ['the runner compared other commits', diffOf(['docs/a.md'], { to: SHA1 }), /other commits/],
-    ])('fails closed when %s', async (_n, diff, reason) => {
-      const card = await approvedAtFinalizeAfterTester(diff);
-      const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
-      expect(out.state).toBe('awaiting_approval');
-      const [lapsed] = await lapsedOf(card.id);
+    ])('fails closed when %s: the review lapses and the card goes back to Build', async (_n, diff, reason) => {
+      const card = await movedInTest(diff);
+      const [lapsed] = await reviewLapsedOf(card.id);
       expect(lapsed.reason).toMatch(reason);
       expect((await messages(card.id)).join('\n')).toMatch(reason);
     });

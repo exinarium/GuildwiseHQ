@@ -703,7 +703,7 @@ export async function applyShiftReport(
           testerAgentId: agent.id,
           evidence: payloadData as never,
           toStage: resolved.toStage,
-          ...withSha(testedSha(card, shift, msg.headSha)),
+          ...withSha(testedSha(card, shift)),
         },
       });
       break;
@@ -1114,9 +1114,13 @@ export function verdictSha(card: Row, shift: Row): string | null {
   return shaOrNull(shift.start_sha) ?? shaOrNull(card.head_sha);
 }
 
-/** The commit a test pass is for: the head the runner measured at the report (with the tester's spec edits). */
-function testedSha(card: Row, shift: Row, reported: string | undefined): string | null {
-  return shaOrNull(reported) ?? verdictSha(card, shift);
+/**
+ * The commit a test pass is for: the one the test shift started at, which the server observed and the review is bound
+ * to. Commits the tester made during the shift (spec edits) are not taken on the tester's word: the next shift observes
+ * them and judges them by their paths, so a fresh pass never lapses at the next gate just because the tester committed.
+ */
+export function testedSha(card: Row, shift: Row): string | null {
+  return verdictSha(card, shift);
 }
 
 /**
