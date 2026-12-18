@@ -101,9 +101,7 @@ export function DocumentProvenance({ doc }: { doc: DocumentDto }) {
         </p>
       )}
       {doc.origin === 'adopted' && (
-        <p>
-          Provided by the owner (adopted from the vault){cardLink && <>, linked to {cardLink}</>}
-        </p>
+        <p>Provided by the owner (adopted from the vault){cardLink && <>, linked to {cardLink}</>}</p>
       )}
       {!doc.filedBy && doc.origin !== 'adopted' && cardLink && <p>Linked to {cardLink}</p>}
       {a?.state === 'approved' && (
@@ -389,7 +387,11 @@ export function DocumentsList() {
               {DOC_STATUS_LABEL[st]}
             </FilterChip>
           ))}
-          <FilterChip pressed={awaiting} onClick={() => setAwaiting(!awaiting)} data-testid="documents-filter-awaiting">
+          <FilterChip
+            pressed={awaiting}
+            onClick={() => setAwaiting(!awaiting)}
+            data-testid="documents-filter-awaiting"
+          >
             Awaiting approval
           </FilterChip>
         </div>

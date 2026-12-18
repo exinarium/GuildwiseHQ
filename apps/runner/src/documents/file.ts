@@ -32,7 +32,9 @@ export function docFileRequest(params: Record<string, unknown>): DocFileRequest 
   const title = typeof params.title === 'string' ? params.title.trim() : '';
   if (!path || !title)
     throw new Error('usage: aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]');
-  const tags = Array.isArray(params.tags) ? params.tags.filter((t): t is string => typeof t === 'string') : [];
+  const tags = Array.isArray(params.tags)
+    ? params.tags.filter((t): t is string => typeof t === 'string')
+    : [];
   const card = typeof params.card === 'string' && params.card.trim() ? params.card.trim() : undefined;
   return { path, title, tags, card };
 }
@@ -70,7 +72,9 @@ export async function fileDocumentFromAgent(opts: {
     ...new Set(scanReportForSecrets([secretScanText(name, bytes), req.title, ...req.tags].join('\n'))),
   ];
   if (labels.length)
-    throw new Error(`${name} seems to contain ${labels.join(', ')}: remove it and file again (nothing was stored)`);
+    throw new Error(
+      `${name} seems to contain ${labels.join(', ')}: remove it and file again (nothing was stored)`,
+    );
   const begin = await opts.rpc('doc.file.begin', {
     name,
     size: bytes.byteLength,

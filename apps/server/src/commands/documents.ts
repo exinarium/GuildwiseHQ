@@ -14,9 +14,9 @@ import {
   type DocumentTagCountDto,
   type DocumentVersionDto,
   type DocumentWithContentDto,
+  documentIsEditable,
   documentMayPublish,
   documentPaths,
-  documentIsEditable,
   documentSlug,
   isOrgManager,
   type ListDocumentsQuery,
@@ -177,7 +177,12 @@ async function uniqueSlug(
 
 async function dtoWithContent(db: Queryable, d: Row): Promise<DocumentWithContentDto> {
   if (d.approval_by_id && d.approval_by_name === undefined)
-    d = { ...d, approval_by_name: (await one(db, `SELECT ${APPROVER_NAME_SQL} FROM documents d WHERE d.id=$1`, [d.id]))?.approval_by_name ?? null };
+    d = {
+      ...d,
+      approval_by_name:
+        (await one(db, `SELECT ${APPROVER_NAME_SQL} FROM documents d WHERE d.id=$1`, [d.id]))
+          ?.approval_by_name ?? null,
+    };
   const versions = await rows(
     db,
     `SELECT id, document_id, version, note, saved_by_kind, saved_by_id, created_at FROM document_versions
@@ -524,9 +529,7 @@ export async function storeDocumentIn(
             ...(o.filedBy ? { filedBy: o.filedBy } : {}),
             ...(o.card ? { card: o.card } : {}),
             ...(o.approval ? { approval: o.approval } : {}),
-            ...(o.origin
-              ? { filedSha256: createHash('sha256').update(input.bytes).digest('hex') }
-              : {}),
+            ...(o.origin ? { filedSha256: createHash('sha256').update(input.bytes).digest('hex') } : {}),
             ...(o.fixedPaths ? { fixedPaths: o.fixedPaths } : {}),
           },
         },
@@ -772,8 +775,7 @@ export async function decideDocumentApproval(
     const d = await loadDocument(tx, who, docId, true);
     if (d.approval !== 'awaiting')
       throw conflict('not_awaiting', 'this document is not waiting for approval');
-    if (d.status !== 'in_review')
-      throw conflict('invalid_transition', 'this document is not in review');
+    if (d.status !== 'in_review') throw conflict('invalid_transition', 'this document is not in review');
     const scope = scopeOf(d as never);
     const actor = userActor(who.userId);
     const note = text?.trim().slice(0, 500) || undefined;
@@ -907,9 +909,8 @@ export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishR
         card: d.card_ref ?? undefined,
         approvedBy:
           d.approval === 'approved' && d.approval_by_id
-            ? ((
-                await one(ctx.pool, `SELECT ${APPROVER_NAME_SQL} FROM documents d WHERE d.id=$1`, [d.id])
-              )?.approval_by_name ?? undefined)
+            ? ((await one(ctx.pool, `SELECT ${APPROVER_NAME_SQL} FROM documents d WHERE d.id=$1`, [d.id]))
+                ?.approval_by_name ?? undefined)
             : undefined,
       }),
       commitMessage: `docs: ${d.kind} ${d.title.replace(/\s+/g, ' ').slice(0, 60)} v${d.publish_version}`,

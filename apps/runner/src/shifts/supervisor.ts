@@ -110,7 +110,6 @@ import {
   type ServerHttp,
   syncCardAttachments,
 } from '../attachments/index.ts';
-import { docFileRequest, fileDocumentFromAgent } from '../documents/file.ts';
 import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
@@ -220,6 +219,7 @@ import {
   SCAN_RPC_ALLOWED,
   shiftTexts,
 } from '../devops/requests.ts';
+import { docFileRequest, fileDocumentFromAgent } from '../documents/file.ts';
 import { type ExternalAdapters, formatSource } from '../external/index.ts';
 import { checkFeedItemsFetched, FetchedUrls } from '../feeds/validation.ts';
 import { approvalDiff } from '../git/approval-diff.ts';

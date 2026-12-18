@@ -36,9 +36,10 @@ async function shiftCard(ctx: Ctx, shift: Row): Promise<Row | undefined> {
 /** The labels of what looks like a secret in a filed file: its text, or the printable bytes of a binary file. */
 export function documentSecretLabels(name: string, bytes: Buffer, extra: readonly string[] = []): string[] {
   const ext = attachmentExtension(name);
-  const text = DOCUMENT_TEXT_UPLOAD_EXTENSIONS.includes(ext) || ext === 'html' || ext === 'htm' || ext === 'csv'
-    ? bytes.toString('utf8')
-    : bytes.toString('latin1');
+  const text =
+    DOCUMENT_TEXT_UPLOAD_EXTENSIONS.includes(ext) || ext === 'html' || ext === 'htm' || ext === 'csv'
+      ? bytes.toString('utf8')
+      : bytes.toString('latin1');
   return [...new Set(scanReportForSecrets([text, ...extra].join('\n')))];
 }
 
@@ -53,7 +54,11 @@ export async function docFileBeginRpc(
 ): Promise<RpcReply> {
   const p = DocFileParamsSchema.safeParse(params);
   if (!p.success)
-    return [false, undefined, 'usage: aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]'];
+    return [
+      false,
+      undefined,
+      'usage: aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]',
+    ];
   if (shift.status !== 'running') return [false, undefined, 'this shift is not running'];
   const own = await shiftCard(ctx, shift);
   if (!own) return [false, undefined, '`aom doc file` is for shifts that work a card'];
@@ -79,7 +84,11 @@ export async function docFileBeginRpc(
     return [false, undefined, `${name}: the file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB`];
   const labels = scanReportForSecrets([p.data.title, ...p.data.tags].join('\n'));
   if (labels.length)
-    return [false, undefined, `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`];
+    return [
+      false,
+      undefined,
+      `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`,
+    ];
   const tags = normalizeDocumentTags(p.data.tags);
   const uploadId = randomUUID();
   const now = ctx.clock.now();
@@ -113,7 +122,8 @@ export async function docFileBeginRpc(
   return [true, { uploadId, ref: card.ref, name }];
 }
 
-const documentUrl = (ctx: Ctx, id: string) => `${ctx.config.publicOrigin.replace(/\/+$/, '')}/documents/${id}`;
+const documentUrl = (ctx: Ctx, id: string) =>
+  `${ctx.config.publicOrigin.replace(/\/+$/, '')}/documents/${id}`;
 
 /**
  * `PUT /api/runner/document-uploads/:id`: the bytes of a ticket. A filed document is stored in review and waiting for
@@ -127,7 +137,8 @@ export async function completeDocumentUpload(
 ): Promise<DocFiledDto> {
   const out = await withAppendTx(ctx.pool, async (tx) => {
     const up = await one(tx, 'SELECT * FROM document_uploads WHERE id=$1 FOR UPDATE', [uploadId]);
-    if (!up || up.workstation_id !== workstationId || up.status !== 'open') throw notFound('upload not found');
+    if (!up || up.workstation_id !== workstationId || up.status !== 'open')
+      throw notFound('upload not found');
     if (up.purpose === 'vault_adopt') return completeAdoption(ctx, tx, up, bytes);
     if (up.expires_at && new Date(up.expires_at) < ctx.clock.now()) {
       await exec(tx, 'DELETE FROM document_uploads WHERE id=$1', [uploadId]);
@@ -153,7 +164,12 @@ export async function completeDocumentUpload(
     );
     if (same) {
       await exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [uploadId]);
-      return { id: same.id as string, title: same.title as string, cardRef: card.ref as string, existing: true };
+      return {
+        id: same.id as string,
+        title: same.title as string,
+        cardRef: card.ref as string,
+        existing: true,
+      };
     }
     const agent = await one(tx, 'SELECT name FROM agents WHERE id=$1', [up.agent_id]);
     const agentName = String(agent?.name ?? 'an agent').slice(0, 200);
@@ -193,7 +209,13 @@ export async function completeDocumentUpload(
     await publishDocument(ctx, out.id).catch((err) =>
       ctx.log.warn({ err, docId: out.id }, 'document publish failed'),
     );
-    return { id: out.id, title: out.title, state: 'approved', url: documentUrl(ctx, out.id), cardRef: out.cardRef };
+    return {
+      id: out.id,
+      title: out.title,
+      state: 'approved',
+      url: documentUrl(ctx, out.id),
+      cardRef: out.cardRef,
+    };
   }
   return {
     id: out.id,

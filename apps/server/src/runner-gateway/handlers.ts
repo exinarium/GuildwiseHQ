@@ -41,7 +41,6 @@ import {
 import { baTaskRpc, endBaTaskShift } from '../commands/ba-tasks.ts';
 import { addBacklogSuggestionRpc } from '../commands/backlog.ts';
 import { attachmentRpc } from '../commands/card-attachments.ts';
-import { docFileBeginRpc } from '../commands/document-filing.ts';
 import { cardDependRpc, cardFactsRpc } from '../commands/card-facts.ts';
 import { cardBriefRpc, cardGroupRpc } from '../commands/card-group.ts';
 import { syncClaudeAccountNotices } from '../commands/claude-account-notices.ts';
@@ -56,6 +55,7 @@ import {
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
+import { docFileBeginRpc } from '../commands/document-filing.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
 import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';

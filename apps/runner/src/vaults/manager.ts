@@ -380,7 +380,8 @@ export class VaultManager {
   ): Promise<{ size: number; sha256: string }> {
     return this.serialize(cmd.vaultId, async () => {
       const v = this.vault(cmd.vaultId);
-      if (!this.config || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      if (!this.config || !v)
+        throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
       const local = v.storage === 'local';
       const dir = local ? this.localDir(cmd.vaultId) : this.dir(cmd.vaultId);
       if (!local) {
