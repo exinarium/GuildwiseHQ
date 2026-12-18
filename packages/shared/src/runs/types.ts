@@ -174,8 +174,7 @@ export function stopCauseText(
   reason: string | null | undefined,
   opts: { idleMinutes?: number | null; by?: string | null; problem?: RunStopProblem | null } = {},
 ): string {
-  if (opts.problem && hasStopProblem(opts.problem))
-    return `could not stop: ${stopProblemText(opts.problem)}`;
+  if (opts.problem && hasStopProblem(opts.problem)) return `could not stop: ${stopProblemText(opts.problem)}`;
   switch (cause ?? reason) {
     case 'verdict':
       return 'stopped at the verdict';

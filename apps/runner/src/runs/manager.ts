@@ -57,6 +57,7 @@ const RUN_DOCKER_RECORD_DAYS = 14;
 
 /** A container of the environment that could not be removed when it stopped. */
 type ContainerProblem = { name: string; error: string };
+
 import type { SandboxMode } from '../adapters/claude-policy.ts';
 import { offlineArgv, offlineEnv } from '../checks/offline-env.ts';
 import { git, hasCommit, hasRemote, revParse } from '../git/git.ts';
@@ -395,9 +396,15 @@ export class RunManager {
     return {
       envOf: (c) => {
         const own = ownerOf(c, owners, instance);
-        if (own) return { envId: own.owner.envId, ...(own.owner.cardRef ? { cardRef: own.owner.cardRef } : {}) };
+        if (own)
+          return { envId: own.owner.envId, ...(own.owner.cardRef ? { cardRef: own.owner.cardRef } : {}) };
         const envId = c.labels[RUN_ENV_LABEL];
-        if (envId && c.labels[RUN_RUNNER_LABEL] === instance && !c.labels['guildwise.project'] && !c.labels['guildwise.role']) {
+        if (
+          envId &&
+          c.labels[RUN_RUNNER_LABEL] === instance &&
+          !c.labels['guildwise.project'] &&
+          !c.labels['guildwise.role']
+        ) {
           const card = c.labels[RUN_CARD_LABEL];
           return { envId, ...(card ? { cardRef: card } : {}) };
         }
@@ -825,13 +832,14 @@ export class RunManager {
       d = null;
     }
     if (!d)
-      return [{ name: '(all)', error: 'Docker is not available to check the environment\'s containers' }];
+      return [{ name: '(all)', error: "Docker is not available to check the environment's containers" }];
     const r = await removeRunContainers(d.api, this.runOwner(env), {
       instance: d.instance,
       log: this.deps.log,
       ...(this.deps.activeRequest ? { activeRequest: this.deps.activeRequest } : {}),
     });
-    if (r.listError) return [{ name: '(all)', error: `listing containers failed: ${r.listError}`.slice(0, 300) }];
+    if (r.listError)
+      return [{ name: '(all)', error: `listing containers failed: ${r.listError}`.slice(0, 300) }];
     return r.failed.slice(0, 20).map((f) => ({
       name: f.name.slice(0, 200),
       error: (f.error ?? 'unknown error').slice(0, 300),
@@ -2938,7 +2946,11 @@ export class RunManager {
           const containers = env.stopProblem.containers;
           if (held.length === 0 && !containers?.length) this.portsFreed(env);
           else {
-            env.stopProblem = { ports: held, ...(containers?.length ? { containers } : {}), checkedAt: Date.now() };
+            env.stopProblem = {
+              ports: held,
+              ...(containers?.length ? { containers } : {}),
+              checkedAt: Date.now(),
+            };
             this.save(env);
           }
         }

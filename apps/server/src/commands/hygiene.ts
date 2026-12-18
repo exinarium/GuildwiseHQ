@@ -894,7 +894,15 @@ const WHY_TEXT: Record<ContainerFindings[number]['why'], string> = {
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LIVE_RUN_STATES = new Set(['requested', 'queued', 'preparing', 'starting', 'healthy', 'degraded', 'stopping']);
+const LIVE_RUN_STATES = new Set([
+  'requested',
+  'queued',
+  'preparing',
+  'starting',
+  'healthy',
+  'degraded',
+  'stopping',
+]);
 
 /**
  * GWP-277 `hygiene.run_envs`: the state and card of run environments of this workstation, by id and by the DevOps
@@ -911,7 +919,11 @@ export async function runEnvStates(
 }> {
   const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
   const ids = (v: unknown): string[] =>
-    [...new Set((Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)))]
+    [
+      ...new Set(
+        (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)),
+      ),
+    ]
       .map((x) => x.toLowerCase())
       .slice(0, 200);
   const envIds = ids(p.envIds);

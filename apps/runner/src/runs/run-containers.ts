@@ -1,4 +1,4 @@
-import { basename, relative, isAbsolute } from 'node:path';
+import { basename, isAbsolute, relative } from 'node:path';
 import { LABEL, REQUEST_LABEL } from '../box/docker-proxy.js';
 import {
   type ContainerLog,
@@ -161,11 +161,17 @@ export async function removeRunContainers(
     const own = ownerOf(c, [owner], o.instance);
     if (!own) continue;
     if (own.by === 'request' && owner.requestId && o.activeRequest?.(owner.requestId)) continue;
-    const r = await removeContainer(api, c, c.labels[REQUEST_LABEL], o.reason ?? `its test environment ${owner.envId.slice(0, 8)} stopped`, {
-      instance: o.instance,
-      now: Date.now,
-      log: o.log,
-    });
+    const r = await removeContainer(
+      api,
+      c,
+      c.labels[REQUEST_LABEL],
+      o.reason ?? `its test environment ${owner.envId.slice(0, 8)} stopped`,
+      {
+        instance: o.instance,
+        now: Date.now,
+        log: o.log,
+      },
+    );
     (r.ok ? out.removed : out.failed).push(r);
   }
   return out;
