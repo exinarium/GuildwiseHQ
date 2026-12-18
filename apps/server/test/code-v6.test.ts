@@ -417,9 +417,10 @@ describe('the owner approval after the review', () => {
     expect(row).toMatchObject({ stage: 'test_deploy', owner_approved_sha: SHA1 });
   });
 
-  it('is invalid after the head moves: nothing is approved and the owner is asked again for the new commit', async () => {
+  it('is invalid after the head moves: the review is for the old commit, so nothing is approved and the card goes back to Build', async () => {
     await team();
     const card = await cardAtOwnerApproval();
+    expect((await cardRow(card.id)).reviewed_sha).toBe(SHA1);
     await w.t.app.ctx.store.append([
       {
         streamId: `card:${card.id}`,
@@ -436,13 +437,14 @@ describe('the owner approval after the review', () => {
       body: {},
     });
     expect(refused.status).toBe(409);
-    expect(refused.body.error?.code ?? refused.body.code).toBe('approval_stale');
-    let row = await cardRow(card.id);
-    expect(row.stage).toBe('owner_approval');
-    expect(row.approval).toMatchObject({ state: 'open', sha: SHA2 });
-    await call('POST', `/api/cards/${card.id}/approval/approve`, {});
-    row = await cardRow(card.id);
-    expect(row).toMatchObject({ stage: 'test_deploy', owner_approved_sha: SHA2 });
+    const row = await cardRow(card.id);
+    expect(row).toMatchObject({ stage: 'build', owner_approved_sha: null, reviewed_sha: null });
+    const lapsed = (await eventsOfType('EvidenceLapsed')).filter((e) => e.cardId === card.id);
+    expect(lapsed).toMatchObject([{ verdict: 'review', expectedSha: SHA1, actualSha: SHA2 }]);
+    const thread = (await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [card.id])).map((m) =>
+      String(m.body),
+    );
+    expect(thread.join('\n')).toContain(`The review approved ${SHA1.slice(0, 10)}`);
   });
 
   it('an approval that names a commit other than the head is refused (409 approval_stale) and nothing is approved', async () => {
@@ -458,24 +460,45 @@ describe('the owner approval after the review', () => {
     expect(await cardRow(card.id)).toMatchObject({ stage: 'test_deploy', owner_approved_sha: SHA1 });
   });
 
-  it('a finalize after the head moved lapses the approval: nothing is merged and the card returns to the approval step', async () => {
+  it('a finalize after the head moved lapses the review: nothing is merged and the card returns to Build', async () => {
     await team();
     const card = await cardAtOwnerApproval();
     await call('POST', `/api/cards/${card.id}/approval/approve`, {});
     await dispatcher().run();
     await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
     await p.runAt('Tess', testPass(), {}, SHA1);
-    expect((await cardRow(card.id)).stage).toBe('finalize');
-    // a commit lands on the branch after the owner approved
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'finalize', reviewed_sha: SHA1, tested_sha: SHA1 });
+    // a commit lands on the branch after the review, the owner approval and the test pass
     await q('UPDATE cards SET head_sha=$2 WHERE id=$1', [card.id, SHA2]);
     const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
-    expect(out.state).toBe('awaiting_approval');
+    expect(out).toMatchObject({ state: 'awaiting_approval', gate: 'verdict_lapsed' });
     expect(
       r.of('command').filter((c) => c.command === 'finalize.execute' && c.payload.cardId === card.id),
     ).toHaveLength(0);
-    const row = await cardRow(card.id);
-    expect(row).toMatchObject({ stage: 'owner_approval', owner_approved_sha: null });
-    expect(await eventsOfType('OwnerApprovalLapsed')).toHaveLength(1);
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'build', reviewed_sha: null, tested_sha: null });
+    expect((await eventsOfType('EvidenceLapsed')).filter((e) => e.cardId === card.id)).toMatchObject([
+      { verdict: 'review', expectedSha: SHA1, actualSha: SHA2 },
+    ]);
+  });
+
+  it('a finalize after only the tested commit moved lapses the test pass: back to the test deploy', async () => {
+    await team();
+    const card = await cardAtOwnerApproval();
+    await call('POST', `/api/cards/${card.id}/approval/approve`, {});
+    await dispatcher().run();
+    await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
+    await p.runAt('Tess', testPass(), {}, SHA1);
+    // the review was carried to SHA2 (a test-only move) but the test pass was not
+    await q('UPDATE cards SET head_sha=$2, reviewed_sha=$2, owner_approved_sha=$2 WHERE id=$1', [card.id, SHA2]);
+    const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
+    expect(out).toMatchObject({ gate: 'verdict_lapsed' });
+    expect(
+      r.of('command').filter((c) => c.command === 'finalize.execute' && c.payload.cardId === card.id),
+    ).toHaveLength(0);
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'test_deploy', tested_sha: null, reviewed_sha: SHA2 });
+    expect((await eventsOfType('TestPassLapsed')).filter((e) => e.cardId === card.id)).toMatchObject([
+      { testedSha: SHA1, actualSha: SHA2, toStage: 'test_deploy' },
+    ]);
   });
 
   describe('owner approval follows the changed paths', () => {
