@@ -1,0 +1,36 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index 0b8f5c6..b7cd663 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -1,3 +1,6 @@
++/** Percentage codes never take more than this share of the subtotal. */
++export const MAX_PERCENT = 50;
++
+ export interface DiscountCode {
+   code: string;
+   kind: 'percent' | 'fixed';
+@@ -22,6 +25,7 @@ export function applyDiscount(
+   if (!found) return { ok: false, reason: 'unknown_code' };
+   if (now < found.validFrom) return { ok: false, reason: 'not_started' };
+   if (now >= found.validUntil) return { ok: false, reason: 'expired' };
+-  const raw = found.kind === 'percent' ? Math.round((subtotalCents * found.value) / 100) : found.value;
++  const percent = Math.min(found.value, MAX_PERCENT);
++  const raw = found.kind === 'percent' ? Math.round((subtotalCents * percent) / 100) : found.value;
+   return { ok: true, discountCents: Math.min(raw, subtotalCents) };
+ }
+diff --git a/test/discounts.test.ts b/test/discounts.test.ts
+index c28f1fb..f815ce7 100644
+--- a/test/discounts.test.ts
++++ b/test/discounts.test.ts
+@@ -18,6 +18,11 @@ test('applies a fixed code, never more than the subtotal', () => {
+   assert.deepEqual(applyDiscount(codes, 'FIVEOFF', 300, now), { ok: true, discountCents: 300 });
+ });
+ 
++test('caps percentage codes', () => {
++  const spring: DiscountCode = { code: 'SPRING20', kind: 'percent', value: 20, ...window };
++  assert.deepEqual(applyDiscount([spring], 'SPRING20', 1000, now), { ok: true, discountCents: 200 });
++});
++
+ test('refuses unknown, early and expired codes', () => {
+   assert.deepEqual(applyDiscount(codes, 'SUMMER', 4000, now), { ok: false, reason: 'unknown_code' });
+   assert.deepEqual(applyDiscount(codes, 'FIVEOFF', 4000, new Date('2025-12-31T23:59:59Z')), {

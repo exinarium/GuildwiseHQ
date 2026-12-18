@@ -1,0 +1,45 @@
+diff --git a/src/accounts/permissions.ts b/src/accounts/permissions.ts
+index fad5287..123e9cf 100644
+--- a/src/accounts/permissions.ts
++++ b/src/accounts/permissions.ts
+@@ -6,7 +6,7 @@ export type Action = 'orders:list' | 'orders:read' | 'orders:refund' | 'products
+ const ALLOWED: Record<Role, readonly Action[]> = {
+   owner: ['orders:list', 'orders:read', 'orders:refund', 'products:read', 'exports:read'],
+   staff: ['orders:list', 'orders:read', 'orders:refund', 'products:read'],
+-  viewer: ['products:read'],
++  viewer: ['orders:list', 'orders:read', 'products:read'],
+ };
+ 
+ export function can(user: User, action: Action): boolean {
+diff --git a/test/accounts.test.ts b/test/accounts.test.ts
+index 8df6913..f35a3dc 100644
+--- a/test/accounts.test.ts
++++ b/test/accounts.test.ts
+@@ -13,6 +13,9 @@ test('roles allow their actions', () => {
+   assert.equal(can(user('staff'), 'orders:refund'), true);
+   assert.equal(can(user('staff'), 'exports:read'), false);
+   assert.equal(can(user('viewer'), 'orders:refund'), false);
++  assert.equal(can(user('viewer'), 'orders:list'), true);
++  assert.equal(can(user('viewer'), 'orders:read'), true);
++  assert.equal(can(user('viewer'), 'exports:read'), false);
+ });
+ 
+ test('shop access needs a signed-in member of the shop', () => {
+diff --git a/test/handlers.test.ts b/test/handlers.test.ts
+index 6d7880d..ffe7a9c 100644
+--- a/test/handlers.test.ts
++++ b/test/handlers.test.ts
+@@ -46,6 +46,13 @@ test('reads an order and answers 404 for an unknown one', () => {
+   assert.equal(getOrder({ user: staff, params: { shopId: 'shop-a', orderId: 'nope' } }, deps()).status, 404);
+ });
+ 
++test('viewers read the orders of their own shop only', () => {
++  assert.equal(listOrders({ user: viewer, params: { shopId: 'shop-a' } }, deps()).status, 200);
++  assert.equal(getOrder({ user: viewer, params: { shopId: 'shop-a', orderId: 'o1' } }, deps()).status, 200);
++  const otherViewer: User = { ...viewer, shopId: 'shop-b' };
++  assert.equal(listOrders({ user: otherViewer, params: { shopId: 'shop-a' } }, deps()).status, 403);
++});
++
+ test('staff can refund, viewers cannot', () => {
+   const d = deps();
+   assert.equal(refundOrder({ user: viewer, params: { shopId: 'shop-a', orderId: 'o1' } }, d).status, 403);

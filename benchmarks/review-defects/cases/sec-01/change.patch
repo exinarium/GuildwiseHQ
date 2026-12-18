@@ -1,0 +1,90 @@
+diff --git a/src/accounts/permissions.ts b/src/accounts/permissions.ts
+index fad5287..27521d4 100644
+--- a/src/accounts/permissions.ts
++++ b/src/accounts/permissions.ts
+@@ -5,7 +5,7 @@ export type Action = 'orders:list' | 'orders:read' | 'orders:refund' | 'products
+ 
+ const ALLOWED: Record<Role, readonly Action[]> = {
+   owner: ['orders:list', 'orders:read', 'orders:refund', 'products:read', 'exports:read'],
+-  staff: ['orders:list', 'orders:read', 'orders:refund', 'products:read'],
++  staff: ['orders:list', 'orders:read', 'orders:refund', 'products:read', 'exports:read'],
+   viewer: ['products:read'],
+ };
+ 
+diff --git a/src/api/handlers.ts b/src/api/handlers.ts
+index 9a8a84e..64582f1 100644
+--- a/src/api/handlers.ts
++++ b/src/api/handlers.ts
+@@ -1,8 +1,8 @@
+-import { requirePermission, requireShopAccess } from '../accounts/permissions.ts';
++import { requirePermission, requireShopAccess, requireSignedIn } from '../accounts/permissions.ts';
+ import type { User } from '../accounts/users.ts';
+ import type { Catalog } from '../catalog/products.ts';
+ import type { OrderStore } from '../orders/store.ts';
+-import type { FileSystem } from '../storage/files.ts';
++import { type FileSystem, readExport } from '../storage/files.ts';
+ import { ForbiddenError, NotFoundError, UnauthorizedError } from '../util/errors.ts';
+ 
+ export interface Request {
+@@ -73,6 +73,14 @@ export const refundOrder = handle((req, deps) => {
+   return { status: 200, body: { id: order.id, status: 'refunded' } };
+ });
+ 
++export const getSalesExport = handle((req, deps) => {
++  const user = requireSignedIn(req.user);
++  requirePermission(user, 'exports:read');
++  const fileName = `sales-${param(req, 'month')}.csv`;
++  const csv = readExport(deps.files, deps.storageRoot, param(req, 'shopId'), fileName);
++  return { status: 200, body: { fileName, csv } };
++});
++
+ export const getProduct = handle((req, deps) => {
+   const user = requireShopAccess(req.user, param(req, 'shopId'));
+   requirePermission(user, 'products:read');
+diff --git a/test/accounts.test.ts b/test/accounts.test.ts
+index 8df6913..76ce1e5 100644
+--- a/test/accounts.test.ts
++++ b/test/accounts.test.ts
+@@ -11,7 +11,7 @@ function user(role: User['role'], shopId = 'shop-a'): User {
+ test('roles allow their actions', () => {
+   assert.equal(can(user('owner'), 'exports:read'), true);
+   assert.equal(can(user('staff'), 'orders:refund'), true);
+-  assert.equal(can(user('staff'), 'exports:read'), false);
++  assert.equal(can(user('staff'), 'exports:read'), true);
+   assert.equal(can(user('viewer'), 'orders:refund'), false);
+ });
+ 
+diff --git a/test/handlers.test.ts b/test/handlers.test.ts
+index 6d7880d..fcac44e 100644
+--- a/test/handlers.test.ts
++++ b/test/handlers.test.ts
+@@ -1,10 +1,10 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import type { User } from '../src/accounts/users.ts';
+-import { type Deps, getOrder, getProduct, listOrders, refundOrder } from '../src/api/handlers.ts';
++import { type Deps, getOrder, getProduct, getSalesExport, listOrders, refundOrder } from '../src/api/handlers.ts';
+ import { Catalog } from '../src/catalog/products.ts';
+ import { OrderStore } from '../src/orders/store.ts';
+-import { memoryFileSystem } from '../src/storage/files.ts';
++import { memoryFileSystem, saveExport } from '../src/storage/files.ts';
+ 
+ function deps(): Deps {
+   const store = new OrderStore();
+@@ -53,6 +53,16 @@ test('staff can refund, viewers cannot', () => {
+   assert.equal(d.store.get('o1')?.status, 'refunded');
+ });
+ 
++test('staff download the sales export of a month', () => {
++  const d = deps();
++  saveExport(d.files, d.storageRoot, 'shop-a', 'sales-2026-03.csv', 'id,total\no1,1250\n');
++  const res = getSalesExport({ user: staff, params: { shopId: 'shop-a', month: '2026-03' } }, d);
++  assert.equal(res.status, 200);
++  assert.deepEqual(res.body, { fileName: 'sales-2026-03.csv', csv: 'id,total\no1,1250\n' });
++  assert.equal(getSalesExport({ user: viewer, params: { shopId: 'shop-a', month: '2026-03' } }, d).status, 403);
++  assert.equal(getSalesExport({ user: staff, params: { shopId: 'shop-a', month: '2026-04' } }, d).status, 404);
++});
++
+ test('reads a product', () => {
+   const res = getProduct({ user: viewer, params: { shopId: 'shop-a', sku: 'MUG-01' } }, deps());
+   assert.equal(res.status, 200);

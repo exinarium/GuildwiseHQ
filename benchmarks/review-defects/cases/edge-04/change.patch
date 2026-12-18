@@ -1,0 +1,40 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index 4fa3a00..1c8d2f8 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -12,3 +12,10 @@ export function totalSales(orders: readonly Order[], currency: Currency): Money
+     currency,
+   );
+ }
++
++/** Average value of the paid orders in one currency, for the dashboard. */
++export function averageOrderValue(orders: readonly Order[], currency: Currency): Money {
++  const paid = paidOrders(orders, currency);
++  const total = totalSales(paid, currency);
++  return { cents: Math.round(total.cents / paid.length), currency };
++}
+diff --git a/test/sales.test.ts b/test/sales.test.ts
+index 3747270..58ea1e2 100644
+--- a/test/sales.test.ts
++++ b/test/sales.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import type { Order } from '../src/orders/store.ts';
+-import { totalSales } from '../src/reports/sales.ts';
++import { averageOrderValue, totalSales } from '../src/reports/sales.ts';
+ import { addDays, dayInZone } from '../src/util/dates.ts';
+ 
+ function order(id: string, totalCents: number, status: Order['status'], createdAt = '2026-03-10T12:00:00Z'): Order {
+@@ -24,6 +24,11 @@ test('totals paid orders only', () => {
+   assert.deepEqual(totalSales([], 'EUR'), { cents: 0, currency: 'EUR' });
+ });
+ 
++test('averages the paid orders', () => {
++  const orders = [order('o1', 1000, 'paid'), order('o2', 2001, 'paid'), order('o3', 9000, 'refunded')];
++  assert.deepEqual(averageOrderValue(orders, 'EUR'), { cents: 1501, currency: 'EUR' });
++});
++
+ test('date helpers', () => {
+   assert.equal(addDays(new Date('2026-03-10T12:00:00Z'), 2).toISOString(), '2026-03-12T12:00:00.000Z');
+   assert.equal(dayInZone(new Date('2026-03-10T23:30:00Z'), 'UTC'), '2026-03-10');

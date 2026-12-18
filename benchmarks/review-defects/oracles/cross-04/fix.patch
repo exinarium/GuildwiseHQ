@@ -1,0 +1,23 @@
+diff --git a/src/money/money.ts b/src/money/money.ts
+index eb4e44d..29608a5 100644
+--- a/src/money/money.ts
++++ b/src/money/money.ts
+@@ -40,9 +40,9 @@ export function formatMoney(m: Money): string {
+ export function allocate(totalCents: number, weights: readonly number[]): number[] {
+   const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+   if (weights.length === 0 || totalWeight <= 0) throw new RangeError('allocate needs a positive total weight');
+-  const shares = weights.map((w) => {
++  const shares = weights.map((w, index) => {
+     const exact = (totalCents * w) / totalWeight;
+-    return { part: Math.floor(exact), remainder: exact - Math.floor(exact) };
++    return { index, part: Math.floor(exact), remainder: exact - Math.floor(exact) };
+   });
+   let rest = totalCents - shares.reduce((acc, s) => acc + s.part, 0);
+   shares.sort((a, b) => b.remainder - a.remainder);
+@@ -51,5 +51,5 @@ export function allocate(totalCents: number, weights: readonly number[]): number
+     share.part += 1;
+     rest--;
+   }
+-  return shares.map((s) => s.part);
++  return shares.sort((a, b) => a.index - b.index).map((s) => s.part);
+ }
