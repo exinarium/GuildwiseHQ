@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { cancelCardIn, moveCardWithNotice } from '../commands/cards.ts';
 import { agentActor, cardMessage, userActor } from '../commands/common.ts';
+import { ceoArbitrationRefusal } from '../commands/stop-loss.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
@@ -74,6 +75,18 @@ const move: ActionDef<z.infer<typeof MoveP>> = {
         ...base,
         refuse: `'${p.to}' is not a stage ${card.ref} can be moved to (it is at '${card.stage}'). Valid target stages in its workflow: ${listOf(targets)}.`,
       };
+    // A move dismisses the card's open stop-loss or tester-loop item, which would be one more CEO arbitration: past the
+    // CEO's limit only the owner decides.
+    const open = await rows(
+      env.ctx.pool,
+      `SELECT DISTINCT d.subkind FROM card_blockers b JOIN desk_items d ON d.id = b.desk_item_id
+        WHERE b.card_id=$1 AND d.status='open' AND d.subkind = ANY($2)`,
+      [card.id, [DESK_SUBKIND.stopLoss, DESK_SUBKIND.testerLoop]],
+    );
+    for (const o of open) {
+      const why = await ceoArbitrationRefusal(env.ctx.pool, card.id as string, o.subkind as string);
+      if (why) return { ...base, refuse: why };
+    }
     return { ...base, data: { card, targets } };
   },
   async execute(env, p, pr) {

@@ -133,13 +133,16 @@ export async function stopLossBudget(db: Queryable, card: Row): Promise<StopLoss
 export function limitReached(
   usage: CardUsage,
   budget: StopLossBudget,
-  next: { reviewRound?: boolean; preReview?: boolean } = {},
+  next: { reviewRound?: boolean; preReview?: boolean; buildPass?: boolean; reviewStart?: boolean } = {},
 ): 'review rounds' | 'build passes' | 'shifts' | null {
   // lean team pre-review: a Sonnet pass, not an Opus round; only the build passes it causes are capped.
   if (next.preReview) return usage.buildPasses >= budget.buildPasses ? 'build passes' : null;
   const rounds = usage.reviewRounds + (next.reviewRound ? 1 : 0);
   if (next.reviewRound && rounds >= budget.reviewRounds) return 'review rounds';
   if (next.reviewRound && usage.buildPasses >= budget.buildPasses) return 'build passes';
+  // claim time: a build pass or a review round about to start needs budget left.
+  if (next.buildPass && usage.buildPasses >= budget.buildPasses) return 'build passes';
+  if (next.reviewStart && usage.reviewRounds >= budget.reviewRounds) return 'review rounds';
   if (!next.reviewRound && usage.shifts >= budget.shifts) return 'shifts';
   return null;
 }
@@ -170,6 +173,47 @@ export async function ceoStopLossArbitrations(
     [cardId, subkind],
   );
   return Number(r?.n ?? 0);
+}
+
+/** Events a person (owner or manager) causes when they send a card back to work. */
+export const PERSON_PASS_EVENTS = [
+  'CardMovedByManager',
+  'CardReopened',
+  'QaSentBack',
+  'RequirementGapKeptOpen',
+  'StageCompleted',
+] as const;
+
+/**
+ * A person (not an agent) sent the card back to work since its last build handoff: that decision grants the next
+ * pass, exactly one (the next build handoff moves the window).
+ */
+export async function personGrantSinceLastBuild(db: Queryable, cardId: string): Promise<boolean> {
+  const r = await one(
+    db,
+    `SELECT 1 FROM events ev
+      WHERE ev.stream_id = $2 AND ev.actor_kind = 'user' AND ev.type = ANY($3::text[])
+        AND ev.created_at > COALESCE((SELECT max(h.created_at) FROM card_handoffs h WHERE h.card_id=$1 AND h.stage='build'),
+                                     '-infinity'::timestamptz)
+      LIMIT 1`,
+    [cardId, streamId.card(cardId), [...PERSON_PASS_EVENTS]],
+  );
+  return !!r;
+}
+
+/**
+ * Why the CEO may not resolve this card's stop-loss (or tester-loop) item: it already arbitrated it
+ * `CEO_STOP_LOSS_ARBITRATIONS` times. Null when it may.
+ */
+export async function ceoArbitrationRefusal(
+  db: Queryable,
+  cardId: string,
+  subkind: string,
+): Promise<string | null> {
+  const done = await ceoStopLossArbitrations(db, cardId, subkind);
+  if (done < CEO_STOP_LOSS_ARBITRATIONS) return null;
+  const what = subkind === DESK_SUBKIND.stopLoss ? 'stop-loss' : 'tester loop';
+  return `you arbitrated this card's ${what} ${done} times already (the limit is ${CEO_STOP_LOSS_ARBITRATIONS}): only the owner can let it go on. Recommend an answer to the owner instead.`;
 }
 
 /**

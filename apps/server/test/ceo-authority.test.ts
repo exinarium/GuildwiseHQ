@@ -290,6 +290,38 @@ describe('stop-loss goes to the CEO', () => {
     expect(await deskIds()).toContain(fourth.id);
   });
 
+  it('refuses the CEO answer and the CEO move on the 4th stop-loss; the owner can still answer it', async () => {
+    const card = await w.card({ title: 'Cap is hard' });
+    for (let i = 0; i < CEO_STOP_LOSS_ARBITRATIONS; i++) {
+      const item = await raiseStopLoss(card.id);
+      result(await act(r, shiftId, 'answer', { item: item.id, option: 'o1' }, { key: `hard-${i}` }));
+    }
+    const budgetBefore = await stopLossBudget(ctx().pool, await cardRow(card.id));
+    const fourth = await raiseStopLoss(card.id);
+    expect(fourth.status).toBe('open');
+    const ans = result(
+      await act(r, shiftId, 'answer', { item: fourth.id, option: 'o1' }, { key: 'hard-ans' }),
+    );
+    expect(ans.status).toBe('refused');
+    expect(JSON.stringify(ans)).toContain('only the owner can let it go on');
+    const mv = result(await act(r, shiftId, 'move', { card: card.ref, to: 'review' }, { key: 'hard-move' }));
+    expect(mv.status).toBe('refused');
+    const still = (await q(`SELECT status FROM desk_items WHERE id=$1`, [fourth.id]))[0]!;
+    expect(still.status).toBe('open');
+    expect(await ceoStopLossArbitrations(ctx().pool, card.id)).toBe(CEO_STOP_LOSS_ARBITRATIONS);
+    expect(await stopLossBudget(ctx().pool, await cardRow(card.id))).toEqual(budgetBefore);
+    // the owner decides: accepted, one more extension
+    await ok(
+      w.t.req('POST', `/api/desk/${fourth.id}/answer`, {
+        cookie: w.owner.cookie,
+        body: { answer: 'go on', optionId: 'o1' },
+      }),
+    );
+    expect((await q(`SELECT status FROM desk_items WHERE id=$1`, [fourth.id]))[0]!.status).toBe('answered');
+    const after = await stopLossBudget(ctx().pool, await cardRow(card.id));
+    expect(after.buildPasses).toBe(budgetBefore.buildPasses + 1);
+  });
+
   it('counts the CEO moving the card (which dismisses the stop-loss) as an arbitration: the 4th goes to the owner', async () => {
     const card = await w.card({ title: 'Moved again and again' });
     let to = 'review';
