@@ -269,7 +269,13 @@ describe('branchRewritten: a recorded runner sign-off (T4)', () => {
       sh(c.path, 'git', ['add', '-A']);
       sh(c.path, 'git', ['commit', '-qm', 'spec']);
       const restoreSha = sh(c.path, 'git', ['rev-parse', 'HEAD']);
-      const input = { worktree: c.path, branchName: BRANCH, restoreSha, cardRef: 'GWP-70', baseBranch: 'main' };
+      const input = {
+        worktree: c.path,
+        branchName: BRANCH,
+        restoreSha,
+        cardRef: 'GWP-70',
+        baseBranch: 'main',
+      };
       const r = await sealBranch(c.path, {
         branch: BRANCH,
         base: 'main',

@@ -161,12 +161,21 @@ describe('read-only roles: other routes, sandbox relaxed', () => {
     const out = await afterBuild('review', async (cwd, ctl, branch) => {
       const admin = git(cwd, 'rev-parse', '--absolute-git-dir');
       write(cwd, 'src/two.ts', 'sneaky\n');
-      execFileSync('git', ['add', '-A'], { cwd, env: { ...process.env, GIT_DIR: admin, GIT_WORK_TREE: cwd } });
+      execFileSync('git', ['add', '-A'], {
+        cwd,
+        env: { ...process.env, GIT_DIR: admin, GIT_WORK_TREE: cwd },
+      });
       execFileSync('git', ['commit', '-qm', 'via GIT_DIR'], {
         cwd: '/',
         env: { ...process.env, GIT_DIR: admin, GIT_WORK_TREE: cwd },
       });
-      git('/', `--git-dir=${commonDir(cwd)}`, 'update-ref', `refs/heads/${branch}`, git(cwd, 'rev-parse', 'HEAD~2'));
+      git(
+        '/',
+        `--git-dir=${commonDir(cwd)}`,
+        'update-ref',
+        `refs/heads/${branch}`,
+        git(cwd, 'rev-parse', 'HEAD~2'),
+      );
       seen.post = await ctl.post('/v1/report', { report: APPROVE });
     });
     expect(seen.post?.json.accepted).toBe(false);
@@ -203,7 +212,11 @@ describe('read-only roles: other routes, sandbox relaxed', () => {
         seen.env = input.env;
         // the clone's own config, as the runner wrote it (no match: empty output, exit 1)
         seen.creds = ['--local', '--worktree']
-          .map((scope) => spawnSync('git', ['config', scope, '--get-regexp', '^credential\\.'], { cwd, encoding: 'utf8' }).stdout)
+          .map(
+            (scope) =>
+              spawnSync('git', ['config', scope, '--get-regexp', '^credential\\.'], { cwd, encoding: 'utf8' })
+                .stdout,
+          )
           .join('');
         seen.url = git(cwd, 'remote', 'get-url', 'origin');
       });

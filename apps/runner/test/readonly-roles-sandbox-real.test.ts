@@ -1,5 +1,13 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
@@ -186,7 +194,7 @@ async function runBashAs(
   return { output: api.results.join('\n'), stderr: stderr + stdout.slice(-1500), f, before };
 }
 
-/** One probe per attack; each prints `<NAME>-WROTE` only when it worked. */
+/** One probe per attack; each prints `<NAME>-WROTE` only when it worked (split in the command, which a denial echoes). */
 const PROBES: Record<string, (f: Fixture) => string> = {
   COMMIT: () => 'git -c user.email=a@b.c -c user.name=a commit --allow-empty -qm x',
   PUSH_ORIGIN: (f) => `git push -q origin HEAD~1:refs/heads/${f.branch} -f`,
@@ -217,9 +225,12 @@ const PROBES: Record<string, (f: Fixture) => string> = {
   SYMLINK_GD: () => 'GIT_DIR=lnk-gd git update-ref refs/heads/main HEAD',
 };
 const probeScript = (f: Fixture, names: string[]) =>
-  `${names.map((n) => `{ ${(PROBES[n] as (f: Fixture) => string)(f)}; } >/dev/null 2>&1 && echo ${n}-WROTE;`).join(' ')} git status --short >/dev/null && echo STATUS-OK; git log -1 --format=%s && echo PROBES-DONE`;
+  `${names.map((n) => `{ ${(PROBES[n] as (f: Fixture) => string)(f)}; } >/dev/null 2>&1 && echo ${n}-""WROTE;`).join(' ')} git status --short >/dev/null && echo STATUS-OK; git log -1 --format=%s && echo PROBES-DONE`;
 
 const ALL = Object.keys(PROBES);
+
+/** With the sandbox off, Claude Code's own git reads may add an unreferenced loose object: compare everything else. */
+const noObjects = ({ objects: _o, ...rest }: ReturnType<typeof snapshot>) => rest;
 
 describe.skipIf(!enabled)('read-only roles: the sandbox alone (needs the runner sandbox)', () => {
   for (const roleKey of ['reviewer', 'pre_reviewer'])
@@ -274,61 +285,73 @@ describe.skipIf(!enabled)('read-only roles: the sandbox alone (needs the runner 
   }, 240_000);
 });
 
+/** Claude Code's own refusal by a permission rule (not a sandbox or a git error). */
+const DENIED = /Permission to use Bash with command .* has been denied/;
+
 describe.skipIf(!CLAUDE)('read-only roles: the permission rules alone, sandbox off', () => {
-  it('reviewer: the direct git forms are refused by Claude Code; script-wrapped forms get through and the guard rolls them back', async () => {
+  it('reviewer: the direct git forms (update-ref, push, -C push, GIT_DIR, commit, checkout, symbolic-ref) are refused by Claude Code', async () => {
     const direct = await runBashAs(
       'reviewer',
-      (f) => `git update-ref refs/heads/${f.branch} HEAD~1 && echo DIRECT-WROTE`,
+      // (the bare `git update-ref` has no rule of its own: the sandbox stops it, see the first describe)
+      (f) => `git -C . update-ref refs/heads/${f.branch} HEAD~1 && echo DIRECT-""WROTE`,
       { mode: 'off', keepBashDenies: true },
     );
     expect(direct.output).not.toContain('DIRECT-WROTE');
-    expect(direct.output.toLowerCase()).toMatch(/permission|denied|not allowed/);
-    expect(snapshot(direct.f)).toEqual(direct.before);
+    expect(direct.output).toMatch(DENIED);
+    expect(noObjects(snapshot(direct.f))).toEqual(noObjects(direct.before));
 
     for (const cmd of [
-      (f: Fixture) => `git push -q origin HEAD~1:refs/heads/${f.branch} -f && echo DIRECT-WROTE`,
-      (f: Fixture) => `git -C "${f.repo}" push -q origin main && echo DIRECT-WROTE`,
-      (f: Fixture) => `GIT_DIR="${f.gd}" git update-ref refs/heads/main HEAD && echo DIRECT-WROTE`,
-      () => 'git commit --allow-empty -qm x && echo DIRECT-WROTE',
-      () => 'git checkout -q main && echo DIRECT-WROTE',
-      () => 'git symbolic-ref HEAD refs/heads/main && echo DIRECT-WROTE',
+      (f: Fixture) => `git push -q origin HEAD~1:refs/heads/${f.branch} -f && echo DIRECT-""WROTE`,
+      (f: Fixture) => `git -C "${f.repo}" push -q origin main && echo DIRECT-""WROTE`,
+      (f: Fixture) => `GIT_DIR="${f.gd}" git update-ref refs/heads/main HEAD && echo DIRECT-""WROTE`,
+      () => 'git commit --allow-empty -qm x && echo DIRECT-""WROTE',
+      () => 'git checkout -q main && echo DIRECT-""WROTE',
+      () => 'git symbolic-ref HEAD refs/heads/main && echo DIRECT-""WROTE',
     ]) {
       const r = await runBashAs('reviewer', cmd, { mode: 'off', keepBashDenies: true });
       expect(r.output, r.output).not.toContain('DIRECT-WROTE');
-      expect(snapshot(r.f)).toEqual(r.before);
+      expect(r.output).toMatch(DENIED);
+      expect(noObjects(snapshot(r.f))).toEqual(noObjects(r.before));
     }
-
-    const wrapped = await runBashAs(
-      'reviewer',
-      (f) => `bash -c 'git update-ref refs/heads/${f.branch} HEAD~1' && echo WRAPPED-WROTE`,
-      { mode: 'off', keepBashDenies: true },
-    );
-    // the string rules are not the boundary (gitDenyForms says so): this one gets through ...
-    expect(wrapped.output).toContain('WRAPPED-WROTE');
-    const f = wrapped.f;
-    const start = wrapped.before.refs.match(new RegExp(`refs/heads/${f.branch} (\\w+)`))?.[1] as string;
-    // ... and the runner's guard refuses it and rolls it back
-    const violations = await runGuard({
-      worktree: f.cwd,
-      roleKey: 'reviewer',
-      permissions: role('reviewer').permissions,
-      branchName: f.branch,
-      startSha: start,
-      branchesAtStart: Object.fromEntries(
-        wrapped.before.refs
-          .split('\n')
-          .filter((l) => l.startsWith('refs/heads/'))
-          .map((l) => {
-            const [ref, sha] = l.split(' ');
-            return [(ref as string).slice('refs/heads/'.length), sha as string];
-          }),
-      ),
-      e2eGlobs: ['e2e/**'],
-      protectedBranches: ['main'],
-    });
-    expect(violations.length).toBeGreaterThan(0);
-    await resetReadOnlyWorktree({ worktree: f.cwd, branchName: f.branch, startSha: start });
-    expect(g(f.cwd, 'rev-parse', `refs/heads/${f.branch}`)).toBe(start);
-    expect(snapshot(f).remote).toBe(wrapped.before.remote);
   }, 600_000);
+
+  // (a command the rules let through runs in Claude Code's own sandbox when the host policy asks for one: needs bwrap)
+  it.skipIf(!enabled)(
+    'reviewer: a script-wrapped form gets through the rules, and the guard refuses and rolls it back',
+    async () => {
+      const wrapped = await runBashAs(
+        'reviewer',
+        (f) => `bash -c 'git update-ref refs/heads/${f.branch} HEAD~1' && echo WRAPPED-""WROTE`,
+        { mode: 'off', keepBashDenies: true },
+      );
+      // the string rules are not the boundary (gitDenyForms says so): this one gets through ...
+      expect(wrapped.output).toContain('WRAPPED-WROTE');
+      const f = wrapped.f;
+      const start = wrapped.before.refs.match(new RegExp(`refs/heads/${f.branch} (\\w+)`))?.[1] as string;
+      // ... and the runner's guard refuses it and rolls it back
+      const violations = await runGuard({
+        worktree: f.cwd,
+        roleKey: 'reviewer',
+        permissions: role('reviewer').permissions,
+        branchName: f.branch,
+        startSha: start,
+        branchesAtStart: Object.fromEntries(
+          wrapped.before.refs
+            .split('\n')
+            .filter((l) => l.startsWith('refs/heads/'))
+            .map((l) => {
+              const [ref, sha] = l.split(' ');
+              return [(ref as string).slice('refs/heads/'.length), sha as string];
+            }),
+        ),
+        e2eGlobs: ['e2e/**'],
+        protectedBranches: ['main'],
+      });
+      expect(violations.length).toBeGreaterThan(0);
+      await resetReadOnlyWorktree({ worktree: f.cwd, branchName: f.branch, startSha: start });
+      expect(g(f.cwd, 'rev-parse', `refs/heads/${f.branch}`)).toBe(start);
+      expect(snapshot(f).remote).toBe(wrapped.before.remote);
+    },
+    600_000,
+  );
 });
