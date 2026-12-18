@@ -18,3 +18,6 @@ __pycache__/
 *.p12
 *.pfx
 *.p8
+
+# review benchmark results (local only)
+benchmarks/review-defects/results/

@@ -1,0 +1,27 @@
+/**
+ * The seeded-defect review set (benchmarks/review-defects). Everything about the set (schema, checksum, checkout
+ * building, matching rules) is imported from the set's own package, never copied: it is the single source of truth.
+ * The package is a private workspace folder that exports TypeScript source, so it is imported by path and bundled.
+ *
+ * Import the needed modules one by one, never the package index: the index also re-exports the set's validator, which
+ * loads the TypeScript compiler. Bundled into the runner, that CommonJS code breaks the ESM runner at start-up.
+ */
+export { computeChecksum } from '../../../../../benchmarks/review-defects/src/checksum.ts';
+export {
+  type BenchmarkCase,
+  type CleanCase,
+  isSeeded,
+  loadManifest,
+  type Manifest,
+  SEEDED_CATEGORIES,
+  type SeededCase,
+} from '../../../../../benchmarks/review-defects/src/manifest.ts';
+export {
+  classifyFinding,
+  type FindingClass,
+  scoreCase,
+} from '../../../../../benchmarks/review-defects/src/match.ts';
+export {
+  git as setGit,
+  materialiseCase,
+} from '../../../../../benchmarks/review-defects/src/materialise.ts';
