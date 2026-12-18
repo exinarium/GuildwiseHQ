@@ -77,6 +77,8 @@ export const MockActionSchema = z.enum([
   'secret',
   /** The agent adds a backlog suggestion (`aom backlog suggest`) and then carries on normally. */
   'suggest',
+  /** The agent files a document (`aom doc file`): Markdown in build, HTML in other stages, then carries on normally. */
+  'doc_file',
 ]);
 export type MockAction = z.infer<typeof MockActionSchema>;
 /** `{ "<stage>": ["<action>", ...] }` consumed by round index. Example: `{ review: ['changes', 'ok'] }`. */
