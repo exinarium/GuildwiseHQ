@@ -72,7 +72,9 @@ const atStart = (path: string, startSha: string) => {
 };
 
 describe('read-only roles with the sandbox relaxed: the guard refuses and the rollback restores', () => {
-  const attacks: Array<[string, (c: { path: string; common: string; gitDir: string; startSha: string }) => void]> = [
+  const attacks: Array<
+    [string, (c: { path: string; common: string; gitDir: string; startSha: string }) => void]
+  > = [
     [
       'git commit',
       ({ path }) => {
@@ -88,7 +90,10 @@ describe('read-only roles with the sandbox relaxed: the guard refuses and the ro
     [
       'GIT_DIR / GIT_WORK_TREE commit',
       ({ path, gitDir }) =>
-        sh(path, 'sh', ['-c', `GIT_DIR="${gitDir}" GIT_WORK_TREE="${path}" git commit -q --allow-empty -m env`]),
+        sh(path, 'sh', [
+          '-c',
+          `GIT_DIR="${gitDir}" GIT_WORK_TREE="${path}" git commit -q --allow-empty -m env`,
+        ]),
     ],
     [
       'a script that runs git',
@@ -117,9 +122,9 @@ describe('read-only roles with the sandbox relaxed: the guard refuses and the ro
         expect(sh(c.path, 'git', ['rev-parse', `refs/heads/${BRANCH}`])).not.toBe(c.startSha);
         const v = await c.guard(roleKey);
         expect(v.length).toBeGreaterThan(0);
-        expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(
-          true,
-        );
+        expect(
+          await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha }),
+        ).toBe(true);
         atStart(c.path, c.startSha);
         expect(refsOf(c.repo.origin)).toBe(c.remoteBefore);
       });
@@ -133,7 +138,9 @@ describe('resetReadOnlyWorktree fails closed (G2)', () => {
     sh(c.path, 'git', ['update-ref', `refs/heads/${BRANCH}`, 'HEAD~1']);
     writeFileSync(join(c.path, 'one.ts'), 'dirty');
     writeFileSync(join(c.gitDir, 'index.lock'), '');
-    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(true);
+    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(
+      true,
+    );
     expect(existsSync(join(c.gitDir, 'index.lock'))).toBe(false);
     atStart(c.path, c.startSha);
   });
@@ -142,14 +149,18 @@ describe('resetReadOnlyWorktree fails closed (G2)', () => {
     const c = await setup();
     sh(c.path, 'git', ['checkout', '-q', '--detach']);
     sh(c.path, 'git', ['branch', '-D', BRANCH]);
-    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(true);
+    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(
+      true,
+    );
     atStart(c.path, c.startSha);
   });
 
   it('restores HEAD when a checkout attached it to another branch', async () => {
     const c = await setup();
     sh(c.path, 'git', ['checkout', '-q', '-b', 'rogue', 'HEAD~2']);
-    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(true);
+    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(
+      true,
+    );
     atStart(c.path, c.startSha);
   });
 
@@ -158,7 +169,12 @@ describe('resetReadOnlyWorktree fails closed (G2)', () => {
     sh(c.path, 'git', ['update-ref', `refs/heads/${BRANCH}`, 'HEAD~1']);
     writeFileSync(join(c.gitDir, 'index.lock'), '');
     await expect(
-      resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha, otherShiftsUse: true }),
+      resetReadOnlyWorktree({
+        worktree: c.path,
+        branchName: BRANCH,
+        startSha: c.startSha,
+        otherShiftsUse: true,
+      }),
     ).rejects.toBeInstanceOf(RollbackError);
     expect(existsSync(join(c.gitDir, 'index.lock'))).toBe(true);
     rmSync(join(c.gitDir, 'index.lock'));
@@ -177,7 +193,9 @@ describe('resetReadOnlyWorktree fails closed (G2)', () => {
 
   it('does nothing when the worktree is already at the target', async () => {
     const c = await setup();
-    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(false);
+    expect(await resetReadOnlyWorktree({ worktree: c.path, branchName: BRANCH, startSha: c.startSha })).toBe(
+      false,
+    );
   });
 });
 
@@ -207,16 +225,30 @@ describe('branchRewritten (G1)', () => {
   });
 
   it('applies to committing roles that may not move the branch and have a path scope', () => {
-    const base = { worktree: '', branchName: BRANCH, startSha: '', branchesAtStart: {}, e2eGlobs: ['e2e/**'] };
+    const base = {
+      worktree: '',
+      branchName: BRANCH,
+      startSha: '',
+      branchesAtStart: {},
+      e2eGlobs: ['e2e/**'],
+    };
     const of = (roleKey: string) => ({ ...base, roleKey, permissions: role(roleKey).permissions });
     expect(historyRuleApplies(of('tester'))).toBe(true);
     expect(historyRuleApplies(of('builder'))).toBe(false);
     expect(historyRuleApplies(of('reviewer'))).toBe(false);
     expect(
-      historyRuleApplies({ ...base, roleKey: 'custom', permissions: { mayCommit: true, writableGlobs: null } }),
+      historyRuleApplies({
+        ...base,
+        roleKey: 'custom',
+        permissions: { mayCommit: true, writableGlobs: null },
+      }),
     ).toBe(false);
     expect(
-      historyRuleApplies({ ...base, roleKey: 'custom', permissions: { mayCommit: true, writableGlobs: ['docs/**'] } }),
+      historyRuleApplies({
+        ...base,
+        roleKey: 'custom',
+        permissions: { mayCommit: true, writableGlobs: ['docs/**'] },
+      }),
     ).toBe(true);
   });
 });

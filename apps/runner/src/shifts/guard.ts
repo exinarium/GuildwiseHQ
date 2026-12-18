@@ -696,7 +696,9 @@ const MOVES_BRANCH_ROLES = new Set(['builder', 'devops-box']);
 /** Does `branchRewritten` apply to this shift: a committing, path-scoped role that may not move its branch? */
 export function historyRuleApplies(input: GuardInput): boolean {
   return (
-    input.permissions.mayCommit && !MOVES_BRANCH_ROLES.has(input.roleKey) && effectiveWritableGlobs(input) !== null
+    input.permissions.mayCommit &&
+    !MOVES_BRANCH_ROLES.has(input.roleKey) &&
+    effectiveWritableGlobs(input) !== null
   );
 }
 

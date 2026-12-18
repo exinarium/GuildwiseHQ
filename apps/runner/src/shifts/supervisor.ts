@@ -398,11 +398,11 @@ import { CardBarrier, SIGN_OFF_WAIT_MS } from './card-barrier.ts';
 import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 import {
   type BranchSnapshot,
+  branchRewritten,
   builderE2eMatcher,
   type DirtySnapshot,
   discardOutOfScope,
   discardTestArtifacts,
-  branchRewritten,
   type GuardInput,
   historyRuleApplies,
   mayEdit,
@@ -4836,7 +4836,8 @@ export class ShiftSupervisor {
         rule: 'readonly_rollback_failed',
         detail: `the ${what} of ${wt.branchName} to ${target.slice(0, 8)} did not complete: ${why}`,
       };
-      if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+      if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
+        s.guardViolations.push(v);
       this.log.error(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}`);
       await this.submit(s, {
         kind: 'comment',
@@ -4887,7 +4888,9 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     const current = s.restoreSha ?? s.startSha;
     if (!wt || !current || !s.msg.agent.permissions.mayCommit) return;
-    const tip = (await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])).stdout.trim();
+    const tip = (
+      await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])
+    ).stdout.trim();
     if (!tip || tip === current) return;
     const moved = await branchRewritten({
       worktree: wt.path,
