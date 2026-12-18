@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { DESK_SUBKIND } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runEnvStates } from '../src/commands/hygiene.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -137,5 +139,70 @@ describe('GWP-183: hygiene lists leftover containers on one Desk item', () => {
     await runHygiene({ skipped: 'Docker is not available on this computer', removed: [], findings: [] });
     expect(await items()).toHaveLength(before.length);
     expect((await items()).filter((i) => i.status === 'open')).toHaveLength(1);
+  });
+});
+
+describe('GWP-277: containers of ended test environments', () => {
+  it('a removed container is told on its card, with its freed ports and no secrets', async () => {
+    const card = await w.card();
+    const ref = card.ref as string;
+    await runHygiene({
+      removed: [
+        {
+          id: 'c-pg',
+          name: 'gwp9-pg',
+          image: 'postgres:16',
+          reason: 'hygiene: test environment stopped',
+          envId: randomUUID(),
+          cardRef: ref,
+          ports: ['127.0.0.1:55432->5432/tcp'],
+        },
+        {
+          id: 'c-mail',
+          name: 'gwp9-mail',
+          image: 'axllent/mailpit',
+          reason: 'hygiene: test environment gone',
+          cardRef: ref,
+        },
+        { id: 'c-other', name: 'other', image: 'x', reason: 'hygiene: request done, container left behind' },
+      ],
+      findings: [],
+    });
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='system'`, [card.id]);
+    const line = msgs.map((m) => m.body as string).find((b) => b.includes('Hygiene removed'));
+    expect(line).toBe(
+      'Hygiene removed the leftover containers of its stopped test environment: gwp9-pg (127.0.0.1:55432->5432/tcp), gwp9-mail.',
+    );
+    expect(line).not.toMatch(/postgres:\/\/|password/i);
+  });
+
+  it('hygiene.run_envs answers only for this workstation, null for unknown ids, a live env first', async () => {
+    const card = await w.card();
+    const [proj] = await q('SELECT project_id FROM cards WHERE id=$1', [card.id]);
+    const stopped = randomUUID();
+    const live = randomUUID();
+    const reqId = randomUUID();
+    const unknown = randomUUID();
+    for (const [id, state] of [
+      [stopped, 'stopped'],
+      [live, 'healthy'],
+    ] as const) {
+      await q(
+        `INSERT INTO run_environments (id, org_id, workstation_id, project_id, card_id, purpose, state, devops_request_id,
+                                       branch_key, created_at, updated_at)
+         SELECT $1, org_id, $2, $3, $4, 'test', $5, $6, $1::text, now(), now() FROM projects WHERE id=$3`,
+        [id, w.workstationId, proj?.project_id, card.id, state, reqId],
+      );
+    }
+    const got = await runEnvStates(w.t.app.ctx.pool, w.workstationId, {
+      envIds: [stopped, unknown, 'not-a-uuid'],
+      requestIds: [reqId],
+    });
+    expect(Object.keys(got.envs).sort()).toEqual([stopped, unknown].sort());
+    expect(got.envs[unknown]).toBeNull();
+    expect(got.envs[stopped]).toEqual({ state: 'stopped', cardRef: card.ref });
+    expect(got.requests[reqId]).toEqual({ envId: live, state: 'healthy', cardRef: card.ref });
+    const other = await runEnvStates(w.t.app.ctx.pool, randomUUID(), { envIds: [stopped] });
+    expect(other.envs[stopped]).toBeNull();
   });
 });

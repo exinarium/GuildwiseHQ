@@ -327,6 +327,8 @@ export const RpcMethodSchema = z.enum([
   'hygiene.change_state',
   /** Hygiene: the status of DevOps requests (by id) of this workstation, to find containers of finished requests. */
   'hygiene.request_states',
+  /** Hygiene (GWP-277): the state and card of run environments (by id, or by their DevOps request) of this workstation. */
+  'hygiene.run_envs',
   /** The BA's finalize shift on an investigation-only card: record the result in the ledger and PROJECT.md. */
   'investigation.record',
   /** Attachments: Jira files downloaded by the runner (`source.*`, answered by the runner), a card's files copied next to the shift, a file the BA attaches to a card of its intake. */

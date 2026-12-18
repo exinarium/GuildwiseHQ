@@ -1214,7 +1214,9 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
                 r.org_id,
                 { kind: 'system' },
                 'system',
-                'The environment stopped: its ports are free again.',
+                (r.stop_problem as { containers?: unknown[] } | null)?.containers?.length
+                  ? 'The environment stopped: its ports are free and its containers are removed.'
+                  : 'The environment stopped: its ports are free again.',
               ),
             ],
             { tx },

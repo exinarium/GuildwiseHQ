@@ -1,4 +1,5 @@
 import {
+  CARD_LABEL,
   KEEP_REASON_LABEL,
   KEEP_REJECTED_LABEL,
   KEEP_UNTIL_LABEL,
@@ -105,6 +106,9 @@ async function list(api: DockerCall, query: string): Promise<ListedContainer[]> 
   return r.json.map(toListed).filter((x): x is ListedContainer => !!x);
 }
 
+/** All containers matching a `/containers/json` query; throws when the daemon cannot list them. */
+export const listContainers = list;
+
 /** The container's valid keep (both labels, a date, a reason), or null. Expiry is not checked here. */
 export function keepOf(c: ListedContainer): { until: number; reason: string } | null {
   const u = c.labels[KEEP_UNTIL_LABEL];
@@ -156,6 +160,9 @@ async function removeOne(
     return { ...base, ok: false, error: msg };
   }
 }
+
+/** The one remove routine (stop t=10, then DELETE force&v; 404/409 = already gone). Never throws. */
+export const removeContainer = removeOne;
 
 async function removeNetworks(api: DockerCall, requestId: string, o: TeardownOpts): Promise<void> {
   try {
@@ -258,7 +265,26 @@ export async function requestContainers(
   return { kept: kept.slice(0, 50), removing: removing.slice(0, 50) };
 }
 
-export type FindingWhy = 'unlabelled' | 'request_ended' | 'keep_expired';
+export type FindingWhy = 'unlabelled' | 'request_ended' | 'keep_expired' | 'run_env_ended';
+
+/** What the server says about run environments (by id) and the run environment of DevOps requests (by request id). */
+export interface RunEnvStates {
+  envs: Record<string, { state: string; cardRef?: string | null } | null>;
+  requests: Record<string, { envId: string; state: string; cardRef?: string | null } | null>;
+}
+
+/** The run (test) environments of this runner, for the hygiene scan. */
+export interface HygieneRunEnvs {
+  /** The run environment a container belongs to (a record the runner keeps, or its own run labels); null: none. */
+  envOf(c: ListedContainer): { envId: string; cardRef?: string } | null;
+  /** The environments that are live here right now (read again before each removal). */
+  liveEnvIds(): ReadonlySet<string>;
+  /** The server's answer; throws or answers {} when it cannot (then nothing is removed). */
+  states(envIds: string[], requestIds: string[]): Promise<RunEnvStates>;
+}
+
+/** Only these (or no environment at all) let hygiene remove an environment's containers; any other state is live. */
+const RUN_ENDED_STATES = new Set(['stopped', 'failed']);
 
 export interface ContainerFinding {
   id: string;
@@ -274,7 +300,16 @@ export interface ContainerFinding {
 
 export interface HygieneContainers {
   skipped?: string;
-  removed: Array<{ id: string; name: string; image: string; requestId?: string; reason: string }>;
+  removed: Array<{
+    id: string;
+    name: string;
+    image: string;
+    requestId?: string;
+    reason: string;
+    envId?: string;
+    cardRef?: string;
+    ports?: string[];
+  }>;
   findings: ContainerFinding[];
 }
 
@@ -293,11 +328,19 @@ export async function scanContainers(
     runOwnedPorts: ReadonlySet<number>;
     /** Request ids → status on the server; absent or null when unknown (a failed ask answers {}). */
     requestStates: (ids: string[]) => Promise<Record<string, string | null>>;
+    /** GWP-277: containers of ended run (test) environments. Absent: not looked at. */
+    runEnvs?: HygieneRunEnvs;
   },
 ): Promise<HygieneContainers> {
   const out: HygieneContainers = { removed: [], findings: [] };
-  const all = await list(api, 'all=true');
+  let all = await list(api, 'all=true');
   const now = o.now();
+  let runFailed: Array<{ c: ListedContainer; detail: string }> = [];
+  if (o.runEnvs) {
+    const swept = await sweepRunEnvContainers(api, all, o.runEnvs, o, out);
+    all = swept.rest;
+    runFailed = swept.failed;
+  }
   const ids = [
     ...new Set(
       all
@@ -335,6 +378,7 @@ export async function scanContainers(
       .filter((x): x is string => !!x)
       .map(Number);
 
+  for (const f of runFailed) find(f.c, 'run_env_ended', f.detail);
   for (const c of all) {
     const runner = c.labels[LABEL];
     if (runner !== undefined && runner !== o.instance) continue;
@@ -369,4 +413,88 @@ export async function scanContainers(
     find(c, 'unlabelled', `no DevOps request label, ${Math.floor(age / 86_400_000)} days old`);
   }
   return out;
+}
+
+/**
+ * GWP-277: containers of run (test) environments. A container whose environment the server reports stopped, failed
+ * (also failed-to-stop) or unknown is removed with its anonymous volumes, unless the environment is live here. A live
+ * environment's containers are never touched; when the server cannot be asked nothing is removed. Containers of a
+ * DevOps request that served a run environment follow that environment (its keep ends with it). Returns the containers
+ * the regular scan still looks at, and the removals that failed.
+ */
+async function sweepRunEnvContainers(
+  api: DockerCall,
+  all: ListedContainer[],
+  runEnvs: HygieneRunEnvs,
+  o: TeardownOpts & { activeRequestIds: ReadonlySet<string> },
+  out: HygieneContainers,
+): Promise<{ rest: ListedContainer[]; failed: Array<{ c: ListedContainer; detail: string }> }> {
+  type Cand = { c: ListedContainer; envId?: string; cardRef?: string; requestId?: string };
+  const cands: Cand[] = [];
+  const rest: ListedContainer[] = [];
+  const failed: Array<{ c: ListedContainer; detail: string }> = [];
+  for (const c of all) {
+    const runner = c.labels[LABEL];
+    if (runner !== undefined && runner !== o.instance) {
+      rest.push(c);
+      continue;
+    }
+    const requestId = runner === o.instance ? c.labels[REQUEST_LABEL] : undefined;
+    if (requestId && o.activeRequestIds.has(requestId)) {
+      rest.push(c);
+      continue;
+    }
+    const env = runEnvs.envOf(c);
+    if (env) cands.push({ c, envId: env.envId, ...(env.cardRef ? { cardRef: env.cardRef } : {}) });
+    else if (requestId) cands.push({ c, requestId });
+    else rest.push(c);
+  }
+  if (cands.length === 0) return { rest, failed };
+  const envIds = [...new Set(cands.flatMap((x) => (x.envId ? [x.envId] : [])))].slice(0, 200);
+  const requestIds = [...new Set(cands.flatMap((x) => (x.requestId ? [x.requestId] : [])))].slice(0, 200);
+  let states: RunEnvStates | null = null;
+  try {
+    states = await runEnvs.states(envIds, requestIds);
+  } catch (e) {
+    o.log.warn(`hygiene: the server could not say which test environments ended: ${String(e)}`);
+  }
+  for (const x of cands) {
+    let envId = x.envId;
+    let st: { state: string; cardRef?: string | null } | null | undefined;
+    if (x.envId) st = states?.envs?.[x.envId];
+    else if (x.requestId) {
+      const r = states?.requests?.[x.requestId];
+      if (!r) {
+        // no run environment behind the request (or unknown): the request rules decide, as before
+        rest.push(x.c);
+        continue;
+      }
+      envId = r.envId;
+      st = r;
+    }
+    // undefined: the server did not answer for it; never remove it as a test environment's (the old rules apply)
+    if (st === undefined || !envId) {
+      rest.push(x.c);
+      continue;
+    }
+    const ended = st === null || RUN_ENDED_STATES.has(st.state);
+    if (!ended || runEnvs.liveEnvIds().has(envId)) continue;
+    const what = st === null ? 'gone' : st.state;
+    const cardRef = st?.cardRef ?? x.cardRef ?? x.c.labels[CARD_LABEL];
+    const requestId = x.c.labels[LABEL] === o.instance ? x.c.labels[REQUEST_LABEL] : undefined;
+    const r = await removeOne(api, x.c, requestId, `hygiene: test environment ${what}`, o);
+    if (r.ok) {
+      out.removed.push({
+        id: r.id,
+        name: r.name,
+        image: r.image,
+        ...(requestId ? { requestId } : {}),
+        reason: r.reason,
+        envId,
+        ...(cardRef ? { cardRef: cardRef.slice(0, 40) } : {}),
+        ports: x.c.ports.slice(0, 20).map((p) => p.slice(0, 60)),
+      });
+    } else failed.push({ c: x.c, detail: `test environment ${what}; remove failed: ${r.error}` });
+  }
+  return { rest, failed };
 }
