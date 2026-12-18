@@ -104,7 +104,23 @@ guildwise-runner review-benchmark run --model sonnet --samples 3 [--model opus] 
 guildwise-runner review-benchmark compare <a>/result.json <b>/result.json [--threshold 15] [--force] [--out <dir>]
 ```
 
-From the source tree: `pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run ...`.
+From the source tree: `pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run ...`. Without `--set`, the
+set is found by walking up from the working directory (then from the runner's own location) to
+`benchmarks/review-defects`, so the command works from the repository root, from `apps/runner` or from elsewhere.
+A suggested order:
+
+```
+# 1. plan only: prints the set version, prompt hash and number of review calls
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run --model sonnet --samples 3 --dry-run
+# 2. smoke test: one sample on two cases (the report is marked partial)
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run --model sonnet --samples 1 --cases edge-01,clean-01 --yes
+# 3. two full runs with identical settings, then compare them
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run --model sonnet --samples 3 --yes
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run --model sonnet --samples 3 --yes
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark compare <set>/results/<first>/result.json <set>/results/<second>/result.json --out <set>/results/compare
+```
+
+A `--model` id the runtime does not list (e.g. a typo) prints a warning before the plan.
 
 - `run` refuses without `--model` (there is no default model), when `CI` is set, or when the set's checksum does not
   match the manifest. It prints the number of review calls (cases × models × samples) and asks before starting

@@ -1,16 +1,36 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { PR_REVIEW_TIMEOUT_MS } from '@aom/shared';
+import { fileURLToPath } from 'node:url';
+import { backendDef, MODEL_CHOICES, PR_REVIEW_TIMEOUT_MS, splitBackendModel } from '@aom/shared';
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { compareResults, NotComparableError, renderComparison } from './compare.ts';
 import { promptFingerprint } from './fingerprint.ts';
-import { loadSet } from './manifest.ts';
+import { DEFAULT_SET, findDefaultSet, loadSet } from './manifest.ts';
 import { type ModelSpec, planLine, runBenchmark } from './run.ts';
 
-export const DEFAULT_SET = 'benchmarks/review-defects';
+export { DEFAULT_SET };
+
+/**
+ * A warning when a model id is not one the runtime is known to accept (MODEL_CHOICES, a Claude Code backend model such as
+ * `bedrock:<id>`, or a full `claude-*` id), or null. Only a warning: a workstation can serve more ids than the built-ins.
+ */
+export function unknownModelWarning(runtime: string, model: string): string | null {
+  const known = MODEL_CHOICES[runtime];
+  if (!known) return null;
+  if (known.some((m) => m.id === model)) return null;
+  if (runtime === 'claude-code') {
+    if (/^claude-/.test(model)) return null;
+    const b = splitBackendModel(model);
+    if (b) {
+      const models = backendDef(b.backend)?.models ?? [];
+      if (models.length === 0 || models.some((m) => m.id === b.model)) return null;
+    }
+  }
+  return `model "${model}" is not a known ${runtime} model (known: ${known.map((m) => m.id).join(', ')}); a typo makes every sample fail`;
+}
 
 export interface RunArgs {
   set?: string;
@@ -36,6 +56,8 @@ export interface RunDeps {
     sandboxState: (a: RuntimeAdapter) => SandboxState;
   }>;
   now?: () => Date;
+  /** Where the default set is looked up first (default: the working directory). */
+  cwd?: string;
   /** Test-only. */
   timeoutMs?: number;
 }
@@ -45,6 +67,9 @@ export class BenchmarkRefusal extends Error {
 }
 
 const stamp = (d: Date) => d.toISOString().replace(/[:.]/g, '-');
+
+/** The default output folder: `<set>/results/<UTC stamp>` (the set's .gitignore keeps results out of git). */
+export const defaultOutDir = (setRoot: string, at: Date): string => join(setRoot, 'results', stamp(at));
 
 /**
  * `review-benchmark run`: refuses in CI and without an explicit model, checks the set's checksum, prints the number of
@@ -63,9 +88,17 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     ?.split(',')
     .map((c) => c.trim())
     .filter(Boolean);
-  const set = loadSet(args.set ?? DEFAULT_SET, caseIds ? { caseIds } : {});
+  const setDir =
+    args.set ??
+    findDefaultSet([deps.cwd ?? process.cwd(), dirname(fileURLToPath(import.meta.url))]) ??
+    resolve(deps.cwd ?? process.cwd(), DEFAULT_SET);
+  const set = loadSet(setDir, caseIds ? { caseIds } : {});
   for (const w of set.warnings) deps.print(`warning: ${w}`);
   const specs: ModelSpec[] = [...new Set(models)].map((model) => ({ runtime, model }));
+  for (const s of specs) {
+    const w = unknownModelWarning(s.runtime, s.model);
+    if (w) deps.print(`warning: ${w}`);
+  }
   const timeoutMs = deps.timeoutMs ?? PR_REVIEW_TIMEOUT_MS;
   deps.print(`Set ${set.manifest.name} ${set.manifest.version} (${set.checksum})`);
   deps.print(`Prompt hash ${promptFingerprint().combinedHash}`);
@@ -88,7 +121,7 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
       throw new BenchmarkRefusal(`the ${s.runtime} account is not available (${gate.state})`);
   }
   const now = deps.now ?? (() => new Date());
-  const out = resolve(args.out ?? join(set.root, 'results', stamp(now())));
+  const out = resolve(args.out ?? defaultOutDir(set.root, now()));
   await runBenchmark({
     set,
     models: specs,

@@ -1,7 +1,13 @@
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type RunDeps, reviewBenchmarkRun } from '../src/review/benchmark/cli.ts';
+import {
+  defaultOutDir,
+  type RunDeps,
+  reviewBenchmarkRun,
+  unknownModelWarning,
+} from '../src/review/benchmark/cli.ts';
+import { findDefaultSet } from '../src/review/benchmark/manifest.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 const SET = join(import.meta.dirname, '../../../benchmarks/review-defects');
@@ -80,5 +86,55 @@ describe('review-benchmark run guards', () => {
     await expect(
       reviewBenchmarkRun({ set: SET, model: ['sonnet'], samples: '0', dryRun: true }, d),
     ).rejects.toThrow(/--samples/);
+  });
+});
+
+describe('review-benchmark default set', () => {
+  const RUNNER_DIR = resolve(import.meta.dirname, '..');
+
+  it('finds the set from apps/runner (where pnpm --filter runs) without --set', async () => {
+    const { d, lines, runtime } = deps({ cwd: RUNNER_DIR });
+    expect(await reviewBenchmarkRun({ model: ['sonnet'], samples: 1, dryRun: true }, d)).toBeNull();
+    expect(lines.some((l) => l.startsWith('Set '))).toBe(true);
+    expect(lines.join('\n')).toMatch(/21 cases × 1 models? × 1 samples? = 21 review calls/);
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('finds the set from a folder outside the repository (through the module location)', async () => {
+    const { d, lines } = deps({ cwd: tmp() });
+    await reviewBenchmarkRun({ model: ['sonnet'], samples: 1, dryRun: true }, d);
+    expect(lines.join('\n')).toMatch(/= 21 review calls/);
+  });
+
+  it('walks up from any start to the set root; null when there is none', () => {
+    expect(findDefaultSet([RUNNER_DIR])).toBe(resolve(SET));
+    expect(findDefaultSet([join(SET, 'cases', 'edge-01')])).toBe(resolve(SET));
+    expect(findDefaultSet([tmp()])).toBeNull();
+  });
+
+  it('puts the default output in <set>/results (gitignored)', () => {
+    const out = defaultOutDir(resolve(SET), new Date('2026-12-18T10:00:00.000Z'));
+    expect(out).toBe(join(resolve(SET), 'results', '2026-12-18T10-00-00-000Z'));
+    expect(readFileSync(join(SET, '../../.gitignore'), 'utf8')).toMatch(
+      /^benchmarks\/review-defects\/results\/$/m,
+    );
+  });
+});
+
+describe('review-benchmark model ids', () => {
+  it('accepts the known ids, full Claude ids and backend models', () => {
+    expect(unknownModelWarning('claude-code', 'sonnet')).toBeNull();
+    expect(unknownModelWarning('claude-code', 'opus')).toBeNull();
+    expect(unknownModelWarning('claude-code', 'claude-opus-5-5')).toBeNull();
+    expect(unknownModelWarning('claude-code', 'bedrock:us.anthropic.claude-opus-5-5')).toBeNull();
+    expect(unknownModelWarning('claude-code', 'gateway:anything')).toBeNull();
+    expect(unknownModelWarning('mock', 'mock')).toBeNull();
+    expect(unknownModelWarning('some-runtime-without-a-list', 'x')).toBeNull();
+  });
+  it('warns on a typo, and the dry run prints the warning', async () => {
+    expect(unknownModelWarning('claude-code', 'sonet')).toMatch(/not a known claude-code model/);
+    const { d, lines } = deps();
+    await reviewBenchmarkRun({ set: SET, model: ['sonet'], dryRun: true }, d);
+    expect(lines.some((l) => l.startsWith('warning: model "sonet"'))).toBe(true);
   });
 });
