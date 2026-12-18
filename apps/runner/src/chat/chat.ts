@@ -48,7 +48,7 @@ import type { PackViewer } from '../capabilities/packs.ts';
 import { type CapabilityRegistry, makePackScriptGate, skillRpc } from '../capabilities/registry.ts';
 import { type GuardClone, markJobStarted } from '../ceo/guard-hook.ts';
 import { selectChatProfile } from '../ceo/profile.ts';
-import { composeOwnerMessage, removeTurnDir, turnDirOf, writeTurnFiles } from '../ceo/turn-files.ts';
+import { composeTurnMessage, removeTurnDir, turnDirOf, writeTurnFiles } from '../ceo/turn-files.ts';
 import {
   type DelegateCaller,
   DelegateRunner,
@@ -143,6 +143,8 @@ export interface ChatDeps {
 
 interface ActiveChat {
   msg: ChatStartMsg;
+  /** A resume was asked for but the session was not on this workstation: a new one started from the history. */
+  notResumed?: boolean;
   /** quiet-approvals R1: a DevOps chat turn inside the box (builder-like sandbox, no guard, no DevOps verbs). */
   devopsBox?: boolean;
   /** An @mention that works in a card worktree holds it for the turn (the DevOps fence never judges it, REVIEW B1). */
@@ -851,10 +853,13 @@ export class ChatManager {
     });
     const cwd = msg.cwd && existsSync(msg.cwd) ? msg.cwd : homedir();
     await this.fenceStart(chat);
+    // A full-power turn runs in a config dir of its own (`<turnDir>/config`); when the earlier session is not there it starts a
+    // new one and reads the conversation history instead of failing on `--resume`.
+    const resume = this.resumeFor(chat, adapter, { configDir: join(turnDir, 'config') }, cwd);
     chat.session = await adapter.startOwnerTurn({
       chatId: msg.chatId,
       mode,
-      message: composeOwnerMessage(msg),
+      message: composeTurnMessage(msg, resume),
       cwd,
       agent: msg.agent,
       env: {
@@ -862,7 +867,7 @@ export class ChatManager {
         PATH: `${paths.bin}${delimiter}${process.env.PATH ?? ''}`,
       },
       turnDir,
-      ...(msg.resumeSessionId ? { resumeSessionId: msg.resumeSessionId } : {}),
+      ...(resume.sessionId ? { resumeSessionId: resume.sessionId } : {}),
       ...(msg.addDirs?.length ? { addDirs: msg.addDirs } : {}),
       permissionMode,
       logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
@@ -936,6 +941,45 @@ export class ChatManager {
       // every exit, a thrown error and a stop included: the card worktrees are checked once
       if (chat.cardFence) await this.fenceEnd(chat);
     }
+  }
+
+  /**
+   * Whether this turn resumes `resumeSessionId`: only when the runtime still has that session here. Otherwise (the server asked
+   * for a new session, or the session is not on this workstation) the turn starts a new one and carries the history.
+   */
+  private resumeFor(
+    chat: ActiveChat,
+    adapter: RuntimeAdapter,
+    sandbox: { configDir: string },
+    cwd: string,
+  ): { sessionId?: string; withHistory: boolean; notResumed?: boolean } {
+    const sid = chat.msg.resumeSessionId;
+    if (!sid) return { withHistory: true };
+    let present = true;
+    try {
+      present = adapter.hasSession?.({ sandbox, cwd, sessionId: sid }) ?? true;
+    } catch (err) {
+      this.log.warn(`chat ${chat.msg.chatId.slice(0, 8)}: the session check failed: ${String(err)}`);
+    }
+    if (present) return { sessionId: sid, withHistory: false };
+    this.noResume(chat, 'the session is not on this workstation');
+    return { withHistory: true, notResumed: true };
+  }
+
+  private noResume(chat: ActiveChat, why: string): void {
+    chat.notResumed = true;
+    this.log.warn(
+      `chat ${chat.msg.chatId.slice(0, 8)}: session ${chat.msg.resumeSessionId} not resumed (${why}): starting a new one with the conversation history`,
+    );
+  }
+
+  /**
+   * The turn's message: a CEO turn always carries its context (and the handover in it), whatever its profile; the full
+   * first-turn context when the session it asked to resume is not here.
+   */
+  private turnMessage(msg: ChatStartMsg, resume: { withHistory: boolean; notResumed?: boolean }): string {
+    if (msg.ceoMode || msg.agent.roleKey === 'ceo') return composeTurnMessage(msg, resume);
+    return composeTurnMessage({ message: msg.message, history: msg.history }, resume);
   }
 
   private async readTurn(
@@ -1065,6 +1109,7 @@ export class ChatManager {
     if (!turn.some((x) => x.type === 'text') && (finalText ?? streamed).trim())
       turn.push({ type: 'text', text: finalText ?? streamed });
     const usage = session.usage() ?? zeroUsage();
+    const contextTokens = session.contextTokens?.() ?? 0;
     if (o.fullPower && commands.length) this.auditCommands(msg.chatId, commands);
     this.terminal(
       msg.chatId,
@@ -1076,6 +1121,9 @@ export class ChatManager {
         ...(turn.length ? { segments: capChatSegments(turn) } : {}),
         usage,
         ...(sessionId ? { runtimeSessionId: sessionId } : {}),
+        // the context size after the turn: the server rotates a long session on it (not on the summed usage)
+        ...(contextTokens ? { contextTokens } : {}),
+        ...(chat.notResumed ? { resumed: false } : {}),
         // The server gets each command's first word and counts only; the full (redacted) text stays in a local audit file.
         ...(o.fullPower
           ? {
@@ -1246,9 +1294,10 @@ export class ChatManager {
       ...sandboxEnv(sandbox),
       ...this.issueCredential(chat, { socket: false }),
     };
+    const resume = this.resumeFor(chat, adapter, sandbox, sandbox.scratch);
     chat.session = await adapter.startChat({
       chatId: msg.chatId,
-      message: msg.ceoMode ? composeOwnerMessage(msg) : msg.message,
+      message: this.turnMessage(msg, resume),
       cwd: sandbox.scratch,
       sandbox,
       agent: msg.agent,
@@ -1259,7 +1308,7 @@ export class ChatManager {
       instructions,
       ...(msg.playbookGrants?.length ? { playbookGrants: msg.playbookGrants } : {}),
       ...(msg.delegation?.targets.length && this.mayDelegate(msg) ? { delegate: true } : {}),
-      ...(msg.resumeSessionId ? { resumeSessionId: msg.resumeSessionId } : {}),
+      ...(resume.sessionId ? { resumeSessionId: resume.sessionId } : {}),
       logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
     });
     if (chat.stopReason) void chat.session.stop(`chat.${chat.stopReason}`);
@@ -1424,9 +1473,10 @@ export class ChatManager {
     // T4: a DevOps chat always runs installs with scripts off (it names no repository the owner allowed)
     const env = devops ? withInstallScriptsOff(baseEnv) : baseEnv;
     await this.fenceStart(chat);
+    const resume = this.resumeFor(chat, adapter, sandbox, cwd);
     chat.session = await adapter.startChat({
       chatId: msg.chatId,
-      message: msg.ceoMode ? composeOwnerMessage(msg) : msg.message,
+      message: this.turnMessage(msg, resume),
       cwd,
       sandbox,
       agent: msg.agent,
@@ -1441,7 +1491,7 @@ export class ChatManager {
       // Skills this agent's role grants, loaded natively by a runtime that has them (never for the CEO's conversation or DevOps).
       ...(!devops && msg.agent.roleKey !== 'ceo' ? { grantedSkills } : {}),
       ...(msg.context.intake ? { intake: true } : {}),
-      ...(msg.resumeSessionId ? { resumeSessionId: msg.resumeSessionId } : {}),
+      ...(resume.sessionId ? { resumeSessionId: resume.sessionId } : {}),
       // the account the server chose for a chat about a project's card (absent: main)
       ...(msg.account && msg.account.key !== 'main' ? { account: msg.account.key } : {}),
       ...(chat.devopsBox ? { devopsBox: true } : {}),

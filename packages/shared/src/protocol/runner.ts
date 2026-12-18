@@ -2528,6 +2528,10 @@ export const ChatDoneSchema = msg('chat.done', {
   usage: Usage,
   /** Runtime session to `--resume` on the next message of this conversation. */
   runtimeSessionId: z.string().optional(),
+  /** The context size after the turn (what the next message resumes on top of); the server rotates a long session on it. */
+  contextTokens: z.number().int().nonnegative().optional(),
+  /** False: a resume was asked for but the session was not on this workstation, so a new one started from `history`. */
+  resumed: z.boolean().optional(),
   /** CEO owner and order turns: what the session used (the server's off-board job backstop reads it). */
   toolCounts: ToolCountsSchema.optional(),
   /** The turn ran in the restricted profile although it asked for full power (`full_power_off`). */
@@ -2782,6 +2786,18 @@ export const ChatStartSchema = msg('chat.start', {
    * (corrections first, rules, preferences, tasks), later turns a short delta. `handover` starts a new session with a summary.
    */
   briefDelta: z.string().optional(),
+  /**
+   * Sent with a turn that asks to resume (`resumeSessionId`): the full first-turn context (rules, corrections, open tasks,
+   * Desk list, handover). The runner uses it instead of `briefDelta` when that session is not on this workstation, so a new
+   * session never starts with only the short delta.
+   */
+  briefFresh: z.string().optional(),
+  /**
+   * The conversation so far (oldest first, without the message this turn answers), rendered by `renderConversationHistory`
+   * with its trim rule. The runner puts it before the message only when it starts a new session (no `resumeSessionId`, or
+   * that session is not on this workstation); a resumed session already has it.
+   */
+  history: z.string().max(200_000).optional(),
   /** Order turns: the authorization the runner checks again (mark and hash) before it starts. */
   order: CeoOrderSpecSchema.optional(),
   /**

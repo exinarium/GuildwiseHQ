@@ -61,6 +61,7 @@ import {
   backstopJobEvents,
   buildChatStart,
   type CeoInflightInfo,
+  conversationHistory,
   loadTurn,
   replyData,
   resolveTurnModel,
@@ -240,6 +241,11 @@ export class ChatRelay {
     this.inflight.set(chatId, inflight);
     this.byThread.set(msg.threadId, chatId);
     try {
+      // the conversation before this message, for a runner that cannot resume the prior session
+      const history = await conversationHistory(ctx.pool, msg.threadId, {
+        agentName: String(row.name ?? 'You'),
+        ownerName: 'User',
+      });
       await ctx.store.append([
         {
           streamId: streamId.thread(msg.threadId),
@@ -285,6 +291,7 @@ export class ChatRelay {
       ]);
       const sent = await this.sendChatStart(row, inflight, msg.body, {
         ...(prior?.sid ? { resumeSessionId: prior.sid as string } : {}),
+        ...(history ? { history } : {}),
         userId,
         ...(account.key ? { account: account.key } : {}),
       });
@@ -304,7 +311,7 @@ export class ChatRelay {
     row: Row,
     c: Inflight,
     message: string,
-    opts: { resumeSessionId?: string; userId: string; account?: string },
+    opts: { resumeSessionId?: string; history?: string; userId: string; account?: string },
   ): Promise<boolean> {
     const { ctx } = this;
     const userId = opts.userId;
@@ -419,6 +426,7 @@ export class ChatRelay {
         agent: agentSpec,
         message,
         ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
+        ...(opts.history ? { history: opts.history } : {}),
         context,
         ...(devopsAccess ? { devopsAccess } : {}),
         ...(playbookGrants.length ? { playbookGrants } : {}),

@@ -7,12 +7,14 @@ import {
   type ChatContext,
   costUsdMicros,
   DIRECT_RUNTIME,
+  HISTORY_LIMITS,
   isKnownChoice,
   type ModelChoice,
   modelChoiceLabel,
   normalizeJobKind,
   RUNTIME_GUARANTEES,
   type RunnerToServerOf,
+  renderConversationHistory,
   resolveModelChoice,
   splitBackendModel,
   streamId,
@@ -140,30 +142,34 @@ export async function sessionPlan(
     runtimeSessionId: string;
     cwd?: string;
     sessionStartedAt?: string;
-    usage?: { inputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+    contextTokens?: number;
   };
   const startedAt = d.sessionStartedAt ? new Date(d.sessionStartedAt) : new Date(last.created_at);
   if ((d.cwd ?? '') !== cwd) return { sessionId: undefined, startedAt: now, fresh: 'cwd' };
-  const tokens =
-    (d.usage?.inputTokens ?? 0) + (d.usage?.cacheReadTokens ?? 0) + (d.usage?.cacheWriteTokens ?? 0);
+  // The context size after the previous turn (`chat.done.contextTokens`). Not `usage`: that is the sum over every model call
+  // of the turn, so a turn with a few tool calls reports several times its context. A reply without it (an older runner) is
+  // not rotated by size.
+  const tokens = typeof d.contextTokens === 'number' ? d.contextTokens : 0;
   if (now.getTime() - startedAt.getTime() > CEO_SESSION_MAX_MS || tokens > CEO_SESSION_MAX_CONTEXT_TOKENS)
     return { sessionId: undefined, startedAt: now, fresh: 'rotated' };
   return { sessionId: d.runtimeSessionId, startedAt, fresh: undefined };
 }
 
-/** The handover for a new session: the last 20 messages, open tasks and the corrections of this conversation. */
+/**
+ * The handover for a new session: why it is new, the open tasks and the corrections of this conversation. The conversation
+ * itself travels in `chat.start.history` (`conversationHistory`).
+ */
 export async function handoverSummary(
   ctx: Ctx,
   orgId: string,
   threadId: string,
 ): Promise<string | undefined> {
-  const msgs = await rows(
+  const any = await one(
     ctx.pool,
-    `SELECT author_kind, body FROM thread_messages WHERE thread_id=$1 AND kind IN ('chat','system')
-      ORDER BY created_at DESC, event_seq DESC LIMIT 20`,
+    `SELECT 1 FROM thread_messages WHERE thread_id=$1 AND kind IN ('chat','system') LIMIT 1`,
     [threadId],
   );
-  if (!msgs.length) return undefined;
+  if (!any) return undefined;
   const tasks = await rows(
     ctx.pool,
     `SELECT title, status FROM ceo_tasks WHERE org_id=$1 AND status IN ('open','in_progress','waiting_owner','waiting_work') ORDER BY created_at LIMIT 10`,
@@ -176,19 +182,65 @@ export async function handoverSummary(
   );
   return [
     '## Handover: this conversation continues in a new session',
-    'The earlier session ended (another runtime, another working directory, or it grew too long). What was said last, oldest first:',
-    msgs
-      .reverse()
-      .map(
-        (m) =>
-          `${m.author_kind === 'user' ? 'Owner' : m.author_kind === 'agent' ? 'You' : 'System'}: ${clip(String(m.body).replace(/\s+/g, ' '), 600)}`,
-      )
-      .join('\n'),
+    'The earlier session ended (another runtime, another working directory, or it grew too long). The conversation so far is given with this message.',
     tasks.length ? `Open tasks: ${tasks.map((t) => `${t.title} [${t.status}]`).join('; ')}` : '',
     corr.length ? `Corrections from this conversation: ${corr.map((c) => c.rule).join(' | ')}` : '',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** The newest messages read for the history; older ones (after the first owner message) are counted as left out. */
+const HISTORY_READ_MAX = 500;
+
+/**
+ * The conversation of a thread so far, trimmed by the shared rule (`renderConversationHistory`), without the message this
+ * turn answers (it travels as `message`). Undefined when there is nothing before it.
+ */
+export async function conversationHistory(
+  db: Queryable,
+  threadId: string,
+  opts: { exclude?: string | null; agentName: string; ownerName?: string },
+): Promise<string | undefined> {
+  const exclude = opts.exclude ?? null;
+  const recent = await rows(
+    db,
+    `SELECT id, author_kind, body FROM thread_messages
+      WHERE thread_id=$1 AND kind IN ('chat','system') AND ($2::uuid IS NULL OR id <> $2::uuid)
+      ORDER BY created_at DESC, event_seq DESC LIMIT ${HISTORY_READ_MAX}`,
+    [threadId, exclude],
+  );
+  if (!recent.length) return undefined;
+  recent.reverse();
+  let leftOut = 0;
+  if (recent.length === HISTORY_READ_MAX) {
+    const firstOwner = await one(
+      db,
+      `SELECT id, author_kind, body FROM thread_messages
+        WHERE thread_id=$1 AND kind='chat' AND author_kind='user'
+        ORDER BY created_at, event_seq LIMIT 1`,
+      [threadId],
+    );
+    const total = await one(
+      db,
+      `SELECT count(*)::int AS n FROM thread_messages
+        WHERE thread_id=$1 AND kind IN ('chat','system') AND ($2::uuid IS NULL OR id <> $2::uuid)`,
+      [threadId, exclude],
+    );
+    const inRecent = !!firstOwner && recent.some((m) => m.id === firstOwner.id);
+    if (firstOwner && !inRecent) recent.unshift(firstOwner);
+    leftOut = Math.max(0, Number(total?.n ?? 0) - recent.length);
+  }
+  const text = renderConversationHistory(
+    recent.map((m) => ({
+      author: m.author_kind === 'user' ? 'owner' : m.author_kind === 'agent' ? 'agent' : 'system',
+      body: String(m.body ?? ''),
+    })),
+    { owner: opts.ownerName ?? 'Owner', agent: opts.agentName },
+    HISTORY_LIMITS,
+    leftOut,
+  );
+  return text || undefined;
 }
 
 /** The first line of a message, for the title of an automatic job log. */
@@ -304,6 +356,14 @@ export async function buildChatStart(
     since: plan2.sessionId && lastDone?.finished_at ? new Date(lastDone.finished_at) : undefined,
     handover,
   });
+  // A turn that asks to resume also carries the full first-turn context: the runner starts a new session with it (and the
+  // history) when the session is not on its workstation, instead of starting one with only the delta.
+  const fresh = plan2.sessionId
+    ? await buildOwnerContext(ctx, ceo, {
+        since: undefined,
+        handover: await handoverSummary(ctx, turn.org_id, turn.thread_id),
+      })
+    : undefined;
   const spec = await agentSpecFor(ctx, agent);
   const agentSpec: AgentRuntimeSpec = {
     ...spec,
@@ -313,6 +373,11 @@ export async function buildChatStart(
   if (model.effort) agentSpec.effort = model.effort;
   else delete agentSpec.effort;
   const orgGraph = await orgGraphScopeFor(ctx, turn.org_id);
+  // Sent with every turn of a conversation that has earlier messages: the runner uses it only when it cannot resume.
+  const history = await conversationHistory(ctx.pool, turn.thread_id, {
+    exclude: turn.message_id ?? null,
+    agentName: String(agent.name ?? 'You'),
+  });
   const context: ChatContext = { orgId: turn.org_id, ceo: { brief }, ...(orgGraph ? { orgGraph } : {}) };
   const payload: Record<string, unknown> = {
     chatId: turn.id,
@@ -326,6 +391,8 @@ export async function buildChatStart(
     ...((thread.dirs as string[] | null)?.length ? { addDirs: thread.dirs } : {}),
     ...(turn.queued ? { queuedAt: new Date(turn.queued_at).toISOString() } : {}),
     ...(dyn ? { briefDelta: dyn } : {}),
+    ...(fresh ? { briefFresh: fresh } : {}),
+    ...(history ? { history } : {}),
   };
   if (turn.mode === 'order' && opts.order) {
     const e = await one(
@@ -382,11 +449,13 @@ export function replyData(
   return {
     ...(msg.runtimeSessionId ? { runtimeSessionId: msg.runtimeSessionId } : {}),
     usage: msg.usage,
+    ...(typeof msg.contextTokens === 'number' ? { contextTokens: msg.contextTokens } : {}),
     runtime: info.model.runtime,
     model: modelChoiceLabel(info.model),
     modelChoice: info.model,
     cwd: info.cwd,
-    sessionStartedAt: info.runtimeSessionStartedAt.toISOString(),
+    // a resume that the runner could not do started a new session at this turn
+    sessionStartedAt: (msg.resumed === false ? info.queuedAt : info.runtimeSessionStartedAt).toISOString(),
     ...(waitedMs ? { waitedMs } : {}),
     ...(msg.degraded ? { degraded: msg.degraded } : {}),
     ...(msg.degraded === CEO_DEGRADED_FULL_POWER_OFF
