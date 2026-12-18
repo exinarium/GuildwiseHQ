@@ -281,6 +281,11 @@ export const cardEvents = [
       toStage: Stage,
       /** The commit the tests passed at (absent in older events: the card's head at that moment). */
       sha: z.string().min(7).max(64).optional(),
+      /**
+       * The head the runner measured when the pass was reported (the tester's own spec commits included). The next shift
+       * keeps the pass at exactly this commit when only tests and documents changed since `sha`.
+       */
+      headSha: z.string().min(7).max(64).optional(),
     }),
   ),
   defineEvent(

@@ -120,6 +120,7 @@ import { environmentNotReadyEvents, suiteOutcomeEvents, testFailedEvents } from 
 import {
   reviewCarry,
   testCarry,
+  testerCommitCarry,
   type VerdictCarry,
   verdictLapse,
   verdictLapsedEvents,
@@ -704,6 +705,7 @@ export async function applyShiftReport(
           evidence: payloadData as never,
           toStage: resolved.toStage,
           ...withSha(testedSha(card, shift)),
+          ...(shaOrNull(msg.headSha) ? { headSha: shaOrNull(msg.headSha) as string } : {}),
         },
       });
       break;
@@ -1116,8 +1118,10 @@ export function verdictSha(card: Row, shift: Row): string | null {
 
 /**
  * The commit a test pass is for: the one the test shift started at, which the server observed and the review is bound
- * to. Commits the tester made during the shift (spec edits) are not taken on the tester's word: the next shift observes
- * them and judges them by their paths, so a fresh pass never lapses at the next gate just because the tester committed.
+ * to. Commits the tester made during the shift (spec edits) are not taken on the tester's word: the pass also records
+ * the head the runner measured at the report (`TestPassed.headSha`), and the next shift keeps the pass at exactly that
+ * commit when its changes since the start are tests and documents only (`testerCommitCarry`). A fresh pass therefore
+ * never lapses at the next gate just because the tester committed, while anyone else's later commit still lapses it.
  */
 export function testedSha(card: Row, shift: Row): string | null {
   return verdictSha(card, shift);
@@ -1376,8 +1380,17 @@ async function leanHeadEvents(
   const testedSha = card.tested_sha as string | null;
   const test =
     testedSha && testedSha !== wt.headSha
-      ? testCarry({ testedSha, headSha: wt.headSha, diff: diffFrom(testedSha), e2eGlobs })
+      ? testerCommitCarry(
+          testCarry({ testedSha, headSha: wt.headSha, diff: diffFrom(testedSha), e2eGlobs }),
+          {
+            testedHeadSha: card.tested_head_sha as string | null,
+            headSha: wt.headSha,
+            diff: diffFrom(testedSha),
+            e2eGlobs,
+          },
+        )
       : undefined;
+  const testerCommit = !!test?.kept && !!testedSha && card.tested_head_sha === wt.headSha;
   const wire = (c: VerdictCarry) =>
     c.kept
       ? { kept: true, from: c.from, paths: c.paths.slice(0, 50), pathCount: c.paths.length }
@@ -1433,7 +1446,17 @@ async function leanHeadEvents(
           ),
         ]
       : []),
-    ...(review?.kept && (!test || test.kept)
+    ...(testerCommit && test?.kept
+      ? [
+          cardMessage(
+            card,
+            { kind: 'system' },
+            'system',
+            `Test pass kept at ${wt.headSha.slice(0, 10)}: the passing test shift reported this commit and only tests/docs changed since ${test.from.slice(0, 8)}: ${pathListText(test.paths)}`,
+          ),
+        ]
+      : []),
+    ...(review?.kept && (!test || test.kept) && !testerCommit
       ? [
           cardMessage(
             card,

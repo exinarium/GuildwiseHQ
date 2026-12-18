@@ -643,7 +643,7 @@ export const cardProjectors: Record<string, Projector> = {
        head_sha = COALESCE($5, head_sha), build_evidence = COALESCE($6::jsonb, build_evidence),
        high_risk = COALESCE($7::boolean, high_risk), high_risk_paths = COALESCE($8::jsonb, high_risk_paths),
        owner_approval_required = NULL, owner_approval_reason = NULL, owner_approved_sha = NULL,
-       test_deploy_state = NULL, merge_review = NULL, reviewed_sha = NULL, tested_sha = NULL`,
+       test_deploy_state = NULL, merge_review = NULL, reviewed_sha = NULL, tested_sha = NULL, tested_head_sha = NULL`,
       [
         p.riskTier,
         p.headSha ?? null,
@@ -724,8 +724,8 @@ export const cardProjectors: Record<string, Projector> = {
       e,
       p.cardId,
       p.toStage,
-      `excluded_agent_ids = '{}', tested_sha = COALESCE($4::text, head_sha)`,
-      [p.sha ?? null],
+      `excluded_agent_ids = '{}', tested_sha = COALESCE($4::text, head_sha), tested_head_sha = $5::text`,
+      [p.sha ?? null, p.headSha ?? null],
     );
   },
 

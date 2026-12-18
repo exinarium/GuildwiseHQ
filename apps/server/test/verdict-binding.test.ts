@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { approvalCarry } from '../src/commands/owner-approval-carry.ts';
 import { verdictHeadProblem, verdictSha } from '../src/commands/shifts.ts';
-import { reviewCarry, testCarry, verdictLapse } from '../src/commands/verdict-binding.ts';
+import { reviewCarry, testCarry, testerCommitCarry, verdictLapse } from '../src/commands/verdict-binding.ts';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -150,5 +150,37 @@ describe('a verdict is for the head the reviewer read', () => {
 
   it('does not check cards of the older workflows', () => {
     expect(verdictHeadProblem(card({ head_sha: null }), { start_sha: A }, B)).toBeNull();
+  });
+});
+
+describe("testerCommitCarry: the passing tester's own commit keeps the test pass", () => {
+  const carry = (paths: string[], testedHeadSha: string | null, over: Record<string, unknown> = {}) =>
+    testerCommitCarry(test(paths, over), {
+      testedHeadSha,
+      headSha: B,
+      diff: diffOf(paths, over),
+      e2eGlobs: E2E,
+    });
+
+  it('keeps the pass at exactly the reported head when only tests and docs changed', () => {
+    expect(carry(['e2e/x.spec.ts', 'docs/a.md'], B)).toEqual({
+      kept: true,
+      from: A,
+      paths: ['e2e/x.spec.ts', 'docs/a.md'],
+    });
+  });
+
+  it('lapses a spec change at another head than the tester reported', () => {
+    expect(carry(['e2e/x.spec.ts'], C)).toMatchObject({ kept: false, codePaths: ['e2e/x.spec.ts'] });
+    expect(carry(['e2e/x.spec.ts'], null)).toMatchObject({ kept: false });
+  });
+
+  it('lapses a code change even at the reported head', () => {
+    expect(carry(['e2e/x.spec.ts', 'src/a.ts'], B)).toMatchObject({ kept: false });
+  });
+
+  it('fails closed on an unreadable or truncated diff', () => {
+    expect(carry(['e2e/x.spec.ts'], B, { error: 'bad object' })).toMatchObject({ kept: false });
+    expect(carry(['e2e/x.spec.ts'], B, { truncated: true })).toMatchObject({ kept: false });
   });
 });

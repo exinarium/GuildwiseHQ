@@ -149,7 +149,7 @@ export const codeV6Projectors: Record<string, Projector> = {
         tx,
         `UPDATE cards SET stage='build', status='queued', queued_at=$2, updated_at=$2, rework_round = rework_round + 1,
                 excluded_agent_ids='{}', review_approvals=0, build_evidence=NULL, head_sha=$3,
-                reviewed_sha=NULL, tested_sha=NULL,
+                reviewed_sha=NULL, tested_sha=NULL, tested_head_sha=NULL,
                 finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
                 claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
                 claimed_at=NULL, lease_expires_at=NULL
@@ -166,7 +166,7 @@ export const codeV6Projectors: Record<string, Projector> = {
       exec(
         tx,
         `UPDATE cards SET stage=$4, status='queued', queued_at=$2, updated_at=$2, head_sha=$3,
-                tested_sha=NULL, test_deploy_state=NULL, excluded_agent_ids='{}',
+                tested_sha=NULL, tested_head_sha=NULL, test_deploy_state=NULL, excluded_agent_ids='{}',
                 finalize_state=NULL, finalize_error=NULL, finalize_desk_item_id=NULL,
                 claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
                 claimed_at=NULL, lease_expires_at=NULL

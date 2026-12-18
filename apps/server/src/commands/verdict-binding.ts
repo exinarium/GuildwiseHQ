@@ -64,6 +64,29 @@ export function testCarry(i: {
   );
 }
 
+/**
+ * A test pass the tester's own commits moved: the passing test shift reported `testedHeadSha`, and its spec commits
+ * reach the branch after the pass. The pass is kept when the branch is at exactly that commit and the readable,
+ * complete diff since the tested commit holds no code (tests and documents only). Any other head (a later commit by
+ * anyone), a code path or an unreadable diff leaves `carry` as it is, so the pass lapses.
+ */
+export function testerCommitCarry(
+  carry: VerdictCarry,
+  i: {
+    testedHeadSha: string | null;
+    headSha: string;
+    diff: ApprovalDiffWire | undefined;
+    e2eGlobs: readonly string[];
+  },
+): VerdictCarry {
+  if (carry.kept || carry.reason || !i.testedHeadSha || i.testedHeadSha !== i.headSha) return carry;
+  const atReportedHead = carryBy(
+    { from: carry.from, headSha: i.headSha, diff: i.diff },
+    (paths) => classifyChangedPaths(paths, i.e2eGlobs).code,
+  );
+  return atReportedHead.kept ? atReportedHead : carry;
+}
+
 export type VerdictLapse = { verdict: 'review' | 'test'; boundSha: string; actualSha: string };
 
 /**
