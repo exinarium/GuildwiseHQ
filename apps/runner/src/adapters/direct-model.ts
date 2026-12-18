@@ -250,6 +250,11 @@ export class DirectModelAdapter implements RuntimeAdapter {
     });
   }
 
+  /** The memory of the chat is on this workstation (a pruned or unknown id has none). */
+  hasSession(input: { sessionId: string }): boolean {
+    return this.history.load(input.sessionId).length > 0;
+  }
+
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
     const tools: SessionToolDef[] = input.sessionTurn
       ? sessionToolsFor(input.sessionTurn.purpose, { delegate: input.delegate === true })

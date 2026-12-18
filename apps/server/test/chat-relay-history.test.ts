@@ -21,14 +21,20 @@ describe('agent chat history', () => {
     const agent = await w.hire('Bea', 'ba', 'senior');
     const chat = (
       await ok<any>(
-        w.t.req('POST', '/api/chats', { cookie: w.owner.cookie, body: { agentId: agent.id, projectId: w.projectId } }),
+        w.t.req('POST', '/api/chats', {
+          cookie: w.owner.cookie,
+          body: { agentId: agent.id, projectId: w.projectId },
+        }),
         201,
       )
     ).chat;
     const b = await Browser.open(w.baseUrl, w.owner.cookie);
     await b.hello();
     const turns = [
-      ['Which tickets came in this week?', '1. Login is slow\n2. Export to CSV fails\n3. Typo on the pricing page'],
+      [
+        'Which tickets came in this week?',
+        '1. Login is slow\n2. Export to CSV fails\n3. Typo on the pricing page',
+      ],
       ['Make a card for the first one', 'Drafted a card for the slow login.'],
       ['Who should own it?', 'The platform team.'],
       ['Fine, go on', 'Done.'],

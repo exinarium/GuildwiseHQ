@@ -104,6 +104,7 @@ import {
   userNugetPackages,
 } from '../sandbox/sandbox.ts';
 import { SHIFT_ENV_POINTER, sessionEnvDirOf } from '../session/shift-credential.ts';
+import { copySessionTranscript } from '../sessions/registry.ts';
 import { selfCommand } from '../shims.ts';
 import { detectionRoots } from '../toolchain/registry.ts';
 import { versionAtLeast } from '../toolchain/version.ts';
@@ -2528,6 +2529,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       end();
       throw err;
     }
+  }
+
+  /** The chat's transcript is in the agent's config dir (copied next to `cwd` when it was kept under another folder). */
+  hasSession(input: { sandbox: { configDir: string }; cwd: string; sessionId: string }): boolean {
+    return copySessionTranscript(input.sandbox.configDir, input.sessionId, input.cwd) !== 'missing';
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {

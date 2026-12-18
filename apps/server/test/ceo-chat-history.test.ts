@@ -19,7 +19,12 @@ const owner = (method: string, url: string, body?: unknown) =>
   w.t.req(method, url, { cookie: w.owner.cookie, body });
 const FULL_POWER = ['ceo:1', 'ceo-full-power:1'];
 // a tool-using turn: four model calls each re-read a ~30K-token prompt, so the summed usage is far above 120K
-const TOOL_TURN_USAGE = { inputTokens: 2_000, outputTokens: 400, cacheReadTokens: 150_000, cacheWriteTokens: 3_000 };
+const TOOL_TURN_USAGE = {
+  inputTokens: 2_000,
+  outputTokens: 400,
+  cacheReadTokens: 150_000,
+  cacheWriteTokens: 3_000,
+};
 
 const LONG_ITEM_1 = `1. Self-serve onboarding: ${'a guided setup that walks a new member through the workspace, '.repeat(11)}`;
 const LIST_REPLY = [

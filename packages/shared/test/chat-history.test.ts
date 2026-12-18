@@ -33,7 +33,7 @@ describe('trimConversation / renderConversationHistory', () => {
     expect(t.recent.length).toBeGreaterThanOrEqual(HISTORY_LIMITS.keepRecent);
     expect(t.recent.at(-1)?.index).toBe(199);
     // the recent ones are contiguous up to the newest
-    t.recent.forEach((k, i) => expect(k.index).toBe(200 - t.recent.length + i));
+    expect(t.recent.map((k) => k.index)).toEqual(t.recent.map((_, i) => 200 - t.recent.length + i));
     expect(t.digest.length).toBe(HISTORY_LIMITS.digestLines);
     // nothing drops without being counted
     expect(1 + t.recent.length + t.digest.length + t.omitted).toBe(t.total);
@@ -72,7 +72,9 @@ describe('trimConversation / renderConversationHistory', () => {
     const t = trimConversation(convo(4, 10), HISTORY_LIMITS, 7);
     expect(t.total).toBe(11);
     expect(t.omitted).toBe(7);
-    expect(renderConversationHistory(convo(4, 10), names, HISTORY_LIMITS, 7)).toContain('7 earlier messages left out');
+    expect(renderConversationHistory(convo(4, 10), names, HISTORY_LIMITS, 7)).toContain(
+      '7 earlier messages left out',
+    );
   });
 
   it('is deterministic and the limits always fit the newest messages', () => {

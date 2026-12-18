@@ -61,13 +61,17 @@ export const messageCutMarker = (cut: number): string => `[… ${cut} characters
 /** The line put where earlier messages were summarised or left out. */
 export function historyGapMarker(summarised: number, omitted: number): string {
   const parts: string[] = [];
-  if (summarised) parts.push(`${summarised} earlier message${summarised === 1 ? '' : 's'} summarised as one line each`);
+  if (summarised)
+    parts.push(`${summarised} earlier message${summarised === 1 ? '' : 's'} summarised as one line each`);
   if (omitted) parts.push(`${omitted} earlier message${omitted === 1 ? '' : 's'} left out`);
   return `[… ${parts.join(', ')} …]`;
 }
 
 /** A body over `messageMaxChars`: its head and its last `messageTailChars`, with the cut marker between them. */
-export function shortenMessage(body: string, l: HistoryLimits = HISTORY_LIMITS): { text: string; shortened: boolean } {
+export function shortenMessage(
+  body: string,
+  l: HistoryLimits = HISTORY_LIMITS,
+): { text: string; shortened: boolean } {
   if (body.length <= l.messageMaxChars) return { text: body, shortened: false };
   const tail = body.slice(body.length - l.messageTailChars);
   const head = body.slice(0, l.messageMaxChars - l.messageTailChars);

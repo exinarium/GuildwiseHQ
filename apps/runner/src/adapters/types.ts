@@ -438,6 +438,11 @@ export interface RuntimeAdapter {
    * `session` (to resume next time), `usage`, `final` and `exit`.
    */
   startChat?(input: ChatStartInput): Promise<RuntimeSession>;
+  /**
+   * Is the chat session `sessionId` on this workstation, so `resumeSessionId` can continue it? False: the runner starts a new
+   * session with the conversation history instead. Absent: assumed present.
+   */
+  hasSession?(input: { sandbox: Pick<Sandbox, 'configDir'>; cwd: string; sessionId: string }): boolean;
   /** The CEO's full-power turn (never used for a shift): only `ChatManager` calls it, after `selectChatProfile`. */
   startOwnerTurn?(input: OwnerTurnInput): Promise<RuntimeSession>;
 }
