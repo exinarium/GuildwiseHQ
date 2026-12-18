@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { BranchMoves, recordBranchMove, setBranchMoves } from '../src/git/branch-moves.ts';
+import { setBranchMoveRecorder } from '../src/git/git.ts';
+import { sealBranch } from '../src/git/sign-off.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import {
   branchRewritten,
@@ -250,5 +253,39 @@ describe('branchRewritten (G1)', () => {
         permissions: { mayCommit: true, writableGlobs: ['docs/**'] },
       }),
     ).toBe(true);
+  });
+});
+
+describe('branchRewritten: a recorded runner sign-off (T4)', () => {
+  it('a sign-off the runner recorded during the shift is not a rewrite; an unrecorded rewrite still is', async () => {
+    const store = new BranchMoves(join(tmp(), 'branch-moves.json'));
+    setBranchMoves(store);
+    setBranchMoveRecorder(recordBranchMove);
+    try {
+      const c = await setup();
+      // the tester's E2E commit, not yet pushed, is the restore point; the runner signs it off (rewrites it)
+      mkdirSync(join(c.path, 'e2e'));
+      writeFileSync(join(c.path, 'e2e', 'a.spec.ts'), 'spec');
+      sh(c.path, 'git', ['add', '-A']);
+      sh(c.path, 'git', ['commit', '-qm', 'spec']);
+      const restoreSha = sh(c.path, 'git', ['rev-parse', 'HEAD']);
+      const input = { worktree: c.path, branchName: BRANCH, restoreSha, cardRef: 'GWP-70', baseBranch: 'main' };
+      const r = await sealBranch(c.path, {
+        branch: BRANCH,
+        base: 'main',
+        id: { name: 'Bot Name', email: 'bot@example.test' },
+        cardRef: 'GWP-70',
+      });
+      expect(r.rewritten).toBeGreaterThan(0);
+      const signed = sh(c.path, 'git', ['rev-parse', 'HEAD']);
+      expect(signed).not.toBe(restoreSha);
+      expect(await branchRewritten(input)).toBeNull();
+      // the same kind of rewrite by the shift itself (no runner record) is refused
+      sh(c.path, 'git', ['commit', '-q', '--amend', '-m', 'amended']);
+      expect(await branchRewritten(input)).not.toBeNull();
+    } finally {
+      setBranchMoves(null);
+      setBranchMoveRecorder(null);
+    }
   });
 });

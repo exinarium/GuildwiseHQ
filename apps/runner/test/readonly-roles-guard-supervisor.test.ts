@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { ShiftStartInput } from '../src/adapters/types.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, makeRepo, sh } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
@@ -29,7 +30,8 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd,
 /** A build shift commits two product commits (the start of the next shift), then `script` runs as a `stage` shift. */
 async function afterBuild(
   stage: 'review' | 'test',
-  script: (cwd: string, ctl: Ctl, branch: string) => Promise<void>,
+  script: (cwd: string, ctl: Ctl, branch: string, input: ShiftStartInput) => Promise<void>,
+  build?: (cwd: string) => void,
 ) {
   const repo = makeRepo();
   const seen: { cwd?: string } = {};
@@ -43,9 +45,10 @@ async function afterBuild(
         git(i.cwd, 'add', '-A');
         git(i.cwd, 'commit', '-qm', n);
       }
+      build?.(i.cwd);
       return;
     }
-    await script(i.cwd, ctl, git(i.cwd, 'branch', '--show-current'));
+    await script(i.cwd, ctl, git(i.cwd, 'branch', '--show-current'), i);
   });
   h = await startHarness({}, { adapters: new Map([['mock', adapter]]) }, repo);
   await h.runShift({ stage: 'build', e2eGlobs: ['e2e/**'] });
@@ -146,4 +149,161 @@ describe('tester history rewrite (G1)', () => {
       expect.objectContaining({ rule: 'history_rewritten' }),
     );
   }, 120_000);
+});
+
+const commonDir = (cwd: string) => git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+const PASS = { kind: 'outcome', outcomeId: 'pass', note: 'ok', data: { summary: 'green' } };
+const APPROVE = { kind: 'outcome', outcomeId: 'approve', note: 'ok', data: {} };
+
+describe('read-only roles: other routes, sandbox relaxed', () => {
+  it('R4: a commit through GIT_DIR/GIT_WORK_TREE and an update-ref through --git-dir are refused and rolled back', async () => {
+    const seen: { post?: Post } = {};
+    const out = await afterBuild('review', async (cwd, ctl, branch) => {
+      const admin = git(cwd, 'rev-parse', '--absolute-git-dir');
+      write(cwd, 'src/two.ts', 'sneaky\n');
+      execFileSync('git', ['add', '-A'], { cwd, env: { ...process.env, GIT_DIR: admin, GIT_WORK_TREE: cwd } });
+      execFileSync('git', ['commit', '-qm', 'via GIT_DIR'], {
+        cwd: '/',
+        env: { ...process.env, GIT_DIR: admin, GIT_WORK_TREE: cwd },
+      });
+      git('/', `--git-dir=${commonDir(cwd)}`, 'update-ref', `refs/heads/${branch}`, git(cwd, 'rev-parse', 'HEAD~2'));
+      seen.post = await ctl.post('/v1/report', { report: APPROVE });
+    });
+    expect(seen.post?.json.accepted).toBe(false);
+    expect(out.tip()).toBe(out.startSha);
+    expect(git(out.cwd, 'status', '--porcelain')).toBe('');
+    expect(refsOf(out.repo.origin)).toBe(out.remoteBefore);
+  }, 120_000);
+
+  it('R5: a write through a symlink into the refs dir (committed by the builder) is refused and rolled back', async () => {
+    const seen: { post?: Post } = {};
+    const out = await afterBuild(
+      'review',
+      async (cwd, ctl) => {
+        writeFileSync(join(cwd, 'lnk-ref'), `${git(cwd, 'rev-parse', 'HEAD~1')}\n`);
+        seen.post = await ctl.post('/v1/report', { report: APPROVE });
+      },
+      (cwd) => {
+        const branch = git(cwd, 'branch', '--show-current');
+        symlinkSync(join(commonDir(cwd), 'refs', 'heads', branch), join(cwd, 'lnk-ref'));
+        git(cwd, 'add', 'lnk-ref');
+        git(cwd, 'commit', '-qm', 'link');
+      },
+    );
+    expect(seen.post?.json.accepted).toBe(false);
+    expect(out.tip()).toBe(out.startSha);
+    expect(git(out.cwd, 'status', '--porcelain')).toBe('');
+    expect(refsOf(out.repo.origin)).toBe(out.remoteBefore);
+  }, 120_000);
+
+  for (const stage of ['review', 'test'] as const)
+    it(`R7 (${stage}): the session has no git credential, the clone no credential helper, the remote URL no userinfo`, async () => {
+      const seen: { env?: Record<string, string>; creds?: string; url?: string } = {};
+      await afterBuild(stage, async (cwd, _ctl, _b, input) => {
+        seen.env = input.env;
+        // the clone's own config, as the runner wrote it (no match: empty output, exit 1)
+        seen.creds = ['--local', '--worktree']
+          .map((scope) => spawnSync('git', ['config', scope, '--get-regexp', '^credential\\.'], { cwd, encoding: 'utf8' }).stdout)
+          .join('');
+        seen.url = git(cwd, 'remote', 'get-url', 'origin');
+      });
+      expect(seen.env).toBeDefined();
+      for (const k of Object.keys(seen.env ?? {}))
+        expect(k, k).not.toMatch(
+          /^(GH_TOKEN|GITHUB_TOKEN|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG_(COUNT|KEY|VALUE|PARAMETERS)|GIT_TOKEN)/,
+        );
+      // the session's own git config (the sandbox's) carries no credential helper
+      for (const k of ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM']) {
+        const f = seen.env?.[k];
+        if (f && existsSync(f)) expect(readFileSync(f, 'utf8'), k).not.toMatch(/credential|token/i);
+      }
+      expect(Object.values(seen.env ?? {}).join('\n')).not.toMatch(/gh[pousr]_[A-Za-z0-9]{20,}/);
+      expect(seen.creds ?? '').toBe('');
+      expect(seen.url ?? '').not.toMatch(/\/\/[^/]*@/);
+    }, 120_000);
+});
+
+describe('tester guarantee, sandbox relaxed', () => {
+  it('T1: a product file committed next to an E2E file is refused, restored at shift end; the E2E file stays committed', async () => {
+    const seen: { post?: Post } = {};
+    const out = await afterBuild('test', async (cwd, ctl) => {
+      write(cwd, 'src/one.ts', 'product change\n');
+      write(cwd, 'e2e/a.spec.ts', 'spec\n');
+      git(cwd, 'add', '-A');
+      git(cwd, 'commit', '-qm', 'spec and product');
+      seen.post = await ctl.post('/v1/report', { report: PASS });
+    });
+    expect(seen.post?.json.accepted).toBe(false);
+    expect(JSON.stringify(seen.post?.json)).toMatch(/tester_edited_non_e2e/);
+    const tip = out.tip();
+    expect(git(out.cwd, 'show', `${tip}:src/one.ts`)).toBe('one');
+    expect(git(out.cwd, 'show', `${tip}:e2e/a.spec.ts`)).toBe('spec');
+    expect(git(out.cwd, 'merge-base', '--is-ancestor', out.startSha, tip)).toBe('');
+    expect(refsOf(out.repo.origin)).toBe(out.remoteBefore);
+  }, 120_000);
+
+  it('T3: an amend after an accepted report goes back to the accepted tip, not the start', async () => {
+    const seen: { post?: Post; accepted?: string } = {};
+    const out = await afterBuild('test', async (cwd, ctl, branch) => {
+      write(cwd, 'e2e/a.spec.ts', 'spec\n');
+      git(cwd, 'add', '-A');
+      git(cwd, 'commit', '-qm', 'spec');
+      seen.post = await ctl.post('/v1/report', { report: PASS });
+      seen.accepted = git(cwd, 'rev-parse', `refs/heads/${branch}`);
+      git(cwd, 'reset', '-q', '--soft', 'HEAD~2');
+      git(cwd, 'commit', '-q', '--amend', '-m', 'rewritten');
+    });
+    expect(seen.post?.json.accepted).toBe(true);
+    expect(seen.accepted).not.toBe(out.startSha);
+    expect(out.tip()).toBe(seen.accepted);
+    expect(out.ended.guardViolations ?? []).toContainEqual(
+      expect.objectContaining({ rule: 'history_rewritten' }),
+    );
+    expect(refsOf(out.repo.origin)).toBe(out.remoteBefore);
+  }, 120_000);
+
+  const rewrites: Array<[string, (cwd: string, branch: string) => void]> = [
+    ['git -C', (cwd) => git('/', '-C', cwd, 'reset', '-q', '--soft', 'HEAD~1')],
+    [
+      'GIT_DIR and GIT_WORK_TREE',
+      (cwd, branch) =>
+        execFileSync('git', ['update-ref', `refs/heads/${branch}`, git(cwd, 'rev-parse', 'HEAD~1')], {
+          cwd: '/',
+          env: { ...process.env, GIT_DIR: commonDir(cwd), GIT_WORK_TREE: cwd },
+        }),
+    ],
+    [
+      'a script',
+      (cwd) => {
+        const s = join(cwd, '..', 't.sh');
+        writeFileSync(s, 'git reset -q --soft HEAD~1\n');
+        execFileSync('sh', [s], { cwd });
+      },
+    ],
+    [
+      'a symlink into the refs dir',
+      (cwd, branch) => {
+        const l = join(cwd, '..', 'lnk-ref');
+        symlinkSync(join(commonDir(cwd), 'refs', 'heads', branch), l);
+        writeFileSync(l, `${git(cwd, 'rev-parse', 'HEAD~1')}\n`);
+      },
+    ],
+  ];
+  for (const [label, rewrite] of rewrites)
+    it(`T2 via ${label}: the branch goes back to the start with history_rewritten`, async () => {
+      const out = await afterBuild('test', async (cwd, _ctl, branch) => {
+        rewrite(cwd, branch);
+        git(cwd, 'checkout', '-q', '-f', branch);
+        write(cwd, 'e2e/a.spec.ts', 'spec\n');
+        git(cwd, 'add', 'e2e');
+        git(cwd, 'commit', '-qm', 'spec');
+      });
+      expect(out.tip()).toBe(out.startSha);
+      expect(git(out.cwd, 'status', '--porcelain')).toBe('');
+      expect(out.ended.guardViolations ?? []).toContainEqual(
+        expect.objectContaining({ rule: 'history_rewritten' }),
+      );
+      expect(refsOf(out.repo.origin)).toBe(out.remoteBefore);
+      expect(readFileSync(join(commonDir(out.cwd), 'config'), 'utf8')).not.toMatch(/credential/);
+    }, 120_000);
 });
