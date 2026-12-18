@@ -160,6 +160,10 @@ describe('D1 part 3: push audit', () => {
     'git/merge-repo.ts': 'the private repository: pushFrom and pushDeleteFrom',
     'vaults/sync.ts': "the runner's own vault clone (sessions cannot write it)",
     'repo/create.ts': "a new repository's first content, filled by the runner before any session",
+    'repo/local.ts':
+      "a new local repository's first commit, pushed to the runner's own bare origin before any session",
+    'bootstrap/index.ts':
+      "the bootstrap job's one first commit, pushed only while origin's branch is still empty",
     'aom/aom-cli.ts': 'the CLI word `push` of `aom git push` (no git command)',
     'devops/guard.ts': 'the DevOps guard reads and refuses push commands',
     'devops/devops-git.ts':
