@@ -59,3 +59,25 @@ To change how costs appear:
 3. Enter the **Currency** code (e.g., `EUR`) and the rate ("units per 1 USD"; e.g., `0.92` for euros), then click **Save currency**.
 
 Budgets and every amount you see use the currency you set. Changing the rate changes how all history is shown, not what was recorded.
+
+## Builder benchmark {#builder-benchmark}
+
+The builder benchmark compares builder models on finished cards. Open it from **Costs** (Owner and Admin, same access as Costs). It is read only: it reads existing records and writes nothing. **Export CSV** downloads the same rows.
+
+**Which cards.** Cards of a project that are done or cancelled, whose finish time (the move into done or cancelled) is in the range (default the last 90 days), and that had at least one builder shift (build stage, not rejected). Regression and feed cards are left out. You can filter by project and risk tier.
+
+**Rows and columns.** A row is the builder model family on the card's builder shifts (the same families as the Costs page, so Opus 4.1 and Opus 5 are one row). A card built by more than one family is in the **mixed** row only. A column is the card size: small, medium (designed and not large) or large, from the risk tier; a card with no risk tier yet is **unsized**. Every card is in exactly one cell, so the cards of all cells add up to the included cards.
+
+**Metrics.** Each value shows its sample count, for example `62% (n=13)`.
+
+- Median time to done: first builder shift start to the move into done, accepted (done) cards only. It is wall clock time and includes waiting.
+- Cost per accepted card (all roles): the sum of `shift_costs` over every shift of the cards in the cell (all roles, whole life, cancelled cards included) divided by the accepted cards.
+- Rework rounds: the mean number of moves back to build from a review or test stage (`card_transitions`), not counting rebase conflicts.
+- First-pass review approval: the share of cards whose first review handoff (`card_handoffs`, pre-review or review) was an approval.
+- Test failures: the mean number of failed tester rounds (`test_runs`) over cards that had a test run. Shows **not recorded** when no card in the cell has one. CI check failures are not linked to cards and are not counted.
+
+**Too few to compare.** A value with fewer than 5 cards behind it is hidden and shows `too few to compare (n=4)`.
+
+**Re-run it.** The query is `BENCHMARK_CARDS_SQL` in `apps/server/src/costs/benchmark.ts`: one row per included card from `cards`, `shifts`, `shift_costs`, `card_transitions`, `card_handoffs` and `test_runs`; the grouping and the medians are in `aggregateBenchmark` in the same file. Run it for a range and check a card against its raw rows.
+
+**Limits.** Model families merge versions. Custom workflows with a differently named build stage are not counted. The size is the card's current risk tier and design flag.

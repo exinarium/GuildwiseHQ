@@ -6,6 +6,7 @@ export * from './analytics.ts';
 export * from './approval.ts';
 export * from './assistant.ts';
 export * from './auth.ts';
+export * from './benchmark.ts';
 export * from './blog.ts';
 export * from './board.ts';
 export * from './briefing.ts';
