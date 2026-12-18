@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
+  ATTACHMENT_KINDS,
   applyManagedSection,
+  attachmentExtension,
   isSafeVaultPath,
+  looksLikeSecret,
   type VaultMoveCommand,
   type VaultWriteCommand,
   type VaultWriteFileCommand,
@@ -103,6 +106,25 @@ export async function vaultFileHasHash(dir: string, path: string, sha256: string
       .update(await readFile(file))
       .digest('hex') === sha256
   );
+}
+
+/**
+ * `vault.read_file` (adoption of a file placed by hand): the bytes of one file of a `docs` folder. Refused: an unsafe
+ * path or a symlink on the way, a path outside `docs/`, a `delivery/` or `trust/` folder, a type documents do not
+ * accept, a secret-like name, anything but a regular file, and a file over `maxBytes`.
+ */
+export async function readVaultDocFile(dir: string, path: string, maxBytes: number): Promise<Buffer> {
+  const segs = path.split('/');
+  if (!segs.slice(0, -1).includes('docs') || segs.some((s) => s === 'delivery' || s === 'trust'))
+    throw new VaultWriteError(`only files of a docs folder can be read: ${path}`);
+  const name = segs[segs.length - 1] ?? '';
+  if (!ATTACHMENT_KINDS[attachmentExtension(name)] || looksLikeSecret(name))
+    throw new VaultWriteError(`this file type cannot be read: ${path}`);
+  const file = checkedBinaryTarget(dir, path);
+  const st = await lstat(file).catch(() => null);
+  if (!st?.isFile()) throw new VaultWriteError(`no such file in the vault: ${path}`);
+  if (st.size > maxBytes) throw new VaultWriteError(`the file is larger than ${maxBytes} bytes: ${path}`);
+  return readFile(file);
 }
 
 /**

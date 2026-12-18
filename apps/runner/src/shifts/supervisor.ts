@@ -110,6 +110,7 @@ import {
   type ServerHttp,
   syncCardAttachments,
 } from '../attachments/index.ts';
+import { docFileRequest, fileDocumentFromAgent } from '../documents/file.ts';
 import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
@@ -3548,6 +3549,8 @@ export class ShiftSupervisor {
           return this.batchSource(s, req.method, req.params);
         if (s.msg.kind === 'ba_task' && s.msg.baTask?.batch && req.method === 'card.attach')
           return this.batchAttach(s, req.params);
+        // `aom doc file`: any shift with a working directory, any stage (not an outcome, so no stage gate).
+        if (req.method === 'doc.file') return this.docFile(s, req.params);
         if (req.method === 'card.get' && s.msg.kind === 'ba_task' && req.params.ref)
           return this.deps.rpc(s.msg.shiftId, req.method, req.params);
         if (req.method === 'card.get')
@@ -3711,6 +3714,27 @@ export class ShiftSupervisor {
           ),
         };
       return { ok: false, error: `${method} is not available in this task` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** `aom doc file`: a file of the shift's working directory becomes a document that waits for the owner's approval. */
+  private async docFile(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const http = this.deps.http;
+    if (!http) return { ok: false, error: 'this runner cannot reach the server for files' };
+    const workDir = s.worktree?.path ?? s.sandbox?.scratch;
+    if (!workDir) return { ok: false, error: 'this shift has no working directory' };
+    try {
+      return {
+        ok: true,
+        result: await fileDocumentFromAgent({
+          req: docFileRequest(params),
+          workDir,
+          rpc: (m, p) => this.deps.rpc(s.msg.shiftId, m, p),
+          http,
+        }),
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

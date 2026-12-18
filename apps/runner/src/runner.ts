@@ -6133,6 +6133,14 @@ export class Runner {
             this.serverHttp.documentFile(id),
           ),
         );
+      } else if (command === 'vault.read_file') {
+        // Read-only: a hand-placed vault file the server adopts as a document; the bytes go to its upload ticket.
+        done(
+          true,
+          await this.vaults.readFile(CommandPayloadSchemas['vault.read_file'].parse(payload), (id, bytes) =>
+            this.serverHttp.uploadDocument(id, bytes),
+          ),
+        );
       } else if (command === 'vault.move') {
         done(true, await this.vaults.move(CommandPayloadSchemas['vault.move'].parse(payload)));
       } else if (command === 'vault.merge') {

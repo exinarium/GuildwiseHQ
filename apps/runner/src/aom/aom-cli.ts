@@ -1793,6 +1793,27 @@ const VERBS: Record<string, Verb> = {
     await relay.serve(process.stdin, (l) => ctx.io.out(l));
     return 0;
   },
+  // `aom doc file --file <path> --title "<t>" [--tags a,b] [--card <REF>]`: any stage; waits for the owner's approval.
+  doc: async (ctx, p) => {
+    const usage = 'usage: aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]';
+    if (p.positionals[0] !== 'file') throw new UsageError(usage);
+    const file = one(p, 'file');
+    const title = one(p, 'title')?.trim();
+    if (!file || !title) throw new UsageError(usage);
+    const card = one(p, 'card');
+    const tags = (one(p, 'tags') ?? '')
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const r = await rpc(ctx, 'doc.file', {
+      path: resolvePath(file),
+      title,
+      tags,
+      ...(card ? { card } : {}),
+    });
+    ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r)}\n`);
+    return 0;
+  },
   card: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'create' || sub === 'update' || sub === 'specify') return cardDraft(ctx, p, sub);

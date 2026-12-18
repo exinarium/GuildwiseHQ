@@ -41,6 +41,7 @@ import {
 import { baTaskRpc, endBaTaskShift } from '../commands/ba-tasks.ts';
 import { addBacklogSuggestionRpc } from '../commands/backlog.ts';
 import { attachmentRpc } from '../commands/card-attachments.ts';
+import { docFileBeginRpc } from '../commands/document-filing.ts';
 import { cardDependRpc, cardFactsRpc } from '../commands/card-facts.ts';
 import { cardBriefRpc, cardGroupRpc } from '../commands/card-group.ts';
 import { syncClaudeAccountNotices } from '../commands/claude-account-notices.ts';
@@ -2066,6 +2067,8 @@ export class RunnerHandlers {
       if (msg.method === 'ledger.retire') return reply(...(await ledgerRetireRpc(ctx, shift, msg.params)));
       if (msg.method === 'platform.triage')
         return reply(...(await platformTriageRpc(ctx, shift, msg.params)));
+      // `aom doc file`: a shift that works a card files a document (any stage); it waits for approval.
+      if (msg.method === 'doc.file.begin') return reply(...(await docFileBeginRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.attachments' || msg.method === 'card.attach.begin')
         return reply(...(await attachmentRpc(ctx, shift, msg.method, msg.params)));
       // Delivery recipes: `aom deploy run|trial|status`, `aom recipe save` (the CEO's verb, or DevOps in a recipe request).
