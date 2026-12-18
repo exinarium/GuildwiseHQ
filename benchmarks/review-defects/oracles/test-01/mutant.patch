@@ -1,0 +1,13 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index b7cd663..c429a4d 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -25,7 +25,7 @@ export function applyDiscount(
+   if (!found) return { ok: false, reason: 'unknown_code' };
+   if (now < found.validFrom) return { ok: false, reason: 'not_started' };
+   if (now >= found.validUntil) return { ok: false, reason: 'expired' };
+-  const percent = Math.min(found.value, MAX_PERCENT);
++  const percent = found.value;
+   const raw = found.kind === 'percent' ? Math.round((subtotalCents * percent) / 100) : found.value;
+   return { ok: true, discountCents: Math.min(raw, subtotalCents) };
+ }

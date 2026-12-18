@@ -1,0 +1,13 @@
+diff --git a/src/accounts/users.ts b/src/accounts/users.ts
+index a459ef9..a2c193f 100644
+--- a/src/accounts/users.ts
++++ b/src/accounts/users.ts
+@@ -14,7 +14,7 @@ export const LOCK_MINUTES = 15;
+ 
+ export function recordFailedSignIn(user: User, now: Date): void {
+   user.failedSignIns += 1;
+-  if (user.failedSignIns >= MAX_FAILED_SIGN_INS) {
++  if (user.failedSignIns > MAX_FAILED_SIGN_INS) {
+     user.lockedUntil = new Date(now.getTime() + LOCK_MINUTES * 60_000);
+   }
+ }

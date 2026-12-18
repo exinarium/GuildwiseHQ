@@ -1,0 +1,38 @@
+diff --git a/src/orders/store.ts b/src/orders/store.ts
+index 1276360..b1cf36b 100644
+--- a/src/orders/store.ts
++++ b/src/orders/store.ts
+@@ -34,10 +34,10 @@ export class OrderStore {
+     return this.orders.get(id);
+   }
+ 
+-  /** The orders of one shop, oldest first. */
++  /** The orders of one shop, newest first. */
+   listOrders(shopId: string): Order[] {
+     return [...this.orders.values()]
+       .filter((o) => o.shopId === shopId)
+-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
++      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+   }
+ }
+diff --git a/test/store.test.ts b/test/store.test.ts
+index bbaa9a6..f99f35a 100644
+--- a/test/store.test.ts
++++ b/test/store.test.ts
+@@ -16,14 +16,14 @@ function order(id: string, shopId: string, createdAt: string): Order {
+   };
+ }
+ 
+-test('lists the orders of one shop, oldest first', () => {
++test('lists the orders of one shop, newest first', () => {
+   const store = new OrderStore();
+   store.save(order('o2', 'shop-a', '2026-03-02T10:00:00Z'));
+   store.save(order('o1', 'shop-a', '2026-03-01T10:00:00Z'));
+   store.save(order('o3', 'shop-b', '2026-03-01T09:00:00Z'));
+   assert.deepEqual(
+     store.listOrders('shop-a').map((o) => o.id),
+-    ['o1', 'o2'],
++    ['o2', 'o1'],
+   );
+ });
+ 

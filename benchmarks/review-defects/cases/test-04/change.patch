@@ -1,0 +1,54 @@
+diff --git a/src/catalog/reservations.ts b/src/catalog/reservations.ts
+new file mode 100644
+index 0000000..c31ac4c
+--- /dev/null
++++ b/src/catalog/reservations.ts
+@@ -0,0 +1,30 @@
++export const RESERVATION_MINUTES = 15;
++
++interface Hold {
++  quantity: number;
++  expiresAt: number;
++}
++
++/** Stock held for carts that are checking out. */
++export class Reservations {
++  private readonly holds = new Map<string, Hold>();
++  private readonly now: () => number;
++
++  constructor(now: () => number = Date.now) {
++    this.now = now;
++  }
++
++  reserve(sku: string, quantity: number): void {
++    this.holds.set(sku, { quantity, expiresAt: this.now() + RESERVATION_MINUTES * 60_000 });
++  }
++
++  reservedQuantity(sku: string): number {
++    const hold = this.holds.get(sku);
++    if (!hold) return 0;
++    if (this.now() >= hold.expiresAt) {
++      this.holds.delete(sku);
++      return 0;
++    }
++    return hold.quantity;
++  }
++}
+diff --git a/test/reservations.test.ts b/test/reservations.test.ts
+new file mode 100644
+index 0000000..d4be6a2
+--- /dev/null
++++ b/test/reservations.test.ts
+@@ -0,0 +1,12 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { Reservations } from '../src/catalog/reservations.ts';
++
++test('holds stock for a cart', () => {
++  let now = Date.parse('2026-05-01T10:00:00Z');
++  const reservations = new Reservations(() => now);
++  reservations.reserve('MUG-01', 2);
++  now += 60_000;
++  assert.equal(reservations.reservedQuantity('MUG-01'), 2);
++  assert.equal(reservations.reservedQuantity('TEA-01'), 0);
++});

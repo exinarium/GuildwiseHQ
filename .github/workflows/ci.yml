@@ -115,6 +115,9 @@ jobs:
       - name: Shared package tests
         run: pnpm --filter @aom/shared test
 
+      - name: Review benchmark set
+        run: pnpm --filter @aom/review-benchmark test
+
       - name: Web app tests
         run: pnpm --filter @aom/web test
 

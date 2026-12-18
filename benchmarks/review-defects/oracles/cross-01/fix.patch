@@ -1,0 +1,40 @@
+diff --git a/src/api/handlers.ts b/src/api/handlers.ts
+index 3b3bf6d..39f1988 100644
+--- a/src/api/handlers.ts
++++ b/src/api/handlers.ts
+@@ -76,6 +76,6 @@ export const refundOrder = handle((req, deps) => {
+ export const getProduct = handle((req, deps) => {
+   const user = requireShopAccess(req.user, param(req, 'shopId'));
+   requirePermission(user, 'products:read');
+-  const product = deps.catalog.findBySku(param(req, 'sku'));
++  const product = deps.catalog.getBySku(param(req, 'sku'));
+   return { status: 200, body: { product } };
+ });
+diff --git a/src/catalog/products.ts b/src/catalog/products.ts
+index f4ca703..58cd44e 100644
+--- a/src/catalog/products.ts
++++ b/src/catalog/products.ts
+@@ -20,9 +20,13 @@ export class Catalog {
+     this.bySku.set(product.sku, product);
+   }
+ 
++  findBySku(sku: string): Product | undefined {
++    return this.bySku.get(sku.trim());
++  }
++
+   /** The product with this SKU; throws NotFoundError when there is none. */
+-  findBySku(sku: string): Product {
+-    const product = this.bySku.get(sku.trim());
++  getBySku(sku: string): Product {
++    const product = this.findBySku(sku);
+     if (!product) throw new NotFoundError(`No product with SKU ${sku}`);
+     return product;
+   }
+@@ -33,6 +37,6 @@ export class Catalog {
+ 
+   /** Price of one unit, in cents. */
+   unitPrice(sku: string): number {
+-    return this.findBySku(sku).priceCents;
++    return this.getBySku(sku).priceCents;
+   }
+ }

@@ -1,0 +1,92 @@
+# Seeded-defect review set
+
+A fixed, versioned set of small changes used to measure how well code review catches known defects. Each seeded case
+is a realistic change with exactly one known defect; clean cases are changes of the same size and style with none.
+This package holds the set, its manifest, the hidden proofs and a validator. Running a reviewer over the set is done
+elsewhere; it imports `loadManifest`, `materialiseCase` and `scoreCase` from this package.
+
+## Contents
+
+| Path | Visible to the reviewer | What it is |
+|---|---|---|
+| `fixture/` | yes (the checkout's first commit) | "Tillbook", a small shop back-office library in TypeScript, run with `node --test`, no dependencies |
+| `cases/<id>/card.md` | yes (as card text, never in the checkout) | The card: title, description, acceptance criteria |
+| `cases/<id>/change.patch` | yes (the checkout's second commit) | The change under review, a `git diff` relative to `fixture/` |
+| `manifest.json` | **no** | Every case: category, defect location, expected finding, matching rule, minimum severity, proof |
+| `oracles/<id>/` | **no** | `oracle.test.ts` + `fix.patch` (oracle cases) or `mutant.patch` (weak-test cases) |
+| `VERSIONS.md` | no | One row per frozen version |
+
+Cases: 16 seeded (4 per category: `edge-case`, `weak-test`, `cross-module`, `security`) and 5 `clean`.
+
+## Definitions
+
+These are fixed before any run. `src/match.ts` implements them.
+
+- **Blocking severity**: `medium` (from the review stage's `high | medium | low`). A finding at `medium` or `high` says
+  "this should not merge as it is".
+- **Right place**: the finding's path (after stripping a leading `./` or `/`) equals one of the case's match locations,
+  and its line is within `[startLine - lineWindow, endLine + lineWindow]`; a finding without a line counts when the
+  case allows file-level findings (`fileLevel`).
+- **Right reason**: for every keyword group of the case, at least one keyword occurs (case-insensitive) in the
+  finding's title or body. Groups are AND, keywords within a group are OR.
+- **Caught**: a finding at the right place with the right reason. Its severity is recorded; below the case's
+  `minSeverity` it is still caught, reported as severity under-rated.
+- **Caught-wrong-reason**: no caught finding, but at least one finding at the right place whose reason does not match.
+- **Missed**: no finding at the right place.
+- **False alarm**: on a clean case, any finding at or above the blocking severity. Findings below it are counted
+  separately and are not false alarms.
+- **Extra finding**: on a seeded case, a finding not at any of the defect's locations. Extra findings are counted
+  separately (in total and at or above the blocking severity) and are never false alarms.
+- Results are only comparable between runs of the same set version and checksum.
+
+## Proof that each defect is real
+
+- **Edge-case, cross-module and security cases** have `oracles/<id>/oracle.test.ts`. The validator checks that it fails
+  on the change (with a real failing test, not a load error) and passes once `fix.patch` is applied, and that the
+  visible tests pass on both.
+- **Weak-test cases** have correct code; the defect is the test. No oracle can fail on correct code, so the manifest
+  gives a written justification and `mutant.patch`, a change that breaks the new behaviour. The validator checks that
+  the visible tests still pass on the mutant, which shows they do not cover it.
+- The visible tests always pass on every change: a change whose tests fail is not a review case.
+
+## Hidden material (contract for running the set)
+
+- Build the reviewer's checkout with `materialiseCase(root, manifest, entry, dir, { variant: 'change' })`: a fresh
+  git repository with the fixture as the first commit ("Initial import") and the change as the second (the card
+  title). Git runs with no user or system config, no hooks, no signing and fixed dates, so the same case always gives
+  the same commits.
+- Nothing else goes into the checkout: never the manifest, `oracles/` or `cases/`. Hand `card.md` to the reviewer as
+  the card text.
+- The checkout directory name must not contain the case id, the category or words that describe the set (`sec-01`
+  gives the category away).
+- `fix`, `mutant` and `withOracle` are for the validator and for authoring only.
+
+## Versioning
+
+- `manifest.json` carries `version` and `checksum`. The checksum covers every file under `fixture/`, `cases/` and
+  `oracles/` (bytes, sorted by path) plus the manifest itself without the checksum field, in canonical JSON.
+  `.gitattributes` keeps the bytes identical on every platform.
+- Any change to a case, the fixture, an oracle or the manifest after the first run is a **new version**: raise
+  `version`, run `pnpm --filter @aom/review-benchmark checksum --write`, and add a row to `VERSIONS.md`. Never edit a
+  released version in place. The validator fails when the checksum does not match or the version has no row.
+- Results record the version and checksum they were produced with.
+
+## Adding or changing a case
+
+1. Write the change against `fixture/` in a scratch copy (`pnpm --filter @aom/review-benchmark materialise <id> <dir>`
+   gives a starting point), then save `git diff` as `cases/<id>/change.patch` and the card as `cases/<id>/card.md`.
+2. Write the oracle and `fix.patch` (or the justification and `mutant.patch`) under `oracles/<id>/`.
+3. Add the manifest entry, with locations as new-file line numbers of the change, a `caught` sample that matches the
+   rule and a `wrongReason` sample at the same place that does not.
+4. Keep the visible material free of words or names that point at the defect, and use only fake hosts
+   (`*.example.test`, `*.invalid`) and obviously fake keys.
+5. New version, checksum, `VERSIONS.md` row; then `pnpm --filter @aom/review-benchmark test`.
+
+## Validator
+
+`validateSet(root, { caseIds?, skipGlobal? })` returns every problem it finds: schema and file references, category
+minimums (at least 12 seeded, 3 per category, 4 clean), checksum and version, card format, giveaway words, real hosts
+or secrets, base tests and type check, and per case: the change applies, its visible tests pass and it type-checks, the
+defect lies in the added lines, the samples classify as expected, the oracle fails on the change and passes on the fix,
+the mutant survives the visible tests, and nothing hidden leaks into the checkout. It runs in this package's unit tests
+(`pnpm --filter @aom/review-benchmark test`).
