@@ -15,6 +15,7 @@ import { migrateDeskAttentionRearm } from './desk-attention-rearm.ts';
 import { migrateDeskAttentionRelease } from './desk-attention-release.ts';
 import { migrateGraphBackfill } from './graph-backfill.ts';
 import { migrateGuidedMode } from './guided-mode.ts';
+import { migrateGw2DocsAdopt } from './gw2-docs-adopt.ts';
 import { migrateGuildwiseRunnerRule } from './guildwisehq-runner-rule.ts';
 import { migrateMissingDevops } from './missing-devops.ts';
 import { migrateNoPersonal } from './no-personal.ts';
@@ -88,6 +89,7 @@ export {
   migrateGraphBackfill,
 } from './graph-backfill.ts';
 export { GUILDWISEHQ_RUNNER_RULE_MIGRATION, migrateGuildwiseRunnerRule } from './guildwisehq-runner-rule.ts';
+export { GW2_ADOPT_FILES, GW2_DOCS_ADOPT_MIGRATION, migrateGw2DocsAdopt } from './gw2-docs-adopt.ts';
 export {
   findMissingDevopsPairs,
   formatMissingDevopsSummary,
@@ -195,6 +197,7 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
   // after the release: it picks only released items, the release only items that are not released.
   { name: 'desk-attention-rearm-2026-12', run: (env) => migrateDeskAttentionRearm(env) },
   { name: 'code-bugfix-retired-2026-12', run: (env) => migrateCodeBugfixRetired(env) },
+  { name: 'gw2-docs-adopt-2026-12', run: (env) => migrateGw2DocsAdopt(env) },
 ];
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {

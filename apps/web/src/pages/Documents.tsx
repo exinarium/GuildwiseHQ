@@ -14,6 +14,7 @@ import { Link, useParams } from 'react-router';
 import {
   documentFileUrl,
   useChangeDocumentStatus,
+  useDecideDocument,
   useDocument,
   useDocuments,
   useDocumentTags,
@@ -62,6 +63,113 @@ const STATUS_TONE = {
 const ACCEPT = Object.keys(ATTACHMENT_KINDS)
   .map((e) => `.${e}`)
   .join(',');
+
+/** "Awaiting approval" or "Rejected" on a document filed by a shift; nothing for other documents. */
+export function ApprovalBadge({ doc }: { doc: DocumentDto }) {
+  if (doc.approval?.state === 'awaiting')
+    return (
+      <Badge tone="warning" data-testid="document-approval-badge">
+        Awaiting approval
+      </Badge>
+    );
+  if (doc.approval?.state === 'rejected')
+    return (
+      <Badge tone="danger" data-testid="document-approval-badge">
+        Rejected
+      </Badge>
+    );
+  return null;
+}
+
+const dateOf = (s: string | undefined) => (s ? new Date(s).toLocaleString() : '');
+
+/** Who filed the document, from which card, and who approved or rejected it. Shown only when there is any of it. */
+export function DocumentProvenance({ doc }: { doc: DocumentDto }) {
+  if (!doc.origin && !doc.filedBy && !doc.card && !doc.approval) return null;
+  const cardLink = doc.card ? (
+    <Link to={`/cards/${doc.card.ref}`} className="text-brand-text hover:underline">
+      {doc.card.ref}
+    </Link>
+  ) : null;
+  const a = doc.approval;
+  return (
+    <div className="mt-3 flex flex-col gap-1 text-sm text-muted" data-testid="document-provenance">
+      {doc.filedBy && (
+        <p>
+          Filed by {doc.filedBy.name}
+          {cardLink && <> from {cardLink}</>} on {dateOf(doc.createdAt)}
+        </p>
+      )}
+      {doc.origin === 'adopted' && (
+        <p>
+          Provided by the owner (adopted from the vault){cardLink && <>, linked to {cardLink}</>}
+        </p>
+      )}
+      {!doc.filedBy && doc.origin !== 'adopted' && cardLink && <p>Linked to {cardLink}</p>}
+      {a?.state === 'approved' && (
+        <p>
+          Approved by {a.by?.name ?? 'someone'} on {dateOf(a.at)}
+        </p>
+      )}
+      {a?.state === 'rejected' && (
+        <p>
+          Rejected by {a.by?.name ?? 'someone'} on {dateOf(a.at)}
+          {a.reason ? `: ${a.reason}` : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Approve or reject (with a reason) a document that waits for approval. */
+function ApprovalActions({ id }: { id: string }) {
+  const decide = useDecideDocument(id);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  return (
+    <>
+      <Button
+        variant="primary"
+        loading={decide.isPending}
+        onClick={() => decide.mutate({ decision: 'approve' })}
+        data-testid="document-approve"
+      >
+        Approve
+      </Button>
+      <Button onClick={() => setOpen(true)} data-testid="document-reject">
+        Reject
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Reject this document"
+        description="Nothing is written to the vault. The reason stays on the document."
+        footer={
+          <Button
+            variant="primary"
+            disabled={!reason.trim()}
+            loading={decide.isPending}
+            onClick={async () => {
+              await decide.mutateAsync({ decision: 'reject', reason: reason.trim() });
+              setOpen(false);
+            }}
+          >
+            Reject
+          </Button>
+        }
+      >
+        <TextInput
+          label="Reason"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          maxLength={500}
+          data-testid="document-reject-reason"
+        />
+      </Dialog>
+      <ErrorBox error={decide.error} />
+    </>
+  );
+}
 
 /** Tag badges of a row: the first three, then "+n". */
 function TagBadges({ tags }: { tags: string[] }) {
@@ -201,6 +309,7 @@ export function DocumentsList() {
   const [kind, setKind] = useState<DocumentKind | null>(null);
   const [status, setStatus] = useState<DocumentStatus | null>(null);
   const [tags, setTags] = useState<string[]>([]);
+  const [awaiting, setAwaiting] = useState(false);
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -214,13 +323,15 @@ export function DocumentsList() {
     ...(status ? { status } : {}),
     ...(q ? { q } : {}),
     ...(tags.length ? { tags } : {}),
+    ...(awaiting ? { approval: 'awaiting' as const } : {}),
   });
   const tagList = useDocumentTags();
   const known = (tagList.data ?? []).map((t) => t.tag);
   const shownTags = [...new Set([...tags, ...known])];
-  const filtered = kind !== null || status !== null || q !== '' || tags.length > 0;
+  const filtered = kind !== null || status !== null || q !== '' || tags.length > 0 || awaiting;
   const clear = () => {
     setKind(null);
+    setAwaiting(false);
     setStatus(null);
     setTags([]);
     setSearch('');
@@ -278,6 +389,9 @@ export function DocumentsList() {
               {DOC_STATUS_LABEL[st]}
             </FilterChip>
           ))}
+          <FilterChip pressed={awaiting} onClick={() => setAwaiting(!awaiting)} data-testid="documents-filter-awaiting">
+            Awaiting approval
+          </FilterChip>
         </div>
         {shownTags.length > 0 && (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by tag">
@@ -341,6 +455,7 @@ export function DocumentsList() {
                   <TagBadges tags={d.tags ?? []} />
                   <Badge>{KIND_LABEL[d.kind]}</Badge>
                   <Badge tone={STATUS_TONE[d.status]}>{DOC_STATUS_LABEL[d.status]}</Badge>
+                  <ApprovalBadge doc={d} />
                   <span className="tnum">v{d.currentVersion}</span>
                   <span>{ageLabel(d.updatedAt)}</span>
                 </span>
@@ -481,6 +596,7 @@ export function DocumentView() {
             <Badge tone={STATUS_TONE[d.status]} data-testid="document-status">
               {DOC_STATUS_LABEL[d.status]}
             </Badge>
+            <ApprovalBadge doc={d} />
             <span className="tnum">version {d.currentVersion}</span>
             {d.vaultPath && d.publishedVersion !== null && (
               <span>
@@ -490,7 +606,9 @@ export function DocumentView() {
           </span>
         }
         actions={
-          canManage ? (
+          canManage && d.approval?.state === 'awaiting' ? (
+            <ApprovalActions id={id} />
+          ) : canManage && d.approval?.state !== 'rejected' ? (
             <>
               {d.status === 'draft' && (
                 <Button onClick={() => status.mutate({ status: 'in_review' })} loading={status.isPending}>
@@ -519,6 +637,7 @@ export function DocumentView() {
         }
       />
       <ErrorBox error={status.error} />
+      <DocumentProvenance doc={d} />
       <DocumentTags d={d} canManage={canManage} />
       {d.file && (
         <div className="mt-3">
