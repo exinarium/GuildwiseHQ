@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   changeKindOf,
   classifyChangedPaths,
+  classifyForTest,
   isNonCodePath,
   pathListText,
 } from '../src/workflows/non-code-paths.ts';
@@ -70,5 +71,27 @@ describe('non-code path classifier', () => {
   it('truncates a long list', () => {
     expect(pathListText(['a', 'b'])).toBe('a, b');
     expect(pathListText(['a', 'b', 'c'], 2)).toBe('a, b and 1 more');
+  });
+});
+
+describe('narrowed docs classifier', () => {
+  it.each(['docs/evil.ts', 'docs/conf.py', 'docs/x.json', 'docs/build.js'])('%s under docs/ is code', (path) => {
+    expect(changeKindOf(path, E2E)).toBe('code');
+  });
+
+  it.each(['docs/a.md', 'docs/img/a.png', 'docs/notes.txt', 'CHANGELOG.md', 'README.md'])(
+    '%s is non-code',
+    (path) => {
+      expect(isNonCodePath(path, E2E)).toBe(true);
+    },
+  );
+
+  it('lets only docs, changelog and what\'s-new through a test verdict', () => {
+    const r = classifyForTest(
+      ['docs/a.md', 'CHANGELOG.md', 'apps/web/src/whats-new/entries/x.md', 'e2e/a.spec.ts', 'src/a.test.ts', 'src/a.ts'],
+      E2E,
+    );
+    expect(r.docs).toEqual(['docs/a.md', 'CHANGELOG.md', 'apps/web/src/whats-new/entries/x.md']);
+    expect(r.blocking).toEqual(['e2e/a.spec.ts', 'src/a.test.ts', 'src/a.ts']);
   });
 });

@@ -772,6 +772,8 @@ interface ActiveShift {
   startSha?: string;
   /** lean team: the paths changed since the commit the owner approved (reported on shift.started). */
   approvalDiff?: Awaited<ReturnType<typeof approvalDiff>>;
+  /** lean team: the paths changed since the reviewed and tested commits (reported on shift.started). */
+  verdictDiffs?: Awaited<ReturnType<typeof approvalDiff>>[];
   branchesAtStart: BranchSnapshot;
   /** The branches origin had at this shift's fetch (reported on shift.started so the server's branch list is fresh). */
   originBranches?: string[];
@@ -2155,6 +2157,11 @@ export class ShiftSupervisor {
       const approvedFrom = msg.prepare.approvalDiffFrom;
       if (approvedFrom && approvedFrom !== s.startSha)
         s.approvalDiff = await approvalDiff(cwd, approvedFrom, s.startSha);
+      const verdictFrom = (msg.prepare.verdictDiffFrom ?? []).filter((from) => from !== s.startSha);
+      if (verdictFrom.length > 0) {
+        const startSha = s.startSha;
+        s.verdictDiffs = await Promise.all(verdictFrom.map((from) => approvalDiff(cwd, from, startSha)));
+      }
       s.startedAtMs = Date.now();
       // gate-fixes-4 S1: the base agents get, set before the base tips are recorded (a resumed shift keeps its own)
       if (!s.baseSha) {
@@ -2717,6 +2724,7 @@ export class ShiftSupervisor {
       this.deps.transport.send('shift.started', {
         shiftId: msg.shiftId,
         ...(s.approvalDiff ? { approvalDiff: s.approvalDiff } : {}),
+        ...(s.verdictDiffs?.length ? { verdictDiffs: s.verdictDiffs } : {}),
         ...(s.worktree
           ? {
               worktree: {
@@ -6638,6 +6646,12 @@ export class ShiftSupervisor {
       } catch {
         // advisory: the server raises the Desk item either way
       }
+    // lean team: every outcome of a card shift names the commit the branch is at, so the server can refuse a verdict
+    // for a head that moved during the shift.
+    if (toSend.kind === 'outcome' && typeof attach.headSha !== 'string' && s.worktree) {
+      const head = await gitOk(s.worktree.path, ['rev-parse', 'HEAD']).catch(() => '');
+      if (/^[0-9a-f]{7,64}$/.test(head)) attach = { ...attach, headSha: head };
+    }
     this.deps.transport.send('shift.report', { shiftId: msg.shiftId, reportId, report: toSend, ...attach });
     const result = await verdict;
 

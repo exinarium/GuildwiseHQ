@@ -98,6 +98,13 @@ import {
 import { workingBranchQuestionEvents } from './hygiene.ts';
 import { loopBreakerPlan, rejectionBackoffEvents } from './loop-breaker.ts';
 import { approvalCarry } from './owner-approval-carry.ts';
+import {
+  reviewCarry,
+  testCarry,
+  type VerdictCarry,
+  verdictLapse,
+  verdictLapsedEvents,
+} from './verdict-binding.ts';
 import { qaStepsEvents } from './qa.ts';
 import { QA_STEPS_STAGE } from './qa-flow.ts';
 import { affinityEvent } from './question-flow.ts';
@@ -358,6 +365,18 @@ export async function applyShiftReport(
     const problem = reviewShaProblem(card, shift);
     if (problem) return { accepted: false, error: problem };
   }
+  // A verdict names the commit it was given for: the head the runner measured at the report must be the one read.
+  if (outcome.kind === 'success') {
+    const problem = verdictHeadProblem(card, shift, msg.headSha);
+    if (problem) return { accepted: false, error: problem };
+    // After the test: the review and test verdicts must still be for the card's head before it moves on.
+    const lapse = card.stage === 'docs' || card.stage === 'finalize' ? verdictLapse(card) : null;
+    if (lapse)
+      return {
+        accepted: false,
+        error: `the ${lapse.verdict} verdict is for ${lapse.boundSha.slice(0, 10)} but the card branch is at ${lapse.actualSha.slice(0, 10)}: the card cannot move on. Finish the shift; the card goes back to be ${lapse.verdict === 'review' ? 'reviewed' : 'tested'} again`,
+      };
+  }
 
   // The pre-review does not rate the risk (the Opus review does): whatever risk call it sent (a reviewer covering the
   // pre-review has been seen to attach an existing document, the architect's report) is neither stored on the card nor
@@ -532,6 +551,7 @@ export async function applyShiftReport(
           ...(card.stage === 'pre_review' ? {} : riskFields(payloadData)),
           approvalsSoFar: soFar,
           approvalsRequired: required,
+          ...withSha(verdictSha(card, shift)),
           toStage,
           ...(plan?.workflowVersionId ? { workflowVersionId: plan.workflowVersionId } : {}),
           ...(plan?.integrationTests !== undefined ? { integrationTests: plan.integrationTests } : {}),
@@ -683,6 +703,7 @@ export async function applyShiftReport(
           testerAgentId: agent.id,
           evidence: payloadData as never,
           toStage: resolved.toStage,
+          ...withSha(testedSha(card, shift, msg.headSha)),
         },
       });
       break;
@@ -1068,6 +1089,8 @@ export async function applyShiftReport(
 }
 
 const REVIEW_STAGES = new Set(['pre_review', 'review', 'merge_review']);
+/** The built-in stages after the review (code v6 to v8) where a lapsed review or test verdict sends the card back. */
+const POST_REVIEW_STAGES = new Set(['test', 'docs', 'finalize']);
 
 /** Why a review verdict cannot be taken: the evidence, the branch and the commit the reviewer read must be one commit. */
 export function reviewShaProblem(card: Row, shift: Row): string | null {
@@ -1079,6 +1102,42 @@ export function reviewShaProblem(card: Row, shift: Row): string | null {
   const read = shift.start_sha as string | null;
   if (read && read !== head)
     return `you read commit ${read.slice(0, 10)} but the card branch is at ${head.slice(0, 10)} now: this verdict is not for the commit that will merge. Finish the shift without a verdict; the card is reviewed again`;
+  return null;
+}
+
+const SHA_RE = /^[0-9a-f]{7,64}$/;
+const shaOrNull = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null);
+const withSha = (sha: string | null): { sha?: string } => (sha ? { sha } : {});
+
+/** The commit a review verdict is for: the one the review shift started at (lean team), else the card's head. */
+export function verdictSha(card: Row, shift: Row): string | null {
+  return shaOrNull(shift.start_sha) ?? shaOrNull(card.head_sha);
+}
+
+/** The commit a test pass is for: the head the runner measured at the report (with the tester's spec edits). */
+function testedSha(card: Row, shift: Row, reported: string | undefined): string | null {
+  return shaOrNull(reported) ?? verdictSha(card, shift);
+}
+
+/**
+ * lean team: a review verdict is refused when the runner measured another head at the report than the review read
+ * (the branch moved during the review); a test pass is refused when the review it builds on is for another commit than
+ * the tests started at. Cards of the older workflows (no head) and older runners (no reported head) are not checked.
+ */
+export function verdictHeadProblem(card: Row, shift: Row, reported: string | undefined): string | null {
+  if (!card.head_sha) return null;
+  const read = verdictSha(card, shift);
+  if (REVIEW_STAGES.has(card.stage)) {
+    const now = shaOrNull(reported);
+    if (now && read && now !== read)
+      return `the card branch moved during the review (you read ${read.slice(0, 10)}, it is at ${now.slice(0, 10)}): no verdict is recorded. Finish the shift without a verdict; the card is reviewed again`;
+    return null;
+  }
+  if (card.stage === 'test') {
+    const reviewed = shaOrNull(card.reviewed_sha);
+    if (reviewed && read && reviewed !== read)
+      return `the review is for ${reviewed.slice(0, 10)} but the tests started at ${read.slice(0, 10)}: the code changed after the review, so this test pass is not recorded. Finish the shift; the card goes back to Build`;
+  }
   return null;
 }
 
@@ -1266,7 +1325,7 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
         actor: runnerActor(ws.id),
         scope: card ? projectScope(card.org_id, card.project_id) : orgScope(s.org_id),
       },
-      ...(card && msg.worktree ? await leanHeadEvents(tx, ws, card, s, msg.worktree, msg.approvalDiff) : []),
+      ...(card && msg.worktree ? await leanHeadEvents(tx, ws, card, s, msg.worktree, msg.approvalDiff, msg.verdictDiffs) : []),
     ],
     { tx },
   );
@@ -1286,24 +1345,42 @@ async function leanHeadEvents(
   s: Row,
   wt: NonNullable<RunnerToServerOf<'shift.started'>['worktree']>,
   approvalDiff?: RunnerToServerOf<'shift.started'>['approvalDiff'],
+  verdictDiffs?: RunnerToServerOf<'shift.started'>['verdictDiffs'],
 ): Promise<AppendInput[]> {
   const known = card.head_sha as string | null;
   if (!known || known === wt.headSha) return [];
   const scope = projectScope(card.org_id, card.project_id);
+  const e2eGlobs =
+    ((await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]))?.e2e_globs as
+      | string[]
+      | undefined) ?? [];
   // The owner's approval follows the changed paths, not the source: only tests, docs, changelog and what's-new keep it.
   const approvedSha = card.owner_approved_sha as string | null;
   const carry =
     card.owner_approval_required === true && approvedSha && approvedSha !== wt.headSha
-      ? approvalCarry({
-          approvedSha,
-          headSha: wt.headSha,
-          diff: approvalDiff,
-          e2eGlobs:
-            ((await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]))?.e2e_globs as
-              | string[]
-              | undefined) ?? [],
-        })
+      ? approvalCarry({ approvedSha, headSha: wt.headSha, diff: approvalDiff, e2eGlobs })
       : undefined;
+  // The review and test verdicts follow the changed paths too: code lapses the review, a test change the test pass.
+  const diffFrom = (from: string) => verdictDiffs?.find((d) => d.from === from);
+  const reviewedSha = card.reviewed_sha as string | null;
+  const review =
+    reviewedSha && reviewedSha !== wt.headSha
+      ? reviewCarry({ reviewedSha, headSha: wt.headSha, diff: diffFrom(reviewedSha), e2eGlobs })
+      : undefined;
+  const testedSha = card.tested_sha as string | null;
+  const test =
+    testedSha && testedSha !== wt.headSha
+      ? testCarry({ testedSha, headSha: wt.headSha, diff: diffFrom(testedSha), e2eGlobs })
+      : undefined;
+  const wire = (c: VerdictCarry) =>
+    c.kept
+      ? { kept: true, from: c.from, paths: c.paths.slice(0, 50), pathCount: c.paths.length }
+      : {
+          kept: false,
+          from: c.from,
+          codePaths: c.codePaths.slice(0, 50),
+          ...(c.reason ? { reason: c.reason } : {}),
+        };
   const observed = (source: 'rebase' | 'docs' | 'bugfix' | 'shift_start' | 'conflict'): AppendInput[] => [
     {
       streamId: streamId.card(card.id),
@@ -1314,6 +1391,8 @@ async function leanHeadEvents(
           sha: wt.headSha,
           source,
           from: known,
+          ...(review ? { review: wire(review) } : {}),
+          ...(test ? { test: wire(test) } : {}),
           ...(carry
             ? {
                 ownerApproval: carry.kept
@@ -1348,7 +1427,43 @@ async function leanHeadEvents(
           ),
         ]
       : []),
+    ...(review?.kept && (!test || test.kept)
+      ? [
+          cardMessage(
+            card,
+            { kind: 'system' },
+            'system',
+            review.paths.length > 0
+              ? `${test ? 'Review and test verdicts' : 'Review verdict'} kept: only ${test ? 'docs' : 'tests/docs'} changed since ${review.from.slice(0, 8)}: ${pathListText(review.paths)}`
+              : `${test ? 'Review and test verdicts' : 'Review verdict'} kept: no file changed since ${review.from.slice(0, 8)} (the commit was rewritten)`,
+          ),
+        ]
+      : []),
   ];
+  // After the review: code changed since the reviewed commit sends the card back to Build, a test change since the
+  // tested commit back to be tested. The head move is recorded first, with the decision.
+  if (!REVIEW_STAGES.has(card.stage) && POST_REVIEW_STAGES.has(card.stage)) {
+    const lapsed =
+      review && !review.kept
+        ? { verdict: 'review' as const, cause: review }
+        : test && !test.kept && card.stage !== 'test'
+          ? { verdict: 'test' as const, cause: test }
+          : undefined;
+    if (lapsed && !lapsed.cause.kept)
+      return [
+        ...observed(wt.rebased ? 'rebase' : card.stage === 'docs' ? 'docs' : 'bugfix'),
+        ...(await verdictLapsedEvents(
+          tx,
+          card,
+          { verdict: lapsed.verdict, boundSha: lapsed.cause.from, actualSha: wt.headSha },
+          {
+            codePaths: lapsed.cause.codePaths,
+            ...(lapsed.cause.reason ? { reason: lapsed.cause.reason } : {}),
+          },
+        )),
+        ...(await releaseClaimEvents(tx, card, 'runner_rejected', null, 'rejected')),
+      ];
+  }
   if (wt.rebased) return observed('rebase');
   // A merge review reads the commit DevOps resolved a conflict to: the branch moved on purpose, the approvals follow.
   if (card.stage === 'merge_review') return observed('conflict');

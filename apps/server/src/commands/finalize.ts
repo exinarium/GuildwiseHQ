@@ -39,6 +39,7 @@ import { addBacklogItemIn } from './backlog.ts';
 import { loadManageable } from './cards.ts';
 import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
 import { assertNotLocalProject } from './local-repo.ts';
@@ -569,8 +570,9 @@ export interface FinalizeOutcome {
   state: 'awaiting_approval' | 'running';
   action: CompletionAction;
   deskItemId: string | null;
-  /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. */
-  gate?: 'requirement_gap';
+  /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. `verdict_lapsed`: the
+   * review or test verdict is for another commit; nothing was queued and the card went back. */
+  gate?: 'requirement_gap' | 'verdict_lapsed';
 }
 
 /**
@@ -593,6 +595,19 @@ export async function requestFinalize(
     if (!action) throw conflict('no_completion_action', 'the card has no completion action');
     // code kept on a computer has no pull requests: never queue one against the local origin
     if (action === 'pr') await assertNotLocalProject(tx, card.project_id);
+    // The review and test verdicts are for one commit: a branch that moved since goes back, nothing is landed.
+    const verdict = verdictLapse(card);
+    if (verdict) {
+      await ctx.store.append(await verdictLapsedEvents(tx, card, verdict), { tx });
+      return {
+        cardId: card.id,
+        ref: card.ref,
+        state: 'awaiting_approval',
+        action,
+        deskItemId: null,
+        gate: 'verdict_lapsed',
+      };
+    }
     const lapse = await ownerApprovalLapse(tx, card);
     if (lapse) {
       await ctx.store.append(ownerApprovalLapsedEvents(card, lapse), { tx });
@@ -798,6 +813,11 @@ export async function resolveRequirementGapIn(
     ),
   ];
   const fresh = { ...card, finalize_state: null, finalize_desk_item_id: null };
+  const verdict = verdictLapse(fresh);
+  if (verdict) {
+    await ctx.store.append([...events, ...(await verdictLapsedEvents(tx, card, verdict))], { tx });
+    return null;
+  }
   const lapse = await ownerApprovalLapse(tx, fresh);
   if (lapse) {
     await ctx.store.append([...events, ...ownerApprovalLapsedEvents(card, lapse)], { tx });
@@ -1031,16 +1051,9 @@ export async function applyFinalizeResult(
         });
     } else if (ok && result?.headMoved) {
       // lean team: the branch is not at the commit that was reviewed: nothing was landed.
+      // The server never observed that commit and cannot judge it: back to Build, also for owner-approval cards.
       const actualSha = result.headSha ?? (card.head_sha as string);
-      if (card.owner_approval_required === true)
-        events.push(
-          ...ownerApprovalLapsedEvents(card, {
-            approvedSha: (card.owner_approved_sha ?? card.head_sha) as string,
-            actualSha,
-          }),
-        );
-      else
-        events.push(
+      events.push(
           {
             streamId: streamId.card(card.id),
             event: {
