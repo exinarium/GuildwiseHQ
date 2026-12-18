@@ -39,7 +39,11 @@ test('the report API and the CSV export agree; the same filters narrow both', as
   expect(r.sizes.length).toBeGreaterThan(0);
   const total = (r.cells as { cards: number }[]).reduce((s, c) => s + c.cards, 0);
   expect(total).toBe(r.includedCards);
-  for (const c of r.cells as { tooFew: boolean; cards: number; medianHoursToDone: { n: number; state: string; value: number | null } }[]) {
+  for (const c of r.cells as {
+    tooFew: boolean;
+    cards: number;
+    medianHoursToDone: { n: number; state: string; value: number | null };
+  }[]) {
     expect(c.tooFew).toBe(c.cards < 5);
     if (c.tooFew) expect(c.medianHoursToDone.value).toBeNull();
   }
