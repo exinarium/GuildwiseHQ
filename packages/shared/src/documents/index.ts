@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { ATTACHMENT_KINDS, attachmentExtension } from '../attachments/index.ts';
+import { scanReportForSecrets } from '../investigation/index.ts';
 
 /**
  * Documents (docs/design/discovery-boardroom-registry.md): briefs, PRDs, minutes and session logs held on the server
@@ -326,6 +328,27 @@ export const DocFiledDtoSchema = z.object({
   existing: z.boolean().optional(),
 });
 export type DocFiledDto = z.infer<typeof DocFiledDtoSchema>;
+
+/**
+ * The text a secret check reads in a filed file: the UTF-8 text of an attachment type that is text, the printable
+ * (latin1) bytes of any other. The bytes themselves are never changed. One rule for the runner and the server.
+ */
+export function documentSecretText(name: string, bytes: Uint8Array): string {
+  if (ATTACHMENT_KINDS[attachmentExtension(name)]?.text) return new TextDecoder('utf-8').decode(bytes);
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192)
+    out += String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.length)));
+  return out;
+}
+
+/** The labels of what looks like a secret in a filed file (its text, see `documentSecretText`) and its title or tags. */
+export function documentSecretLabels(
+  name: string,
+  bytes: Uint8Array,
+  extra: readonly string[] = [],
+): string[] {
+  return [...new Set(scanReportForSecrets([documentSecretText(name, bytes), ...extra].join('\n')))];
+}
 
 export const DocumentVersionDtoSchema = z.object({
   id: z.uuid(),

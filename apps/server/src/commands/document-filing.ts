@@ -5,6 +5,7 @@ import {
   DOCUMENT_TEXT_UPLOAD_EXTENSIONS,
   type DocFiledDto,
   DocFileParamsSchema,
+  documentSecretLabels,
   documentSlug,
   MAX_ATTACHMENT_BYTES,
   normalizeDocumentTags,
@@ -31,16 +32,6 @@ async function shiftCard(ctx: Ctx, shift: Row): Promise<Row | undefined> {
     return req?.card_id ? one(ctx.pool, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : undefined;
   }
   return undefined;
-}
-
-/** The labels of what looks like a secret in a filed file: its text, or the printable bytes of a binary file. */
-export function documentSecretLabels(name: string, bytes: Buffer, extra: readonly string[] = []): string[] {
-  const ext = attachmentExtension(name);
-  const text =
-    DOCUMENT_TEXT_UPLOAD_EXTENSIONS.includes(ext) || ext === 'html' || ext === 'htm' || ext === 'csv'
-      ? bytes.toString('utf8')
-      : bytes.toString('latin1');
-  return [...new Set(scanReportForSecrets([text, ...extra].join('\n')))];
 }
 
 /**

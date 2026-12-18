@@ -55,7 +55,7 @@ import {
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
-import { docFileBeginRpc } from '../commands/document-filing.ts';
+import { docFileBeginRpc, failDocumentUpload } from '../commands/document-filing.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
 import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
@@ -720,6 +720,16 @@ export class RunnerHandlers {
         msg.commandId,
       ]);
       await applyJourneyWebhookResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'vault.read_file') {
+      // Terminal: a vault file to adopt was sent to its ticket, or the ticket fails (the adoption asks again later).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      if (!msg.ok && typeof cmd.payload?.uploadId === 'string')
+        await failDocumentUpload(
+          this.ctx,
+          conn.workstationId,
+          cmd.payload.uploadId,
+          String(msg.error ?? 'the workstation could not read the file'),
+        );
     } else if (cmd?.type === 'repo.create') {
       // Terminal like outbound.post: created and added to the project, or a failure on the desk (no blind retry).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());

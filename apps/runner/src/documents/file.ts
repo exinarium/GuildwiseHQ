@@ -2,12 +2,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import {
-  ATTACHMENT_KINDS,
   checkAttachment,
+  documentSecretLabels,
   type IpcRpcResponse,
   MAX_ATTACHMENT_BYTES,
   safeAttachmentName,
-  scanReportForSecrets,
 } from '@aom/shared';
 import type { ServerHttp } from '../attachments/index.ts';
 import { confine } from '../fs-safe.ts';
@@ -18,12 +17,6 @@ export interface DocFileRequest {
   title: string;
   tags: string[];
   card?: string | undefined;
-}
-
-/** The text a secret check reads: the text of a text file, the printable bytes of any other (never changed). */
-export function secretScanText(name: string, bytes: Buffer): string {
-  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-  return ATTACHMENT_KINDS[ext]?.text ? bytes.toString('utf8') : bytes.toString('latin1');
 }
 
 /** Reads `aom doc file` arguments from an rpc's params; a usage error is a thrown message. */
@@ -68,9 +61,7 @@ export async function fileDocumentFromAgent(opts: {
   const bytes = readFileSync(abs);
   const check = checkAttachment(name, bytes);
   if (!check.ok) throw new Error(`${name}: ${check.reason} (nothing was stored)`);
-  const labels = [
-    ...new Set(scanReportForSecrets([secretScanText(name, bytes), req.title, ...req.tags].join('\n'))),
-  ];
+  const labels = documentSecretLabels(name, bytes, [req.title, ...req.tags]);
   if (labels.length)
     throw new Error(
       `${name} seems to contain ${labels.join(', ')}: remove it and file again (nothing was stored)`,

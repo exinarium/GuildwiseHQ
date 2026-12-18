@@ -3,6 +3,10 @@ import { join } from 'node:path';
 import type { IpcRpcResponse } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { docFileRequest, fileDocumentFromAgent } from '../src/documents/file.ts';
+import type { ShiftIpcHandler } from '../src/ipc/server.ts';
+import { IpcServer } from '../src/ipc/server.ts';
+import { runnerPaths } from '../src/paths.ts';
+import { ShiftSupervisor } from '../src/shifts/supervisor.ts';
 import { readVaultDocFile } from '../src/vaults/write.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -183,5 +187,109 @@ describe('readVaultDocFile', () => {
     await expect(readVaultDocFile(dir, 'projects/gwp/docs/../../x.md', 1000)).rejects.toThrow();
     await expect(readVaultDocFile(dir, 'projects/gwp/docs/link.md', 1000)).rejects.toThrow();
     await expect(readVaultDocFile(dir, 'projects/gwp/docs/missing.md', 1000)).rejects.toThrow(/no such file/);
+  });
+
+  it('refuses a trust folder, a symlinked docs folder and a secret-like name', async () => {
+    const dir = tmp();
+    const outside = tmp();
+    mkdirSync(join(dir, 'projects/gwp/trust/docs'), { recursive: true });
+    mkdirSync(join(dir, 'projects/other'), { recursive: true });
+    mkdirSync(join(dir, 'projects/gwp/docs'), { recursive: true });
+    writeFileSync(join(dir, 'projects/gwp/trust/docs/keys.md'), 'x');
+    writeFileSync(join(dir, 'projects/gwp/docs/.env'), 'x');
+    writeFileSync(join(outside, 'a.md'), 'secret');
+    symlinkSync(outside, join(dir, 'projects/other/docs'));
+    await expect(readVaultDocFile(dir, 'projects/gwp/trust/docs/keys.md', 1000)).rejects.toThrow(
+      /docs folder/,
+    );
+    await expect(readVaultDocFile(dir, 'projects/other/docs/a.md', 1000)).rejects.toThrow();
+    await expect(readVaultDocFile(dir, 'projects/gwp/docs/.env', 1000)).rejects.toThrow();
+  });
+});
+
+describe('aom doc file at the supervisor', () => {
+  const SHIFT = '019e3f6a-7b1c-7a2d-8c3e-0123456789d3';
+  function supervisor() {
+    const paths = runnerPaths(tmp());
+    mkdirSync(paths.logs, { recursive: true });
+    const rpcs: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const uploads: Buffer[] = [];
+    const sup = new ShiftSupervisor({
+      paths,
+      adapters: new Map(),
+      ipc: new IpcServer(),
+      rpc: async (_shiftId: string, method: string, params: Record<string, unknown>) => {
+        rpcs.push({ method, params });
+        return { ok: true, result: { uploadId: 'u1' } };
+      },
+      http: {
+        uploadDocument: async (_id: string, bytes: Buffer) => {
+          uploads.push(bytes);
+          return {
+            id: 'doc-1',
+            title: 'T',
+            state: 'awaiting',
+            url: 'https://app/documents/doc-1',
+            cardRef: 'GWP-7',
+          };
+        },
+      },
+    } as never);
+    const submitted: unknown[] = [];
+    (sup as unknown as { submit: (s: unknown, r: unknown) => Promise<unknown> }).submit = async (_s, r) => {
+      submitted.push(r);
+      return { ok: true };
+    };
+    const handler = (stage: string, roleKey: string, worktree: string): ShiftIpcHandler =>
+      (sup as unknown as { handlerFor(s: unknown): ShiftIpcHandler }).handlerFor({
+        msg: {
+          shiftId: SHIFT,
+          kind: 'card',
+          agent: {
+            agentId: '019e3f6a-7b1c-7a2d-8c3e-0123456789d2',
+            isDevops: false,
+            roleKey,
+            permissions: {},
+          },
+          brief: { card: { ref: 'GWP-7' }, shift: { stage, outcomes: [{ id: 'handoff' }] } },
+        },
+        worktree: { path: worktree },
+      });
+    return { handler, rpcs, uploads, submitted };
+  }
+
+  it('a build shift and a design shift both file a document; neither is refused by the stage', async () => {
+    const t = supervisor();
+    const work = tmp();
+    const md = Buffer.from('# Notes\n');
+    const html = Buffer.from('<html><body>Boards é</body></html>', 'utf8');
+    writeFileSync(join(work, 'notes.md'), md);
+    writeFileSync(join(work, 'boards.html'), html);
+    const build = await t
+      .handler('build', 'builder', work)
+      .rpc({ method: 'doc.file', params: { path: 'notes.md', title: 'T', tags: ['gw2'] } });
+    expect(build).toMatchObject({ ok: true });
+    expect(String((build as { result: unknown }).result)).toMatch(/doc-1 \(awaiting approval\)/);
+    const design = await t
+      .handler('design', 'architect', work)
+      .rpc({ method: 'doc.file', params: { path: 'boards.html', title: 'Boards' } });
+    expect(design).toMatchObject({ ok: true });
+    expect(t.rpcs.map((r) => r.method)).toEqual(['doc.file.begin', 'doc.file.begin']);
+    expect(Buffer.compare(t.uploads[1]!, html)).toBe(0);
+    // not an outcome: nothing is submitted, the shift goes on
+    expect(t.submitted).toEqual([]);
+  });
+
+  it('a path outside the worktree is refused before anything is sent', async () => {
+    const t = supervisor();
+    const work = tmp();
+    const outside = tmp();
+    writeFileSync(join(outside, 'x.md'), '# x\n');
+    const out = await t
+      .handler('build', 'builder', work)
+      .rpc({ method: 'doc.file', params: { path: join(outside, 'x.md'), title: 'X' } });
+    expect(out).toMatchObject({ ok: false });
+    expect(String((out as { error: string }).error)).toMatch(/outside your working directory/);
+    expect(t.rpcs).toEqual([]);
   });
 });

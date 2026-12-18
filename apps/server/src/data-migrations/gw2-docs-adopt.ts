@@ -10,10 +10,18 @@ import type { DataMigrationEnv } from './orgs.ts';
  * `gw2-docs-adopt-2026-12`: three files the owner placed by hand in the GuildwiseHQ project vault become Documents
  * entries with the path they already have (no rename, no `-2` slug, the HTML bytes untouched plus its Markdown stub).
  * The workstation reads each file (`vault.read_file`) and sends it to an upload ticket; the server then stores the
- * document and publishes it through the normal path. Idempotent: a document holding the path, or an open ticket for it,
- * is left alone. Recorded only once every file is adopted or queued (no vault or workstation yet: tried at next start).
+ * document and publishes it through the normal path. Idempotent: a document holding the path, or an open ticket for it
+ * still in time, is left alone. A ticket that failed (the workstation could not read the file) or was never answered in
+ * time is asked again at the next start, up to `GW2_ADOPT_MAX_ATTEMPTS` times. Recorded only once every file is adopted
+ * or given up (no vault or workstation yet, or an answer still awaited: tried at the next start).
  */
 export const GW2_DOCS_ADOPT_MIGRATION = 'gw2-docs-adopt-2026-12';
+
+/** How often a file is asked for before the adoption gives it up. */
+export const GW2_ADOPT_MAX_ATTEMPTS = 3;
+
+/** How long a workstation has to send a file it was asked for. */
+export const GW2_ADOPT_TICKET_MS = 60 * 60_000;
 
 /** Paths relative to the project's vault folder; tag `gw2`. */
 export const GW2_ADOPT_FILES = [
@@ -28,6 +36,7 @@ export const GW2_ADOPT_FILES = [
 
 export interface Gw2AdoptReport {
   queued: string[];
+  pending: string[];
   present: string[];
   skipped: string[];
 }
@@ -35,7 +44,7 @@ export interface Gw2AdoptReport {
 export async function migrateGw2DocsAdopt(env: DataMigrationEnv): Promise<Gw2AdoptReport | null> {
   const { pool, clock, log } = env;
   if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [GW2_DOCS_ADOPT_MIGRATION])) return null;
-  const report: Gw2AdoptReport = { queued: [], present: [], skipped: [] };
+  const report: Gw2AdoptReport = { queued: [], pending: [], present: [], skipped: [] };
   const project = await one(
     pool,
     `SELECT p.id, p.org_id, p.key, p.vault_folder, p.vault_dir FROM projects p
@@ -64,14 +73,38 @@ export async function migrateGw2DocsAdopt(env: DataMigrationEnv): Promise<Gw2Ado
         report.skipped.push(path);
         continue;
       }
-      const held = await one(
+      const adopted = await one(
         pool,
-        `SELECT 1 AS x FROM documents WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)
-         UNION ALL SELECT 1 FROM document_uploads WHERE project_id=$1 AND vault_path=$2 AND status IN ('open','done')`,
+        `SELECT 1 AS x FROM documents WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)`,
         [project.id, path],
       );
-      if (held) {
+      if (adopted) {
         report.present.push(path);
+        continue;
+      }
+      const now = clock.now();
+      // A ticket the workstation never answered in time fails, so the file is asked for again.
+      await exec(
+        pool,
+        `UPDATE document_uploads SET status='failed', error='no answer in time'
+          WHERE purpose='vault_adopt' AND project_id=$1 AND vault_path=$2 AND status='open' AND expires_at < $3`,
+        [project.id, path, now],
+      );
+      const tickets = await one(
+        pool,
+        `SELECT count(*) FILTER (WHERE status='open')::int AS open, count(*) FILTER (WHERE status='failed')::int AS failed
+           FROM document_uploads WHERE purpose='vault_adopt' AND project_id=$1 AND vault_path=$2`,
+        [project.id, path],
+      );
+      if (Number(tickets?.open ?? 0) > 0) {
+        // Asked already and still in time: wait for the answer (recorded at a later start).
+        report.pending.push(path);
+        complete = false;
+        continue;
+      }
+      if (Number(tickets?.failed ?? 0) >= GW2_ADOPT_MAX_ATTEMPTS) {
+        log(`${GW2_DOCS_ADOPT_MIGRATION}: ${path} not adopted, the workstation could not read it`);
+        report.skipped.push(path);
         continue;
       }
       const slugTaken = await one(
@@ -96,8 +129,8 @@ export async function migrateGw2DocsAdopt(env: DataMigrationEnv): Promise<Gw2Ado
       await exec(
         pool,
         `INSERT INTO document_uploads (id, purpose, workstation_id, org_id, project_id, card_id, name, title, tags, vault_id,
-                                       vault_path, provided_by, created_at)
-         VALUES ($1,'vault_adopt',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+                                       vault_path, provided_by, created_at, expires_at)
+         VALUES ($1,'vault_adopt',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [
           uploadId,
           target.workstationId,
@@ -110,7 +143,8 @@ export async function migrateGw2DocsAdopt(env: DataMigrationEnv): Promise<Gw2Ado
           vault.id,
           path,
           owner?.user_id ?? null,
-          clock.now(),
+          now,
+          new Date(now.getTime() + GW2_ADOPT_TICKET_MS),
         ],
       );
       await enqueueRunnerCommand(pool, target.workstationId, 'vault.read_file', {
@@ -120,6 +154,7 @@ export async function migrateGw2DocsAdopt(env: DataMigrationEnv): Promise<Gw2Ado
         maxBytes: MAX_ATTACHMENT_BYTES,
       });
       report.queued.push(path);
+      complete = false; // recorded once the document exists (a later start)
       log(`${GW2_DOCS_ADOPT_MIGRATION}: asked the workstation for ${path}`);
     }
   }

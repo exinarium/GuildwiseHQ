@@ -4,6 +4,8 @@ import {
   DocumentDtoSchema,
   documentMayPublish,
   documentPaths,
+  documentSecretLabels,
+  documentSecretText,
   ListDocumentsQuerySchema,
   RejectDocumentRequestSchema,
   relativeVaultPath,
@@ -138,5 +140,27 @@ describe('renderDocumentFile provenance', () => {
     expect(out).toContain('filed_by: "Barbara (GWP-1)"');
     expect(out).toContain('card: "GWP-1"');
     expect(out).toContain('approved_by: "Owner"');
+  });
+});
+
+describe('documentSecretText and documentSecretLabels (one rule for the runner and the server)', () => {
+  const enc = (s: string) => new TextEncoder().encode(s);
+  it('reads every text attachment type (md, html, csv, json) as UTF-8', () => {
+    for (const name of ['a.md', 'b.html', 'c.htm', 'd.csv', 'e.json', 'f.txt'])
+      expect(documentSecretText(name, enc('é ✓'))).toBe('é ✓');
+  });
+  it('reads any other type byte for byte (latin1), never changing the bytes', () => {
+    const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0xff, 0x00, 0x41]);
+    const text = documentSecretText('x.pdf', bytes);
+    expect(text).toHaveLength(bytes.length);
+    expect([...text].map((c) => c.charCodeAt(0))).toEqual([...bytes]);
+    expect(bytes[4]).toBe(0xff);
+  });
+  it('finds a secret in the text, in a binary file and in the title, once per label', () => {
+    const token = `ghp_${'a'.repeat(36)}`;
+    expect(documentSecretLabels('a.html', enc(`<p>${token}</p>`)).length).toBeGreaterThan(0);
+    expect(documentSecretLabels('a.pdf', enc(`%PDF ${token} ${token}`))).toHaveLength(1);
+    expect(documentSecretLabels('a.md', enc('# fine'), [token]).length).toBeGreaterThan(0);
+    expect(documentSecretLabels('a.md', enc('# fine'), ['Title'])).toEqual([]);
   });
 });
