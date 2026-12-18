@@ -171,6 +171,7 @@ import {
 import {
   type HygieneContainers,
   type KeptContainer,
+  type RunEnvStates,
   requestContainers,
   scanContainers,
 } from '../devops/containers.ts';
@@ -1054,6 +1055,13 @@ export class ShiftSupervisor {
   }
 
   /** Shifts that are running (for `hello` and heartbeats). */
+  /** DevOps requests worked by a shift here or held for approval: their containers are theirs to tear down. */
+  activeRequestIds(): Set<string> {
+    const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
+    for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
+    return active;
+  }
+
   activeShifts(): Array<{ shiftId: string; cardId?: string; agentId: string; startedAt: string }> {
     return [...this.active.values()]
       .filter((s) => s.session || s.resumed)
@@ -4345,9 +4353,22 @@ export class ShiftSupervisor {
         findings: [],
       };
     try {
-      const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
-      for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
+      const active = this.activeRequestIds();
+      const runEnvs = this.deps.runs?.hygieneRunEnvs(gate.instance);
       return await scanContainers(dockerApi(gate.upstream), {
+        ...(runEnvs
+          ? {
+              runEnvs: {
+                ...runEnvs,
+                // GWP-277: what the server says about the environments; a failed ask removes nothing
+                states: async (envIds: string[], requestIds: string[]) => {
+                  const r = await this.deps.rpc(shiftId, 'hygiene.run_envs', { envIds, requestIds });
+                  if (!r.ok) throw new Error(r.error ?? 'hygiene.run_envs failed');
+                  return r.result as RunEnvStates;
+                },
+              },
+            }
+          : {}),
         instance: gate.instance,
         now: Date.now,
         log: this.log,

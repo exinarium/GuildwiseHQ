@@ -744,6 +744,7 @@ export async function hygieneReportEvents(
   }
   events.push(...(await notPushedDeskEvents(tx, reported, byRepo)));
   events.push(...(await leftoverContainersDeskEvents(tx, req, report.containers)));
+  events.push(...(await removedTestEnvContainerEvents(tx, req, report.containers)));
   // Branches of finished cards that were removed: a line on each card, and one notice for the whole run.
   const removedAll: Array<{
     project: HygieneRepoSpec;
@@ -889,7 +890,91 @@ const WHY_TEXT: Record<ContainerFindings[number]['why'], string> = {
   unlabelled: 'no DevOps request label',
   request_ended: 'its DevOps request is over',
   keep_expired: 'its keep has expired',
+  run_env_ended: 'its test environment ended',
 };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LIVE_RUN_STATES = new Set(['requested', 'queued', 'preparing', 'starting', 'healthy', 'degraded', 'stopping']);
+
+/**
+ * GWP-277 `hygiene.run_envs`: the state and card of run environments of this workstation, by id and by the DevOps
+ * request that served them. Unknown ids answer null (the runner then counts the environment as gone). When a request
+ * served several environments, a live one wins (its containers must stay).
+ */
+export async function runEnvStates(
+  db: Queryable,
+  workstationId: string,
+  params: unknown,
+): Promise<{
+  envs: Record<string, { state: string; cardRef: string | null } | null>;
+  requests: Record<string, { envId: string; state: string; cardRef: string | null } | null>;
+}> {
+  const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
+  const ids = (v: unknown): string[] =>
+    [...new Set((Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)))]
+      .map((x) => x.toLowerCase())
+      .slice(0, 200);
+  const envIds = ids(p.envIds);
+  const requestIds = ids(p.requestIds);
+  const envs: Record<string, { state: string; cardRef: string | null } | null> = Object.fromEntries(
+    envIds.map((i) => [i, null]),
+  );
+  const requests: Record<string, { envId: string; state: string; cardRef: string | null } | null> =
+    Object.fromEntries(requestIds.map((i) => [i, null]));
+  if (!envIds.length && !requestIds.length) return { envs, requests };
+  const found = await rows(
+    db,
+    `SELECT e.id, e.state, e.devops_request_id, c.ref
+       FROM run_environments e LEFT JOIN cards c ON c.id = e.card_id
+      WHERE e.workstation_id = $3 AND (e.id = ANY($1::uuid[]) OR e.devops_request_id = ANY($2::uuid[]))`,
+    [envIds, requestIds, workstationId],
+  );
+  for (const r of found) {
+    const id = String(r.id);
+    const v = { state: String(r.state), cardRef: (r.ref as string | null) ?? null };
+    if (id in envs) envs[id] = v;
+    const req = r.devops_request_id ? String(r.devops_request_id) : null;
+    if (req && req in requests) {
+      const prev = requests[req];
+      if (!prev || (!LIVE_RUN_STATES.has(prev.state) && LIVE_RUN_STATES.has(v.state)))
+        requests[req] = { envId: id, ...v };
+    }
+  }
+  return { envs, requests };
+}
+
+/**
+ * GWP-277: containers hygiene removed because their test environment ended: one line on each card's thread, with the
+ * container names and the ports they freed (names, images and ports only).
+ */
+export async function removedTestEnvContainerEvents(
+  tx: Queryable,
+  req: Row,
+  containers: HygieneReport['containers'],
+): Promise<AppendInput[]> {
+  const removed = (containers?.removed ?? []).filter((r) => r.cardRef);
+  if (!removed.length) return [];
+  const byCard = new Map<string, typeof removed>();
+  for (const r of removed) byCard.set(r.cardRef as string, [...(byCard.get(r.cardRef as string) ?? []), r]);
+  const events: AppendInput[] = [];
+  for (const [ref, list] of byCard) {
+    const card = await one(tx, 'SELECT id FROM cards WHERE ref=$1 AND org_id=$2', [ref, req.org_id]);
+    if (!card) continue;
+    const names = list
+      .slice(0, 20)
+      .map((r) => `${r.name}${r.ports?.length ? ` (${r.ports.join(', ')})` : ''}`)
+      .join(', ');
+    events.push(
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `Hygiene removed the leftover container${list.length === 1 ? '' : 's'} of its stopped test environment: ${names}.`,
+      ),
+    );
+  }
+  return events;
+}
 
 /**
  * GWP-183: containers on the workstation's Docker daemon that hygiene lists (old and unlabelled, left by a finished

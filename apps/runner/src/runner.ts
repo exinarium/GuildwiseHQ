@@ -1301,6 +1301,9 @@ export class Runner {
     this.runs = new RunManager({
       paths: this.paths,
       localDockerOff: () => localRunDockerOff(this.authority.policy()),
+      // GWP-277: the same daemon and instance label as the DevOps gate; the stop removes the environment's containers
+      docker: () => this.containerTarget(),
+      activeRequest: (id) => this.supervisor?.activeRequestIds().has(id) ?? true,
       appProbe: this.appProbe,
       findRepo: (n) => this.findRepo(n),
       send: (type, payload) => void this.client.send(type as never, payload as never),

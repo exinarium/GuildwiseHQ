@@ -279,6 +279,11 @@ export const HygieneContainersSchema = z.object({
         image: z.string().max(300),
         requestId: z.string().max(80).optional(),
         reason: z.string().max(300),
+        /** The run (test) environment the container belonged to, when hygiene removed it for that environment. */
+        envId: z.string().max(80).optional(),
+        cardRef: z.string().max(40).optional(),
+        /** The published ports the removal freed. */
+        ports: z.array(z.string().max(60)).max(20).optional(),
       }),
     )
     .max(100)
@@ -293,7 +298,7 @@ export const HygieneContainersSchema = z.object({
         state: z.string().max(40),
         ports: z.array(z.string().max(60)).max(20),
         labels: z.record(z.string(), z.string().max(300)),
-        why: z.enum(['unlabelled', 'request_ended', 'keep_expired']),
+        why: z.enum(['unlabelled', 'request_ended', 'keep_expired', 'run_env_ended']),
         detail: z.string().max(300),
       }),
     )

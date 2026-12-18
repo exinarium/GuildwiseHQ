@@ -62,7 +62,7 @@ import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';
 import { applyForgeReposResult, applyGitReport, applyJiraReport } from '../commands/forges.ts';
 import { applyGraphResult, seedProjectGraphs } from '../commands/graph.ts';
-import { applyWorktreeSweepResult } from '../commands/hygiene.ts';
+import { applyWorktreeSweepResult, runEnvStates } from '../commands/hygiene.ts';
 import { intakeRpc } from '../commands/intake.ts';
 import {
   applyIntegrationCommandResult,
@@ -2111,6 +2111,11 @@ export class RunnerHandlers {
         const states: Record<string, string | null> = Object.fromEntries(list.map((i) => [i, null]));
         for (const r of found) states[r.id as string] = r.status as string;
         return reply(true, { states });
+      }
+      // Hygiene (GWP-277): which run (test) environments of this workstation ended, to remove their leftover containers.
+      if (msg.method === 'hygiene.run_envs') {
+        if (shift.kind !== 'devops') return reply(false, undefined, 'only a DevOps shift asks this');
+        return reply(true, await runEnvStates(ctx.pool, conn.workstationId, msg.params));
       }
       if (msg.method === 'devops.request')
         return reply(...(await this.devopsRequest(conn, shift, msg.params)));
