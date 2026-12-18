@@ -64,6 +64,7 @@ const draft = (over: Partial<PlanDraftDto> = {}): PlanDraftDto => ({
 
 let current: PlanDraftDto | null = null;
 let projects: { key: string }[] = [];
+let capacity: 'default' | 'never' | 'fail' | 'unknown' | { seats: number; label: string } = 'default';
 let putResponse: ((body: { version: number; plan: ProjectPlan }) => Response) | null = null;
 const fetchMock = vi.fn();
 const calls = (method: string, part: string) =>
@@ -77,6 +78,7 @@ beforeEach(() => {
   current = null;
   projects = [];
   putResponse = null;
+  capacity = 'default';
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0] as string;
     const method = init?.method ?? 'GET';
@@ -98,7 +100,13 @@ beforeEach(() => {
     }
     if (path === '/api/projects') return json({ projects });
     if (path === '/api/workstations') return json({ workstations: [] });
-    if (path === '/api/ai-capacity') return json(fakeAiCapacity([]));
+    if (path === '/api/ai-capacity') {
+      if (capacity === 'never') return new Promise<Response>(() => {});
+      if (capacity === 'fail') return json({ error: { code: 'internal', message: 'boom' } }, 500);
+      if (capacity === 'unknown') return json({ org: { state: 'unknown' }, accounts: [] });
+      if (typeof capacity === 'object') return json({ org: { state: 'known', ...capacity }, accounts: [] });
+      return json(fakeAiCapacity([]));
+    }
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -409,6 +417,84 @@ describe('new project: Start the project', () => {
     await userEvent.click(screen.getByTestId('plan-start'));
     expect(await screen.findByTestId('board')).toBeInTheDocument();
     expect(calls('POST', '/api/project-plan/start')).toHaveLength(2);
+  });
+});
+
+describe('new project: seat warning on the plan screen', () => {
+  const withCrew = (preset: 'full' | 'product' | 'solo') => {
+    const p = bookingPlan();
+    current = draft({ plan: { ...p, crew: { ...p.crew, preset } } });
+  };
+  const planStillUsable = () => {
+    expect(screen.getByTestId('plan-view')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-start')).toBeEnabled();
+  };
+
+  it('warns when the crew wants more than the plan runs at once', async () => {
+    capacity = { seats: 3, label: 'Claude' };
+    withCrew('full');
+    mount();
+    expect(await screen.findByText(/This crew wants 5\./)).toBeInTheDocument();
+    expect(screen.getByText('3 agents at once')).toBeInTheDocument();
+    planStillUsable();
+  });
+
+  it('shows no warning for a crew within the seats', async () => {
+    capacity = { seats: 3, label: 'Claude' };
+    withCrew('solo');
+    mount();
+    expect(await screen.findByTestId('ai-plan-known')).toBeInTheDocument();
+    expect(screen.queryByText(/This crew wants/)).toBeNull();
+    expect(screen.getByText(/Fits your Claude plan/)).toBeInTheDocument();
+  });
+
+  it('shows no warning for a crew equal to the seats', async () => {
+    capacity = { seats: 3, label: 'Claude' };
+    withCrew('product');
+    mount();
+    expect(await screen.findByTestId('ai-plan-known')).toBeInTheDocument();
+    expect(screen.queryByText(/This crew wants/)).toBeNull();
+  });
+
+  it('shows the waiting state while the capacity loads', async () => {
+    capacity = 'never';
+    withCrew('full');
+    mount();
+    await screen.findByTestId('plan-view');
+    expect(screen.getByTestId('ai-plan-card')).toHaveAttribute('data-state', 'waiting');
+    expect(screen.queryByText(/This crew wants/)).toBeNull();
+    planStillUsable();
+  });
+
+  it.each(['fail', 'unknown'] as const)('shows the unknown state when the capacity is %s', async (mode) => {
+    capacity = mode;
+    withCrew('full');
+    mount();
+    await waitFor(() => expect(screen.getByTestId('ai-plan-card')).toHaveAttribute('data-state', 'unknown'));
+    expect(screen.getByTestId('ai-plan-unknown')).toBeInTheDocument();
+    expect(screen.queryByText(/This crew wants/)).toBeNull();
+    planStillUsable();
+  });
+
+  it('shows the no-plan row when the organisation has no AI plan', async () => {
+    withCrew('full');
+    mount();
+    expect(await screen.findByTestId('ai-plan-none')).toBeInTheDocument();
+    expect(screen.queryByText(/This crew wants/)).toBeNull();
+    planStillUsable();
+  });
+
+  it('shows and hides the warning as the crew changes, without saving', async () => {
+    capacity = { seats: 3, label: 'Claude' };
+    withCrew('product');
+    mount();
+    await screen.findByTestId('ai-plan-known');
+    await userEvent.click(screen.getByTestId('plan-toggle-team'));
+    await userEvent.click(screen.getByTestId('crew-option-full'));
+    expect(await screen.findByText(/This crew wants 5\./)).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('crew-option-product'));
+    await waitFor(() => expect(screen.queryByText(/This crew wants/)).toBeNull());
+    expect(calls('PUT', '/api/project-plan')).toHaveLength(0);
   });
 });
 

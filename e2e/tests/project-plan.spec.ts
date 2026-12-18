@@ -623,6 +623,71 @@ test('a refused Start shows the error, keeps the plan, and a retry opens the set
   expect(await draftRows()).toBe(0);
 });
 
+test('the plan screen warns when the open crew is larger than the seats the AI plan runs at once, and stays usable when the seats are not known', async () => {
+  const capacity = { mode: 'known' as 'known' | 'unknown' | 'fail', requests: 0 };
+  await page.route('**/api/ai-capacity', async (route) => {
+    capacity.requests += 1;
+    if (capacity.mode === 'fail') {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'internal', message: 'boom' } }),
+      });
+      return;
+    }
+    const org =
+      capacity.mode === 'known' ? { state: 'known', seats: 3, label: 'Claude' } : { state: 'unknown' };
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ org, accounts: [] }) });
+  });
+  await describeIt(BOOKING);
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  const view = page.getByTestId('plan-view');
+  const card = view.getByTestId('ai-plan-card');
+  await expect(card).toBeVisible();
+  await open('team');
+  const wants = view.getByText('This crew wants', { exact: false });
+
+  // over, within, equal, and back, with no reload
+  await view.getByRole('radio', { name: /Full crew/ }).check();
+  await expect(wants).toBeVisible();
+  await expect(wants).toContainText('5');
+  await view.getByRole('radio', { name: /Product crew/ }).check();
+  await expect(wants).toHaveCount(0);
+  await expect(card.getByTestId('ai-plan-known')).toBeVisible();
+  await view.getByRole('radio', { name: /Solo/ }).check();
+  await expect(wants).toHaveCount(0);
+  await view.getByRole('radio', { name: /Full crew/ }).check();
+  await expect(wants).toBeVisible();
+  // advisory: with the section closed again, Start stays enabled while the warning shows
+  await close('team');
+  await expect(wants).toBeVisible(); // the saved crew is the full one
+  await expect(page.getByTestId('plan-start')).toBeEnabled();
+
+  // seat count not known: no warning, the rest renders
+  capacity.mode = 'unknown';
+  await page.reload();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('ai-plan-unknown')).toBeVisible();
+  await expect(page.getByText('Not known yet')).toBeVisible();
+  await expect(page.getByText('This crew wants', { exact: false })).toHaveCount(0);
+  await expect(page.getByTestId('plan-start')).toBeEnabled();
+
+  // failed request: unknown state, and no request storm
+  capacity.mode = 'fail';
+  await page.reload();
+  await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('ai-plan-unknown')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('This crew wants', { exact: false })).toHaveCount(0);
+  await expect(page.getByTestId('plan-start')).toBeEnabled();
+  const seen = capacity.requests;
+  await page.waitForTimeout(4_000);
+  expect(capacity.requests - seen).toBeLessThanOrEqual(2);
+  await expect(page.getByTestId('ai-plan-unknown')).toBeVisible();
+
+  await page.unroute('**/api/ai-capacity');
+  await discard();
+});
+
 // ---- A starting point from the stack catalogue (B4 follow-up) ----
 test('a stack picked from the catalogue gives a plan through the same screen, built by code, and Edit keeps the starter', async () => {
   await page.goto('/new');

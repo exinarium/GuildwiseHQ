@@ -22,8 +22,10 @@ export function useHireCrew() {
  */
 export function useAiSeats(): AiSeats {
   const cap = useAiCapacity();
-  if (cap.isPending) return { state: 'waiting' };
-  if (cap.isError || !cap.data?.org) return { state: 'unknown' };
+  // A refetch of a failed query reads as pending again; once it has failed it stays `unknown`, or the card's own
+  // plan link (a second reader of the query) would restart the request on every change of state.
+  if (cap.isPending && !cap.errorUpdatedAt) return { state: 'waiting' };
+  if (cap.isError || cap.isPending || !cap.data?.org) return { state: 'unknown' };
   return cap.data.org;
 }
 

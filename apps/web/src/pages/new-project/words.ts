@@ -41,7 +41,6 @@ export const W_KNOW_WHAT = 'I know what I want';
 export const W_FIRST_CARDS = 'First cards';
 export const W_CARDS_HINT = (analyst: string) =>
   `${analyst} writes these out in full and asks you when something is unclear.`;
-export const W_AI_PLAN = 'Your AI plan';
 export const W_START = 'Start the project';
 export const W_START_HINT = 'About 3 minutes. You can keep using this computer.';
 export const W_ITEMS = (names: string, n: number) => `${names} · ${n} items`;
