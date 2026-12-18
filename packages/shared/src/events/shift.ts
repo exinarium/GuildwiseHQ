@@ -61,6 +61,8 @@ export const shiftEvents = [
         .optional(),
     }),
   ),
+  /** The effort a shift was started with: the `agent.effort` of the shift.start the server sent (absent there: no event). */
+  defineEvent('ShiftEffortRecorded', z.object({ shiftId: Id, effort: z.string().min(1).max(40) })),
   /**
    * The runner reported the usage of a shift the server had already ended without it (crashed, lost, timed out): the
    * tokens and the price are filled in afterwards. Recorded once, only when the shift was priced at zero.

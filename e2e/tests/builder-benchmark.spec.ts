@@ -55,7 +55,7 @@ test('the report API and the CSV export agree; the same filters narrow both', as
   const lines = (await csv.text()).trimEnd().split('\n');
   expect(lines[lines.length - 1]).toMatch(/^TOTAL,,/);
   expect(lines[lines.length - 1]).toContain(`,${r.includedCards},`);
-  expect(lines.length - 2).toBe((r.cells as unknown[]).length);
+  expect(lines.length - 2).toBe((r.effortCells as unknown[]).length);
 
   const bad = await admin.get('/api/costs/benchmark?from=yesterday');
   expect(bad.status()).toBe(400);
@@ -63,6 +63,25 @@ test('the report API and the CSV export agree; the same filters narrow both', as
   expect(tier.status()).toBe(200);
   expect((await tier.json()).includedCards).toBeLessThanOrEqual(r.includedCards);
   expect(await counts()).toEqual(before);
+});
+
+test('the report splits every model x size cell by effort and the totals still add up', async () => {
+  const admin = await apiAs(ADMIN.email, ADMIN.password);
+  const r = await (await admin.get('/api/costs/benchmark')).json();
+  type C = { model: string; size: string; effort?: string; cards: number; shifts: number };
+  const cells = r.cells as C[];
+  const eff = r.effortCells as C[];
+  expect(Array.isArray(r.efforts)).toBe(true);
+  for (const c of cells) {
+    const parts = eff.filter((e) => e.model === c.model && e.size === c.size);
+    expect(parts.reduce((s, e) => s + e.cards, 0)).toBe(c.cards);
+    expect(parts.reduce((s, e) => s + e.shifts, 0)).toBe(c.shifts);
+  }
+  for (const e of eff) expect(r.efforts).toContain(e.effort);
+  const csv = await admin.get('/api/costs/benchmark/export.csv');
+  const head = (await csv.text()).split('\n')[0]!.split(',');
+  expect(head).toContain('effort');
+  expect(head).toContain('shifts');
 });
 
 test('without a session the benchmark and its export are refused like Costs', async ({ playwright }) => {

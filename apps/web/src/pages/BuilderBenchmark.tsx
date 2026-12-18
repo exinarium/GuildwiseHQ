@@ -43,7 +43,7 @@ function Cell({ cell, currency }: { cell: BenchmarkCell | undefined; currency: s
     <div data-too-few={cell.tooFew ? 'true' : 'false'} className="flex flex-col gap-1 text-sm">
       <div className="font-medium">
         {cell.cards} {cell.cards === 1 ? 'card' : 'cards'} ({cell.accepted} accepted, {cell.cancelled}{' '}
-        cancelled)
+        cancelled), {cell.shifts} builder {cell.shifts === 1 ? 'shift' : 'shifts'}
       </div>
       {cell.tooFew && (
         <div className="text-muted">
@@ -102,6 +102,9 @@ export function BuilderBenchmark() {
     );
   const r = q.data;
   const cellOf = (model: string, size: string) => r.cells.find((c) => c.model === model && c.size === size);
+  const effortCellOf = (model: string, effort: string, size: string) =>
+    r.effortCells.find((c) => c.model === model && c.effort === effort && c.size === size);
+  const slug = (v: string) => v.replace(/\s+/g, '-');
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -115,7 +118,7 @@ export function BuilderBenchmark() {
         actions={
           <>
             <HelpHint article="budgets-and-costs#builder-benchmark" label="About the builder benchmark">
-              {`Builder models compared on finished cards, by card size. Every value shows how many cards it rests on; a cell with fewer than ${r.minSample} cards is marked too few to compare.`}
+              {`Builder models compared on finished cards, by card size. Rows split by the effort each builder shift was started with. Every value shows how many cards it rests on; a cell with fewer than ${r.minSample} cards is marked too few to compare.`}
             </HelpHint>
             <a
               href={builderBenchmarkCsvUrl(query)}
@@ -206,18 +209,32 @@ export function BuilderBenchmark() {
               </tr>
             </thead>
             <tbody>
-              {r.models.map((m) => (
+              {r.models.flatMap((m) => [
                 <tr key={m} className="border-t border-control align-top">
                   <th scope="row" className="p-2 text-sm font-medium">
-                    {m}
+                    {m} <span className="font-normal text-muted">(all efforts)</span>
                   </th>
                   {r.sizes.map((s) => (
                     <td key={s} className="p-2" data-testid={`benchmark-cell-${m}-${s}`}>
                       <Cell cell={cellOf(m, s)} currency={r.currency} />
                     </td>
                   ))}
-                </tr>
-              ))}
+                </tr>,
+                ...r.efforts
+                  .filter((e) => r.effortCells.some((c) => c.model === m && c.effort === e))
+                  .map((e) => (
+                    <tr key={`${m}-${e}`} className="border-t border-control/50 align-top">
+                      <th scope="row" className="p-2 pl-6 text-sm font-normal">
+                        {e}
+                      </th>
+                      {r.sizes.map((s) => (
+                        <td key={s} className="p-2" data-testid={`benchmark-cell-${m}-${slug(e)}-${s}`}>
+                          <Cell cell={effortCellOf(m, e, s)} currency={r.currency} />
+                        </td>
+                      ))}
+                    </tr>
+                  )),
+              ])}
             </tbody>
           </table>
         </div>

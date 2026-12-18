@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { benchmarkCards, builderBenchmark } from '../src/costs/benchmark.ts';
+import { recordShiftEffort } from '../src/runner-gateway/shift-start.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -30,12 +31,13 @@ async function shift(
   startedAt: string,
   stage = 'build',
   outcome = 'reported',
+  effort: string | null = null,
 ) {
   const id = randomUUID();
   await q(
-    `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, outcome, runtime, model, started_at)
-     VALUES ($1,$2,$3,$4,$5,'card',$6,'ended',$7,'claude',$8,$9)`,
-    [id, await orgId(), agent, w.workstationId, cardId, stage, outcome, model, startedAt],
+    `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, outcome, runtime, model, started_at, effort)
+     VALUES ($1,$2,$3,$4,$5,'card',$6,'ended',$7,'claude',$8,$9,$10)`,
+    [id, await orgId(), agent, w.workstationId, cardId, stage, outcome, model, startedAt, effort],
   );
   return id;
 }
@@ -162,10 +164,50 @@ describe('builder benchmark', () => {
     const csv = await owner('GET', '/api/costs/benchmark/export.csv?from=2026-12-01&to=2026-12-10');
     expect(csv.status).toBe(200);
     const text = String(csv.body ?? (csv as any).text ?? '');
-    expect(text).toContain('model,size,cards,accepted,cancelled,median_hours_to_done');
-    expect(text).toContain('Opus,large,1,1,0,too few to compare,1,too few to compare,1');
-    expect(text).toContain('TOTAL,,1');
+    expect(text).toContain('model,effort,size,cards,shifts,accepted,cancelled,median_hours_to_done');
+    expect(text).toContain(
+      'Opus,effort not recorded,large,1,2,1,0,too few to compare,1,too few to compare,1',
+    );
+    expect(text).toContain('TOTAL,,,1,2');
     expect((await q('SELECT count(*)::int AS n FROM events'))[0]?.n).toBe(before);
+  });
+
+  it('splits by the recorded effort, keeps legacy shifts apart and adds up to the unsplit cells', async () => {
+    const done = async (efforts: Array<string | null>) => {
+      const c = await w.card({ title: `effort ${randomUUID().slice(0, 5)}` });
+      await q(`UPDATE cards SET status='done', risk_tier='small' WHERE id=$1`, [c.id]);
+      for (const [i, e] of efforts.entries())
+        await shift(c.id, 'claude-sonnet-4-5', `2026-12-0${i + 1}T10:00:00Z`, 'build', 'reported', e);
+      await transition(c.id, 'merge', 'done', 'in_progress', 'done', 'CardMerged', '2026-12-08T10:00:00Z');
+      return c.id as string;
+    };
+    const high = await done(['High']);
+    const legacy = await done([null]);
+    const straddle = await done([null, 'high']);
+    const mixed = await done(['low', 'high']);
+    const org = await orgId();
+    const rep = await builderBenchmark(w.t.app.ctx.pool, org, {}, NOW);
+    const parts = rep.effortCells.filter((x) => x.model === 'Sonnet' && x.size === 'small');
+    const by = Object.fromEntries(parts.map((x) => [x.effort, x]));
+    expect(by.high).toMatchObject({ cards: 1, shifts: 1 });
+    expect(by['effort not recorded']).toMatchObject({ cards: 2, shifts: 3 });
+    expect(by.mixed).toMatchObject({ cards: 1, shifts: 2 });
+    const total = rep.cells.find((x) => x.model === 'Sonnet' && x.size === 'small');
+    expect(total?.cards).toBe(parts.reduce((a, x) => a + x.cards, 0));
+    expect(total?.shifts).toBe(parts.reduce((a, x) => a + x.shifts, 0));
+    expect(rep.efforts).toContain('effort not recorded');
+    expect([high, legacy, straddle, mixed]).toHaveLength(4);
+  });
+
+  it('projects the recorded effort onto the shift row and leaves the others NULL', async () => {
+    const c = await w.card({ title: `rec ${randomUUID().slice(0, 5)}` });
+    const withEffort = await shift(c.id, 'claude-sonnet-4-5', '2026-12-01T10:00:00Z');
+    const without = await shift(c.id, 'claude-sonnet-4-5', '2026-12-02T10:00:00Z');
+    await recordShiftEffort(w.t.app.ctx, withEffort, 'xhigh');
+    await recordShiftEffort(w.t.app.ctx, without, undefined);
+    const e = async (id: string) => (await q('SELECT effort FROM shifts WHERE id=$1', [id]))[0]?.effort;
+    expect(await e(withEffort)).toBe('xhigh');
+    expect(await e(without)).toBeNull();
   });
 
   it('refuses a member like the Costs report', async () => {

@@ -24,6 +24,8 @@ export type BenchmarkSize = (typeof BENCHMARK_SIZES)[number];
 export const BENCHMARK_MIXED = 'mixed';
 export const BENCHMARK_TOO_FEW = 'too few to compare';
 export const BENCHMARK_NOT_RECORDED = 'not recorded';
+/** The effort row of builder shifts that have no recorded effort (every shift before it was recorded). */
+export const BENCHMARK_EFFORT_NOT_RECORDED = 'effort not recorded';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -46,6 +48,8 @@ export const BenchmarkCellSchema = z.object({
   model: z.string(),
   size: z.enum(BENCHMARK_SIZES),
   cards: z.number().int(),
+  /** Builder shifts behind the cell. */
+  shifts: z.number().int(),
   accepted: z.number().int(),
   cancelled: z.number().int(),
   tooFew: z.boolean(),
@@ -56,6 +60,10 @@ export const BenchmarkCellSchema = z.object({
   testFailures: BenchmarkMetricSchema,
 });
 export type BenchmarkCell = z.infer<typeof BenchmarkCellSchema>;
+
+/** A model x effort x size cell. `effort` is a level, 'mixed', or 'effort not recorded'. */
+export const BenchmarkEffortCellSchema = BenchmarkCellSchema.extend({ effort: z.string() });
+export type BenchmarkEffortCell = z.infer<typeof BenchmarkEffortCellSchema>;
 
 export const BuilderBenchmarkReportSchema = z.object({
   currency: z.string(),
@@ -69,6 +77,10 @@ export const BuilderBenchmarkReportSchema = z.object({
   models: z.array(z.string()),
   sizes: z.array(z.enum(BENCHMARK_SIZES)),
   cells: z.array(BenchmarkCellSchema),
+  /** The effort values present, in report order. */
+  efforts: z.array(z.string()),
+  /** The same cards as `cells`, split by effort: per model x size the parts add up to the cell. */
+  effortCells: z.array(BenchmarkEffortCellSchema),
 });
 export type BuilderBenchmarkReport = z.infer<typeof BuilderBenchmarkReportSchema>;
 
