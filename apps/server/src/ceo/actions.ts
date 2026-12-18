@@ -22,6 +22,7 @@ import { createDevOpsRequestIn, devopsAgentOn } from '../commands/devops.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
 import { mergedAnswerNotes } from '../commands/escalation.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from '../commands/hygiene.ts';
+import { ceoArbitrationRefusal } from '../commands/stop-loss.ts';
 import { testerLoopAnswered } from '../commands/tester-loop.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -138,6 +139,14 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
         ...base,
         refuse: 'an environment problem is decided by the owner on the desk, not by the CEO',
       };
+    // The CEO's extension limit is enforced here, not only by routing: past it the owner decides.
+    if (
+      item.card_id &&
+      (item.subkind === DESK_SUBKIND.stopLoss || item.subkind === DESK_SUBKIND.testerLoop)
+    ) {
+      const why = await ceoArbitrationRefusal(tx, item.card_id as string, item.subkind as string);
+      if (why) return { ...base, refuse: why };
+    }
     // The cancel option of a tester-loop question cancels the card: the owner's `card.cancel` policy applies to it too.
     if (
       item.subkind === DESK_SUBKIND.testerLoop &&
