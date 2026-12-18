@@ -22,7 +22,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.2.1",
-    "electron": "^39.2.0",
+    "electron": "^42.11.16",
     "electron-builder": "^26.0.12",
     "tsup": "^8.5.1"
   }
