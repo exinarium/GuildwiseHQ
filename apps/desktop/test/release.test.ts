@@ -10,6 +10,9 @@ import { LINUX_INSTALL_SCRIPT, linuxPackageQuery } from '../src/core/update/appl
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 
+/** A text file with LF line endings: a Windows checkout has CRLF line endings. */
+const readText = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+
 function dirWith(files: Array<[string, boolean]>): string {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-manifest-'));
   for (const [name, signed] of files) {
@@ -90,7 +93,7 @@ describe('no signing secret in the repository', () => {
 describe('the Linux package name', () => {
   /** The lines of one top-level section of electron-builder.yml. */
   const section = (name: string): string[] => {
-    const lines = readFileSync(join(ROOT, 'apps/desktop/electron-builder.yml'), 'utf8').split('\n');
+    const lines = readText(join(ROOT, 'apps/desktop/electron-builder.yml')).split('\n');
     const start = lines.indexOf(`${name}:`);
     if (start < 0) return [];
     const end = lines.findIndex((l, i) => i > start && /^\S/.test(l));
@@ -115,7 +118,7 @@ describe('the Linux package name', () => {
 });
 
 describe('the desktop release workflow', () => {
-  const wf = readFileSync(join(ROOT, '.github/workflows/desktop-release.yml'), 'utf8');
+  const wf = readText(join(ROOT, '.github/workflows/desktop-release.yml'));
   const lines = wf.split('\n');
 
   it('has no one-line run whose text YAML would read as a mapping', () => {
