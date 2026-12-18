@@ -4,7 +4,14 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DEVOPS, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  addRepoRoot,
+  approveHeld,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { expandWorkstation } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
@@ -105,6 +112,21 @@ test('AC1: pairing a workstation auto-hires exactly one DevOps engineer that can
   await page.getByRole('button', { name: 'Generate pairing code' }).click();
   const code = (await page.getByTestId('pairing-code').innerText()).trim();
   pairRunner(BASE_URL, code, 'Dev Box', HOME);
+  if (!IN_AGENT_SESSION) {
+    // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Dev Box'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(paths.repoRoot, HOME);
   startRunner({}, HOME);
   await page.keyboard.press('Escape');
@@ -174,8 +196,43 @@ test('setup: project DVO with the toy repo and a builder', async () => {
   );
 });
 
+/** The mock runtime has no safety box: every DevOps request is held on the workstation for the owner's local yes. */
+async function approveHold(summary: string, optional = false): Promise<void> {
+  if (optional) {
+    // the resume normally routes outside (no new hold): approve one only when it shows up
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const open = await q<{ hold_id: string }>(
+        `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
+         WHERE r.workstation_id=$1 AND r.summary=$2 AND h.closed_at IS NULL`,
+        [workstationId, summary],
+      );
+      if (open.length === 1) {
+        approveHeld(HOME, open[0]!.hold_id);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+    return;
+  }
+  const hold = await waitFor(
+    `the hold of "${summary}"`,
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
+         WHERE r.workstation_id=$1 AND r.summary=$2 AND h.closed_at IS NULL`,
+        [workstationId, summary],
+      ),
+    (r) => r.length === 1,
+    60_000,
+  );
+  approveHeld(HOME, hold[0]!.hold_id);
+}
+
 test('AC5a: a builder running `aom devops "start the app"` opens a request thread and the DevOps shift completes it', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const ref = await createCard('Needs the app running', { build: ['devops'] });
+  await approveHold('start the app');
   const req = await waitFor(
     'devops request from the builder',
     () =>
@@ -240,7 +297,9 @@ test('AC5a: a builder running `aom devops "start the app"` opens a request threa
 });
 
 test('AC5b: a request outside the granted access waits on an approval and resumes after it', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const ref = await createCard('Needs docker', { build: ['devops_install'] });
+  await approveHold('install docker');
   await waitFor(
     'approval requested',
     () => q<{ status: string }>(`SELECT status FROM devops_requests WHERE summary='install docker'`),
@@ -276,6 +335,7 @@ test('AC5b: a request outside the granted access waits on an approval and resume
   expect(closed).toEqual([{ status: 'answered', answer_option: 'approved' }]);
   await page.goto('/workstations');
   await expandWorkstation(page.getByTestId('workstation-Dev Box'));
+  await approveHold('install docker', true);
   await expect(row).toHaveAttribute('data-status', 'done', { timeout: 60_000 });
   const changes = await q('SELECT 1 FROM environment_changes WHERE workstation_id=$1', [workstationId]);
   expect(changes).toHaveLength(2);
@@ -293,6 +353,7 @@ test('AC5b: a request outside the granted access waits on an approval and resume
 });
 
 test('AC5c: with the access granted from the workstation page the same request needs no approval', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto('/workstations');
   await expandWorkstation(page.getByTestId('workstation-Dev Box'));
   const panel = page.getByTestId('devops-panel-Dev Box');
@@ -310,6 +371,7 @@ test('AC5c: with the access granted from the workstation page the same request n
     data: { workstationId, summary: 'install docker compose' },
   });
   expect(sent.status(), await sent.text()).toBeLessThan(300);
+  await approveHold('install docker compose');
   await page.reload();
   await expandWorkstation(page.getByTestId('workstation-Dev Box'));
   const row = requestRow('install docker compose');
@@ -319,6 +381,7 @@ test('AC5c: with the access granted from the workstation page the same request n
 });
 
 test('reset wipes the DevOps sandbox and keeps the engineer', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const sandbox = join(HOME, 'agents', devopsAgentId);
   expect(existsSync(sandbox)).toBe(true);
   await page.goto('/agents');
