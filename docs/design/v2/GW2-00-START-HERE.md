@@ -20,6 +20,7 @@ Date: 2026-12-15. Status: designed by the devbox session; the owner answered the
 | GW2-03-DESIGN-NOTES | Why, what today looks like, what changed from round 1, open decisions. |
 | GW2-04-BUILD-CARDS | The work as cards, in order, with sizes and dependencies. |
 | GW2-05-DESIGN-SYSTEM | Colours, type, components, writing rules. |
+| GW2-06-ADA-POLICY-SCREENS | Settings > Ada: what Ada may do, her limits and what only you decide. Design for review, with open questions. Boards in GW2-06-ada-policy-boards.html. |
 | GW2-prototype.html | The running prototype. Download and open in a browser. |
 | GW2-boards-1 to 5 (PDF) | Pictures of all 81 boards, one per page, named as in SCREENS. |
 | GW2-boards-png.zip | The same boards as separate images. |
