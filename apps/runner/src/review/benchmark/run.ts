@@ -10,6 +10,7 @@ import { PrReviewCommands } from '../pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
 import { classifySample, contaminationOf } from './classify.ts';
 import { promptFingerprint, sha256, sourceState } from './fingerprint.ts';
+import { whileAlive } from './keep-alive.ts';
 import type { BenchSet } from './manifest.ts';
 import {
   type BenchmarkResult,
@@ -76,7 +77,12 @@ const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
  * mode) for each model and sample, writes each sample's raw output and verdict as soon as it settles, then writes
  * result.json and report.md. It never posts, never contacts a server or a git host and never retries.
  */
-export async function runBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult> {
+export function runBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult> {
+  // a review's time limit is an unref'd timer: without this the command can exit while a review is still pending
+  return whileAlive(() => runBenchmarkInner(opts));
+}
+
+async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResult> {
   const log = opts.log ?? (() => undefined);
   const now = opts.now ?? (() => new Date());
   const startedAt = now().toISOString();
