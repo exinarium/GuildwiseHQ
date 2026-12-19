@@ -145,7 +145,7 @@ test('a build shift files Markdown and a design shift files HTML: both wait for 
   }
   // nothing reaches the vault before approval
   await new Promise((r) => setTimeout(r, 5_000));
-  expect(inVault('/docs/')).toEqual([]);
+  expect(inVault('/projects/doc/docs/*')).toEqual([]);
 
   await page.goto('/documents');
   await expect(page.getByTestId('document-approval-badge').first()).toHaveText('Awaiting approval');
@@ -154,7 +154,7 @@ test('a build shift files Markdown and a design shift files HTML: both wait for 
   await page.screenshot({ path: `${paths.vaults}/doc-filing-awaiting.png` });
 
   // the card thread links the document
-  const thread = await q<{ n: string }>(`SELECT count(*)::text AS n FROM events WHERE data::text ILIKE $1`, [
+  const thread = await q<{ n: string }>(`SELECT count(*)::text AS n FROM events WHERE payload::text ILIKE $1`, [
     `%${md.id}%`,
   ]);
   expect(Number(thread[0]?.n)).toBeGreaterThan(0);
