@@ -14,6 +14,37 @@ export class MigrationChecksumError extends Error {
   }
 }
 
+/**
+ * Applied files whose recorded checksum may also be one of these earlier ones. Only for a file that was edited after
+ * release and restored, with the edit moved to a later migration that is safe on both versions: a database that
+ * applied the edited text still migrates, as does one that applied the original.
+ */
+export interface SupersededChecksums {
+  /** The checksum of the restored file: the earlier ones count only while the file still has this text. */
+  restored: string;
+  earlier: readonly string[];
+}
+
+export const SUPERSEDED_CHECKSUMS: Readonly<Record<string, SupersededChecksums>> = {
+  // ON DELETE SET NULL for installer_sessions.fallback_code_id, now in 3055_installer_fallback_code_set_null.sql
+  '3050_desktop_pairing_links.sql': {
+    restored: 'c4deee60c33ee577982a44d92d809770114e50c21287bccab1715f84165f13f2',
+    earlier: ['3543db1350a016263a1ee634e77237a79ebe9aedf101cb93816588273107d9d5'],
+  },
+};
+
+/** True when the checksum recorded for an applied file still matches the file. */
+export function checksumMatches(
+  file: string,
+  recorded: string,
+  current: string,
+  superseded: Readonly<Record<string, SupersededChecksums>> = SUPERSEDED_CHECKSUMS,
+): boolean {
+  if (recorded === current) return true;
+  const entry = superseded[file];
+  return !!entry && entry.restored === current && entry.earlier.includes(recorded);
+}
+
 export interface MigrateOptions {
   dir?: string;
   /**
@@ -97,7 +128,7 @@ export async function migrate(connectionString: string, opts: MigrateOptions = {
         const checksum = createHash('sha256').update(body).digest('hex');
         const prior = done.get(file);
         if (prior !== undefined) {
-          if (prior !== checksum) throw new MigrationChecksumError(file);
+          if (!checksumMatches(file, prior, checksum)) throw new MigrationChecksumError(file);
           continue;
         }
         await client.query('BEGIN');
@@ -159,7 +190,7 @@ export async function withPendingMigrations<T>(
         const checksum = createHash('sha256').update(body).digest('hex');
         const prior = done.get(file);
         if (prior !== undefined) {
-          if (prior !== checksum) throw new MigrationChecksumError(file);
+          if (!checksumMatches(file, prior, checksum)) throw new MigrationChecksumError(file);
           continue;
         }
         pending.push(file);
