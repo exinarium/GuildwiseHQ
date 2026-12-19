@@ -44,7 +44,10 @@ async function report(...extra: unknown[]) {
   await r.barrier();
   await ctx().notifier.flush();
 }
-const capacity = (cookie = w.owner.cookie) => ok<any>(w.t.req('GET', '/api/ai-capacity', { cookie }));
+const capacity = (cookie = w.owner.cookie, orgId?: string) =>
+  ok<any>(
+    w.t.req('GET', '/api/ai-capacity', { cookie, ...(orgId ? { headers: { 'x-aom-org': orgId } } : {}) }),
+  );
 const choose = (body: unknown, cookie = w.owner.cookie, status = 204) =>
   ok<any>(w.t.req('PUT', `/api/workstations/${w.workstationId}/ai-plan`, { cookie, body }), status);
 const setCap = (planId: string, agentsAtOnce: unknown, cookie = sa.cookie, status = 200) =>
@@ -108,12 +111,13 @@ describe('the capacity table', () => {
 
   it('refuses anyone but the super admin, and bad numbers', async () => {
     const m = await addMember(w, 'aip');
-    await setCap('claude_pro', 7, w.owner.cookie, 403);
-    await setCap('claude_pro', 7, m.cookie, 403);
+    // The platform routes answer 404 to everyone but the super admin, signed in or not.
+    await setCap('claude_pro', 7, w.owner.cookie, 404);
+    await setCap('claude_pro', 7, m.cookie, 404);
     expect(
       (await w.t.req('PUT', '/api/platform/ai-plans/claude_pro', { body: { agentsAtOnce: 7 } })).status,
-    ).toBe(401);
-    expect((await w.t.req('GET', '/api/platform/ai-plans', { cookie: w.owner.cookie })).status).toBe(403);
+    ).toBe(404);
+    expect((await w.t.req('GET', '/api/platform/ai-plans', { cookie: w.owner.cookie })).status).toBe(404);
     for (const v of [0, 51, 2.5]) await setCap('claude_pro', v, sa.cookie, 400);
     await setCap('nope', 3, sa.cookie, 400);
     expect(await q(`SELECT 1 FROM platform_settings WHERE key='ai_plan_capacity'`)).toHaveLength(0);
@@ -160,7 +164,9 @@ describe('the organization’s agents at once', () => {
   it('counts another member’s computer but does not list its accounts', async () => {
     await report(claude([claudeAcct('main', { planFacts: { tier: 'default_claude_max_5x' } })]));
     const m = await addMember(w, 'aip3');
-    const c = await capacity(m.cookie);
+    // A project guest's default organization is their own: make them a member of the owner's and ask about that one.
+    await w.t.addOrgMember(w.owner.id, m.id, 'member');
+    const c = await capacity(m.cookie, w.owner.id);
     expect(c.org).toEqual({ state: 'known', seats: 3, label: 'Claude' });
     expect(c.accounts).toEqual([]);
   });
