@@ -30,6 +30,42 @@ export const documentEvents = [
           sha256: z.string().regex(/^[0-9a-f]{64}$/),
         })
         .optional(),
+      /** Absent: authored or uploaded by a person (as always). `agent`: filed by a shift; `adopted`: found in the vault. */
+      origin: z.enum(['agent', 'adopted']).optional(),
+      filedBy: z
+        .object({
+          kind: z.literal('agent'),
+          agentId: Id,
+          agentName: z.string().max(200),
+          shiftId: Id.nullable(),
+        })
+        .optional(),
+      /** The card the document belongs to. */
+      card: z.object({ id: Id, ref: z.string().min(1).max(40) }).optional(),
+      /** `awaiting`: written to the vault only once a person approves it (`DocumentApprovalDecided`). */
+      approval: z.literal('awaiting').optional(),
+      /** The sha256 of the filed bytes (text documents too), to recognise the same file filed again. */
+      filedSha256: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+      /** Adoption: the vault paths the document already has (kept as found, never renamed). */
+      fixedPaths: z
+        .object({
+          path: z.string().min(1).max(500).optional(),
+          filePath: z.string().min(1).max(500).optional(),
+        })
+        .optional(),
+    }),
+  ),
+  /** A person (or, later, an agent allowed to) approved or rejected a document that was waiting for approval. */
+  defineEvent(
+    'DocumentApprovalDecided',
+    z.object({
+      docId: Id,
+      decision: z.enum(['approved', 'rejected']),
+      by: z.object({ kind: z.enum(['user', 'agent']), id: Id }),
+      reason: z.string().max(500).optional(),
     }),
   ),
   /** The whole set of tags (not a diff). */

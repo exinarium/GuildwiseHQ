@@ -99,6 +99,18 @@ export const VaultMoveCommandSchema = z.object({
 export type VaultMoveCommand = z.infer<typeof VaultMoveCommandSchema>;
 
 /**
+ * `vault.read_file` (adopting a file placed in the vault by hand): the runner reads one file of a `docs` folder and
+ * sends its bytes to the server's upload ticket. Read-only; refused for other folders, symlinks and secret-like names.
+ */
+export const VaultReadFileCommandSchema = z.object({
+  vaultId: VaultIdSchema,
+  path: z.string().min(1).max(500),
+  uploadId: z.uuid(),
+  maxBytes: z.number().int().min(1),
+});
+export type VaultReadFileCommand = z.infer<typeof VaultReadFileCommandSchema>;
+
+/**
  * `vault.merge` (the "drop personal" data migration): copies the files of another vault into this one under the folder
  * `into` (`personal`), except the `lift` folders, which keep their own path (a personal interest's `interests/<slug>`
  * lands where every interest lives). The runner clones the source from `from.remoteUrl` itself: the source is no

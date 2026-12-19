@@ -134,6 +134,7 @@ const DOCUMENT_EVENTS = new Set([
   'DocumentStatusChanged',
   'DocumentPublishQueued',
   'DocumentTagsChanged',
+  'DocumentApprovalDecided',
 ]);
 
 export interface SessionAudience {

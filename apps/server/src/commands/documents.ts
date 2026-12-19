@@ -14,10 +14,10 @@ import {
   type DocumentTagCountDto,
   type DocumentVersionDto,
   type DocumentWithContentDto,
-  documentFileVaultPath,
   documentIsEditable,
+  documentMayPublish,
+  documentPaths,
   documentSlug,
-  documentVaultPath,
   isOrgManager,
   type ListDocumentsQuery,
   normalizeDocumentTags,
@@ -28,6 +28,7 @@ import {
   type SetDocumentTagsRequest,
   safeAttachmentName,
   streamId,
+  stripFrontMatter,
 } from '@aom/shared';
 import type { Who } from '../auth/org-context.ts';
 import { loadVisibleProject, visibleProjectIds } from '../authz/scope.ts';
@@ -70,8 +71,49 @@ export function documentDto(r: Row): DocumentDto {
           },
         }
       : {}),
+    ...provenanceDto(r),
   };
 }
+
+/** The filing and approval fields, only those that are set (an owner upload gets none). */
+function provenanceDto(r: Row): Partial<DocumentDto> {
+  return {
+    ...(r.origin ? { origin: r.origin } : {}),
+    ...(r.filed_by_agent_id
+      ? {
+          filedBy: {
+            kind: 'agent' as const,
+            agentId: r.filed_by_agent_id,
+            name: r.filed_by_agent_name ?? '',
+            shiftId: r.filed_shift_id ?? null,
+          },
+        }
+      : {}),
+    ...(r.card_id && r.card_ref ? { card: { id: r.card_id, ref: r.card_ref } } : {}),
+    ...(r.approval
+      ? {
+          approval: {
+            state: r.approval,
+            ...(r.approval_by_id
+              ? {
+                  by: {
+                    kind: r.approval_by_kind,
+                    id: r.approval_by_id,
+                    name: r.approval_by_name ?? null,
+                  },
+                }
+              : {}),
+            ...(r.approval_at ? { at: iso(r.approval_at) as string } : {}),
+            ...(r.approval_reason ? { reason: r.approval_reason } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/** The approver's display name for the DTO (a user, or an agent once agents may approve). */
+const APPROVER_NAME_SQL = `(SELECT COALESCE((SELECT u.display_name FROM users u WHERE u.id = d.approval_by_id),
+                                    (SELECT a.name FROM agents a WHERE a.id = d.approval_by_id))) AS approval_by_name`;
 
 const scopeOf = (d: { org_id: string; project_id: string | null }) =>
   d.project_id ? projectScope(d.org_id, d.project_id) : orgScope(d.org_id);
@@ -134,6 +176,13 @@ async function uniqueSlug(
 }
 
 async function dtoWithContent(db: Queryable, d: Row): Promise<DocumentWithContentDto> {
+  if (d.approval_by_id && d.approval_by_name === undefined)
+    d = {
+      ...d,
+      approval_by_name:
+        (await one(db, `SELECT ${APPROVER_NAME_SQL} FROM documents d WHERE d.id=$1`, [d.id]))
+          ?.approval_by_name ?? null,
+    };
   const versions = await rows(
     db,
     `SELECT id, document_id, version, note, saved_by_kind, saved_by_id, created_at FROM document_versions
@@ -300,7 +349,7 @@ export async function listDocuments(ctx: Ctx, who: Who, q: ListDocumentsQuery): 
   const tags = parseDocumentTagList(q.tags);
   const list = await rows(
     ctx.pool,
-    `SELECT * FROM documents d
+    `SELECT d.*, ${APPROVER_NAME_SQL} FROM documents d
       WHERE d.org_id=$1 AND (d.project_id IS NULL OR d.project_id = ANY($2::uuid[]))
         AND ($3::uuid IS NULL OR d.project_id=$3) AND ($4::text IS NULL OR d.kind=$4) AND ($5::text IS NULL OR d.status=$5)
         AND ($6::boolean IS NOT TRUE OR d.project_id IS NULL)
@@ -311,6 +360,7 @@ export async function listDocuments(ctx: Ctx, who: Who, q: ListDocumentsQuery): 
                WHERE NOT (d.title ILIKE t.p OR COALESCE(d.file_name,'') ILIKE t.p
                           OR EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = d.id
                                       AND v.version = d.current_version AND v.content ILIKE t.p))))
+        AND ($10::text IS NULL OR d.approval=$10)
       ORDER BY d.updated_at DESC, d.id`,
     [
       who.orgId,
@@ -322,6 +372,7 @@ export async function listDocuments(ctx: Ctx, who: Who, q: ListDocumentsQuery): 
       q.threadId ?? null,
       tags.length ? tags : null,
       searchPatterns(q.q),
+      q.approval ?? null,
     ],
   );
   return list.map(documentDto);
@@ -380,6 +431,121 @@ export interface UploadDocumentInput {
   tags?: readonly string[] | undefined;
 }
 
+/** What a stored document is besides its file: who filed it, its card, its approval and any pinned vault paths. */
+export interface StoreOptions {
+  orgId: string;
+  /** NULL: filed by an agent (no user created it). */
+  createdBy: string | null;
+  actor: AppendInput['actor'];
+  savedBy: { kind: 'user' | 'agent' | 'system'; id: string | null };
+  /** `approved`: published at once (owner upload, adoption); `in_review`: waits for a person's approval. */
+  target: 'approved' | 'in_review';
+  note: string;
+  origin?: 'agent' | 'adopted';
+  filedBy?: { kind: 'agent'; agentId: string; agentName: string; shiftId: string | null };
+  card?: { id: string; ref: string };
+  approval?: 'awaiting';
+  /** Adoption: the Markdown is the found file without its front matter; the paths are kept as found. */
+  stripFrontMatter?: boolean;
+  fixedPaths?: { path?: string; filePath?: string };
+  /** Appended in the same transaction (the card thread message of a filed document). */
+  extra?: (docId: string) => AppendInput[];
+}
+
+/**
+ * Stores a file as a document inside the caller's append transaction: the shared type/size check, text types (md,
+ * markdown, txt) as the text of version 1, every other allowed type as bytes in `document_file_data` (never decoded),
+ * a unique slug, and the create/version/status events. Publishing is the caller's (after commit).
+ */
+export async function storeDocumentIn(
+  ctx: Ctx,
+  tx: Tx,
+  input: UploadDocumentInput,
+  o: StoreOptions,
+): Promise<string> {
+  const name = safeAttachmentName(input.name);
+  const check = checkAttachment(name, input.bytes);
+  if (!check.ok) throw unprocessable('document_rejected', `${name}: ${check.reason}`);
+  const tags = tagsOf(input.tags);
+  let content = '';
+  let file: { name: string; contentType: string; size: number; sha256: string } | undefined;
+  if (DOCUMENT_TEXT_UPLOAD_EXTENSIONS.includes(check.ext)) {
+    try {
+      content = new TextDecoder('utf-8', { fatal: true }).decode(input.bytes).replace(/^﻿/, '');
+    } catch {
+      throw unprocessable('document_rejected', `${name}: the text is not valid UTF-8`);
+    }
+    if (o.stripFrontMatter) content = stripFrontMatter(content);
+    if (content.length > DOCUMENT_MAX_CHARS)
+      throw unprocessable(
+        'document_too_long',
+        `${name}: a text document holds at most ${DOCUMENT_MAX_CHARS} characters`,
+      );
+  } else {
+    file = {
+      name,
+      contentType: check.kind.contentType,
+      size: input.bytes.byteLength,
+      sha256: createHash('sha256').update(input.bytes).digest('hex'),
+    };
+  }
+  const dot = name.lastIndexOf('.');
+  const title = (input.title ?? (dot > 0 ? name.slice(0, dot) : name)).trim().slice(0, 200) || 'Document';
+  const id = randomUUID();
+  const slug = o.fixedPaths
+    ? documentSlug(title)
+    : await uniqueSlug(tx, o.orgId, input.projectId ?? null, title);
+  const scope = input.projectId ? projectScope(o.orgId, input.projectId) : orgScope(o.orgId);
+  const actor = o.actor;
+  if (file)
+    await exec(tx, 'INSERT INTO document_file_data (document_id, data) VALUES ($1,$2)', [id, input.bytes]);
+  const status = (from: DocumentStatus, to: DocumentStatus): AppendInput => ({
+    streamId: streamId.document(id),
+    event: {
+      type: 'DocumentStatusChanged',
+      payload: { docId: id, from, to, version: 1, by: o.createdBy, note: o.note },
+    },
+    actor,
+    scope,
+  });
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.document(id),
+        event: {
+          type: 'DocumentCreated',
+          payload: {
+            docId: id,
+            orgId: o.orgId,
+            ...(input.projectId ? { projectId: input.projectId } : {}),
+            kind: input.kind,
+            title,
+            slug,
+            createdBy: o.createdBy,
+            sourceThreadIds: [],
+            ...(tags.length ? { tags } : {}),
+            ...(file ? { file } : {}),
+            ...(o.origin ? { origin: o.origin } : {}),
+            ...(o.filedBy ? { filedBy: o.filedBy } : {}),
+            ...(o.card ? { card: o.card } : {}),
+            ...(o.approval ? { approval: o.approval } : {}),
+            ...(o.origin ? { filedSha256: createHash('sha256').update(input.bytes).digest('hex') } : {}),
+            ...(o.fixedPaths ? { fixedPaths: o.fixedPaths } : {}),
+          },
+        },
+        actor,
+        scope,
+      },
+      versionEvent(id, 1, content, o.savedBy, scope, actor),
+      status('draft', 'in_review'),
+      ...(o.target === 'approved' ? [status('in_review', 'approved')] : []),
+      ...(o.extra?.(id) ?? []),
+    ],
+    { tx },
+  );
+  return id;
+}
+
 /**
  * An uploaded file becomes a finished document: created, reviewed and approved in one step by the Owner or Admin who
  * uploads it, then published to the vault. Text files (md, markdown, txt) become the text of version 1; every other
@@ -397,77 +563,14 @@ export async function uploadDocument(
       const p = await loadVisibleProject(tx, who.userId, input.projectId);
       if (p.org_id !== who.orgId) throw notFound('project not found');
     }
-    const name = safeAttachmentName(input.name);
-    const check = checkAttachment(name, input.bytes);
-    if (!check.ok) throw unprocessable('document_rejected', `${name}: ${check.reason}`);
-    const tags = tagsOf(input.tags);
-    let content = '';
-    let file: { name: string; contentType: string; size: number; sha256: string } | undefined;
-    if (DOCUMENT_TEXT_UPLOAD_EXTENSIONS.includes(check.ext)) {
-      try {
-        content = new TextDecoder('utf-8', { fatal: true }).decode(input.bytes).replace(/^\uFEFF/, '');
-      } catch {
-        throw unprocessable('document_rejected', `${name}: the text is not valid UTF-8`);
-      }
-      if (content.length > DOCUMENT_MAX_CHARS)
-        throw unprocessable(
-          'document_too_long',
-          `${name}: a text document holds at most ${DOCUMENT_MAX_CHARS} characters`,
-        );
-    } else {
-      file = {
-        name,
-        contentType: check.kind.contentType,
-        size: input.bytes.byteLength,
-        sha256: createHash('sha256').update(input.bytes).digest('hex'),
-      };
-    }
-    const dot = name.lastIndexOf('.');
-    const title = (input.title ?? (dot > 0 ? name.slice(0, dot) : name)).trim().slice(0, 200) || 'Document';
-    const id = randomUUID();
-    const slug = await uniqueSlug(tx, who.orgId, input.projectId ?? null, title);
-    const scope = input.projectId ? projectScope(who.orgId, input.projectId) : orgScope(who.orgId);
-    const actor = userActor(who.userId);
-    if (file)
-      await exec(tx, 'INSERT INTO document_file_data (document_id, data) VALUES ($1,$2)', [id, input.bytes]);
-    const status = (from: DocumentStatus, to: DocumentStatus): AppendInput => ({
-      streamId: streamId.document(id),
-      event: {
-        type: 'DocumentStatusChanged',
-        payload: { docId: id, from, to, version: 1, by: who.userId, note: 'uploaded' },
-      },
-      actor,
-      scope,
+    return storeDocumentIn(ctx, tx, input, {
+      orgId: who.orgId,
+      createdBy: who.userId,
+      actor: userActor(who.userId),
+      savedBy: { kind: 'user', id: who.userId },
+      target: 'approved',
+      note: 'uploaded',
     });
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.document(id),
-          event: {
-            type: 'DocumentCreated',
-            payload: {
-              docId: id,
-              orgId: who.orgId,
-              ...(input.projectId ? { projectId: input.projectId } : {}),
-              kind: input.kind,
-              title,
-              slug,
-              createdBy: who.userId,
-              sourceThreadIds: [],
-              ...(tags.length ? { tags } : {}),
-              ...(file ? { file } : {}),
-            },
-          },
-          actor,
-          scope,
-        },
-        versionEvent(id, 1, content, { kind: 'user', id: who.userId }, scope, actor),
-        status('draft', 'in_review'),
-        status('in_review', 'approved'),
-      ],
-      { tx },
-    );
-    return id;
   });
   await publishDocument(ctx, docId).catch((err) => ctx.log.warn({ err, docId }, 'document publish failed'));
   return getDocument(ctx, who, docId);
@@ -549,6 +652,7 @@ export async function saveDocumentVersion(
   assertManager(who);
   return withAppendTx(ctx.pool, async (tx) => {
     const d = await loadDocument(tx, who, docId, true);
+    assertNotHeld(d);
     if (!documentIsEditable(d.status))
       throw conflict(
         'document_locked',
@@ -602,6 +706,7 @@ export async function changeDocumentStatus(
     const d = await loadDocument(tx, who, docId, true);
     const from = d.status as DocumentStatus;
     if (from === req.status) return dtoWithContent(tx, d);
+    assertNotHeld(d);
     if (!canTransitionDocument(from, req.status))
       throw conflict(
         'invalid_transition',
@@ -646,6 +751,75 @@ export async function changeDocumentStatus(
   return out;
 }
 
+/** A filed document is decided by approve or reject only; a rejected one stays rejected. */
+function assertNotHeld(d: Row): void {
+  if (d.approval === 'awaiting')
+    throw conflict('awaiting_approval', 'this document is waiting for approval: approve or reject it');
+  if (d.approval === 'rejected')
+    throw conflict('document_rejected', 'this document was rejected: it can no longer be changed');
+}
+
+/**
+ * Approves (then publishes through `publishDocument`) or rejects (archives, writes nothing) a document that waits for
+ * approval. Only an Owner or Admin: no agent reaches these routes, so an agent never approves its own document.
+ */
+export async function decideDocumentApproval(
+  ctx: Ctx,
+  who: Who,
+  docId: string,
+  decision: 'approved' | 'rejected',
+  text?: string,
+): Promise<DocumentWithContentDto> {
+  assertManager(who);
+  await withAppendTx(ctx.pool, async (tx) => {
+    const d = await loadDocument(tx, who, docId, true);
+    if (d.approval !== 'awaiting')
+      throw conflict('not_awaiting', 'this document is not waiting for approval');
+    if (d.status !== 'in_review') throw conflict('invalid_transition', 'this document is not in review');
+    const scope = scopeOf(d as never);
+    const actor = userActor(who.userId);
+    const note = text?.trim().slice(0, 500) || undefined;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.document(docId),
+          event: {
+            type: 'DocumentApprovalDecided',
+            payload: {
+              docId,
+              decision,
+              by: { kind: 'user', id: who.userId },
+              ...(decision === 'rejected' && note ? { reason: note } : {}),
+            },
+          },
+          actor,
+          scope,
+        },
+        {
+          streamId: streamId.document(docId),
+          event: {
+            type: 'DocumentStatusChanged',
+            payload: {
+              docId,
+              from: 'in_review',
+              to: decision === 'approved' ? 'approved' : 'archived',
+              version: d.current_version,
+              by: who.userId,
+              ...(note ? { note } : {}),
+            },
+          },
+          actor,
+          scope,
+        },
+      ],
+      { tx },
+    );
+  });
+  if (decision === 'approved')
+    await publishDocument(ctx, docId).catch((err) => ctx.log.warn({ err, docId }, 'document publish failed'));
+  return getDocument(ctx, who, docId);
+}
+
 export type PublishResult =
   | { queued: true; path: string; workstationId: string }
   | { queued: false; reason: 'not_pending' | 'no_vault' | 'no_workstation' };
@@ -659,6 +833,8 @@ export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishR
   const d = await one(ctx.pool, 'SELECT * FROM documents WHERE id=$1', [docId]);
   if (
     !d ||
+    // A document filed by a shift reaches the vault only once a person approved it.
+    !documentMayPublish(d.approval) ||
     d.publish_state !== 'pending' ||
     !['approved', 'handed_off'].includes(d.status) ||
     !d.publish_version
@@ -684,19 +860,23 @@ export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishR
     d.publish_version,
   ]);
   if (!v) return { queued: false, reason: 'not_pending' };
-  const path = documentVaultPath(d.slug, folder);
+  const ext = d.file_name ? attachmentExtension(d.file_name) : null;
+  const paths = documentPaths(
+    { slug: d.slug, ext, vaultPathFixed: d.vault_path_fixed, fileVaultPathFixed: d.file_vault_path_fixed },
+    folder,
+  );
+  const path = paths.path;
   // An uploaded file goes first (same workstation, FIFO), then the sidecar that points at it.
   const target = await vaultWriteTarget(ctx.pool, vaultId);
   if ('reason' in target) return { queued: false, reason: 'no_workstation' };
   let file: { path: string; name: string } | undefined;
-  if (d.file_name) {
-    const ext = attachmentExtension(d.file_name);
-    file = { path: `files/${d.slug}.${ext}`, name: d.file_name };
+  if (d.file_name && paths.filePath && paths.fileRel) {
+    file = { path: paths.fileRel, name: d.file_name };
     await enqueueVaultFileWrite(
       ctx.pool,
       vaultId,
       {
-        path: documentFileVaultPath(d.slug, ext, folder),
+        path: paths.filePath,
         documentId: d.id,
         sha256: d.file_sha256,
         size: Number(d.file_size),
@@ -723,6 +903,15 @@ export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishR
         sourceThreadIds: d.source_thread_ids ?? [],
         tags: d.tags ?? [],
         file,
+        filedBy: d.filed_by_agent_name
+          ? `${d.filed_by_agent_name}${d.card_ref ? ` (${d.card_ref})` : ''}`
+          : undefined,
+        card: d.card_ref ?? undefined,
+        approvedBy:
+          d.approval === 'approved' && d.approval_by_id
+            ? ((await one(ctx.pool, `SELECT ${APPROVER_NAME_SQL} FROM documents d WHERE d.id=$1`, [d.id]))
+                ?.approval_by_name ?? undefined)
+            : undefined,
       }),
       commitMessage: `docs: ${d.kind} ${d.title.replace(/\s+/g, ' ').slice(0, 60)} v${d.publish_version}`,
     },
@@ -755,7 +944,8 @@ export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishR
 export async function publishPendingDocuments(ctx: Ctx): Promise<number> {
   const pending = await rows(
     ctx.pool,
-    `SELECT id FROM documents WHERE publish_state='pending' AND status IN ('approved','handed_off') ORDER BY updated_at LIMIT 50`,
+    `SELECT id FROM documents WHERE publish_state='pending' AND status IN ('approved','handed_off')
+        AND (approval IS NULL OR approval = 'approved') ORDER BY updated_at LIMIT 50`,
   );
   let n = 0;
   for (const d of pending) {

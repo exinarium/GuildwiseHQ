@@ -199,6 +199,7 @@ import {
   VaultIdSchema,
   VaultMergeCommandSchema,
   VaultMoveCommandSchema,
+  VaultReadFileCommandSchema,
   VaultWriteCommandSchema,
   VaultWriteFileCommandSchema,
 } from '../vaults/index.ts';
@@ -1521,6 +1522,7 @@ export const RunnerCommandNameSchema = z.enum([
   'vault.write',
   'vault.write_file',
   'vault.move',
+  'vault.read_file',
   'vault.merge',
   'finalize.execute',
   'outbound.post',
@@ -1673,6 +1675,7 @@ export const CommandPayloadSchemas = {
   'vault.write': VaultWriteCommandSchema,
   'vault.write_file': VaultWriteFileCommandSchema,
   'vault.move': VaultMoveCommandSchema,
+  'vault.read_file': VaultReadFileCommandSchema,
   'vault.merge': VaultMergeCommandSchema,
   'agent.wipe': z.object({ agentId: z.uuid() }),
   'worktree.remove': z.object({

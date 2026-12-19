@@ -337,6 +337,9 @@ export const RpcMethodSchema = z.enum([
   'card.attachments',
   'card.attach',
   'card.attach.begin',
+  /** `aom doc file`: a shift files a document (answered by the runner, which asks the server for an upload ticket). */
+  'doc.file',
+  'doc.file.begin',
   /** The DevOps engineer of a `run` request starts and checks the services of its environment; answered by the runner itself. */
   'run.info',
   'run.step',

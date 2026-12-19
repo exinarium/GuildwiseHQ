@@ -66,6 +66,19 @@ Agents only ever read a vault, never write it directly. What they can read depen
 
 The vault must be cloned on the agent's workstation; if it is not, the agent tells you instead of guessing. Secret files (such as `.env` files and keys) stay blocked even inside a vault. A vault of another organization is never opened. Notes are saved with the commands made for it (for example publishing a research note), not by editing files.
 
+## Documents filed by agents {#filed-documents}
+
+An agent working a card can file a document for the project vault with `aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]`, in any stage (build and design included). Markdown is kept as Markdown; any other file type that uploads allow (for example HTML or PDF) is kept byte for byte, with a Markdown page that describes it. The file must be inside the agent's working directory, within the upload size limit, and free of anything that looks like a secret; otherwise it is refused and nothing is stored. `--card` defaults to the shift's own card and only accepts a card of the same project.
+
+A filed document waits for your approval and is not in the vault yet:
+
+- **Documents** shows it with an **Awaiting approval** badge; the **Awaiting approval** filter lists every one waiting.
+- The document page shows who filed it, from which card (a link) and when. The card thread gets a message linking to it.
+- **Approve** (Owners, and managers allowed to upload) publishes it to `projects/<key>/docs/` through the normal path and records who approved it and when.
+- **Reject** asks for a reason, keeps the document with that reason, and writes nothing to the vault.
+
+Documents you upload yourself are unchanged: they publish straight away, with no approval step. Agents never approve their own documents.
+
 ## Shared knowledge {#shared-knowledge}
 
 Agents read your vaults during shifts to find shared knowledge. Research interests store their notes in the interest's folder in the organization vault (`interests/<name>/`) under `notes/`. Converted projects keep their research notes in `PROJECT.md` of the project vault.

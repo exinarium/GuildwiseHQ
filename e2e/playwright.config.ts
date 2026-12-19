@@ -105,6 +105,7 @@ const config = defineConfig({
     { name: 'bring-in-existing-code', testMatch: 'bring-in-existing-code.spec.ts', dependencies: ['auth'] },
     { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
+    { name: 'doc-filing', testMatch: 'doc-filing.spec.ts', dependencies: ['auth'] },
     { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },
     { name: 'phases', testMatch: 'phases.spec.ts', dependencies: ['intake'] },
     // Release prep (docs and videos): its own owner, guest, runner (mock) and two local origins; needs only the shared stack.

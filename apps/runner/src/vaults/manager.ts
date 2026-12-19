@@ -8,6 +8,7 @@ import {
   VaultConfigureCommandSchema,
   type VaultMergeCommand,
   type VaultMoveCommand,
+  type VaultReadFileCommand,
   type VaultWriteCommand,
   type VaultWriteFileCommand,
 } from '@aom/shared';
@@ -32,6 +33,7 @@ import {
 } from './sync.ts';
 import {
   moveVaultFolder,
+  readVaultDocFile,
   type VaultMoveResult,
   VaultWriteError,
   vaultFileHasHash,
@@ -368,6 +370,27 @@ export class VaultManager {
       if (r.status === 'conflict') return { ...w, pushed: false, paused: true, conflict: r.files };
       if (r.status === 'error') throw new VaultWriteError(r.error);
       return { ...w, pushed: r.pushed, paused: false };
+    });
+  }
+
+  /** `vault.read_file`: one file of a `docs` folder of the vault clone, sent to the server's upload ticket. */
+  readFile(
+    cmd: VaultReadFileCommand,
+    send: (uploadId: string, bytes: Buffer) => Promise<unknown>,
+  ): Promise<{ size: number; sha256: string }> {
+    return this.serialize(cmd.vaultId, async () => {
+      const v = this.vault(cmd.vaultId);
+      if (!this.config || !v)
+        throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      const local = v.storage === 'local';
+      const dir = local ? this.localDir(cmd.vaultId) : this.dir(cmd.vaultId);
+      if (!local) {
+        this.adoptRepository(cmd.vaultId);
+        await ensureClone(dir, v.remoteUrl, {});
+      }
+      const bytes = await readVaultDocFile(dir, cmd.path, cmd.maxBytes);
+      await send(cmd.uploadId, bytes);
+      return { size: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
     });
   }
 

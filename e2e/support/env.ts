@@ -373,3 +373,10 @@ export const RECIPER = {
   name: 'E2E Reciper',
   password: 'reciper-password-12345',
 };
+
+/** Document filing spec: own user, own runner (mock), project DOC on the toy repo, the organization vault, a team with an architect. */
+export const DOCFILER = {
+  email: 'docfiler@e2e.test',
+  name: 'E2E Doc Filer',
+  password: 'docfiler-password-12345',
+};
