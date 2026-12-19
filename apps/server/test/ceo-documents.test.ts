@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
-import { VaultRemoveCommandSchema } from '@aom/shared';
+import { createHash, randomUUID } from 'node:crypto';
+import { streamId, VaultRemoveCommandSchema } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ORIGIN } from './helpers/app.ts';
-import { act, appoint, ceo, startCeoShift, wakeNow } from './helpers/ceo.ts';
+import { act, appoint, blockingQuestion, ceo, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
-import { createWorld, ok, type World } from './helpers/world.ts';
+import { seed } from './helpers/seed.ts';
+import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 /** GWP-322: Ada files documents and decides the team's filed documents under the policy 'document approval'. */
 let w: World;
@@ -232,5 +233,66 @@ describe('Ada files and decides documents', () => {
     const res = await act(r, shiftId, 'approve-doc', { doc: mine.id, verdict: 'approve', why: 'looks fine' });
     expect(res.result.status).toBe('refused');
     expect(res.result.message).toMatch(/never approved by Ada/);
+  });
+});
+
+describe('a filed document wakes Ada', () => {
+  const docWakes = (docId: string) =>
+    q(`SELECT * FROM ceo_wakes WHERE reason='document_filed' AND subject_id=$1`, [docId]);
+  /** A DocumentCreated as a card shift (origin agent, awaiting) or an owner upload (neither) records it. */
+  const created = (title: string, filed: boolean) => {
+    const docId = randomUUID();
+    return {
+      docId,
+      input: {
+        streamId: streamId.document(docId),
+        event: {
+          type: 'DocumentCreated',
+          payload: {
+            docId,
+            orgId,
+            projectId: w.projectId,
+            kind: 'prd',
+            title,
+            slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            createdBy: null,
+            sourceThreadIds: [],
+            ...(filed
+              ? {
+                  origin: 'agent',
+                  filedBy: { kind: 'agent', agentId: randomUUID(), agentName: 'Una', shiftId: null },
+                  approval: 'awaiting',
+                }
+              : {}),
+          },
+        },
+        actor: { kind: 'system' as const, id: null },
+        scope: { orgId, projectId: w.projectId, audience: 'project' as const },
+      },
+    };
+  };
+
+  it('queues a document_filed wake for a document a shift filed, and none for an owner upload', async () => {
+    await setMode('document.approve', 'recommend');
+    const mine = created('Owner notes', false);
+    const filed = created('Shift design', true);
+    await seed(w, [mine.input, filed.input]);
+    await until(async () => (await docWakes(filed.docId)).length > 0, 4000, 'document_filed wake');
+    const [wake] = await docWakes(filed.docId);
+    expect(wake).toMatchObject({ subject_kind: 'document', subject_label: 'Shift design' });
+    expect(await docWakes(mine.docId)).toHaveLength(0);
+  });
+
+  it('queues nothing while document approval is never', async () => {
+    await setMode('document.approve', 'never');
+    const filed = created('Shift notes', true);
+    const count = async () => Number((await q(`SELECT count(*) AS n FROM ceo_wakes`))[0]!.n);
+    const before = await count();
+    await seed(w, [filed.input]);
+    // The wake source handles events one at a time, in order: a later question's wake means the document was handled.
+    await blockingQuestion(w, { title: 'Which queue?' });
+    await until(async () => (await count()) > before, 4000, 'question wake');
+    expect(await docWakes(filed.docId)).toHaveLength(0);
+    await setMode('document.approve', 'recommend');
   });
 });
