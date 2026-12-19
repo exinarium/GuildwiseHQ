@@ -1,4 +1,26 @@
-import { defineConfig } from 'tsup';
+import { defineConfig, type Options } from 'tsup';
+
+type EsbuildPlugin = NonNullable<Options['esbuildPlugins']>[number];
+
+/**
+ * The review benchmark (benchmarks/review-defects) is a source-checkout tool: the shipped runner carries none of it and
+ * resolves nothing under benchmarks/ (the Guildwise Cloud workspace does not install that folder). Its single entry,
+ * review/benchmark/source-entry.ts, is replaced by a stub; load.ts turns the stub into a clear message.
+ */
+export const reviewBenchmarkSourceOnly: EsbuildPlugin = {
+  name: 'review-benchmark-source-only',
+  setup(build) {
+    build.onResolve({ filter: /^\.\/source-entry\.ts$/ }, (args) =>
+      /[\\/]review[\\/]benchmark[\\/]load\.ts$/.test(args.importer)
+        ? { path: 'review-benchmark', namespace: 'review-benchmark-source-only' }
+        : undefined,
+    );
+    build.onLoad({ filter: /.*/, namespace: 'review-benchmark-source-only' }, () => ({
+      contents: 'export const sourceOnly = true;',
+      loader: 'js',
+    }));
+  },
+};
 
 /**
  * Own-key and per-target runner builds (core DESIGN R27, R30): `scripts/package-runner.sh --pubkey <file.pub>` sets
@@ -10,7 +32,7 @@ if (buildPubkey && !/^RW[A-Za-z0-9+/]{54}$/.test(buildPubkey))
   throw new Error('AOM_RUNNER_BUILD_PUBKEY is not a minisign public key line (RW... of 56 characters)');
 
 const shared = {
-  format: ['esm'] as const,
+  format: ['esm' as const],
   outDir: 'dist',
   target: 'node22' as const,
   platform: 'node' as const,
@@ -20,6 +42,7 @@ const shared = {
   banner: {
     js: "import { createRequire as __aomCreateRequire } from 'node:module'; const require = __aomCreateRequire(import.meta.url);",
   },
+  esbuildPlugins: [reviewBenchmarkSourceOnly],
 };
 
 export default defineConfig([

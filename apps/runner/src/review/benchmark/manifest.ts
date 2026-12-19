@@ -1,13 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { DEFAULT_SET } from './default-set.ts';
 import { computeChecksum, loadManifest, type Manifest } from './set.ts';
 
-/** Where the set lives in the source tree, relative to the repository root. */
-export const DEFAULT_SET = 'benchmarks/review-defects';
+export { DEFAULT_SET };
 
 /**
  * The default set folder, independent of the working directory: walks up from each start (the working directory, then
- * this module's folder, which also works from the bundled dist) to the first folder holding `<DEFAULT_SET>/manifest.json`.
+ * this module's folder) to the first folder holding `<DEFAULT_SET>/manifest.json`.
  * Null when none is found.
  */
 export function findDefaultSet(starts: readonly string[]): string | null {
