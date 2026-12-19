@@ -172,6 +172,8 @@ describe('D1 part 3: push audit', () => {
     'git/git.ts': 'the app push tripwire reads the argv of a push it did not make',
     'forge/bitbucket.ts': 'an API field name',
     'shifts/supervisor.ts': 'the broker op name and plan; the push goes through brokerPushFromPrivate',
+    'review/benchmark/stage.ts':
+      'the benchmark staging: pushes the seed case only to its own local host.git (a bare repository created in the same function), never to a forge or project remote',
   };
 
   // a quoted `push` that starts a git argument list: `['push', ...]`, `'push', 'origin'`, `'push', '--delete'`
