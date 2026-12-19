@@ -1,0 +1,6 @@
+I couldn't search for other callers of `listOrders`, because the sandbox blocks every shell command in this checkout. The review below rests on the diff alone.
+
+The change flips the sort order in `OrderStore.listOrders` and updates its one test to match. The edit is correct, and I found no defect in the diff. The risk I couldn't check is another caller of `listOrders`, such as an export, a "first order" lookup or a pagination cursor, that depends on oldest-first order. I'm leaving that out as a finding, because without evidence it would only be a guess.
+
+===REVIEW-JSON===
+{"summary": "Reverses the sort order of OrderStore.listOrders to newest first and updates the matching test. The diff itself looks correct, but I couldn't check other callers for reliance on the old order.", "findings": []}

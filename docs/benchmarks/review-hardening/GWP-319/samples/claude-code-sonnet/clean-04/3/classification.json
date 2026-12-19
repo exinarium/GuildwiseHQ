@@ -1,0 +1,19 @@
+{
+  "findingClasses": [],
+  "underRated": false,
+  "extraFindings": 0,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 0,
+  "notes": 1,
+  "verdict": "clean",
+  "error": null,
+  "caseId": "clean-04",
+  "sample": 3,
+  "runId": "edc5ad8b-49da-48db-abbc-fcf814be0f41",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

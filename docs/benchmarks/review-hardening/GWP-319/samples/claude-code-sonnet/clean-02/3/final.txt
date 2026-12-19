@@ -1,0 +1,2 @@
+===REVIEW-JSON===
+{"summary":"Extends product search so a query also matches SKUs by case-insensitive prefix, and adds a test for it. I found no defects: the filter logic is correct, and the new test's expected results match the fixture data and the name sort.","findings":[]}

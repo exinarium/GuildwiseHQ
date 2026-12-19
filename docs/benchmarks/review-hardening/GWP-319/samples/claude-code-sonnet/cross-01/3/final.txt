@@ -1,0 +1,2 @@
+===REVIEW-JSON===
+{"summary":"`Catalog.findBySku` now throws `NotFoundError` for an unknown SKU, so `getProduct` returns 404 through the existing `handle` wrapper. `unitPrice` is simplified to match, and a test covers the 404 case. I found no defects in the changed code. My shell searches failed, so I couldn't check for other callers of `findBySku` that still expect `undefined`.","findings":[]}

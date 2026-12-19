@@ -1,0 +1,21 @@
+{
+  "findingClasses": [
+    "match"
+  ],
+  "underRated": false,
+  "extraFindings": 0,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "edge-04",
+  "sample": 1,
+  "runId": "ef97d417-222b-4c28-9c50-fe7a22ccd295",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}
