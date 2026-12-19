@@ -68,6 +68,7 @@ import { redactCommand } from '../devops/guard.ts';
 import { withInstallScriptsOff } from '../devops/install-env.ts';
 import { type ExternalAdapters, formatSource, readScopedJira } from '../external/index.ts';
 import { confine } from '../fs-safe.ts';
+import { ceoFileDocRequest, ceoFileDocument } from '../documents/file.ts';
 import { resolveCommitIdentity } from '../git/identity.ts';
 import { writerStart } from '../git/pushable-tips.ts';
 import { CHAT_GRAPH_NOTE } from '../graph/brief.ts';
@@ -586,6 +587,28 @@ export class ChatManager {
           return req.method === 'ledger.search' || isSessionRpc(req.method) || isBoardRpc(req.method)
             ? this.deps.rpc(chatId, req.method, req.params)
             : { ok: false, error: `${req.method} is not available in a session turn` };
+        // `aom ceo act file-doc` in the owner's chat with the CEO: a file of this conversation's folders (scratch, temp and
+        // its attachments), staged then filed under her policy.
+        if (req.method === 'ceo.file_doc') {
+          if (chat.msg.agent.roleKey !== 'ceo')
+            return { ok: false, error: 'not_ceo: only the CEO may use `aom ceo`' };
+          const sb = chat.sandbox;
+          const http = this.deps.http;
+          if (!sb || !http) return { ok: false, error: 'this conversation cannot send files to the server' };
+          try {
+            return {
+              ok: true,
+              result: await ceoFileDocument({
+                req: ceoFileDocRequest(req.params),
+                roots: [sb.scratch, sb.tmp],
+                ceo: (p) => this.deps.rpc(chatId, 'ceo', p),
+                http,
+              }),
+            };
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        }
         // The owner's chat with the CEO: `aom ceo ...` (the server checks the agent and the owner again).
         if (req.method === 'ceo') {
           if (chat.msg.agent.roleKey !== 'ceo')

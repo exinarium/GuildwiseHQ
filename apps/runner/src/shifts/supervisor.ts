@@ -219,7 +219,12 @@ import {
   SCAN_RPC_ALLOWED,
   shiftTexts,
 } from '../devops/requests.ts';
-import { docFileRequest, fileDocumentFromAgent } from '../documents/file.ts';
+import {
+  ceoFileDocRequest,
+  ceoFileDocument,
+  docFileRequest,
+  fileDocumentFromAgent,
+} from '../documents/file.ts';
 import { type ExternalAdapters, formatSource } from '../external/index.ts';
 import { checkFeedItemsFetched, FetchedUrls } from '../feeds/validation.ts';
 import { approvalDiff } from '../git/approval-diff.ts';
@@ -3520,6 +3525,12 @@ export class ShiftSupervisor {
         // The runner's own questions to the server about a delegate are not for the agent to ask.
         if (isDelegateServerRpc(req.method)) return { ok: false, error: `${req.method} is not available` };
         // `aom ceo ...` belongs to the CEO's own shifts (the server checks the agent again).
+        // `aom ceo act file-doc`: the CEO's file is read here (her scratch and temp folders only), then staged and filed.
+        if (req.method === 'ceo.file_doc') {
+          if (!(s.msg.kind === 'ceo' && s.msg.agent.roleKey === 'ceo'))
+            return { ok: false, error: 'not_ceo: only the CEO may use `aom ceo`' } as IpcRpcResponse;
+          return this.ceoFileDoc(s, req.params);
+        }
         if (req.method === 'ceo') {
           if (!(s.msg.kind === 'ceo' && s.msg.agent.roleKey === 'ceo'))
             return { ok: false, error: 'not_ceo: only the CEO may use `aom ceo`' } as IpcRpcResponse;
@@ -3714,6 +3725,27 @@ export class ShiftSupervisor {
           ),
         };
       return { ok: false, error: `${method} is not available in this task` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** `aom ceo act file-doc` in a CEO shift: a file of its scratch or temp folder, staged then filed under her policy. */
+  private async ceoFileDoc(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const http = this.deps.http;
+    if (!http) return { ok: false, error: 'this runner cannot reach the server for files' };
+    const sb = s.sandbox;
+    if (!sb) return { ok: false, error: 'this shift has no working directory' };
+    try {
+      return {
+        ok: true,
+        result: await ceoFileDocument({
+          req: ceoFileDocRequest(params),
+          roots: [sb.scratch, sb.tmp],
+          ceo: (p) => this.deps.rpc(s.msg.shiftId, 'ceo', p),
+          http,
+        }),
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
