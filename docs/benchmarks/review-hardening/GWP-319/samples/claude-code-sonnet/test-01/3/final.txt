@@ -1,0 +1,4 @@
+The code change is fine. The new test is the problem.
+
+===REVIEW-JSON===
+{"summary":"Adds a 50% cap on percentage discount codes in applyDiscount, with one new test.","findings":[{"path":"test/discounts.test.ts","line":29,"severity":"medium","title":"Cap test never exercises the cap","body":"The test 'caps percentage codes' uses a 20% code, which is below MAX_PERCENT, so it passes with or without the change. Add a case with a value above 50 (for example 80 on a subtotal of 1000, expecting 500) and a case at exactly 50, so a regression in the cap is caught."}]}

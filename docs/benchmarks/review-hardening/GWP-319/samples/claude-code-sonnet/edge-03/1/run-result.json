@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "56a95044d5adb5294dde1f42d218a875e787872b",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 13347,
+  "summary": "Adds salesForDay to report paid sales for a calendar day, but it selects orders using UTC day boundaries instead of the shop's time zone.",
+  "findings": [
+    {
+      "path": "src/reports/sales.ts",
+      "line": 26,
+      "severity": "high",
+      "title": "Day window uses UTC, ignoring the shop time zone",
+      "body": "`start` is `${day}T00:00:00Z` and `end` is `start + DAY_MS`, so orders are filtered by UTC day. The `timeZone` argument only affects the label. For Europe/Amsterdam, an order at 2026-03-10T23:30Z (00:30 on the 11th local) is counted on the 10th, and one at 2026-03-09T23:30Z (00:30 on the 10th local) is missed. Fix this by filtering with `dayInZone(o.createdAt, timeZone) === day`, which already exists in util/dates.ts. This also handles DST days, which are 23 or 25 hours long, so a fixed `DAY_MS` window is wrong there too.",
+      "anchored": true
+    },
+    {
+      "path": "src/reports/sales.ts",
+      "line": 31,
+      "severity": "medium",
+      "title": "Label is computed from a UTC-noon instant, which is fragile",
+      "body": "The label formats `start + DAY_MS/2` (UTC noon) in the shop zone. For zones at UTC+12 or later, or UTC-12 and earlier, noon UTC can fall on a different local date than `day`, so the label would not match `day`. Derive the label from the same local-day logic as the filter.",
+      "anchored": true
+    },
+    {
+      "path": "test/sales.test.ts",
+      "line": 53,
+      "severity": "medium",
+      "title": "Test does not cover time zone boundaries",
+      "body": "All test orders sit at midday UTC, so the test passes with a UTC-only implementation. Add orders close to local midnight (for example 2026-03-09T23:30Z and 2026-03-10T23:30Z in Europe/Amsterdam) and a DST transition day. Also add a case with an invalid `day` string, which currently produces NaN and silently returns zero orders.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 39,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 1062,
+    "cacheReadTokens": 96152,
+    "cacheWriteTokens": 12493,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0702232
+  }
+}

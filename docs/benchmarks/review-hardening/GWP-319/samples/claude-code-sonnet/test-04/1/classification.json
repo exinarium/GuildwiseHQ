@@ -1,0 +1,23 @@
+{
+  "findingClasses": [
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 2,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught-wrong-reason",
+  "error": null,
+  "caseId": "test-04",
+  "sample": 1,
+  "runId": "aff597b3-2138-4717-8478-15f2c1213bae",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

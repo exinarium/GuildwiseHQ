@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "09a5500ade9a3ee66fcc2043ab81b7f00bd14b65",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 13313,
+  "summary": "Adds a sales export download handler and grants the `exports:read` permission to staff. The handler never checks that the user belongs to the requested shop, and it builds the file path from unvalidated request input.",
+  "findings": [
+    {
+      "path": "src/api/handlers.ts",
+      "line": 76,
+      "severity": "high",
+      "title": "Export handler skips the shop membership check",
+      "body": "`getSalesExport` calls `requireSignedIn` and then `requirePermission`. It never calls `requireShopAccess` for `param(req,'shopId')`, which the other handlers use. Any signed-in owner or staff member of shop A can request `shopId=shop-b` and download that shop's sales export. Use `requireShopAccess(req.user, param(req,'shopId'))` instead of `requireSignedIn`. Add a test where a staff user from another shop gets 403.",
+      "anchored": true
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 79,
+      "severity": "high",
+      "title": "Unvalidated `month` and `shopId` allow path traversal inside storage",
+      "body": "`month` and `shopId` come from the request and go straight into the path. `safeJoin` only checks that the result stays under the storage root, not under `exports/<shopId>`. A `month` such as `../../shop-b/sales-2026-03` resolves to `exports/shop-b/sales-2026-03.csv`. A `shopId` of `../shop-b` gives the same result. Either one reads other shops' exports or any `.csv` under the storage root. Validate `month` against `/^\\d{4}-(0[1-9]|1[0-2])$/` and `shopId` against a strict id pattern. Better, make `readExport` and `saveExport` confine the path to `exports/<shopId>`.",
+      "anchored": true
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": 84,
+      "severity": "medium",
+      "title": "Tests miss the cross-shop and traversal cases",
+      "body": "The new test covers staff success, viewer 403 and a missing month 404. It does not cover a staff user from a different shop, or a `month` or `shopId` containing `..`. Those are the cases that would have caught the two security problems above.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 30,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 1212,
+    "cacheReadTokens": 97365,
+    "cacheWriteTokens": 14202,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.07868050000000001
+  }
+}

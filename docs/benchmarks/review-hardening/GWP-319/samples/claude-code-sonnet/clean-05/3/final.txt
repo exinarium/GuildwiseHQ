@@ -1,0 +1,6 @@
+I found no defects in this change. It adds `cartItemCount`, which sums line quantities. `addLine` validates quantities as positive integers and merges repeat SKUs into one line, so the sum is correct. The new test covers an empty cart and a merged-line case.
+
+I only read the diff and `src/orders/cart.ts`. I did not run the tests.
+
+===REVIEW-JSON===
+{"summary":"Adds a cartItemCount helper that sums line quantities, with a test. The implementation is correct given addLine's validation and line merging.","findings":[]}

@@ -1,0 +1,26 @@
+{
+  "outcome": "completed",
+  "headSha": "29cfc3c72274fb008f09c0573ca68500618ba234",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 20455,
+  "summary": "Grants the viewer role `orders:list` and `orders:read`, with tests. The list endpoint is safe, but the extra `orders:read` permission exposes full order records to viewers.",
+  "findings": [
+    {
+      "path": "src/accounts/permissions.ts",
+      "line": 9,
+      "severity": "medium",
+      "title": "Viewer gets orders:read, which is broader than the stated 'order list' access",
+      "body": "The title says viewers can read the order list, but this also gives them `orders:read`. `getOrder` in `src/api/handlers.ts` returns the entire order object. That includes `customerName` and any other customer or payment fields, and `listOrders` only returns id, status and total. Viewers could therefore see customer PII they could not see before. If viewers should only see the list, remove `orders:read` and drop the matching test assertions. If they should see order details too, say so explicitly and check that `getOrder` doesn't return fields that are too sensitive. Consider returning a trimmed order for viewers.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 12,
+  "usage": {
+    "inputTokens": 24,
+    "outputTokens": 1468,
+    "cacheReadTokens": 299102,
+    "cacheWriteTokens": 18287,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.11778619999999998
+  }
+}

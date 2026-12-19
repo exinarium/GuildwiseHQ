@@ -1,0 +1,8 @@
+The change looks correct and I found no defects. `searchProducts` now also matches SKUs by prefix, and the new tests agree with the code. I checked each assertion by reading the code and did not run the tests, because the sandbox blocked running commands in the checkout.
+
+- **`'tea-01'`:** it matches only `TEA-01`, so the result is `Green tea`.
+- **`' TEA-'`:** the query is trimmed and lowercased, so it matches both TEA SKUs. They sort by name as `Black tea` (`TEA-02`) then `Green tea` (`TEA-01`), which is the order the test expects.
+- **`'-01'`:** it matches no name and no SKU prefix, so the result is empty.
+
+===REVIEW-JSON===
+{"summary":"Extends product search to also match SKU prefixes (case-insensitive, trimmed query), with a new test covering prefix, case and non-prefix cases. The logic and tests are consistent.","findings":[]}
