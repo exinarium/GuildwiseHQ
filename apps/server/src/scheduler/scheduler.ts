@@ -3,6 +3,7 @@ import { cloudTick } from '../cloud/tick.ts';
 import { autoPublishDue } from '../commands/blog.ts';
 import { blogDigestTick } from '../commands/blog-digest.ts';
 import { evaluateAllBudgets } from '../commands/budgets.ts';
+import { sweepStagedDocumentFiles } from '../commands/document-filing.ts';
 import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
 import { sweepFormsOffline } from '../commands/forms-offline.ts';
@@ -218,6 +219,10 @@ export class Scheduler {
         .catch((err) => this.ctx.log.error({ err }, 'boardroom follow-ups failed'));
       await publishPendingDocuments(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'document publishing failed'),
+      );
+      // Ada's staged files: expired tickets and bytes, and bytes already filed, are deleted.
+      await sweepStagedDocumentFiles(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'staged document sweep failed'),
       );
       await weeklyBriefingTick(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'weekly briefing failed'),

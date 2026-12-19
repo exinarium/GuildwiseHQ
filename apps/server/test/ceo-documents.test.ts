@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { streamId, VaultRemoveCommandSchema } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sweepStagedDocumentFiles } from '../src/commands/document-filing.ts';
+import { unpublishDocument } from '../src/commands/documents.ts';
 import { ORIGIN } from './helpers/app.ts';
 import { act, appoint, blockingQuestion, ceo, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -87,8 +89,12 @@ async function adaFiles(title: string, text: string) {
     project: projectKey,
   });
   expect(res.ok, JSON.stringify(res)).toBe(true);
-  return res.result;
+  return { ...res.result, uploadId: begin.result.uploadId as string };
 }
+const stagedRows = async (uploadId: string) =>
+  (await q('SELECT count(*)::int AS n FROM document_staged_files WHERE upload_id=$1', [uploadId]))[0]!.n;
+const ticket = async (uploadId: string) =>
+  (await q('SELECT status FROM document_uploads WHERE id=$1', [uploadId]))[0]?.status;
 
 describe('the policy defaults', () => {
   it('document.file is decide and document.approve recommend, and reset restores them', async () => {
@@ -117,6 +123,9 @@ describe('Ada files and decides documents', () => {
     });
     expect(d.filedBy.via).toBe('ceo_shift');
     expect(d.content).toBe('# Plan\n\nFile this.\n');
+    // The bytes now live in the document: the staged copy is gone and the ticket is done.
+    expect(await stagedRows(res.uploadId)).toBe(0);
+    expect(await ticket(res.uploadId)).toBe('done');
   });
 
   it('a staged file is filed once; a secret is refused at the PUT with nothing staged', async () => {
@@ -233,6 +242,92 @@ describe('Ada files and decides documents', () => {
     const res = await act(r, shiftId, 'approve-doc', { doc: mine.id, verdict: 'approve', why: 'looks fine' });
     expect(res.result.status).toBe('refused');
     expect(res.result.message).toMatch(/never approved by Ada/);
+  });
+
+  it('a withdrawal still pending when the owner approves again never reaches the vault', async () => {
+    const res = await adaFiles('Ada roadmap', '# Roadmap\n');
+    const id = res.result.docId;
+    const ok1 = await act(
+      r,
+      shiftId,
+      'approve-doc',
+      { doc: id, verdict: 'approve', why: 'clear' },
+      { key: 'approve-roadmap' },
+    );
+    expect(ok1.result.status, JSON.stringify(ok1)).toBe('executed');
+    await ok(owner('POST', `/api/ceo/actions/${ok1.result.actionId}/undo`));
+    // As if no workstation could take the removal at the undo: it waits for the scheduler's retry.
+    await q(`UPDATE documents SET vault_remove_state='pending' WHERE id=$1`, [id]);
+    await ok(owner('POST', `/api/documents/${id}/approve`, {}));
+    expect(
+      (await q('SELECT vault_remove_state FROM documents WHERE id=$1', [id]))[0]!.vault_remove_state,
+    ).toBe('none');
+    // And a removal left pending on an approved document (an older row) is skipped, not sent.
+    await q(`UPDATE documents SET vault_remove_state='pending' WHERE id=$1`, [id]);
+    const removes = commands('vault.remove').length;
+    expect(await unpublishDocument(w.t.app.ctx, id)).toBe(false);
+    expect(commands('vault.remove').length).toBe(removes);
+  });
+});
+
+describe('the staged-file sweep', () => {
+  const begin = async (title: string, bytes: Buffer) => {
+    const b = await ceo(r, shiftId, {
+      op: 'file_doc_begin',
+      name: 'n.md',
+      size: bytes.byteLength,
+      sha256: sha(bytes),
+      title,
+      project: projectKey,
+    });
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    return b.result.uploadId as string;
+  };
+  const staged = async (title: string) => {
+    const bytes = Buffer.from(`# ${title}\n`);
+    const id = await begin(title, bytes);
+    expect((await put(id, bytes)).statusCode).toBe(200);
+    return id;
+  };
+
+  it('deletes expired tickets and bytes and bytes filed over a day ago, and keeps live ones', async () => {
+    const now = w.t.app.ctx.clock.now();
+    const past = new Date(now.getTime() - 60_000);
+    // A ticket whose bytes never came.
+    const open = await begin('Never sent', Buffer.from('# x\n'));
+    await q('UPDATE document_uploads SET expires_at=$2 WHERE id=$1', [open, past]);
+    // A staged file nobody filed within its 7 days.
+    const expired = await staged('Old staged');
+    await q('UPDATE document_staged_files SET expires_at=$2 WHERE upload_id=$1', [expired, past]);
+    // Bytes of a file filed two days ago (an older row the filing did not delete).
+    const used = await staged('Used staged');
+    await q(`UPDATE document_uploads SET status='done' WHERE id=$1`, [used]);
+    await q('UPDATE document_staged_files SET used_at=$2 WHERE upload_id=$1', [
+      used,
+      new Date(now.getTime() - 2 * 24 * 60 * 60_000),
+    ]);
+    // Live: an open ticket and a staged file still in time.
+    const liveOpen = await begin('Live open', Buffer.from('# y\n'));
+    const live = await staged('Live staged');
+
+    const out = await sweepStagedDocumentFiles(w.t.app.ctx);
+    expect(out.tickets).toBeGreaterThanOrEqual(2);
+    expect(out.files).toBeGreaterThanOrEqual(1);
+    expect(await ticket(open)).toBeUndefined();
+    expect(await ticket(expired)).toBeUndefined();
+    expect(await stagedRows(expired)).toBe(0);
+    expect(await stagedRows(used)).toBe(0);
+    expect(await ticket(used)).toBe('done');
+    expect(await ticket(liveOpen)).toBe('open');
+    expect(await ticket(live)).toBe('staged');
+    expect(await stagedRows(live)).toBe(1);
+    // The staged file the sweep removed cannot be filed any more.
+    const late = await act(r, shiftId, 'file-doc', {
+      staged: expired,
+      title: 'Old staged',
+      project: projectKey,
+    });
+    expect(late.result.status).toBe('refused');
   });
 });
 

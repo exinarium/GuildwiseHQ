@@ -64,7 +64,10 @@ export const documentProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE documents SET approval = $2, approval_by_kind = $3, approval_by_id = $4, approval_at = $5,
-              approval_reason = $6, approval_ceo_action_id = $7, updated_at = $5
+              approval_reason = $6, approval_ceo_action_id = $7, updated_at = $5,
+              -- Approved again before a withdrawal reached the vault: the new publish rewrites the same paths.
+              vault_remove_state = CASE WHEN $2 = 'approved' AND vault_remove_state = 'pending' THEN 'none'
+                                        ELSE vault_remove_state END
         WHERE id = $1`,
       [p.docId, p.decision, p.by.kind, p.by.id, e.createdAt, p.reason ?? null, p.ceoActionId ?? null],
     );

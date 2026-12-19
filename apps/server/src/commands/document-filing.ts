@@ -24,6 +24,31 @@ import type { RpcReply } from './intake.ts';
 const TICKET_MS = 10 * 60_000;
 /** How long Ada's staged file waits for her file-doc action (a recommendation the owner accepts later). */
 export const STAGED_MS = 7 * 24 * 60 * 60_000;
+/** A staged file already filed is kept this long at most (its bytes now live in the document). */
+const USED_KEEP_MS = 24 * 60 * 60_000;
+
+/**
+ * Housekeeping for Ada's uploads (scheduler tick): her tickets that never got their bytes or whose staged file expired
+ * are deleted (with the bytes), and so are staged bytes that expired or were filed more than a day ago.
+ */
+export async function sweepStagedDocumentFiles(ctx: Ctx): Promise<{ tickets: number; files: number }> {
+  const now = ctx.clock.now();
+  const tickets = await exec(
+    ctx.pool,
+    `DELETE FROM document_uploads u
+      WHERE u.purpose = 'ceo_file'
+        AND ((u.status = 'open' AND u.expires_at < $1)
+          OR (u.status = 'staged' AND NOT EXISTS (
+                SELECT 1 FROM document_staged_files s WHERE s.upload_id = u.id AND s.expires_at >= $1)))`,
+    [now],
+  );
+  const files = await exec(
+    ctx.pool,
+    `DELETE FROM document_staged_files WHERE expires_at < $1 OR used_at < $2`,
+    [now, new Date(now.getTime() - USED_KEEP_MS)],
+  );
+  return { tickets, files };
+}
 
 /** The card a shift works: a card shift's own card, or the card a DevOps request was filed for. */
 async function shiftCard(ctx: Ctx, shift: Row): Promise<Row | undefined> {

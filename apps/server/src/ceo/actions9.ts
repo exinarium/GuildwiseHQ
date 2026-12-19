@@ -71,7 +71,8 @@ const fileDoc: ActionDef<FileDocParams> = {
       const staged = await one(tx, 'SELECT data FROM document_staged_files WHERE upload_id=$1', [up.id]);
       if (!staged) throw conflict('not_staged', 'the staged file has no bytes: file it again');
       const r = await fileAgentDocumentIn(env.ctx, tx, up, Buffer.from(staged.data), { via });
-      await exec(tx, 'UPDATE document_staged_files SET used_at=$2 WHERE upload_id=$1', [up.id, env.now]);
+      // The bytes now live in the document: the staged copy goes (the ticket is done, so it cannot be filed again).
+      await exec(tx, 'DELETE FROM document_staged_files WHERE upload_id=$1', [up.id]);
       return r;
     });
     const url = documentUrl(env.ctx, out.id);

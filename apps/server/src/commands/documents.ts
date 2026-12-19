@@ -991,6 +991,8 @@ async function documentVaultId(db: Queryable, d: Row): Promise<string | undefine
 export async function unpublishDocument(ctx: Ctx, docId: string): Promise<boolean> {
   const d = await one(ctx.pool, 'SELECT * FROM documents WHERE id=$1', [docId]);
   if (!d || d.vault_remove_state !== 'pending') return false;
+  // Approved again since the undo: its publish rewrites the same paths, a late removal would delete the new copy.
+  if (d.status === 'approved' || d.status === 'handed_off' || d.approval === 'approved') return false;
   const vaultId = await documentVaultId(ctx.pool, d);
   if (!vaultId) return false;
   let folder: string | null = null;
