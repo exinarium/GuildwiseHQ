@@ -2714,6 +2714,38 @@ they share one total (below).
   no trigger, no run; a change outside the pack refuses the handoff; a generator that cannot run is only a progress line (the
   check then reports it). The writer brief asks the writer to run the generator before committing, so the pack normally lands
   in the docs commit.
+- **Guard tests (GWP-323).** Some test files check the whole codebase rather than the modules they import, so a related run
+  never selects them for a new page, a new file that pushes or a new CI trigger. They are listed in one table,
+  `HANDOFF_GUARDS` (`packages/shared/src/runs/handoff-guards.ts`): per guard its `name`, the `workspace` (a unit suite folder),
+  the `tests` (relative to the workspace), the `triggers` (repository-relative globs, picomatch with dot files), an `about`
+  line, an optional `fixIn` and an optional `timeoutMin` (default 3). The entries:
+
+  | Guard | Test file | Triggers |
+  |---|---|---|
+  | video-screens | `apps/web/src/test/video-screens.test.ts` | `apps/web/src/**`, `e2e/video/**` (fix in `e2e/video/screens.json`) |
+  | private-pushes | `apps/runner/test/private-pushes.test.ts` | `apps/runner/src/**` |
+  | mail-paths-from | `apps/server/test/mail-paths-from.test.ts` | `apps/server/src/**`, `apps/server/scripts/**` |
+  | ci-audit | `apps/server/test/ci-audit.test.ts` | `.github/**` |
+
+  `private-pushes-ops.test.ts` is not a guard: it drives real git repositories rather than scanning the code, and related
+  runs already select it. A guard exists in a repository only when all its test files do (`presentGuards`); another
+  repository gets none and no report line. Matching (`apps/runner/src/checks/guards.ts`) is on the card diff against its
+  base: added, modified and deleted files and both sides of a rename count (no "still exists" filter). A matched guard runs
+  in the confirmed unit suite of its workspace (else the deepest one containing it) with that suite's handoff command and
+  the guard file in place of `{files}`: the same toolchain, sandbox launch, test services and run id as a unit run. Guard
+  jobs run first in the unit group, inside the existing unit budget, and never go through the related-scope narrowing, so
+  they run when the related run was narrowed. They are judged like unit runs (row `guard <name>`, with counts; an
+  environment problem or a missing tool is could-not-run), plus: exit 0 with no test counted is an `error` (a wrong path
+  never passes through `--passWithNoTests`), and a failure lists the failing assertions (`FAIL <file> > <test>: <first
+  line>`). The refusal names the guard, its file, what it checks and the changed path that triggered it. When the role
+  defers (a builder) and may not edit the guard's `fixIn` (video-screens: `e2e/video/screens.json`), a failure is
+  `deferred`, owed by the tester; the tester's handoff runs it again and is refused while it fails. Guards run at a
+  builder's handoff (in its unit suites) and at a tester's (in `checks.guardSuites`, the repository's unit suites the server
+  sends a tester only for this; an older server sends none and the guards are skipped with "no unit suite"). The result
+  (`RunChecksResult.guards`) and one summary sentence, added to the handoff note and the refusal, list each guard as ran
+  (passed or failed, with counts) or skipped ("no changed path matched", "no unit suite"). No match: no job and no extra
+  time. At shift start the runner sets `checks.guards` in a builder's or tester's brief to the guards present, and the
+  shift prompt's "Checks on handoff" lists them. Adding a guard is one table entry and its unit test.
 - **Files the role may not edit.** Each finding's paths are classified with the guard's own scope (`guard.ts` `mayEdit`).
   A builder's findings only in E2E test content are `deferred`, owed by the tester: stored, shown to the reviewers, not
   blocking. Only when every finding was seen and matched to a file: an incomplete output (cut by the tool, a recursive run

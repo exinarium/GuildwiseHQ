@@ -9,7 +9,11 @@ import {
   CHECK_EVIDENCE_MAX,
   CHECKS_BUDGET_MS,
   type CheckEvidence,
+  type CheckStatus,
   checkStatusPasses,
+  GUARD_TIMEOUT_MIN,
+  guardTestPath,
+  type HandoffGuard,
   type IntegrationSuite,
   isSafeRelativeDir,
   UNIT_BUDGET_MS,
@@ -20,9 +24,17 @@ import type { TestServiceDecision } from '../sandbox/test-services.ts';
 import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
 import { assistantPackApplies, packAttribution } from './assistant-pack.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
+import { type GuardPlan, planGuards } from './guards.ts';
 import { narrowUnitRun, relatedScopeNote } from './related-scope.ts';
 import { runScheduled } from './schedule.ts';
-import { failingTestFiles, failureSeen, handoffUnitRuns, type UnitRun, unitCounts } from './units.ts';
+import {
+  failingTestFiles,
+  failingTests,
+  failureSeen,
+  handoffUnitRuns,
+  type UnitRun,
+  unitCounts,
+} from './units.ts';
 
 /** The most output of one check the runner keeps in memory (the rest is dropped and the result says so). */
 export const CHECK_OUTPUT_CAP = 2 * 1024 * 1024;
@@ -113,6 +125,22 @@ export interface RunChecksInput {
   scope?: CheckScope;
   /** The project runs the full unit suites after each merge: a narrowed run's note says so (absent: says nothing). */
   postMergeUnits?: boolean;
+  /**
+   * The unit suites the guard tests may run in (a builder: its units; a tester: the brief's `guardSuites`). Absent: no
+   * guard runs (and none is reported).
+   */
+  guardUnits?: readonly IntegrationSuite[];
+  /** Test seam: the guard table (production: `HANDOFF_GUARDS`). */
+  guardTable?: readonly HandoffGuard[];
+}
+
+/** What happened to one guard test of the repository at this handoff. */
+export interface GuardReport {
+  name: string;
+  ran: boolean;
+  status?: CheckStatus;
+  counts?: string;
+  skipped?: 'no_match' | 'no_suite';
 }
 
 export interface RunChecksResult {
@@ -131,6 +159,8 @@ export interface RunChecksResult {
   couldNotRun: Array<{ name: string; command: string; reason: string }>;
   /** The stop signal fired before the run finished: the result is no verdict (the conflict pre-move step drops it). */
   aborted?: true;
+  /** Every guard test the repository has: ran (with its verdict and counts) or skipped (and why). Empty without guards. */
+  guards: GuardReport[];
 }
 
 const slug = (s: string) =>
@@ -471,11 +501,51 @@ export function environmentProblem(
 const cmdText = (argv: readonly string[]): string => argv.join(' ').slice(0, 500);
 const LIST_MAX = 20;
 
-function refusalText(blocking: Array<{ ev: CheckEvidence; log: string }>, scope?: CheckScope): string {
+/** The refusal's line about a guard test: what it checks and why it ran. */
+function guardLine(plan: GuardPlan): string {
+  const g = plan.guard;
+  const files = g.tests.map((t) => guardTestPath(g, t)).join(', ');
+  const m = plan.matched ?? [];
+  const why = m.length
+    ? ` It ran because the card changed ${m[0]}${m.length > 1 ? ` (and ${m.length - 1} more)` : ''}.`
+    : '';
+  return `the guard "${g.name}" (${files}) checks the whole codebase, not only the files you changed: ${g.about}.${why}`;
+}
+
+/** The report's sentence about the guards: which ran and how, which were skipped and why ('' without guards). */
+export function guardSentence(guards: readonly GuardReport[]): string {
+  if (!guards.length) return '';
+  const ran = guards
+    .filter((g) => g.ran)
+    .map(
+      (g) =>
+        `${g.name} ${g.status === 'passed' ? 'passed' : g.status === 'deferred' ? 'failed (deferred)' : g.status}${g.counts ? ` (${g.counts})` : ''}`,
+    );
+  const noMatch = guards.filter((g) => g.skipped === 'no_match').map((g) => g.name);
+  const noSuite = guards.filter((g) => g.skipped === 'no_suite').map((g) => g.name);
+  const parts = [
+    ...ran,
+    ...(noMatch.length ? [`skipped, no changed path matched: ${noMatch.join(', ')}`] : []),
+    ...(noSuite.length ? [`skipped, no unit suite runs at handoff for it here: ${noSuite.join(', ')}`] : []),
+  ];
+  return `Guard tests: ${parts.join('; ')}.`;
+}
+
+function refusalText(
+  blocking: Array<{ ev: CheckEvidence; log: string; guard?: GuardPlan }>,
+  scope?: CheckScope,
+  guardText = '',
+): string {
   const parts: string[] = [];
-  for (const { ev, log } of blocking) {
+  for (const { ev, log, guard } of blocking) {
     const what = ev.kind === 'unit' ? 'the unit tests' : 'the check';
     const lines: string[] = [];
+    if (guard) {
+      lines.push(guardLine(guard));
+      const fixAt = guard.guard.fixIn ?? guard.matched?.[0];
+      if (fixAt && scope && !scope.defer && scope.reportHint && !scope.mayEdit(fixAt))
+        lines.push(`Only a ${scope.ownerOf(fixAt)} can fix ${fixAt}. ${scope.reportHint}`);
+    }
     if (ev.environment !== undefined) {
       lines.push(
         `${what} "${ev.name}" (\`${ev.command}\`) could not run: this is an environment problem on this workstation, not a failure in your code: ${ev.summary}.`,
@@ -525,6 +595,7 @@ function refusalText(blocking: Array<{ ev: CheckEvidence; log: string }>, scope?
       'Nothing was handed on.',
     ].join('\n'),
   );
+  if (guardText) parts.push(guardText);
   const text = parts.join('\n\n');
   return text.length <= REFUSAL_MAX
     ? text
@@ -566,6 +637,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   const logs: string[] = [];
   /** Parallel to `evidence`: why the job could not run, when it could not. */
   const notRuns: Array<string | undefined> = [];
+  /** Parallel to `evidence`: the guard test a row is for. */
+  const guardOf: Array<GuardPlan | undefined> = [];
   const sha8 = i.headSha.slice(0, 8);
   const exists = (rel: string) => existsSync(join(i.worktree, rel));
   try {
@@ -582,6 +655,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     narrowed?: UnitRun['narrowed'];
     /** The built-in assistant pack check (the generator's `--check`). */
     pack?: true;
+    /** A guard test (run whatever the related run selects, never narrowed). */
+    guard?: GuardPlan;
   }
   const checkJobs: Job[] = [...i.suites]
     .map((suite, ix) => ({ suite, ix }))
@@ -602,6 +677,25 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       pack: true,
     });
   const unitJobs: Job[] = [];
+  // guards first: a long related run can never leave them without budget; they never go through `narrowUnitRun`
+  const guardPlans = i.guardUnits
+    ? planGuards({
+        worktree: i.worktree,
+        changed: i.changedPaths,
+        units: i.guardUnits,
+        ...(i.guardTable ? { table: i.guardTable } : {}),
+      })
+    : [];
+  for (const plan of guardPlans) {
+    if (!plan.suite || !plan.argv) continue;
+    unitJobs.push({
+      suite: { ...plan.suite, name: `guard ${plan.guard.name}` },
+      kind: 'unit',
+      argv: plan.argv,
+      timeoutMin: plan.guard.timeoutMin ?? GUARD_TIMEOUT_MIN,
+      guard: plan,
+    });
+  }
   for (const u of i.units ?? []) {
     if (!u.handoffCmd?.length) {
       evidence.push({
@@ -619,6 +713,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       });
       logs.push('');
       notRuns.push(undefined);
+      guardOf.push(undefined);
     }
   }
   for (const r0 of handoffUnitRuns(i.units ?? [], i.changedPaths, exists)) {
@@ -634,9 +729,67 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     });
   }
 
+  /**
+   * A guard row's own rules on top of the unit verdict (it mutates the row and returns why it could not run): a run that
+   * counted no test is an error (a wrong path must never pass through `--passWithNoTests`); a failure lists the failing
+   * assertions; a failure whose fix is in a file the role may not edit is deferred to its owner when the role defers.
+   */
+  const judgeGuard = (
+    plan: GuardPlan,
+    ev: CheckEvidence,
+    output: string,
+    notRun: string | undefined,
+  ): string | undefined => {
+    const g = plan.guard;
+    if (ev.status === 'passed' && !unitCounts(output).tests?.total) {
+      ev.status = 'error';
+      ev.summary =
+        'the guard test file did not run (no tests counted): check the guard table and the test file';
+      ev.tail = lastLines(output);
+      return ev.summary;
+    }
+    if (ev.status !== 'failed') return notRun;
+    const prefix = ev.cwd && ev.cwd !== '.' ? `${ev.cwd.replace(/\/+$/, '')}/` : '';
+    const lines = failingTests(output, LIST_MAX).map((t) => {
+      const first = t.message
+        ?.split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l);
+      return `FAIL ${prefix}${t.file}${t.name ? ` > ${t.name}` : ''}${first ? `: ${first}` : ''}`.slice(
+        0,
+        300,
+      );
+    });
+    if (lines.length) {
+      ev.introduced = lines.slice(0, LIST_MAX);
+      ev.introducedCount = lines.length;
+    }
+    if (g.fixIn && i.scope?.defer && !i.scope.mayEdit(g.fixIn)) {
+      const owedBy = i.scope.ownerOf(g.fixIn);
+      ev.status = 'deferred';
+      ev.owed = ev.introduced.length ? ev.introduced : [`FAIL ${guardTestPath(g, g.tests[0] ?? '')}`];
+      ev.owedCount = ev.introducedCount ?? ev.owed.length;
+      ev.owedBy = owedBy;
+      ev.introduced = [];
+      delete ev.introducedCount;
+      ev.summary =
+        `${ev.summary}; owed by the ${owedBy}: the fix is in ${g.fixIn}, which you may not edit; does not block this handoff`.slice(
+          0,
+          500,
+        );
+    }
+    return notRun;
+  };
+
   const handoffMin = i.handoffBudgetMs ? Math.round(i.handoffBudgetMs / 60_000) : 0;
   /** What one job came to: its evidence row, its log file, and the cache key when the row may be cached. */
-  type JobRow = { ev: CheckEvidence; log: string; cacheKey?: string; notRun?: string };
+  type JobRow = {
+    ev: CheckEvidence;
+    log: string;
+    cacheKey?: string;
+    notRun?: string;
+    guard?: GuardPlan;
+  };
   type Group = { started: number; budget: number; deadlineCut: boolean };
   const runJob = async (job: Job, ix: number, group: Group): Promise<JobRow> => {
     const { budget, deadlineCut } = group;
@@ -801,6 +954,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           ...(env && !budgetCut ? { environment: (env.environment ?? 'test services').slice(0, 200) } : {}),
         };
         if (env || (verdict.noRun && verdict.status !== 'failed')) notRun = ev.summary.slice(0, 300);
+        if (job.guard) notRun = judgeGuard(job.guard, ev, output, notRun);
       } else {
         const attributed = job.pack
           ? packAttribution(output, changed)
@@ -906,10 +1060,11 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         notRun: (err instanceof Error ? err.message : String(err)).slice(0, 300),
       }),
     );
-    for (const r of rows) {
+    for (const [ix, r] of rows.entries()) {
       evidence.push(r.ev);
       logs.push(r.log);
       notRuns.push(r.notRun);
+      guardOf.push(jobs[ix]?.guard);
       if (r.cacheKey) i.cache?.set(r.cacheKey, { evidence: r.ev, log: r.log });
     }
   };
@@ -929,6 +1084,18 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     Math.max(1, i.concurrency ?? 1),
   );
 
+  const guards: GuardReport[] = guardPlans.map((plan) => {
+    const ix = guardOf.indexOf(plan);
+    if (ix < 0) return { name: plan.guard.name, ran: false, skipped: plan.skipped ?? 'no_match' };
+    const e = evidence[ix] as CheckEvidence;
+    // a unit row's summary holds its counts: "passed: <counts>" or "... (<counts>)"
+    const counts =
+      /\(((?:\d+ failed, \d+ passed of )?\d+ tests?(?: in \d+ files?)?)\)/.exec(e.summary)?.[1] ??
+      /^passed: (\d+ tests?(?: in \d+ files?)?)/.exec(e.summary)?.[1];
+    return { name: plan.guard.name, ran: true, status: e.status, ...(counts ? { counts } : {}) };
+  });
+  const guardText = guardSentence(guards);
+
   // the report holds at most CHECK_EVIDENCE_MAX entries (a project at both caps plus the pack check): blocking ones first
   if (evidence.length > CHECK_EVIDENCE_MAX) {
     const order = evidence
@@ -936,6 +1103,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         e,
         l: logs[ix] ?? '',
         n: notRuns[ix],
+        g: guardOf[ix],
         rank: checkStatusPasses(e.status) ? 1 : 0,
         ix,
       }))
@@ -945,6 +1113,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     evidence.splice(0, evidence.length, ...order.map((o) => o.e));
     logs.splice(0, logs.length, ...order.map((o) => o.l));
     notRuns.splice(0, notRuns.length, ...order.map((o) => o.n));
+    guardOf.splice(0, guardOf.length, ...order.map((o) => o.g));
   }
 
   const blockingIdx = evidence.flatMap((e, ix) => (checkStatusPasses(e.status) ? [] : [ix]));
@@ -956,8 +1125,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   });
   const refusal = blocking.length
     ? refusalText(
-        blockingIdx.map((ix) => ({ ev: evidence[ix] as CheckEvidence, log: logs[ix] ?? '' })),
+        blockingIdx.map((ix) => {
+          const g = guardOf[ix];
+          return { ev: evidence[ix] as CheckEvidence, log: logs[ix] ?? '', ...(g ? { guard: g } : {}) };
+        }),
         i.scope,
+        guardText,
       )
     : '';
   const bits = evidence.map((e) => {
@@ -974,13 +1147,14 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               ? `${n} not finished (no failures)`
               : `${n} ${e.status}`;
   });
-  const summary = bits.length ? `Checks: ${bits.join('; ')}.` : '';
+  const summary = [bits.length ? `Checks: ${bits.join('; ')}.` : '', guardText].filter(Boolean).join(' ');
   return {
     evidence,
     blocking,
     refusal,
     summary,
     couldNotRun,
+    guards,
     ...(i.signal?.aborted ? { aborted: true as const } : {}),
   };
 }
