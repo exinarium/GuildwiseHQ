@@ -131,6 +131,7 @@ const PATHS: Record<string, () => MailMessage> = {
   }),
   'org.invitation': () => site({ orgId: 'org-1' }),
   'workstation.notice': () => ({ to, subject: 'Your workstation needs you', text: 'text' }),
+  'installer.virtualization-guide': () => ({ to, subject: 'Turn on virtualization', text: 'text' }),
   'schedule.report': () => site({ orgId: 'org-1' }),
   'forms.secure-link': () => site({ orgId: 'org-1' }),
   'forms.secure-link-resend': () => site({ orgId: 'org-1' }),
