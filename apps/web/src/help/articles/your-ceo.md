@@ -27,6 +27,8 @@ On the **Ledger** you can give the CEO full power on one of your own standing or
 
 The **Authority** tab sets, for each kind of action, whether the CEO decides, recommends or never does it. Matters like production deploys, manual QA and budgets stay yours unless you delegate one (you confirm each). Billing, members, security and secrets are never delegated. Below a minimum confidence it recommends instead. Each limit shows its allowed range ("Actions per subject per day" is 1 to 200); actions you ask for in your own chat message do not count against that one, and a refusal names the limit, its value and CEO settings > Authority.
 
+Two rows cover documents. **File a document in a project's knowledge** (default decide) lets the CEO file a text or a file in a project's Documents, where it waits for approval. **Approve documents the team files** (default recommend) decides what she does with each document a shift or she filed: on recommend she puts her view and a one-line reason on the document and you approve or reject it; on decide she approves or rejects it herself, each one is in her daily report with **Undo**, and Undo takes the document out of the vault and back to awaiting approval. Documents you upload are never queued, recommended or approved by her.
+
 ## Questions from agents and escalation {#escalation}
 
 When an agent asks a blocking question, the system routes it. With an active CEO that can be reached, the question goes to the CEO and the BA is skipped. If the CEO cannot be reached (its workstation is offline, or you paused it), the question goes to your desk. Without an active CEO, it goes to the BA, then to your desk. A question raised on a card may first go to the card's previous holder or a senior of the same role.

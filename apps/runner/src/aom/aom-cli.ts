@@ -138,7 +138,8 @@ const takesInlineJson = (verb: string | undefined, argv: string[]): boolean =>
   (verb === 'card' && (argv[0] === 'create' || argv[0] === 'update')) || verb === 'org';
 
 /** Flags that are switches for other verbs but take a value for this one (`aom doc file --tags a,b`; `aom git push --tags` stays a switch). */
-const takesValue = (verb: string | undefined, key: string): boolean => verb === 'doc' && key === 'tags';
+const takesValue = (verb: string | undefined, key: string): boolean =>
+  (verb === 'doc' || verb === 'ceo') && key === 'tags';
 
 /** What `aom sudo` answers since 1.10.0. */
 export const SUDO_REMOVED =
@@ -1375,6 +1376,31 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
     case 'act': {
       const action = args[0];
       if (!action) throw new UsageError(CEO_USAGE);
+      // `act file-doc --file <path>`: the runner reads and stages the file, then runs the action (ceo.file_doc).
+      if (action === 'file-doc') {
+        const file = one(p, 'file');
+        const title = one(p, 'title')?.trim();
+        if (!file || !title)
+          throw new UsageError(
+            'usage: aom ceo act file-doc --file <path> --title "<title>" [--tags a,b] [--card REF | --project KEY] --reason "<why>" --confidence <0-1>',
+          );
+        const tags = (one(p, 'tags') ?? '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+        const r = (await rpc(ctx, 'ceo.file_doc', {
+          path: resolvePath(file),
+          title,
+          tags,
+          ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
+          ...(one(p, 'project') ? { project: one(p, 'project') } : {}),
+          ...ceoReasoned(p),
+          ...(one(p, 'key') ? { key: one(p, 'key') } : {}),
+          dryRun: has(p, 'dry-run'),
+        })) as { status?: string };
+        ceoPrint(ctx, p, r);
+        return r.status === 'refused' ? 1 : 0;
+      }
       const r = (await rpc(ctx, 'ceo', {
         op: 'act',
         action,

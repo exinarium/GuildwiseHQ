@@ -430,6 +430,7 @@ export async function runAction(
     const params = parsed.data as Record<string, unknown>;
     const call = { ...rpc, params };
     env.evidence = rpc.evidence;
+    env.confidence = rpc.confidence;
     callCtx = { call, prepared: undefined };
     const prepared = await def.prepare(env, params);
     callCtx.prepared = prepared;
@@ -490,6 +491,15 @@ export async function runAction(
         actionId: env.actionId,
         message: `Refused: ${verdict.reason}.`,
       };
+    }
+
+    if (verdict.verdict === 'recommend' && def.recommend) {
+      const own = await def.recommend(env, params, prepared, verdict);
+      await ctx.store.append([
+        auditEvent(env, origin, eff, call, prepared, 'recommended', verdict, key),
+        ...own.events,
+      ]);
+      return { status: 'recommended', mode: 'recommended', actionId: env.actionId, message: own.message };
     }
 
     if (verdict.verdict === 'recommend') {

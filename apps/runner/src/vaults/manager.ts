@@ -9,6 +9,7 @@ import {
   type VaultMergeCommand,
   type VaultMoveCommand,
   type VaultReadFileCommand,
+  type VaultRemoveCommand,
   type VaultWriteCommand,
   type VaultWriteFileCommand,
 } from '@aom/shared';
@@ -34,6 +35,7 @@ import {
 import {
   moveVaultFolder,
   readVaultDocFile,
+  removeVaultDocFiles,
   type VaultMoveResult,
   VaultWriteError,
   vaultFileHasHash,
@@ -391,6 +393,34 @@ export class VaultManager {
       const bytes = await readVaultDocFile(dir, cmd.path, cmd.maxBytes);
       await send(cmd.uploadId, bytes);
       return { size: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
+    });
+  }
+
+  /** `vault.remove`: a withdrawn document and its stub leave a `docs` folder in one commit, then the vault is pushed. */
+  remove(cmd: VaultRemoveCommand): Promise<{ removed: string[]; pushed: boolean; paused: boolean }> {
+    return this.serialize(cmd.vaultId, async () => {
+      const cfg = this.config;
+      const v = this.vault(cmd.vaultId);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      const local = v.storage === 'local';
+      const dir = local ? this.localDir(cmd.vaultId) : this.dir(cmd.vaultId);
+      if (!local) {
+        this.adoptRepository(cmd.vaultId);
+        await ensureClone(dir, v.remoteUrl, {});
+      }
+      const w = await removeVaultDocFiles(dir, cmd, { commit: !local });
+      if (local || !cmd.push || !w.committed) return { removed: w.removed, pushed: false, paused: false };
+      if (this.paused.has(cmd.vaultId)) return { removed: w.removed, pushed: false, paused: true };
+      const r = await syncVault({
+        dir,
+        remoteUrl: v.remoteUrl,
+        identity: cfg.identity,
+        workstationName: cfg.workstationName,
+      });
+      this.afterSync(cmd.vaultId, r);
+      if (r.status === 'conflict') return { removed: w.removed, pushed: false, paused: true };
+      if (r.status === 'error') throw new VaultWriteError(r.error);
+      return { removed: w.removed, pushed: r.pushed, paused: false };
     });
   }
 

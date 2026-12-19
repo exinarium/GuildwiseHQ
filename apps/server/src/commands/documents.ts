@@ -29,6 +29,7 @@ import {
   safeAttachmentName,
   streamId,
   stripFrontMatter,
+  VAULT_REMOVE_CAPABILITY,
 } from '@aom/shared';
 import type { Who } from '../auth/org-context.ts';
 import { loadVisibleProject, visibleProjectIds } from '../authz/scope.ts';
@@ -38,7 +39,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, HttpError, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { orgScope, projectScope, userActor } from './common.ts';
-import { enqueueVaultFileWrite, enqueueVaultWrite, vaultWriteTarget } from './vaults.ts';
+import { enqueueVaultFileWrite, enqueueVaultRemove, enqueueVaultWrite, vaultWriteTarget } from './vaults.ts';
 
 export function documentDto(r: Row): DocumentDto {
   return {
@@ -86,6 +87,7 @@ function provenanceDto(r: Row): Partial<DocumentDto> {
             agentId: r.filed_by_agent_id,
             name: r.filed_by_agent_name ?? '',
             shiftId: r.filed_shift_id ?? null,
+            ...(r.filed_via ? { via: r.filed_via } : {}),
           },
         }
       : {}),
@@ -105,9 +107,22 @@ function provenanceDto(r: Row): Partial<DocumentDto> {
               : {}),
             ...(r.approval_at ? { at: iso(r.approval_at) as string } : {}),
             ...(r.approval_reason ? { reason: r.approval_reason } : {}),
+            ...(r.approval_ceo_action_id ? { ceoActionId: r.approval_ceo_action_id } : {}),
           },
         }
       : {}),
+    ...(r.ceo_recommendation
+      ? {
+          ceoRecommendation: {
+            verdict: r.ceo_recommendation.verdict,
+            why: r.ceo_recommendation.why,
+            confidence: Number(r.ceo_recommendation.confidence),
+            agentName: r.ceo_recommendation.agentName ?? null,
+            at: iso(r.ceo_recommendation.at) as string,
+          },
+        }
+      : {}),
+    ...(r.owner_decides ? { ownerDecides: true as const } : {}),
   };
 }
 
@@ -769,6 +784,8 @@ export async function decideDocumentApproval(
   docId: string,
   decision: 'approved' | 'rejected',
   text?: string,
+  /** Ada under policy decide (`who` is then the owner she acts for): the agent decides, the CEO action names it. */
+  as?: { by: { kind: 'agent'; id: string }; ceoActionId: string; extra?: AppendInput[] },
 ): Promise<DocumentWithContentDto> {
   assertManager(who);
   await withAppendTx(ctx.pool, async (tx) => {
@@ -776,8 +793,10 @@ export async function decideDocumentApproval(
     if (d.approval !== 'awaiting')
       throw conflict('not_awaiting', 'this document is not waiting for approval');
     if (d.status !== 'in_review') throw conflict('invalid_transition', 'this document is not in review');
+    if (as && (d.origin !== 'agent' || d.owner_decides))
+      throw conflict('owner_decides', 'only the owner decides this document');
     const scope = scopeOf(d as never);
-    const actor = userActor(who.userId);
+    const actor = as ? { kind: 'agent' as const, id: as.by.id } : userActor(who.userId);
     const note = text?.trim().slice(0, 500) || undefined;
     await ctx.store.append(
       [
@@ -788,8 +807,9 @@ export async function decideDocumentApproval(
             payload: {
               docId,
               decision,
-              by: { kind: 'user', id: who.userId },
+              by: as ? as.by : { kind: 'user', id: who.userId },
               ...(decision === 'rejected' && note ? { reason: note } : {}),
+              ...(as ? { ceoActionId: as.ceoActionId } : {}),
             },
           },
           actor,
@@ -804,13 +824,14 @@ export async function decideDocumentApproval(
               from: 'in_review',
               to: decision === 'approved' ? 'approved' : 'archived',
               version: d.current_version,
-              by: who.userId,
+              by: as ? null : who.userId,
               ...(note ? { note } : {}),
             },
           },
           actor,
           scope,
         },
+        ...(as?.extra ?? []),
       ],
       { tx },
     );
@@ -940,8 +961,86 @@ export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishR
   return { queued: true, path, workstationId: r.workstationId };
 }
 
+/** Whether the workstation that would remove a document's vault copy can (`vault.remove`), or none is chosen yet. */
+export async function vaultRemovalPossible(db: Queryable, d: Row): Promise<boolean> {
+  const vaultId = await documentVaultId(db, d);
+  if (!vaultId) return true;
+  const target = await vaultWriteTarget(db, vaultId);
+  if ('reason' in target) return true;
+  const caps = await one(db, 'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1', [
+    target.workstationId,
+  ]);
+  return ((caps?.capabilities as string[] | undefined) ?? []).includes(VAULT_REMOVE_CAPABILITY);
+}
+
+async function documentVaultId(db: Queryable, d: Row): Promise<string | undefined> {
+  if (d.vault_id) return d.vault_id as string;
+  if (d.project_id) {
+    const v = await one(db, 'SELECT id FROM vaults WHERE project_id=$1', [d.project_id]);
+    if (v) return v.id as string;
+  }
+  return (
+    await one(db, `SELECT id FROM vaults WHERE org_id=$1 AND kind='org' AND project_id IS NULL`, [d.org_id])
+  )?.id;
+}
+
+/**
+ * Takes a withdrawn document (the owner undid Ada's approval) out of the vault: a `vault.remove` of the same paths
+ * `publishDocument` wrote. With no workstation it stays `pending` and `publishPendingDocuments` retries it.
+ */
+export async function unpublishDocument(ctx: Ctx, docId: string): Promise<boolean> {
+  const d = await one(ctx.pool, 'SELECT * FROM documents WHERE id=$1', [docId]);
+  if (!d || d.vault_remove_state !== 'pending') return false;
+  // Approved again since the undo: its publish rewrites the same paths, a late removal would delete the new copy.
+  if (d.status === 'approved' || d.status === 'handed_off' || d.approval === 'approved') return false;
+  const vaultId = await documentVaultId(ctx.pool, d);
+  if (!vaultId) return false;
+  let folder: string | null = null;
+  if (d.project_id) {
+    const p = await one(ctx.pool, 'SELECT key, vault_folder, vault_dir FROM projects WHERE id=$1', [
+      d.project_id,
+    ]);
+    if (p) folder = projectVaultFolder({ key: p.key, vaultFolder: p.vault_folder, vaultDir: p.vault_dir });
+  }
+  const ext = d.file_name ? attachmentExtension(d.file_name) : null;
+  const paths = documentPaths(
+    { slug: d.slug, ext, vaultPathFixed: d.vault_path_fixed, fileVaultPathFixed: d.file_vault_path_fixed },
+    folder,
+  );
+  const remove = [paths.path, ...(d.file_name && paths.filePath ? [paths.filePath] : [])];
+  const target = await vaultWriteTarget(ctx.pool, vaultId);
+  if ('reason' in target) return false;
+  const commandId = await enqueueVaultRemove(
+    ctx.pool,
+    vaultId,
+    { paths: remove, commitMessage: `docs: withdraw ${d.title.replace(/\s+/g, ' ').slice(0, 60)}` },
+    target,
+  );
+  await ctx.store.append([
+    {
+      streamId: streamId.document(docId),
+      event: {
+        type: 'DocumentVaultRemovalQueued',
+        payload: { docId, paths: remove, vaultId, workstationId: target.workstationId, commandId },
+      },
+      actor: { kind: 'system', id: null },
+      scope: scopeOf(d as never),
+    },
+  ]);
+  await ctx.services.gateway.deliverPending(target.workstationId);
+  return true;
+}
+
 /** Retries the vault copy of every approved document that is still waiting for a vault or a workstation. */
 export async function publishPendingDocuments(ctx: Ctx): Promise<number> {
+  const withdrawn = await rows(
+    ctx.pool,
+    `SELECT id FROM documents WHERE vault_remove_state='pending' ORDER BY updated_at LIMIT 50`,
+  );
+  for (const d of withdrawn)
+    await unpublishDocument(ctx, d.id).catch((err) =>
+      ctx.log.warn({ err, docId: d.id }, 'document vault removal retry failed'),
+    );
   const pending = await rows(
     ctx.pool,
     `SELECT id FROM documents WHERE publish_state='pending' AND status IN ('approved','handed_off')

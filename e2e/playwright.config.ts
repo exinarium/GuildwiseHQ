@@ -70,6 +70,7 @@ const config = defineConfig({
     // No "post as" app on TOY: the builder commits keep today's identity and no credential lands in git config or logs.
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
     { name: 'ceo-chat', testMatch: 'ceo-chat.spec.ts', dependencies: ['chat'] },
+    { name: 'ceo-document-policy', testMatch: 'ceo-document-policy.spec.ts', dependencies: ['ceo-chat'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },

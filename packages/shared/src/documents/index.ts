@@ -287,7 +287,14 @@ export const DocumentDtoSchema = z.object({
   /** The fields below are present only when set: an authored or uploaded document's response is what it always was. */
   origin: z.enum(['agent', 'adopted']).optional(),
   filedBy: z
-    .object({ kind: z.literal('agent'), agentId: z.uuid(), name: z.string(), shiftId: z.uuid().nullable() })
+    .object({
+      kind: z.literal('agent'),
+      agentId: z.uuid(),
+      name: z.string(),
+      shiftId: z.uuid().nullable(),
+      /** Filed by Ada: from her chat or a background shift. */
+      via: z.enum(['ceo_chat', 'ceo_shift']).optional(),
+    })
     .optional(),
   card: z.object({ id: z.uuid(), ref: z.string() }).optional(),
   approval: z
@@ -296,8 +303,22 @@ export const DocumentDtoSchema = z.object({
       by: z.object({ kind: z.enum(['user', 'agent']), id: z.uuid(), name: z.string().nullable() }).optional(),
       at: z.iso.datetime().optional(),
       reason: z.string().optional(),
+      /** Ada decided it under policy decide: the action the owner's Undo takes back. */
+      ceoActionId: z.uuid().optional(),
     })
     .optional(),
+  /** Ada's recommendation on a document waiting for approval (policy recommend). */
+  ceoRecommendation: z
+    .object({
+      verdict: z.enum(['approve', 'reject']),
+      why: z.string(),
+      confidence: z.number(),
+      agentName: z.string().nullable(),
+      at: z.iso.datetime(),
+    })
+    .optional(),
+  /** The owner took Ada's decision back: only the owner decides this document now. */
+  ownerDecides: z.literal(true).optional(),
 });
 export type DocumentDto = z.infer<typeof DocumentDtoSchema>;
 

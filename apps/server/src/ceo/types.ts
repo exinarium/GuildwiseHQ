@@ -1,7 +1,8 @@
-import type { ActionClass, CeoInverse, OwnerReservedKey } from '@aom/shared';
+import type { ActionClass, CeoInverse, OwnerReservedKey, PolicyVerdict } from '@aom/shared';
 import type { z } from 'zod';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
+import type { AppendInput } from '../eventstore/types.ts';
 import type { CeoState } from './state.ts';
 
 /** Everything an action adapter needs. `owner` is the principal whose rights the CEO borrows (the org Owner). */
@@ -16,6 +17,8 @@ export interface ActionEnv {
   now: Date;
   /** Evidence ids the call cites (set by the engine before `prepare`). */
   evidence: string[];
+  /** The confidence the call carried (set by the engine before `prepare`). */
+  confidence?: number | undefined;
   /** The wake batch or chat thread the action belongs to. */
   batchId?: string | undefined;
   chatThreadId?: string | undefined;
@@ -70,4 +73,14 @@ export interface ActionDef<P = any> {
   prepare(env: ActionEnv, p: P): Promise<Prepared>;
   /** Writes through the existing command functions, each in its own transaction (they take the append lock themselves). */
   execute(env: ActionEnv, p: P, prepared: Prepared): Promise<Executed>;
+  /**
+   * Replaces the Desk recommendation: the recommendation is recorded on the subject itself (never an inline card, never a
+   * Desk item), so there is no accept path that could later run the action.
+   */
+  recommend?(
+    env: ActionEnv,
+    p: P,
+    prepared: Prepared,
+    verdict: PolicyVerdict,
+  ): Promise<{ events: AppendInput[]; message: string }>;
 }

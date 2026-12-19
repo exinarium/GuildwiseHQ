@@ -149,6 +149,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  VAULT_REMOVE_CAPABILITY,
   type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
@@ -3075,6 +3076,7 @@ export class Runner {
         // "Scan with DevOps": `aom setup propose` and a read-only scan brief (docs/design/deploy-run-ux-design.md section 5).
         SETUP_SCAN_CAPABILITY,
         LOCAL_VAULT_CAPABILITY,
+        VAULT_REMOVE_CAPABILITY,
         CLAUDE_ACCOUNTS_CAPABILITY,
         // Named accounts of Codex, the Gemini CLI and the provider keys; "Make main" (`provider.account.promote`).
         PROVIDER_ACCOUNTS_CAPABILITY,
@@ -6141,6 +6143,9 @@ export class Runner {
             this.serverHttp.uploadDocument(id, bytes),
           ),
         );
+      } else if (command === 'vault.remove') {
+        // The owner undid an approval: the document and its stub leave the vault's docs folder.
+        done(true, await this.vaults.remove(CommandPayloadSchemas['vault.remove'].parse(payload)));
       } else if (command === 'vault.move') {
         done(true, await this.vaults.move(CommandPayloadSchemas['vault.move'].parse(payload)));
       } else if (command === 'vault.merge') {

@@ -3,7 +3,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { isProjectPaused } from '../dispatcher/project-hold.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
-import { ceoActive } from './state.ts';
+import { ceoActive, loadCeo } from './state.ts';
 
 /** The refs of the children a split card was replaced by, and the card's own label. */
 async function splitWakeDetail(
@@ -179,6 +179,10 @@ export function registerCeoWakes(ctx: Ctx): () => void {
       type === 'CardCancelled' ||
       type === 'DevOpsRequestCompleted' ||
       type === 'QuestionAnswered' ||
+      // A document a shift filed waits for approval: the CEO gives her verdict (policy 'document approval').
+      (type === 'DocumentCreated' &&
+        (e.event as any).payload.origin === 'agent' &&
+        (e.event as any).payload.approval === 'awaiting') ||
       // A flagged bug waits as a draft until someone specifies it: the CEO decides (docs/design/ceo-front-door.md 2.4).
       (type === 'CardCreated' &&
         (e.event as any).payload.cardType === 'bug' &&
@@ -299,6 +303,27 @@ export function registerCeoWakes(ctx: Ctx): () => void {
             subjectId: p.agentId,
             subjectLabel: a.name,
             eventSeq: e.seq,
+          },
+          now,
+        );
+        break;
+      }
+      case 'DocumentCreated': {
+        const st = await loadCeo(ctx.pool, orgId);
+        if (st?.policy.classes['document.approve']?.mode === 'never') return;
+        await enqueueWake(
+          ctx.pool,
+          orgId,
+          {
+            reason: 'document_filed',
+            urgency: 'normal',
+            subjectKind: 'document',
+            subjectId: p.docId,
+            subjectLabel: p.title,
+            detail: { projectId: p.projectId, card: p.card?.ref },
+            eventSeq: e.seq,
+            untrusted: true,
+            dedupe: { key: `doc:${p.docId}`, state: 'awaiting' },
           },
           now,
         );

@@ -52,6 +52,8 @@ export const ACTION_CLASSES = [
   'message.agent',
   'notify.owner',
   'memory.write',
+  'document.file',
+  'document.approve',
 ] as const;
 export const ActionClass = z.enum(ACTION_CLASSES);
 export type ActionClass = z.infer<typeof ActionClass>;
@@ -107,6 +109,8 @@ export const CLASS_LABEL: Record<ActionClass, string> = {
   'message.agent': 'Message an agent',
   'notify.owner': 'Notify the owner',
   'memory.write': 'Remember an owner rule',
+  'document.file': "File a document in a project's knowledge (vault)",
+  'document.approve': 'Approve documents the team files',
 };
 
 /** Owner-reserved: always `recommend` unless delegated per key. A delegation names the risk and is confirmed. */
@@ -292,6 +296,8 @@ export const DEFAULT_CEO_POLICY: CeoPolicy = {
     'message.agent': decide,
     'notify.owner': decide,
     'memory.write': decide,
+    'document.file': decide,
+    'document.approve': recommend,
   },
   desk: {
     'question:*': 'decide',

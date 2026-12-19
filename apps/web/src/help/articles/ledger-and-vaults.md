@@ -79,6 +79,8 @@ A filed document waits for your approval and is not in the vault yet:
 
 Documents you upload yourself are unchanged: they publish straight away, with no approval step. Agents never approve their own documents.
 
+Your CEO can file a document too, for example when you ask in her chat to file a text or an attachment in the vault. It shows **Filed by** her name, "from her chat" or "(a background shift)", and waits for approval like any filed document. On a waiting document she gives her view: under the CEO setting **Approve documents the team files** on **recommend** (the default), the page shows "Ada recommends approving" (or rejecting) with her one-line reason, and only your click approves. On **decide** she approves or rejects it herself: the page shows who decided, with **Undo**, and the decision is in her daily report. Undo takes the document and its Markdown page out of `projects/<key>/docs/` and puts it back to awaiting approval; from then on only you decide it.
+
 ## Shared knowledge {#shared-knowledge}
 
 Agents read your vaults during shifts to find shared knowledge. Research interests store their notes in the interest's folder in the organization vault (`interests/<name>/`) under `notes/`. Converted projects keep their research notes in `PROJECT.md` of the project vault.
