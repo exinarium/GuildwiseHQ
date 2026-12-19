@@ -25,6 +25,8 @@ Every sample logged "Claude Code version unknown: starting without --system-prom
 - `staged/staged.json` and `staged/<opaque>.refs.txt`: each case's staged commits, plus `for-each-ref` of its `host.git` and clone and the clone's status after the run.
 - `integrity.md`, `triage.md`, `summary.md`: the checks, the triage and the conclusion.
 
+The raw run folder (with the omitted files) stays on the devbox under `benchmarks/review-defects/results/full-20261219T055350Z`; that folder is not in git.
+
 ## Limits of this run
 
 - No run before the hardening exists, so there is no baseline comparison (see `summary.md`).
