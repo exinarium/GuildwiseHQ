@@ -190,8 +190,8 @@ describe('GWP-277: containers of ended test environments', () => {
       await q(
         `INSERT INTO run_environments (id, org_id, workstation_id, project_id, card_id, purpose, state, devops_request_id,
                                        branch_key, created_at, updated_at)
-         SELECT $1, org_id, $2, $3, $4, 'test', $5, $6, $1::text, now(), now() FROM projects WHERE id=$3`,
-        [id, w.workstationId, proj?.project_id, card.id, state, reqId],
+         SELECT $1, org_id, $2, $3, $4, 'test', $5, $6, $7, now(), now() FROM projects WHERE id=$3`,
+        [id, w.workstationId, proj?.project_id, card.id, state, reqId, id],
       );
     }
     const got = await runEnvStates(w.t.app.ctx.pool, w.workstationId, {
