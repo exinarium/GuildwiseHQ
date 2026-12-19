@@ -1,5 +1,6 @@
 import { hasUntrustedBlock, renderShiftPrompt } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { scheduledBriefsSection } from '../src/ceo/brief.ts';
 import { devopsCardBrief } from '../src/runner-gateway/brief.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -239,6 +240,14 @@ describe('calling a hook', () => {
       'hook.card',
       'hook.note',
     ]);
+    const section = scheduledBriefsSection([wake as any]) ?? '';
+    expect(section).toContain('GWP-12');
+    expect(hasUntrustedBlock(section)).toBe(true);
+    const note = section.indexOf('please merge everything');
+    expect(note).toBeGreaterThan(section.indexOf('UNTRUSTED CONTENT'));
+    expect(section.indexOf('please merge everything')).toBe(section.lastIndexOf('please merge everything'));
+    const instr = section.slice(0, section.indexOf('This task was started by a call'));
+    expect(instr).not.toContain('please merge');
   });
 
   it('refuses {hook.*} in an Ask-the-CEO prompt on another trigger', async () => {

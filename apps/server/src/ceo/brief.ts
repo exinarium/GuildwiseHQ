@@ -157,7 +157,7 @@ function capBrief(text: string): string {
  * The schedules that asked the CEO for something (a schedule's `ba_task` action became a `scheduled_brief` wake): the
  * instructions are the manager's own words, so they are instructions, not data. Read-only work; the answer is delivered as a notice.
  */
-function scheduledBriefsSection(wakes: Row[]): string | null {
+export function scheduledBriefsSection(wakes: Row[]): string | null {
   const list = wakes.filter((w) => w.reason === 'scheduled_brief');
   if (list.length === 0) return null;
   const fmt = (w: Row) => {
