@@ -1,11 +1,12 @@
-import { existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, join, posix } from 'node:path';
 import {
   FILES_TOKEN,
   guardTestPath,
   HANDOFF_GUARDS,
   type HandoffGuard,
   type IntegrationSuite,
+  isSafeRelativeDir,
   type ShiftBrief,
 } from '@aom/shared';
 import picomatch from 'picomatch';
@@ -24,8 +25,11 @@ export interface GuardPlan {
   argv?: string[];
   /** The changed paths that triggered it (when it matched). */
   matched?: string[];
-  /** Why it does not run: nothing changed in its paths, or no unit suite with a handoff command covers its workspace. */
-  skipped?: 'no_match' | 'no_suite';
+  /**
+   * Why it does not run: nothing changed in its paths, no unit suite covers its workspace, or its unit suite has neither a
+   * `{files}` handoff command nor a command that can run one test file (a vitest or jest run, directly or as a script).
+   */
+  skipped?: 'no_match' | 'no_suite' | 'no_command';
 }
 
 const norm = (p: string): string => posix.normalize(p.replace(/\\/g, '/')).replace(/^\.\/|\/+$/g, '');
@@ -51,29 +55,107 @@ export function matchingGuards(changed: readonly string[], guards: readonly Hand
   return guards.filter((g) => guardMatches(g, changed).length > 0);
 }
 
+/** Whether a handoff command holds `{files}` as a whole argument (and nowhere inside another). */
+function filesHandoff(u: IntegrationSuite): boolean {
+  const h = u.handoffCmd;
+  return !!h?.includes(FILES_TOKEN) && !h.some((a) => a !== FILES_TOKEN && a.includes(FILES_TOKEN));
+}
+
+const TEST_RUNNER = /^(?:vitest|jest)(?:\.[cm]?js)?$/;
+const RUNS_TESTS = /(?:^|[\s/;&|(])(?:vitest|jest)(?=$|[\s;&|)])/;
+
+/** The package script a package-manager command runs (`pnpm test`, `npm run x`, `yarn x`, `bun run x`), if any. */
+function scriptOf(cmd: readonly string[]): string | undefined {
+  const [pm, a, b] = cmd;
+  if (!pm || !a || a.startsWith('-')) return undefined;
+  const tool = basename(pm);
+  if (tool === 'npm' || tool === 'pnpm' || tool === 'yarn' || tool === 'bun') {
+    if (a === 'run' || a === 'run-script') return b && !b.startsWith('-') ? b : undefined;
+    if (a === 'test' || a === 't') return tool === 'bun' ? undefined : 'test';
+    if (tool === 'pnpm' || tool === 'yarn') return a;
+  }
+  return undefined;
+}
+
 /**
- * The confirmed unit suite a guard runs in: a unit suite with a handoff command that holds `{files}` as a whole argument,
- * whose folder equals the guard's workspace, else the deepest one whose folder contains it.
+ * The argv that runs only the given test files in a unit suite: its handoff command with `{files}`, else its full command
+ * when that is a vitest or jest run (directly, or a package script that runs one; npm gets `--` before the files), with the
+ * files appended. Undefined when neither applies (a command that cannot be narrowed to one file is never run whole).
  */
+export function guardArgv(
+  suite: IntegrationSuite,
+  files: readonly string[],
+  worktree?: string,
+): string[] | undefined {
+  if (filesHandoff(suite)) return withFiles(suite.handoffCmd as string[], files);
+  const cmd = suite.cmd ?? [];
+  if (!cmd.length || cmd.some((a) => a.includes(FILES_TOKEN))) return undefined;
+  const safe = files.map((f) => (f.startsWith('-') ? `./${f}` : f));
+  if (cmd.some((a) => TEST_RUNNER.test(basename(a)))) {
+    if (cmd.includes('related') || cmd.includes('--watch')) return undefined;
+    return [...cmd, ...safe];
+  }
+  const script = scriptOf(cmd);
+  if (!script || !worktree || !isSafeRelativeDir(suite.cwd || '.')) return undefined;
+  let text: unknown;
+  try {
+    const pkg = JSON.parse(readFileSync(join(worktree, suite.cwd || '.', 'package.json'), 'utf8')) as {
+      scripts?: Record<string, unknown>;
+    };
+    text = pkg.scripts?.[script];
+  } catch {
+    return undefined;
+  }
+  if (
+    typeof text !== 'string' ||
+    !RUNS_TESTS.test(text) ||
+    /(?:^|\s)(?:related|--watch|-w)(?=$|\s)/.test(text)
+  )
+    return undefined;
+  return basename(cmd[0] as string) === 'npm' ? [...cmd, '--', ...safe] : [...cmd, ...safe];
+}
+
+/**
+ * The confirmed unit suites whose folder holds a guard's workspace, deepest first (the workspace's own suite first). A
+ * guard runs in the first of them that can run its file ({@link guardArgv}).
+ */
+export function guardSuites(guard: HandoffGuard, units: readonly IntegrationSuite[]): IntegrationSuite[] {
+  const ws = norm(guard.workspace) === '.' ? '' : norm(guard.workspace);
+  const dirOf = (u: IntegrationSuite) => {
+    const d = norm(u.cwd || '.');
+    return d === '.' ? '' : d;
+  };
+  return units
+    .filter((u) => {
+      if (u.kind !== 'unit') return false;
+      const d = dirOf(u);
+      return d === '' || ws === d || ws.startsWith(`${d}/`);
+    })
+    .map((u, ix) => ({ u, ix }))
+    .sort((a, b) => dirOf(b.u).length - dirOf(a.u).length || a.ix - b.ix)
+    .map(({ u }) => u);
+}
+
+/** The unit suite a guard runs in and its argv (see {@link guardSuites}), or undefined. */
 export function guardSuite(
   guard: HandoffGuard,
   units: readonly IntegrationSuite[],
-): IntegrationSuite | undefined {
-  const ws = norm(guard.workspace) === '.' ? '' : norm(guard.workspace);
-  let best: IntegrationSuite | undefined;
-  let bestLen = -1;
-  for (const u of units) {
-    if (u.kind !== 'unit' || !u.handoffCmd?.includes(FILES_TOKEN)) continue;
-    if (u.handoffCmd.some((a) => a !== FILES_TOKEN && a.includes(FILES_TOKEN))) continue;
-    const d0 = norm(u.cwd || '.');
-    const d = d0 === '.' ? '' : d0;
-    const inside = d === '' || ws === d || ws.startsWith(`${d}/`);
-    if (inside && d.length > bestLen) {
-      best = u;
-      bestLen = d.length;
-    }
+  worktree?: string,
+): { suite: IntegrationSuite; argv: string[] } | undefined {
+  for (const suite of guardSuites(guard, units)) {
+    const argv = guardArgv(suite, guardFiles(guard, suite), worktree);
+    if (argv) return { suite, argv };
   }
-  return best;
+  return undefined;
+}
+
+/** The guard's test files relative to the suite's folder (the suite may sit in a parent folder). */
+function guardFiles(guard: HandoffGuard, suite: IntegrationSuite): string[] {
+  const d0 = norm(suite.cwd || '.');
+  const ws = norm(guard.workspace);
+  return guard.tests.map((t) =>
+    d0 === '.' || d0 === '' ? guardTestPath(guard, t) : posix.relative(d0, posix.join(ws, t)),
+  );
 }
 
 /** One plan per guard present in the worktree, in table order: matched ones get their suite and command. */
@@ -86,19 +168,10 @@ export function planGuards(i: {
   return presentGuards(i.worktree, i.table ?? HANDOFF_GUARDS).map((guard): GuardPlan => {
     const matched = guardMatches(guard, i.changed);
     if (!matched.length) return { guard, skipped: 'no_match' };
-    const suite = guardSuite(guard, i.units);
-    if (!suite) return { guard, matched, skipped: 'no_suite' };
-    // the tests are relative to the workspace; the suite may sit in a parent folder
-    const d0 = norm(suite.cwd || '.');
-    const ws = norm(guard.workspace);
-    const rel = (t: string) =>
-      d0 === '.' || d0 === '' ? guardTestPath(guard, t) : posix.relative(d0, posix.join(ws, t));
-    return {
-      guard,
-      matched,
-      suite,
-      argv: withFiles(suite.handoffCmd as string[], guard.tests.map(rel)),
-    };
+    if (!guardSuites(guard, i.units).length) return { guard, matched, skipped: 'no_suite' };
+    const run = guardSuite(guard, i.units, i.worktree);
+    if (!run) return { guard, matched, skipped: 'no_command' };
+    return { guard, matched, suite: run.suite, argv: run.argv };
   });
 }
 

@@ -9,7 +9,9 @@ import {
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  guardArgv,
   guardSuite,
+  guardSuites,
   matchingGuards,
   planGuards,
   presentGuards,
@@ -107,15 +109,88 @@ describe('presentGuards', () => {
 describe('guardSuite and planGuards', () => {
   const g = HANDOFF_GUARDS.find((x) => x.name === 'video-screens') as HandoffGuard;
   it('picks the unit suite of the workspace, else the deepest one that contains it', () => {
-    expect(guardSuite(g, UNITS)?.cwd).toBe('apps/web');
-    expect(guardSuite(g, [unit('.'), unit('apps')])?.cwd).toBe('apps');
+    expect(guardSuite(g, UNITS)?.suite.cwd).toBe('apps/web');
+    expect(guardSuite(g, [unit('.'), unit('apps')])?.suite.cwd).toBe('apps');
     expect(guardSuite(g, [unit('apps/runner')])).toBeUndefined();
+    expect(guardSuites(g, [unit('.'), unit('apps/web'), unit('apps')]).map((u) => u.cwd)).toEqual([
+      'apps/web',
+      'apps',
+      '.',
+    ]);
   });
 
-  it('no suite: a unit suite with no handoff command, or a check, does not count', () => {
-    const noHandoff = { ...unit('apps/web'), handoffCmd: undefined } as IntegrationSuite;
+  it('a check never counts as a unit suite', () => {
     const check = { ...unit('apps/web'), kind: 'check' } as IntegrationSuite;
-    expect(guardSuite(g, [noHandoff, check])).toBeUndefined();
+    expect(guardSuites(g, [check])).toEqual([]);
+  });
+
+  it('a unit suite with no handoff command runs the guard file directly with its vitest command', () => {
+    const direct = { ...unit('apps/web'), handoffCmd: undefined } as IntegrationSuite;
+    expect(guardSuite(g, [direct])?.argv).toEqual(['npx', 'vitest', 'run', 'src/test/video-screens.test.ts']);
+    const jest = { ...direct, cmd: ['node_modules/.bin/jest', '--ci'] } as IntegrationSuite;
+    expect(guardArgv(jest, ['a.test.ts'])).toEqual(['node_modules/.bin/jest', '--ci', 'a.test.ts']);
+  });
+
+  it('a package-script unit command runs the guard file when its script is a vitest or jest run (npm gets --)', () => {
+    const wt = worktree({
+      'apps/runner/package.json': JSON.stringify({
+        scripts: { test: 'vitest run --passWithNoTests', watch: 'vitest --watch', lint: 'biome check' },
+      }),
+    });
+    const s = (cmd: string[]) => ({ ...unit('apps/runner'), cmd, handoffCmd: undefined }) as IntegrationSuite;
+    const f = ['test/private-pushes.test.ts'];
+    expect(guardArgv(s(['pnpm', 'test']), f, wt)).toEqual(['pnpm', 'test', 'test/private-pushes.test.ts']);
+    expect(guardArgv(s(['pnpm', 'run', 'test']), f, wt)).toEqual(['pnpm', 'run', 'test', ...f]);
+    expect(guardArgv(s(['yarn', 'test']), f, wt)).toEqual(['yarn', 'test', ...f]);
+    expect(guardArgv(s(['npm', 'test']), f, wt)).toEqual(['npm', 'test', '--', ...f]);
+    expect(guardArgv(s(['npm', 'run', 'test']), f, wt)).toEqual(['npm', 'run', 'test', '--', ...f]);
+    // a watch script, a script that is no test run, an unknown script, no worktree: no command
+    expect(guardArgv(s(['pnpm', 'watch']), f, wt)).toBeUndefined();
+    expect(guardArgv(s(['pnpm', 'lint']), f, wt)).toBeUndefined();
+    expect(guardArgv(s(['pnpm', 'nope']), f, wt)).toBeUndefined();
+    expect(guardArgv(s(['pnpm', 'test']), f)).toBeUndefined();
+    // a command that is neither: never run whole
+    expect(guardArgv(s(['make', 'test']), f, wt)).toBeUndefined();
+    expect(guardArgv(s(['npx', 'vitest', 'related', '--run']), f, wt)).toBeUndefined();
+    // a file that looks like a flag is passed as a path
+    expect(guardArgv(s(['npx', 'vitest', 'run']), ['-x.test.ts'], wt)).toEqual([
+      'npx',
+      'vitest',
+      'run',
+      './-x.test.ts',
+    ]);
+  });
+
+  it('a handoff command with {files} inside another argument is not used; the vitest command is', () => {
+    const glued = {
+      ...unit('apps/web'),
+      handoffCmd: ['npx', 'vitest', '--files={files}'],
+    } as IntegrationSuite;
+    expect(guardSuite(g, [glued])?.argv).toEqual(['npx', 'vitest', 'run', 'src/test/video-screens.test.ts']);
+  });
+
+  it('only cmd (no handoff command, the GuildwiseHQ runner and server suites): private-pushes, mail-paths-from and ci-audit still plan', () => {
+    const pkg = JSON.stringify({ scripts: { test: 'vitest run --passWithNoTests' } });
+    const wt = worktree({ 'apps/runner/package.json': pkg, 'apps/server/package.json': pkg });
+    const only = (cwd: string) =>
+      ({ ...unit(cwd), cmd: ['pnpm', 'test'], handoffCmd: undefined }) as IntegrationSuite;
+    const plans = planGuards({
+      worktree: wt,
+      changed: ['apps/runner/src/review/x.ts', 'apps/server/src/mail/y.ts', '.github/workflows/ci.yml'],
+      units: [only('apps/runner'), only('apps/server')],
+    });
+    expect(plans.map((p) => [p.guard.name, p.skipped ?? 'run', p.argv?.join(' ')])).toEqual([
+      ['video-screens', 'no_match', undefined],
+      ['private-pushes', 'run', 'pnpm test test/private-pushes.test.ts'],
+      ['mail-paths-from', 'run', 'pnpm test test/mail-paths-from.test.ts'],
+      ['ci-audit', 'run', 'pnpm test test/ci-audit.test.ts'],
+    ]);
+  });
+
+  it('no_command: the workspace has a unit suite, but its command cannot run one file', () => {
+    const make = { ...unit('apps/server'), cmd: ['make', 'test'], handoffCmd: undefined } as IntegrationSuite;
+    const plans = planGuards({ worktree: worktree(), changed: ['.github/workflows/ci.yml'], units: [make] });
+    expect(plans.find((p) => p.guard.name === 'ci-audit')?.skipped).toBe('no_command');
   });
 
   it('matched guards get the suite and the handoff command with the guard file; others are skipped with the reason', () => {
@@ -331,6 +406,36 @@ describe('runHandoffChecks with guard tests', () => {
     expect(t.refusal).toContain('puts every page in a video, in planned or in exclude: AssertionError');
   });
 
+  it('a unit suite with only cmd (no handoff command) still runs the guard file, and a failure refuses', async () => {
+    const pkg = JSON.stringify({ scripts: { test: 'vitest run --passWithNoTests' } });
+    const wt = worktree({
+      'apps/runner/package.json': pkg,
+      'apps/server/package.json': pkg,
+      'apps/runner/src/review/new.ts': 'export {};',
+    });
+    const only = (cwd: string) =>
+      ({ ...unit(cwd), cmd: ['pnpm', 'test'], handoffCmd: undefined }) as IntegrationSuite;
+    const units = [only('apps/runner'), only('apps/server')];
+    const { launch, calls } = fakeLaunch({ 'test/private-pushes.test.ts': { out: PUSH_FAIL, code: 1 } });
+    const r = await runHandoffChecks({
+      ...base(wt, ['apps/runner/src/review/new.ts', '.github/workflows/ci.yml']),
+      units,
+      guardUnits: units,
+      scope: builderScope,
+      launch,
+    });
+    expect(calls.map((c) => [c.argv.join(' '), c.unit])).toEqual([
+      ['pnpm test test/private-pushes.test.ts', true],
+      ['pnpm test test/ci-audit.test.ts', true],
+    ]);
+    expect(r.evidence.find((e) => e.name === 'guard ci-audit')?.status).toBe('passed');
+    expect(r.evidence.find((e) => e.name === 'guard private-pushes')?.status).toBe('failed');
+    // the suites themselves still do not run at handoff
+    expect(r.evidence.find((e) => e.name === 'unit apps/runner')?.status).toBe('regression_only');
+    expect(r.refusal).toContain('the guard "private-pushes" (apps/runner/test/private-pushes.test.ts)');
+    expect(r.summary).toContain('Guard tests:');
+  });
+
   it('guards still run, with their full command, when the related run is narrowed', async () => {
     const files: Record<string, string> = {
       'apps/runner/package.json': '{}',
@@ -454,7 +559,7 @@ describe('runHandoffChecks with guard tests', () => {
 describe('guardSentence', () => {
   it('names the guards with no unit suite here', () => {
     expect(guardSentence([{ name: 'ci-audit', ran: false, skipped: 'no_suite' }])).toBe(
-      'Guard tests: skipped, no unit suite runs at handoff for it here: ci-audit.',
+      'Guard tests: skipped, no unit suite for its workspace here: ci-audit.',
     );
     expect(guardSentence([])).toBe('');
   });

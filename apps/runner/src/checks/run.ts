@@ -140,7 +140,7 @@ export interface GuardReport {
   ran: boolean;
   status?: CheckStatus;
   counts?: string;
-  skipped?: 'no_match' | 'no_suite';
+  skipped?: 'no_match' | 'no_suite' | 'no_command';
 }
 
 export interface RunChecksResult {
@@ -523,10 +523,14 @@ export function guardSentence(guards: readonly GuardReport[]): string {
     );
   const noMatch = guards.filter((g) => g.skipped === 'no_match').map((g) => g.name);
   const noSuite = guards.filter((g) => g.skipped === 'no_suite').map((g) => g.name);
+  const noCommand = guards.filter((g) => g.skipped === 'no_command').map((g) => g.name);
   const parts = [
     ...ran,
     ...(noMatch.length ? [`skipped, no changed path matched: ${noMatch.join(', ')}`] : []),
-    ...(noSuite.length ? [`skipped, no unit suite runs at handoff for it here: ${noSuite.join(', ')}`] : []),
+    ...(noSuite.length ? [`skipped, no unit suite for its workspace here: ${noSuite.join(', ')}`] : []),
+    ...(noCommand.length
+      ? [`skipped, its unit suite's command cannot run one test file: ${noCommand.join(', ')}`]
+      : []),
   ];
   return `Guard tests: ${parts.join('; ')}.`;
 }

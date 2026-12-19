@@ -2732,7 +2732,11 @@ they share one total (below).
   repository gets none and no report line. Matching (`apps/runner/src/checks/guards.ts`) is on the card diff against its
   base: added, modified and deleted files and both sides of a rename count (no "still exists" filter). A matched guard runs
   in the confirmed unit suite of its workspace (else the deepest one containing it) with that suite's handoff command and
-  the guard file in place of `{files}`: the same toolchain, sandbox launch, test services and run id as a unit run. Guard
+  the guard file in place of `{files}`. A unit suite without a `{files}` handoff command (one that is `regression_only`,
+  such as GuildwiseHQ's apps/runner and apps/server `pnpm test`) still runs the guard: its `cmd` with the guard file
+  appended, when that command is a vitest or jest run, directly or as a package script whose text runs one (`npm` gets
+  `--` before the file; a watch or `related` command is never used; `guardArgv`). Either way it is the same toolchain,
+  sandbox launch, test services and run id as a unit run. Guard
   jobs run first in the unit group, inside the existing unit budget, and never go through the related-scope narrowing, so
   they run when the related run was narrowed. They are judged like unit runs (row `guard <name>`, with counts; an
   environment problem or a missing tool is could-not-run), plus: exit 0 with no test counted is an `error` (a wrong path
@@ -2741,9 +2745,11 @@ they share one total (below).
   defers (a builder) and may not edit the guard's `fixIn` (video-screens: `e2e/video/screens.json`), a failure is
   `deferred`, owed by the tester; the tester's handoff runs it again and is refused while it fails. Guards run at a
   builder's handoff (in its unit suites) and at a tester's (in `checks.guardSuites`, the repository's unit suites the server
-  sends a tester only for this; an older server sends none and the guards are skipped with "no unit suite"). The result
-  (`RunChecksResult.guards`) and one summary sentence, added to the handoff note and the refusal, list each guard as ran
-  (passed or failed, with counts) or skipped ("no changed path matched", "no unit suite"). No match: no job and no extra
+  sends a tester only for this; an older server sends none and the guards are skipped with "no unit suite for its
+  workspace"). The result (`RunChecksResult.guards`) and one summary sentence, added to the handoff note and the refusal,
+  list each guard as ran (passed or failed, with counts) or skipped ("no changed path matched", "no unit suite for its
+  workspace", or "its unit suite's command cannot run one test file" when the suite's command is neither a `{files}`
+  handoff command nor a vitest or jest run). No match: no job and no extra
   time. At shift start the runner sets `checks.guards` in a builder's or tester's brief to the guards present, and the
   shift prompt's "Checks on handoff" lists them. Adding a guard is one table entry and its unit test.
 - **Files the role may not edit.** Each finding's paths are classified with the guard's own scope (`guard.ts` `mayEdit`).
