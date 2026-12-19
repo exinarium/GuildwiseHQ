@@ -511,6 +511,27 @@ describe('hand-edited scripts and the dry run before approval', () => {
     expect(st.improvedAvailable).toBe(true);
   });
 
+  it('a setup Try the runner cannot take is still recorded as a dry run', async () => {
+    await observed();
+    const hash = (
+      await q('SELECT observed_hash FROM delivery_recipes WHERE project_id=$1', [d.w.projectId])
+    )[0].observed_hash;
+    await q(`DELETE FROM deploy_runs WHERE project_id=$1`, [d.w.projectId]);
+    await q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+      d.w.workstationId,
+      CAPS.filter((c) => c !== 'deploy-commit-probe:1'),
+    ]);
+    const res = await call('POST', `${base()}/delivery/setup/dry-run`, { env: 'uat' });
+    expect(res.runs?.[0]?.status ?? res.outcome?.runs?.[0]?.status).toBeDefined();
+    const rows = await q(
+      `SELECT status, refusal, trial, dry_run, hash FROM deploy_runs WHERE project_id=$1 AND env='uat'`,
+      [d.w.projectId],
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows)
+      expect(row).toMatchObject({ status: 'refused', trial: true, dry_run: true, hash });
+  });
+
   it('a guided setup is approved only after a successful dry run of exactly that version', async () => {
     await observed();
     const hash = (

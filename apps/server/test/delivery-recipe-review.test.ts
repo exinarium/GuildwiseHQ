@@ -312,6 +312,30 @@ describe('the dry run of a recipe written by hand', () => {
     for (const run of runs) expect(run).toMatchObject({ trial: true, dry_run: true, hash });
   });
 
+  it('a Try the runner cannot take is still recorded as a dry run, and shows on the card', async () => {
+    const { hash } = await d.observe();
+    await q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+      d.w.workstationId,
+      [...CAPS, RECIPE_FILES_CAPABILITY].filter((c) => c !== 'deploy-commit-probe:1'),
+    ]);
+    const res = await req('POST', `${base()}/delivery/recipe/dry-run`, { env: 'local', hash });
+    expect(res.status).toBe(200);
+    const runs = await q(
+      `SELECT status, refusal, trial, dry_run, hash FROM deploy_runs WHERE project_id=$1 AND env='local'`,
+      [d.w.projectId],
+    );
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      status: 'refused',
+      refusal: 'commit_unresolved',
+      trial: true,
+      dry_run: true,
+      hash,
+    });
+    const card = (await status()).find((x) => x.env === 'local');
+    expect(card.dryRuns?.[0]).toMatchObject({ status: 'refused' });
+  });
+
   it('a project with a setup.json uses the setup screen dry run', async () => {
     const { hash } = await d.observe();
     const setup = DeliverySetupSchema.parse({
