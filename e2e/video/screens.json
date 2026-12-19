@@ -28,7 +28,8 @@
     "apps/web/src/pages/RecoverTwoFactor.tsx",
     "apps/web/src/pages/OwnershipTransfer.tsx",
     "apps/web/src/pages/WorkstationDevopsLog.tsx",
-    "apps/web/src/pages/CopyAccess.tsx"
+    "apps/web/src/pages/CopyAccess.tsx",
+    "apps/web/src/pages/BuilderBenchmark.tsx"
   ],
   "videos": {
     "agents": {
