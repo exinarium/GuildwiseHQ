@@ -122,6 +122,7 @@ import {
 } from '../capabilities/registry.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
+import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
 import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
 import { handoffConcurrency } from '../checks/schedule.ts';
@@ -2279,6 +2280,8 @@ export class ShiftSupervisor {
     // A card shift reads the organization vault only outside the other projects' folders.
     const scopedVaults = cardScopedVaults(msg.kind, vaultCtxs);
     s.brief = withVaultContexts(msg.brief, vaultCtxs);
+    // The guard tests this repository has (GWP-323): the builder's and tester's prompt lists them
+    s.brief = withGuardNames(s.brief, s.worktree?.path);
     // A "run this branch" request: the runner finds BUILD.md and the commits itself (the server never reads repositories).
     if (msg.kind === 'devops' && msg.devops?.run && this.deps.runs) {
       const run = msg.devops.run;
@@ -5292,9 +5295,14 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (wt && (cb.detect || cb.detectUnits)) void this.proposeChecks(s, cb);
     const units = msg.agent.roleKey === 'builder' ? (cb.units ?? []) : [];
+    // the guard tests (GWP-323) run in a builder's unit suites, or in the suites the server gives a tester for them
+    const guardUnits =
+      msg.agent.roleKey === 'builder' ? units : msg.agent.roleKey === 'tester' ? (cb.guardSuites ?? []) : [];
+    const guards = wt && guardUnits.length ? presentGuards(wt.path) : [];
     // the built-in assistant pack check can apply with no confirmed suites (docs/RUNNER.md "Handoff checks")
     const packPossible = !!wt && !!s.startSha && existsSync(join(wt.path, ASSISTANT_PACK_GENERATOR_PATH));
-    if (cb.suites.length === 0 && units.length === 0 && !packPossible) return { attach, summary: '' };
+    if (cb.suites.length === 0 && units.length === 0 && !packPossible && guards.length === 0)
+      return { attach, summary: '' };
     if (!wt || !s.startSha)
       return {
         refused:
@@ -5338,7 +5346,12 @@ export class ShiftSupervisor {
       let changedPaths = Array.isArray(attach.changedPaths)
         ? (attach.changedPaths as string[])
         : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
-      if (cb.suites.length === 0 && units.length === 0 && !assistantPackApplies(wt.path, changedPaths))
+      if (
+        cb.suites.length === 0 &&
+        units.length === 0 &&
+        !assistantPackApplies(wt.path, changedPaths) &&
+        matchingGuards(changedPaths, guards).length === 0
+      )
         return { attach, summary: '' };
       // The whole handoff (dependency refresh, checks, unit runs) has one deadline: the sum of the suites' own limits, at
       // most the project's cap (docs/RUNNER.md "Handoff checks", time bound).
@@ -5441,33 +5454,38 @@ export class ShiftSupervisor {
           const gi = await this.guardInput(s, wt.path, startSha);
           const role = msg.agent.roleKey;
           // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
-          const checkSvc = units.length
-            ? decideCheckServices({
-                services: msg.testServices,
-                kind: msg.kind,
-                roleKey: role,
-                isDevops: !!msg.agent.isDevops,
-                platform: process.platform,
-                runnerPorts: this.runnerPorts(),
-              })
-            : [];
+          const guardJobs = matchingGuards(changedPaths, guards).length;
+          const checkSvc =
+            units.length || guardJobs
+              ? decideCheckServices({
+                  services: msg.testServices,
+                  kind: msg.kind,
+                  roleKey: role,
+                  isDevops: !!msg.agent.isDevops,
+                  platform: process.platform,
+                  runnerPorts: this.runnerPorts(),
+                  testerGuards: guardJobs > 0,
+                })
+              : [];
           const svcAllowed = allowedServices(checkSvc);
           let svcProbed = false;
           // Unit runs of independent packages run at once where this workstation allows (docs/RUNNER.md, parallel unit runs)
           const busy = [...this.active.values()].filter((x) => x.checksRunning).length;
-          const isolated = runs && units.length > 1 ? await runs.checksIsolated().catch(() => false) : false;
+          const isolated =
+            runs && units.length + guardJobs > 1 ? await runs.checksIsolated().catch(() => false) : false;
           const concurrency = handoffConcurrency({
             cpus: availableParallelism(),
             isolated,
             override: this.deps.checksConcurrency?.(),
             busy,
-            jobs: units.length,
+            jobs: units.length + guardJobs,
           });
           if (concurrency > 1)
             this.addProgress(s, 'status', `handoff unit runs: up to ${concurrency} at a time`);
           return await runHandoffChecks({
             suites: cb.suites,
             units,
+            guardUnits,
             worktree: wt.path,
             changedPaths,
             headSha,

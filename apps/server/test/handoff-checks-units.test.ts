@@ -281,6 +281,21 @@ describe('who gets the checks brief', () => {
     expect(at('builder', { worktree: 'create' }).checks?.units?.map((x) => x.name)).toEqual(['unit shared']);
   });
 
+  it('a tester gets the unit suites as guardSuites only (for the guard tests), a builder and a writer never do', () => {
+    const at = (role: string) =>
+      checksBrief(
+        card() as never,
+        project() as never,
+        { worktree: 'reuse' },
+        { role_key: role } as never,
+        true,
+      );
+    expect(at('tester').checks?.guardSuites?.map((x) => x.name)).toEqual(['unit shared']);
+    expect(at('tester').checks?.units).toBeUndefined();
+    expect(at('builder').checks?.guardSuites).toBeUndefined();
+    expect(at('writer').checks?.guardSuites).toBeUndefined();
+  });
+
   it("carries the handoff budget cap: 20 for a project that never set it, the owner's value otherwise", () => {
     const brief = (cap?: number) =>
       checksBrief(

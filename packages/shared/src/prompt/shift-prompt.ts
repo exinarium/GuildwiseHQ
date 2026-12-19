@@ -2,6 +2,7 @@ import { feedMaxItems } from '../cards/fields.ts';
 import type { CheckEvidence } from '../cards/lean-v6.ts';
 import { NO_SIZE_BUDGET, SIZE_UNIT_WORDS } from '../projects/size-verdict.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
+import { guardTestPath, HANDOFF_GUARDS } from '../runs/handoff-guards.ts';
 import { commandForOutcome } from './commands.ts';
 import {
   hasOrgTextBlock,
@@ -339,6 +340,42 @@ function workRefSection(card: ShiftBrief['card']): string | null {
 }
 
 /**
+ * The hand-off checklist block about the guard tests (`HANDOFF_GUARDS`) present in the card's repository (the runner fills
+ * `checks.guards` at shift start), for a builder or a tester; empty otherwise.
+ */
+export function guardChecklist(brief: Pick<ShiftBrief, 'role' | 'checks'>): string[] {
+  const role = brief.role.key;
+  if (role !== 'builder' && role !== 'tester') return [];
+  const names = new Set(brief.checks?.guards ?? []);
+  const guards = HANDOFF_GUARDS.filter((g) => names.has(g.name));
+  if (!guards.length) return [];
+  return [
+    'Guard tests: these check the whole codebase, not only the files you changed, so the related unit run never picks them. A card that adds or changes a web page, a file that pushes, a mail send or a CI trigger must pass them before hand-off. The runner runs each one at your hand-off when your diff touches its paths, and refuses while it fails. Run the matching ones yourself first:',
+    ...guards.map(
+      (g) =>
+        `- ${g.name}: \`${g.tests.map((t) => guardTestPath(g, t)).join(' ')}\` (in ${g.workspace}), when ${g.triggers.join(' or ')} changed: ${g.about}`,
+    ),
+    role === 'builder'
+      ? guards.some((g) => g.fixIn)
+        ? `A guard failure whose fix is in ${guards
+            .filter((g) => g.fixIn)
+            .map((g) => g.fixIn)
+            .join(
+              ', ',
+            )} (a file you may not edit) is owed by the tester and does not block you: name the page in your handoff note. Every other guard failure refuses your handoff.`
+        : 'A failing guard refuses your handoff.'
+      : `Run the guards that match the card's diff and report the result in \`aom test pass\` or \`aom test fail\`; a failing guard refuses your handoff.${
+          guards.some((g) => g.fixIn)
+            ? ` A failure owed by the builder's handoff is yours to fix: ${guards
+                .filter((g) => g.fixIn)
+                .map((g) => `${g.name} in ${g.fixIn}`)
+                .join(', ')}.`
+            : ''
+        }`,
+  ];
+}
+
+/**
  * Renders the card as a markdown prompt (`-p`): ref, title, type, risk tier, rework round; the card fields;
  * dependencies; all prior handoffs; latest review comments; last thread messages; then the job for this shift
  * (docs/ARCHITECTURE.md section 13.2). Pure and deterministic.
@@ -485,7 +522,8 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
           .join('\n') || 'None.',
       ),
     );
-  if (brief.checks?.suites.length || brief.checks?.units?.length)
+  const guardLines = guardChecklist(brief);
+  if (brief.checks?.suites.length || brief.checks?.units?.length || guardLines.length)
     parts.push(
       section(
         'Checks on handoff',
@@ -506,6 +544,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
                 "A unit run that runs out of time with no failing test is 'not finished, no failures': the first time on a card it refuses the handoff so you can try again; the second time the handoff goes on and the suite runs in full in Test. A failing test always refuses.",
               ]
             : []),
+          ...guardLines,
         ].join('\n'),
       ),
     );

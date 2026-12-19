@@ -671,6 +671,13 @@ export const ShiftBriefSchema = z.object({
       detect: z.boolean().default(false),
       units: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
       detectUnits: z.boolean().optional(),
+      /**
+       * A tester only: the repository's confirmed unit suites, used only to run the handoff guard tests (`HANDOFF_GUARDS`)
+       * in them, never a related run. Absent: an older server (the tester's guards are then skipped, no unit suite).
+       */
+      guardSuites: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+      /** The handoff guard tests present in the card's repository (names), filled by the runner at shift start. */
+      guards: z.array(z.string().max(50)).max(10).optional(),
       /** The project's handoff budget cap in minutes (absent: an older server; the runner uses the default of 20). */
       handoffBudgetCapMin: z.number().int().min(1).max(HANDOFF_BUDGET_CAP_MAX_MIN).optional(),
     })
