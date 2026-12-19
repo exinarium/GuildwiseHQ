@@ -119,6 +119,10 @@ describe('deploy/Caddyfile log filter', () => {
       '/api/auth/password-reset/FAKE',
       '/reset-password/FAKE',
       '/verify-email/FAKE',
+      '/x?sig=FAKE',
+      '/x?a=1&exp=FAKE',
+      '/install/FAKEINSTALLTOKEN1/install.sh',
+      '/x?pairing-code=FAKE',
     ];
     for (const s of samples) {
       expect(redactUrl(s)).not.toContain('FAKE');
@@ -171,6 +175,84 @@ describe('deploy/Caddyfile log filter', () => {
       expect(redactUrl(u)).toBe(u);
       expect(f(u)).toBe(u);
     }
+  });
+
+  // [input, expected]: redactUrl and the Caddy rule must both give exactly `expected`
+  const PARITY_CASES: Array<[string, string]> = [
+    ['/m/desk/FAKE', '/m/desk/[redacted]'],
+    ['/api/m/desk/FAKE/apply', '/api/m/desk/[redacted]/apply'],
+    ['/login?next=%2Fm%2Fdesk%2FFAKE&a=b', '/login?next=%2Fm%2Fdesk%2F[redacted]&a=b'],
+    ['/invite/FAKE', '/invite/[redacted]'],
+    ['/api/invitations/FAKE/accept', '/api/invitations/[redacted]/accept'],
+    ['/pair?pairing_code=FAKE&x=1', '/pair?pairing_code=[redacted]&x=1'],
+    ['/pair?code=FAKE', '/pair?code=[redacted]'],
+    ['/api/hooks/abc123/FAKESECRET?x=1', '/api/hooks/abc123/[redacted]?x=1'],
+    ['/hooks/in/FAKE?x=1', '/hooks/in/[redacted]'],
+    ['/relay/in/FAKE#FAKEFRAG', '/relay/in/[redacted]'],
+    [
+      '/api/render/out.mp4?attempt=2&exp=FAKEEXP&sig=FAKESIG',
+      '/api/render/out.mp4?attempt=2&exp=[redacted]&sig=[redacted]',
+    ],
+    ['/x?EXP=FAKEEXP&Sig=FAKESIG', '/x?EXP=[redacted]&Sig=[redacted]'],
+    ['/reset-password/FAKE?x=1', '/reset-password/[redacted]?x=1'],
+    ['/verify-email/FAKE', '/verify-email/[redacted]'],
+    ['/api/auth/password-reset/FAKE', '/api/auth/password-reset/[redacted]'],
+    ['/install/FAKEINSTALLTOKEN1/install.sh', '/install/[redacted]/install.sh'],
+    ['/INSTALL/FAKEINSTALLTOKEN1/progress', '/INSTALL/[redacted]/progress'],
+    ['/install/appFAKEINSTALLTOK/x', '/install/[redacted]/x'],
+    ['/install/apFAKEINSTALLTOKN/x', '/install/[redacted]/x'],
+    ['/install/aFAKEINSTALLTOKEN/x', '/install/[redacted]/x'],
+    ['/install/FAKEINSTALLTOKEN1?token=FAKE2', '/install/[redacted]?token=[redacted]'],
+    ['/install/app', '/install/[redacted]'],
+    // unchanged in both
+    ['/install/app/linux.sh', '/install/app/linux.sh'],
+    ['/install/app/x?y=1', '/install/app/x?y=1'],
+    ['/install/APP/x', '/install/APP/x'],
+    ['/assets/x.js?v=1&lang=en', '/assets/x.js?v=1&lang=en'],
+    ['/projects?page=2&sort=name', '/projects?page=2&sort=name'],
+    ['/x?expires=1&signal=2', '/x?expires=1&signal=2'],
+  ];
+
+  it('gives exactly the redactUrl result for every case in the shared list', async () => {
+    const { redactUrl } = await import('../src/app.ts');
+    const f = uriRule();
+    for (const [input, out] of PARITY_CASES) {
+      expect(out).not.toContain('FAKE');
+      expect(redactUrl(input), input).toBe(out);
+      expect(f(input), input).toBe(out);
+    }
+  });
+
+  // [input, Caddy result, redactUrl result]: RE2 has no lookahead, so the proxy redacts more here
+  const OVER_REDACTED: Array<[string, string, string]> = [
+    ['/install/app?x=1', '/install/[redacted]', '/install/[redacted]?x=1'],
+    ['/install/ap/x', '/install/[redacted]', '/install/[redacted]/x'],
+    ['/install/a?token=FAKE', '/install/[redacted]', '/install/[redacted]?token=[redacted]'],
+    [
+      '/api/auth/password-reset/request',
+      '/api/auth/password-reset/[redacted]',
+      '/api/auth/password-reset/request',
+    ],
+    [
+      '/api/auth/password-reset/confirm',
+      '/api/auth/password-reset/[redacted]',
+      '/api/auth/password-reset/confirm',
+    ],
+  ];
+
+  it('redacts more than redactUrl only in the documented places', async () => {
+    const { redactUrl } = await import('../src/app.ts');
+    const f = uriRule();
+    for (const [input, proxy, app] of OVER_REDACTED) {
+      expect(f(input), input).toBe(proxy);
+      expect(redactUrl(input), input).toBe(app);
+      expect(proxy).not.toContain('FAKE');
+    }
+  });
+
+  it('documents the same uri rule in the self-hosting access log example', () => {
+    const line = (src: string): string => src.match(/^\s*(request>uri regexp .*)$/m)![1]!.trim();
+    expect(line(read('docs/SELF-HOSTING.md'))).toBe(line(code));
   });
 });
 
