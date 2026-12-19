@@ -13,7 +13,10 @@ let api: APIRequestContext;
 test.beforeAll(async ({ browser }) => {
   api = await apiAs(ADMIN.email, ADMIN.password);
   page = await (
-    await browser.newContext({ storageState: await api.storageState(), viewport: { width: 1280, height: 900 } })
+    await browser.newContext({
+      storageState: await api.storageState(),
+      viewport: { width: 1280, height: 900 },
+    })
   ).newPage();
 });
 test.afterAll(async () => {
