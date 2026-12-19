@@ -137,6 +137,9 @@ const BOOLEAN_FLAGS = new Set([
 const takesInlineJson = (verb: string | undefined, argv: string[]): boolean =>
   (verb === 'card' && (argv[0] === 'create' || argv[0] === 'update')) || verb === 'org';
 
+/** Flags that are switches for other verbs but take a value for this one (`aom doc file --tags a,b`; `aom git push --tags` stays a switch). */
+const takesValue = (verb: string | undefined, key: string): boolean => verb === 'doc' && key === 'tags';
+
 /** What `aom sudo` answers since 1.10.0. */
 export const SUDO_REMOVED =
   "aom sudo was removed in 1.10.0: nothing on the runner runs as root. Install stack tools in your own home (~/.local/share/guildwise/toolchains); a system package is the machine owner's job, so tell them the exact package and command.";
@@ -168,7 +171,8 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
           value = next;
           i++;
         } else value = 'true';
-      } else if (BOOLEAN_FLAGS.has(key) && !(inlineJson && key === 'json')) value = 'true';
+      } else if (BOOLEAN_FLAGS.has(key) && !(inlineJson && key === 'json') && !takesValue(verb, key))
+        value = 'true';
       else {
         const next = argv[i + 1];
         if (next === undefined) throw new UsageError(`--${key} needs a value`);

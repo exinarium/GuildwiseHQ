@@ -1,7 +1,8 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { IpcRpcResponse } from '@aom/shared';
+import type { IpcRpcRequest, IpcRpcResponse } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { type AomContext, parseArgs, runAom } from '../src/aom/aom-cli.ts';
 import { docFileRequest, fileDocumentFromAgent } from '../src/documents/file.ts';
 import type { ShiftIpcHandler } from '../src/ipc/server.ts';
 import { IpcServer } from '../src/ipc/server.ts';
@@ -40,6 +41,52 @@ describe('aom doc file arguments', () => {
       tags: ['gw2'],
       card: 'GWP-2',
     });
+  });
+});
+
+describe('aom doc file --tags', () => {
+  it('takes a value for doc, while git push --tags stays a switch', () => {
+    const p = parseArgs(['file', '--file', 'f.md', '--title', 'T', '--tags', 'a,b'], 'doc');
+    expect(p.flags.get('tags')).toEqual(['a,b']);
+    expect(p.positionals).toEqual(['file']);
+    const g = parseArgs(['push', '--tags', 'origin'], 'git');
+    expect(g.flags.get('tags')).toEqual(['true']);
+    expect(g.positionals).toEqual(['push', 'origin']);
+  });
+
+  it('sends the given tags in the doc.file call', async () => {
+    const work = tmp();
+    const ipc = new IpcServer();
+    await ipc.start();
+    const rpcs: Array<{ method: string; params: unknown }> = [];
+    const token = ipc.registerShift({
+      report: async () => ({ accepted: true, message: 'Recorded.' }) as never,
+      rpc: async (r: IpcRpcRequest): Promise<IpcRpcResponse> => {
+        rpcs.push({ method: r.method, params: r.params });
+        return { ok: true, result: { id: 'doc-1', state: 'awaiting', url: 'https://app/documents/doc-1' } };
+      },
+    } as unknown as ShiftIpcHandler);
+    try {
+      const ctx: AomContext = {
+        env: { AOM_IPC_URL: ipc.url, AOM_SHIFT_TOKEN: token },
+        io: { out: () => {}, err: () => {} },
+        fetch,
+        readFile: () => {
+          throw new Error('ENOENT');
+        },
+        sleep: async () => {},
+        now: () => 0,
+      };
+      const file = join(work, 'f.md');
+      writeFileSync(file, '# T\n');
+      expect(await runAom(['doc', 'file', '--file', file, '--title', 'T', '--tags', 'gw2,mock'], ctx)).toBe(
+        0,
+      );
+      const call = rpcs.find((r) => r.method === 'doc.file');
+      expect(call?.params).toMatchObject({ title: 'T', tags: ['gw2', 'mock'] });
+    } finally {
+      await ipc.stop();
+    }
   });
 });
 
