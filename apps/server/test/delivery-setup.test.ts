@@ -563,6 +563,12 @@ describe('hand-edited scripts and the dry run before approval', () => {
         },
       });
     }
+    const queuedRows = await q(
+      `SELECT trial, dry_run FROM deploy_runs WHERE project_id=$1 AND env = ANY($2::text[])`,
+      [d.w.projectId, ['uat', 'production']],
+    );
+    expect(queuedRows.length).toBeGreaterThanOrEqual(2);
+    for (const row of queuedRows) expect(row).toMatchObject({ trial: true, dry_run: true });
     await until(
       async () => (await call('GET', `${base()}/delivery/setup`)).current.dryRunOk.length === 2,
       5000,
