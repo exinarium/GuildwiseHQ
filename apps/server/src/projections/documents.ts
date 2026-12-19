@@ -73,7 +73,9 @@ export const documentProjectors: Record<string, Projector> = {
     const p = ev<'DocumentCeoRecommended'>(e).payload;
     await exec(
       tx,
-      `UPDATE documents SET ceo_recommendation = $2::jsonb, updated_at = $3 WHERE id = $1`,
+      `UPDATE documents SET ceo_recommendation = $2::jsonb
+                || jsonb_build_object('agentName', (SELECT name FROM agents WHERE id = $4)), updated_at = $3
+        WHERE id = $1`,
       [
         p.docId,
         JSON.stringify({
@@ -85,6 +87,7 @@ export const documentProjectors: Record<string, Projector> = {
           at: e.createdAt,
         }),
         e.createdAt,
+        p.agentId,
       ],
     );
   },

@@ -13,6 +13,7 @@ import {
   type VaultConfigureCommand,
   type VaultDto,
   type VaultWriteCommand,
+  type VaultRemoveCommand,
   type VaultWriteFileCommand,
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf, type Who } from '../auth/org-context.ts';
@@ -647,6 +648,16 @@ export async function enqueueVaultFileWrite(
     push: target.push,
     ...cmd,
   });
+}
+
+/** Queues a `vault.remove` command: the runner deletes the files (a withdrawn document and its stub) in one commit. */
+export async function enqueueVaultRemove(
+  db: Queryable,
+  vaultId: string,
+  cmd: Omit<VaultRemoveCommand, 'vaultId' | 'push'>,
+  target: Exclude<VaultWriteTarget, { reason: string }>,
+): Promise<string> {
+  return enqueueRunnerCommand(db, target.workstationId, 'vault.remove', { vaultId, push: target.push, ...cmd });
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
