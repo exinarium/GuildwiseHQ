@@ -154,9 +154,10 @@ test('a build shift files Markdown and a design shift files HTML: both wait for 
   await page.screenshot({ path: `${paths.vaults}/doc-filing-awaiting.png` });
 
   // the card thread links the document
-  const thread = await q<{ n: string }>(`SELECT count(*)::text AS n FROM events WHERE payload::text ILIKE $1`, [
-    `%${md.id}%`,
-  ]);
+  const thread = await q<{ n: string }>(
+    `SELECT count(*)::text AS n FROM events WHERE payload::text ILIKE $1`,
+    [`%${md.id}%`],
+  );
   expect(Number(thread[0]?.n)).toBeGreaterThan(0);
 });
 
