@@ -112,8 +112,12 @@ Conclusions:
    first"). That is G1: conflict rework (`RebaseConflict`) and the other system send-backs never check build passes,
    and from stop-loss 4 on only the shift budget stopped the card.
 3. Review rounds stayed within budget (3/8). One anomaly: review-round usage dropped from 4 (stop-loss 3) to 3
-   (stop-loss 4). Usage should never go down. The likely cause is a projection rebuild re-deriving `card_handoffs`
-   (a pre_review rejection recorded differently). It is filed as a backlog suggestion, not fixed here.
+   (stop-loss 4). Usage should never go down. Explained by GWP-353 (see
+   `GWP-353-part-of-2-0-before-the-production-release-rework-c.md`): the stored count never went down. Stop-loss 3 was
+   raised by a `pre_review` or `merge_review` rejection, and the stop-loss text added that rejection (+1) although
+   `cardUsage` counts only `review` handoffs. The real count was 3. Stop-losses 4 to 6 were raised at claim and show the
+   real count. GWP-353 fixes it: the +1 applies only to counted stages, and a `merge_review` rejection now counts as a
+   review round. (A projection rebuild cannot cause it: `card_handoffs` is append-only and re-derived row for row.)
 
 SQL for whoever has database access, to confirm row 1 and the CEO count:
 `SELECT d.id, d.status, d.created_at, d.answered_by_agent_id, d.data->'ceoDecision' IS NOT NULL AS ceo, (SELECT actor_kind || ':' || actor_id FROM events e WHERE e.stream_id='desk-'||d.id AND e.type IN ('DeskItemResolved','QuestionAnswered') LIMIT 1) AS by FROM desk_items d JOIN cards c ON c.id=d.card_id WHERE c.ref='GWP-236' AND d.subkind='stop_loss' ORDER BY d.created_at;`
