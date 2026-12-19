@@ -34,6 +34,12 @@ async function freshState() {
        desk_items, card_blockers, ledger_entries, devops_requests, runner_commands, runner_inbox CASCADE`,
   );
   await q('DELETE FROM agents WHERE NOT is_devops');
+  // This test sends one card back to build three times (a conflict each time): the per-card build-pass budget, which
+  // claim now enforces, would park it before the third conflict. The budget is not what this test is about.
+  const loose = { buildPasses: 50, reviewRounds: 50, shifts: 500 };
+  await q('UPDATE projects SET stop_loss=$1::jsonb', [
+    JSON.stringify({ small: loose, medium: loose, large: loose }),
+  ]);
 }
 
 /** The DevOps engineer takes the queued request and finishes it. */
