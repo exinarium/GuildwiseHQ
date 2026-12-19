@@ -22,6 +22,8 @@ import type { RpcReply } from './intake.ts';
 
 /** How long a filing ticket waits for the bytes. */
 const TICKET_MS = 10 * 60_000;
+/** How long Ada's staged file waits for her file-doc action (a recommendation the owner accepts later). */
+export const STAGED_MS = 7 * 24 * 60 * 60_000;
 
 /** The card a shift works: a card shift's own card, or the card a DevOps request was filed for. */
 async function shiftCard(ctx: Ctx, shift: Row): Promise<Row | undefined> {
@@ -52,7 +54,14 @@ export async function docFileBeginRpc(
     ];
   if (shift.status !== 'running') return [false, undefined, 'this shift is not running'];
   const own = await shiftCard(ctx, shift);
-  if (!own) return [false, undefined, '`aom doc file` is for shifts that work a card'];
+  if (!own)
+    return [
+      false,
+      undefined,
+      shift.kind === 'ceo'
+        ? 'use `aom ceo act file-doc` (your policy decides filing)'
+        : '`aom doc file` is for shifts that work a card',
+    ];
   let card = own;
   if (p.data.card && p.data.card.toUpperCase() !== String(own.ref).toUpperCase()) {
     const other = await one(ctx.pool, 'SELECT * FROM cards WHERE org_id=$1 AND upper(ref)=upper($2)', [
@@ -71,15 +80,8 @@ export async function docFileBeginRpc(
     card = other;
   }
   const name = safeAttachmentName(p.data.name);
-  if (p.data.size > MAX_ATTACHMENT_BYTES)
-    return [false, undefined, `${name}: the file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB`];
-  const labels = scanReportForSecrets([p.data.title, ...p.data.tags].join('\n'));
-  if (labels.length)
-    return [
-      false,
-      undefined,
-      `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`,
-    ];
+  const refused = ticketRefusal(name, p.data.size, p.data.title, p.data.tags);
+  if (refused) return [false, undefined, refused];
   const tags = normalizeDocumentTags(p.data.tags);
   const uploadId = randomUUID();
   const now = ctx.clock.now();
@@ -113,7 +115,69 @@ export async function docFileBeginRpc(
   return [true, { uploadId, ref: card.ref, name }];
 }
 
-const documentUrl = (ctx: Ctx, id: string) =>
+/** The ticket checks shared by a shift's and Ada's filing: the size limit and no secret in the title or tags. */
+function ticketRefusal(name: string, size: number, title: string, tags: string[]): string | null {
+  if (size > MAX_ATTACHMENT_BYTES) return `${name}: the file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB`;
+  const labels = scanReportForSecrets([title, ...tags].join('\n'));
+  if (labels.length) return `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`;
+  return null;
+}
+
+/**
+ * `aom ceo act file-doc`, step 1 (op `file_doc_begin`): an upload ticket for Ada's file, in the project of the card she
+ * names (any project of the organization), or of the project she names. The PUT stages the bytes for her action.
+ */
+export async function ceoFileDocBegin(
+  ctx: Ctx,
+  shift: Row,
+  orgId: string,
+  p: { name: string; size: number; sha256: string; title: string; tags: string[]; card?: string | undefined; project?: string | undefined },
+): Promise<{ uploadId: string; ref: string | null; projectKey: string; name: string }> {
+  let card: Row | undefined;
+  let project: Row | undefined;
+  if (p.card) {
+    card = await one(ctx.pool, 'SELECT * FROM cards WHERE org_id=$1 AND upper(ref)=upper($2)', [orgId, p.card]);
+    if (!card) throw notFound(`card ${p.card} not found`);
+    project = await one(ctx.pool, 'SELECT id, key FROM projects WHERE id=$1', [card.project_id]);
+  } else if (p.project) {
+    project = await one(ctx.pool, 'SELECT id, key FROM projects WHERE org_id=$1 AND upper(key)=upper($2)', [
+      orgId,
+      p.project,
+    ]);
+    if (!project) throw notFound(`project ${p.project} not found`);
+  }
+  if (!project) throw unprocessable('document_target', 'name the card or the project the document belongs to');
+  const name = safeAttachmentName(p.name);
+  const refused = ticketRefusal(name, p.size, p.title, p.tags);
+  if (refused) throw unprocessable('document_rejected', refused);
+  const uploadId = randomUUID();
+  const now = ctx.clock.now();
+  await exec(
+    ctx.pool,
+    `INSERT INTO document_uploads (id, purpose, workstation_id, org_id, project_id, card_id, shift_id, agent_id, name, size,
+                                   sha256, title, tags, expires_at, created_at)
+     VALUES ($1,'ceo_file',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    [
+      uploadId,
+      shift.workstation_id,
+      orgId,
+      project.id,
+      card?.id ?? null,
+      shift.id,
+      shift.agent_id,
+      name,
+      p.size,
+      p.sha256,
+      p.title,
+      normalizeDocumentTags(p.tags),
+      new Date(now.getTime() + TICKET_MS),
+      now,
+    ],
+  );
+  return { uploadId, ref: (card?.ref as string | undefined) ?? null, projectKey: project.key as string, name };
+}
+
+export const documentUrl = (ctx: Ctx, id: string) =>
   `${ctx.config.publicOrigin.replace(/\/+$/, '')}/documents/${id}`;
 
 /**
@@ -125,7 +189,7 @@ export async function completeDocumentUpload(
   workstationId: string,
   uploadId: string,
   bytes: Buffer,
-): Promise<DocFiledDto> {
+): Promise<DocFiledDto | { staged: string }> {
   const out = await withAppendTx(ctx.pool, async (tx) => {
     const up = await one(tx, 'SELECT * FROM document_uploads WHERE id=$1 FOR UPDATE', [uploadId]);
     if (!up || up.workstation_id !== workstationId || up.status !== 'open')
@@ -135,67 +199,21 @@ export async function completeDocumentUpload(
       await exec(tx, 'DELETE FROM document_uploads WHERE id=$1', [uploadId]);
       throw conflict('upload_expired', 'the upload ticket expired: run the command again');
     }
-    const sha = createHash('sha256').update(bytes).digest('hex');
-    if (bytes.byteLength !== Number(up.size) || sha !== up.sha256)
-      throw unprocessable('upload_mismatch', 'the file does not match what was announced');
-    const check = checkAttachment(up.name, bytes);
-    if (!check.ok) throw unprocessable('document_rejected', `${up.name}: ${check.reason}`);
-    const labels = documentSecretLabels(up.name, bytes, [up.title, ...(up.tags ?? [])]);
-    if (labels.length)
-      throw unprocessable(
-        'document_secret',
-        `${up.name} seems to contain ${labels.join(', ')}: remove it and file again (nothing was stored)`,
+    if (up.purpose === 'ceo_file') {
+      // Ada's file: checked now, stored only when her file-doc action runs (now, or when the owner accepts it).
+      checkFiledBytes(up, bytes);
+      await exec(
+        tx,
+        `INSERT INTO document_staged_files (upload_id, data, expires_at) VALUES ($1,$2,$3)
+         ON CONFLICT (upload_id) DO NOTHING`,
+        [up.id, bytes, new Date(ctx.clock.now().getTime() + STAGED_MS)],
       );
-    const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [up.card_id]);
-    if (!card) throw notFound('card not found');
-    const same = await one(
-      tx,
-      `SELECT id, title FROM documents WHERE card_id=$1 AND title=$2 AND filed_sha256=$3 AND approval='awaiting'`,
-      [card.id, up.title, sha],
-    );
-    if (same) {
-      await exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [uploadId]);
-      return {
-        id: same.id as string,
-        title: same.title as string,
-        cardRef: card.ref as string,
-        existing: true,
-      };
+      await exec(tx, `UPDATE document_uploads SET status='staged' WHERE id=$1`, [up.id]);
+      return { staged: up.id as string };
     }
-    const agent = await one(tx, 'SELECT name FROM agents WHERE id=$1', [up.agent_id]);
-    const agentName = String(agent?.name ?? 'an agent').slice(0, 200);
-    const actor = { kind: 'agent' as const, id: up.agent_id as string };
-    let title = up.title as string;
-    const id = await storeDocumentIn(
-      ctx,
-      tx,
-      { name: up.name, bytes, projectId: up.project_id, kind: 'file', title, tags: up.tags ?? [] },
-      {
-        orgId: up.org_id,
-        createdBy: null,
-        actor,
-        savedBy: { kind: 'agent', id: up.agent_id },
-        target: 'in_review',
-        note: `filed by ${agentName} from ${card.ref}`.slice(0, 500),
-        origin: 'agent',
-        filedBy: { kind: 'agent', agentId: up.agent_id, agentName, shiftId: up.shift_id ?? null },
-        card: { id: card.id, ref: card.ref },
-        approval: 'awaiting',
-        extra: (docId) => [
-          cardMessage(
-            card,
-            { kind: 'agent', agentId: up.agent_id },
-            'comment',
-            `Filed a document for approval: [${title.replace(/[[\]]/g, '')}](/documents/${docId})`,
-            { documentId: docId },
-          ),
-        ],
-      },
-    );
-    title = ((await one(tx, 'SELECT title FROM documents WHERE id=$1', [id]))?.title as string) ?? title;
-    await exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [uploadId]);
-    return { id, title, cardRef: card.ref as string, existing: false };
+    return fileAgentDocumentIn(ctx, tx, up, bytes);
   });
+  if ('staged' in out) return out;
   if ('adopted' in out) {
     await publishDocument(ctx, out.id).catch((err) =>
       ctx.log.warn({ err, docId: out.id }, 'document publish failed'),
@@ -218,10 +236,103 @@ export async function completeDocumentUpload(
   };
 }
 
+/** The checks every filed file passes (a shift's or Ada's): what was announced, the upload types and limits, no secret. */
+export function checkFiledBytes(up: Row, bytes: Buffer): string {
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  if (bytes.byteLength !== Number(up.size) || sha !== up.sha256)
+    throw unprocessable('upload_mismatch', 'the file does not match what was announced');
+  const check = checkAttachment(up.name, bytes);
+  if (!check.ok) throw unprocessable('document_rejected', `${up.name}: ${check.reason}`);
+  const labels = documentSecretLabels(up.name, bytes, [up.title, ...(up.tags ?? [])]);
+  if (labels.length)
+    throw unprocessable(
+      'document_secret',
+      `${up.name} seems to contain ${labels.join(', ')}: remove it and file again (nothing was stored)`,
+    );
+  return sha;
+}
+
+type Tx = Parameters<typeof storeDocumentIn>[1];
+
+/**
+ * An agent's filed document (a shift's `aom doc file`, or Ada's file-doc): stored in review and waiting for approval,
+ * linked to its card (with a card thread message) when it has one. The same file filed again returns the first one.
+ */
+export async function fileAgentDocumentIn(
+  ctx: Ctx,
+  tx: Tx,
+  up: Row,
+  bytes: Buffer,
+  o: { via?: 'ceo_chat' | 'ceo_shift' } = {},
+): Promise<{ id: string; title: string; cardRef: string; existing: boolean }> {
+  const sha = checkFiledBytes(up, bytes);
+  const card = up.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [up.card_id]) : null;
+  if (up.card_id && !card) throw notFound('card not found');
+  const same = card
+    ? await one(
+        tx,
+        `SELECT id, title FROM documents WHERE card_id=$1 AND title=$2 AND filed_sha256=$3 AND approval='awaiting'`,
+        [card.id, up.title, sha],
+      )
+    : await one(
+        tx,
+        `SELECT id, title FROM documents WHERE project_id=$1 AND card_id IS NULL AND title=$2 AND filed_sha256=$3
+            AND approval='awaiting'`,
+        [up.project_id, up.title, sha],
+      );
+  if (same) {
+    await exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [up.id]);
+    return { id: same.id as string, title: same.title as string, cardRef: card?.ref ?? '', existing: true };
+  }
+  const agent = await one(tx, 'SELECT name FROM agents WHERE id=$1', [up.agent_id]);
+  const agentName = String(agent?.name ?? 'an agent').slice(0, 200);
+  const actor = { kind: 'agent' as const, id: up.agent_id as string };
+  let title = up.title as string;
+  const from = o.via === 'ceo_chat' ? 'her chat' : o.via === 'ceo_shift' ? 'a background shift' : card?.ref;
+  const id = await storeDocumentIn(
+    ctx,
+    tx,
+    { name: up.name, bytes, projectId: up.project_id, kind: 'file', title, tags: up.tags ?? [] },
+    {
+      orgId: up.org_id,
+      createdBy: null,
+      actor,
+      savedBy: { kind: 'agent', id: up.agent_id },
+      target: 'in_review',
+      note: `filed by ${agentName}${from ? ` from ${from}` : ''}`.slice(0, 500),
+      origin: 'agent',
+      filedBy: {
+        kind: 'agent',
+        agentId: up.agent_id,
+        agentName,
+        shiftId: up.shift_id ?? null,
+        ...(o.via ? { via: o.via } : {}),
+      },
+      ...(card ? { card: { id: card.id, ref: card.ref } } : {}),
+      approval: 'awaiting',
+      extra: (docId) =>
+        card
+          ? [
+              cardMessage(
+                card,
+                { kind: 'agent', agentId: up.agent_id },
+                'comment',
+                `Filed a document for approval: [${title.replace(/[[\]]/g, '')}](/documents/${docId})`,
+                { documentId: docId },
+              ),
+            ]
+          : [],
+    },
+  );
+  title = ((await one(tx, 'SELECT title FROM documents WHERE id=$1', [id]))?.title as string) ?? title;
+  await exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [up.id]);
+  return { id, title, cardRef: card?.ref ?? '', existing: false };
+}
+
 /** A vault file found by hand-placement: stored approved with the path it has, linked to its card, tagged. */
 async function completeAdoption(
   ctx: Ctx,
-  tx: Parameters<typeof storeDocumentIn>[1],
+  tx: Tx,
   up: Row,
   bytes: Buffer,
 ): Promise<{ id: string; title: string; cardRef: string; adopted: true }> {

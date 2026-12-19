@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BacklogPriority, BacklogSort, BacklogStatus } from '../backlog/index.ts';
 import { TOPIC_AREAS, TOPIC_AUDIENCES } from '../blog/topic.ts';
+import { DOCUMENT_MAX_TAGS } from '../documents/index.ts';
 import { DIAGNOSTICS_DEFAULT_LINES, DIAGNOSTICS_MAX_LINES } from './diagnostics.ts';
 
 /**
@@ -59,6 +60,10 @@ export const CEO_ACTIONS = [
   'deploy',
   /** `aom ceo order invoke`: the wake's CEO asks the server for a full-power turn that enforces one authorized order. */
   'invoke-order',
+  /** `aom ceo act file-doc --file <path> ...`: file a document in a project's Documents (awaiting approval). */
+  'file-doc',
+  /** `aom ceo act approve-doc --doc <id> --verdict approve|reject --why "..."`: approve or reject (or, under recommend, recommend) a filed document. */
+  'approve-doc',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;
@@ -83,7 +88,7 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('snapshot'), section: z.string().max(40).optional() }),
   z.object({
     op: z.literal('show'),
-    kind: z.enum(['card', 'agent', 'project', 'shift', 'desk-item', 'workstation']),
+    kind: z.enum(['card', 'agent', 'project', 'shift', 'desk-item', 'workstation', 'document']),
     ref: z.string().min(1).max(200),
   }),
   z.object({
@@ -271,6 +276,17 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('dir'), sub: z.enum(['add']), path: z.string().min(1).max(500) }),
   /** The runner reports that `aom runner restart` scheduled a restart (the server records and announces it). */
   z.object({ op: z.literal('restart'), reason: z.string().max(500).optional() }),
+  /** `aom ceo act file-doc`, step 1: an upload ticket for the file's bytes (the runner then PUTs them; the server stages them). */
+  z.object({
+    op: z.literal('file_doc_begin'),
+    name: z.string().min(1).max(500),
+    size: z.number().int().min(1),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    title: z.string().trim().min(1).max(200),
+    tags: z.array(z.string().max(80)).max(DOCUMENT_MAX_TAGS).default([]),
+    card: z.string().trim().min(1).max(40).optional(),
+    project: z.string().trim().min(1).max(10).optional(),
+  }),
 ]);
 export type CeoRpc = z.infer<typeof CeoRpcSchema>;
 
@@ -307,3 +323,25 @@ export const CeoShiftSchema = z.object({
   localDate: z.string().optional(),
 });
 export type CeoShift = z.infer<typeof CeoShiftSchema>;
+
+/** `file-doc` params: the staged upload (its bytes are on the server) plus what it is filed as. */
+export const FileDocParamsSchema = z
+  .object({
+    staged: z.uuid(),
+    title: z.string().trim().min(1).max(200),
+    tags: z.array(z.string().max(80)).max(DOCUMENT_MAX_TAGS).default([]),
+    card: z.string().trim().min(1).max(40).optional(),
+    project: z.string().trim().min(1).max(10).optional(),
+  })
+  .strict();
+export type FileDocParams = z.infer<typeof FileDocParamsSchema>;
+
+/** `approve-doc` params: the document, Ada's verdict and the one line the owner reads on the document. */
+export const ApproveDocParamsSchema = z
+  .object({
+    doc: z.uuid(),
+    verdict: z.enum(['approve', 'reject']).default('approve'),
+    why: z.string().trim().min(3).max(200),
+  })
+  .strict();
+export type ApproveDocParams = z.infer<typeof ApproveDocParamsSchema>;
