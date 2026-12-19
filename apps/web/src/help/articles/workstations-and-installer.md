@@ -56,7 +56,9 @@ See the installer's help links for your system's commands. On Windows, install t
 
 ## Health checks {#health-checks}
 
-While the installer runs, this page lists the health checks as they finish: Node, git, Claude, the sandbox, Docker, yt-dlp, your repositories and server connectivity. Each shows **ok**, **warn** or **fail**. A **fail** means something is missing or broken and the line says what. A **warn** (Docker, yt-dlp) is optional.
+While the installer runs, this page lists the health checks as they finish: Node, git, Claude, the sandbox, Docker, yt-dlp, your repositories and server connectivity.
+
+Each shows **ok**, **warn** or **fail**. A **fail** means something is missing or broken and the line says what. A **warn** (Docker, yt-dlp) is optional.
 
 Afterwards, a workstation's card on the **Workstations** page shows its name and runner version, whether it is **Connected** or **Offline**, and an **Unpair** button. Click the name to expand it: its runtimes (with a sandbox warning if one cannot sandbox agents), how many shifts are running, its repositories, its git hosts and the DevOps engineer panel. To run the checks again, run `guildwise-runner doctor` on that computer.
 
@@ -110,7 +112,9 @@ Open a workstation and set **Shifts at once**: the runner's own value, a number 
 
 ## Shared package caches {#shared-caches}
 
-Agents of one workstation share its package caches (NuGet, npm, pnpm, pip, Gradle, Maven, Go), kept in the runner's data folder, so each package is downloaded once. Packages already restored in your own NuGet folder are reused too, read-only. Because the agents run as the same computer user, one agent could in principle leave a modified package for another; delete the `cache` folder in the runner's data folder to start clean. .NET projects build and test inside the sandbox; if a sandbox error persists after a retry, ask the DevOps engineer to build outside it.
+Agents of one workstation share its package caches (NuGet, npm, pnpm, pip, Gradle, Maven, Go), kept in the runner's data folder, so each package is downloaded once.
+
+Packages already restored in your own NuGet folder are reused too, read-only. Because the agents run as the same computer user, one agent could in principle leave a modified package for another; delete the `cache` folder in the runner's data folder to start clean. .NET projects build and test inside the sandbox; if a sandbox error persists after a retry, ask the DevOps engineer to build outside it.
 
 ## Agent toolchains {#toolchains}
 
@@ -130,7 +134,9 @@ For vault SSH keys on Windows, ensure git can find them (OpenSSH or PuTTY with P
 
 ## Git hosts {#git-hosts}
 
-Each repository of a project has a git host: GitHub, GitLab, Bitbucket Cloud, Azure DevOps, or a plain git server. For pull requests, the repository list and creating new repositories, the workstation must be **connected** to that host. Your login or token stays on the workstation; Guildwise HQ only learns whether it works.
+Each repository of a project has a git host: GitHub, GitLab, Bitbucket Cloud, Azure DevOps, or a plain git server.
+
+For pull requests, the repository list and creating new repositories, the workstation must be **connected** to that host. Your login or token stays on the workstation; Guildwise HQ only learns whether it works.
 
 Open the workstation card on the **Workstations** page: **Git hosts** shows Connected, Not connected (no token saved), Token refused (hover for the HTTP status and the likely missing scope) or Could not check (the host could not be reached) for each host. Click **Connect** for the one command to run in a terminal on that workstation:
 
@@ -326,8 +332,12 @@ A signed runner release carries a signature (minisign) over its manifest, and th
 
 ## Unpairing {#unpairing}
 
-If a workstation goes away (you sold the computer, decommissioned a server), go to **Workstations** and click **Unpair** on its card, then confirm. Its runner token stops working and the runner shuts down, cards claimed there go back to the queue, and its agents stay on it until you retire it or move them. To use the machine again, pair it with a new code.
+If a workstation goes away (you sold the computer, decommissioned a server), go to **Workstations** and click **Unpair** on its card, then confirm.
+
+Its runner token stops working and the runner shuts down, cards claimed there go back to the queue, and its agents stay on it until you retire it or move them. To use the machine again, pair it with a new code.
 
 ## Retiring a workstation {#retiring}
 
-Owners and Admins can click **Retire** on a workstation's card to hand its agents over before it goes. Choose **Move its agents to another workstation** (pick the new one in the list) or **Mark its agents as needing a new home** (they show the Re-home action on the Agents page). Retiring also unpairs the computer, retires its DevOps engineer, and sends cards whose work lived there back to start from the base branch. It is refused while one of its agents is in a shift; the dialog names them, and you can check again when they finish. A workstation you already unpaired that still holds agents is listed under **Removed workstations with agents**: use **Hand over agents** there.
+Owners and Admins can click **Retire** on a workstation's card to hand its agents over before it goes.
+
+Choose **Move its agents to another workstation** (pick the new one in the list) or **Mark its agents as needing a new home** (they show the Re-home action on the Agents page). Retiring also unpairs the computer, retires its DevOps engineer, and sends cards whose work lived there back to start from the base branch. It is refused while one of its agents is in a shift; the dialog names them, and you can check again when they finish. A workstation you already unpaired that still holds agents is listed under **Removed workstations with agents**: use **Hand over agents** there.

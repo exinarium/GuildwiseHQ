@@ -17,13 +17,17 @@ The installer has not reported in yet. Check that you ran the command on the com
 
 ## Windows asked me to restart {#windows-restart}
 
-**With the Guildwise app:** Windows asks for permission once, only to turn on one Windows feature, and needs at most one restart. The app says "Windows needs one restart to finish this." Save your work, then choose **Restart now**, or **Later** to restart when it suits you (the tray icon reminds you). After the restart, sign in as usual: setup opens again by itself and carries on, with no second question and no second restart. It never asks for an Ubuntu user name or password. If Windows still has not finished turning on the Linux feature after the restart, setup stops and says so; nothing is asked again. If you waited more than 30 minutes since the download, get a new link from the Add a workstation page. On a PC where WSL is already set up, the app reuses it: no permission, no restart, and your own Linux distributions are left alone.
+**With the Guildwise app:** Windows asks for permission once, only to turn on one Windows feature, and needs at most one restart.
+
+The app says "Windows needs one restart to finish this." Save your work, then choose **Restart now**, or **Later** to restart when it suits you (the tray icon reminds you). After the restart, sign in as usual: setup opens again by itself and carries on, with no second question and no second restart. It never asks for an Ubuntu user name or password. If Windows still has not finished turning on the Linux feature after the restart, setup stops and says so; nothing is asked again. If you waited more than 30 minutes since the download, get a new link from the Add a workstation page. On a PC where WSL is already set up, the app reuses it: no permission, no restart, and your own Linux distributions are left alone.
 
 **With the terminal installer:** say yes. Turning on WSL2 (Linux inside Windows) can need more than one restart (up to two for WSL2 and one more for Ubuntu). After each restart, sign in as usual: the installer opens again by itself, and Windows may ask you to allow it. If it does not come back, run the command again. If WSL2 is still not ready after that, it stops and names what is still off: turn on virtualization in the BIOS/UEFI of the PC (see [virtualization is off](#windows-virtualization)), or run `wsl --install` in PowerShell, then run the command again.
 
 ## It says virtualization is off in the BIOS/UEFI (Windows) {#windows-virtualization}
 
-WSL2 runs Ubuntu in a small virtual machine, so the PC must have virtualization turned on in its firmware. The Guildwise app checks this before it changes anything and shows "A setting inside this PC is switched off." with the steps for your PC's maker and model (general steps when the model is not recognised). When you started from the download link, the same steps are also e-mailed to you and sent to your phone, so you can read them while the PC restarts; setup carries on by itself when Windows starts again. Choose **I switched it on, check again** when you are back. The terminal installer stops at step 2 and says so when it is off. Open the BIOS/UEFI settings while the PC starts (often F2, F10, F12 or Del), or in Windows go to Settings > System > Recovery > Advanced start-up > UEFI firmware settings. Turn on **Intel VT-x** / **Virtualization Technology**, or **AMD SVM** / **AMD-V**, save, restart and run the installer command again. If the setting is on and it still stops, run `bcdedit /set hypervisorlaunchtype auto` in an administrator PowerShell and restart. On a virtual machine, turn on nested virtualization in its host. A PC with no such setting may have a processor that cannot run WSL2. If you cannot turn it on, the PC can still do [office work only](#office-work-only).
+WSL2 runs Ubuntu in a small virtual machine, so the PC must have virtualization turned on in its firmware.
+
+The Guildwise app checks this before it changes anything and shows "A setting inside this PC is switched off." with the steps for your PC's maker and model (general steps when the model is not recognised). When you started from the download link, the same steps are also e-mailed to you and sent to your phone, so you can read them while the PC restarts; setup carries on by itself when Windows starts again. Choose **I switched it on, check again** when you are back. The terminal installer stops at step 2 and says so when it is off. Open the BIOS/UEFI settings while the PC starts (often F2, F10, F12 or Del), or in Windows go to Settings > System > Recovery > Advanced start-up > UEFI firmware settings. Turn on **Intel VT-x** / **Virtualization Technology**, or **AMD SVM** / **AMD-V**, save, restart and run the installer command again. If the setting is on and it still stops, run `bcdedit /set hypervisorlaunchtype auto` in an administrator PowerShell and restart. On a virtual machine, turn on nested virtualization in its host. A PC with no such setting may have a processor that cannot run WSL2. If you cannot turn it on, the PC can still do [office work only](#office-work-only).
 
 ## Ubuntu asks me for a user name and password (Windows) {#ubuntu-user}
 
@@ -54,7 +58,9 @@ Some Windows PCs cannot run the Linux feature (WSL2): you have no administrator 
 
 ## git is too old {#git-too-old}
 
-The runner needs git 2.40 or newer. The installer upgrades it on Ubuntu (from the official git PPA) and on Debian (it builds a recent git into your home folder, which takes a few minutes). On other systems install a newer git yourself and run the command again.
+The runner needs git 2.40 or newer.
+
+The installer upgrades it on Ubuntu (from the official git PPA) and on Debian (it builds a recent git into your home folder, which takes a few minutes). On other systems install a newer git yourself and run the command again.
 
 ## The health check "sandbox" is not "enforced" {#sandbox}
 
@@ -86,7 +92,9 @@ The link opens only in a browser on the same computer as the runner, and on Wind
 
 ## Approvals page could not start: another program uses port N {#approvals-port}
 
-Stop the other program, or run `guildwise-runner approvals port <new number>` on that computer and pair the browser again. Moving the page also forgets the approval passkey: create it again with `guildwise-runner approvals passkey add`. The copy-paste commands keep working meanwhile.
+Stop the other program, or run `guildwise-runner approvals port <new number>` on that computer and pair the browser again.
+
+Moving the page also forgets the approval passkey: create it again with `guildwise-runner approvals passkey add`. The copy-paste commands keep working meanwhile.
 
 ## I still need help {#still-need-help}
 
