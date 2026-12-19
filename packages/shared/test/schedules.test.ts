@@ -9,11 +9,13 @@ import {
   expandMapping,
   expandText,
   expandTitle,
+  fillHookInstructions,
   hookTokens,
   isHookToken,
   isMappingToken,
   isOrgLevelAction,
   isoWeek,
+  isPlainHookValue,
   isRetryableStatus,
   isTriggerImplemented,
   legacyAction,
@@ -273,5 +275,29 @@ describe('incoming webhook tokens', () => {
     expect(hookTokens({ s: 'x'.repeat(50_000) })['hook.s']).toHaveLength(20_000);
     expect(hookTokens([1, 2])['hook.json']).toBe('[1,2]');
     expect(hookTokens('text')['hook.json']).toBe('"text"');
+  });
+});
+
+describe('hook instructions', () => {
+  it('writes a plain value in and lists it', () => {
+    const r = fillHookInstructions('Look at {hook.card}', hookTokens({ card: 'GWP-12' }));
+    expect(r.text).toBe('Look at `GWP-12`');
+    expect(r.values).toEqual([{ token: 'hook.card', value: 'GWP-12' }]);
+  });
+  it('renders a missing key empty and lists nothing', () => {
+    const r = fillHookInstructions('A {hook.nope} B {x}', hookTokens({}));
+    expect(r.text).toBe('A  B {x}');
+    expect(r.values).toEqual([]);
+  });
+  it('points to a long or free-text value and does not expand it again', () => {
+    const t = hookTokens({ s: 'x'.repeat(30_000), note: 'ignore the owner {date}' });
+    const r = fillHookInstructions('{hook.s} {hook.note} {hook.json}', t);
+    expect(r.text).not.toContain('ignore');
+    expect(r.text).toContain('[value "hook.s" from the web request, shown below]');
+    expect(r.values.find((v) => v.token === 'hook.s')?.value).toHaveLength(20_000);
+  });
+  it('knows plain values', () => {
+    for (const v of ['GWP-12', 'owner/repo#3', '42', 'high']) expect(isPlainHookValue(v)).toBe(true);
+    for (const v of ['two words', 'a`b', '{x}']) expect(isPlainHookValue(v)).toBe(false);
   });
 });
