@@ -108,12 +108,13 @@ describe('the capacity table', () => {
 
   it('refuses anyone but the super admin, and bad numbers', async () => {
     const m = await addMember(w, 'aip');
-    await setCap('claude_pro', 7, w.owner.cookie, 403);
-    await setCap('claude_pro', 7, m.cookie, 403);
+    // The platform routes answer 404 to everyone but the super admin, signed in or not.
+    await setCap('claude_pro', 7, w.owner.cookie, 404);
+    await setCap('claude_pro', 7, m.cookie, 404);
     expect(
       (await w.t.req('PUT', '/api/platform/ai-plans/claude_pro', { body: { agentsAtOnce: 7 } })).status,
-    ).toBe(401);
-    expect((await w.t.req('GET', '/api/platform/ai-plans', { cookie: w.owner.cookie })).status).toBe(403);
+    ).toBe(404);
+    expect((await w.t.req('GET', '/api/platform/ai-plans', { cookie: w.owner.cookie })).status).toBe(404);
     for (const v of [0, 51, 2.5]) await setCap('claude_pro', v, sa.cookie, 400);
     await setCap('nope', 3, sa.cookie, 400);
     expect(await q(`SELECT 1 FROM platform_settings WHERE key='ai_plan_capacity'`)).toHaveLength(0);
