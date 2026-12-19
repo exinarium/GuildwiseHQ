@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
+import { type AiPlanFacts, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
 import type { ClaudeAccountConfig } from '../config.ts';
 import { displayDir, expandHome } from '../home-path.ts';
 import { ClaudeCredentialStore, claudeAccountFile } from '../integrations/claude-store.ts';
@@ -52,6 +52,52 @@ export function readProfile(configDir: string): Profile {
   } catch {
     return {};
   }
+}
+
+/** A short, printable plan word or nothing (plan facts never carry anything else). */
+const planWord = (v: unknown): string | undefined => {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  return t && t.length <= 60 && /^[\w .:-]+$/.test(t) ? t : undefined;
+};
+const factsCache = new Map<string, { sig: string; facts: AiPlanFacts | undefined }>();
+
+/**
+ * The plan facts of one account: `claudeAiOauth.subscriptionType` and `rateLimitTier` from the account's own credentials
+ * file (only those two strings are kept), else `oauthAccount.organizationType` from `<profileDir>/.claude.json`. Only the
+ * files this account's own login already uses. Cached by mtime. Never a token.
+ */
+export function readPlanFacts(
+  credFile: string | undefined,
+  profileDir: string | undefined,
+): AiPlanFacts | undefined {
+  const sigOf = (f: string | undefined) => {
+    if (!f) return '-';
+    try {
+      const st = statSync(f);
+      return `${st.mtimeMs}:${st.size}`;
+    } catch {
+      return '-';
+    }
+  };
+  const cacheKey = `${credFile ?? ''}|${profileDir ?? ''}`;
+  const sig = `${sigOf(credFile)}|${sigOf(profileDir ? join(profileDir, '.claude.json') : undefined)}`;
+  const hit = factsCache.get(cacheKey);
+  if (hit?.sig === sig) return hit.facts;
+  let facts: AiPlanFacts | undefined;
+  const oauth = credFile ? readCredentials(credFile)?.claudeAiOauth : undefined;
+  if (oauth && typeof oauth === 'object') {
+    const o = oauth as Record<string, unknown>;
+    const type = planWord(o.subscriptionType);
+    const tier = planWord(o.rateLimitTier);
+    if (type || tier) facts = { ...(type ? { type } : {}), ...(tier ? { tier } : {}) };
+  }
+  if (!facts && profileDir) {
+    const plan = planWord(readProfile(profileDir).plan);
+    if (plan) facts = { type: plan };
+  }
+  factsCache.set(cacheKey, { sig, facts });
+  return facts;
 }
 
 const mtimeOf = (file: string | undefined): number => {
@@ -204,8 +250,13 @@ export class ClaudeAccount {
   info(): ClaudeAccountInfo {
     const limited = this.usage.state === 'limited';
     const until = this.usage.limitedUntil;
-    const profile = this.configDir ? readProfile(this.configDir) : {};
     const cred = this.credential();
+    const defaultMain = this.main && cred.authMode === 'default';
+    // The main machine login keeps its profile in the home folder; a config dir in its own folder.
+    const profileDir = this.configDir ?? (defaultMain ? this.ctx.home : undefined);
+    const profile = profileDir ? readProfile(profileDir) : {};
+    const planFacts =
+      this.configDir || defaultMain ? readPlanFacts(this.canonicalFile(), profileDir) : undefined;
     const source: ClaudeAccountInfo['source'] = this.main
       ? cred.authMode === 'oauth'
         ? 'token'
@@ -235,6 +286,7 @@ export class ClaudeAccount {
           : {}),
       ...(profile.email ? { email: profile.email } : {}),
       ...(profile.plan ? { plan: profile.plan } : {}),
+      ...(planFacts ? { planFacts } : {}),
       login,
       usage: limited ? 'limited' : 'ok',
       ...(limited && until

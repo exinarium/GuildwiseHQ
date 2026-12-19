@@ -21,6 +21,17 @@ export const CHAT_ACCOUNTS_CAPABILITY = 'chat-accounts:1';
 /** Announced by runners that can swap a named Claude account and the main account ("Make main"; runner 0.1.60). */
 export const CLAUDE_MAIN_SWAP_CAPABILITY = 'claude-main-swap:1';
 
+/** Raw plan facts a runner reports for one AI account (see ai-plans). Never a token. */
+export const AiPlanFactsSchema = z.object({
+  /** Claude subscriptionType ('max') or organizationType; ChatGPT chatgpt_plan_type ('plus'). */
+  type: z.string().max(60).optional(),
+  /** Claude rateLimitTier ('default_claude_max_20x'). */
+  tier: z.string().max(60).optional(),
+  /** The login is an API key. */
+  apiKey: z.boolean().optional(),
+});
+export type AiPlanFacts = z.infer<typeof AiPlanFactsSchema>;
+
 export const ClaudeAccountLoginSchema = z.enum(['ok', 'expired', 'none']);
 export const ClaudeAccountInfoSchema = z.object({
   key: AccountKeySchema,
@@ -31,6 +42,8 @@ export const ClaudeAccountInfoSchema = z.object({
   email: z.string().max(200).optional(),
   /** oauthAccount.organizationType, e.g. 'claude_max', 'claude_team'. */
   plan: z.string().max(60).optional(),
+  /** Non-secret plan facts the runner read for this account; absent from older runners and when none can be read. */
+  planFacts: AiPlanFactsSchema.optional(),
   login: ClaudeAccountLoginSchema,
   usage: z.enum(['ok', 'limited']),
   limitedUntil: z.iso.datetime().optional(),

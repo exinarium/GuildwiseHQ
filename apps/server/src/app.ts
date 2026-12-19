@@ -54,12 +54,16 @@ import { recordWriteOutcome } from './commands/storage-connections.ts';
 import { registerTasteHook } from './commands/taste.ts';
 import type { Config } from './config.ts';
 import type { Ctx } from './context.ts';
+import { CopyAccess } from './copy-address/access.ts';
+import { CopyAddresses } from './copy-address/addresses.ts';
+import { CopyDialHub } from './copy-address/dial-hub.ts';
 import { createCostStampInterceptor } from './costs/stamp.ts';
 import { createPool } from './db/pool.ts';
 import { one, rows } from './db/sql.ts';
 import { CiSourceReadHub } from './delivery/ci-import.ts';
 import { CiLogHub } from './delivery/ci-log.ts';
 import { CommitProbeHub } from './delivery/commit-probe.ts';
+import { createDecisionDeviceInterceptor, deviceHint, withDecisionDevice } from './desk/decision-device.ts';
 import { LogRing } from './diagnostics/log-ring.ts';
 import { Dispatcher } from './dispatcher/dispatcher.ts';
 import { Reaper } from './dispatcher/reaper.ts';
@@ -77,10 +81,12 @@ import { createOrgStatusInterceptor } from './orgs/guard.ts';
 import { reportServerError } from './platform-team/detectors.ts';
 import { buildProjectors } from './projections/index.ts';
 import { publicFormRoutes } from './public-forms/routes.ts';
+import { startPendingAnswerWorker } from './push/direct-answers.ts';
 import { registerPushNotifier } from './push/notifier.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { agentUxRoutes } from './routes/agent-ux.ts';
 import { agentRoutes } from './routes/agents.ts';
+import { aiCapacityRoutes } from './routes/ai-capacity.ts';
 import { approvalRoutes } from './routes/approval.ts';
 import { assistantRoutes } from './routes/assistant.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -89,6 +95,7 @@ import { blogApiRoutes } from './routes/blog-api.ts';
 import { blogPlatformRoutes } from './routes/blog-platform.ts';
 import { blogPublicRoutes } from './routes/blog-public.ts';
 import { boardRoutes } from './routes/board.ts';
+import { bootstrapRoutes } from './routes/bootstrap.ts';
 import { briefPlaybookRoutes } from './routes/brief-playbooks.ts';
 import { capabilityRoutes } from './routes/capabilities.ts';
 import { cardAttachmentRoutes } from './routes/card-attachments.ts';
@@ -98,11 +105,14 @@ import { ceoRoutes } from './routes/ceo.ts';
 import { chatRoutes } from './routes/chats.ts';
 import { cloudRoutes } from './routes/cloud.ts';
 import { commitAsRoutes } from './routes/commit-as.ts';
+import { copyAddressRoutes } from './routes/copy-addresses.ts';
 import { costRoutes } from './routes/costs.ts';
+import { crewRoutes } from './routes/crews.ts';
 import { delegationRoutes } from './routes/delegation.ts';
 import { deliveryRoutes } from './routes/delivery.ts';
 import { designerRoutes } from './routes/designer.ts';
 import { deskRoutes } from './routes/desk.ts';
+import { deviceRoutes } from './routes/devices.ts';
 import { devopsRoutes } from './routes/devops.ts';
 import { devopsAuditRoutes } from './routes/devops-audit.ts';
 import { digestRoutes } from './routes/digests.ts';
@@ -112,6 +122,8 @@ import { formRoutes } from './routes/forms.ts';
 import { formsOfflineRoutes } from './routes/forms-offline.ts';
 import { governanceRoutes } from './routes/governance.ts';
 import { graphRoutes } from './routes/graph.ts';
+import { healthRoutes } from './routes/health.ts';
+import { homeRoutes } from './routes/home.ts';
 import { hookRoutes } from './routes/hooks.ts';
 import { hrRoutes } from './routes/hr.ts';
 import { inboundRoutes } from './routes/inbound.ts';
@@ -139,6 +151,7 @@ import { platformSettingsRoutes } from './routes/platform-settings.ts';
 import { platformTeamRoutes } from './routes/platform-team.ts';
 import { playbookRoutes } from './routes/playbooks.ts';
 import { prReplayRoutes } from './routes/pr-replays.ts';
+import { projectPlanRoutes } from './routes/project-plan.ts';
 import { projectWorkflowRoutes } from './routes/project-workflows.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { providerRoutes } from './routes/providers.ts';
@@ -149,6 +162,7 @@ import { relayIntegrationRoutes } from './routes/relay-integrations.ts';
 import { releaseDocsPrepRoutes } from './routes/release-docs-prep.ts';
 import { releaseSigningRoutes } from './routes/release-signing.ts';
 import { renderJobRoutes } from './routes/render-jobs.ts';
+import { repoInspectionRoutes } from './routes/repo-inspections.ts';
 import { reportingRoutes } from './routes/reporting.ts';
 import { researchRoutes } from './routes/research.ts';
 import { runRoutes } from './routes/runs.ts';
@@ -162,6 +176,7 @@ import { storageRoutes } from './routes/storage.ts';
 import { testingRoutes } from './routes/testing.ts';
 import { threadRoutes } from './routes/threads.ts';
 import { tiktokPlatformRoutes } from './routes/tiktok-platform.ts';
+import { toolRoutes } from './routes/tools.ts';
 import { twoFactorRecoveryRoutes } from './routes/two-factor-recovery.ts';
 import { vaultRoutes } from './routes/vaults.ts';
 import { videoPlatformRoutes } from './routes/video-platform.ts';
@@ -271,6 +286,8 @@ export function redactUrl(url: string): string {
         '$1[redacted]',
       )
       .replace(/(\/(?:reset-password|verify-email)\/)[^/?#\s]+/gi, '$1[redacted]')
+      // the terminal installer's short-lived session token (the desktop app's `/install/app/<file>` holds none)
+      .replace(/(\/install\/)(?!app\/)[^/?#\s]+/gi, '$1[redacted]')
       .replace(/([?&](?:token|code|invite|pairing[_-]?code)=)[^&#\s]*/gi, '$1[redacted]')
       // the signed links of the render job API (R16): the signature and its expiry
       .replace(/([?&](?:sig|exp)=)[^&#\s]*/gi, '$1[redacted]')
@@ -388,6 +405,10 @@ export const LOG_REDACT = {
     'req.body.new',
     'req.body.code',
     'req.body.token',
+    // a desktop download link's one-time token (`gwpl_…`)
+    'req.body.linkToken',
+    '*.linkToken',
+    'body.linkToken',
     'req.body.secret',
     'req.body.apiKey',
     'req.headers.authorization',
@@ -473,6 +494,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   store.intercept(createOrgStatusInterceptor(ctx));
   // Prices are stamped on shift events when they are appended, so a price-table change never reprices history on rebuild.
   store.intercept(createCostStampInterceptor());
+  // The coarse device a person decided a Desk item on (never the user-agent or address).
+  store.intercept(createDecisionDeviceInterceptor());
   // Backlog items linked to a card drop when it finishes (and are unlinked when it is cancelled), whichever path ended it.
   store.react(createBacklogLinkReactor(ctx));
   store.react(createDevopsClosedReactor(ctx));
@@ -558,6 +581,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cookie);
   if (config.rateLimit) await app.register(rateLimit, { global: false, hook: 'preHandler' });
 
+  // Each request runs with its coarse device class, so the Desk decisions it makes record where they were made.
+  app.addHook('onRequest', (req, _reply, done) => withDecisionDevice(deviceHint(req.headers), done));
   app.addHook('onRequest', async (req) => {
     checkOrigin(config, req, originExempt);
     checkContentType(req, formPostPaths);
@@ -607,6 +632,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(orgRoutes(ctx));
   await app.register(platformRoutes(ctx));
   await app.register(platformSettingsRoutes(ctx));
+  await app.register(aiCapacityRoutes(ctx));
   await app.register(securityRoutes(ctx));
   await app.register(platformTeamRoutes(ctx));
   await app.register(twoFactorRecoveryRoutes(ctx));
@@ -619,11 +645,15 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(installerRoutes(ctx));
   await app.register(cloudRoutes(ctx));
   await app.register(projectRoutes(ctx));
+  await app.register(projectPlanRoutes(ctx));
+  await app.register(bootstrapRoutes(ctx));
+  await app.register(repoInspectionRoutes(ctx));
   await app.register(prReplayRoutes(ctx));
   await app.register(projectWorkflowRoutes(ctx));
   await app.register(cardRoutes(ctx));
   await app.register(qaRoutes(ctx));
   await app.register(agentRoutes(ctx));
+  await app.register(crewRoutes(ctx));
   await app.register(catalogueRoutes(ctx));
   await app.register(shiftRoutes(ctx));
   await app.register(deskRoutes(ctx));
@@ -669,6 +699,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(journeyWaitRoutes(ctx));
   await app.register(formsOfflineRoutes(ctx));
   await app.register(agentUxRoutes(ctx));
+  await app.register(healthRoutes(ctx));
   await app.register(delegationRoutes(ctx));
   await app.register(governanceRoutes(ctx));
   await app.register(packRoutes(ctx));
@@ -679,7 +710,9 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(phaseRoutes(ctx));
   await app.register(reportingRoutes(ctx));
   await app.register(setupChecklistRoutes(ctx));
+  await app.register(homeRoutes(ctx));
   await app.register(pushRoutes(ctx));
+  await app.register(deviceRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(formRoutes(ctx));
   await app.register(publicFormAdminRoutes(ctx));
@@ -696,6 +729,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
         : null;
   await app.register(assistantRoutes(ctx, assistantClient));
   await app.register(costRoutes(ctx));
+  await app.register(toolRoutes(ctx));
   await app.register(orgChartRoutes(ctx));
   await app.register(blogPlatformRoutes(ctx));
   await app.register(videoPlatformRoutes(ctx));
@@ -724,6 +758,10 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   ctx.services.chat = new ChatRelay(ctx);
   ctx.services.webhookRelay = new RelayHub(ctx);
   ctx.services.webhookRelay.start();
+  ctx.services.copyAddresses = new CopyAddresses(ctx);
+  ctx.services.copyAccess = new CopyAccess(ctx);
+  ctx.services.copyAccess.start();
+  ctx.services.copyDial = new CopyDialHub(ctx);
   ctx.services.commitProbe = new CommitProbeHub(ctx);
   ctx.services.ciSourceRead = new CiSourceReadHub(ctx);
   ctx.services.ciLog = new CiLogHub(ctx);
@@ -793,6 +831,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     gateway.register(inner);
     browser.register(inner);
   });
+  // After the websocket plugin: its onRoute hook must see the runner's copy-dial route to wrap it.
+  await app.register(copyAddressRoutes(ctx));
 
   if (config.testClock) {
     app.post('/api/test/clock', async (req) => {
@@ -908,6 +948,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     scheduler.start();
     signals.start();
   }
+  // Answers given from a notification button reach the team once their undo window closes (also after a restart).
+  const heldAnswers = opts.background ? startPendingAnswerWorker(ctx) : undefined;
 
   app.addHook('onClose', async () => {
     unhookDecisions();
@@ -924,6 +966,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     unhookDevopsQuestions();
     unhookCeoReview();
     ctx.services.push?.stop();
+    heldAnswers?.stop();
     await simulation?.stop();
     await signals.stop();
     await scheduler.stop();
@@ -932,6 +975,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     await gateway.stop();
     await browser.stop();
     ctx.services.webhookRelay?.stop();
+    ctx.services.copyAccess?.stop();
     await notifier.stop();
     mailer.close();
     await pool.end();

@@ -1,0 +1,12 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index 1c8d2f8..f886fbc 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -16,6 +16,7 @@ export function totalSales(orders: readonly Order[], currency: Currency): Money
+ /** Average value of the paid orders in one currency, for the dashboard. */
+ export function averageOrderValue(orders: readonly Order[], currency: Currency): Money {
+   const paid = paidOrders(orders, currency);
++  if (paid.length === 0) return money(0, currency);
+   const total = totalSales(paid, currency);
+   return { cents: Math.round(total.cents / paid.length), currency };
+ }

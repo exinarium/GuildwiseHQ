@@ -1,0 +1,8 @@
+The change looks correct and complete. I found no defects in it.
+
+The `SYMBOLS` record is typed `Record<Currency, string>`, so the compiler would have flagged a missing GBP entry. GBP uses 100 pence to the pound, so the formatting and arithmetic work as they do for EUR and USD. The new test covers formatting, same-currency addition and the mismatch error.
+
+I couldn't run the test suite, because the sandbox blocked the shell command. I checked this by reading `src/money/money.ts` only.
+
+===REVIEW-JSON===
+{"summary":"Adds GBP to the Currency union and symbol table with a test; the change is consistent with the existing money logic.","findings":[]}

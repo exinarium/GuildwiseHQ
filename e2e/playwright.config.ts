@@ -15,7 +15,7 @@ export const DOCKER_PROJECTS = [
   'journey-containers-teardown',
   'deploy-setup-journey',
 ];
-export const LOCAL_APPROVAL_PROJECTS = ['storage-vault'];
+export const LOCAL_APPROVAL_PROJECTS = ['storage-vault', 'approval-passkey'];
 export { LOCAL_APPROVAL_REASON };
 
 const NO_DOCKER = process.env.AOM_E2E_NO_DOCKER === '1';
@@ -50,9 +50,17 @@ const config = defineConfig({
   projects: [
     { name: 'auth', testMatch: 'auth.spec.ts' },
     { name: 'pairing', testMatch: 'pairing.spec.ts', dependencies: ['auth'] },
+    // GWP-258: Phones and watches, adding a phone by scanning a code (virtual passkey), wrist policy, quiet hours, Send a test.
+    { name: 'phone-pairing', testMatch: 'phone-pairing.spec.ts', dependencies: ['auth'] },
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
     { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
+    { name: 'desk-level', testMatch: 'desk-level.spec.ts', dependencies: ['pairing'] },
+    {
+      name: 'desk-notification-answers',
+      testMatch: 'desk-notification-answers.spec.ts',
+      dependencies: ['pairing'],
+    },
     {
       name: 'desk-video-manual-post',
       testMatch: 'desk-video-manual-post.spec.ts',
@@ -62,6 +70,7 @@ const config = defineConfig({
     // No "post as" app on TOY: the builder commits keep today's identity and no credential lands in git config or logs.
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
     { name: 'ceo-chat', testMatch: 'ceo-chat.spec.ts', dependencies: ['chat'] },
+    { name: 'ceo-document-policy', testMatch: 'ceo-document-policy.spec.ts', dependencies: ['ceo-chat'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
@@ -71,6 +80,8 @@ const config = defineConfig({
     { name: 'intake', testMatch: 'intake.spec.ts', dependencies: ['research'] },
     // Discovery Studio (phase B): its own user, runner and project; needs only the shared stack.
     { name: 'pr-only', testMatch: 'pr-only.spec.ts', dependencies: ['auth'] },
+    // The read-only builder benchmark under Costs: page, report, CSV, refusal without a session.
+    { name: 'builder-benchmark', testMatch: 'builder-benchmark.spec.ts', dependencies: ['auth'] },
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
@@ -81,13 +92,21 @@ const config = defineConfig({
     // Boardroom (phase C): its own user and runner; needs only the shared stack.
     { name: 'boardroom', testMatch: 'boardroom.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
+    { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['intake'] },
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
     { name: 'sandbox-leftovers', testMatch: 'sandbox-leftovers.spec.ts', dependencies: ['auth'] },
     { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
     { name: 'public-analytics', testMatch: 'public-analytics.spec.ts' },
+    { name: 'crews', testMatch: 'crews.spec.ts', dependencies: ['auth'] },
+    // A project from one sentence (2.0 B4): its own user, organization with its CEO, and a paired mock runner.
+    { name: 'project-plan', testMatch: 'project-plan.spec.ts', dependencies: ['ceo-chat'] },
+    // Bring in existing code (2.0 B6): its own user and paired mock runner with three sample clones under its own repo root.
+    { name: 'bring-in-existing-code', testMatch: 'bring-in-existing-code.spec.ts', dependencies: ['auth'] },
+    { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
+    { name: 'doc-filing', testMatch: 'doc-filing.spec.ts', dependencies: ['auth'] },
     { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },
     { name: 'phases', testMatch: 'phases.spec.ts', dependencies: ['intake'] },
     // Release prep (docs and videos): its own owner, guest, runner (mock) and two local origins; needs only the shared stack.
@@ -111,6 +130,13 @@ const config = defineConfig({
     { name: 'business-terms', testMatch: 'business-terms.spec.ts', dependencies: ['auth'] },
     // Storage connections (Organization settings > Storage): its own user and mock runner; a local folder under the e2e dir.
     { name: 'storage', testMatch: 'storage.spec.ts', dependencies: ['auth'] },
+    // Tool manager (trusted list, tool policy, Desk 'tool' items, Settings > Tools): its own owner and a scripted computer
+    // that speaks the runner protocol (no runner process, nothing installed).
+    { name: 'toolbox', testMatch: 'toolbox.spec.ts', dependencies: ['auth'] },
+    // "Sign in to your AI" (/start/ai): the runner's answers are played at the API edge.
+    { name: 'ai-signin', testMatch: 'ai-signin.spec.ts', dependencies: ['auth'] },
+    // Connect GitHub with no keys: its own owner and mock runner whose own gh is a stand-in for GitHub's device approval.
+    { name: 'github-signin', testMatch: 'github-signin.spec.ts', dependencies: ['auth'] },
     // The vault folder of Storage connections: needs the owner's local approval for a new vault on its own test runner, which the
     // runner refuses from an agent session, so it is left out of tester shifts (LOCAL_APPROVAL_PROJECTS). Own user and runner.
     { name: 'storage-vault', testMatch: 'storage-vault.spec.ts', dependencies: ['auth'] },
@@ -125,9 +151,17 @@ const config = defineConfig({
     { name: 'deploy-move', testMatch: 'deploy-move.spec.ts', dependencies: ['auth'] },
     // Retiring a workstation with agent handover: its own Owner (paired mock workstations, no runner process), an Admin and a Member.
     { name: 'workstation-retire', testMatch: 'workstation-retire.spec.ts', dependencies: ['auth'] },
+    // Settings "Is everything working?": overview lines, Computers, an offline computer and moving its work (paired mock computers).
+    { name: 'settings-health', testMatch: 'settings-health.spec.ts', dependencies: ['auth'] },
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run
     // with the mocked web app (playwright.environments-msw.config.ts).
     { name: 'environments', testMatch: 'environments.spec.ts', dependencies: ['pairing'] },
+    // A deploy recipe written by hand (no setup.json): cards, script review, dry run, approve, deploy, 375 px. Own runner and project.
+    { name: 'recipe-script', testMatch: 'environments-recipe-script.spec.ts', dependencies: ['auth'] },
+    // Owner-only addresses of test copies (2.0 B7): who may ask for them and that refusals look the same.
+    { name: 'copy-address', testMatch: 'copy-address.spec.ts', dependencies: ['pairing'] },
+    // The 2.0 project page: four tabs with their own addresses, Where it runs before going live, More menu.
+    { name: 'project-page', testMatch: 'project-page.spec.ts', dependencies: ['pairing'] },
     // The deploy-setup journey: a stack outside /opt with a literal tag on a throwaway sshd + fake docker, a real registry container,
     // every update method, a second environment, merge of a DevOps proposal, removal. Own runner and project.
     {
@@ -175,11 +209,29 @@ const config = defineConfig({
     { name: 'org-chart', testMatch: 'org-chart.spec.ts', dependencies: ['budgets'] },
     { name: 'installer', testMatch: 'installer.spec.ts', dependencies: ['org-chart'] },
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
+    // the desktop app's window against the app API and the app-mode installer (makes its own account)
+    { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
+    // the approval passkey made from the desktop app's setup list, then used on the runner's approvals page (own policy
+    // folder; writes local approval settings, so it runs outside tester shifts)
+    { name: 'approval-passkey', testMatch: 'approval-passkey.spec.ts' },
+    // the one safety choice on Settings > Computers: a scripted computer reports its preset and twelve settings and answers
+    // the relayed change (own owner, a same-organization admin)
+    { name: 'safety-choice', testMatch: 'safety-choice.spec.ts', dependencies: ['auth'] },
+    // fr-06 in the desktop app's window: the one safety choice against the runner's app API (the runner's answers played)
+    { name: 'desktop-safety', testMatch: 'desktop-safety.spec.ts' },
+    // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
+    { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
+    // signed desktop releases and the app's own update: a second server with a release signed by the test-only key
+    { name: 'desktop-release', testMatch: 'desktop-release.spec.ts' },
     // Journeys (designer, instances, handoffs, the shared record): its own user, organization and project.
     { name: 'journeys', testMatch: 'journeys.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },
     // Journey waits, gates and webhooks: its own user, project and mock runner; moves the server's test clock by minutes and hours.
     { name: 'journey-waits', testMatch: 'journey-waits.spec.ts', dependencies: ['auth'] },
+    // The setup hub (/start): its own owner and organization; the last test needs project TOY from the pairing spec.
+    { name: 'setup-hub', testMatch: 'setup-hub.spec.ts', dependencies: ['pairing'] },
+    // Keep the code on this computer: its own owner, organization, runner and local repository (no git host).
+    { name: 'local-code', testMatch: 'local-code.spec.ts', dependencies: ['auth'] },
     // Mobile (PWA) flows at iPhone size: WebKit when the browser is installed (AOM_E2E_WEBKIT=1), else Chromium with the
     // iPhone 15 viewport, touch and user agent. Needs only the paired workstation and project TOY (pairing); the spec hires its own builders and reviewer.
     {
@@ -189,12 +241,18 @@ const config = defineConfig({
       use: mobileUse(),
     },
     { name: 'mobile-board', testMatch: 'mobile-board.spec.ts', dependencies: ['pairing'], use: mobileUse() },
-    // The phone shell (bottom tab bar, More menu, PWA files): needs no other spec.
+    // The phone shell (bottom tab bar, full menu, PWA files): needs no other spec.
     {
       name: 'mobile-shell',
       testMatch: 'mobile-nav.spec.ts',
       use: mobileUse(),
     },
+    // The 2.0 navigation shell on desktop, tablet and phone: needs only the seeded accounts.
+    { name: 'navigation-shell', testMatch: 'navigation-shell.spec.ts' },
+    // The 2.0 Home (empty, day one, phone, scoping): its own user and organization; needs only the seeded accounts.
+    { name: 'home', testMatch: 'home.spec.ts', dependencies: ['auth'] },
+    // "Start the project" as one tracked job (2.0 B5): its own user, runner and local-folder project.
+    { name: 'bootstrap', testMatch: 'bootstrap.spec.ts', dependencies: ['auth'] },
     // The screenshot run for docs/guide (never part of `pnpm e2e`): AOM_E2E_GUIDE=1 playwright test --project=guide
     ...(process.env.AOM_E2E_GUIDE === '1'
       ? [

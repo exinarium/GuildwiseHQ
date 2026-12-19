@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router';
 import { useInterests } from './api/queries/interests.ts';
-import { useProjects } from './api/queries/projects.ts';
+import { useSetupChecklist } from './api/queries/setup.ts';
 import { DevOnly } from './components/DevOnly.tsx';
 import { RequireAuth } from './components/Layout.tsx';
 import { PlatformShell } from './components/platform/PlatformShell.tsx';
@@ -10,32 +11,37 @@ import { PullRequests } from './components/pull-requests/PullRequestsPage.tsx';
 import { RouteError } from './components/RouteError.tsx';
 import { PageSkeleton } from './components/ui.tsx';
 import { ext } from './extension/index.ts';
-import { getLastProjectKey } from './lib/lastProject.ts';
 import { RELEASES_PATH } from './lib/paths.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Agents } from './pages/Agents.tsx';
+import { AiPlans } from './pages/AiPlans.tsx';
 import { Archive } from './pages/Archive.tsx';
 import { Automations } from './pages/Automations.tsx';
+import { AiSignIn } from './pages/ai-signin/AiSignIn.tsx';
 import { Backlog } from './pages/Backlog.tsx';
 import { Board } from './pages/Board.tsx';
 import { BoardroomList } from './pages/Boardroom.tsx';
 import { BoardroomSession } from './pages/BoardroomSession.tsx';
+import { BuilderBenchmark } from './pages/BuilderBenchmark.tsx';
 import { Capabilities } from './pages/Capabilities.tsx';
 import { CardDetail } from './pages/CardDetail.tsx';
 import { CardNew } from './pages/CardNew.tsx';
 import { Ceo } from './pages/Ceo.tsx';
 import { CeoChat } from './pages/CeoChat.tsx';
 import { Chat } from './pages/Chat.tsx';
+import CopyAccess from './pages/CopyAccess.tsx';
 import { Costs } from './pages/Costs.tsx';
 import { Desk } from './pages/Desk.tsx';
 import { DeskActionConfirm } from './pages/DeskActionConfirm.tsx';
 import { DiscoveryList } from './pages/Discovery.tsx';
 import { DiscoverySession } from './pages/DiscoverySession.tsx';
 import { DocumentsList, DocumentView } from './pages/Documents.tsx';
+import { DeskHistory } from './pages/desk/DeskHistory.tsx';
 import { ForgotPassword } from './pages/ForgotPassword.tsx';
 import { FormBuilderPage } from './pages/FormBuilderPage.tsx';
 import { Forms } from './pages/Forms.tsx';
 import { Help, PlatformHelp } from './pages/Help.tsx';
+import { Home } from './pages/Home.tsx';
 import { IntakeNew, IntakeView } from './pages/Intake.tsx';
 import { BatchView } from './pages/IntakeBatch.tsx';
 import { Integrations, IntegrationsIndex } from './pages/Integrations.tsx';
@@ -47,17 +53,20 @@ import { Journeys } from './pages/Journeys.tsx';
 import { Ledger } from './pages/Ledger.tsx';
 import { Login } from './pages/Login.tsx';
 import { Metrics } from './pages/Metrics.tsx';
+import { NewProject } from './pages/new-project/NewProject.tsx';
+import { SettingUp } from './pages/new-project/SettingUp.tsx';
 import { OrgChartPage } from './pages/OrgChart.tsx';
 import { OrgDesigner } from './pages/OrgDesigner.tsx';
 import { OrgProviders } from './pages/OrgProviders.tsx';
-import { OrgSettings } from './pages/OrgSettings.tsx';
 import { OwnershipTransfer } from './pages/OwnershipTransfer.tsx';
+import { Pair } from './pages/Pair.tsx';
 import { PersonaChat } from './pages/PersonaChat.tsx';
 import { Phase } from './pages/Phase.tsx';
 import { PlatformTeamDesk } from './pages/PlatformTeamDesk.tsx';
 import { ProjectEnvironments } from './pages/ProjectEnvironments.tsx';
 import { ProjectSettings } from './pages/ProjectSettings.tsx';
 import { Projects } from './pages/Projects.tsx';
+import { PlatformAiPlans } from './pages/platform/PlatformAiPlans.tsx';
 import { PlatformApiKeys } from './pages/platform/PlatformApiKeys.tsx';
 import { PlatformAudit } from './pages/platform/PlatformAudit.tsx';
 import { PlatformBlog } from './pages/platform/PlatformBlog.tsx';
@@ -71,23 +80,38 @@ import { PlatformRunners } from './pages/platform/PlatformRunners.tsx';
 import { PlatformSecurity } from './pages/platform/PlatformSecurity.tsx';
 import { PlatformTeam } from './pages/platform/PlatformTeam.tsx';
 import { PlatformUsers } from './pages/platform/PlatformUsers.tsx';
+import { ProjectAlias } from './pages/project/ProjectAlias.tsx';
+import { ProjectOverview } from './pages/project/ProjectOverview.tsx';
+import { ProjectStack } from './pages/project/ProjectStack.tsx';
+import { ProjectWhereItRuns } from './pages/project/ProjectWhereItRuns.tsx';
 import { RecoverTwoFactor } from './pages/RecoverTwoFactor.tsx';
 import { Releases } from './pages/Releases.tsx';
 import { ResearchTab } from './pages/ResearchTab.tsx';
 import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
+import { SettingsTools } from './pages/SettingsTools.tsx';
+import { SetupHub } from './pages/SetupHub.tsx';
+import { StartDevices } from './pages/StartDevices.tsx';
+import { Devices } from './pages/settings/Devices.tsx';
+import { SettingsComputers } from './pages/settings/SettingsComputers.tsx';
+import { SettingsLayout } from './pages/settings/SettingsLayout.tsx';
+import { SettingsOverview } from './pages/settings/SettingsOverview.tsx';
+import { SettingsAi, SettingsCode, SettingsMore, SettingsOrg } from './pages/settings/SettingsSections.tsx';
+import { Team } from './pages/Team.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
 import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
 import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
 import { Workstations } from './pages/Workstations.tsx';
 
-function Home() {
-  const projects = useProjects();
-  if (projects.isPending) return <PageSkeleton label="Loading" />;
-  const last = getLastProjectKey();
-  const key = projects.data?.find((p) => p.key === last)?.key ?? projects.data?.[0]?.key;
-  return <Navigate to={key ? `/p/${key}/board` : '/projects'} replace />;
+/**
+ * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else gets Home.
+ */
+export function RootRedirect({ children }: { children?: ReactNode }) {
+  const setup = useSetupChecklist();
+  if (setup.isPending) return <PageSkeleton label="Loading" />;
+  if (setup.data?.hub?.landOnStart) return <Navigate to="/start" replace />;
+  return <>{children ?? <Home />}</>;
 }
 
 /**
@@ -118,6 +142,8 @@ export const routes = [
   { path: '/reset-password/:token', element: <ResetPassword />, errorElement: <RouteError /> },
   // R17-2: the mailed "Lost your authenticator?" link (the token is in the fragment)
   { path: '/recover-2fa', element: <RecoverTwoFactor />, errorElement: <RouteError /> },
+  // C4: a phone opening the code shown on the computer (the token is in the fragment)
+  { path: '/pair', element: <Pair />, errorElement: <RouteError /> },
   { path: '/invite/:token', element: <AcceptInvite />, errorElement: <RouteError /> },
   // S-B1: the page a notification button opens; it signs the person in first and applies nothing until they press the button
   { path: '/m/desk/:token', element: <DeskActionConfirm />, errorElement: <RouteError /> },
@@ -125,10 +151,19 @@ export const routes = [
     element: <RequireAuth />,
     errorElement: <RouteError />,
     children: [
-      { path: '/', element: <Home /> },
+      { path: '/', element: <RootRedirect /> },
+      { path: '/home', element: <Navigate to="/" replace /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
+      { path: '/p/:projectKey', element: <ProjectOverview /> },
       { path: '/p/:projectKey/board', element: <Board /> },
+      { path: '/p/:projectKey/stack', element: <ProjectStack /> },
+      { path: '/p/:projectKey/where-it-runs', element: <ProjectWhereItRuns /> },
+      { path: '/p/:projectKey/overview', element: <ProjectAlias to="" /> },
+      { path: '/p/:projectKey/setup', element: <ProjectAlias to="stack" /> },
+      { path: '/p/:projectKey/env', element: <ProjectAlias to="where-it-runs" /> },
+      { path: '/project/:projectKey', element: <ProjectAlias to="" /> },
+      { path: '/project/:projectKey/:tab', element: <ProjectAlias /> },
       { path: '/p/:projectKey/archive', element: <Archive /> },
       { path: '/p/:projectKey/backlog', element: <Backlog /> },
       { path: '/p/:projectKey/pull-requests', element: <PullRequests /> },
@@ -157,7 +192,10 @@ export const routes = [
       { path: '/cards/new', element: <CardNew /> },
       { path: '/cards/:ref', element: <CardDetail /> },
       { path: '/projects', element: <Projects /> },
+      { path: '/new', element: <NewProject /> },
+      { path: '/new/:jobId', element: <SettingUp /> },
       { path: '/projects/:id/settings', element: <ProjectSettings /> },
+      { path: '/team', element: <Team /> },
       { path: '/agents', element: <Agents /> },
       { path: '/hr', element: <Agents /> },
       { path: '/metrics', element: <Metrics /> },
@@ -166,21 +204,40 @@ export const routes = [
       { path: '/org-chart', element: <OrgChartPage /> },
       { path: '/org/ceo', element: <Ceo /> },
       { path: '/costs', element: <Costs /> },
+      { path: '/costs/benchmark', element: <BuilderBenchmark /> },
       { path: '/workstations', element: <Workstations /> },
       { path: '/workstations/:id/devops-log', element: <WorkstationDevopsLog /> },
       { path: '/workstations/:id/integrations', element: <Integrations /> },
       { path: '/workstations/:id/approvals', element: <WorkstationApprovals /> },
       { path: '/integrations', element: <IntegrationsIndex /> },
-      { path: '/settings', element: <Settings /> },
+      { path: '/start/ai', element: <AiSignIn /> },
+      { path: '/ai/plans', element: <AiPlans /> },
+      {
+        path: '/settings',
+        element: <SettingsLayout />,
+        children: [
+          { index: true, element: <SettingsOverview /> },
+          { path: '/settings/computers', element: <SettingsComputers /> },
+          { path: '/settings/ai', element: <SettingsAi /> },
+          { path: '/settings/code', element: <SettingsCode /> },
+          { path: '/settings/tools', element: <SettingsTools /> },
+          { path: '/settings/devices', element: <Devices /> },
+          { path: '/settings/org', element: <SettingsOrg /> },
+          { path: '/settings/account', element: <Settings /> },
+          { path: '/settings/more', element: <SettingsMore /> },
+        ],
+      },
       { path: '/settings/vaults', element: <Vaults /> },
+      { path: '/start/devices', element: <StartDevices /> },
       { path: '/settings/capabilities', element: <Capabilities /> },
       { path: '/persona-chats/:id', element: <PersonaChat /> },
       { path: '/settings/providers', element: <OrgProviders /> },
-      { path: '/settings/org', element: <OrgSettings /> },
       // R17-3: the Owner's consent page for an ownership transfer support asked for
       { path: '/org-transfer/:id', element: <OwnershipTransfer /> },
       { path: '/admin', element: <Navigate to="/settings/org" replace /> },
       { path: '/desk', element: <Desk /> },
+      { path: '/desk/history', element: <DeskHistory /> },
+      { path: '/desk/:id', element: <Desk /> },
       {
         path: RELEASES_PATH,
         element: (
@@ -213,6 +270,15 @@ export const routes = [
       { path: '/intake/:id', element: <IntakeView /> },
     ],
   },
+  // The setup hub: signed in, but in its own first-run frame (no shell).
+  {
+    element: <RequireAuth bare />,
+    errorElement: <RouteError />,
+    children: [
+      { path: '/start', element: <SetupHub /> },
+      { path: '/copy-access', element: <CopyAccess /> },
+    ],
+  },
   {
     element: <RequireAuth platform />,
     errorElement: <RouteError />,
@@ -231,6 +297,7 @@ export const routes = [
           { path: '/platform/api-keys', element: <PlatformApiKeys /> },
           { path: '/platform/runners', element: <PlatformRunners /> },
           { path: '/platform/security', element: <PlatformSecurity /> },
+          { path: '/platform/ai-plans', element: <PlatformAiPlans /> },
           { path: '/platform/team', element: <PlatformTeam /> },
           { path: '/platform/inbound', element: <PlatformInbound /> },
           { path: '/platform/audit', element: <PlatformAudit /> },

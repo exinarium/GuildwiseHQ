@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "29cfc3c72274fb008f09c0573ca68500618ba234",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 17960,
+  "summary": "Grants the viewer role orders:list and orders:read while keeping refunds and exports denied, with tests for the permission table and for shop scoping. I found no defects in the diff, but I couldn't inspect the order handlers' response contents.",
+  "findings": [],
+  "changedLines": 12,
+  "usage": {
+    "inputTokens": 16,
+    "outputTokens": 1267,
+    "cacheReadTokens": 207749,
+    "cacheWriteTokens": 13443,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0872489
+  }
+}

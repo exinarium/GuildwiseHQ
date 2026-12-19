@@ -7,12 +7,23 @@ import { PROJECTION_TABLES } from './index.ts';
 
 /** Operational tables that reference projection tables: saved before the truncate, restored after the replay. */
 export const SAVED: Array<{ table: string; restoreWhere: string }> = [
+  // owner-only addresses of running copies (migration 3053): operational; the state shown is derived from the environment
+  {
+    table: 'copy_addresses',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND project_id IN (SELECT id FROM projects) AND (card_id IS NULL OR card_id IN (SELECT id FROM cards))',
+  },
+  { table: 'copy_access_grants', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
+  { table: 'copy_sessions', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
   { table: 'auth_sessions', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   { table: 'pairing_codes', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   {
     table: 'installer_sessions',
     restoreWhere:
-      'user_id IN (SELECT id FROM users) AND (pairing_code_id IS NULL OR pairing_code_id IN (SELECT id FROM pairing_codes))',
+      'user_id IN (SELECT id FROM users) AND (pairing_code_id IS NULL OR pairing_code_id IN (SELECT id FROM pairing_codes))' +
+      // the desktop download's fallback code and organization (migration 3050)
+      ' AND (fallback_code_id IS NULL OR fallback_code_id IN (SELECT id FROM pairing_codes))' +
+      ' AND (org_id IS NULL OR org_id IN (SELECT id FROM organizations))',
   },
   {
     table: 'password_resets',
@@ -71,6 +82,8 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     restoreWhere:
       'workstation_id IN (SELECT id FROM workstations) AND user_id IN (SELECT id FROM users) AND (card_id IS NULL OR card_id IN (SELECT id FROM cards))',
   },
+  // Safety setting changes asked from the web (migration 3053): relayed to the runner and ended by its answer; not events.
+  { table: 'workstation_safety_requests', restoreWhere: 'workstation_id IN (SELECT id FROM workstations)' },
   // The Integrations page (migration 1870): facts the runner reported and short-lived requests; not events.
   { table: 'workstation_integrations', restoreWhere: 'workstation_id IN (SELECT id FROM workstations)' },
   {
@@ -108,6 +121,17 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   {
     table: 'workstation_vaults',
     restoreWhere: 'workstation_id IN (SELECT id FROM workstations) AND vault_id IN (SELECT id FROM vaults)',
+  },
+  // Project plan drafts (migration 3049): the user's draft and edits until "Start the project"; kept over a rebuild.
+  {
+    table: 'project_plan_drafts',
+    restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
+  },
+  // What a runner found when it read a repository (migration 3052): operational, written by the runner's answer.
+  {
+    table: 'repo_inspections',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users) AND workstation_id IN (SELECT id FROM workstations)',
   },
 ];
 
@@ -155,9 +179,10 @@ export async function rebuildProjections(
       tx,
       'CREATE TEMP TABLE _save_users ON COMMIT DROP AS SELECT id, last_login_at, last_org_id, tour_status, tour_step FROM users',
     );
+    // Columns of workstations the runner reports (not events), among them the safety settings it last reported (migration 3053).
     await exec(
       tx,
-      'CREATE TEMP TABLE _save_ws ON COMMIT DROP AS SELECT id, connected, last_seen_at, runtimes, hostname, platform, runner_version, runner_build, runner_build_stamp, runner_update, runner_update_check, org_folders, org_folder_errors, org_folder_candidates, org_folders_checked_at, mcp_servers, mcp_servers_checked_at, toolchains, toolchains_checked_at, jira_status, jira_checked_at, claude_account_ensure, status_tokens FROM workstations',
+      'CREATE TEMP TABLE _save_ws ON COMMIT DROP AS SELECT id, connected, last_seen_at, runtimes, hostname, platform, runner_version, runner_build, runner_build_stamp, runner_update, runner_update_check, org_folders, org_folder_errors, org_folder_candidates, org_folders_checked_at, mcp_servers, mcp_servers_checked_at, toolchains, toolchains_checked_at, jira_status, jira_checked_at, claude_account_ensure, status_tokens, safety_state FROM workstations',
     );
     // Live claims keep the lease the heartbeats extended: replay alone would reset it to `claimed_at + 1h`, which
     // for a long shift is already in the past and would make the reaper release a claim that is still working.
@@ -206,7 +231,7 @@ export async function rebuildProjections(
             mcp_servers = s.mcp_servers, mcp_servers_checked_at = s.mcp_servers_checked_at,
             toolchains = s.toolchains, toolchains_checked_at = s.toolchains_checked_at,
             jira_status = s.jira_status, jira_checked_at = s.jira_checked_at, claude_account_ensure = s.claude_account_ensure,
-            status_tokens = s.status_tokens
+            status_tokens = s.status_tokens, safety_state = s.safety_state
          FROM _save_ws s WHERE w.id = s.id`,
     );
     await exec(

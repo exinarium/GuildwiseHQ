@@ -30,6 +30,7 @@ import {
   useSpecifyCard,
 } from '../api/queries/cards.ts';
 import { useDecisionPolicy, useRehomeCard } from '../api/queries/members.ts';
+import { useProject } from '../api/queries/projects.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { ApprovalPanel } from '../components/ApprovalPanel.tsx';
 import { AttachmentsPanel } from '../components/AttachmentsPanel.tsx';
@@ -103,6 +104,7 @@ import { landingText } from '../lib/outcomes.ts';
 import { priorityLabel } from '../lib/priority.ts';
 import { stageStyle } from '../lib/stages.ts';
 import { formatDateTime } from '../lib/time.ts';
+import { verdictRows } from '../lib/verdict-rows.ts';
 
 type CardTab = 'brief' | 'thread' | 'shifts' | 'activity' | 'files';
 const TabContext = createContext<{ mobile: boolean; active: CardTab }>({ mobile: false, active: 'brief' });
@@ -225,6 +227,8 @@ export function CardDetailView({
   const policy = useDecisionPolicy(card.id);
   const rehome = useRehomeCard(card.id);
   const me = useMe();
+  const projectDetail = useProject(card.projectId);
+  const localCode = !!projectDetail.data?.repos?.some((r) => !r.removedAt && r.local);
   const expert = me.data?.user?.gitExpert === true;
   const business = isBusinessView(me.data?.activeOrg);
   const [dialog, setDialog] = useState<'move' | 'moveto' | 'cancel' | 'edit' | 'risk' | 'reopen' | null>(
@@ -663,6 +667,7 @@ export function CardDetailView({
                   finalize={data.testing.finalize}
                   completionAction={card.effectiveCompletionAction}
                   canAct={permissions.canMove}
+                  localCode={localCode}
                 />
               )}
               {data.testing && <SuiteResultsPanel cardId={card.id} testing={data.testing} />}
@@ -765,6 +770,7 @@ export function CardDetailView({
                     </>
                   )}
                   {expert && card.branchName && <Meta k="Branch" v={card.branchName} mono />}
+                  {expert && verdictRows(card.lean).map((r) => <Meta key={r.k} k={r.k} v={r.v} mono />)}
                   {permissions.canEditPriority ? (
                     <PriorityControl card={card} />
                   ) : (

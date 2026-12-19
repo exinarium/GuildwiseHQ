@@ -4,6 +4,7 @@ import { buildProposal } from '../src/release/proposal.ts';
 import { reconcileReleaseProposal } from '../src/release/reconcile.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { addMember } from './helpers/members.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, markOnline, ok, type World } from './helpers/world.ts';
 
@@ -144,13 +145,11 @@ describe('release proposal reconcile (docs/ARCHITECTURE.md 28b)', () => {
     await setFacts(facts());
     await reconcile('manual');
     const [item] = await shipItems();
+    const release = { version: '1.4.0', components: [], factsHeadSha: HEAD };
     await ok(
       w.t.req('POST', `/api/desk/${item.id}/resolve`, {
         cookie: w.owner.cookie,
-        body: {
-          resolution: 'approved',
-          release: { version: '1.4.0', components: [], factsHeadSha: HEAD },
-        },
+        body: { resolution: 'approved', release, ...(await passkeyFor(w, item.id, { release })) },
       }),
     );
     expect((await proposals())[0]).toMatchObject({ state: 'approved', version: '1.4.0' });
@@ -173,8 +172,16 @@ describe('release proposal reconcile (docs/ARCHITECTURE.md 28b)', () => {
 
 describe('Ship release approval (resolveShipReleaseIn)', () => {
   let itemId: string;
-  const approve = (release: Record<string, unknown>, cookie = w.owner.cookie) =>
-    w.t.req('POST', `/api/desk/${itemId}/resolve`, { cookie, body: { resolution: 'approved', release } });
+  const approve = async (release: Record<string, unknown>, cookie = w.owner.cookie) =>
+    w.t.req('POST', `/api/desk/${itemId}/resolve`, {
+      cookie,
+      body: {
+        resolution: 'approved',
+        release,
+        // someone with no passkey (not the owner) or an item that is closed cannot get a challenge: they send none
+        ...(await passkeyFor(w, itemId, { cookie, release }).catch(() => ({}))),
+      },
+    });
 
   beforeEach(async () => {
     await setFacts(facts());

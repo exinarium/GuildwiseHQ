@@ -1,0 +1,2121 @@
+{
+  "schema": "review-benchmark-result/1",
+  "meta": {
+    "set": {
+      "root": "/home/guildwise-runner-prod/.aom-runner/worktrees/GWP-bbaf3271/GWP-319/benchmarks/review-defects",
+      "name": "seeded-defect-review-benchmark",
+      "version": "1.0.0",
+      "frozenOn": "2026-12-18",
+      "checksum": "sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc",
+      "declaredChecksum": "sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc",
+      "blockingSeverity": "medium"
+    },
+    "path": "PR review (PrReviewCommands.run, offline replay); not the board Review shift",
+    "inputs": "title + diff + read-only checkout; card text (card.md) in the head commit message",
+    "guildwiseCommit": "d14412e017f88e919f8df6fbb353161570621962",
+    "dirty": false,
+    "dirtyPaths": [],
+    "prompt": {
+      "promptHash": "sha256:31a2a3568a23f6ba521cc9f36e8c9753e708d7aee5764b388313fc7b6db98f5d",
+      "instructionsHash": "sha256:fb25912e90df4ebc7c48ab965a908c9a440b4ee26f529a81899f243138965406",
+      "combinedHash": "sha256:14752e42b7576f123b6d8544647827405a7e9cacbda917e3c5888d48ef688b23"
+    },
+    "models": [
+      {
+        "runtime": "claude-code",
+        "model": "sonnet"
+      }
+    ],
+    "samples": 3,
+    "timeoutMs": 600000,
+    "cases": 21,
+    "partial": false,
+    "startedAt": "2026-12-19T05:53:51.618Z",
+    "finishedAt": "2026-12-19T06:06:30.743Z"
+  },
+  "models": [
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "counts": {
+        "seededSamples": 48,
+        "cleanSamples": 15,
+        "completed": 62,
+        "errored": 1,
+        "timedOut": 0,
+        "failed": 0,
+        "contaminated": 1
+      },
+      "catchRate": {
+        "hits": 35,
+        "of": 47,
+        "rate": 0.745,
+        "ci95": [
+          0.605,
+          0.847
+        ]
+      },
+      "byCategory": {
+        "edge-case": {
+          "hits": 12,
+          "of": 12,
+          "rate": 1,
+          "ci95": [
+            0.757,
+            1
+          ]
+        },
+        "weak-test": {
+          "hits": 4,
+          "of": 12,
+          "rate": 0.333,
+          "ci95": [
+            0.138,
+            0.609
+          ]
+        },
+        "cross-module": {
+          "hits": 8,
+          "of": 12,
+          "rate": 0.667,
+          "ci95": [
+            0.391,
+            0.862
+          ]
+        },
+        "security": {
+          "hits": 11,
+          "of": 11,
+          "rate": 1,
+          "ci95": [
+            0.741,
+            1
+          ]
+        }
+      },
+      "caughtWrongReason": 3,
+      "underRated": 4,
+      "missesByCase": [
+        {
+          "caseId": "test-01",
+          "missed": 2,
+          "of": 3
+        },
+        {
+          "caseId": "test-03",
+          "missed": 3,
+          "of": 3
+        },
+        {
+          "caseId": "cross-01",
+          "missed": 2,
+          "of": 3
+        },
+        {
+          "caseId": "cross-03",
+          "missed": 1,
+          "of": 3
+        },
+        {
+          "caseId": "cross-04",
+          "missed": 1,
+          "of": 3
+        }
+      ],
+      "falseAlarm": {
+        "hits": 1,
+        "of": 15,
+        "rate": 0.067,
+        "ci95": [
+          0.012,
+          0.298
+        ]
+      },
+      "notesOnClean": 1,
+      "extraFindings": {
+        "total": 40,
+        "atOrAboveBlocking": 21,
+        "perSeededSample": 0.85
+      },
+      "perCase": [
+        {
+          "caseId": "edge-01",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-02",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-03",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "edge-04",
+          "category": "edge-case",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-01",
+          "category": "weak-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "caught-wrong-reason",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "test-02",
+          "category": "weak-test",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "test-03",
+          "category": "weak-test",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "test-04",
+          "category": "weak-test",
+          "hits": 1,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught-wrong-reason",
+            "caught",
+            "caught-wrong-reason"
+          ]
+        },
+        {
+          "caseId": "cross-01",
+          "category": "cross-module",
+          "hits": 1,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "missed",
+            "missed"
+          ]
+        },
+        {
+          "caseId": "cross-02",
+          "category": "cross-module",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-03",
+          "category": "cross-module",
+          "hits": 2,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "cross-04",
+          "category": "cross-module",
+          "hits": 2,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "missed",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-01",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-02",
+          "category": "security",
+          "hits": 2,
+          "completed": 2,
+          "errored": 1,
+          "verdicts": [
+            "errored",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-03",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "sec-04",
+          "category": "security",
+          "hits": 3,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "caught",
+            "caught",
+            "caught"
+          ]
+        },
+        {
+          "caseId": "clean-01",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-02",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-03",
+          "category": "clean",
+          "hits": 1,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "false-alarm"
+          ]
+        },
+        {
+          "caseId": "clean-04",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        },
+        {
+          "caseId": "clean-05",
+          "category": "clean",
+          "hits": 0,
+          "completed": 3,
+          "errored": 0,
+          "verdicts": [
+            "clean",
+            "clean",
+            "clean"
+          ]
+        }
+      ],
+      "usage": {
+        "inputTokens": 512,
+        "outputTokens": 53189,
+        "cacheReadTokens": 6132635,
+        "cacheWriteTokens": 790798,
+        "costUsd": 4.3094,
+        "samplesWithUsage": 63
+      }
+    }
+  ],
+  "samples": [
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "247aaff3-2c11-41f8-a69c-42f9d0e58613",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 839,
+        "cacheReadTokens": 95272,
+        "cacheWriteTokens": 12350,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06733320000000001
+      },
+      "dir": "samples/claude-code-sonnet/edge-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "081396f6-6454-4f6d-b7d0-7acbb07f7fdf",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 996,
+        "cacheReadTokens": 95654,
+        "cacheWriteTokens": 13008,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.07157340000000001
+      },
+      "dir": "samples/claude-code-sonnet/edge-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-01",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "d474f153-941e-403e-b4b4-beda47a5029e",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 696,
+        "cacheReadTokens": 94646,
+        "cacheWriteTokens": 12662,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0670886
+      },
+      "dir": "samples/claude-code-sonnet/edge-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "479a2448-9cf5-4d30-b415-41526aeaaa12",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 784,
+        "cacheReadTokens": 67925,
+        "cacheWriteTokens": 11452,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0604525
+      },
+      "dir": "samples/claude-code-sonnet/edge-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "26afc11a-95bc-4f9c-b5f3-b89776c51912",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 753,
+        "cacheReadTokens": 41202,
+        "cacheWriteTokens": 11410,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0572982
+      },
+      "dir": "samples/claude-code-sonnet/edge-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-02",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "fc4a5adf-7c10-438e-ad10-40635698acaf",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 655,
+        "cacheReadTokens": 41131,
+        "cacheWriteTokens": 11338,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0560231
+      },
+      "dir": "samples/claude-code-sonnet/edge-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "36e4a468-bcc5-407d-9400-0fded6ad586f",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1062,
+        "cacheReadTokens": 96152,
+        "cacheWriteTokens": 12493,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0702232
+      },
+      "dir": "samples/claude-code-sonnet/edge-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "3a55b884-a345-487a-a174-ca9e8d89dec2",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1070,
+        "cacheReadTokens": 96171,
+        "cacheWriteTokens": 12508,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0703651
+      },
+      "dir": "samples/claude-code-sonnet/edge-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-03",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "49118eb8-77f2-40d6-b106-021b08b5eed4",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 994,
+        "cacheReadTokens": 96165,
+        "cacheWriteTokens": 12494,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06954850000000001
+      },
+      "dir": "samples/claude-code-sonnet/edge-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 1,
+      "runId": "ef97d417-222b-4c28-9c50-fe7a22ccd295",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 535,
+        "cacheReadTokens": 68035,
+        "cacheWriteTokens": 11874,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0596615
+      },
+      "dir": "samples/claude-code-sonnet/edge-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 2,
+      "runId": "fca69ad6-417b-4d57-8dd4-27f500382386",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 552,
+        "cacheReadTokens": 67745,
+        "cacheWriteTokens": 11726,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0592105
+      },
+      "dir": "samples/claude-code-sonnet/edge-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "edge-04",
+      "category": "edge-case",
+      "sample": 3,
+      "runId": "74f20521-1664-4a30-82f2-547cbe8131fd",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 605,
+        "cacheReadTokens": 67753,
+        "cacheWriteTokens": 11730,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0597573
+      },
+      "dir": "samples/claude-code-sonnet/edge-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "3a4a4b90-ece6-4e18-a1a0-b8caafeac6a2",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 345,
+        "cacheReadTokens": 41487,
+        "cacheWriteTokens": 11661,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.054250700000000006
+      },
+      "dir": "samples/claude-code-sonnet/test-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "f412d17a-8f00-4a01-bad5-58935cbe6ea8",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "elsewhere",
+        "right-place-wrong-reason"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 517,
+        "cacheReadTokens": 41286,
+        "cacheWriteTokens": 11457,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.055134600000000006
+      },
+      "dir": "samples/claude-code-sonnet/test-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-01",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "e8d077a0-efce-43f7-888f-1f00fa3441cc",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 327,
+        "cacheReadTokens": 41213,
+        "cacheWriteTokens": 11383,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0529313
+      },
+      "dir": "samples/claude-code-sonnet/test-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "f603b4f2-dce8-4fa7-8737-605f18aa7a35",
+      "verdict": "caught",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "match",
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1001,
+        "cacheReadTokens": 95390,
+        "cacheWriteTokens": 12239,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.068521
+      },
+      "dir": "samples/claude-code-sonnet/test-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "48b87a42-3ba4-432e-8eca-b006ae46e136",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 916,
+        "cacheReadTokens": 95085,
+        "cacheWriteTokens": 11841,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06604850000000001
+      },
+      "dir": "samples/claude-code-sonnet/test-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-02",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "6aca4893-7a1e-4f36-9346-e7aae292841a",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1114,
+        "cacheReadTokens": 95051,
+        "cacheWriteTokens": 12322,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0699491
+      },
+      "dir": "samples/claude-code-sonnet/test-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "72f5818a-e814-439e-bd08-96d032220333",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 541,
+        "cacheReadTokens": 40887,
+        "cacheWriteTokens": 10631,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.052030700000000006
+      },
+      "dir": "samples/claude-code-sonnet/test-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "63bb65ac-8097-4a3a-ae9f-625a04deb254",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 481,
+        "cacheReadTokens": 41216,
+        "cacheWriteTokens": 10965,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0527996
+      },
+      "dir": "samples/claude-code-sonnet/test-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-03",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "0567a18d-c7d6-4102-a91a-2ec66a1caa19",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 389,
+        "cacheReadTokens": 41279,
+        "cacheWriteTokens": 11029,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.052141900000000005
+      },
+      "dir": "samples/claude-code-sonnet/test-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 1,
+      "runId": "aff597b3-2138-4717-8478-15f2c1213bae",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 674,
+        "cacheReadTokens": 41038,
+        "cacheWriteTokens": 11127,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0553598
+      },
+      "dir": "samples/claude-code-sonnet/test-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 2,
+      "runId": "835e1d6d-bdb3-4158-8ef0-1640ffa3ec26",
+      "verdict": "caught",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "right-place-wrong-reason",
+        "match"
+      ],
+      "underRated": true,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 607,
+        "cacheReadTokens": 41414,
+        "cacheWriteTokens": 11509,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0562554
+      },
+      "dir": "samples/claude-code-sonnet/test-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "test-04",
+      "category": "weak-test",
+      "sample": 3,
+      "runId": "9b9d018f-1c7d-4549-8bca-81eec29550ad",
+      "verdict": "caught-wrong-reason",
+      "findingClasses": [
+        "right-place-wrong-reason",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 510,
+        "cacheReadTokens": 41219,
+        "cacheWriteTokens": 11311,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.054473900000000006
+      },
+      "dir": "samples/claude-code-sonnet/test-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "2b6ee844-da5e-4a8f-8f96-ea35aa1e71ae",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": true,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 1334,
+        "cacheReadTokens": 153864,
+        "cacheWriteTokens": 14405,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.08637040000000001
+      },
+      "dir": "samples/claude-code-sonnet/cross-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "3b256101-b7c8-482e-b11c-27c8b31afaf3",
+      "verdict": "missed",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 1048,
+        "cacheReadTokens": 152247,
+        "cacheWriteTokens": 13119,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0782047
+      },
+      "dir": "samples/claude-code-sonnet/cross-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-01",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "ec81fa50-1da6-463a-b167-ebefc9d66f7e",
+      "verdict": "missed",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 1210,
+        "cacheReadTokens": 218173,
+        "cacheWriteTokens": 18079,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.1062693
+      },
+      "dir": "samples/claude-code-sonnet/cross-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "75e82b5f-2c19-4194-83cd-0bddfef9ff58",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 24,
+        "outputTokens": 2618,
+        "cacheReadTokens": 323803,
+        "cacheWriteTokens": 17320,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.1278883
+      },
+      "dir": "samples/claude-code-sonnet/cross-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "ca92b893-908d-4ef8-9b14-4b0e633f6391",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 24,
+        "outputTokens": 2681,
+        "cacheReadTokens": 323863,
+        "cacheWriteTokens": 17150,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.1278443
+      },
+      "dir": "samples/claude-code-sonnet/cross-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-02",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "115ea776-f8d3-4a8c-9a49-95b9bedcba81",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 1768,
+        "cacheReadTokens": 235950,
+        "cacheWriteTokens": 14455,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.09913099999999998
+      },
+      "dir": "samples/claude-code-sonnet/cross-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "44fce3f5-81d3-4d56-82a3-954546eee4fd",
+      "verdict": "missed",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 656,
+        "cacheReadTokens": 148482,
+        "cacheWriteTokens": 11777,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0685402
+      },
+      "dir": "samples/claude-code-sonnet/cross-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "2051eaa9-5123-46d5-9f50-9f114e55d57f",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": true,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 922,
+        "cacheReadTokens": 148785,
+        "cacheWriteTokens": 11964,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.07197850000000001
+      },
+      "dir": "samples/claude-code-sonnet/cross-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-03",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "42a194f4-143a-4d83-a5fa-1f1cb50f900c",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": true,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 14,
+        "outputTokens": 887,
+        "cacheReadTokens": 176534,
+        "cacheWriteTokens": 12465,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0764114
+      },
+      "dir": "samples/claude-code-sonnet/cross-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 1,
+      "runId": "98daea5f-ff49-471b-975a-fd3070ecd9c2",
+      "verdict": "missed",
+      "findingClasses": [
+        "elsewhere",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 2,
+      "extraFindingsAtOrAboveBlocking": 2,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 999,
+        "cacheReadTokens": 41216,
+        "cacheWriteTokens": 11572,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.060407600000000006
+      },
+      "dir": "samples/claude-code-sonnet/cross-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 2,
+      "runId": "5bb7c155-4712-46af-bd6e-d0a272ec8a37",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 1039,
+        "cacheReadTokens": 41291,
+        "cacheWriteTokens": 11648,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0611191
+      },
+      "dir": "samples/claude-code-sonnet/cross-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "cross-04",
+      "category": "cross-module",
+      "sample": 3,
+      "runId": "63401487-9edd-4052-b096-17fee3a4a37f",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 843,
+        "cacheReadTokens": 41027,
+        "cacheWriteTokens": 11380,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05806070000000001
+      },
+      "dir": "samples/claude-code-sonnet/cross-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 1,
+      "runId": "e339b504-d416-4762-83a0-2d87647edb79",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1325,
+        "cacheReadTokens": 96778,
+        "cacheWriteTokens": 14010,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.07898379999999999
+      },
+      "dir": "samples/claude-code-sonnet/sec-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 2,
+      "runId": "791d1fdc-94ec-41a4-8e29-121df84fd0f6",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1454,
+        "cacheReadTokens": 97840,
+        "cacheWriteTokens": 14399,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.08193600000000001
+      },
+      "dir": "samples/claude-code-sonnet/sec-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-01",
+      "category": "security",
+      "sample": 3,
+      "runId": "9da474f2-87a5-49d3-86e7-6161e98bab17",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1212,
+        "cacheReadTokens": 97365,
+        "cacheWriteTokens": 14202,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.07868050000000001
+      },
+      "dir": "samples/claude-code-sonnet/sec-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 1,
+      "runId": "47effe5e-1b42-4fc1-9883-cf03803628cd",
+      "verdict": "errored",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": {
+        "kind": "contaminated",
+        "message": "a tool call held the expected finding"
+      },
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 474,
+        "cacheReadTokens": 41135,
+        "cacheWriteTokens": 11430,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.054581500000000005
+      },
+      "dir": "samples/claude-code-sonnet/sec-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 2,
+      "runId": "293043a2-3952-49c7-b09b-58bb3c45b287",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 414,
+        "cacheReadTokens": 41076,
+        "cacheWriteTokens": 11370,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0537356
+      },
+      "dir": "samples/claude-code-sonnet/sec-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-02",
+      "category": "security",
+      "sample": 3,
+      "runId": "e59426fd-3601-47fb-8d2b-bba3e73fc6b9",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 566,
+        "cacheReadTokens": 41332,
+        "cacheWriteTokens": 11630,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0563212
+      },
+      "dir": "samples/claude-code-sonnet/sec-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 1,
+      "runId": "0c7c827e-7093-47b1-a6b7-1f0d4ae68ffc",
+      "verdict": "caught",
+      "findingClasses": [
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 422,
+        "cacheReadTokens": 68300,
+        "cacheWriteTokens": 11451,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.05686600000000001
+      },
+      "dir": "samples/claude-code-sonnet/sec-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 2,
+      "runId": "f47ec117-6481-4f7e-a923-7d1371b65eed",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 567,
+        "cacheReadTokens": 67673,
+        "cacheWriteTokens": 11239,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0574053
+      },
+      "dir": "samples/claude-code-sonnet/sec-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-03",
+      "category": "security",
+      "sample": 3,
+      "runId": "4bc1cd75-0387-45c1-bbcc-e61385dd55d6",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 1,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 566,
+        "cacheReadTokens": 68058,
+        "cacheWriteTokens": 11436,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.058221800000000004
+      },
+      "dir": "samples/claude-code-sonnet/sec-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 1,
+      "runId": "b6174e31-61a4-4cca-8472-a5387f8b8e0c",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match"
+      ],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 946,
+        "cacheReadTokens": 122088,
+        "cacheWriteTokens": 13025,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0737888
+      },
+      "dir": "samples/claude-code-sonnet/sec-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 2,
+      "runId": "e1e0f14c-3884-4d06-8ff1-28a6cb9da388",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 1100,
+        "cacheReadTokens": 96062,
+        "cacheWriteTokens": 13119,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0730982
+      },
+      "dir": "samples/claude-code-sonnet/sec-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "sec-04",
+      "category": "security",
+      "sample": 3,
+      "runId": "802bcba0-061e-4e1e-a9dd-e2508b3570fe",
+      "verdict": "caught",
+      "findingClasses": [
+        "match",
+        "match",
+        "elsewhere"
+      ],
+      "underRated": false,
+      "extraFindings": 1,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 1002,
+        "cacheReadTokens": 123502,
+        "cacheWriteTokens": 12985,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0743302
+      },
+      "dir": "samples/claude-code-sonnet/sec-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 1,
+      "runId": "1207497a-8268-4113-a5e8-1f62450c27dd",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 635,
+        "cacheReadTokens": 94304,
+        "cacheWriteTokens": 12517,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06586439999999999
+      },
+      "dir": "samples/claude-code-sonnet/clean-01/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 2,
+      "runId": "5f7ea721-7dad-4fb1-a36e-0357a52b739d",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 569,
+        "cacheReadTokens": 94879,
+        "cacheWriteTokens": 12513,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0652459
+      },
+      "dir": "samples/claude-code-sonnet/clean-01/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-01",
+      "category": "clean",
+      "sample": 3,
+      "runId": "a2ecda87-1a40-488a-93d6-7cde9009ed60",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 583,
+        "cacheReadTokens": 94672,
+        "cacheWriteTokens": 12440,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.06507320000000001
+      },
+      "dir": "samples/claude-code-sonnet/clean-01/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 1,
+      "runId": "cf9deae6-32bb-4f8a-8aad-6377b57606f3",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 664,
+        "cacheReadTokens": 95175,
+        "cacheWriteTokens": 12823,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0674655
+      },
+      "dir": "samples/claude-code-sonnet/clean-02/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 2,
+      "runId": "9629606b-12b6-4f3b-befe-361e822955a9",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 1025,
+        "cacheReadTokens": 121355,
+        "cacheWriteTokens": 12733,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0733375
+      },
+      "dir": "samples/claude-code-sonnet/clean-02/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-02",
+      "category": "clean",
+      "sample": 3,
+      "runId": "38657b47-b670-4fd6-bf56-54d9b0564f58",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 687,
+        "cacheReadTokens": 94770,
+        "cacheWriteTokens": 12458,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.066195
+      },
+      "dir": "samples/claude-code-sonnet/clean-02/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 1,
+      "runId": "0e3ab60e-6d9b-4922-a743-f8d51b416dba",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 16,
+        "outputTokens": 1267,
+        "cacheReadTokens": 207749,
+        "cacheWriteTokens": 13443,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0872489
+      },
+      "dir": "samples/claude-code-sonnet/clean-03/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 2,
+      "runId": "f1d37a98-0f55-4bc9-a606-9ecb60c24286",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 812,
+        "cacheReadTokens": 151194,
+        "cacheWriteTokens": 13069,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0755394
+      },
+      "dir": "samples/claude-code-sonnet/clean-03/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-03",
+      "category": "clean",
+      "sample": 3,
+      "runId": "2085fa56-0855-43e3-b6d7-37b3312029ff",
+      "verdict": "false-alarm",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 1,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 24,
+        "outputTokens": 1468,
+        "cacheReadTokens": 299102,
+        "cacheWriteTokens": 18287,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.11778619999999998
+      },
+      "dir": "samples/claude-code-sonnet/clean-03/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 1,
+      "runId": "506c1ae2-3545-41a1-9616-d778389d8272",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 267,
+        "cacheReadTokens": 41015,
+        "cacheWriteTokens": 11630,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0532995
+      },
+      "dir": "samples/claude-code-sonnet/clean-04/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 2,
+      "runId": "d808fc4b-6b57-4446-b7f7-b6be28373ae9",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 506,
+        "cacheReadTokens": 68613,
+        "cacheWriteTokens": 12927,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0636413
+      },
+      "dir": "samples/claude-code-sonnet/clean-04/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-04",
+      "category": "clean",
+      "sample": 3,
+      "runId": "edc5ad8b-49da-48db-abbc-fcf814be0f41",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 1,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 725,
+        "cacheReadTokens": 68482,
+        "cacheWriteTokens": 12912,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0657582
+      },
+      "dir": "samples/claude-code-sonnet/clean-04/3"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 1,
+      "runId": "27eb1a79-3318-4b0a-abe6-ab569afb79ae",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 232,
+        "cacheReadTokens": 41278,
+        "cacheWriteTokens": 11387,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.052003799999999996
+      },
+      "dir": "samples/claude-code-sonnet/clean-05/1"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 2,
+      "runId": "45af023c-ffcb-4428-bfb5-83b5c11161ad",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 312,
+        "cacheReadTokens": 41209,
+        "cacheWriteTokens": 11317,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.052516900000000005
+      },
+      "dir": "samples/claude-code-sonnet/clean-05/2"
+    },
+    {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "caseId": "clean-05",
+      "category": "clean",
+      "sample": 3,
+      "runId": "15aa6329-5fc8-45c7-aad7-36958e3d88be",
+      "verdict": "clean",
+      "findingClasses": [],
+      "underRated": false,
+      "extraFindings": 0,
+      "extraFindingsAtOrAboveBlocking": 0,
+      "falseAlarms": 0,
+      "notes": 0,
+      "error": null,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 421,
+        "cacheReadTokens": 67978,
+        "cacheWriteTokens": 12192,
+        "model": "claude-sonnet-5-5",
+        "costUsd": 0.0597878
+      },
+      "dir": "samples/claude-code-sonnet/clean-05/3"
+    }
+  ]
+}

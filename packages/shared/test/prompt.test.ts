@@ -4,6 +4,8 @@ import {
   baseCommitNote,
   commandForOutcome,
   DomainEventSchema,
+  guardChecklist,
+  HANDOFF_GUARDS,
   renderInstructions,
   renderShiftPrompt,
   ShiftBriefSchema,
@@ -258,6 +260,7 @@ describe('renderInstructions', () => {
       - \`aom question ... --wait [10m]\`: ask and keep working in this shift; the command prints the answer (or, with no answer in time, parks the card and you resume it later). Add \`--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code\` so the right colleague gets it.
       - \`aom card facts [<REF>]\`: environment status, whether dependencies have merged, branch, stage and blockers. The server answers these: look before you ask.
       - \`aom backlog suggest --title "<title>" [--description "..."] [--priority critical|high|normal|low] [--tag <t>]...\`: a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides.
+      - \`aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]\`: file a document from your working directory into the project's Documents; it waits for the owner's approval before it reaches the vault.
 
       If \`aom\` reports an error, read it, fix the cause and run the command again within this shift.
 
@@ -331,6 +334,7 @@ describe('renderInstructions', () => {
       - \`aom question ... --wait [10m]\`: ask and keep working in this shift; the command prints the answer (or, with no answer in time, parks the card and you resume it later). Add \`--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code\` so the right colleague gets it.
       - \`aom card facts [<REF>]\`: environment status, whether dependencies have merged, branch, stage and blockers. The server answers these: look before you ask.
       - \`aom backlog suggest --title "<title>" [--description "..."] [--priority critical|high|normal|low] [--tag <t>]...\`: a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides.
+      - \`aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]\`: file a document from your working directory into the project's Documents; it waits for the owner's approval before it reaches the vault.
 
       If \`aom\` reports an error, read it, fix the cause and run the command again within this shift.
 
@@ -562,5 +566,60 @@ describe('gate-fixes-4 F2: the base commit is a sha, never the local branch name
     for (const r of BUILTIN_ROLES) expect(r.instructions).not.toContain('<base>...HEAD');
     const uses = BUILTIN_ROLES.filter((r) => r.instructions.includes('git diff <base commit>...HEAD'));
     expect(uses.map((r) => r.key).sort()).toEqual(['pre_reviewer', 'reviewer', 'writer']);
+  });
+});
+
+describe('the guard tests on the handoff checklist (GWP-323)', () => {
+  const withGuards = (key: string, guards?: string[]) => {
+    const b = buildBrief();
+    return {
+      ...b,
+      role: { ...b.role, key },
+      checks: { suites: [], detect: false, ...(guards ? { guards } : {}) },
+    };
+  };
+  const ALL = HANDOFF_GUARDS.map((g) => g.name);
+  const FILES = [
+    'apps/web/src/test/video-screens.test.ts',
+    'apps/runner/test/private-pushes.test.ts',
+    'apps/server/test/mail-paths-from.test.ts',
+    'apps/server/test/ci-audit.test.ts',
+  ];
+
+  it('the builder and tester prompts name the four guard tests and when they apply', () => {
+    const b = renderShiftPrompt(withGuards('builder', ALL));
+    const t = renderShiftPrompt(withGuards('tester', ALL));
+    for (const p of [b, t]) {
+      expect(p).toContain('## Checks on handoff');
+      expect(p).toContain('Guard tests: these check the whole codebase');
+      expect(p).toContain(
+        'a web page, a file that pushes, a mail send or a CI trigger must pass them before hand-off',
+      );
+      expect(p).toContain('The runner runs each one at your hand-off');
+      for (const f of FILES) expect(p).toContain(f);
+      expect(p).toContain('when .github/** changed');
+    }
+    expect(b).toContain('is owed by the tester and does not block you');
+    expect(t).toContain("Run the guards that match the card's diff and report the result");
+    expect(t).toContain('video-screens in e2e/video/screens.json');
+  });
+
+  it('only the guards present in the repository; none for another role or without guards', () => {
+    const one = renderShiftPrompt(withGuards('builder', ['ci-audit']));
+    expect(one).toContain('apps/server/test/ci-audit.test.ts');
+    expect(one).not.toContain('video-screens.test.ts');
+    expect(one).toContain('A failing guard refuses your handoff.');
+    expect(renderShiftPrompt(withGuards('reviewer', ALL))).not.toContain('Guard tests');
+    expect(renderShiftPrompt(withGuards('builder'))).not.toContain('Guard tests');
+    expect(guardChecklist(withGuards('writer', ALL))).toEqual([]);
+  });
+
+  it('the brief schema keeps the guard names and the tester guard suites', () => {
+    const b = ShiftBriefSchema.parse({
+      ...buildBrief(),
+      checks: { suites: [], detect: false, guards: ['ci-audit'], guardSuites: [] },
+    });
+    expect(b.checks?.guards).toEqual(['ci-audit']);
+    expect(b.checks?.guardSuites).toEqual([]);
   });
 });

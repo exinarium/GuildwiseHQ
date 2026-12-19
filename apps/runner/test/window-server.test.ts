@@ -4,16 +4,18 @@ import { PAIR_CODE_RE } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DeployTargetsSeen } from '../src/policy/deploy-targets-seen.ts';
 import { type HeldRecord, heldVersion } from '../src/policy/held.ts';
+import { ensurePolicyKey } from '../src/policy/integrity.ts';
 import { PolicyStore } from '../src/policy/store.ts';
+import { SAFETY_ACTIONS } from '../src/window/api.ts';
 import { readAudit } from '../src/window/audit.ts';
 import { approvalsPair, approvalsPort } from '../src/window/cli.ts';
 import { DeviceStore, readPort } from '../src/window/pairing.ts';
 import { type ApprovalsWindow, startApprovalsWindow } from '../src/window/server.ts';
+import { Authn, register, signInPasskey, touch } from './window-authn.ts';
 import {
   AGENT_A,
   authed,
   type Browser,
-  change,
   type Env,
   freePort,
   http,
@@ -23,6 +25,7 @@ import {
   ORG_A,
   ORG_B,
   occupy,
+  change as pairedChange,
   post,
   REPO,
   sign,
@@ -39,10 +42,34 @@ const open: ApprovalsWindow[] = [];
 afterEach(async () => {
   while (open.length) await (open.pop() as ApprovalsWindow).close();
 });
+let lastEnv: Env | undefined;
+const passkeys = new WeakMap<Env, { a: Authn; token: string }>();
 async function up(e: Env): Promise<ApprovalsWindow> {
   const w = await startEnv(e);
   open.push(w);
+  lastEnv = e;
   return w;
+}
+
+/**
+ * A6: the safety settings change only with the touch of this computer's approval passkey, so the tests of what each
+ * setting writes make that touch; every other change stays on the paired browser session.
+ */
+async function change(port: number, token: string, body: unknown) {
+  const action = (body as { action?: unknown } | null)?.action;
+  const k = lastEnv && passkeys.get(lastEnv);
+  if (!lastEnv || !k || typeof action !== 'string' || !SAFETY_ACTIONS.has(action))
+    return pairedChange(port, token, body);
+  return touch(lastEnv, k.a, k.token, body, { allowRefusedShape: true });
+}
+
+/** Registers this computer's approval passkey and signs in with it (before any browser pairs). */
+async function withPasskey(e: Env): Promise<void> {
+  ensurePolicyKey(e.dir);
+  e.policy.accept();
+  const a = new Authn();
+  await register(e, a);
+  passkeys.set(e, { a, token: await signInPasskey(e, a) });
 }
 
 /** Pairs a browser the way a person does: the page asks, the terminal confirms. */
@@ -147,10 +174,19 @@ describe('binding [B1]', () => {
 });
 
 describe('every request', () => {
-  it('Host must be exactly 127.0.0.1:<port> (421 otherwise, localhost too)', async () => {
+  it('Host must be exactly 127.0.0.1:<port> or localhost:<port> (421 otherwise)', async () => {
     const e = await makeEnv();
     await up(e);
-    for (const host of [`localhost:${e.port}`, 'evil.example', `[::1]:${e.port}`, '127.0.0.1', `127.0.0.1:1`])
+    // localhost answers on purpose (GWP-249): WebAuthn cannot run on an IP address
+    expect((await http(e.port, '/', { headers: { host: `localhost:${e.port}` } })).status).toBe(200);
+    for (const host of [
+      `localhost:${e.port + 1}`,
+      'localhost',
+      'evil.example',
+      `[::1]:${e.port}`,
+      '127.0.0.1',
+      `127.0.0.1:1`,
+    ])
       expect((await http(e.port, '/', { headers: { host } })).status, host).toBe(421);
     expect(
       (await http(e.port, '/api/challenge', { headers: { host: `evil.example:${e.port}` } })).status,
@@ -449,6 +485,7 @@ describe('what the page may change [S1]', () => {
   async function signedIn(o: { setupDone?: boolean } = {}) {
     const e = await makeEnv(o);
     await up(e);
+    await withPasskey(e);
     const b = await newBrowser();
     await pair(e, b);
     return { e, b, token: await session(e, b) };
@@ -491,7 +528,7 @@ describe('what the page may change [S1]', () => {
   });
 
   it('DevOps grant and revoke only for an offered organization with a helper', async () => {
-    const { e, b, token } = await signedIn();
+    const { e, token } = await signedIn();
     expect((await change(e.port, token, { action: 'devops.grant', orgId: NOT_OFFERED })).status).toBe(403);
     expect((await change(e.port, token, { action: 'devops.grant', orgId: ORG_B })).status).toBe(409);
     expect((await change(e.port, token, { action: 'devops.grant', orgId: ORG_A })).status).toBe(200);
@@ -499,7 +536,8 @@ describe('what the page may change [S1]', () => {
     expect(statSync(e.policy.file).mode & 0o777).toBe(0o600);
     const line = readAudit(e.dir).find((l) => l.action === 'devops.grant');
     expect(line).toMatchObject({
-      device: b.keyHash.slice(0, 12),
+      device: expect.stringMatching(/^passkey:/),
+      method: 'setup-passkey',
       target: ORG_A,
       before: null,
       after: AGENT_A,
@@ -508,59 +546,51 @@ describe('what the page may change [S1]', () => {
     expect(e.policy.get().devops.agents).toEqual({});
   });
 
-  it('the trust profile: Strict is one click, Standard needs the exact sentence; both are sealed and audited (A12)', async () => {
-    const { e, b, token } = await signedIn();
+  it('the trust profile: no typed sentence; a paired browser alone is refused, the passkey touch applies it, sealed and audited (A6)', async () => {
+    const { e, token } = await signedIn();
     const state = async () =>
       (await authed(e.port, token, '/api/state')).json().allows as {
         trustProfile: string;
-        trustProfilePhrase: string;
+        trustProfilePhrase?: string;
         trustProfileContents: string[];
       };
     expect((await state()).trustProfile).toBe('strict');
-    expect((await state()).trustProfilePhrase).toBe('I accept the Standard profile');
+    expect((await state()).trustProfilePhrase).toBeUndefined();
     expect((await state()).trustProfileContents.length).toBeGreaterThan(0);
     const before = readFileSync(e.policy.file, 'utf8');
-    // no sentence, a wrong one, another case: refused, nothing written, a refused audit line each
-    for (const accept of [
-      undefined,
-      'yes',
-      'i accept the standard profile',
-      'I accept the Standard profile ',
-    ]) {
-      const r = await change(e.port, token, { action: 'trust.profile', profile: 'standard', accept });
-      expect(r.status).toBe(400);
+    // a paired browser session without the touch: refused, nothing written, one refused audit line each
+    for (const profile of ['standard', 'strict']) {
+      const r = await pairedChange(e.port, token, { action: 'trust.profile', profile });
+      expect(r.status).toBe(403);
     }
     expect(readFileSync(e.policy.file, 'utf8')).toBe(before);
     expect(
       readAudit(e.dir).filter((l) => l.action === 'refused' && l.target === 'trust.profile'),
-    ).toHaveLength(4);
-    // the exact sentence widens
-    const ok = await change(e.port, token, {
-      action: 'trust.profile',
-      profile: 'standard',
-      accept: 'I accept the Standard profile',
-    });
-    expect(ok.status).toBe(200);
+    ).toHaveLength(2);
+    // a sentence is no longer part of the change: the field is not on the list
+    expect(
+      (
+        await pairedChange(e.port, token, {
+          action: 'trust.profile',
+          profile: 'standard',
+          accept: 'I accept the Standard profile',
+        })
+      ).status,
+    ).toBe(403);
+    expect(readFileSync(e.policy.file, 'utf8')).toBe(before);
+    // with the touch it applies, sealed
+    expect((await change(e.port, token, { action: 'trust.profile', profile: 'standard' })).status).toBe(200);
     expect(e.policy.get().trustProfile).toBe('standard');
     expect(new PolicyStore(e.dir).read().error).toBeNull();
     expect((await state()).trustProfile).toBe('standard');
     expect(readAudit(e.dir).find((l) => l.action === 'trust.profile')).toMatchObject({
-      device: b.keyHash.slice(0, 12),
       target: 'trustProfile',
       before: null,
       after: 'standard',
+      method: 'setup-passkey',
     });
-    // narrowing is one click, no sentence
     expect((await change(e.port, token, { action: 'trust.profile', profile: 'strict' })).status).toBe(200);
     expect(e.policy.get().trustProfile).toBe('strict');
-    expect(
-      readAudit(e.dir)
-        .filter((l) => l.action === 'trust.profile')
-        .at(-1),
-    ).toMatchObject({
-      before: 'standard',
-      after: 'strict',
-    });
     // another value or an extra field is not on the page's list
     for (const body of [
       { action: 'trust.profile', profile: 'open' },
@@ -661,7 +691,9 @@ describe('what the page may change [S1]', () => {
     expect(p.deployPinCommitTargets).toEqual(['*']);
     expect(p.formatterPins).toEqual(['d'.repeat(64)]);
     const lines = readAudit(e.dir);
-    for (const a of ['devops.requests', 'repo.scripts', 'deploy.mode', 'deploy.pinCommit', 'formatter.pin'])
+    for (const a of ['devops.requests', 'repo.scripts', 'deploy.mode'])
+      expect(lines.find((l) => l.action === a)?.device, a).toMatch(/^passkey:/);
+    for (const a of ['deploy.pinCommit', 'formatter.pin'])
       expect(lines.find((l) => l.action === a)?.device, a).toBe(b.keyHash.slice(0, 12));
     // never a token, nonce or pairing code in the audit log or the runner log
     const text = readFileSync(join(e.dir, 'window', 'audit.log'), 'utf8');
@@ -833,6 +865,31 @@ describe('what the page may change [S1]', () => {
     expect(e.policy.get().passkeys).toEqual([]);
   });
 
+  it('a held change of the safety settings is approved only with the passkey touch, never by a paired browser (A6)', async () => {
+    const { e, token } = await signedIn();
+    const r = heldItem(e, {
+      id: 'safe123456',
+      kind: 'safety.change',
+      summary: 'Change the safety settings of this computer: the choice Strict',
+      replay: { type: 'command', body: {} },
+      pin: undefined,
+    });
+    const version = heldVersion(r);
+    // a paired browser session alone: refused, audited, still waiting
+    const refused = await pairedChange(e.port, token, { action: 'held.approve', id: r.id, version });
+    expect(refused.status).toBe(403);
+    expect(e.held.get(r.id)?.state).toBe('held');
+    expect(
+      readAudit(e.dir).filter((l) => l.action === 'refused' && String(l.target).startsWith('safety.change')),
+    ).toHaveLength(1);
+    // saying no never needs a passkey
+    const k = passkeys.get(e) as { a: Authn; token: string };
+    // with the touch it is approved
+    const ok = await touch(e, k.a, k.token, { action: 'held.approve', id: r.id, version });
+    expect(ok.status, ok.text).toBe(200);
+    expect(e.held.get(r.id)).toMatchObject({ state: 'approved', decidedBy: 'local' });
+  });
+
   it('held items: one at a time through the decide hook, with "also pin" for deploys', async () => {
     const { e, token } = await signedIn();
     const r = heldItem(e);
@@ -918,6 +975,8 @@ describe('header', () => {
       warn: true,
       serverHost: 'uat.example.com',
       port: uat.port,
+      approvalPasskey: false,
+      passkeyHost: `http://localhost:${uat.port}`,
     });
     expect((await http(prod.port, '/api/hello')).json()).toMatchObject({ instance: 'prod', warn: false });
     expect((await http(single.port, '/api/hello')).json()).toMatchObject({
@@ -936,7 +995,7 @@ describe('approvals CLI', () => {
     const program = new Command();
     registerApprovalsCommands(program);
     const a = program.commands.find((c) => c.name() === 'approvals');
-    expect(a?.commands.map((c) => c.name())).toEqual(['pair', 'devices', 'forget', 'port']);
+    expect(a?.commands.map((c) => c.name())).toEqual(['pair', 'devices', 'forget', 'passkey', 'port']);
 
     const e = await makeEnv();
     await up(e);
@@ -1025,6 +1084,7 @@ describe('a repository address with a password (zero known vulnerabilities)', ()
   it('is refused by the page, never written to the policy or the audit log', async () => {
     const e = await makeEnv();
     await up(e);
+    await withPasskey(e);
     const b = await newBrowser();
     await pair(e, b);
     const token = (await signIn(e.port, b)).json().token as string;

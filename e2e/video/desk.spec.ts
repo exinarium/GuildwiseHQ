@@ -315,6 +315,12 @@ test('record the desk video', async ({ browser }) => {
   const chip = (name: string | RegExp) =>
     page.getByRole('group', { name: 'Filter items' }).getByRole('button', { name });
   const itemEl = (id: string) => page.getByTestId(`desk-item-${id}`);
+  // The Desk shows one item at a time: a row of the list opens it in the pane.
+  const openItem = async (id: string) => {
+    await click(page, page.getByTestId(`desk-card-${id}`));
+    await expect(itemEl(id)).toBeVisible();
+    return itemEl(id);
+  };
 
   // ---- the walk-through: starts on the board, opens the Desk from the sidebar ---------------------------------------
   await page.goto('/p/SHOP/board');
@@ -347,7 +353,7 @@ test('record the desk video', async ({ browser }) => {
     await click(page, chip(/^Questions/));
     await pause(1500);
     await click(page, chip(/^Approvals/));
-    await expect(itemEl(approval.id)).toBeVisible();
+    await openItem(approval.id);
     await pause(1200);
   });
   await narrate('c2-b', async () => {
@@ -357,6 +363,7 @@ test('record the desk video', async ({ browser }) => {
   await chapter(3);
   const p = itemEl(plain.id);
   await narrate('c3-a', async () => {
+    await openItem(plain.id);
     await p.evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     await pause(1500);
     await click(page, p.getByRole('radio', { name: /^Names and descriptions/ }));
@@ -371,6 +378,7 @@ test('record the desk video', async ({ browser }) => {
   await chapter(4);
   const r = itemEl(rec.id);
   await narrate('c4-a', async () => {
+    await openItem(rec.id);
     await r
       .getByTestId('ceo-recommendation')
       .evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
@@ -385,6 +393,7 @@ test('record the desk video', async ({ browser }) => {
   await narrate('c5-a', async () => {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
     await click(page, chip(/^Handled by CEO/));
+    // the closed CEO decisions stay under the CEO filters
     const closed = page.getByTestId('desk-closed');
     await click(page, closed.locator('summary'));
     await expect(page.getByTestId(`desk-closed-${d2.id}`)).toBeVisible();
@@ -392,8 +401,7 @@ test('record the desk video', async ({ browser }) => {
   });
   await narrate('c5-b', async () => {
     await click(page, chip(/^CEO decisions/));
-    const d = itemEl(d1.id);
-    await expect(d).toBeVisible();
+    const d = await openItem(d1.id);
     await pause(2500);
     await click(page, d.getByRole('button', { name: 'Acknowledge', exact: true }));
     await pause(800);
@@ -402,7 +410,7 @@ test('record the desk video', async ({ browser }) => {
   await chapter(6);
   await narrate('c6-a', async () => {
     await click(page, chip(/^All/));
-    const rep = itemEl(report[0]?.id as string);
+    const rep = await openItem(report[0]?.id as string);
     await rep.evaluate((el) => {
       const top = el.getBoundingClientRect().top + window.scrollY - 130; // below the sticky filter bar
       window.scrollTo({ top, behavior: 'smooth' });

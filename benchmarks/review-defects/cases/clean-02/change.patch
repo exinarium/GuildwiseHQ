@@ -1,0 +1,47 @@
+diff --git a/src/catalog/search.ts b/src/catalog/search.ts
+index 6e13e1d..c5554c4 100644
+--- a/src/catalog/search.ts
++++ b/src/catalog/search.ts
+@@ -4,7 +4,10 @@ export interface SearchOptions {
+   includeInactive?: boolean;
+ }
+ 
+-/** Products whose name contains the query, case-insensitive, sorted by name. An empty query matches everything. */
++/**
++ * Products whose name contains the query or whose SKU starts with it, case-insensitive, sorted by name.
++ * An empty query matches everything.
++ */
+ export function searchProducts(
+   products: readonly Product[],
+   query: string,
+@@ -13,6 +16,6 @@ export function searchProducts(
+   const q = query.trim().toLowerCase();
+   return products
+     .filter((p) => options.includeInactive || p.active)
+-    .filter((p) => q === '' || p.name.toLowerCase().includes(q))
++    .filter((p) => q === '' || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().startsWith(q))
+     .sort((a, b) => a.name.localeCompare(b.name));
+ }
+diff --git a/test/catalog.test.ts b/test/catalog.test.ts
+index fcd15e2..fdc8f95 100644
+--- a/test/catalog.test.ts
++++ b/test/catalog.test.ts
+@@ -31,6 +31,18 @@ test('searches names case-insensitively, sorted by name', () => {
+   );
+ });
+ 
++test('searches SKUs by prefix', () => {
++  assert.deepEqual(
++    searchProducts(products, 'tea-01').map((p) => p.name),
++    ['Green tea'],
++  );
++  assert.deepEqual(
++    searchProducts(products, ' TEA-').map((p) => p.sku),
++    ['TEA-02', 'TEA-01'],
++  );
++  assert.deepEqual(searchProducts(products, '-01'), []);
++});
++
+ test('leaves out inactive products unless asked', () => {
+   assert.equal(searchProducts(products, 'mug').length, 1);
+   assert.equal(searchProducts(products, 'mug', { includeInactive: true }).length, 2);

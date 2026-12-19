@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
+  ATTACHMENT_KINDS,
   applyManagedSection,
+  attachmentExtension,
   isSafeVaultPath,
+  looksLikeSecret,
   type VaultMoveCommand,
   type VaultWriteCommand,
   type VaultWriteFileCommand,
@@ -106,6 +109,25 @@ export async function vaultFileHasHash(dir: string, path: string, sha256: string
 }
 
 /**
+ * `vault.read_file` (adoption of a file placed by hand): the bytes of one file of a `docs` folder. Refused: an unsafe
+ * path or a symlink on the way, a path outside `docs/`, a `delivery/` or `trust/` folder, a type documents do not
+ * accept, a secret-like name, anything but a regular file, and a file over `maxBytes`.
+ */
+export async function readVaultDocFile(dir: string, path: string, maxBytes: number): Promise<Buffer> {
+  const segs = path.split('/');
+  if (!segs.slice(0, -1).includes('docs') || segs.some((s) => s === 'delivery' || s === 'trust'))
+    throw new VaultWriteError(`only files of a docs folder can be read: ${path}`);
+  const name = segs[segs.length - 1] ?? '';
+  if (!ATTACHMENT_KINDS[attachmentExtension(name)] || looksLikeSecret(name))
+    throw new VaultWriteError(`this file type cannot be read: ${path}`);
+  const file = checkedBinaryTarget(dir, path);
+  const st = await lstat(file).catch(() => null);
+  if (!st?.isFile()) throw new VaultWriteError(`no such file in the vault: ${path}`);
+  if (st.size > maxBytes) throw new VaultWriteError(`the file is larger than ${maxBytes} bytes: ${path}`);
+  return readFile(file);
+}
+
+/**
  * `vault.write_file`: writes the bytes of an uploaded document into the vault clone and commits them. Same checks as
  * `vault.write` (safe path, no symlinks); identical bytes already there are success without a commit, different bytes
  * are replaced (a re-upload of the document).
@@ -151,6 +173,45 @@ export async function removeVaultBinary(
     env,
   });
   return true;
+}
+
+/** The `docs` rule `vault.read_file` uses: a file of a `docs` folder, never under `delivery` or `trust`. */
+function assertDocsPath(path: string): void {
+  const segs = path.split('/');
+  if (!segs.slice(0, -1).includes('docs') || segs.some((s) => s === 'delivery' || s === 'trust'))
+    throw new VaultWriteError(`only files of a docs folder can be removed: ${path}`);
+}
+
+/**
+ * `vault.remove` (the owner undid an approval): removes a withdrawn document and its stub from a `docs` folder in one
+ * commit (none for a local vault). Every path is checked first (docs only, safe, no symlinks): one bad path refuses the
+ * whole command. A missing file is already removed. Returns the paths that were there.
+ */
+export async function removeVaultDocFiles(
+  dir: string,
+  cmd: { paths: string[]; commitMessage: string },
+  opts: { commit?: boolean } = {},
+): Promise<{ removed: string[]; committed: boolean }> {
+  for (const path of cmd.paths) {
+    assertDocsPath(path);
+    checkedBinaryTarget(dir, path);
+  }
+  const removed: string[] = [];
+  for (const path of cmd.paths)
+    if (await removeVaultBinary(dir, { path, commitMessage: cmd.commitMessage }, { commit: false }))
+      removed.push(path);
+  if (!removed.length || opts.commit === false) return { removed, committed: false };
+  const env = await vaultCommitEnv(dir);
+  const tracked: string[] = [];
+  for (const path of removed)
+    if ((await git(dir, ['ls-files', '--error-unmatch', '--', path], { env })).exitCode === 0)
+      tracked.push(path);
+  if (!tracked.length) return { removed, committed: false };
+  await gitOk(dir, ['add', '-A', '--', ...tracked], { env });
+  await gitOk(dir, ['-c', 'commit.gpgsign=false', 'commit', '-m', cmd.commitMessage, '--', ...tracked], {
+    env,
+  });
+  return { removed, committed: true };
 }
 
 /** Refuses a path that runs through a symlink (a vault committed with `docs -> /etc` must not redirect a write). */

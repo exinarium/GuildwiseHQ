@@ -30,15 +30,31 @@ $UbuntuRootfs = @{
 # Installer choices that may be set in Windows and are passed on to the Linux installer (never values from the server).
 $ForwardedVars = @('GUILDWISE_YES', 'GUILDWISE_LEGACY', 'GUILDWISE_DEVOPS_ORGS', 'GUILDWISE_DOCKER', 'GUILDWISE_DOCKER_SOCKET', 'GUILDWISE_ACCEPT_ROOT_EQUIVALENT', 'GUILDWISE_ACCEPT_SHARED_DAEMON', 'GUILDWISE_SKIP_BASELINE', 'GUILDWISE_DEPLOY', 'GUILDWISE_DEPLOY_PIN_COMMIT', 'GUILDWISE_ALLOW_UNSIGNED_FROM', 'GUILDWISE_WITH_YTDLP', 'GUILDWISE_WITH_PLAYWRIGHT_BROWSER','GUILDWISE_SKIP_CLAUDE_INSTALL', 'GUILDWISE_DEVOPS_REQUESTS', 'GUILDWISE_ALLOW_SCRIPTS', 'GUILDWISE_WSL_DISTRO_NAME', 'GUILDWISE_NEW_WORKSTATION')
 
+# App mode (--app-phase=...): the Guildwise app runs a phase unelevated in a hidden window and reads one GWAPP line per
+# event from stdout. In the terminal nothing below prints such a line.
+$script:AppMode = $false
+function Write-AppEvent([hashtable]$E) {
+  if ($script:AppMode) { [Console]::Out.WriteLine('GWAPP ' + ($E | ConvertTo-Json -Compress -Depth 5)) }
+}
+# The terminal waits for Enter before its window closes; the app's hidden window has nobody to press it.
+function Wait-Close {
+  if (-not $script:AppMode) { Read-Host 'Press Enter to close this window' | Out-Null }
+}
+
 function Write-Info([string]$Text) { Write-Host "    $Text" -ForegroundColor DarkGray }
 function Write-Good([string]$Text) { Write-Host "    [ok] $Text" -ForegroundColor Green }
-function Write-Warn([string]$Text) { Write-Host "    [!]  $Text" -ForegroundColor Yellow }
+function Write-Warn([string]$Text) {
+  Write-Host "    [!]  $Text" -ForegroundColor Yellow
+  Write-AppEvent @{ type = 'step'; step = $script:CurrentStep; status = 'warn'; detail = $Text }
+}
 
-function Send-Report([string]$Step, [string]$Status, [string]$Detail = '') {
+function Send-Report([string]$Step, [string]$Status, [string]$Detail = '', [string]$Reason = '') {
   if (-not $SessionToken) { return }
   try {
     if ($Detail.Length -gt 400) { $Detail = $Detail.Substring(0, 400) }
-    $body = @{ step = $Step; status = $Status; detail = $Detail } | ConvertTo-Json -Compress
+    $report = @{ step = $Step; status = $Status; detail = $Detail }
+    if ($Reason) { $report.reason = $Reason }
+    $body = $report | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri "$ServerUrl/install/$SessionToken/progress" -ContentType 'application/json' -Body $body -TimeoutSec 6 | Out-Null
   } catch { }
 }
@@ -49,10 +65,19 @@ function Start-Step([string]$Title) {
   Write-Host ''
   Write-Host ("[{0}/{1}] {2}" -f $script:StepNumber, $script:StepTotal, $Title) -ForegroundColor White
   Send-Report $Title 'start'
+  Write-AppEvent @{ type = 'step'; step = $Title; status = 'start' }
 }
-function Complete-Step([string]$Text) { Write-Good $Text; Send-Report $script:CurrentStep 'ok' $Text }
+function Complete-Step([string]$Text) {
+  Write-Good $Text
+  Send-Report $script:CurrentStep 'ok' $Text
+  Write-AppEvent @{ type = 'step'; step = $script:CurrentStep; status = 'ok'; detail = $Text }
+}
 
 function Stop-Install([string]$What, [string]$Todo = '') {
+  if ($script:AppMode) {
+    Write-AppEvent @{ type = 'failed'; step = $script:CurrentStep; detail = $What; help = $Todo }
+    exit 1
+  }
   Write-Host ''
   Write-Host "[x] $What" -ForegroundColor Red
   if ($Todo) { Write-Host "    $Todo" }
@@ -62,7 +87,7 @@ function Stop-Install([string]$What, [string]$Todo = '') {
   Write-Host "$AppName did not finish. Nothing is broken: run the same command again and it carries on where it stopped."
   Write-Host "  Help:        $ServerUrl/help#install-troubleshooting"
   Write-Host "  Contact us:  $ServerUrl/contact?from=installer"
-  Read-Host 'Press Enter to close this window' | Out-Null
+  Wait-Close
   exit 1
 }
 
@@ -134,16 +159,33 @@ function Request-Restart([string]$Reason) {
 
 $WslFeatureNames = @('Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform')
 
+# A Windows feature's state read through Win32_OptionalFeature, which a standard user may read (Get-WindowsOptionalFeature
+# needs administrator rights): 'Enabled', 'Disabled' or 'unknown'. Throws when it cannot be read. The same reading as
+# Get-Virtualization -NoElevation, which keeps its own copy so the terminal path does not change.
+function Get-FeatureStateNoElevation([string]$Name) {
+  $f = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='$Name'" -ErrorAction Stop
+  if ($f -and [int]$f.InstallState -eq 1) { return 'Enabled' }
+  if ($f) { return 'Disabled' }
+  return 'unknown'
+}
+
 # Whether this PC can run the virtual machine WSL2 needs, read from Windows itself (never from wsl.exe: an older wsl.exe
 # looks fine on a PC with virtualization off). 'pass': a hypervisor runs, or the firmware has virtualization on.
 # 'off': no hypervisor although VirtualMachinePlatform is on and Windows restarted with it, and the firmware says off.
 # 'maybe-off': the same readings before VirtualMachinePlatform is on (the firmware flag alone is not trusted to stop).
 # 'unknown': could not read, or an ARM PC. Only 'off' stops the installer.
-function Get-Virtualization {
+# -NoElevation (before asking for administrator rights): VirtualMachinePlatform is read through Win32_OptionalFeature,
+# which a standard user may read (Get-WindowsOptionalFeature needs administrator rights).
+function Get-Virtualization([switch]$NoElevation) {
   try {
     $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
     $cpus = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop)
-    $vmp = [string](Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -ErrorAction Stop).State
+    if ($NoElevation) {
+      $f = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='VirtualMachinePlatform'" -ErrorAction Stop
+      $vmp = if ($f -and [int]$f.InstallState -eq 1) { 'Enabled' } elseif ($f) { 'Disabled' } else { 'unknown' }
+    } else {
+      $vmp = [string](Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -ErrorAction Stop).State
+    }
   } catch { return @{ State = 'unknown'; Detail = "could not read it: $($_.Exception.Message)" } }
   $fw = @($cpus | ForEach-Object { $_.VirtualizationFirmwareEnabled })
   $detail = "hypervisor running: $($cs.HypervisorPresent); on in firmware: $($fw -join ', '); VirtualMachinePlatform: $vmp"
@@ -169,6 +211,273 @@ function Format-WslFailure([string]$Lead, [string]$Output = '') {
   $hint = if ($script:VirtState -ne 'pass' -or $out -match $VirtErrorPattern) { " $VirtHint" } else { '' }
   $tail = if ($out) { " Output: $out" } else { '' }
   return "$Lead$hint$tail"
+}
+
+# ---- office work only: a PC that cannot run the Linux feature -------------------------------------------------------------
+# Reasons (the setup page shows them): no_admin, virtualization_off, linux_feature_failed. Without one, nothing below runs
+# and the installer goes the normal way.
+$AdminHelp = "$ServerUrl/help/install-troubleshooting#administrator-rights"
+$OfficeHelp = "$ServerUrl/help/install-troubleshooting#office-work-only"
+$OfficeDir = Join-Path $WorkDir 'office'
+$OfficeRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$OfficeRunName = 'GuildwiseHQOffice'
+
+# Can this user become an administrator? A member of BUILTIN\Administrators (S-1-5-32-544), also when UAC filters the
+# group to "deny only" (an administrator in a normal window). When it cannot be read: yes (the normal way, as before).
+function Test-CanElevate {
+  if (Test-Admin) { return $true }
+  try {
+    $groups = & whoami.exe /groups /fo csv 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $groups) { return $true }
+    return [bool](($groups | Out-String) -match 'S-1-5-32-544')
+  } catch { return $true }
+}
+
+# Before asking for administrator rights: why this PC cannot run the Linux feature, or '' when it may.
+function Get-OfficeReason {
+  if (-not (Test-CanElevate)) { return 'no_admin' }
+  $v = Get-Virtualization -NoElevation
+  if ($v.State -eq 'off') { return 'virtualization_off' }
+  return ''
+}
+
+function Get-OfficeArch { if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' } }
+function Get-OfficeNode {
+  if ((Get-OfficeArch) -eq 'arm64') { return @{ Url = $OfficeNodeArm64Url; Sha256 = $OfficeNodeArm64Sha256 } }
+  return @{ Url = $OfficeNodeX64Url; Sha256 = $OfficeNodeX64Sha256 }
+}
+function Test-OfficeAvailable { $n = Get-OfficeNode; return [bool]($n.Url -and $n.Sha256) }
+
+# Numbered choices with no default: Enter (or anything else) asks again.
+function Read-Choice([string[]]$Options) {
+  while ($true) {
+    for ($i = 0; $i -lt $Options.Count; $i++) { Write-Host ("  {0}. {1}" -f ($i + 1), $Options[$i]) }
+    $answer = (Read-Host "Type a number (1-$($Options.Count))").Trim()
+    $n = 0
+    if ([int]::TryParse($answer, [ref]$n) -and $n -ge 1 -and $n -le $Options.Count) { return $n }
+    Write-Host 'Please type one of the numbers.' -ForegroundColor Yellow
+  }
+}
+
+# The drawn choices (fr-10 for no_admin, fr-09 for virtualization). Returns 'retry' (check again / ask for administrator
+# rights) or ends the installer. 'Start with office work only' is always last and never chosen for the user.
+function Show-NeedsYou([string]$Reason) {
+  $script:CurrentStep = 'linux-feature'
+  $officeLine = 'Start with office work only'
+  if (-not (Test-OfficeAvailable)) { $officeLine = "$officeLine (not available: This server's runner release cannot install office work only yet.)" }
+  if ($Reason -eq 'no_admin') {
+    $title = 'This PC is managed by someone else.'
+    $body = 'Setup needs an administrator once, to turn on one Windows feature. After that, nothing runs as administrator.'
+    $help = $AdminHelp
+    $options = @('Ask my IT person', 'Use another computer or a server', $officeLine, 'Try again as administrator')
+  } else {
+    $title = 'A setting inside this PC is switched off.'
+    $body = 'It is called virtualization and only you can switch it on, in the screen that appears before Windows starts.'
+    if ($Reason -eq 'linux_feature_failed') { $body = 'The Linux feature did not start on this PC.' }
+    $help = $VirtHelp
+    $options = @('Show me how', 'Use an always-on server instead', $officeLine, 'I switched it on, check again')
+  }
+  Send-Report 'linux-feature' 'needs_you' $title $Reason
+  while ($true) {
+    Write-Host ''
+    Write-Host $title -ForegroundColor Yellow
+    Write-Host "    $body"
+    Write-Host "    Help: $help"
+    Write-Host ''
+    $n = Read-Choice $options
+    switch ($n) {
+      1 {
+        if ($Reason -eq 'no_admin') {
+          $note = "Please run the $AppName setup on this PC once as an administrator. It turns on one Windows feature, the Windows Subsystem for Linux (WSL2) with the Virtual Machine Platform, so the agents can work in their own Linux space, cut off from Windows. After that, nothing runs as administrator. Details: $AdminHelp"
+          try { Set-Clipboard -Value $note } catch { }
+          Write-Host ''
+          Write-Host $note
+          Write-Host '    (copied to the clipboard)' -ForegroundColor DarkGray
+          Send-Report 'summary' 'done' 'failed: waiting for an administrator'
+          Wait-Close
+          exit 0
+        }
+        try { Start-Process $VirtHelp } catch { Write-Host "    $VirtHelp" }
+      }
+      2 {
+        Write-Host ''
+        Write-Host "Add another computer or a server on $ServerUrl/workstations. You still run everything from this PC's browser."
+        Send-Report 'summary' 'done' 'failed: another computer or a server'
+        Wait-Close
+        exit 0
+      }
+      3 {
+        if (-not (Test-OfficeAvailable)) {
+          Write-Host "This server's runner release cannot install office work only yet." -ForegroundColor Yellow
+          continue
+        }
+        Install-Office $Reason
+        exit 0
+      }
+      4 { return 'retry' }
+    }
+  }
+}
+
+function Stop-Office([string]$What) {
+  if ($script:AppMode) {
+    Write-AppEvent @{ type = 'failed'; step = 'office'; detail = $What; help = $OfficeHelp }
+    exit 1
+  }
+  Write-Host ''
+  Write-Host "[x] $What" -ForegroundColor Red
+  Send-Report 'office' 'fail' $What
+  Send-Report 'summary' 'done' "failed: $What"
+  Write-Host "    Help: $OfficeHelp"
+  Wait-Close
+  exit 1
+}
+
+function Test-Sha256([string]$Path, [string]$Expected) {
+  return ((Get-FileHash -Algorithm SHA256 -Path $Path).Hash.ToLowerInvariant() -eq $Expected.ToLowerInvariant())
+}
+
+# Office work only: a native runner for this user, with no WSL, nothing under HKLM and no administrator rights. Only
+# business agents on an AI API key run there; the key is entered on the runner's own page on this PC.
+function Install-Office([string]$Reason) {
+  $script:CurrentStep = 'office'
+  Send-Report 'office' 'start' $Reason
+  Write-Host ''
+  Write-Host 'Setting up office work only (no Linux feature) ...' -ForegroundColor White
+  New-Item -ItemType Directory -Path $OfficeDir -Force -ErrorAction Stop | Out-Null
+  # 1. the pinned Node build, checked against the digest this server rendered into the script
+  $node = Get-OfficeNode
+  $zip = Join-Path $OfficeDir 'node.zip'
+  try { Invoke-WebRequest -UseBasicParsing -Uri $node.Url -OutFile $zip -ErrorAction Stop }
+  catch { Stop-Office "Could not download Node from $($node.Url): $($_.Exception.Message)" }
+  if (-not (Test-Sha256 $zip $node.Sha256)) { Stop-Office 'The Node download did not match its pinned checksum.' }
+  $nodeDir = Join-Path $OfficeDir 'node'
+  Remove-Item -Recurse -Force $nodeDir -ErrorAction SilentlyContinue
+  Expand-Archive -Path $zip -DestinationPath (Join-Path $OfficeDir 'node-unpack') -Force
+  $inner = Get-ChildItem (Join-Path $OfficeDir 'node-unpack') -Directory | Select-Object -First 1
+  Move-Item $inner.FullName $nodeDir
+  Remove-Item -Recurse -Force (Join-Path $OfficeDir 'node-unpack'), $zip -ErrorAction SilentlyContinue
+  $nodeExe = Join-Path $nodeDir 'node.exe'
+  Write-Good 'Node is ready'
+  # 2. the runner release: the manifest's signature first, then the tarball's sha256 from the manifest
+  $manifest = Join-Path $OfficeDir 'manifest.json'
+  $sig = Join-Path $OfficeDir 'manifest.json.minisig'
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/runner/releases/manifest.json" -OutFile $manifest -ErrorAction Stop
+    Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/runner/releases/manifest.json.minisig" -OutFile $sig -ErrorAction Stop
+  } catch { Stop-Office "Could not fetch the runner release from $ServerUrl." }
+  if ($ReleasePubkey) {
+    $env:GW_PUB = $ReleasePubkey; $env:GW_FILE = $manifest; $env:GW_SIG = $sig
+    $verify = 'const fs=require("fs"),c=require("crypto");const f=(m)=>{process.stderr.write(m+"\n");process.exit(1)};const pk=Buffer.from(String(process.env.GW_PUB).trim(),"base64");if(pk.length!==42||pk[0]!==0x45||pk[1]!==0x64)f("not a minisign key");const l=fs.readFileSync(process.env.GW_SIG,"utf8").split(/\r?\n/);const s=Buffer.from(l[1]||"","base64");if(s.length!==74)f("not a minisign signature");const a=s.subarray(0,2).toString("latin1");if(a!=="Ed"&&a!=="ED")f("unknown algorithm");if(!s.subarray(2,10).equals(pk.subarray(2,10)))f("signed by another key");const k=c.createPublicKey({key:Buffer.concat([Buffer.from("302a300506032b6570032100","hex"),pk.subarray(10)]),format:"der",type:"spki"});let m=fs.readFileSync(process.env.GW_FILE);if(a==="ED")m=c.createHash("blake2b512").update(m).digest();if(!c.verify(null,m,k,s.subarray(10)))f("the signature does not match");const t=(l[2]||"").slice(17),g=Buffer.from(l[3]||"","base64");if(g.length!==64||!c.verify(null,Buffer.concat([s.subarray(10),Buffer.from(t,"utf8")]),k,g))f("the trusted comment was changed");'
+    & $nodeExe -e $verify 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { Stop-Office 'The runner release signature did not verify. Do not install it; tell your administrator.' }
+  } elseif ($RequireSignedRunners) { Stop-Office 'This server requires signed runners but has no release key.' }
+  $m = Get-Content $manifest -Raw | ConvertFrom-Json
+  if ([string]$m.version -notmatch '^\d+\.\d+\.\d+' -or [string]$m.sha256 -notmatch '^[0-9a-f]{64}$' -or [string]$m.file -notmatch '^aom-runner-[0-9A-Za-z.+-]+\.tgz$') { Stop-Office 'The runner release manifest is not valid.' }
+  $tgz = Join-Path $OfficeDir $m.file
+  try { Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/runner/releases/$($m.file)" -OutFile $tgz -ErrorAction Stop }
+  catch { Stop-Office "Could not download the runner from $ServerUrl." }
+  if (-not (Test-Sha256 $tgz $m.sha256)) { Stop-Office 'The runner download did not match the checksum in its release manifest.' }
+  $runnerDir = Join-Path $OfficeDir "runner\$($m.version)"
+  New-Item -ItemType Directory -Path $runnerDir -Force | Out-Null
+  & tar.exe -xzf $tgz -C $runnerDir 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-Office 'Could not unpack the runner.' }
+  Remove-Item -Force $tgz -ErrorAction SilentlyContinue
+  $cli = Join-Path $runnerDir 'aom-runner\dist\aom-runner.mjs'
+  Write-Good "Runner $($m.version) is ready"
+  # 3. pair in office mode
+  $name = if ($DefaultName) { $DefaultName } else { $env:COMPUTERNAME }
+  if ($script:AppLinkToken) {
+    # the app's download link token, on stdin only (never on a command line or in the environment)
+    $script:AppLinkToken | & $nodeExe $cli pair --server $ServerUrl --link-token-stdin --name $name --office --office-reason $Reason
+  } else {
+    & $nodeExe $cli pair --server $ServerUrl --code $PairingCode --name $name --office --office-reason $Reason
+  }
+  if ($LASTEXITCODE -ne 0) { Send-Report 'office' 'fail' 'This PC did not connect.'; Stop-Office 'This PC did not connect.' }
+  Send-Report 'Paired' 'ok' 'office work only'
+  # 4. start at sign-in for this user only (HKCU, no administrator rights), and now, never as administrator
+  $launcher = Join-Path $OfficeDir 'start-runner.cmd'
+  Set-Content -Path $launcher -Encoding ASCII -Value "@echo off`r`n`"$nodeExe`" `"$cli`" start"
+  Set-ItemProperty -Path $OfficeRunKey -Name $OfficeRunName -Value "cmd.exe /c start `"`" /min `"$launcher`"" -ErrorAction Stop
+  Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$launcher`""
+  # 5. the AI key, on the runner's own page on this PC (the key never goes to the server)
+  $policy = Join-Path $env:USERPROFILE '.config\aom-runner'
+  $port = ''; $token = ''
+  for ($i = 0; $i -lt 60 -and -not ($port -and $token); $i++) {
+    Start-Sleep -Seconds 1
+    $port = (Get-Content (Join-Path $policy 'window\port') -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $token = (Get-Content (Join-Path $policy 'office-token') -ErrorAction SilentlyContinue | Select-Object -First 1)
+  }
+  if (-not ($port -and $token)) { Stop-Office 'This PC did not connect.' }
+  Start-Process "http://127.0.0.1:$port/office#$token"
+  Send-Report 'office-key' 'needs_you' 'Paste key'
+  Write-Host 'Enter your AI API key on the page that opened in your browser. This window waits for it.'
+  # 6. wait until the key is stored and the runner is connected
+  for ($i = 0; $i -lt 180; $i++) {
+    Start-Sleep -Seconds 5
+    try {
+      $st = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/office/state" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 5
+      if ($st.keyStored -and $st.connected) {
+        Complete-Step "$($st.pc) is connected for office work only"
+        Send-Report 'summary' 'done' 'success'
+        Write-Host ''
+        Write-Host "$AppName is ready for office work only." -ForegroundColor Green
+        Write-Host "  Open $ServerUrl/workstations and meet your office agent."
+        Write-Host '  Code projects need the Linux feature: run the same command again once it can run on this PC.'
+        Write-AppEvent @{ type = 'done'; detail = 'office' }
+        Wait-Close
+        return
+      }
+    } catch { }
+  }
+  Stop-Office 'No key was entered in time. Run the same command again to carry on.'
+}
+
+# The office runner's command line (node + the newest unpacked release), or $null when this PC never ran office work only.
+function Get-OfficeCli {
+  $nodeExe = Join-Path $OfficeDir 'node\node.exe'
+  if (-not (Test-Path $nodeExe)) { return $null }
+  $cli = Get-ChildItem (Join-Path $OfficeDir 'runner') -Directory -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending |
+    ForEach-Object { Join-Path $_.FullName 'aom-runner\dist\aom-runner.mjs' } |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $cli) { return $null }
+  return @{ Node = $nodeExe; Cli = $cli }
+}
+
+# The upgrade from office work only: the office runner writes its pairing proof (workstation and token) to a file in this
+# user's own folder, never on a command line. The Linux runner pairs with it as `previous`, so the SAME workstation is
+# re-linked (its agents stay) and its first hello without office-only makes it a full one. Returns the file, or ''.
+function Export-OfficePairing {
+  $office = Get-OfficeCli
+  if (-not $office) { return '' }
+  $proof = Join-Path $WorkDir 'office-pairing.json'
+  Remove-Item -Force $proof -ErrorAction SilentlyContinue
+  $name = if ($DefaultName) { $DefaultName } else { $env:COMPUTERNAME }
+  & $office.Node $office.Cli pairing-proof --server $ServerUrl --name $name --out $proof 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $proof)) { Remove-Item -Force $proof -ErrorAction SilentlyContinue; return '' }
+  return $proof
+}
+
+# After the Linux runner took the workstation over: the office runner forgets its pairing (its token is no longer valid
+# anyway). Its folder stays for one release as a way back.
+function Remove-OfficePairing {
+  $office = Get-OfficeCli
+  if (-not $office) { return }
+  $name = if ($DefaultName) { $DefaultName } else { $env:COMPUTERNAME }
+  & $office.Node $office.Cli unpair $name 2>&1 | Out-Null
+}
+
+# The normal setup on a PC that ran office work only before (the upgrade): the native runner stops at sign-in. Its folder
+# stays for one release as a way back.
+function Remove-OfficeAutostart {
+  if (Get-ItemProperty -Path $OfficeRunKey -Name $OfficeRunName -ErrorAction SilentlyContinue) {
+    Remove-ItemProperty -Path $OfficeRunKey -Name $OfficeRunName -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -like "*$OfficeDir*" } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Write-Info 'Office work only on this PC ends: the full runner takes over this workstation.'
+  }
 }
 
 # WSL2 can be used when VirtualMachinePlatform is on and wsl.exe answers --status. The legacy feature does not decide:
@@ -393,21 +702,147 @@ function Install-DedicatedDistro {
 
   Start-Step 'Finishing'
   Complete-Step "The runner runs in $DedicatedDistro and starts when you sign in to Windows"
+  if ($script:AppMode) {
+    Write-AppEvent @{ type = 'done'; detail = $DedicatedDistro }
+    exit 0
+  }
   Write-Host ''
   Write-Host "$AppName is ready." -ForegroundColor Green
   Write-Host "  Open $ServerUrl/workstations to see this PC, then hire an agent onto it."
   Write-Host "  The runner works only in its own clones inside $DedicatedDistro; you get its work through git."
   Write-Host "  The runner has no sudo inside $DedicatedDistro; its Docker is its own rootless engine there (not Docker Desktop)."
   Write-Host '  Run the same command again any time to upgrade or repair.'
-  Read-Host 'Press Enter to close this window' | Out-Null
+  Wait-Close
   exit 0
+}
+
+# ---- app mode: what the Guildwise app runs, unelevated and hidden (the terminal path below does not use it) ----------------
+# The one step that needs administrator rights (the Windows features and the WSL package) is the app's own elevated
+# helper, asked once. Nothing here elevates, restarts Windows, asks a question or waits for Enter.
+
+# A restart Windows itself is waiting for (component servicing).
+function Test-RebootPending {
+  return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
+}
+# This user's WSL distributions, read from the registry (no wsl.exe: it may not be there yet, and must not be started).
+function Get-DistrosFromRegistry {
+  $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+  return @(Get-ChildItem -Path $lxss -ErrorAction SilentlyContinue | ForEach-Object {
+      [string](Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).DistributionName
+    } | Where-Object { $_ })
+}
+function Get-FreeGb([string]$Drive) {
+  try {
+    $d = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$Drive'" -ErrorAction Stop
+    return [math]::Round($d.FreeSpace / 1GB)
+  } catch { return 0 }
+}
+# A runner the terminal installer put in the user's own Ubuntu before 2.0: its keep-alive task is ours and names that
+# distribution. Returns the distribution's name, or ''. Reads only (Get-ScheduledTask needs no administrator rights).
+function Get-OlderRunnerDistro([string[]]$Distros) {
+  foreach ($d in @($Distros | Where-Object { $_ -like 'Ubuntu*' })) {
+    foreach ($t in @($RunnerTaskName, $OldTaskName)) {
+      $task = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+      if ($task -and (Test-OurKeepAliveTask $task $d)) { return $d }
+    }
+  }
+  return ''
+}
+
+# Facts about this PC, read only: no wsl.exe, nothing changed, nothing sent.
+function Invoke-AppPreflight {
+  $script:CurrentStep = 'computer'
+  $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction SilentlyContinue
+  $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+  $csp = Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction SilentlyContinue
+  $cpu = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue)[0]
+  $virt = Get-Virtualization -NoElevation
+  $feat = @{}
+  foreach ($n in $WslFeatureNames) {
+    $feat[$n] = try { Get-FeatureStateNoElevation $n } catch { 'unknown' }
+  }
+  $wslExe = Join-Path $env:ProgramFiles 'WSL\wsl.exe'
+  $wslVer = if (Test-Path $wslExe) { [string](Get-Item $wslExe).VersionInfo.ProductVersion } else { '' }
+  $distros = @(Get-DistrosFromRegistry)
+  $memory = if ($cs) { [math]::Round($cs.TotalPhysicalMemory / 1GB) } else { 0 }
+  Write-AppEvent @{
+    type = 'facts'; build = [int][Environment]::OSVersion.Version.Build; caption = [string]$os.Caption
+    memoryGb = [int]$memory; freeGb = [int](Get-FreeGb $env:SystemDrive)
+    maker = [string]$cs.Manufacturer; model = [string]$cs.Model; modelName = [string]$csp.Version
+    cpuVendor = [string]$cpu.Manufacturer; arch = [string]$env:PROCESSOR_ARCHITECTURE
+    canElevate = [bool](Test-CanElevate); elevated = [bool](Test-Admin)
+    virtualization = [string]$virt.State; virtualizationDetail = [string]$virt.Detail
+    features = $feat; wslPackage = $wslVer; rebootPending = [bool](Test-RebootPending)
+    distros = $distros; dedicated = [bool]($distros -contains $DedicatedDistro)
+    olderRunner = [string](Get-OlderRunnerDistro $distros); officeAvailable = [bool](Test-OfficeAvailable)
+    bootTime = [string](Get-BootTime)
+  }
+}
+
+# After the app's elevated helper (or with WSL already there): the runner's own distribution, as this user. An existing
+# guildwise-runner is reused; the user's own distributions are left alone.
+function Invoke-AppContinue {
+  $script:StepTotal = 1
+  Start-Step 'Checking WSL2'
+  $vmp = try { Get-FeatureStateNoElevation 'VirtualMachinePlatform' } catch { 'unknown' }
+  $null = & wsl.exe --status 2>&1
+  if ($LASTEXITCODE -ne 0 -or $vmp -ne 'Enabled') {
+    Stop-Install 'Windows did not finish turning on the Linux feature.' "$ServerUrl/help/install-troubleshooting#windows-restart"
+  }
+  $virt = Get-Virtualization -NoElevation
+  $script:VirtState = $virt.State
+  if ($virt.State -eq 'off') {
+    Stop-Install "WSL2 cannot run: virtualization is off in the BIOS/UEFI of this PC. ($($virt.Detail))" $VirtHelp
+  }
+  & wsl.exe --set-default-version 2 2>&1 | Out-Null
+  Complete-Step 'WSL2 is on'
+  try { Invoke-WebRequest -UseBasicParsing -Uri $LinuxScriptUrl -OutFile $LinuxScriptPath -ErrorAction Stop }
+  catch { Stop-Install "Could not download the Linux installer from $ServerUrl." 'Check that this PC can open the address in a browser, then try again.' }
+  Install-DedicatedDistro
+}
+
+# Office work only, chosen in the app (fr-09 or fr-10). The app writes its download link token to stdin; it pairs
+# through the runner's stdin as well.
+function Invoke-AppOffice([string]$Reason) {
+  if ($Reason -notin @('no_admin', 'virtualization_off', 'linux_feature_failed')) {
+    Stop-Office 'The app did not say why office work only was chosen.'
+  }
+  if (-not (Test-OfficeAvailable)) { Stop-Office "This server's runner release cannot install office work only yet." }
+  $script:AppLinkToken = ([string][Console]::In.ReadLine()).Trim()
+  if ($script:AppLinkToken -notmatch '^gwpl_[A-Za-z0-9_-]{40,64}$') { Stop-Office 'This PC did not connect.' }
+  Install-Office $Reason
 }
 
 trap { Stop-Install "Unexpected problem: $($_.Exception.Message)" 'Run the command again; if it repeats, contact us.' }
 
+# App mode: the Guildwise app runs one of these phases unelevated with a hidden window; the terminal path below is unchanged.
+$AppPhase = ''
+$AppOfficeReason = ''
+foreach ($a in $args) {
+  if ([string]$a -match '^--app-phase=(preflight|continue|office)$') { $AppPhase = $Matches[1] }
+  elseif ([string]$a -match '^--office-reason=([a-z_]+)$') { $AppOfficeReason = $Matches[1] }
+}
+if ($AppPhase) {
+  $script:AppMode = $true
+  New-Item -ItemType Directory -Path $WorkDir -Force -ErrorAction Stop | Out-Null
+  switch ($AppPhase) {
+    'preflight' { Invoke-AppPreflight; exit 0 }
+    'continue' { Invoke-AppContinue; exit 0 }
+    'office' { Invoke-AppOffice $AppOfficeReason; exit 0 }
+  }
+}
+
 # ---- 0. administrator rights, and keep a copy of ourselves for the restart --------------------------------------------
 New-Item -ItemType Directory -Path $WorkDir -Force -ErrorAction Stop | Out-Null
 if (-not (Test-Admin)) {
+  # 0a. checked before asking: a PC that cannot run the Linux feature gets the choices instead of a dead end
+  $officeReason = Get-OfficeReason
+  while ($officeReason) {
+    $null = Show-NeedsYou $officeReason
+    # 'Try again as administrator' goes on to the request below; 'check again' reads virtualization once more
+    if ($officeReason -eq 'no_admin') { break }
+    $officeReason = Get-OfficeReason
+  }
   Write-Host "$AppName needs administrator rights once, to turn on Windows' Linux support (WSL2). Windows will ask you to allow it."
   # After a restart this is the saved copy itself (the one-time link may be gone by then): only fetch when it is not.
   if (-not (Test-Path $SelfPath) -or $MyInvocation.MyCommand.Path -ne $SelfPath) {
@@ -416,7 +851,14 @@ if (-not (Test-Admin)) {
   }
   # The elevated copy is told whose PC this is: if Windows asked for another administrator's password, WSL and
   # Ubuntu would be set up for that account instead of yours.
-  Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$SelfPath`"", "`"$env:USERPROFILE`"")
+  # An administrator who answers No is not a case for office work only: they can simply try again.
+  try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -ErrorAction Stop -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$SelfPath`"", "`"$env:USERPROFILE`"") }
+  catch {
+    Write-Host ''
+    Write-Host 'Windows did not get permission to continue. Try again as administrator: run the same command again and choose Yes.' -ForegroundColor Yellow
+    Read-Host 'Press Enter to close this window' | Out-Null
+    return
+  }
   Write-Host 'Carry on in the administrator window that opened. This window can be closed.'
   return
 }
@@ -458,6 +900,13 @@ $virt = Get-Virtualization
 $script:VirtState = $virt.State
 if ($virt.State -eq 'off') {
   Set-StateValue 'wslRestarts' 0
+  # fr-09: the choices (office work only last) instead of a dead end; 'check again' reads it once more
+  $null = Show-NeedsYou 'virtualization_off'
+  $script:CurrentStep = 'Turning on WSL2 (Linux on Windows)'
+  $virt = Get-Virtualization
+  $script:VirtState = $virt.State
+}
+if ($virt.State -eq 'off') {
   Stop-Install "Virtualization is off in the BIOS/UEFI of this PC, so WSL2 cannot run. Turn on virtualization (Intel VT-x, AMD-V or SVM) in the BIOS/UEFI settings, restart the PC and run the installer again. ($($virt.Detail))" "How to turn it on: $VirtHelp   If the command has expired by then, create a new one on the Add a workstation page."
 } elseif ($virt.State -eq 'maybe-off') {
   $msg = "Virtualization looks off in the BIOS/UEFI of this PC ($($virt.Detail)). WSL2 needs it: if the installer stops after the restart, turn on Intel VT-x, AMD-V or SVM in the BIOS/UEFI. Help: $VirtHelp"
@@ -507,6 +956,10 @@ if (-not $wsl.Ready) {
       if ($script:WslEnableError) { $detail = "$detail; $($script:WslEnableError)" }
       $todo = "Turn on virtualization in the BIOS/UEFI of this PC, or open PowerShell and run: wsl --install   Then run the same command again. Help: $VirtHelp"
       if ($wsl.Pending) { $todo = "Restart Windows first (a feature is waiting for it). $todo" }
+      Write-Warn "WSL2 is still not ready. $VirtHint $detail."
+      Send-Report $script:CurrentStep 'warn' "WSL2 is still not ready. $detail"
+      # The restart budget is spent: the choices (office work only last) instead of a dead end. 'Check again' re-runs.
+      $null = Show-NeedsYou 'linux_feature_failed'
       Stop-Install "WSL2 is still not ready. $VirtHint $detail." $todo
     }
   }
@@ -515,6 +968,8 @@ Set-StateValue 'wslRestarts' 0
 & wsl.exe --update 2>&1 | Out-Null
 & wsl.exe --set-default-version 2 2>&1 | Out-Null
 Complete-Step 'WSL2 is on'
+# the upgrade from office work only: the full runner takes over this workstation
+Remove-OfficeAutostart
 
 # ---- 2b. an older runner (R21) --------------------------------------------------------------------------------------------
 # The Linux installer decides, with the same rules as on Linux: an existing runner is kept unless this server requires signed
@@ -662,11 +1117,23 @@ $env:GUILDWISE_SCRIPT = $LinuxScriptPath
 $env:GUILDWISE_WSL_DISTRO_NAME = $Distro
 # Your choices travel with it (WSLENV); GUILDWISE_RUNNER_USER too, since here the runner may run as you or as its own user.
 $env:WSLENV = (@('GUILDWISE_NAME/u', 'GUILDWISE_SCRIPT/p', 'GUILDWISE_RUNNER_USER/u') + @($ForwardedVars | ForEach-Object { "$_/u" })) -join ':'
+# The upgrade from office work only: the office runner's workstation is handed over (a proof file, its path only in WSLENV)
+$OfficeProof = Export-OfficePairing
+if ($OfficeProof) {
+  $env:GUILDWISE_PREVIOUS_FILE = $OfficeProof
+  $env:WSLENV = "$($env:WSLENV):GUILDWISE_PREVIOUS_FILE/p"
+}
 # The command carries no quote characters of its own (Windows PowerShell 5.1 strips embedded double quotes from native
 # arguments, which would split a path with spaces such as C:\Users\Jane Doe): the line to run travels as base64.
 $runB64 = ConvertTo-Base64Unix 'exec bash "$GUILDWISE_SCRIPT"'
 & wsl.exe -d $Distro -u $LinuxUser --cd '~' -- bash -c "echo $runB64 | base64 -d | bash"
 $code = $LASTEXITCODE
+if ($OfficeProof) {
+  # the token never stays on disk, whatever happened inside Ubuntu
+  Remove-Item -Force $OfficeProof -ErrorAction SilentlyContinue
+  Remove-Item Env:GUILDWISE_PREVIOUS_FILE -ErrorAction SilentlyContinue
+  if ($code -eq 0) { Remove-OfficePairing }
+}
 
 # ---- 8. summary -------------------------------------------------------------------------------------------------------------
 Start-Step 'Finishing'

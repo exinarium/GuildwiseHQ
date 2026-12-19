@@ -96,6 +96,9 @@ describe('MockScriptSchema', () => {
       build: ['question', 'ok'],
     });
   });
+  it('accepts the doc_file action in any stage', () => {
+    expect(MockScriptSchema.safeParse({ investigate: ['doc_file'], build: ['doc_file'] }).success).toBe(true);
+  });
   it('rejects unknown actions', () => {
     expect(MockScriptSchema.safeParse({ review: ['explode'] }).success).toBe(false);
   });

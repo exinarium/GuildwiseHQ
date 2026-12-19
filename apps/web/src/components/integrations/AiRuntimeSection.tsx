@@ -17,6 +17,7 @@ import { useRemoveIntegration } from '../../api/queries/integrations.ts';
 import { useRemoveProviderKey, useSetProviderKey } from '../../api/queries/providers.ts';
 import type { PageCtx } from '../../lib/integrations.ts';
 import { canSealHere, newId } from '../../lib/secure.ts';
+import { ComputerPlans, RunOutCard } from '../ai-capacity/AccountCapacity.tsx';
 import {
   type CredentialDraft,
   CredentialFields,
@@ -505,6 +506,10 @@ export function AiRuntimeSection({
           Could not make {lastPromote.key} the main account: {lastPromote.error ?? 'the workstation refused'}.
         </Callout>
       )}
+      <RunOutCard />
+      {(['claude-code', 'codex', 'gemini', 'direct'] as const).map((scope) => (
+        <ComputerPlans key={scope} workstationId={ctx.workstationId} scope={scope} />
+      ))}
       <label className="flex items-start gap-2 text-sm text-fg" data-testid="ai-share-accounts">
         <input
           type="checkbox"
@@ -527,6 +532,15 @@ export function AiRuntimeSection({
           Organization keys and monthly caps: Settings, Model providers
         </Link>
         .
+      </p>
+      <p className="text-sm">
+        <Link
+          to={`/start/ai?workstation=${ctx.workstationId}`}
+          className="text-brand-text underline"
+          data-testid="ai-add-account"
+        >
+          Add an AI account
+        </Link>
       </p>
       {runtimes.map((t) => (
         <AiTile

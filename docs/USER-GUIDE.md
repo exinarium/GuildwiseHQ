@@ -34,10 +34,12 @@ This guide is for people who have never worked with AI agents before. You do not
   - [3.4c Approvals on this computer](#34c-approvals-on-this-computer)
   - [3.5 Hire your first agents (2 minutes)](#35-hire-your-first-agents-2-minutes)
   - [3.6 Create your first project (1 minute)](#36-create-your-first-project-1-minute)
+  - [3.6a Bring in existing code](#36a-bring-in-existing-code)
   - [3.7 Create your first card (2 minutes)](#37-create-your-first-card-2-minutes)
   - [3.8 Watch it happen](#38-watch-it-happen)
 - [4. For Owners and Admins](#4-for-owners-and-admins)
   - [4.1 Your organization](#41-your-organization)
+  - [4.1a Tools](#41a-tools)
   - [4.2 Members, invitations and guests](#42-members-invitations-and-guests)
   - [4.3 Projects](#43-projects)
   - [4.3a Project vaults and the code map](#43a-project-vaults-and-the-code-map)
@@ -68,6 +70,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [4.24 When the Claude usage limit is reached](#424-when-the-claude-usage-limit-is-reached)
   - [4.24a Claude accounts per project](#424a-claude-accounts-per-project)
   - [4.24b AI runtimes and accounts per provider](#424b-ai-runtimes-and-accounts-per-provider)
+  - [4.24c How many agents your AI plan runs at once](#424c-how-many-agents-your-ai-plan-runs-at-once)
   - [4.25 How many shifts a workstation runs at once](#425-how-many-shifts-a-workstation-runs-at-once)
   - [4.26 The lean team workflow (code version 6)](#426-the-lean-team-workflow-code-version-6)
   - [4.27 Environments and deploying with a recipe](#427-environments-and-deploying-with-a-recipe)
@@ -247,7 +250,7 @@ By the end of this chapter you have: a working login with two-factor protection,
 
 If the link says the invitation is no longer valid, it has expired, was used already, or was withdrawn. Ask the person who invited you to send a new one.
 
-**No invitation? Sign up yourself.** On a hosted service, its website may let you sign up yourself: click its sign-up button and enter your organization name, your name, email and a password. Open the link in the confirmation email to confirm your email and you are signed in, with the tour and the Get started checklist. You are the Owner of the new organization.
+**No invitation? Sign up yourself.** On a hosted service, its website may let you sign up yourself: click its sign-up button and enter your organization name, your name, email and a password. Open the link in the confirmation email to confirm your email and you are signed in and land on the setup page. You are the Owner of the new organization.
 
 ![An invitation link that no longer works](guide/assets/invite-invalid.jpg)
 
@@ -293,7 +296,7 @@ The first time you sign in, a short guided tour highlights the main areas and te
 
 The tour walks down the sidebar in order, one step for every entry you have (Board, Backlog, Environments, Research, Desk, Intake, Automations, Projects, Agents, Org chart, CEO, Roles & workflows, Workstations, Releases, Integrations, Metrics, Costs, Interests, Ledger, Vaults, Settings and Organization), then shows the search, the page help, **Ask DevOps** and Help. It takes about three minutes. Appendix A lists the tour step of every section.
 
-The tour starts with the training video: its first step is **Watch the 3-minute getting-started video**, with the player (captions and chapter buttons) in the tour card; press **Next: take the tour** to carry on (the video pauses). The same video is on the **Help** page as **Getting started**, a spoken tutorial of under three minutes: the Get started checklist, adding a workstation, a project and its repository, hiring a lean team, a first card and a talk with the business analyst, answering on the Desk, the board moving by itself, and where Help and Ctrl K are. If the video file is missing, the first step shows a short text instead.
+The tour starts with the training video: its first step is **Watch the 3-minute getting-started video**, with the player (captions and chapter buttons) in the tour card; press **Next: take the tour** to carry on (the video pauses). The same video is on the **Help** page as **Getting started**, a spoken tutorial of under three minutes: the setup page, adding a workstation, a project and its repository, hiring a lean team, a first card and a talk with the business analyst, answering on the Desk, the board moving by itself, and where Help and Ctrl K are. If the video file is missing, the first step shows a short text instead.
 
 ![The first step of the tour](guide/assets/tour-1.jpg)
 
@@ -307,7 +310,7 @@ Three things worth knowing from the start:
 
 ![The command palette](guide/assets/palette.jpg)
 
-> **Your checklist.** The **Get started** button at the bottom of the sidebar lists the five things this chapter walks through (project, repository, workstation, team, talking to the business analyst) and ticks each one by itself as it becomes true. Each step opens the right page. Hide it with **Hide this checklist**; bring it back from **Help**.
+> **The setup page.** A new organization opens on the setup page (`/start`): four steps (connect this computer, sign in to your AI, connect your code, start your first project) and the optional **Add your phone and watch**. Each step opens the screen that does it and ticks itself as soon as it is true, with a line of what was set up; a step under way shows **Waiting**, one that went wrong **Failed** with what to do. Leave any time: it carries on at the first step not done. Until the four are done, **Home** shows **Finish setting up** and the sidebar **Setup not finished**, both leading back. The terminal installer, SSH keys and hiring one agent at a time work as before.
 
 ### 3.4 Add a workstation (5 minutes)
 
@@ -323,6 +326,19 @@ A workstation is the computer where your agents will work. The guided installer 
    - **"… is ready."** Everything checked out and every project is ready (or there are no projects yet). You do not need to type any more commands.
    - **"… is installed, but these are still missing:"** followed by one line per problem in plain words, with how to fix it (for example *Docker is not available to the runner*, a repository that could not be cloned, or a step that waits for your yes on Approvals on this computer). Fix each as its line says; the computer carries on by itself, you do not run the installer again.
    - **"… is installed and still preparing your projects."** It took longer than 15 minutes. The computer carries on by itself; follow it on the Workstations page (Development environment).
+
+**Windows with the Guildwise app.** Instead of the command, you can download the Guildwise app on the Add a workstation page and open it. It sets up Windows without a terminal:
+
+- It first checks the PC, before it changes anything: the Windows version, memory and free space, whether you may approve changes on this PC, and whether virtualization is on in the BIOS/UEFI.
+- **"Windows asks once."** Windows asks for your permission one time, only to turn on its Linux feature (WSL2). Everything else runs as you, without asking again.
+- **"Windows needs one restart to finish this."** If Windows needs a restart, choose **Restart now**, or **Later** (the tray icon reminds you). After the restart, sign in as usual: setup opens again by itself and carries on, with no second question and no second restart. The entry that reopens it is for your Windows account only, is never run as administrator, and is removed when setup finishes, fails or is cancelled.
+- It never asks for an Ubuntu user name or password: Guildwise gets its own Linux, with its user made for you. If WSL is already set up on the PC, the app reuses it (no permission, no restart) and leaves your own Linux distributions alone.
+- **"A setting inside this PC is switched off."** When virtualization is off, the app shows the steps for your PC's maker and model (general steps if the model is not recognised). If you started from the download link, the same steps are e-mailed to you and sent to your phone once, so you can read them while the PC restarts into its settings. Then choose **I switched it on, check again**.
+- **"This PC is managed by someone else."** When your Windows account may not approve changes, the app changes nothing and offers three ways forward: a note to send to your IT team, set up another computer, or office work only on this PC.
+- **"Choose how careful to be."** Instead of the typed sentence and the screen of choices, the app asks one question with two buttons: **Balanced** (what the terminal calls Standard, marked "Most people choose this") and **Strict**. Neither is selected for you, and **Continue** stays greyed out until you click one. **See the 12 settings behind this choice** shows what each choice sets, without changing anything. Balanced and Strict write exactly what Standard and Strict write in the terminal. If the choice is not saved, the app says "Your choice was not saved." and nothing changes on the computer. After setup, change it in **Settings, Computers** with the approval passkey of that computer (see "Standard or Strict" below).
+- The Add a workstation page follows the app: it shows the restart, virtualization or rights notice while the app waits for you, and drops it once setup carries on.
+
+See also the help articles *Windows asked me to restart*, *It says virtualization is off* and *No administrator rights*. The terminal installer above still works as before.
 
 **Pair with a code.** If you would rather not paste the long command, use **Pair with a code** at the top of the Workstations page (or **Pair with a code** on an empty page, or **Pair it with a code instead** at the bottom of the wizard). Press **Generate pairing code**, then run the command it shows on the machine that will host your agents; the page updates when the runner connects.
 
@@ -348,7 +364,9 @@ The installer asks only what it must: your password once to install system tools
 
 Everything else still asks you: deploys, recipe changes, release packaging and signing, secrets, writes outside the code folder, tools without a checksum, and repositories added later. Type `I accept the Standard profile` exactly to accept all of it with one answer; with Standard, a new workstation prepares a pnpm + Docker project without any further yes or command. Press **Enter** (or type anything else) for **Strict**: everything asks, as before, and nothing is written. The website cannot choose Standard for you, and an unattended install (`--yes`) is always Strict. On the screen that follows, line 0 shows the profile; every other line can still be set back (for example a helper to No). Run setup again later to add repositories that were added since: they are listed, and the same sentence adds exactly those.
 
-Each line, in plain words. Everything here can be changed later on the Approvals page (section 3.4c), except the Docker line, which needs a terminal.
+**Changing it later.** In the web app, **Settings, Computers** shows each of your computers with **Careful by default** (Standard is called **Balanced** there, for example "Balanced · 12 settings") and a **Safety settings** button with the two choices and the twelve settings. A change you make there is only a request: the computer holds it as **Change the safety settings** until you touch its approval passkey on its Approvals page (section 3.4c), or approve it in its terminal. A refused, cancelled or expired request changes nothing and says **Nothing changed.** with the reason. Someone who only has your signed-in browser cannot loosen these settings.
+
+Each line, in plain words. Everything here can be changed later on the Approvals page (section 3.4c) with the approval passkey of that computer, except the Docker line, which needs a terminal. Settings, Computers asks for the same changes, except Docker, video transcripts and the browser for end-to-end tests.
 
 - **Line 0, how much DevOps may do without asking.** **Standard** or **Strict**, as chosen above. Type `0` to type the sentence again (under Strict) or to go back to Strict (under Standard).
 
@@ -358,8 +376,7 @@ Each line, in plain words. Everything here can be changed later on the Approvals
 - **Line 4, publishing your apps.** **Ask me first**, or **Never from this computer**.
 - **Line 5, install scripts.** Some code projects come with scripts that run when you install them. Each project is listed by name and starts at **No**. They run outside the safety box, so say yes only for projects you trust.
 - **Line 6, video transcripts.** Installs yt-dlp in the runner's own folder (**Yes** by default). If you said No, or it failed, run `guildwise-runner extras install yt-dlp` later on the computer. It downloads one pinned, checked version. It never uses a copy found elsewhere on the computer.
-- **Line 7, DevOps helpers may install tools.** Lets the DevOps helpers install the tools your projects need (Node, Python and the like) in the runner's own folder, never system-wide. It starts at **No** (safe). Then a request that needs a tool waits, and the Desk and the Approvals page show one item that says the switch **Install packages and tools** is off and where to turn it on. Your answer sets that switch for this workstation on the Workstations page. Change it later with `guildwise-runner devops install on|off`, on the Approvals page, or on the Workstations page.
-- **Line 8, DevOps may download the tools projects need.** Lets DevOps download the tools a project needs (Node, .NET and the like) without asking you each time, but only downloads that come with a published checksum, into the runner's own folder. Anything else (a tool without a checksum, a project's own dependency installs) still asks you once. It starts at **Yes**, but only on a computer where you never chose it; a re-run keeps your answer. This is this computer's own choice, separate from line 7, which mirrors the website's switch.
+- **Line 7, tools your projects need.** The tools your projects need (Node.js, Python and the like) are installed checked and pinned, in the agents' private space, never system-wide and never on your own account. The line shows **Trusted list without asking** under Standard and **Asks you each time** under Strict; below it the screen says "Your organization chooses the rest in Settings, Tools" (4.1a). Typing `7` asks whether the DevOps helpers may install tools: your answer sets the switch **Install packages and tools** for this workstation on the Workstations page. Change it later with `guildwise-runner devops install on|off`, on the Approvals page, or on the Workstations page. (This line replaces the former lines 7 and 8. The download tick of the old line 8 is still on the Approvals page and still set by `--tool-install on|off`.)
 - **Line 9, tidy the code folders every day.** The daily tidy-up of your code folders runs as a fixed routine, without an AI and without asking you: it saves unfinished work and removes only branches this computer pushed itself. It starts at **Yes** (only where never chosen). With **No**, each tidy-up waits for your yes.
 - **Line 10, the most DevOps may get from a click on the website.** You decide once, on this computer, the most a click on the website can give DevOps: **10a Docker** (default **Yes**; only Guildwise's own containers, through a gatekeeper) and **10b internet for test containers** (default **No**; most test services, such as databases and mail catchers, need none). Extra folders are chosen on the Approvals page only (none by default). A click on the website can then allow DevOps up to this limit, never past it; anything above it says "needs a change on your computer".
 - **Line 11, browser for end-to-end tests.** Downloads the browser your end-to-end tests use (Playwright Chromium, about 100 MB) now, into the runner's shared browser cache, checked against a pinned checksum, so the first tester shift does not wait for it. It starts at **No**, and shows **Installed** when it is already there. If Chromium's system libraries are missing, you see one message with the command for the machine owner; setup still finishes and installs no system packages. With No, the development environment check installs it when a project needs it, or run `guildwise-runner setup --with-playwright-browser` later. The line appears only where this runner version has a pinned browser for your platform.
@@ -420,7 +437,7 @@ Once the workstation is paired, open **Integrations** in the sidebar (or the **I
 What you type is **sealed in your browser** with a key that belongs to that workstation (the page shows the key id; `guildwise-runner doctor` shows the same id) and only the workstation can open it. Guildwise relays it and cannot read it; it is checked with the provider on the workstation and saved there only when the provider accepts it. If you would rather never send a credential from the browser, run `guildwise-runner integrations allow-web off` on the workstation: the page then says it is turned off there and you use the terminal commands.
 
 - **Claude Code.** *Sign in with your Claude subscription*: **Connect**, open the link, sign in at claude.ai, copy the code the page shows and paste it back. The workstation keeps a year-long token and switches to it by itself; agents wait no longer for a login that expired. Or paste an **Anthropic API key** (best for a cloud workstation), or a token made elsewhere with `claude setup-token`. A subscription is for your own use. There is one Claude tile for each account of the workstation: the main account and one for every project account (4.24a). Add another with **Connect another account**.
-- **GitHub.** *Sign in with a code*: the page shows a code and a link; enter the code at GitHub and approve. Or paste a classic personal access token (`repo`, `read:org`, `gist`).
+- **GitHub.** Use **Connect GitHub** on the workstation's Git hosts (below, *Connect GitHub*). The older ways still work: *Sign in with a code* on this page, or paste a classic personal access token (`repo`, `read:org`, `gist`).
 - **GitLab, Azure DevOps.** Paste a personal access token (GitLab: `api` and `write_repository`; Azure DevOps: an organization-scoped token with Code read and write and Project and Team read). GitLab shows the expiry.
 - **Bitbucket Cloud.** Your Atlassian e-mail and an API token with the five Bitbucket scopes the tile lists. A refusal names the missing scope.
 - **Jira.** The base URL, your Atlassian e-mail and a classic API token ("Create API token", not "with scopes"). Leave the e-mail empty for a Data Center personal access token.
@@ -433,7 +450,40 @@ Some logins belong to the whole computer (the `gh` login, `~/.claude`, MCP sign-
 
 > **In the app:** watch the videos "Workstations" (Help, "Workstations and the installer", `/help/workstations-and-installer#add-a-workstation`) and "Integrations" (Help, "Integrations", `/help/integrations#connect`). The page's own help panel (**?** in the top bar) has each too, under **Watch the video**.
 
+#### Connect GitHub
+
+You connect GitHub by approving a code on GitHub's own page. No SSH key, no token and no terminal.
+
+1. Open **Workstations**, then **Git hosts** on the workstation's card, and choose **Connect** next to GitHub.
+2. Choose **Connect GitHub**. The workstation starts GitHub's own sign-in tool and the page shows **YOUR CODE**.
+3. Choose **Open GitHub**. GitHub's device page opens and the code is copied, so you can paste it if GitHub does not fill it in. Check that it matches and choose **Authorize**. GitHub names the tool "GitHub CLI".
+4. The page turns to **GitHub is connected** by itself; you do not need to reload.
+
+If it does not finish, the page says why and offers a retry: the code ran out (**Get a new code**), GitHub was not authorized (**Try again**), you cancelled (**Connect GitHub**), the sign-in tool is not on the computer yet (**Install it and try again**), or the computer could not reach GitHub (**Try again**).
+
+**Where the sign-in lives.** The installer puts GitHub's command-line tool (`gh`, a pinned release checked against its published digest) in the runner's own folder (`~/.aom-runner/tools/gh`), with its own settings in `~/.aom-runner/secrets/gh`. It is not added to your PATH and it never reads or changes a `gh` you installed yourself or its login. A runner that was installed earlier gets the tool when it starts, or at the latest when you choose **Connect GitHub**. The GitHub access stays on that computer: Guildwise relays only the code and whether it is connected, never a token. Agents never hold this access; the computer pushes for them after review.
+
+**Where may the team work?** Your GitHub sign-in can reach all your repositories, so the computer keeps a limit on which ones Guildwise lets the team touch. Change it any time under **Manage** next to GitHub, then **Finish**.
+
+- **Only repositories Guildwise creates** (the default, recommended). Your existing code is untouched.
+- **Repositories I choose.** Pick them from your GitHub repositories.
+- **All my repositories.** Includes ones you create later.
+
+A create, clone, fetch or push outside the limit is refused on the computer before anything reaches GitHub, also when an agent runs `git push` or `gh repo clone`. The message names the repository and the limit, for example: *"sam/website is outside where the team may work on GitHub: Only repositories Guildwise creates. Change it in Settings > Code hosting > Guildwise keeps to."* GitHub itself does not enforce this limit.
+
+**Create new repositories in.** Pick your own account or one of your organizations. New repositories go there unless a request names another owner, and that owner must still be inside the limit. Some organizations ask an owner to approve GitHub's sign-in tool once.
+
+**Commit as.** If no commit identity is set anywhere (project setting, repository or workstation git config), commits use your GitHub profile name and e-mail, or your GitHub *noreply* address when your e-mail is private. An identity you set yourself is never replaced.
+
+**Disconnect** (under **Manage**) signs the workstation's own GitHub tool out and removes the stored sign-in. A GitHub tool you installed and signed in yourself is not touched: the workstation's own tool keeps its sign-in in its own folder, never in the system keychain or keyring. The page shows *not connected*; a later clone or push through that sign-in is refused with "GitHub is not connected". Your clones stay where they are, the limit goes back to **Only repositories Guildwise creates** and the default owner is cleared. Disconnect does not revoke the approval on GitHub: you can also switch it off on GitHub under **Settings > Applications**. `guildwise-runner doctor` shows a **github** line: green when signed in, red with the reason (not installed, not signed in, sign-in expired) when not.
+
+**SSH keys (advanced).** If your company requires SSH keys or its own git server, choose **SSH (advanced)** next to GitHub. The workstation makes the key for you; **Add the key on GitHub** copies the public key and opens GitHub's *New SSH key* page, where you paste it. Existing SSH connections keep working as before.
+
+GitLab, Bitbucket and Azure DevOps connect as before (tokens or SSH).
+
 ### 3.4b Add a GitHub App for your organization
+
+Optional and separate from **Connect GitHub**: an app is only needed if your agents should commit as their own bot.
 
 A GitHub App gives your agents their own bot identity (`<app>[bot]`) instead of your personal GitHub user. Only the organization **Owner** can add, test, rename or remove one; everyone else sees the app and its state but no buttons.
 
@@ -455,13 +505,15 @@ On a workstation without a browser, connect it from a terminal instead: `guildwi
 
 Every workstation runs a small private web page where you see what the computer allows and approve what waits. It is called **Approvals on this computer**. It works only on that computer: the address starts with `127.0.0.1`, which always means "this very computer". Nobody on the internet, and no agent, can open it.
 
-**Trust profile.** Under "What this computer allows" the page shows the trust profile (Standard or Strict, chosen during setup). Under Standard it also lists "Dependency installs without asking": the repositories accepted during setup. **Remove** next to one makes its installs ask again; **Switch to Strict** asks for everything and empties the list. Widening again needs the typed sentence; repositories are added only by running setup again.
+**Trust profile.** Under "What this computer allows" the page shows **Careful by default: Balanced** or **Strict** (Balanced is the Standard profile chosen during setup). Under Balanced it also lists "Dependency installs without asking": the repositories accepted during setup. **Remove** next to one makes its installs ask again; **Switch to Strict (ask for everything)** asks for everything and empties the list; **Switch to Balanced** widens it again. There is no sentence to type: each of these asks for a touch of the approval passkey of this computer. Repositories are added only by running setup again.
 
 **How to open it**
 
 - The installer opens it for you at the end and asks for the pairing code (below). With `--yes` it only prints the address.
 - On the Workstations page, each workstation has a link **Open Approvals on this computer**. Click it on that computer. On another computer, it will not open.
 - Or type the address in a browser on that computer. The installer and `guildwise-runner approvals devices` print it.
+
+**Sign in with your approval passkey.** If you created an approval passkey in the Guildwise app during setup (Windows Hello, Touch ID or a security key), open the page at `http://localhost:<port>` and click **Sign in with your approval passkey**. Each approval asks for one touch and is bound to that exact item; refusing needs no touch. Remove it on the page under **Approval passkey**, or with `guildwise-runner approvals passkey remove`. Without a passkey, pair the browser as below.
 
 **Pair the browser once.** The first time, the page says **Pair this browser**. This is so that only you, on this computer, can change what it allows.
 
@@ -487,7 +539,7 @@ You pair once per browser and per instance. The page stays signed in while you u
 
 ![An item waiting for your yes, with its full detail](guide/assets/approvals-waiting.jpg)
 
-- **What this computer allows.** Tick boxes for the same choices as the installer screen: each DevOps helper, whether website tasks start without asking, tool downloads without asking (line 8), the daily tidy-up without asking (line 9), install scripts per project, publishing (and pins, which you can forget), approved release formats and passkeys. A tick takes effect at once, and every change is written to a log on the computer. While lines 8 and 9 were never chosen, a **New: fewer questions** box points at them.
+- **What this computer allows.** Tick boxes for the same choices as the installer screen: each DevOps helper, whether website tasks start without asking, tool downloads without asking (the former setup line 8, now only here and in `--tool-install`), the daily tidy-up without asking (line 9), install scripts per project, publishing (and pins, which you can forget), approved release formats and passkeys. The safety settings among them (the helpers, website tasks, tool downloads, the tidy-up, install scripts, publishing and The most DevOps may get) ask for a touch of the approval passkey of this computer; a browser paired with a code is asked to sign in with the passkey first, and without one they change only with `guildwise-runner setup`. The other ticks take effect at once. Every change is written to a log on the computer. While tool downloads and the tidy-up were never chosen, a **New: fewer questions** box points at them.
 - **Pinned publishes must also match the exact version.** Under publishing there is one tick per deploy target this computer has published to (its name, environment and project; a target you ticked that has not published here since shows as "not seen on this computer"), plus **Every target, also new ones**. For a ticked target, a pinned publish of a new version waits again: a passkey from the Desk can approve it (it shows as a redeploy at a new commit), or you approve it on the computer. For an unticked target, a pinned publish runs for any new version of the same command, as it always did. A changed publish command (another script, host or target) always waits for your yes on the computer, ticked or not. While **Every target** is on, the per-target ticks show ticked: untick **Every target** first, then tick the targets you want. In a terminal: `guildwise-runner deploy pin-commit on --target <id or name>` (and `off`), `guildwise-runner deploy pin-commit on|off` for every target, and `guildwise-runner deploy settings` lists each target and its setting. A runner that had the single "pinned to the commit" switch on keeps it for every target after the update; off stays off. Nobody is asked to approve anything again.
 - **Pinning a production deploy.** You may now approve the production publish with the pin and tick only the production target: unchanged re-publishes still run by themselves, and every new version for production waits for a passkey. The test site stays unticked, so a merge to it publishes by itself.
 - **The most DevOps may get.** The limit of line 10: Docker, internet for test containers, and the extra folders a click on the website may give DevOps (none by default). Folders are checked by where they really are, so a link inside an allowed folder cannot open a private one, and your private folders (your home folder as a whole, settings, keys) are always refused. When a click on the website asked for more, the Desk says "needs a change on your computer" and links here (the link opens this section with nothing filled in; you choose the change yourself). The Desk shows one notice per folder (or for Docker), whatever the number of requests that asked, and it closes by itself once the limit covers the folder. What the Desk says when DevOps cannot work at all is in section 4.5, "When DevOps cannot work on a workstation".
@@ -511,6 +563,18 @@ If something goes wrong, the installer says what happened and links to the insta
 
 ### 3.5 Hire your first agents (2 minutes)
 
+**Not sure who to hire? Hire a crew.** Open **Agents** and click **Hire a crew**. Pick one of three crews and click **Hire the crew**: every agent of the crew is hired in one step. The names, the models and the computer are chosen for you.
+
+| Crew | When to use | Who is in it | Runs at once |
+| --- | --- | --- | --- |
+| **Solo builder** | One builder and a reviewer. For small sites and scripts. | Margaret (Business analyst), Linus (Builder), Edsger (Reviewer) | 1 |
+| **Product crew** (*Ada’s pick*) | Spec, design, build, review, test. The default for an app people will pay for. | Margaret, Olga (Architect), Linus, Edsger, Barbara (Tester) | 3 |
+| **Full crew** | Adds a second builder and a writer. | Margaret, Olga, Linus, Grace (Senior builder), Edsger, Barbara, Hopper (Writer) | 5 |
+
+A name that is already used in your organization is replaced by the next free name. The crew works on your own computer (the one that is connected first) and on the project you pick; Owners and Admins may choose **Any project**. The hire is all or nothing: if one agent cannot be hired (no permission, no computer, a computer that cannot run agents safely) nobody is hired and one message says why. The DevOps engineer of the computer comes with it, as described below. On a brand new organization with no project and no agents the Agents page says **So far it is you and Ada**: start a project and Ada proposes the team it needs.
+
+The dialog shows **Your AI plan**: how many agents your AI plan runs at once. When the crew wants more, the crew shows **More than your plan runs at once** and the plan says "This crew wants 5. With your plan they take turns, so it is slower, not more expensive." The agents are still hired; they take turns. Guildwise adds no AI charge. When Guildwise cannot read your plan, the card says **Not known yet** and shows no warning. Hiring one agent at a time, below, stays as it is.
+
 You need at least a builder, a reviewer and a tester to get a card from idea to done. The BA is also strongly recommended. New projects use the lean team workflow (4.26), which also uses a planner, an architect and a pre-reviewer: hire those too for the intended cost, until then the architect plans and the reviewer does the pre-review.
 
 1. Open **Agents** and click **Hire agent**.
@@ -531,6 +595,92 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
 
 ### 3.6 Create your first project (1 minute)
 
+**From one sentence (Ada drafts the plan).** With no projects yet, the Projects page says **No projects yet** and offers
+**Start your first project** (you can also open `/new` directly). Owners and Admins only.
+
+1. Under **What do you want to build?**, write one sentence (for example "A booking site for my dog-grooming salon, with
+   text reminders and a deposit at booking.") and click **Draft the plan**, or pick a tile under **Or start from** (A
+   website, An online shop, A phone app, A web app, An API, An automation, Research, no code, Office work, no code).
+2. **Ada is drafting the plan.** Ada, your chief of staff, works on your own computer: the request goes to the Guildwise
+   app there and her AI sign-in on that computer does the thinking. The server never calls an AI for this and stores no
+   git, AI or database sign-in. The steps show what is happening: reading what you asked for, checking what your computer
+   can run, choosing a stack and a team.
+3. If the sentence is too vague to plan from, Ada does not guess: she asks one question that starts with **I need to
+   know...**. Answer it on the same screen and click **Draft the plan** again.
+4. **Here is the plan for {name}.** The plan has six sections. Click a section (**Change**) to open it, change it, and
+   click it again (**Close**) to save. The change is checked first: an empty name ("Name is required"), a malformed key
+   or a key another project uses ("This key is already used by another project.") keeps the section open with the
+   message on the field.
+   - **Built with**: Ada's pick (marked **Ada's pick**) and two alternatives, each with its reason. **I know what I
+     want** lists every option. Changing it changes the tools, and a no-code choice needs no repository.
+   - **Code lives in**: the **Project name** and **Key**, then a new private repository, a repository you already have,
+     or keeping the code on your computer for now.
+   - **Team**: the crew (Solo, Product or Full) and who is in it.
+   - **Tools to install on {computer}**: what will be installed in the agents' private space; switch off any you do not
+     want now.
+   - **Where it runs**: a test copy on your computer now; with more than one computer you can choose which.
+   - **First cards**: the first cards with a title and a short description; add, change or remove them.
+5. The plan is kept as a draft with your edits. Reload the page, sign out and back in, or click **Save and close**: the
+   same plan is there when you come back to `/new`. **Throw away this plan** deletes the draft and leaves nothing behind.
+6. Nothing is created until you click **Start the project**. Then the plan becomes one setup job with eight steps and
+   **Setting up {name}** opens (see below). A double click sends one request and starts one job. If the start is
+   refused (for example when the Guildwise app on the computer is too old to set up a project), the message shows above
+   the button, the draft is kept, and you can click **Start the project** again.
+
+If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a
+complete plan, the screen says so and offers **Try again**. Nothing of a broken plan is shown.
+
+#### Start the project: the eight steps
+
+**Start the project** on the plan makes one job with eight lines, and opens **Setting up {name}**. Each line is something
+you used to do by hand. Leave the page if you like (**Save and close**): the job keeps going, and Home shows a
+**Setting up {name}** card with "{n} of 8 steps done" (or "{step} needs you" when a step failed) and **Continue** until
+it is finished.
+
+| # | Line | What happens | Where |
+| --- | --- | --- | --- |
+| 1 | Create the project | The project, its key and its board are made. | Guildwise |
+| 2 | Create the repository on GitHub (or Create the code folder on {computer}) | A private repository, or a folder kept on your computer. For existing code: Copy the code to {computer}. | Your computer |
+| 3 | Install the tools | The tools of the plan, as your trusted list and your tool policy allow. A ticked tool that was not installed fails the step. | Your computer |
+| 4 | Create the starter app | The starter's create command runs in the tool box. | Your computer |
+| 5 | Save the first version | One first commit ("Initial commit"), made as your Commit as name, pushed to the repository. | Your computer |
+| 6 | Start a test copy | The starter app runs on your computer; only you can open it. | Your computer |
+| 7 | Hire the team | The crew of the plan is hired. | Guildwise |
+| 8 | Hand over to the analyst | The analyst writes the first cards of the plan. | Guildwise |
+
+The test copy of the starter gets a web address that only you, the owner, can open, also from your phone. It shows as a
+preview on the **{name} is running** page, at the top of the project's board page, and (for a card's test copy) on the
+card's Desk item. See the help article **Projects**, "The address of a test copy", for the states and what to do when it fails.
+
+The steps run in this order, one at a time. Steps that do not apply to a project (a project with no code, code that
+already exists, an empty starter, no tools ticked) show **Not needed for this project.** and never need you. Nothing
+sign-in related is stored by Guildwise: your computer does the work with its own sign-ins. When a tool needs your yes,
+the line says **Waiting for your answer on the Desk ({n})** with **Open Desk**.
+
+**If your computer goes offline or the runner is stopped**, the line says "Waiting for {computer} to come back online.
+The step carries on by itself." When it is back, the same job carries on at the step it was on; nothing is made twice
+(no second project, repository, first commit, team or set of cards).
+
+**When a step fails** the job stops at that line. The line shows what went wrong in plain words (for example "The browser
+for tests did not download." or "The Go was not installed.") and its buttons:
+
+- **Try again** runs that step again; when it works the job carries on with the next step by itself. Every failed step
+  offers it.
+- **Skip, install it later** (the tools) or **Skip, start it later** (the test copy) skips the step and the job carries
+  on. Only these two can be skipped; agents ask for a missing tool on your Desk when they need it, and you can start a
+  test copy from the project later. The other steps (project, repository, starter, first version, team, hand-over)
+  cannot be skipped: fix what the message says, then **Try again**.
+- **Ask Atlas to look** sends the failure to the DevOps engineer on that computer; you get a Desk note.
+
+When all eight lines are done (or skipped), the page shows **{name} is running** with the code, what it is built with,
+the team and the tools installed, and **Open the project**. The Home card goes away.
+
+A project made this way never shows the "empty repository" Desk item, because the job makes the first commit itself.
+Projects made with the **New project** dialog work as before, one agent can still be hired at a time, and the terminal
+installer and SSH keys are unchanged.
+
+**Set it up yourself (the New project dialog).** The **New project** button and dialog work as before:
+
 1. Open **Projects** and click **New project** (Owners and Admins only).
 2. Give it a **Name** and a short **Key** (for example `WEB`; card references look like `WEB-1`). Choose the **Workflow**: **Code** for software, **Research** for investigations, or a custom workflow your organization designed. Click **Create project**.
 3. For a code project, open the project's **Settings** (the gear on the Projects page) and, under **Repositories**, add your repository: a name and the address of your code (or create a new one). The git host (GitHub, GitLab, Bitbucket, Azure DevOps or a plain git server) is detected from the address, and you can pick another one. If the app lives in a folder of the repository (a monorepo, `src/app`), fill in **Project path**; leave it empty when the app is at the top. Each repository has a **Main branch** (where pull requests go) and a **Working branch** (where finished work is combined), both the repository's default branch unless you change them; finished work is committed and pushed to the working branch automatically after review and test, and you can change **How finished work lands** in the same settings (see 4.4). A research project needs no repository.
@@ -540,6 +690,23 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
 > **In the app:** Help, "Projects" (`/help/projects`).
 
 > **In the app:** watch the video "Projects and their settings" (Help, "Projects", `/help/projects#ranking`). The page's own help panel (**?** in the top bar) has it too, under **Watch the video**.
+
+### 3.6a Bring in existing code
+
+**I already have code.** On `/new`, pick the **I already have code** tile instead of writing a sentence. Choose a
+repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and only the files
+the stack catalogue's rules look at (manifests such as `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`,
+`composer.json`, `go.mod`, and version files such as `.nvmrc`). A pasted address is
+cloned into a temporary folder on your computer (latest version only) and removed again. The server never calls an AI for
+this and never sees a git, AI or database sign-in; an address with a user name or password is refused.
+
+The result opens the same plan screen as a project from one sentence. **Built with** shows what was found (for example
+*Next.js web app*, with **Found in your repository: Node.js**), and the tools that stack needs are marked **Installed** or
+**Not installed** on your computer. Nothing is installed or changed until **Start the project**. A repository that no catalogue
+rule recognises (also one with only a Dockerfile or an end-to-end test setup) is said to be unrecognised: **Built with**
+stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read (not found, no access,
+empty, the folder is gone, the computer is offline or its Guildwise app is too old, or getting the code stopped) you see
+**Atlas could not read** it with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
 
 ### 3.7 Create your first card (2 minutes)
 
@@ -609,6 +776,26 @@ If you belong to several organizations, the **organization switcher** at the top
 > **In the app:** watch the video "Your organization" (Help, "Organizations and roles", `/help/organizations-and-roles#members-and-invitations`). The page's own help panel (**?** in the top bar) has it too, under **Watch the video**.
 
 **Software view and Business view.** A view changes what Guildwise shows and the words it uses; it never switches anything on or off. Every organization has every feature (repositories, builders, reviewers, testers, DevOps, packs by git URL, business roles, rule packs, Brief playbooks, inbound webhooks and every card type). The **General** tab has the organization's **Default view**: **Software view** (the default) or **Business view**; Owners and Admins change it, and the Owner can pick it when the organization starts. Each person can choose their own view from the **user menu** (Software view, Business view, or the organization default), and that choice wins for them. Switching is instant and changes nothing else: no data, projects, repositories, agents, deploys or cards are touched. In the Business view the words are plainer (Rules & decisions, Knowledge, Ask for technical help), the business card types, roles and project types come first with the software ones under **More**, test environments and releases leave the menu (their addresses show a note with a button to the Software view), and a project's repositories sit in a closed fold. Workstations stay, because the runner still has to be installed. To start building software from the Business view, open a project's board and press **Build something**: it lists a workstation, a repository (by making the project a software project) and a builder, and links to each existing screen. Every change of the default view is recorded in the organization's audit history.
+
+### 4.1a Tools
+
+Agents need tools to do their work: Node.js, Python, Go and so on. Guildwise installs them for you, on each computer, inside the agents' private space and never on your own account. You do not install anything yourself. Owners and Admins find **Tools** in the sidebar's organization group (`/settings/tools`).
+
+**When an agent needs a tool.** Choose one (Owners and Admins; a Member sees the choice but cannot change it):
+
+- **Install from the trusted list, ask me for anything else** (Recommended, and what an organization starts with). The trusted list holds the tools the starter stacks need, each checked and pinned by Guildwise. Those install with no question; anything else comes to your Desk.
+- **Always ask me.** Each request comes to your Desk and watch.
+- **Never install.** Agents work with what is there and tell you what is missing.
+
+The computer has the last word: a computer set to Strict (3.4) asks for every tool whatever you choose here, one Desk item per tool. The website can make a computer stricter, never looser.
+
+**On your Desk.** A request is one Desk item, headed **Tool install**, that names the tool, its version and the project. A tool on the trusted list comes with a recommendation to approve. **Approve** lets the computer install exactly that tool and version and check the project again; **Not now** leaves the work waiting and says that you said no. An item marked **Needs your passkey** (a tool off the trusted list on a Strict computer) cannot be approved from the website: approve it on the computer with your passkey.
+
+**What the page shows.** **Waiting for you** lists the open requests; **Decide** opens the item on your Desk. Below it, each computer lists its tools with the version and the projects of your organization that use them: **Up to date**, **Installing**, or **Did not install** with the reason (the download failed, the checksum did not match, or the tool is not available for that computer). When a tool did not install, nothing was installed. With nothing installed yet the page says "Nothing yet. Tools are installed when a project needs them, inside the agents' private space."
+
+How a tool gets onto the trusted list is in [TRUSTED-TOOLS.md](TRUSTED-TOOLS.md).
+
+> **In the app:** Help, "Tools" (`/help/tools`).
 
 ### 4.2 Members, invitations and guests
 
@@ -856,7 +1043,9 @@ Agents belong to the organization, not to a single project. For each agent you d
 
 ![The Agents page](guide/assets/hr.jpg)
 
-**Hiring** works as described in 3.5. Hiring has a few more options:
+**Crews.** **Hire a crew** hires a whole preset team in one call: **Solo builder** (3 agents, runs 1 at once), **Product crew** (5 agents, runs 3 at once) or **Full crew** (7 agents, runs 5 at once). Each agent gets its role's own default model, the crew's computer is yours (connected first), and the agents may work on the project you picked only (Owners and Admins can pick **Any project**). A Member can hire a crew for a project they are on, with the same rights as hiring one agent; every agent goes through the same checks as a single hire, including the sandbox check (an unsandboxed computer asks for your confirmation once for the whole crew). If one agent cannot be hired, none is, and the message names the agent and the reason. **Your AI plan** counts the agents your AI sign-ins run at once (a Claude plan 3, an API key 4, ChatGPT and Gemini 2 each, added across accounts) from what your computers already report; the server never reads or stores the sign-in and never asks a model. When the crew wants more than that, you see **More than your plan runs at once**: the crew still works, its agents take turns. When a plan cannot be sized the card says **Not known yet** and no warning is shown. Your CEO hires a crew with `aom ceo act hire-crew --crew solo|product|full --projects KEY` (4.22), under the same hiring limits as `hire`, counting the whole crew.
+
+**Hiring** one agent works as described in 3.5. Hiring has a few more options:
 
 - **Where may this agent work?** **Any project** (Owners and Admins only) or **Selected projects**, ticked one by one. Hiring needs at least one project (or **Any project**): an empty list is refused. Later, when you remove the last project of an agent in its **Projects** dialog, the agent is **benched**: it takes no work until you give it projects again. A star next to a project means *preferred*: when two cards are waiting, the agent takes the starred project's card first.
 - **Seniority** decides who may review large changes and who handles harder work.
@@ -881,7 +1070,7 @@ Agents belong to the organization, not to a single project. For each agent you d
 
 ![Recommendations on the Agents page](guide/assets/hr-recs.jpg)
 
-**Safety.** Agents run inside a sandbox on the workstation, so they cannot read your whole disk. The DevOps engineer is the exception: it works as you (below). Some computers cannot offer a sandbox (for example plain Windows). The app then shows an amber warning on the workstation, on each affected agent and in the Hire form, and hiring onto that machine needs an explicit confirmation. Prefer a workstation with a sandbox (Linux, macOS, or Windows with WSL2).
+**Safety.** Agents run inside a sandbox on the workstation, so they cannot read your whole disk. The DevOps engineer is the exception: it works as you (below). Some computers cannot offer a sandbox (for example plain Windows). The app then shows an amber warning on the workstation, on each affected agent and in the Hire form, and hiring onto that machine needs an explicit confirmation. Prefer a workstation with a sandbox (Linux, macOS, or Windows with WSL2). A Windows PC that cannot run WSL2 at all (no administrator rights, or virtualization switched off) can still do **office work only**: business agents that write, research and answer on an AI API key, with no access to files or tools on the PC and no shell. The Workstations page marks it **Office work only** with the reason; code projects, repositories and code roles are not available there, and the app explains what is needed instead of failing. The API key stays on the PC. Run setup again once the Linux feature works and the same workstation becomes a full one (see Help, Installer troubleshooting, "Office work only").
 
 ![The unsandboxed warning when hiring](guide/assets/dlg-hire-unsandboxed.jpg)
 
@@ -1016,6 +1205,19 @@ To run a test copy of your app next to the one already running (moved ports), se
 **Reminders for items waiting on you.** A pull request that waits for you (it timed out twice within its size budget, it waits for you to start a review by hand, or it needs your approval to spend past the daily review limit) reminds you once when you have not acted for **2 working days**. Working days are Monday to Friday in your own time zone (set under your profile; UTC if none); public holidays are not skipped. A wait that starts on a Saturday or Sunday counts from Monday morning. You get a notification on your devices (category **Reminders for open items**) and a reminder on your Desk, the same on a phone or a computer. Nothing else changes: the pull request stays **not reviewed** until you act, and acting on it removes the reminder. A size exception request is different: it lapses after 2 working days with no reminder.
 
 **Industry bundles (business view).** On **Rules & decisions**, **Industry bundles** opens the accounting and law bundles. A bundle installs everything one industry needs in one action: its rule pack, playbooks (added switched off: turn them on in Schedules), knowledge templates and sample data (both land in **Documents** as drafts, the sample data titled "Sample:"), and its journey templates, which are always in the Journeys gallery. Open a bundle to preview it: rules that may contradict or repeat your own rules are flagged, and items you already have are marked. Owners and Admins can **Install bundle** and **Uninstall bundle**; members see the list and the preview only. With more than one active project, choose the project the playbook cards are made in before installing. Uninstalling removes only what the bundle added and nobody edited; anything your organization created or edited is kept and listed in the result.
+
+#### Phones and watches
+
+**Settings > Phones and watches** shows where decisions reach you, and what each device may decide.
+
+- **Add a phone by scanning a code.** Choose **Add a device**. The page **Decide from your phone and your wrist** shows a code. **1. Scan with your phone**: it opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications. On the phone tap **Use passkey**, then **Add to Home Screen** (offered only when the app is not installed; on iPhone use Share, then “Add to Home Screen”) and **Allow notifications**. The computer shows “{name} is connected.” and the phone appears in the list without a reload. A code works once and for five minutes; a new code ends the old one. An expired or used code says "This code has expired or was already used. Show a new code on your computer." and adds nothing. In the installed iPhone app, sign in with **Sign in with a passkey**.
+- **Your watch.** **2. Approve from your watch**: routine decisions get Approve and Not now buttons on your wrist; anything that changes your main code, your live site or what the team can reach shows “Open on phone” and asks for your passkey. **Wear OS and Galaxy Watch**: **Turn on**, nothing to install. **Apple Watch**: shows each decision, a tap opens it on your iPhone.
+- **What each device may decide.** **Passkey · may decide everything** (a computer with your passkey), **Passkey for sign-in · routine decisions only** (a phone added by scanning a code: its passkey signs you in, but items that need your passkey, such as code merges and releases, are still approved with the passkey of your computer) or **No passkey · routine decisions only**. **Remove** takes a device off; a phone added by scanning is also signed out and its passkey stops working. A phone that signed in but never allowed notifications is listed under **Signed in, no notifications**, with **Remove**. Showing a code first asks you to confirm it's you. A password reset or change, a two-factor recovery and leaving your last organization end every phone passkey (a change keeps the device you made it on).
+- **What your wrist may decide.** **Routine decisions** (On unless you change it): answer questions, approve plans, tool installs from the trusted list, retries, all undoable for 30 seconds. **Nothing: just tell me**: notifications carry only **Review**; you decide on the phone. It is the same setting as **Answer from notifications**. Never from the wrist: code merges, releases to your live site, new access for an agent, secrets, spending, deleting.
+- **Quiet hours.** Hold routine decisions between your start and end times (your own time zone). Anything blocking a release still comes through. When quiet hours end, the held decisions that still wait on you are sent (at most five); the rest show as waiting on the Desk.
+- **Send a test.** To all devices or one; the test carries the buttons your wrist policy allows and changes nothing.
+
+The runner's own approvals-page pairing (`guildwise-runner approvals pair`) is separate and works as before.
 
 ### 4.6 Budgets and costs
 
@@ -1368,6 +1570,8 @@ If a member loses their phone and their recovery codes, you reset their two-fact
 
 ![Plan and limits](guide/assets/org-plan.jpg)
 
+The Guildwise plan is not your AI plan. How many agents your AI plan (Claude, ChatGPT, Gemini or an API key) runs at once is shown on the AI screen, the Team page and the project plan; see 4.24c.
+
 ### 4.17 Billing
 
 Self-hosted servers have no billing: every feature, no limits. A hosting service may add a **Billing** tab for the Owner; its own help explains it.
@@ -1550,6 +1754,8 @@ Unit tests of the changed files are run by the runner at a builder's handoff (4.
 
 A Claude subscription has a session limit and a weekly limit. When it is reached, Guildwise **pauses the work** instead of letting every card fail and retry. The board and the project settings show **Paused until 18:00 (usage limit on <workstation>)** in your time zone. Cards stay in their queue with a note ("Paused: the model usage limit resets at 18:00"), no shift is counted as failed, and nothing needs doing: when the limit resets the workstation checks with one tiny request and work continues by itself. Your desk gets one notice (and one e-mail) *Claude usage limit reached on <workstation>*, which closes by itself. Projects that also have agents on another workstation keep working there. A chat started meanwhile says when it can be used again.
 
+**What happens when the plan runs out.** The AI screen (Integrations, AI runtime) shows the card **When the plan runs out**: **Wait until it resets**. Agents pause, you get one note. Nothing is charged. This is the pause described above: the board shows the paused banner and work resumes by itself at the reset time.
+
 ### 4.24a Claude accounts per project
 
 By default every project's tickets run on each workstation's main Claude account. On the project's settings page, under
@@ -1588,6 +1794,23 @@ Each runtime and provider has one **main account** and any number of **named acc
 - **Remove** deletes a named account and the login or key stored for it. The main account's login belongs to the machine and is removed in a terminal.
 - **Make main** swaps a named account with the main account. Nothing is lost, and doing it again undoes it. For Claude Code it swaps the sign-in of `~/.claude` with the named account's folder (plugin sign-ins and settings stay), and needs an idle workstation, both accounts signed in, a main account on the machine login, and runner 0.1.60 or newer.
 
+**Connecting AI from the app (no terminal).** **Add an AI account** on the AI runtime section opens **Sign in to your AI**
+(`/start/ai`):
+
+- **Found on this computer** with **Use this**: Claude Code or Codex is already signed in for you on the computer. The runner
+  starts the provider's own sign-in for itself and the provider's page asks for one **Authorize** click; your own files are
+  never copied or changed. On a computer with a separate runner user, the terminal installer (later the Guildwise app) tells
+  the runner what it found.
+- **Sign in** for Claude, ChatGPT (Codex) or Gemini: the provider's page opens and the screen waits until the runner confirms.
+  Codex shows a code to enter there; Claude may ask for the code its page shows.
+- A missing Claude Code or Codex is **installed** by the runner for itself first; a failed install shows the reason and
+  **Try again**.
+- **An API key** (Anthropic or OpenAI) is sealed in the browser and kept only on the computer; the screen shows
+  **Key ending** and the last four characters.
+
+A cancelled or expired sign-in shows why, with **Try again**. The terminal installer, `claude auth login`, `codex login` and the
+tile buttons keep working as before.
+
 **Choosing the account for a project.** The project's settings page has **Accounts for other providers** (and the Claude account
 panel from 4.24a). For each provider you can pick a named account, the main account, or, for an API provider, **the
 organization's key**. The same rules as for Claude apply: the checkbox "If this account is out, use the workstation's main
@@ -1598,6 +1821,16 @@ chooses it.
 
 **Notices.** Per workstation and account, your desk gets a notice when an account a project names needs a sign-in or a key, and
 an information notice when a login account reaches its usage limit. They close by themselves when the account works again.
+
+### 4.24c How many agents your AI plan runs at once
+
+After you sign in to an AI, the sign-in screen says **Room for about 3 agents at once** (the number of your plan). The number comes from a table with one row per plan (Claude Pro, Claude Max 5x and 20x, Claude Team and Enterprise, the ChatGPT plans, the Google AI plan, and **An API key**). Guildwise reads only the plan name your computer reports; your sign-in, token or key never leaves the computer.
+
+- When the computer cannot read the plan (a token sign-in, or a Max plan without its tier), the AI screen asks **Which Claude plan is this?** and the number follows your choice. Only the owner of the computer can choose. On the Team page and the project plan an unknown number shows **Choose your plan**, which opens the AI screen.
+- An API key always uses the **An API key** row.
+- Accounts add up, computers do not: the same account signed in on two computers counts once. The Team page shows the total as seats ("3 of 3 seats busy"); the project plan shows it in **Your AI plan**.
+- **What each plan allows** (linked from the sign-in screen, at `/ai/plans`) lists each AI company's plans with their numbers. Each company's rules about using a personal plan for automated work are not written yet; check the company's own terms.
+- The platform administrator changes the numbers under **Platform, AI plans** (a whole number from 1 to 50, or **Reset to default**). Every screen shows the new number after a refresh. Each change is in the platform audit log.
 
 ### 4.25 How many shifts a workstation runs at once
 
@@ -1718,11 +1951,16 @@ On a **server**, build settings work with **Build here and copy it**, a registry
 
 **Moving to a new server: Move to a new server.** On the card of a live server press **Move to a new server**. You choose a server that is already connected, or connect a new one (the same guided steps as above), and Guildwise looks at it and sets up the folder and Docker if they are missing. Then it copies everything over while the old site keeps running: the compose file and the settings files (their contents are never shown), the app itself, and a new empty database. Nothing changes on the old server in this part. When the new server is ready you read what comes next and press **A short downtime is fine: move now**: the app on the old server is stopped (its database keeps running), a last backup is saved on the old server and kept there, the data is put on the new one, and the new app is started and checked. The site is down only for that time, usually a few minutes. If a step fails, Guildwise says whether the old site is still running; **Try again** continues, and **Give up the move** or **Go back to the old server** starts the old app again. Then comes **Point your domain to the new server**: Guildwise shows the address to put at the company that manages your web name and checks live whether the name points to the new server yet (you can also say you handle the address another way). Only the Owner presses **Make it live**: from then on deploys go to the new server, and the old one becomes a **Standby (fallback)** that nothing deploys to. Nothing is deleted on it. When you are sure, the Owner presses **Retire** on the old server: Guildwise removes only the keys it added there (the data, the app, the settings and the backups stay; Guildwise never deletes anything on a server). The Places list shows the old servers.
 
-**Technical details** (the developer view) shows the same setup as the structured fields, the generated `recipe.yaml` and scripts, and what the computers found. **Edit the script by hand** marks that part **custom** (Guildwise leaves its script alone and the guided view shows it as a script); **Back to guided** regenerates it and needs a new approval. A recipe written by DevOps or by hand without a setup is shown as a script too. A computer whose Guildwise is too old shows "needs an update for guided setup"; the developer view still works.
+**Technical details** (the developer view) shows the same setup as the structured fields, the generated `recipe.yaml` and scripts, and what the computers found. **Edit the script by hand** marks that part **custom** (Guildwise leaves its script alone and the guided view shows it as a script); **Back to guided** regenerates it and needs a new approval. A recipe written by DevOps or by hand without a setup gets its own cards: see **A recipe written by hand** below. A computer whose Guildwise is too old shows "needs an update for guided setup"; the developer view still works.
 
 **Setting one up: talk to the CEO.** Say "set up deploys for this project: local first, then production". The CEO asks about the environments and their order, which deploy targets (it asks you to confirm before creating a missing one), the triggers, who releases each environment, the gate ("use your standard rule: the test environment healthy for 30 minutes, regression passed, weekdays 08 to 16?") and the secrets, by name. Then it asks **DevOps** to write the scripts (modelled on the ones you already use), save them into the vault and **try them**: a trial of a local environment really runs; production only gets a dry run. The CEO shows you the result and the recipe's **hash** (a fingerprint of the folder).
 
 **Approving.** On the **Environments** page you see the environments, who releases each, the gate, the lint (a secret in a file, a missing or non-executable script, an unknown target, an automatic production environment with no gate must be fixed first) and, once a version was approved, **what changed since**. Only the **Owner** presses **Approve**, and the button approves the exact hash on screen. Nobody can approve by typing a message to the CEO. When anyone edits the recipe afterwards, Guildwise notices (it re-reads the vault when it syncs, or press **Check for changes**), shows it as "changed: needs a new approval", puts a notice on your desk and **refuses every deploy from the recipe** until you approve the new version. Once an environment is approved, the **Releases** switch at the top of the page decides whether the project's releases and updates run from it (**On**) or are **Paused**.
+
+**A recipe written by hand.** When the project vault's `delivery/` holds a `recipe.yaml` with its own scripts and no `setup.json`, the **Environments** page shows one card per environment of `recipe.yaml` (the notice "These steps are a script" says so). Each card shows the place, the rules, the names of the secrets it needs (never their values), the settings file path, the **version** (the hash an approval binds to), whether that version is approved (or which older version is) and whether it was tried. Under **What runs** you read the full text of the environment's script (for example `deploy-uat.sh`) and its smoke script, **Show recipe.yaml**, and **Other files of this version**, because one approval covers the whole folder. Long lines scroll inside the box, also on a phone. A file that looks like it holds a secret, a binary file or a very big file is listed without its text. The text comes from the computer that holds the project vault: it must be online and its Guildwise new enough ("Update Guildwise on … to show the files here"); **Load again** asks again.
+- **Dry run** (Owner only): runs the environment's script on its computer the normal way, with `AOM_DEPLOY_DRY_RUN=1` set. The script decides what a dry run means; Guildwise only sets the variable and reports the outcome. The card shows running, succeeded or failed and the end of the log, with secrets hidden (the log is shown to the Owner and Admins). A dry run is never a release: it does not change what is live.
+- **Approve this version** (Owner only): approves exactly the hash on the card, and only once the files of that version were read. One approval covers every environment of the recipe. A dry run is not needed first (unless the project used the setup screen before; then the card says which environment to try first). If the recipe in the vault changed after the page loaded, nothing is approved: the card says so and shows the new version to review. Others see the cards, the files and the runs, and are told that only the Owner can approve.
+- **Deploy** (Owner or Admin): only for the approved version, and only while **Releases** are on. It follows the rules, the queue and the release sheet like every other environment (a live site opens the release sheet), and the run shows on the card.
 
 
 **Runner signing per environment.** A deploy target can require a signed runner. Each environment has its own key: a test key for UAT and the owner's offline key for production. The secret key never reaches the server or an agent. The project Owner turns this on on the Environments page: under Places, press **Runner signing** on the server, paste the key's `.pub` file (never the secret key; a pasted secret key is refused in the browser before anything is sent), and choose **Only deploy a signed runner** and, if you want it, **Ask for the signature as soon as it is packaged** (the computer that packaged the runner then signs at once, but only if its own key was added with `--auto-sign`; otherwise it asks there). Saving asks **Confirm it's you**. A release is packaged at its tag, with the core at the commit the cloud repository pins. When it is packaged and waits for your signature, a Desk item "Sign release <version> for <place> on your Mac" appears; it opens the release sheet and closes by itself once a valid signature is stored, or when the release is dropped or replaced by a newer one. A signature by the wrong key is refused and the item stays open. Then the release sheet shows, per place, **Runner: waiting for signature** until it is signed, and **Release** stays off with "Waiting for a signed runner for <place>." Sign it in one of two ways. On the workstation that holds the key, run `guildwise-runner signing add-key --key-id <id> --key-file <path>` once, then approve the sign request there with `guildwise-runner approve <id>`. Or press **Download manifest.json**, sign it offline with `minisign -S -s <key> -m manifest.json` and **Upload signature**. A deploy to a target that requires signing is refused (`runner_signature_required`) until a signature by that target's key exists; dry runs are exempt.
@@ -2292,6 +2530,8 @@ If an interest cannot run (for example its workstation is offline), it shows a r
 | --- | --- |
 | The wizard stays on "Waiting for you to run the command" | The command was not run, or was run on a different computer than you chose. Run it on the computer that will host the agents. Check you pasted all of it. |
 | The command link says it expired | The link works for 30 minutes. Choose your system again on the page to get a new command. |
+| The command prints "This install link has expired or was already used." | Nothing was installed. Open **Workstations > Add a workstation** (for a server with no screen: **A server that is always on**), copy the new command and run it. |
+| A server with no screen (always on) | On **Add a workstation**, choose **A server that is always on**: the page shows the one-line Linux command. Run it over SSH. It prints one plain line per check ("Free disk … done", "Sandbox … failed: …", "Approval passkey … needs you: …"). When the installer can fix a check itself (the PDF renderer, yt-dlp, and the administrator fixes such as the sandbox or Docker once its own runner user is set up), it asks "Fix it now?" (Enter means yes), runs the fix and checks again: "… fixed", or the check's state if the fix did not help. Anything only you can do asks nothing: the next line says what to do or the one command to run (for example "To do: run guildwise-runner passkey trust"). Only a check that is still "failed" stops the install from saying it is ready; "needs you" does not. It then asks one question, **Choose how careful to be**: type 1 for **Balanced** or 2 for **Strict** (there is no default; the same two choices as in the app). The twelve settings behind it stay in `guildwise-runner setup`. Run with `--yes` or with no keyboard, nothing is asked and the computer stays Strict until you choose. Then **Sign in to your AI** prints a link: open it in any browser on any phone or computer, sign in, and paste the code the page shows back into the terminal (it is not shown while you paste). **Connect your code** prints a short code and `https://github.com/login/device`: enter the code there and approve; nothing is typed back. A denied or expired sign-in says "… failed" and asks "Try again?" (Enter means yes). If you skip it, or there is no keyboard, run `guildwise-runner connect ai --terminal` or `guildwise-runner connect github --terminal` later as the runner's user. The link, the code and the sign-in stay on that computer; the page only shows whether it worked. The page shows the same check list and follows along while it runs. |
 | "Paired" never appears | The computer cannot reach this website. Check its internet connection, proxy and clock. Run the command again, it is safe to repeat. |
 | "Not connected for N minutes" on a workstation | The runner on that computer has not reached the server. It keeps retrying by itself, and restarts itself when it gets stuck. On the computer, run `guildwise-runner doctor`: the **server connection** line says how long, and the last error. |
 | "DevOps is waiting: "Install packages and tools" is off" | The DevOps helper needs that switch for the request, so the request waits and is not retried. Turn the switch on (the link on the Desk item, the Workstations page, or `guildwise-runner devops install on` on the computer). The request then continues by itself. Approving the item while the switch is off is refused. |
@@ -2438,7 +2678,7 @@ Yes: the board, the desk, cards, chat and most pages work on a phone. Open the m
 ![A card on a phone](guide/assets/m-card.jpg)
 
 **Where do I find help?**
-**Help** in the sidebar: the getting-started training video, searchable articles, the glossary, the **Blog**, **See what's new**, the guided tour again (**Resume the tour** when you stopped part-way), the Get started checklist (bring it back from here), **Contact us** and **My requests**. The **?** hints open the matching article. Press **Ctrl+K** to search the app.
+**Help** in the sidebar: the getting-started training video, searchable articles, the glossary, the **Blog**, **See what's new**, the guided tour again (**Resume the tour** when you stopped part-way), the **Finish setting up** card while setup is open, **Contact us** and **My requests**. The **?** hints open the matching article. Press **Ctrl+K** to search the app.
 
 ![The Help centre](guide/assets/help-centre.jpg)
 
@@ -2468,6 +2708,7 @@ Every entry of the sidebar, in sidebar order, with who sees it, where this guide
 | 13 | **Workstations** | Everybody | 3.4, 4.19, 4.24a, 4.25, 9.1, 9.2 | `workstations` | Workstations and the installer |
 | 14 | **Releases** | Everybody; Owners and Admins release | 4.28 | `releases` | Phases and follow-ups |
 | 15 | **Integrations** | Everybody | 3.4a | `integrations` | Integrations |
+| 15a | **Tools** | Owners and Admins | 4.1a | none | Tools |
 | 16 | **Metrics** | Everybody | 4.29 | `metrics` | Agents |
 | 17 | **Costs** | Owners and Admins | 4.6, 8.4 | `costs` | Budgets and costs |
 | 18 | **Interests** | When the Interests feature is on | 4.9, 8.3 | `interests` | Interests |

@@ -3,6 +3,7 @@ import { cloudTick } from '../cloud/tick.ts';
 import { autoPublishDue } from '../commands/blog.ts';
 import { blogDigestTick } from '../commands/blog-digest.ts';
 import { evaluateAllBudgets } from '../commands/budgets.ts';
+import { sweepStagedDocumentFiles } from '../commands/document-filing.ts';
 import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
 import { sweepFormsOffline } from '../commands/forms-offline.ts';
@@ -38,6 +39,7 @@ import { journeyTick } from '../journeys/tick.ts';
 import { pruneMail } from '../mail/inbound/prune.ts';
 import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
+import { releaseHeldPushes } from '../push/notifier.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
 import { compositionJobWatch } from '../video/composition-jobs.ts';
@@ -218,6 +220,10 @@ export class Scheduler {
       await publishPendingDocuments(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'document publishing failed'),
       );
+      // Ada's staged files: expired tickets and bytes, and bytes already filed, are deleted.
+      await sweepStagedDocumentFiles(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'staged document sweep failed'),
+      );
       await weeklyBriefingTick(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'weekly briefing failed'),
       );
@@ -225,6 +231,10 @@ export class Scheduler {
       await governanceTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'governance tick failed'));
       // Follow-up and chase: open desk items past the organization's window nudge their owner (once per window).
       await followUpSweep(this.ctx).catch((err) => this.ctx.log.error({ err }, 'follow-up sweep failed'));
+      // Routine decisions held in quiet hours go out when the person's quiet hours end.
+      await releaseHeldPushes(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'held push release failed'),
+      );
       // Owner-pending items: the owner is reminded once after 2 working days without acting (the item's state is kept).
       await ownerPendingSweep(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'owner-pending reminders failed'),

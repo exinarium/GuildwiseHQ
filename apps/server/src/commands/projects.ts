@@ -24,6 +24,7 @@ import {
   type StopLossSettings,
   sameRiskMap,
   streamId,
+  workflowUsesRepos,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { requireStepUp } from '../auth/step-up.ts';
@@ -45,10 +46,12 @@ import { releaseEvents } from './cards.ts';
 import { queueAccountEnsure, resyncAccountNotices } from './claude-accounts.ts';
 import { assertRemoteUrl, cardMessage, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { cancelConversionEvents } from './convert.ts';
+import { addLocalRepoIn, assertNotLocalProject } from './local-repo.ts';
 import { cancelPhasesEvents } from './phases.ts';
 import { refreshSizeStatuses } from './pr-size-status.ts';
 import { ensureProjectVaultIn } from './vaults.ts';
 import {
+  assertRepoWorkstations,
   deliver,
   existingRepoCloneEvents,
   projectWorkstations,
@@ -68,50 +71,80 @@ export async function createProject(
   if (!canCreateProject({ orgRole: org.role }))
     throw forbidden('only the organization Owner and Admins can create projects');
   const projectId = randomUUID();
+  let holder: string | undefined;
   await withAppendTx(ctx.pool, async (tx) => {
-    await assertWithinLimit(ctx, tx, org.id, 'projects');
-    const workflowKey = input.workflowKey ?? ctx.config.defaultWorkflow;
-    if (!(await resolveWorkflow(tx, org.id, workflowKey))) {
-      throw badRequest('unknown_workflow', `workflow '${workflowKey}' does not exist`);
-    }
-    if (await one(tx, 'SELECT 1 FROM projects WHERE org_id=$1 AND key=$2', [org.id, input.key])) {
-      throw conflict('project_key_taken', `project key ${input.key} is already in use`);
-    }
-    // "Commit as" asked up front (uat-runner-fixes-3 finding 6) is its own event, as when it is set in the settings.
-    const { commitAs, ...created } = input;
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.project(projectId),
-          event: {
-            type: 'ProjectCreated',
-            payload: { projectId, orgId: org.id, createdByUserId: user.id, ...created, workflowKey },
-          },
-          actor: userActor(user.id),
-          scope: projectScope(org.id, projectId),
-        },
-        ...(commitAs
-          ? [
-              {
-                streamId: streamId.project(projectId),
-                event: {
-                  type: 'ProjectCommitAsSet' as const,
-                  payload: { projectId, commitAs, setBy: user.id },
-                },
-                actor: userActor(user.id),
-                scope: projectScope(org.id, projectId),
-              },
-            ]
-          : []),
-      ],
-      { tx },
-    );
-    // Every project always has a vault (docs/design/project-graphs.md section 3): a local one if the owner gave none.
-    await ensureProjectVaultIn(ctx, tx, projectId, 'created');
-    // Every project offers the business card types from the start, whatever the organization's view.
-    await ensureBusinessWorkflows(ctx, tx, org.id);
+    holder = await createProjectIn(ctx, tx, user, org.id, input, projectId);
   });
+  if (holder) deliver(ctx, [holder]);
   return projectId;
+}
+
+/**
+ * The body of `createProject`, in the caller's transaction and with the project id chosen by the caller (the bootstrap
+ * job reserves it at the start, so a re-run finds the project instead of making a second one). Returns the computer to
+ * deliver to when a local repository was queued.
+ */
+export async function createProjectIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: AuthSession['user'],
+  orgId: string,
+  input: CreateProjectRequest,
+  projectId: string,
+): Promise<string | undefined> {
+  let holder: string | undefined;
+  await assertWithinLimit(ctx, tx, orgId, 'projects');
+  const workflowKey = input.workflowKey ?? ctx.config.defaultWorkflow;
+  if (!(await resolveWorkflow(tx, orgId, workflowKey))) {
+    throw badRequest('unknown_workflow', `workflow '${workflowKey}' does not exist`);
+  }
+  if (await one(tx, 'SELECT 1 FROM projects WHERE org_id=$1 AND key=$2', [orgId, input.key])) {
+    throw conflict('project_key_taken', `project key ${input.key} is already in use`);
+  }
+  // "Commit as" asked up front (uat-runner-fixes-3 finding 6) is its own event, as when it is set in the settings.
+  const { commitAs, code, ...created } = input;
+  const wfDef = code ? await resolveWorkflow(tx, orgId, workflowKey) : undefined;
+  if (code && wfDef && !workflowUsesRepos(wfDef.definition))
+    throw badRequest('no_repositories', 'this workflow has no code to keep on a computer');
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.project(projectId),
+        event: {
+          type: 'ProjectCreated',
+          payload: { projectId, orgId, createdByUserId: user.id, ...created, workflowKey },
+        },
+        actor: userActor(user.id),
+        scope: projectScope(orgId, projectId),
+      },
+      ...(commitAs
+        ? [
+            {
+              streamId: streamId.project(projectId),
+              event: {
+                type: 'ProjectCommitAsSet' as const,
+                payload: { projectId, commitAs, setBy: user.id },
+              },
+              actor: userActor(user.id),
+              scope: projectScope(orgId, projectId),
+            },
+          ]
+        : []),
+    ],
+    { tx },
+  );
+  // Every project always has a vault (docs/design/project-graphs.md section 3): a local one if the owner gave none.
+  await ensureProjectVaultIn(ctx, tx, projectId, 'created');
+  // Every project offers the business card types from the start, whatever the organization's view.
+  await ensureBusinessWorkflows(ctx, tx, orgId);
+  // "Keep it on {computer} for now": the runner makes the local repository (no git host, no terminal).
+  if (code) {
+    const proj = await one(tx, 'SELECT id, org_id, key, name, working_branch FROM projects WHERE id=$1', [
+      projectId,
+    ]);
+    if (proj) holder = await addLocalRepoIn(ctx, tx, proj as never, code.workstationId, user);
+  }
+  return holder;
 }
 
 /**
@@ -188,6 +221,7 @@ export async function updateProject(
     if (changes.workflowKey && !(await resolveWorkflow(tx, p.org_id, changes.workflowKey))) {
       throw badRequest('unknown_workflow', `workflow '${changes.workflowKey}' does not exist`);
     }
+    if (changes.defaultCompletion === 'pr') await assertNotLocalProject(tx, projectId);
     if (Object.keys(changes).length === 0) return;
     await ctx.store.append(
       [
@@ -848,6 +882,7 @@ export async function addRepo(
         'research_stage_no_repos',
         'This project is still in the research stage: convert it to a delivery project first, then add repositories.',
       );
+    await assertRepoWorkstations(tx, projectId);
     const repoId = await addRepoIn(ctx, tx, p, input, userActor(user.id));
     // The DevOps engineers put the repository on the project's workstations (clone it, or create it first).
     const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [repoId])) as Row;
@@ -875,13 +910,15 @@ export async function repoAddedEvent(
   project: Row,
   input: AddRepoRequest,
   actor: Parameters<typeof ctx.store.append>[0][number]['actor'],
+  /** Only the runner-made local repository path: the public API keeps refusing local paths. */
+  opts: { localWorkstationId?: string } = {},
 ): Promise<{ repoId: string; event: AppendInput }> {
   // In a simulation organization the repository is a local throwaway origin on the server, whatever URL was typed:
   // nothing ever contacts GitHub or another host.
   if (await isSimulationOrg(tx, project.org_id)) {
     const origins = join(ctx.config.simulationDir, project.org_id, 'origin');
     input = { ...input, remoteUrl: await createLocalOrigin(origins, input.name) };
-  } else assertRemoteUrl(ctx, input.remoteUrl);
+  } else if (!opts.localWorkstationId) assertRemoteUrl(ctx, input.remoteUrl);
   const normalized = normalizeRemoteUrl(input.remoteUrl);
   if (!normalized.includes('/'))
     throw badRequest('invalid_remote_url', 'remote URL must include a host and a path');
@@ -911,6 +948,7 @@ export async function repoAddedEvent(
           ...(projectPath ? { projectPath } : {}),
           ...(input.accessMethod ? { accessMethod: input.accessMethod } : {}),
           ...(input.mainBranch ? { mainBranch: input.mainBranch } : {}),
+          ...(opts.localWorkstationId ? { localWorkstationId: opts.localWorkstationId } : {}),
         },
       },
       actor,
@@ -926,8 +964,9 @@ export async function addRepoIn(
   project: Row,
   input: AddRepoRequest,
   actor: Parameters<typeof ctx.store.append>[0][number]['actor'],
+  opts: { localWorkstationId?: string } = {},
 ): Promise<string> {
-  const { repoId, event } = await repoAddedEvent(ctx, tx, project, input, actor);
+  const { repoId, event } = await repoAddedEvent(ctx, tx, project, input, actor, opts);
   await ctx.store.append([event], { tx });
   // Platform bug cards that stayed drafts for want of a repository are specified now.
   await specifyStuckBugCards(ctx, tx, project.id);
@@ -1206,6 +1245,7 @@ export async function retryRepoClone(ctx: Ctx, user: AuthSession['user'], projec
   let stations: string[] = [];
   await withAppendTx(ctx.pool, async (tx) => {
     const p = await ownedProject(tx, user.id, projectId);
+    await assertRepoWorkstations(tx, projectId);
     stations = await retryRepoSetup(ctx, tx, p, repoId, user.id);
   });
   deliver(ctx, stations);

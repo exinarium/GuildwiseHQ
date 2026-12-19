@@ -1,0 +1,26 @@
+{
+  "outcome": "completed",
+  "headSha": "0df2ad1418f3eca2cc5e15cd3762c8e1580ca2b9",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 8125,
+  "summary": "Adds maskCardNumber to hide all but the last four digits of a card number, with a single test. Short inputs are returned unmasked, and the test is thin.",
+  "findings": [
+    {
+      "path": "src/payments/cards.ts",
+      "line": 10,
+      "severity": "medium",
+      "title": "Short inputs are returned unmasked",
+      "body": "When the input has four or fewer digits, the function returns those digits as they are. This conflicts with the doc comment, which says every digit except the last four is hidden. It also hides nothing when the input is truncated or malformed. Mask such input fully, or reject it, instead of echoing it back. The test file has no case for inputs of four digits or fewer, empty strings or non-digit input.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 15,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 389,
+    "cacheReadTokens": 41279,
+    "cacheWriteTokens": 11029,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.052141900000000005
+  }
+}

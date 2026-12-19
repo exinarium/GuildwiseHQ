@@ -140,7 +140,7 @@ test('agents have generated faces and "Re-roll face" changes one', async () => {
 });
 
 test('you pick a cartoon picture on Settings and it shows in the sidebar', async () => {
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await expect(page.getByTestId('change-picture')).toBeVisible();
   await page.getByTestId('change-picture').click();
   const dlg = page.getByRole('dialog', { name: 'Your picture' });
@@ -160,7 +160,7 @@ test('you pick a cartoon picture on Settings and it shows in the sidebar', async
 });
 
 test('the camera tab offers the camera and the phone-camera fallback; an upload goes through the circular crop', async () => {
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await page.getByTestId('change-picture').click();
   const dlg = page.getByRole('dialog', { name: 'Your picture' });
   await dlg.getByRole('tab', { name: 'Take a photo' }).click();
@@ -183,7 +183,7 @@ test('the camera tab offers the camera and the phone-camera fallback; an upload 
   const body = await img.body();
   expect(body.readUInt32BE(16)).toBe(256);
   expect(body.readUInt32BE(20)).toBe(256);
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await expect(page.getByTestId('user-photo').first()).toBeVisible();
 });
 

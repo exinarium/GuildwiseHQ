@@ -1,0 +1,310 @@
+import type { SetupHub, SetupHubStep } from '@aom/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { holdTourAt } from '../api/queries/setup.ts';
+import { FinishSetupCardView } from '../components/setup/FinishSetupCard.tsx';
+import { doneLine, failedLine, waitingLine } from '../components/setup/hubCopy.ts';
+import { SetupHub as SetupHubPage } from '../pages/SetupHub.tsx';
+import { RootRedirect } from '../router.tsx';
+import { keysForEvent } from '../ws/invalidate.ts';
+
+const json = (b: unknown) =>
+  new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+const s = (id: SetupHubStep['id'], over: Partial<SetupHubStep> = {}): SetupHubStep => ({
+  id,
+  optional: id === 'devices',
+  state: 'todo',
+  reason: null,
+  actionable: true,
+  link: `/go/${id}`,
+  values: {},
+  ...over,
+});
+
+const hub = (steps: SetupHubStep[], over: Partial<SetupHub> = {}): SetupHub => {
+  const required = steps.filter((x) => !x.optional);
+  const doneCount = required.filter((x) => x.state === 'done').length;
+  return {
+    steps,
+    doneCount,
+    requiredCount: required.length,
+    allRequiredDone: doneCount === required.length,
+    resumeAt:
+      (required.find((x) => x.state !== 'done') ?? steps.find((x) => x.optional && x.state !== 'done'))?.id ??
+      null,
+    landOnStart: doneCount === 0,
+    ...over,
+  };
+};
+
+const fresh = () => hub([s('computer'), s('ai'), s('code'), s('project'), s('devices')]);
+const allDone = () =>
+  hub([
+    s('computer', {
+      state: 'done',
+      values: { computerName: 'Sam’s PC', checksPassed: 6, computerOnline: true },
+    }),
+    s('ai', { state: 'done', values: { provider: 'Claude', account: 'sam@pawsome.studio' } }),
+    s('code', { state: 'done', values: { provider: 'GitHub', account: 'sam-okafor' } }),
+    s('project', { state: 'done', values: { projectName: 'Pawsome Booking', agentsHired: 5 } }),
+    s('devices'),
+  ]);
+
+function mockFetch(get: () => unknown) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+      if (url.includes('/api/setup-checklist'))
+        return json({ steps: [], doneCount: 0, complete: false, dismissed: false, hub: get() });
+      if (url.includes('/api/projects')) return json([]);
+      return json({});
+    }),
+  );
+}
+
+function renderAt(path: string, el: React.ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return {
+    qc,
+    ...render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path={path} element={el} />
+            <Route path="/start" element={<div>hub page</div>} />
+            <Route path="/projects" element={<div>projects page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('hub copy', () => {
+  it('done lines use the real values and leave out what is missing', () => {
+    const [c, a, g, p] = allDone().steps as [SetupHubStep, SetupHubStep, SetupHubStep, SetupHubStep];
+    expect(doneLine(c)).toBe('Sam’s PC is connected and passed 6 checks.');
+    expect(doneLine(a)).toBe('Claude, signed in as sam@pawsome.studio.');
+    expect(doneLine(g)).toBe('GitHub, sam-okafor.');
+    expect(doneLine(p)).toBe('Pawsome Booking is running. 5 agents hired.');
+    expect(doneLine(s('computer', { values: { computerName: 'Box' } }))).toBe('Box is connected.');
+    expect(doneLine(s('ai', { values: { provider: 'Claude', computerName: 'Sam’s PC' } }))).toBe(
+      'Claude, signed in on Sam’s PC.',
+    );
+    expect(doneLine(s('code', { values: { provider: 'GitLab', repository: 'acme/web' } }))).toBe(
+      'GitLab, acme/web.',
+    );
+    expect(doneLine(s('project', { values: { projectName: 'X', agentsHired: 1 } }))).toBe(
+      'X is running. 1 agent hired.',
+    );
+    expect(doneLine(s('project', { values: { projectName: 'X', agentsHired: 0 } }))).toBe('X is running.');
+    expect(doneLine(s('devices', { values: { devices: ['Sam’s phone and watch'] } }))).toBe(
+      'Sam’s phone and watch gets approvals.',
+    );
+  });
+
+  it('waiting and failed lines say what is going on and what to do', () => {
+    expect(waitingLine(s('computer', { state: 'waiting', reason: 'installer_running' }))).toContain(
+      'Setting up this computer',
+    );
+    expect(
+      failedLine(s('ai', { reason: 'signin_expired', values: { provider: 'Claude', computerName: 'PC' } })),
+    ).toBe('Claude’s sign-in on PC has expired. Sign in again.');
+    expect(
+      failedLine(s('code', { reason: 'git_refused', values: { provider: 'GitHub', detail: 'Refused.' } })),
+    ).toBe('GitHub: Refused.');
+    expect(
+      failedLine(s('computer', { reason: 'installer_failed', values: { detail: 'No WSL.' } })),
+    ).toContain('No WSL.');
+  });
+});
+
+describe('the setup hub page', () => {
+  it('a new organization: four numbered steps in order, the optional one, Start on the first', async () => {
+    mockFetch(fresh);
+    renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByText('Four steps to a working team')).toBeInTheDocument();
+    const ids = screen.getAllByTestId(/^hub-step-/).map((el) => el.getAttribute('data-testid'));
+    expect(ids).toEqual([
+      'hub-step-computer',
+      'hub-step-ai',
+      'hub-step-code',
+      'hub-step-project',
+      'hub-step-devices',
+    ]);
+    const first = screen.getByTestId('hub-step-computer');
+    expect(first).toHaveAttribute('data-current', 'true');
+    expect(first).toHaveAttribute('href', '/go/computer');
+    expect(within(first).getByText('Start')).toBeInTheDocument();
+    expect(within(first).getByText('Connect this computer')).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(screen.getByText('What gets installed, and what stays with you')).toBeInTheDocument();
+    expect(screen.queryByText('Go to Home')).not.toBeInTheDocument();
+  });
+
+  it('resumes at the first step not done and shows done lines with the values', async () => {
+    mockFetch(() =>
+      hub([
+        s('computer', { state: 'done', values: { computerName: 'Sam’s PC', checksPassed: 6 } }),
+        s('ai', { state: 'done', values: { provider: 'Claude', account: 'sam@pawsome.studio' } }),
+        s('code'),
+        s('project'),
+        s('devices'),
+      ]),
+    );
+    renderAt('/start-test', <SetupHubPage />);
+    const code = await screen.findByTestId('hub-step-code');
+    expect(code).toHaveAttribute('data-current', 'true');
+    expect(screen.getByTestId('hub-step-computer')).toHaveAttribute('data-current', 'false');
+    expect(screen.getByText('Sam’s PC is connected and passed 6 checks.')).toBeInTheDocument();
+    expect(screen.getByText('Claude, signed in as sam@pawsome.studio.')).toBeInTheDocument();
+    expect(within(screen.getByTestId('hub-step-computer')).getByText('Done')).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(code));
+  });
+
+  it('waiting and failed rows, and a step the viewer may not do', async () => {
+    mockFetch(() =>
+      hub([
+        s('computer', {
+          state: 'waiting',
+          reason: 'installer_running',
+          values: { computerName: 'Sam’s PC' },
+        }),
+        s('ai', {
+          state: 'failed',
+          reason: 'signin_expired',
+          values: { provider: 'Claude', computerName: 'Sam’s PC' },
+        }),
+        s('code'),
+        s('project', { actionable: false, link: null }),
+      ]),
+    );
+    renderAt('/start-test', <SetupHubPage />);
+    const waiting = await screen.findByTestId('hub-step-computer');
+    expect(waiting).toHaveAttribute('data-state', 'waiting');
+    expect(within(waiting).getByText('Waiting')).toBeInTheDocument();
+    expect(within(waiting).getByText(/Setting up Sam’s PC/)).toBeInTheDocument();
+    const failed = screen.getByTestId('hub-step-ai');
+    expect(within(failed).getByText('Failed')).toBeInTheDocument();
+    expect(within(failed).getByText('Fix')).toBeInTheDocument();
+    expect(
+      within(failed).getByText('Claude’s sign-in on Sam’s PC has expired. Sign in again.'),
+    ).toBeInTheDocument();
+    const project = screen.getByTestId('hub-step-project');
+    expect(project.tagName).not.toBe('A');
+    expect(within(project).getByText(/An Owner or Admin does this step\./)).toBeInTheDocument();
+    expect(screen.queryByTestId('hub-step-devices')).not.toBeInTheDocument();
+  });
+
+  it('all four done: the fr-19 heading and Go to Home', async () => {
+    mockFetch(allDone);
+    renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByText('You are set up.')).toBeInTheDocument();
+    expect(screen.getByTestId('hub-go-home')).toHaveAttribute('href', '/home');
+    expect(screen.getByTestId('hub-step-devices')).toHaveAttribute('data-current', 'true');
+  });
+
+  it('updates without a reload when the setup is refetched (a live event)', async () => {
+    let current = fresh();
+    mockFetch(() => current);
+    const { qc } = renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByTestId('hub-step-computer')).toHaveAttribute('data-state', 'todo');
+    current = hub([
+      s('computer', { state: 'done', values: { computerName: 'Sam’s PC' } }),
+      s('ai'),
+      s('code'),
+      s('project'),
+    ]);
+    for (const key of keysForEvent({
+      type: 'WorkstationConnected',
+      streamId: 'workstation-1',
+      projectId: null,
+    }))
+      await qc.invalidateQueries({ queryKey: key });
+    await waitFor(() =>
+      expect(screen.getByTestId('hub-step-computer')).toHaveAttribute('data-state', 'done'),
+    );
+    expect(screen.getByTestId('hub-step-ai')).toHaveAttribute('data-current', 'true');
+  });
+});
+
+describe('Finish setting up', () => {
+  it('shows while a required step is open, with the count and a link to /start', () => {
+    render(
+      <MemoryRouter>
+        <FinishSetupCardView
+          hub={hub([
+            s('computer', { state: 'done' }),
+            s('ai', { state: 'done' }),
+            s('code', { state: 'done' }),
+            s('project'),
+          ])}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Finish setting up')).toBeInTheDocument();
+    expect(screen.getByTestId('finish-setup-count')).toHaveTextContent('3 of 4 steps done');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '3');
+    expect(screen.getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '/start');
+  });
+
+  it('is gone once the four are done, even with the phone and watch still open', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <FinishSetupCardView hub={allDone()} />
+      </MemoryRouter>,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('is gone for a guest (no hub)', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <FinishSetupCardView hub={null} />
+      </MemoryRouter>,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('landing', () => {
+  it('sends a new organization from / to /start', async () => {
+    mockFetch(fresh);
+    renderAt('/', <RootRedirect />);
+    expect(await screen.findByText('hub page')).toBeInTheDocument();
+  });
+
+  it('leaves an organization that is set up where it was', async () => {
+    mockFetch(allDone);
+    renderAt('/', <RootRedirect>{<p>home page</p>}</RootRedirect>);
+    expect(await screen.findByText('home page')).toBeInTheDocument();
+  });
+
+  it('live events refresh the setup for workstation, project, agent and org changes', () => {
+    for (const streamId of ['workstation-1', 'project-1', 'agent-1', 'org-1']) {
+      expect(keysForEvent({ type: 'X', streamId, projectId: null })).toContainEqual(['setup-checklist']);
+    }
+  });
+});
+
+describe('holdTourAt (first-login tour on `/`)', () => {
+  const landing = { hub: { landOnStart: true } };
+  const staying = { hub: { landOnStart: false } };
+  it('waits on `/` while the setup loads and while a new organization is about to go to /start', () => {
+    expect(holdTourAt('/', { isPending: true })).toBe(true);
+    expect(holdTourAt('/', { isPending: false, data: landing })).toBe(true);
+  });
+  it('lets the tour open on Home (`/`) of a set-up organization and anywhere else', () => {
+    expect(holdTourAt('/', { isPending: false, data: staying })).toBe(false);
+    expect(holdTourAt('/', { isPending: false, data: { hub: null } })).toBe(false);
+    expect(holdTourAt('/', { isPending: false })).toBe(false);
+    expect(holdTourAt('/desk', { isPending: true })).toBe(false);
+    expect(holdTourAt('/desk', { isPending: false, data: landing })).toBe(false);
+  });
+});

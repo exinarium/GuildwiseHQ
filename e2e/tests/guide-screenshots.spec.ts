@@ -1748,7 +1748,7 @@ step('platform: the administrator, other organizations, support requests', async
   await staff.goto('/login');
   await staff.getByLabel('Email').fill(SUPER_DEMO.email);
   await staff.getByLabel('Password').fill(SUPER_DEMO.password);
-  await staff.getByRole('button', { name: 'Sign in' }).click();
+  await staff.getByRole('button', { name: 'Sign in', exact: true }).click();
   await staff.getByLabel('Your password').fill(SUPER_DEMO.password);
   await staff.getByRole('button', { name: 'Continue' }).click();
   const secret = (await staff.locator('code').first().innerText()).trim();
@@ -1841,7 +1841,7 @@ step('the daily report of the next morning (the test clock moves; keep this step
   const ZONE = 'Africa/Johannesburg';
   const ctx = await browser.newContext({ storageState: await p.storageState(), timezoneId: ZONE });
   const page = await ctx.newPage();
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await waitFor(
     'the browser time zone is stored',
     async () => q<any>(`SELECT timezone FROM users WHERE email=$1`, [PIETER.email]),
@@ -2302,7 +2302,7 @@ cap('sign-in, invitations, two-factor code', async () => {
   await snap(a, 'login', { maxH: 720 });
   await a.getByLabel('Email').fill('pieter@demo.local');
   await a.getByLabel('Password').fill('not-the-password');
-  await a.getByRole('button', { name: 'Sign in' }).click();
+  await a.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(a.getByRole('alert').first()).toBeVisible();
   await snap(a, 'login-error', { maxH: 720 });
   await open(a, `/invite/${S.ids.samToken}`);
@@ -2313,7 +2313,7 @@ cap('sign-in, invitations, two-factor code', async () => {
   await open(a, '/login');
   await a.getByLabel('Email').fill(SUPER_DEMO.email);
   await a.getByLabel('Password').fill(SUPER_DEMO.password);
-  await a.getByRole('button', { name: 'Sign in' }).click();
+  await a.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(a.getByTestId('login-code')).toBeVisible();
   await snap(a, 'login-2fa', { maxH: 720 });
   // the landing page that visitors see
@@ -2534,6 +2534,8 @@ cap('organization', async () => {
   await pPage.getByRole('button', { name: 'View support v1' }).click();
   await snap(pPage, 'org-workflows', { maxH: 1500, content: true });
   await open(pPage, '/settings');
+  await snap(pPage, 'settings-overview', { maxH: 1300, content: true });
+  await open(pPage, '/settings/account');
   await snap(pPage, 'settings', { maxH: 1300, content: true });
   await pPage.getByRole('button', { name: 'Set up', exact: true }).click();
   await snap(pPage, 'security-2fa', { sel: pPage.getByRole('dialog') });
@@ -2596,7 +2598,7 @@ cap('the platform area', async () => {
   await s.goto('/login');
   await s.getByLabel('Email').fill(SUPER_DEMO.email);
   await s.getByLabel('Password').fill(SUPER_DEMO.password);
-  await s.getByRole('button', { name: 'Sign in' }).click();
+  await s.getByRole('button', { name: 'Sign in', exact: true }).click();
   await s.getByTestId('login-code').fill(await freshTotp(S.ids.superSecret as string));
   await s.getByRole('button', { name: 'Verify' }).click();
   await expect(s).toHaveURL(/\/platform/);

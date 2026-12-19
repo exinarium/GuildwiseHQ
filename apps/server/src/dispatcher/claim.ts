@@ -3,7 +3,13 @@ import { cardBranchName, getStage, MAIN_ACCOUNT, MENTION_WORK_HOLD_MS, streamId 
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { e2eRetestEvents } from '../commands/e2e-changes.ts';
-import { cardUsage, limitReached, stopLossBudget, stopLossEvents } from '../commands/stop-loss.ts';
+import {
+  cardUsage,
+  limitReached,
+  personGrantSinceLastBuild,
+  stopLossBudget,
+  stopLossEvents,
+} from '../commands/stop-loss.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -140,7 +146,13 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       if (row?.status === 'queued') {
         const usage = await cardUsage(tx, row.id);
         const budget = await stopLossBudget(tx, row);
-        const limit = limitReached(usage, budget);
+        const isBuild = row.stage === 'build';
+        const isReview = row.stage === 'review' || row.stage === 'merge_review';
+        const granted = (isBuild || isReview) && (await personGrantSinceLastBuild(tx, row.id));
+        const limit = limitReached(usage, budget, {
+          buildPass: isBuild && !granted,
+          reviewStart: isReview && !granted,
+        });
         if (limit) {
           const parked = await stopLossEvents(ctx, tx, row, limit, usage, budget);
           if (parked.length > 0) await ctx.store.append(parked, { tx });

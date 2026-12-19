@@ -4,10 +4,17 @@ import {
   CEO_PERMISSION_SUBKIND,
   canAnswerCardDeskItem,
   canRunCiManually,
+  DESK_LEVEL_TEXT,
   type DeskCiBlockedRepo,
+  type DeskDecision,
+  type DeskHistoryEntry,
+  type DeskHistoryResponse,
   type DeskItemDto,
+  type DeskLevel,
+  type DeskLevelReason,
   type DeskListResponse,
   type DigestItemDto,
+  deskLevelFields,
   isOrgManager,
   isPhaseDeskSubkind,
   isProjectMember,
@@ -24,6 +31,7 @@ import {
   type WaitingOnYou,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
+import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
@@ -45,7 +53,7 @@ import { phaseDeskBlock } from './phases.ts';
 const SELECT = `
 SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.stage AS card_stage, c.status AS card_status,
        c.owner_user_id AS card_owner, c.decision_policy AS card_policy, p.key AS project_key, p.merge_large_without_approval AS project_merge_large_ok,
-       a.name AS agent_name, u.display_name AS answered_by_name, aa.name AS answered_by_agent_name, aa.role_key AS answered_by_agent_role,
+       a.name AS agent_name, qu.display_name AS asked_by_user_name, u.display_name AS answered_by_name, aa.name AS answered_by_agent_name, aa.role_key AS answered_by_agent_role,
        u.avatar_kind, u.avatar_seed, u.avatar_style, u.avatar_image_id,
        (SELECT i.id FROM intakes i WHERE i.mapping_desk_item_id = d.id) AS intake_id,
        (SELECT json_build_object('agentName', ca.name, 'reason', x.reason, 'confidence', x.confidence, 'undoable', (x.status = 'done' AND x.inverse IS NOT NULL))
@@ -62,6 +70,7 @@ SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.stage AS card_stage, c.s
   LEFT JOIN cards c ON c.id = d.card_id
   LEFT JOIN projects p ON p.id = d.project_id
   LEFT JOIN agents a ON a.id = d.asked_by_agent_id
+  LEFT JOIN users qu ON qu.id = d.asked_by_user_id
   LEFT JOIN users u ON u.id = d.answered_by
   LEFT JOIN agents aa ON aa.id = d.answered_by_agent_id`;
 
@@ -294,6 +303,29 @@ const JOURNEY_DATA_KEYS = [
   'journeyName',
 ] as const;
 
+const TOOL_TEXT_KEYS = [
+  ['toolId', 80],
+  ['toolLabel', 80],
+  ['toolVersion', 40],
+  ['toolWhy', 300],
+  ['agentName', 120],
+  ['workstationName', 200],
+] as const;
+
+/** The Desk data of a `tool` item, each key checked against the response schema's type and length. */
+export function toolDeskData(data: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(
+      TOOL_TEXT_KEYS.filter(
+        ([k, max]) => typeof data[k] === 'string' && (data[k] as string).length <= max,
+      ).map(([k]) => [k, data[k]]),
+    ),
+    ...(Number.isInteger(data.toolSizeBytes) ? { toolSizeBytes: data.toolSizeBytes } : {}),
+    ...(typeof data.onList === 'boolean' ? { onList: data.onList } : {}),
+    ...(typeof data.needsPasskey === 'boolean' ? { needsPasskey: data.needsPasskey } : {}),
+  };
+}
+
 /** code v7: an approval step item at the design gate carries `data.design` (the design report it is about). */
 function isDesignGateData(data: unknown): data is { design: Record<string, unknown> } {
   const d = (data as { design?: unknown } | null)?.design;
@@ -329,7 +361,9 @@ export function toDeskDto(
       agentId: r.asked_by_agent_id,
       agentName: r.agent_name,
       role: r.asked_by_role,
+      userName: r.asked_by_user_name ?? null,
     },
+    project: r.project_key ? { key: r.project_key } : null,
     card: r.card_id
       ? {
           id: r.card_id,
@@ -351,9 +385,18 @@ export function toDeskDto(
       r.subkind === RELEASE_SIGNATURE_SUBKIND ||
       r.subkind === CI_BLOCKED_SUBKIND ||
       r.subkind === 'video_manual_post' ||
+      r.kind === 'tool' ||
+      r.subkind === 'ceo_recommendation' ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
+            // Ada's proposal: which action it is (the Team page picks the hires), nothing of its parameters
+            ...(r.subkind === 'ceo_recommendation'
+              ? {
+                  ...(typeof r.data.class === 'string' ? { actionClass: r.data.class.slice(0, 60) } : {}),
+                  ...(typeof r.data.action === 'string' ? { action: r.data.action.slice(0, 60) } : {}),
+                }
+              : {}),
             // A release waiting for its signature: what the Desk needs to open the release sheet
             ...(r.subkind === RELEASE_SIGNATURE_SUBKIND
               ? {
@@ -465,6 +508,9 @@ export function toDeskDto(
             ...(r.subkind === 'playbook_input_needed' && typeof r.data.threadId === 'string'
               ? { threadId: r.data.threadId }
               : {}),
+            // A tool install (board w-05): what is asked, whether it is on the trusted list and whether it needs the
+            // passkey. Never the request id, a URL, a checksum or a path.
+            ...(r.kind === 'tool' ? toolDeskData(r.data) : {}),
             // "Authorize this execution" (docs/design/ceo-front-door.md section 14.1)
             ...(r.subkind === 'ceo_permission'
               ? Object.fromEntries(
@@ -591,9 +637,27 @@ export function toDeskDto(
       : {}),
     canAnswer: r.status === 'open' && canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null),
     ...attentionOf(r),
+    ...levelOf(r),
     ...readFlagsOf(r, () => canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null)),
     createdAt: iso(r.created_at) as string,
   };
+}
+
+/**
+ * The item's decision level, why, and the sentence the Desk shows (GWP-261). Worked out from the database row on every
+ * read, never stored and never taken from a request. A row that cannot be read is passkey.
+ */
+export function levelOf(r: Row): { level: DeskLevel; levelReason: DeskLevelReason; levelText: string } {
+  try {
+    return deskLevelFields({
+      kind: r.kind,
+      subkind: r.subkind ?? null,
+      data: r.data ?? null,
+      dismissOnlyCloses: dismissOnlyCloses(r),
+    });
+  } catch {
+    return { level: 'passkey', levelReason: 'unreadable', levelText: DESK_LEVEL_TEXT.unreadable };
+  }
 }
 
 /** The item's attention fields (DESK_WAITING_SQL, selected as `attention_waiting`). */
@@ -634,6 +698,12 @@ async function withPhase(db: Queryable, dto: DeskItemDto, r: Row): Promise<DeskI
 /** A Ship release item carries the live proposal (facts and rules read now). */
 async function withRelease(db: Queryable, dto: DeskItemDto, r: Row): Promise<DeskItemDto> {
   return r.subkind === 'ship_release' ? { ...dto, release: await releaseViewFor(db, r) } : dto;
+}
+
+/** A merge, an approval step or a release that is approved with a passkey says so, with the version it would sign. */
+async function withPasskey(db: Queryable, dto: DeskItemDto, r: Row): Promise<DeskItemDto> {
+  const passkeyApproval = await passkeyApprovalOf(db, r);
+  return passkeyApproval ? { ...dto, passkeyApproval } : dto;
 }
 
 async function orgRolesOf(db: Queryable, userId: string): Promise<Map<string, OrgRole>> {
@@ -712,9 +782,13 @@ export async function listDesk(
   const items: DeskItemDto[] = [];
   for (const r of all)
     items.push(
-      await withRelease(
+      await withPasskey(
         db,
-        await withPhase(db, withDigest(toDeskDto(r, userId, roles, dedup, orgRoles), digests), r),
+        await withRelease(
+          db,
+          await withPhase(db, withDigest(toDeskDto(r, userId, roles, dedup, orgRoles), digests), r),
+          r,
+        ),
         r,
       ),
     );
@@ -751,6 +825,150 @@ export async function listDesk(
   };
 }
 
+const HISTORY_BATCHES = 5;
+
+/** The keyset cursor of the history: the last scanned row's decision time and id. */
+export function encodeHistoryCursor(at: Date | string, id: string): string {
+  return Buffer.from(`${new Date(at).toISOString()}|${id}`, 'utf8').toString('base64url');
+}
+
+export function decodeHistoryCursor(cursor: string | undefined): { at: string; id: string } | null {
+  if (!cursor) return null;
+  const [at, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
+  if (!at || !id || Number.isNaN(Date.parse(at)) || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+  return { at, id };
+}
+
+/** What a closed item's decision was, in the history's terms. */
+export function decisionOf(r: Row): DeskDecision {
+  if (r.status === 'dismissed') return 'dismissed';
+  const option = typeof r.answer_option === 'string' ? r.answer_option : null;
+  if (
+    r.kind !== 'question' &&
+    r.kind !== 'escalation' &&
+    (option === 'approved' || option === 'rejected' || option === 'acknowledged')
+  )
+    return option;
+  return 'answered';
+}
+
+function historyAnswerOf(r: Row): string | null {
+  const options = Array.isArray(r.options) ? (r.options as { id: string; label: string }[]) : [];
+  const picked = options.find((o) => o.id === r.answer_option)?.label;
+  const text = picked ?? (typeof r.answer === 'string' && r.answer.trim() ? r.answer : null);
+  return text ? text.slice(0, 500) : null;
+}
+
+/**
+ * Who made the decision: the person (with their picture), the agent (Ada or another agent), or, for a workstation hold
+ * closed with a device, the computer's owner it was addressed to; otherwise the system.
+ */
+function decidedByOf(r: Row, addressees: Map<string, Row>): DeskHistoryEntry['decidedBy'] {
+  if (r.answered_by)
+    return {
+      kind: 'user',
+      name: r.answered_by_name ?? null,
+      userId: r.answered_by,
+      agentId: null,
+      avatar: userAvatarOf(r),
+    };
+  if (r.answered_by_agent_id)
+    return {
+      kind: 'agent',
+      name: r.answered_by_agent_name ?? null,
+      userId: null,
+      agentId: r.answered_by_agent_id,
+      avatar: null,
+    };
+  const addressee = r.decided_device && r.addressee_user_id ? addressees.get(r.addressee_user_id) : undefined;
+  if (addressee)
+    return {
+      kind: 'user',
+      name: addressee.display_name ?? null,
+      userId: addressee.id,
+      agentId: null,
+      avatar: userAvatarOf(addressee),
+    };
+  return { kind: 'system', name: null, userId: null, agentId: null, avatar: null };
+}
+
+/**
+ * `GET /api/desk/history`: the closed items the user could act on (the list's scope and `canAnswerItem`), newest
+ * decision first, a page at a time. Rows the user may not act on are skipped; the cursor is the last row scanned, so a
+ * skipped row is never read twice. Reads stored rows only.
+ */
+export async function listDeskHistory(
+  db: Queryable,
+  userId: string,
+  orgId: string | null,
+  opts: { cursor?: string | undefined; limit: number; projectId?: string | undefined },
+): Promise<DeskHistoryResponse> {
+  const roles = await rolesOf(db, userId);
+  const orgRoles = await orgRolesOf(db, userId);
+  let cursor = decodeHistoryCursor(opts.cursor);
+  const kept: Row[] = [];
+  let more = true;
+  for (let batch = 0; batch < HISTORY_BATCHES && kept.length < opts.limit && more; batch++) {
+    const found = await rows(
+      db,
+      `${SELECT} WHERE ${deskScopeSql} AND d.status IN ('answered','dismissed') AND d.answered_at IS NOT NULL
+          AND d.subkind IS DISTINCT FROM '${CEO_DECISION_SUBKIND}'
+          AND ($4::timestamptz IS NULL OR (d.answered_at, d.id) < ($4::timestamptz, $5::uuid))
+        ORDER BY d.answered_at DESC, d.id DESC LIMIT $6`,
+      [userId, opts.projectId ?? null, orgId, cursor?.at ?? null, cursor?.id ?? null, opts.limit + 1],
+    );
+    more = found.length > opts.limit;
+    for (const r of found.slice(0, opts.limit)) {
+      cursor = { at: new Date(r.answered_at).toISOString(), id: r.id };
+      const role = r.project_id ? (roles.get(r.project_id) ?? null) : null;
+      if (canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null)) kept.push(r);
+      if (kept.length >= opts.limit) {
+        more = more || found.indexOf(r) < found.length - 1;
+        break;
+      }
+    }
+  }
+  const addresseeIds = [
+    ...new Set(
+      kept
+        .filter((r) => !r.answered_by && r.decided_device && r.addressee_user_id)
+        .map((r) => r.addressee_user_id),
+    ),
+  ];
+  const addressees = new Map(
+    (addresseeIds.length
+      ? await rows(
+          db,
+          `SELECT id, display_name, avatar_kind, avatar_seed, avatar_style, avatar_image_id FROM users WHERE id = ANY($1::uuid[])`,
+          [addresseeIds],
+        )
+      : []
+    ).map((u) => [u.id as string, u]),
+  );
+  const entries: DeskHistoryEntry[] = kept.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    subkind: r.subkind,
+    title: r.title,
+    askedBy: {
+      kind: r.asked_by_kind,
+      agentId: r.asked_by_agent_id,
+      agentName: r.agent_name ?? null,
+      role: r.asked_by_role ?? null,
+      userName: r.asked_by_user_name ?? null,
+    },
+    project: r.project_key ? { key: r.project_key } : null,
+    card: r.card_id ? { ref: r.card_ref, title: r.card_title } : null,
+    decision: decisionOf(r),
+    answer: historyAnswerOf(r),
+    decidedBy: decidedByOf(r, addressees),
+    decidedAt: iso(r.answered_at) as string,
+    device: r.decided_device ?? null,
+    restorable: r.status === 'dismissed' && !!r.read_dismissed_at,
+  }));
+  return { entries, nextCursor: more && cursor ? encodeHistoryCursor(cursor.at, cursor.id) : null };
+}
+
 /** A24: the live state of the hold behind each `workstation_hold` item. */
 async function attachHolds(db: Queryable, runners: RunnerRegistry, items: DeskItemDto[]): Promise<void> {
   const ids = items.filter((i) => i.subkind === 'workstation_hold').map((i) => i.id);
@@ -768,13 +986,17 @@ export async function getDeskDto(
   if (!r) return undefined;
   const dedup = await dedupEntriesFor(db, r.dedup_ledger_ids);
   const digests = await digestItemsForDesk(db, r.kind === 'rating' ? [r.id] : []);
-  const dto = await withRelease(
+  const dto = await withPasskey(
     db,
-    await withPhase(
+    await withRelease(
       db,
-      withDigest(
-        toDeskDto(r, userId, await rolesOf(db, userId), dedup, await orgRolesOf(db, userId)),
-        digests,
+      await withPhase(
+        db,
+        withDigest(
+          toDeskDto(r, userId, await rolesOf(db, userId), dedup, await orgRolesOf(db, userId)),
+          digests,
+        ),
+        r,
       ),
       r,
     ),

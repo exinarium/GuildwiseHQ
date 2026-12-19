@@ -4,7 +4,9 @@ import {
   claudeBackendRoleProblem,
   DESK_SUBKIND,
   DIRECT_RUNTIME,
+  isBusinessRoleKey,
   isKnownChoice,
+  isOfficeStage,
   RUNTIME_GUARANTEES,
   runtimeRoleProblem,
   splitBackendModel,
@@ -14,6 +16,7 @@ import { z } from 'zod';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { cancelCardIn, moveCardWithNotice } from '../commands/cards.ts';
 import { agentActor, cardMessage, userActor } from '../commands/common.ts';
+import { ceoArbitrationRefusal } from '../commands/stop-loss.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
@@ -72,6 +75,18 @@ const move: ActionDef<z.infer<typeof MoveP>> = {
         ...base,
         refuse: `'${p.to}' is not a stage ${card.ref} can be moved to (it is at '${card.stage}'). Valid target stages in its workflow: ${listOf(targets)}.`,
       };
+    // A move dismisses the card's open stop-loss or tester-loop item, which would be one more CEO arbitration: past the
+    // CEO's limit only the owner decides.
+    const open = await rows(
+      env.ctx.pool,
+      `SELECT DISTINCT d.subkind FROM card_blockers b JOIN desk_items d ON d.id = b.desk_item_id
+        WHERE b.card_id=$1 AND d.status='open' AND d.subkind = ANY($2)`,
+      [card.id, [DESK_SUBKIND.stopLoss, DESK_SUBKIND.testerLoop]],
+    );
+    for (const o of open) {
+      const why = await ceoArbitrationRefusal(env.ctx.pool, card.id as string, o.subkind as string);
+      if (why) return { ...base, refuse: why };
+    }
     return { ...base, data: { card, targets } };
   },
   async execute(env, p, pr) {
@@ -112,6 +127,39 @@ const RaiseP = z.object({
   note: z.string().trim().max(1000).optional(),
 });
 
+const DIRECT_REFUSAL =
+  'the direct API models cannot work cards (no shell or edit tools): pick a Claude Code model';
+
+/**
+ * Why a card cannot run on the direct-model runtime, or null when it can: its current stage must be office work
+ * (`isOfficeStage`, an agent stage) and every agent that works it a business agent (not DevOps).
+ */
+export function directCardProblemFor(
+  stage:
+    | { kind?: string; worktree?: string; environment?: string; requiredCapabilities?: readonly string[] }
+    | undefined,
+  agents: readonly { name: string; roleKey: string; isDevops?: boolean | undefined }[],
+): string | null {
+  if (!stage || stage.kind !== 'agent' || !isOfficeStage(stage)) return DIRECT_REFUSAL;
+  if (!agents.length) return `${DIRECT_REFUSAL} (no business agent works this card yet)`;
+  const other = agents.find((a) => a.isDevops || !isBusinessRoleKey(a.roleKey));
+  return other ? `${DIRECT_REFUSAL} (${other.name} is not a business agent)` : null;
+}
+
+async function directCardProblem(env: ActionEnv, card: Row): Promise<string | null> {
+  const wf = await loadWorkflowById(env.ctx.pool, card.workflow_version_id);
+  const stage = wf?.definition.stages.find((s) => s.id === card.stage);
+  const ids = [card.claimed_by_agent_id, card.last_agent_id, card.original_builder_agent_id].filter(
+    (x): x is string => !!x,
+  );
+  const agents = [];
+  for (const a of await rows(env.ctx.pool, 'SELECT * FROM agents WHERE id = ANY($1::uuid[])', [ids])) {
+    const spec = await agentSpecFor(env.ctx, a);
+    agents.push({ name: a.name as string, roleKey: spec.roleKey, isDevops: spec.isDevops });
+  }
+  return directCardProblemFor(stage, agents);
+}
+
 const raiseModel: ActionDef<z.infer<typeof RaiseP>> = {
   cls: 'card.raise_model',
   schema: RaiseP,
@@ -126,12 +174,12 @@ const raiseModel: ActionDef<z.infer<typeof RaiseP>> = {
       model: p.model,
       ...(p.effort ? { effort: p.effort } : {}),
     };
-    // Card work needs a shell and edit tools: the direct-model runtime (conversation only) can never run a card.
-    if (choice.runtime === DIRECT_RUNTIME)
-      return {
-        ...base,
-        refuse: 'the direct API models cannot work cards (no shell or edit tools): pick a Claude Code model',
-      };
+    // Card work needs a shell and edit tools: the direct-model runtime (conversation only) runs a card only for office
+    // work (a stage with no worktree, environment or capability, worked by business agents), as on an office-only PC.
+    if (choice.runtime === DIRECT_RUNTIME) {
+      const problem = await directCardProblem(env, card);
+      if (problem) return { ...base, refuse: problem };
+    }
     if (!isKnownChoice(choice))
       return {
         ...base,

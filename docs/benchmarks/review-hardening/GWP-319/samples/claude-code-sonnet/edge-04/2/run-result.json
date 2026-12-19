@@ -1,0 +1,26 @@
+{
+  "outcome": "completed",
+  "headSha": "2c6cf5e4629793f4c28ef0d368d9456e522b348b",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 8416,
+  "summary": "Adds an averageOrderValue report function and a test for the basic case. It does not handle the case where there are no paid orders.",
+  "findings": [
+    {
+      "path": "src/reports/sales.ts",
+      "line": 20,
+      "severity": "high",
+      "title": "Division by zero when there are no paid orders",
+      "body": "If no paid orders exist in the currency, `paid.length` is 0 and `total.cents / paid.length` is 0/0, which is NaN. `Math.round(NaN)` is also NaN, so the function returns `{cents: NaN}`. A new store, an empty period or a currency with no orders will show NaN on the dashboard. `totalSales` already returns 0 for an empty list, so the two are inconsistent. Return `{cents: 0, currency}` when `paid.length === 0`, or return null if the caller should tell 'no data' apart from zero. Add a test for the empty case and for orders in other currencies only.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 14,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 552,
+    "cacheReadTokens": 67745,
+    "cacheWriteTokens": 11726,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0592105
+  }
+}

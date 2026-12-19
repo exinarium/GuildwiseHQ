@@ -5,6 +5,8 @@ import {
   DevOpsAccessSchema,
   EnvironmentReportSchema,
   effectiveSignOff,
+  type OfficeReason,
+  officeRefusal,
   parseRemote,
   type RepoCloneResult,
   RepoCloneResultSchema,
@@ -22,6 +24,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { orgToolPolicy, runnerHasToolManager } from './tools.ts';
 
 /** The rights check of a runner that never connected (it announces its key when it does): it has not started yet. */
 export const RUNNER_NOT_STARTED =
@@ -42,13 +45,25 @@ const PREPARE_STALE_MS = 45 * 60_000;
 export async function projectWorkstations(db: Queryable, projectId: string): Promise<Row[]> {
   return rows(
     db,
-    `SELECT DISTINCT w.id, w.name, w.user_id, w.connected, w.last_seen_at, w.devops_access
+    `SELECT DISTINCT w.id, w.name, w.user_id, w.connected, w.last_seen_at, w.devops_access, w.mode, w.office_reason
        FROM workstations w
        JOIN project_members pm ON pm.user_id = w.user_id AND pm.project_id = $1 AND pm.status = 'active'
       WHERE w.status = 'active'
       ORDER BY w.connected DESC, w.last_seen_at DESC NULLS LAST, w.id`,
     [projectId],
   );
+}
+
+/**
+ * Office work only: a project whose workstations are all office only cannot hold a repository (no git, no files there).
+ * Refuses with the explanation (409 `office_only_workstation`) instead of queuing a clone that can never run. A project
+ * with at least one full workstation (or none yet) goes on: the office ones are skipped by `repoSetupEvents`.
+ */
+export async function assertRepoWorkstations(db: Queryable, projectId: string): Promise<void> {
+  const stations = await projectWorkstations(db, projectId);
+  if (!stations.length || stations.some((w) => w.mode !== 'office')) return;
+  const r = officeRefusal('repository', (stations[0]?.office_reason as OfficeReason | null) ?? null);
+  throw conflict(r.code, `${r.title}. ${r.body} ${r.fix}`);
 }
 
 // ----------------------------------------------------------------------------------------- repository clone
@@ -75,8 +90,13 @@ export async function repoSetupEvents(
   opts: { create?: CreateChoice | undefined; requestedBy?: string | undefined; only?: string[] } = {},
 ): Promise<AppendInput[]> {
   const events: AppendInput[] = [];
+  // An office-only workstation never gets a repository: it has no git and no files.
   const stations = (await projectWorkstations(tx, project.id)).filter(
-    (w) => !opts.only || opts.only.includes(w.id),
+    (w) =>
+      w.mode !== 'office' &&
+      (!opts.only || opts.only.includes(w.id)) &&
+      // code kept on a computer exists on that computer only: no other computer ever tries to clone its path
+      (!repo.local_workstation_id || repo.local_workstation_id === w.id),
   );
   const scope = projectScope(project.org_id, project.id);
   let creatorGiven = false;
@@ -180,7 +200,7 @@ export async function existingRepoCloneEvents(
 ): Promise<AppendInput[]> {
   const ws = await one(
     tx,
-    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active' AND simulation_org_id IS NULL`,
+    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active' AND simulation_org_id IS NULL AND mode <> 'office'`,
     [workstationId, userId],
   );
   if (!ws) return [];
@@ -283,6 +303,17 @@ export async function applyRepoCloneResult(
 
 // ------------------------------------------------------------------------------------------- environment
 
+/** True while a bootstrap job of the project has not yet finished its commit step (done, skipped or not needed). */
+async function bootstrapHoldsEnvironment(tx: Tx, projectId: string): Promise<boolean> {
+  const hold = await one(
+    tx,
+    `SELECT 1 FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id = j.id AND s.step = 'commit'
+      WHERE j.project_id=$1 AND s.state NOT IN ('done','skipped')`,
+    [projectId],
+  );
+  return !!hold;
+}
+
 /**
  * Queues `env.ensure` for a project on a workstation (the repositories it holds a clone of) and returns the event that
  * marks the environment as being prepared, which also holds back the project's build and test cards there. Nothing
@@ -293,12 +324,18 @@ export async function environmentRequestEvents(
   tx: Tx,
   projectId: string,
   workstationId: string,
-  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed',
+  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed' | 'tool_approved' | 'bootstrap',
 ): Promise<AppendInput[]> {
   const project = await one(tx, `SELECT id, org_id FROM projects WHERE id=$1 AND status='active'`, [
     projectId,
   ]);
   if (!project) return [];
+  // A project the bootstrap job is making is prepared by the job, once its first version is saved.
+  if (
+    (reason === 'repo_cloned' || reason === 'repo_found') &&
+    (await bootstrapHoldsEnvironment(tx, projectId))
+  )
+    return [];
   const repos = await rows(
     tx,
     `SELECT pr.id, pr.name, pr.remote_url_normalized, pr.project_path, pr.working_branch FROM project_repos pr
@@ -317,6 +354,7 @@ export async function environmentRequestEvents(
   if (
     current?.state === 'preparing' &&
     reason !== 'manual' &&
+    reason !== 'tool_approved' &&
     Date.now() - new Date(current.updated_at).getTime() < PREPARE_STALE_MS
   )
     return [];
@@ -340,6 +378,10 @@ export async function environmentRequestEvents(
     })),
     access,
     ...(tester ? { testerRole: true } : {}),
+    // The organization's tool policy travels with the request, only to a runner that has the tool manager.
+    ...((await runnerHasToolManager(tx, workstationId))
+      ? { toolPolicy: await orgToolPolicy(tx, project.org_id), orgId: project.org_id }
+      : {}),
   });
   return [
     {
@@ -427,6 +469,8 @@ export async function emptyRepoNoticeEvents(
   /** Set after a click that did not work: the new item says why (the old one is resolved by the caller). */
   lastError?: string,
 ): Promise<AppendInput[]> {
+  // A project made by the bootstrap job never gets this item: the job makes the first commit itself.
+  if (await one(tx, 'SELECT 1 FROM bootstrap_jobs WHERE project_id=$1', [project.id])) return [];
   const open = lastError
     ? null
     : await one(

@@ -16,6 +16,17 @@ export const GroupIdSchema = z
   .max(60)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'a group id is letters, digits, dot, dash and underscore');
 
+/** A verdict (owner approval, review, test) at a head move: kept or lapsed, with the paths that decided it. */
+const VerdictCarrySchema = z.object({
+  kept: z.boolean(),
+  /** The commit the verdict was given for, compared against. */
+  from: z.string().min(7).max(64),
+  paths: z.array(z.string().max(500)).max(50).optional(),
+  pathCount: z.number().int().nonnegative().optional(),
+  codePaths: z.array(z.string().max(500)).max(50).optional(),
+  reason: z.string().max(500).optional(),
+});
+
 export const codeV6Events = [
   /** The planner or architect put the card in a group (`null`: out of it). Cards of one group go to one builder. */
   defineEvent(
@@ -65,23 +76,42 @@ export const codeV6Events = [
       /** The commit it was at before (a clean rebase carries the build evidence and approvals over to `sha`). */
       from: z.string().min(7).max(64).optional(),
       /** The owner's approval at this head move: kept (only non-code paths changed since the approved commit) or not, and why. */
-      ownerApproval: z
-        .object({
-          kept: z.boolean(),
-          /** The approved commit compared against. */
-          from: z.string().min(7).max(64),
-          paths: z.array(z.string().max(500)).max(50).optional(),
-          pathCount: z.number().int().nonnegative().optional(),
-          codePaths: z.array(z.string().max(500)).max(50).optional(),
-          reason: z.string().max(500).optional(),
-        })
-        .optional(),
+      ownerApproval: VerdictCarrySchema.optional(),
+      /** The review verdict at this head move: kept (no code path changed since the reviewed commit) or not, and why. */
+      review: VerdictCarrySchema.optional(),
+      /** The test verdict at this head move: kept (only docs, changelog or what's-new changed since the tested commit) or not. */
+      test: VerdictCarrySchema.optional(),
     }),
   ),
-  /** A review shift found the branch at another commit than the build evidence: back to Build with fresh evidence due. */
+  /**
+   * A review shift found the branch at another commit than the build evidence, or the reviewed code changed after the
+   * review: back to Build with fresh evidence due.
+   */
   defineEvent(
     'EvidenceLapsed',
-    z.object({ cardId: Id, stage: Stage, expectedSha: z.string(), actualSha: z.string() }),
+    z.object({
+      cardId: Id,
+      stage: Stage,
+      expectedSha: z.string(),
+      actualSha: z.string(),
+      /** `review`: the review verdict for `expectedSha` lapsed (absent: the build evidence did not match the review). */
+      verdict: z.literal('review').optional(),
+      codePaths: z.array(z.string().max(500)).max(50).optional(),
+      reason: z.string().max(500).optional(),
+    }),
+  ),
+  /** The tests changed after the test pass for `testedSha`: the card goes back to be tested at the new commit. */
+  defineEvent(
+    'TestPassLapsed',
+    z.object({
+      cardId: Id,
+      testedSha: z.string().min(7).max(64),
+      actualSha: z.string().min(7).max(64),
+      fromStage: Stage,
+      toStage: Stage,
+      paths: z.array(z.string().max(500)).max(50).optional(),
+      reason: z.string().max(500).optional(),
+    }),
   ),
   /**
    * Finalize of an intake card found commits whose message names the card's internal ref (`ref`) instead of its client

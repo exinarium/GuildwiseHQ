@@ -99,6 +99,7 @@ export function renderInstructions(brief: ShiftBrief): string {
       '- `aom question ... --wait [10m]`: ask and keep working in this shift; the command prints the answer (or, with no answer in time, parks the card and you resume it later). Add `--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code` so the right colleague gets it.',
       '- `aom card facts [<REF>]`: environment status, whether dependencies have merged, branch, stage and blockers. The server answers these: look before you ask.',
       '- `aom backlog suggest --title "<title>" [--description "..."] [--priority critical|high|normal|low] [--tag <t>]...`: a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides.',
+      '- `aom doc file --file <path> --title "<title>" [--tags a,b] [--card <REF>]`: file a document from your working directory into the project\'s Documents; it waits for the owner\'s approval before it reaches the vault.',
       '',
       'If `aom` reports an error, read it, fix the cause and run the command again within this shift.',
       '',

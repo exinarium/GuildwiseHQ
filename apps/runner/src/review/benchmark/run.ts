@@ -1,0 +1,261 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PR_REVIEW_TIMEOUT_MS, PrReviewRunPayloadSchema, type PrReviewRunResult } from '@aom/shared';
+import type { SandboxState } from '../../adapters/claude-policy.ts';
+import type { RuntimeAdapter } from '../../adapters/types.ts';
+import type { ForgeEnv } from '../../forge/types.ts';
+import type { RunnerPaths } from '../../paths.ts';
+import { PrReviewCommands } from '../pr-review-commands.ts';
+import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
+import { classifySample, contaminationOf } from './classify.ts';
+import { promptFingerprint, sha256, sourceState } from './fingerprint.ts';
+import { whileAlive } from './keep-alive.ts';
+import type { BenchSet } from './manifest.ts';
+import {
+  type BenchmarkResult,
+  MEASURED_PATH,
+  RESULT_SCHEMA,
+  REVIEWER_INPUTS,
+  renderReport,
+} from './report.ts';
+import { SEEDED_CATEGORIES } from './set.ts';
+import { type StagedCase, stageCase, stageRoot } from './stage.ts';
+import { type SampleRecord, summariseModel } from './summarise.ts';
+import { rawTextOf, teeAdapter } from './tee.ts';
+
+/** Fixed ids of the benchmark's own (never existing) project and repository: no server ever sees them. */
+export const BENCH_PROJECT_ID = '00000000-0000-4000-8000-00000000b001';
+export const BENCH_REPO_ID = '00000000-0000-4000-8000-00000000b002';
+
+export interface ModelSpec {
+  runtime: string;
+  model: string;
+}
+
+export interface BenchmarkOptions {
+  set: BenchSet;
+  models: ModelSpec[];
+  samples: number;
+  /** The run's output folder (result.json, report.md, samples/). */
+  out: string;
+  /** The REAL runner paths: the reviewer sandbox masks the runner data dir, which holds the secrets. */
+  paths: RunnerPaths;
+  /** The runtime adapters by runtime id (production: buildAdapters). */
+  adapters: Map<string, RuntimeAdapter>;
+  sandboxState: (adapter: RuntimeAdapter) => SandboxState;
+  log?: (line: string) => void;
+  /** Test-only: a shorter time limit per review. The CLI always uses the production limit. */
+  timeoutMs?: number;
+  /** The source tree whose commit is recorded (default: this file's folder). */
+  sourceDir?: string;
+  /** Whether a subset of the cases was selected. */
+  partial?: boolean;
+  now?: () => Date;
+}
+
+/** How many review calls a run makes. */
+export function plannedCalls(cases: number, models: number, samples: number): number {
+  return cases * models * samples;
+}
+
+export function planLine(
+  cases: number,
+  models: number,
+  samples: number,
+  timeoutMs = PR_REVIEW_TIMEOUT_MS,
+): string {
+  const total = plannedCalls(cases, models, samples);
+  return `${cases} cases × ${models} model${models === 1 ? '' : 's'} × ${samples} sample${samples === 1 ? '' : 's'} = ${total} review calls (timeout ${Math.round(timeoutMs / 60_000) || timeoutMs / 60_000} min each)`;
+}
+
+const write = (file: string, data: string) => writeFileSync(file, data);
+const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
+
+/**
+ * Runs every case of the set through the production PR-review entry point (`PrReviewCommands.run`, offline replay
+ * mode) for each model and sample, writes each sample's raw output and verdict as soon as it settles, then writes
+ * result.json and report.md. It never posts, never contacts a server or a git host and never retries.
+ */
+export function runBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult> {
+  // a review's time limit is an unref'd timer: without this the command can exit while a review is still pending
+  return whileAlive(() => runBenchmarkInner(opts));
+}
+
+async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResult> {
+  const log = opts.log ?? (() => undefined);
+  const now = opts.now ?? (() => new Date());
+  const startedAt = now().toISOString();
+  const { set } = opts;
+  const timeoutMs = opts.timeoutMs ?? PR_REVIEW_TIMEOUT_MS;
+  mkdirSync(opts.out, { recursive: true });
+
+  // stage every case once (reused by every model and sample)
+  const root = stageRoot(opts.paths.root, set.checksum);
+  const staged = new Map<string, StagedCase>();
+  for (const entry of set.manifest.cases) staged.set(entry.id, await stageCase(set, entry, root));
+  const bySlug = new Map([...staged.values()].map((s) => [`github.com/bench-local/${s.opaque}`, s]));
+
+  const tees = new Map([...opts.adapters].map(([id, a]) => [id, teeAdapter(a)]));
+  const realOf = new Map([...tees].map(([id, t]) => [t.adapter, opts.adapters.get(id) as RuntimeAdapter]));
+  const commands = new PrReviewCommands({
+    paths: opts.paths,
+    adapters: new Map([...tees].map(([id, t]) => [id, t.adapter])),
+    tokens: new MemoryReviewerTokenStore(),
+    forgeEnv: {} as ForgeEnv,
+    findRepo: async (n) => {
+      const s = bySlug.get(n);
+      return s ? { localPath: s.clone, remoteUrl: `https://${n}.git` } : undefined;
+    },
+    gitAuth: async () => ({ args: [], env: {} }),
+    sandboxState: (a) => opts.sandboxState(realOf.get(a) ?? a),
+    fetch: (() => {
+      throw new Error('the review benchmark makes no HTTP call');
+    }) as unknown as typeof fetch,
+    log,
+  });
+
+  const samples: SampleRecord[] = [];
+  for (const m of opts.models) {
+    const tee = tees.get(m.runtime);
+    for (const entry of set.manifest.cases) {
+      const s = staged.get(entry.id) as StagedCase;
+      for (let n = 1; n <= opts.samples; n++) {
+        const rel = join('samples', `${m.runtime}-${m.model}`, entry.id, String(n));
+        const dir = join(opts.out, rel);
+        mkdirSync(dir, { recursive: true });
+        const runId = randomUUID();
+        const payload = PrReviewRunPayloadSchema.parse({
+          runId,
+          projectId: BENCH_PROJECT_ID,
+          prReviewId: randomUUID(),
+          projectRepoId: BENCH_REPO_ID,
+          remoteUrlNormalized: `github.com/bench-local/${s.opaque}`,
+          prNumber: 1,
+          baseRef: 'main',
+          title: entry.title,
+          reviewer: 'first',
+          runtime: m.runtime,
+          model: m.model,
+          timeoutMs,
+          offline: true,
+          replay: {
+            replayId: randomUUID(),
+            replayPrId: randomUUID(),
+            headSha: s.headSha,
+            mergeCommitSha: s.mergeCommitSha,
+          },
+        });
+        log(`${m.runtime}/${m.model} ${entry.id} #${n}: reviewing`);
+        let result: PrReviewRunResult;
+        try {
+          result = await commands.run(payload);
+        } catch (err) {
+          result = {
+            outcome: 'failed',
+            durationMs: 0,
+            code: 'error',
+            error: String(err).slice(0, 400),
+            retryable: false,
+          };
+        }
+        const capture = tee?.take(runId);
+        const events = capture?.events ?? [];
+        write(join(dir, 'run-result.json'), json(result));
+        write(join(dir, 'final.txt'), rawTextOf(events));
+        write(
+          join(dir, 'events.jsonl'),
+          events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''),
+        );
+        if (capture)
+          write(
+            join(dir, 'start.json'),
+            json({ ...capture.start, messageSha256: sha256(capture.start.message) }),
+          );
+        const transcript = join(opts.paths.shiftLogs, `pr-review-${runId}.jsonl`);
+        if (existsSync(transcript)) {
+          try {
+            renameSync(transcript, join(dir, 'transcript.jsonl'));
+          } catch {
+            // another filesystem: the transcript stays where the runner wrote it
+          }
+        }
+        const contamination = contaminationOf(events, {
+          setRoot: set.root,
+          ...('expectedFinding' in entry ? { expectedFinding: entry.expectedFinding } : {}),
+        });
+        const c = classifySample(set.manifest, entry, result, contamination);
+        write(
+          join(dir, 'classification.json'),
+          json({
+            ...c,
+            caseId: entry.id,
+            sample: n,
+            runId,
+            rawRef: {
+              result: 'run-result.json',
+              text: 'final.txt',
+              events: 'events.jsonl',
+              start: 'start.json',
+            },
+          }),
+        );
+        log(`${m.runtime}/${m.model} ${entry.id} #${n}: ${c.verdict}`);
+        samples.push({
+          runtime: m.runtime,
+          model: m.model,
+          caseId: entry.id,
+          category: entry.category,
+          sample: n,
+          runId,
+          verdict: c.verdict,
+          findingClasses: c.findingClasses,
+          underRated: c.underRated,
+          extraFindings: c.extraFindings,
+          extraFindingsAtOrAboveBlocking: c.extraFindingsAtOrAboveBlocking,
+          falseAlarms: c.falseAlarms,
+          notes: c.notes,
+          error: c.error,
+          usage: result.outcome === 'completed' ? (result.usage ?? null) : null,
+          dir: rel,
+        });
+      }
+    }
+  }
+
+  const source = sourceState(opts.sourceDir ?? import.meta.dirname);
+  const result: BenchmarkResult = {
+    schema: RESULT_SCHEMA,
+    meta: {
+      set: {
+        root: set.root,
+        name: set.manifest.name,
+        version: set.manifest.version,
+        frozenOn: set.manifest.frozenOn,
+        checksum: set.checksum,
+        declaredChecksum: set.manifest.checksum,
+        blockingSeverity: set.manifest.blockingSeverity,
+      },
+      path: MEASURED_PATH,
+      inputs: REVIEWER_INPUTS,
+      guildwiseCommit: source.commit,
+      dirty: source.dirty,
+      dirtyPaths: source.dirtyPaths,
+      prompt: promptFingerprint(),
+      models: opts.models,
+      samples: opts.samples,
+      timeoutMs,
+      cases: set.manifest.cases.length,
+      partial: opts.partial ?? false,
+      startedAt,
+      finishedAt: now().toISOString(),
+    },
+    models: opts.models.map((m) =>
+      summariseModel(m.runtime, m.model, set.manifest.cases, samples, SEEDED_CATEGORIES),
+    ),
+    samples,
+  };
+  write(join(opts.out, 'result.json'), json(result));
+  write(join(opts.out, 'report.md'), renderReport(result));
+  return result;
+}

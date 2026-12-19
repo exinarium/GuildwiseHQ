@@ -1,4 +1,5 @@
 export * from './docker.ts';
+export * from './handoff-guards.ts';
 export * from './integration.ts';
 export * from './plan.ts';
 export * from './port-vars.ts';

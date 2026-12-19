@@ -83,6 +83,36 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
   },
+  '/p/:projectKey': {
+    title: 'Overview',
+    intro:
+      'How the project is going: the current phase and its progress, who is working on it now, what needs you and the cards that come next.',
+    controls: [
+      { name: 'Open Desk', text: 'Opens the Desk, where the questions and approvals that need you wait.' },
+      { name: 'Next up', text: 'The first cards that are not done yet. Click one to open it.' },
+    ],
+    article: 'board-and-cards',
+  },
+  '/p/:projectKey/stack': {
+    title: 'Stack and tools',
+    intro:
+      'What the project is built with, the tools on each computer that works on it, where its code lives and who is on its team. This tab only shows; nothing here changes the project.',
+    controls: [
+      { name: 'Built with', text: 'The languages and frameworks found in the repositories of the project.' },
+      { name: 'Team', text: 'Opens the team page, where you hire and manage agents.' },
+    ],
+    article: 'board-and-cards',
+  },
+  '/p/:projectKey/where-it-runs': {
+    title: 'Where it runs',
+    intro:
+      'Test copies run on your own computer, one per card. The test site is a shared address for people you invite. The live site comes later, when you choose to go live.',
+    controls: [
+      { name: 'Go live', text: 'Starts choosing where the live site runs. Nothing changes until you save.' },
+      { name: 'Test copies', text: 'Each running copy shows its card, when it stops and its address.' },
+    ],
+    article: 'board-and-cards',
+  },
   '/p/:projectKey/board': {
     title: 'Board',
     intro:
@@ -537,6 +567,46 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'board-and-cards#editing-a-card',
   },
+  '/new': {
+    title: 'A project from one sentence',
+    intro:
+      'Describe what you want in one sentence. Ada drafts the plan on your own computer, and you check and change it before anything is created.',
+    controls: [
+      {
+        name: 'Draft the plan',
+        text: 'Sends your sentence, or the starting point you picked, to Ada on your computer. If it is too vague, she asks a question that starts with "I need to know".',
+      },
+      {
+        name: 'Plan sections',
+        text: 'Built with, Code lives in, Team, Tools, Where it runs and First cards. Click a section to change it and again to save; a wrong name or key is refused with a message.',
+      },
+      {
+        name: 'Start the project',
+        text: 'Creates the project from the plan. Until then nothing is created, and the draft with your changes is kept when you leave or reload.',
+      },
+    ],
+    article: 'projects',
+  },
+  '/new/:jobId': {
+    title: 'Setting up your project',
+    intro:
+      'Start the project runs eight steps: the project, the code, the tools, the starter app, the first version, a test copy, the team and the first cards. Leave the page if you like; Home shows the progress.',
+    controls: [
+      {
+        name: 'Try again',
+        text: 'Runs a failed step again. When it works, the job carries on with the next step by itself.',
+      },
+      {
+        name: 'Skip',
+        text: 'Only the tools and the test copy can be skipped. Agents ask for a missing tool on your Desk when they need it.',
+      },
+      {
+        name: 'Ask Atlas to look',
+        text: 'Sends the failure to the DevOps engineer. You get a Desk note.',
+      },
+    ],
+    article: 'projects',
+  },
   '/projects': {
     title: 'Projects',
     intro:
@@ -629,6 +699,22 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'projects#creating-a-project',
+  },
+  '/team': {
+    title: 'Team',
+    intro:
+      'What each agent is doing now, what Ada suggests and whether your AI plan can carry more. Hire an agent with a role, a name and a project.',
+    controls: [
+      {
+        name: 'Hire',
+        text: 'Pick a role, a name and the project it works on. Under Model, effort, computer you can change the model, the effort and the computer; otherwise Ada picks them.',
+      },
+      {
+        name: 'Manage the team',
+        text: 'Open the full agent board: fire, pause, move, change roles and models, and hire from a pack.',
+      },
+    ],
+    article: 'agents#hiring',
   },
   '/agents': {
     title: 'Agents',
@@ -1055,6 +1141,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'budgets-and-costs#monthly-budgets',
   },
+  '/costs/benchmark': {
+    title: 'Builder benchmark',
+    intro:
+      'Compare builder models on finished cards by card size: time to done, cost, rework, first-pass review approval and test failures. Read only.',
+    controls: [
+      {
+        name: 'Filters',
+        text: 'Range (default the last 90 days, by when the card finished), project and risk tier.',
+      },
+      {
+        name: 'too few to compare',
+        text: 'A cell with fewer than 5 cards hides its values. Every value shows how many cards it rests on (n).',
+      },
+      {
+        name: 'Export CSV',
+        text: 'Download the same rows and n values as a spreadsheet.',
+      },
+    ],
+    article: 'budgets-and-costs#builder-benchmark',
+  },
   '/delivery/releases': {
     title: 'Releases',
     intro:
@@ -1171,6 +1277,18 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'workstations-and-installer#passkeys',
   },
+  '/ai/plans': {
+    title: 'What each plan allows',
+    intro:
+      'Each AI company has its own rules about using a personal plan for automated work. This page lists each company’s plans and how many agents each runs at once.',
+    controls: [
+      {
+        name: 'Agents at once',
+        text: 'How many agents the plan runs at once, from the table the platform administrator keeps.',
+      },
+    ],
+    article: 'ai-runtimes#agents-at-once',
+  },
   '/integrations': {
     title: 'Integrations',
     intro:
@@ -1196,7 +1314,31 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     article: 'integrations',
   },
   '/settings': {
-    title: 'Settings',
+    title: 'Is everything working?',
+    intro:
+      'One list of what your team depends on, for the whole organization, from the checks each computer runs: computers, AI account, code hosting, tools, phone and watch, and the approval passkey.',
+    controls: [
+      {
+        name: 'Check again',
+        text: 'Asks every online computer you look after to run its checks now. At most once a minute per computer.',
+      },
+      {
+        name: 'Fix',
+        text: 'Each line that is not green has one button: it fixes the problem or opens the page where it is fixed. Green lines only open their section.',
+      },
+      {
+        name: 'Offline computer',
+        text: 'A computer that stopped answering gets its own line with what waits for it. Fix opens Computers, where you can try to reconnect it or move its work.',
+      },
+      {
+        name: 'Sections',
+        text: 'Computers, AI accounts, Code hosting, Tools, Phones and watches and Organization. Your account holds your personal preferences, More pages every page that left the sidebar.',
+      },
+    ],
+    article: 'getting-started#your-settings',
+  },
+  '/settings/account': {
+    title: 'Your account',
     intro:
       'Your personal preferences: picture, expert mode for code changes, the weekly blog digest, time zone and two-factor login.',
     controls: [
@@ -1257,6 +1399,72 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'ledger-and-vaults#vaults',
+  },
+  '/settings/tools': {
+    title: 'Tools',
+    intro:
+      'What is installed for your agents on each computer, and who may install more. Tools are installed inside the agents’ private space, not on your own account. You do not install anything yourself.',
+    controls: [
+      {
+        name: 'When an agent needs a tool',
+        text: 'Install from the trusted list and ask for anything else (recommended), always ask, or never install. Owners and Admins change it; a computer set to Strict asks for every tool whatever you choose here.',
+      },
+      {
+        name: 'Waiting for you',
+        text: 'A tool an agent asked for. Decide opens the request on your Desk.',
+      },
+      {
+        name: 'Installed on a computer',
+        text: 'Each tool with its version and the projects that use it. A tool that did not download says why and what to do.',
+      },
+    ],
+    article: 'tools',
+  },
+  '/settings/devices': {
+    title: 'Phones and watches',
+    intro: 'Where decisions reach you, and what each device may decide.',
+    controls: [
+      {
+        name: 'Your devices',
+        text: 'Each phone, computer and watch your notifications reach, with what it may decide: Passkey · may decide everything (a computer with your passkey), Passkey for sign-in · routine decisions only (a phone added by scanning a code), or No passkey · routine decisions only. Remove stops notifications to that device.',
+      },
+      {
+        name: 'What your wrist may decide',
+        text: 'Routine decisions (on unless you change it) puts answer buttons on routine items. Nothing: just tell me leaves only Review, which opens the item. Anything that needs your passkey is never decided from a notification.',
+      },
+      {
+        name: 'Quiet hours',
+        text: 'Hold routine decisions between the times you set, in your own time zone. They reach you when the quiet hours end; anything blocking a release still comes through.',
+      },
+      {
+        name: 'Send a test',
+        text: 'A test notification to one device or all of them, with the buttons your setting allows. Its buttons only open this page.',
+      },
+      {
+        name: 'Add a device',
+        text: 'Shows a code to scan with your phone. It opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. The code works once and for five minutes.',
+      },
+    ],
+    article: 'phones-and-watches',
+  },
+  '/start/devices': {
+    title: 'Decide from your phone and your wrist',
+    intro: 'The team stops only when a decision is yours. Answer it wherever you are and they carry on.',
+    controls: [
+      {
+        name: '1. Scan with your phone',
+        text: 'Opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications. An expired or used code can be replaced with Show a new code.',
+      },
+      {
+        name: '2. Approve from your watch',
+        text: 'Wear OS and Galaxy Watch get buttons on your wrist (Turn on); Apple Watch shows each decision and a tap opens it on your iPhone.',
+      },
+      {
+        name: 'What your wrist may decide',
+        text: 'Routine decisions, or Nothing: just tell me.',
+      },
+    ],
+    article: 'phones-and-watches',
   },
   '/settings/capabilities': {
     title: 'Capabilities',
@@ -1443,6 +1651,42 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'organizations-and-roles#roles',
   },
+  '/home': {
+    title: 'Home',
+    intro:
+      'Your starting point: the day, the "Finish setting up" card while the organization is being set up, and your projects.',
+    controls: [
+      {
+        name: 'Finish setting up',
+        text: 'How many of the four setup steps are done. Continue opens the setup page; the card goes away once the four are done.',
+      },
+      {
+        name: 'Start your first project',
+        text: 'Shown while there is no project yet (Owners and Admins): opens the new project form.',
+      },
+    ],
+    article: 'getting-started#get-started',
+  },
+  '/start': {
+    title: 'Setup',
+    intro:
+      'Four steps to a working team: connect this computer, sign in to your AI, connect your code and start your first project. It remembers where you stopped.',
+    controls: [
+      {
+        name: 'Step rows',
+        text: 'Each row opens the screen that completes the step. A finished step shows Done with what was set up; Waiting means it is under way, Failed says what to do.',
+      },
+      {
+        name: 'Add your phone and watch',
+        text: 'Optional: approve from your phone or wrist. It never holds the setup up.',
+      },
+      {
+        name: 'Go to Home',
+        text: 'Shown once the four steps are done.',
+      },
+    ],
+    article: 'getting-started#get-started',
+  },
   '/desk': {
     title: 'Your desk',
     intro:
@@ -1542,7 +1786,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Restore button',
-        text: 'Under Answered and closed: put a dismissed item back on the desk.',
+        text: 'In History: put a dismissed item back on the desk.',
       },
       {
         name: 'Approve/Reject buttons',
@@ -1553,8 +1797,12 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'For alerts and notices, acknowledge that you have seen them.',
       },
       {
-        name: 'Answered and closed',
-        text: 'Show closed items and their answers. Useful to review recent decisions or find a previous answer.',
+        name: 'History',
+        text: 'What you decided, newest first: the decision, who asked, who decided, when and the device it was made on.',
+      },
+      {
+        name: 'Previous and Next',
+        text: 'Move through the open items one at a time. After you act on an item the next one opens.',
       },
     ],
     article: 'desk#answering',
@@ -1577,8 +1825,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'A spoken tutorial of under three minutes, from an empty organization to a team at work, with captions (CC). Each chapter under the video jumps to that part. The same video is the first step of the guided tour.',
       },
       {
-        name: 'Get started checklist',
-        text: 'Shows how far your organization is set up (project, repository, workstation, team, business analyst). Open it, or bring it back if you hid it.',
+        name: 'Finish setting up',
+        text: 'Shows how many of the four setup steps (this computer, your AI, your code, your first project) are done, while any is left. Continue opens the setup page.',
       },
       {
         name: 'Blog tab',
@@ -2184,6 +2432,19 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'workstations-and-installer#runner-updates',
+  },
+  '/platform/ai-plans': {
+    title: 'AI plans',
+    intro:
+      'How many agents each AI plan runs at once. Users see these numbers on the AI screen, the Team page and the project plan.',
+    controls: [
+      {
+        name: 'Agents at once',
+        text: 'A whole number from 1 to 50 per plan. Save applies it everywhere after a refresh.',
+      },
+      { name: 'Reset to default', text: 'Puts the number back to the one that ships with the release.' },
+    ],
+    article: 'ai-runtimes#agents-at-once',
   },
   '/platform/security': {
     title: 'Security',

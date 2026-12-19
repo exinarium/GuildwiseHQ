@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { ATTACHMENT_KINDS, attachmentExtension } from '../attachments/index.ts';
+import { scanReportForSecrets } from '../investigation/index.ts';
 
 /**
  * Documents (docs/design/discovery-boardroom-registry.md): briefs, PRDs, minutes and session logs held on the server
@@ -104,6 +106,49 @@ export function documentFileVaultPath(slug: string, ext: string, projectFolder?:
     : `org/docs/files/${slug}.${ext}`;
 }
 
+/** A document filed by a shift waits for a person's approval (`awaiting`) before it is written to the vault. */
+export const DOCUMENT_APPROVAL_STATES = ['awaiting', 'approved', 'rejected'] as const;
+export const DocumentApprovalSchema = z.enum(DOCUMENT_APPROVAL_STATES);
+export type DocumentApproval = z.infer<typeof DocumentApprovalSchema>;
+
+/** Whether the vault may get a copy: no approval step, or approved. */
+export const documentMayPublish = (approval: DocumentApproval | null | undefined): boolean =>
+  approval == null || approval === 'approved';
+
+/**
+ * The vault paths of a document: the Markdown (or the sidecar stub of a file), the original file, and the file's path
+ * relative to the Markdown (the sidecar's `file:` line). A document adopted from the vault keeps the paths it was found at.
+ */
+export function documentPaths(
+  d: {
+    slug: string;
+    ext?: string | null | undefined;
+    vaultPathFixed?: string | null | undefined;
+    fileVaultPathFixed?: string | null | undefined;
+  },
+  projectFolder?: string | null,
+): { path: string; filePath: string | null; fileRel: string | null } {
+  const path = d.vaultPathFixed ?? documentVaultPath(d.slug, projectFolder);
+  if (!d.ext) return { path, filePath: null, fileRel: null };
+  const filePath = d.fileVaultPathFixed ?? documentFileVaultPath(d.slug, d.ext, projectFolder);
+  return { path, filePath, fileRel: relativeVaultPath(path, filePath) };
+}
+
+/** `to` relative to the folder of `from` (both vault paths with `/`). */
+export function relativeVaultPath(from: string, to: string): string {
+  const a = from.split('/').slice(0, -1);
+  const b = to.split('/');
+  let i = 0;
+  while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
+  return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/');
+}
+
+/** The text without a leading front matter block (`---` ... `---`); the text as it is when it has none. */
+export function stripFrontMatter(text: string): string {
+  const m = /^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(text);
+  return m ? text.slice(m[0].length).replace(/^(\r?\n)+/, '') : text;
+}
+
 /** The markdown file written to the vault: a short frontmatter block (for traceability) and the content. */
 export function renderDocumentFile(d: {
   id: string;
@@ -118,6 +163,10 @@ export function renderDocumentFile(d: {
   tags?: readonly string[] | undefined;
   /** An uploaded file document: where its original sits (relative to the sidecar) and its name. */
   file?: { path: string; name: string } | undefined;
+  /** Provenance lines, written only when set (a filed or adopted document). */
+  filedBy?: string | undefined;
+  card?: string | undefined;
+  approvedBy?: string | undefined;
 }): string {
   const head = [
     '---',
@@ -130,6 +179,9 @@ export function renderDocumentFile(d: {
     ...(d.sourceThreadIds?.length ? [`sessions: [${d.sourceThreadIds.join(', ')}]`] : []),
     ...(d.tags?.length ? [`tags: [${d.tags.map((t) => JSON.stringify(t)).join(', ')}]`] : []),
     ...(d.file ? [`file: ${JSON.stringify(d.file.path)}`, `file_name: ${JSON.stringify(d.file.name)}`] : []),
+    ...(d.filedBy ? [`filed_by: ${JSON.stringify(d.filedBy)}`] : []),
+    ...(d.card ? [`card: ${JSON.stringify(d.card)}`] : []),
+    ...(d.approvedBy ? [`approved_by: ${JSON.stringify(d.approvedBy)}`] : []),
     '---',
     '',
   ].join('\n');
@@ -193,6 +245,8 @@ export const ListDocumentsQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
   /** Comma-separated tags: the document must carry all of them. */
   tags: z.string().max(1000).optional(),
+  /** Only documents in this approval state (filed by a shift). */
+  approval: DocumentApprovalSchema.optional(),
 });
 export type ListDocumentsQuery = z.infer<typeof ListDocumentsQuerySchema>;
 
@@ -230,8 +284,92 @@ export const DocumentDtoSchema = z.object({
   tags: z.array(z.string()).optional(),
   /** Present only for an uploaded file. */
   file: DocumentFileDtoSchema.optional(),
+  /** The fields below are present only when set: an authored or uploaded document's response is what it always was. */
+  origin: z.enum(['agent', 'adopted']).optional(),
+  filedBy: z
+    .object({
+      kind: z.literal('agent'),
+      agentId: z.uuid(),
+      name: z.string(),
+      shiftId: z.uuid().nullable(),
+      /** Filed by Ada: from her chat or a background shift. */
+      via: z.enum(['ceo_chat', 'ceo_shift']).optional(),
+    })
+    .optional(),
+  card: z.object({ id: z.uuid(), ref: z.string() }).optional(),
+  approval: z
+    .object({
+      state: DocumentApprovalSchema,
+      by: z.object({ kind: z.enum(['user', 'agent']), id: z.uuid(), name: z.string().nullable() }).optional(),
+      at: z.iso.datetime().optional(),
+      reason: z.string().optional(),
+      /** Ada decided it under policy decide: the action the owner's Undo takes back. */
+      ceoActionId: z.uuid().optional(),
+    })
+    .optional(),
+  /** Ada's recommendation on a document waiting for approval (policy recommend). */
+  ceoRecommendation: z
+    .object({
+      verdict: z.enum(['approve', 'reject']),
+      why: z.string(),
+      confidence: z.number(),
+      agentName: z.string().nullable(),
+      at: z.iso.datetime(),
+    })
+    .optional(),
+  /** The owner took Ada's decision back: only the owner decides this document now. */
+  ownerDecides: z.literal(true).optional(),
 });
 export type DocumentDto = z.infer<typeof DocumentDtoSchema>;
+
+export const ApproveDocumentRequestSchema = z.object({ note: z.string().max(500).optional() });
+export type ApproveDocumentRequest = z.infer<typeof ApproveDocumentRequestSchema>;
+
+export const RejectDocumentRequestSchema = z.object({ reason: z.string().trim().min(1).max(500) });
+export type RejectDocumentRequest = z.infer<typeof RejectDocumentRequestSchema>;
+
+/** `doc.file.begin` (the runner asks for an upload ticket for `aom doc file`). */
+export const DocFileParamsSchema = z.object({
+  name: z.string().min(1).max(500),
+  size: z.number().int().min(1),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  title: z.string().trim().min(1).max(200),
+  tags: z.array(z.string().max(80)).max(DOCUMENT_MAX_TAGS).default([]),
+  card: z.string().trim().min(1).max(40).optional(),
+});
+export type DocFileParams = z.infer<typeof DocFileParamsSchema>;
+
+/** The answer to `PUT /api/runner/document-uploads/:id` for a filed document. */
+export const DocFiledDtoSchema = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  state: DocumentApprovalSchema,
+  url: z.string(),
+  cardRef: z.string(),
+  existing: z.boolean().optional(),
+});
+export type DocFiledDto = z.infer<typeof DocFiledDtoSchema>;
+
+/**
+ * The text a secret check reads in a filed file: the UTF-8 text of an attachment type that is text, the printable
+ * (latin1) bytes of any other. The bytes themselves are never changed. One rule for the runner and the server.
+ */
+export function documentSecretText(name: string, bytes: Uint8Array): string {
+  if (ATTACHMENT_KINDS[attachmentExtension(name)]?.text) return new TextDecoder('utf-8').decode(bytes);
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192)
+    out += String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.length)));
+  return out;
+}
+
+/** The labels of what looks like a secret in a filed file (its text, see `documentSecretText`) and its title or tags. */
+export function documentSecretLabels(
+  name: string,
+  bytes: Uint8Array,
+  extra: readonly string[] = [],
+): string[] {
+  return [...new Set(scanReportForSecrets([documentSecretText(name, bytes), ...extra].join('\n')))];
+}
 
 export const DocumentVersionDtoSchema = z.object({
   id: z.uuid(),

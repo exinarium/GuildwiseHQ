@@ -2,9 +2,15 @@ packages:
   - packages/*
   - apps/*
   - e2e
+  - benchmarks/*
 
 allowBuilds:
   esbuild: true
+  # The desktop app (apps/desktop) runs Electron; from Electron 42 the binary downloads on first run, not in an
+  # install script, so this only allows a future install script.
+  electron: true
+  # electron-builder pulls in electron-winstaller for the Squirrel.Windows target; the app builds NSIS only, so its 7-Zip setup script is not needed.
+  electron-winstaller: false
   # ssh2 (cloud workstations over SSH) works in pure JavaScript; its optional native add-ons are not built.
   ssh2: false
   cpu-features: false
@@ -34,3 +40,20 @@ overrides:
   'parse5-parser-stream>parse5': '^8.1.0'
   'glob@>=14 <14.0.6': '^14.0.6'
   'minimatch@>=11 <11.0.8': '^11.0.8'
+  # electron-builder 26 asks for semver ~7.7.3; 7.8.6 has the range-parsing ReDoS fix.
+  'semver@>=7 <7.8.6': '^7.8.6'
+  # minimatch has no fix before 11.0.8; app-builder-lib uses only the Minimatch class, which 11 keeps.
+  'minimatch@>=7 <11': '^11.0.8'
+  # tar has no fix before 8.0.2; app-builder-lib calls only create() and extract() with options tar 8 keeps.
+  'tar@<8.0.2': '^8.0.2'
+  # node-gyp 12 pipes into tar 7's stream API; 13 is the release written for tar 8.
+  '@electron/rebuild>node-gyp': '^13.2.0'
+  # glob has no fix before 14.0.6, and asar 3 cannot use glob 14; app-builder-lib loads asar 4 and universal 3 with
+  # dynamic import, through the same functions.
+  '@electron/asar@<4': '^4.3.4'
+  '@electron/universal@<3': '^3.0.6'
+  # rimraf 2 (temp, under the unused Squirrel target) only calls glob.hasMagic and glob for magic patterns.
+  'rimraf@<3>glob': '^14.0.6'
+  # npm-run-path 6 (under execa 10) asks for unicorn-magic ^0.3.0, whose exports have only `import` targets: a runner
+  # script that tsx loads as CommonJS fails with ERR_PACKAGE_PATH_NOT_EXPORTED. 0.4.1 has the same code with `default` targets.
+  'npm-run-path>unicorn-magic': '^0.4.1'

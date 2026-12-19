@@ -16,6 +16,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { agentScope } from '../commands/agents.ts';
 import { cardMessage, orgScope, userActor } from '../commands/common.ts';
+import { unpublishDocument, vaultRemovalPossible } from '../commands/documents.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -337,6 +338,7 @@ export async function undoCeoAction(
   };
   let kind: 'inverse' | 'compensating' = inv.kind;
   let message = inv.label || 'Undone.';
+  let withdrawn: string | undefined;
   const audit = (): AppendInput => ({
     streamId: streamId.ceo(orgId),
     event: { type: 'CeoActionUndone', payload: { actionId, orgId, by: user.id, kind } },
@@ -436,11 +438,64 @@ export async function undoCeoAction(
           });
           message = 'Work had already started: a correction was posted on the cards and on your desk.';
         }
+      } else if (inv.action === 'unapprove-doc' || inv.action === 'unreject-doc') {
+        const d = await one(tx, 'SELECT * FROM documents WHERE id=$1 AND org_id=$2 FOR UPDATE', [
+          inv.params.doc,
+          orgId,
+        ]);
+        if (!d) throw conflict('stale', 'cannot undo: the document is gone');
+        if (d.approval_ceo_action_id !== actionId)
+          throw conflict('stale', 'cannot undo: the document was decided again since');
+        const scope = d.project_id
+          ? { orgId, projectId: d.project_id as string, audience: 'project' as const }
+          : orgScope(orgId);
+        if (inv.action === 'unapprove-doc') {
+          if (
+            d.approval !== 'approved' ||
+            d.status !== 'approved' ||
+            d.approved_version !== inv.params.version
+          )
+            throw conflict('stale', `cannot undo: the document is ${d.approval ?? d.status} now`);
+          if (!(await vaultRemovalPossible(tx, d)))
+            throw conflict(
+              'runner_too_old',
+              'cannot undo: the workstation that writes this vault must be updated to remove files',
+            );
+          events.push({
+            streamId: streamId.document(d.id),
+            event: {
+              type: 'DocumentCeoApprovalUndone' as const,
+              payload: { docId: d.id, actionId, by: user.id, version: d.approved_version },
+            },
+            actor: userActor(user.id),
+            scope,
+          });
+          withdrawn = d.id as string;
+          message = 'The document is out of the vault and waits for your approval again.';
+        } else {
+          if (d.approval !== 'rejected')
+            throw conflict('stale', `cannot undo: the document is ${d.approval ?? d.status} now`);
+          events.push({
+            streamId: streamId.document(d.id),
+            event: {
+              type: 'DocumentCeoRejectionUndone' as const,
+              payload: { docId: d.id, actionId, by: user.id },
+            },
+            actor: userActor(user.id),
+            scope,
+          });
+          message = 'The document waits for your approval again.';
+        }
       } else throw conflict('not_reversible', `no undo for ${inv.action}`);
       events.push(audit());
       await ctx.store.append(events, { tx });
     });
   }
+  // The database said so first; the vault copy follows (retried by the scheduler while no workstation takes it).
+  if (withdrawn)
+    await unpublishDocument(ctx, withdrawn).catch((err) =>
+      ctx.log.warn({ err, docId: withdrawn }, 'document vault removal failed'),
+    );
   ctx.services.dispatcher.trigger();
   const { onUndo } = await import('./learning.ts');
   await onUndo(ctx, orgId, user.id, a as Row).catch((err) =>

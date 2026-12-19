@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "6a2c133286f6e9e2cc3b9c621074945f0af8a38c",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 14001,
+  "summary": "Adds a failed sign-in counter that sets a 15-minute lock at 5 failures. Nothing in the diff or in `users.ts` calls it. The test doesn't check that a lock is applied.",
+  "findings": [
+    {
+      "path": "src/accounts/users.ts",
+      "line": 15,
+      "severity": "medium",
+      "title": "Counter keeps incrementing and re-extends the lock while locked",
+      "body": "`recordFailedSignIn` doesn't check `isLocked`. Every failed attempt at or after 5, including attempts made while the account is already locked, pushes `lockedUntil` out by another 15 minutes. An attacker can keep a victim locked out indefinitely. Also, after the lock expires `failedSignIns` is still at 5 or more, so the first wrong password locks the account again. Reset the counter when the lock expires, or ignore failures while locked.",
+      "anchored": true
+    },
+    {
+      "path": "src/accounts/users.ts",
+      "line": 15,
+      "severity": "medium",
+      "title": "Lockout is not wired into the sign-in flow",
+      "body": "The new function is never called from the sign-in path, and `isLocked` is not checked before password verification. As it stands, the PR doesn't lock any account. Also, the read-modify-write on a `User` object is not atomic, so concurrent failed attempts can lose increments and exceed the limit. Persist the count with an atomic update.",
+      "anchored": true
+    },
+    {
+      "path": "test/accounts.test.ts",
+      "line": 30,
+      "severity": "medium",
+      "title": "Test doesn't verify locking",
+      "body": "The new test only asserts `failedSignIns === 5`. It never asserts that `lockedUntil` is set after the 5th failure, that it isn't set after 4, or that the lock lasts 15 minutes. Add tests for the threshold boundary (4 vs 5), the lock duration, and what happens on further failures while locked.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 19,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 1114,
+    "cacheReadTokens": 95051,
+    "cacheWriteTokens": 12322,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0699491
+  }
+}

@@ -131,6 +131,7 @@ All optional. The defaults below are what a server without the variable does.
 | `AOM_TRUST_PROXY` | loopback only (the Compose file sets `loopback,uniquelocal`) | Which proxies may set `X-Forwarded-For`, and so the client address every per-address limit uses. See [Running behind a reverse proxy](#running-behind-a-reverse-proxy). |
 | `AOM_MAX_SHIFTS_PER_WORKSTATION` | `16` | Platform ceiling on shifts per workstation (`0` means no ceiling). |
 | `AOM_DATA_MIGRATIONS` | on | Set to `false` to skip data migrations on boot. |
+| `AOM_DESKTOP_RELEASE_DIR` | `desktop/` in the runner release directory | Where the server reads the Guildwise desktop app release it offers (section 10, "Desktop app downloads"). |
 
 Set these only for development or tests, never in production: `AOM_TEST_CLOCK`, `AOM_MOCK_UI`, `AOM_ALLOW_LOCAL_REMOTES`, `AOM_NO_LEAN_TEAM` (does not register the lean team workflow, code v6).
 
@@ -354,6 +355,24 @@ trusting every hop. At startup the log has a `trusted proxy` line that shows wha
 
 If every visitor seems to share one address (limits trigger for everyone, the logs show only the proxy's address), the
 proxy is not trusted: set `AOM_TRUST_PROXY` to its address or network.
+
+### Test copy addresses
+
+Owner-only web addresses for a running copy (the starter app of a new project, and a card's test copy) are served by the Guildwise server on a **separate domain** and relayed to the copy on the owner's computer. It is off until you set `AOM_COPY_DOMAIN`; without it copies still run, and the address shows "This Guildwise server has no address for test copies yet".
+
+| Variable | Meaning |
+| --- | --- |
+| `AOM_COPY_DOMAIN` | The domain copies are served on, for example `guildwise.run`. Each copy gets one label under it (`paw-12-sams-pc-7xq2.guildwise.run`). |
+| `AOM_COPY_PORT` | The port of the copy listener (default 4601), separate from the app's. Put your reverse proxy in front of it for `*.<domain>`. |
+| `AOM_COPY_SCHEME` | `https` (default). `http` is accepted only for a `.localhost` domain (local development). |
+| `AOM_COPY_MAX_PIPES` | Most connections to computers at once (default 256); over it a copy answers 503 and retries. |
+
+- **A domain of its own.** Copies are code the team wrote; they must not share cookies with the app. The server refuses to start when `AOM_COPY_DOMAIN` is the app's host, a parent or child of it, or shares its last two labels. Use a different registrable domain.
+- **DNS:** a wildcard record `*.<domain>` to the server.
+- **TLS, option 1:** a wildcard certificate for `*.<domain>` (DNS-01). It keeps copy names out of the public Certificate Transparency logs.
+- **TLS, option 2:** on-demand certificates (for example Caddy `on_demand_tls`). Simpler, but every copy host name appears in public logs.
+- **Proxy:** send `*.<domain>` to `AOM_COPY_PORT` and leave the app's site as it is. Keep WebSocket upgrades on (live reload). The default `deploy/Caddyfile` is not changed; add a site block such as `*.guildwise.run { reverse_proxy app:4601 }`.
+- **Who can open an address:** the organization's owner, signed in to Guildwise, checked on every request. The runner needs the `copy-address:1` capability (this version of the Guildwise app); older apps show "too old to give the test copy an address".
 
 ## 8. Upgrades
 
@@ -679,6 +698,18 @@ defaults for analytics only (`analytics_storage` granted; `ad_storage`, `ad_user
 denied), turns Google signals and ad personalisation off, reports the page address without its query (only `utm_*`
 parameters are kept) and sends one page view. Blog and release pages may be cached for up to 5 minutes, so a change can
 take that long to reach a visitor who already has the page.
+
+### Desktop app downloads
+
+The **Add a workstation** page offers the Guildwise app when the server has a desktop release in
+`AOM_DESKTOP_RELEASE_DIR` (default: `desktop/` in the runner release directory). Put the files of one release there:
+`desktop-manifest.json`, `desktop-manifest.json.minisig` and every file the manifest lists, from the GitHub release
+`desktop-v<version>`. The server checks the signature with the runner release key (`AOM_RUNNER_RELEASE_PUBKEY` in
+own-key mode) and every file's size and sha256; when any check fails it offers no desktop app at all, logs
+`desktop app release does not verify; none is offered` with the reason, and `GET /api/platform/runner-updates` returns
+it under `desktop.reason` (`no_trusted_key`, `bad_signature`, `bad_manifest`, `missing_file` or `bad_file`). Mount the directory read-only into the app container. A hand-made `latest.json` in the same
+directory (no `desktop-manifest.json`) is offered as an unsigned **test build** for download only; installed apps never
+update from it. Pausing runner updates pauses the app's updates too.
 
 ## 11. Operations
 

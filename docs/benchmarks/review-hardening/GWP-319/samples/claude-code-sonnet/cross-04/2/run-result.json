@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "2021d7cc0174f5be71f417820650f8d00c1adb7a",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 11912,
+  "summary": "Changes `allocate` to give leftover cents to the largest remainders instead of the first parts, and adds a test for it. The implementation sorts the shares in place, so the result no longer follows the order of the weights.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 46,
+      "severity": "high",
+      "title": "Sorting shares in place scrambles the output order",
+      "body": "`shares.sort(...)` reorders the array that is later returned with `shares.map(s => s.part)`. The function still promises one entry per weight, in the order of the weights, but the result now comes back in remainder order. For example, `allocate(5, [2, 1])` has exact shares 3.33 and 1.67. The second share has the larger remainder, so it sorts first and the result is `[2, 3]` instead of `[3, 2]`. Callers would assign money to the wrong recipients. The new test `allocate(5, [1, 2])` passes only because the weights are already in that order. Keep each share's original index (or sort an index array) and write the extra cent back to the right position. Add a test with descending weights.",
+      "anchored": true
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 39,
+      "severity": "low",
+      "title": "Remainders come from floating-point division",
+      "body": "`exact - Math.floor(exact)` is computed from `(totalCents * w) / totalWeight`. Mathematically equal remainders can differ by floating-point error, so the tie-break is arbitrary and `Math.floor` can be off by one near integers. Prefer integer arithmetic: `Math.floor(totalCents * w / totalWeight)` with remainder `(totalCents * w) % totalWeight`, if the values are integers. Also break ties by original index.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 24,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 1039,
+    "cacheReadTokens": 41291,
+    "cacheWriteTokens": 11648,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0611191
+  }
+}

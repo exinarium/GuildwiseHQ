@@ -8,6 +8,7 @@ import {
   type IntegrationCommandResult,
   type IntegrationConnectPayload,
   type IntegrationInputPayload,
+  type IntegrationInstallPayload,
   type IntegrationKindId,
   type IntegrationRequestPayload,
   type IntegrationSessionMsg,
@@ -222,6 +223,8 @@ export class IntegrationService {
           return await this.test(CommandPayloadSchemas['integration.test'].parse(payload));
         case 'integration.remove':
           return await this.remove(CommandPayloadSchemas['integration.remove'].parse(payload));
+        case 'integration.install':
+          return await this.install(CommandPayloadSchemas['integration.install'].parse(payload));
         default:
           return { error: 'This command is not supported by this runner version.', code: 'unsupported' };
       }
@@ -484,6 +487,23 @@ export class IntegrationService {
       return refused;
     }
     const out = await adapter.remove(p.instance);
+    const result = this.done(entry, out);
+    void this.report(true);
+    return result;
+  }
+
+  /** Installs a missing AI runtime for the runner user (it changes the machine: the same policy as a machine login). */
+  private async install(p: IntegrationInstallPayload): Promise<IntegrationCommandResult> {
+    const entry = { kind: p.kind, instance: '', op: 'install' as const, via: 'web' as const };
+    const adapter = this.adapterFor(p.kind);
+    if (!adapter?.install)
+      return this.done(entry, { error: 'This runner cannot install it from the app.', code: 'unsupported' });
+    const refused = this.refusal(true);
+    if (refused) {
+      this.audit.write({ ...entry, result: 'refused', detail: refused.code ?? '' });
+      return refused;
+    }
+    const out = await adapter.install();
     const result = this.done(entry, out);
     void this.report(true);
     return result;

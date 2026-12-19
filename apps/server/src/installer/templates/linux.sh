@@ -12,7 +12,7 @@ FALLBACK_LAUNCHER=""
 detect_system() {
   [ "$(uname -s)" = Linux ] || die "This installer is for Linux. Your system reports $(uname -s)." "Pick your system on the Add a workstation page."
   case "$(uname -m)" in x86_64|aarch64|arm64) ;; *) die "Unsupported processor type: $(uname -m)." "The runner supports 64-bit Intel/AMD and ARM computers." ;; esac
-  if [ "$(id -u)" -eq 0 ] && [ "${GUILDWISE_ALLOW_ROOT:-}" != 1 ]; then
+  if [ "$(id -u)" -eq 0 ] && [ "${GUILDWISE_ALLOW_ROOT:-}" != 1 ] && [ "${OPT_APP}" != 1 ]; then
     die "Run this as your normal user, not as root (agents should never run with full system rights)." "Open a normal terminal (no sudo in front) and run the command again."
   fi
   if [ "$(id -u)" -eq 0 ]; then SUDO=""
@@ -347,12 +347,13 @@ install_service() {
 main() {
   parse_flags "$@"
   if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
-  STEP_TOTAL=16
+  STEP_TOTAL=18
   say "${C_BOLD}${APP_NAME}: set up this computer as a workstation${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "linux"
 
   step "Checking this computer"; detect_system
+  link_preflight
   step "Looking for an older runner"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
   step "Installing the baseline"; install_baseline
@@ -362,9 +363,11 @@ main() {
   step "Installing the runner"; place_runner_release
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
+  step "Installing GitHub's sign-in tool"; install_gh
   step "Installing the PDF renderer"; install_pdf_renderer
   step "Choosing your code folder"; add_repo_folders
-  step "Signing in to Claude"; sign_in_to_claude
+  step "Sign in to your AI"; sign_in_to_claude
+  step "Connect your code"; connect_code
   step "Setting local permissions"; set_local_permissions
   step "Starting the runner and checking everything"
   install_service
@@ -372,10 +375,14 @@ main() {
   else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
+  app_finish
   step "Preparing your projects"
-  if [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
+  # an app install: the app lists and fixes the failing checks and follows the projects itself
+  if app_install; then note "Skipped: the Guildwise app follows them."
+  elif [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
   else note "Skipped: fix the failed checks above first."; fi
   summary
+  app_install && exit 0
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
   [ "${PROJECTS_STATE}" != missing ] || exit 2
 }

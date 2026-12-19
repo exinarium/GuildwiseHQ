@@ -8,7 +8,7 @@ Day-to-day problems: offline workstations, missing handoffs, vault conflicts, mi
 - Every card of a project is waiting: Before agents build on a workstation, its DevOps engineer installs the tools and packages the project needs. Until that is done, every agent card of the project waits and says why.…
 - A cloud workstation needs attention: A Codespace that cannot start (credits or spending limit used up on GitHub) shows Needs attention and leaves a notice on your desk. Fix it on GitHub and press Wake. See Cloud workstations.
 - Cards wait in Design with no architect hired: A project has Investigate & design before build turned on in the Architect settings, but you haven't hired an architect yet. Cards move into the Design stage and wait because nobody can claim it.
-- Main branch merge was skipped or conflicted: When your repository has a main branch and a different working branch, the runner tries to merge the latest main into the working branch before a card's work starts (on by default). In the project's Architect settings, Merge the latest main branch first controls this.
+- Main branch merge was skipped or conflicted: When your repository has a main branch and a different working branch, the runner tries to merge the latest main into the working branch before a card's work starts (on by default).
 - A workflow variant is waiting for approval: You submitted a project variant (custom steps added to Code or another workflow for one project) and it is waiting on your desk.
 - An agent says the work is out of scope: The agent reported work outside the scope of its role. Check:
 - Git host says "Token refused": The badge on the Workstations page shows Token refused for a git host where you expected to be connected.
@@ -16,7 +16,7 @@ Day-to-day problems: offline workstations, missing handoffs, vault conflicts, mi
 - Runner update rolled back: The runner tried to update to a new version but rolled back automatically because the new version did not connect within a few minutes. The label on the runner shows Update rolled back.
 - Working branch could not be created or pushed: A card shows Last attempt failed: working branch 'X' could not be created or pushed or names a reason like "protected repository".
 - An agent says it cannot read a repository: In a chat or on a card, the agent says it cannot find or read a code repository (for example to compare two or look up how something is used elsewhere).
-- A project says "Paused until ...": The Claude subscription behind the project reached its session or weekly usage limit. Nothing is broken: cards wait in their queue without penalty and work continues by itself when the limit resets (shown on the board and the project page, in your time zone).…
+- A project says "Paused until ...": The Claude subscription behind the project reached its session or weekly usage limit.
 - The runner will not start (exit 78): The runner refused to start (exit code 78); the workstation page shows why.
 - "Reinstall required": The server has Only signed runners on, and this workstation's runner is unsigned or older than Guildwise 1.10.0.
 - "Too many attempts": Your account or address is locked after wrong answers (429 too_many_attempts).

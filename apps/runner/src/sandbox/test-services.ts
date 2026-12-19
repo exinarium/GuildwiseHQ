@@ -306,6 +306,8 @@ export interface CheckServiceInput {
   platform: NodeJS.Platform;
   /** Ports the runner itself owns: its local HTTP port and every port of a run environment. Never bridged. */
   runnerPorts: ReadonlySet<number>;
+  /** A tester's handoff runs guard tests (GWP-323): its unit launches get the services too. */
+  testerGuards?: boolean;
 }
 
 /**
@@ -316,7 +318,8 @@ export interface CheckServiceInput {
 export function decideCheckServices(i: CheckServiceInput): TestServiceDecision[] {
   const services = i.services ?? [];
   if (services.length === 0) return [];
-  if (i.kind !== 'card' || i.isDevops || i.roleKey !== 'builder') return [];
+  if (i.kind !== 'card' || i.isDevops) return [];
+  if (i.roleKey !== 'builder' && !(i.roleKey === 'tester' && i.testerGuards)) return [];
   return services.map((s) => decideServiceRoute(s, i.platform, i.runnerPorts));
 }
 

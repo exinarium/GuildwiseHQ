@@ -23,6 +23,7 @@ import { canonicalJson, sha256Hex } from '../policy/deploy-pin.ts';
 import { actionHash, type HeldAction } from '../policy/held.ts';
 import { allowScriptsHint, planInstall } from '../policy/installs.ts';
 import { redact } from '../secrets/redact.ts';
+import type { EnsureCtx, ToolManager } from '../toolbox/manager.ts';
 import { detectStacks, viewOf } from './detect.ts';
 import {
   type DotnetSelection,
@@ -151,6 +152,11 @@ export interface EnsureDeps {
    * user install runs, and each tool says so. Default true.
    */
   allowInstalls?: boolean;
+  /**
+   * The tool manager and what it needs to decide (the organization's policy and the project). Absent (an older server
+   * sent no policy, or no manager): a tool is installed exactly as before.
+   */
+  toolManager?: { manager: ToolManager; ctx: EnsureCtx };
   /** tool-pin-lib S6: why a user-space install (unboxed) may not run now (an approved outside run is active), or null. */
   userInstallBlocked?: () => string | null;
   /**
@@ -515,6 +521,71 @@ function makeLog(deps: EnsureDeps): { log: (line: string) => void; logTail: stri
 type Run = { name: string; localPath: string; detections: Detection[]; remote: string; projectPath: string };
 type Tables = { stacks: typeof STACKS; tools: Record<string, ToolSpec> };
 
+/**
+ * The tools the detected stacks need (tool id -> spec, merged params, first stack). Two detections asking for different
+ * versions of one tool: the higher one wins. Adds to `into` when given.
+ */
+function toolNeeds(
+  detections: Detection[],
+  tables: Tables,
+  platform: Platform,
+  onlyTools?: readonly string[],
+  into: Map<string, { spec: ToolSpec; params: Params; stack: string }> = new Map(),
+) {
+  for (const d of detections) {
+    const stack = tables.stacks.find((s) => s.id === d.id);
+    for (const toolId of stack?.tools(d, platform) ?? []) {
+      const spec = tables.tools[toolId];
+      if (!spec) continue;
+      if (onlyTools && !onlyTools.includes(toolId)) continue;
+      const seen = into.get(toolId);
+      if (!seen) into.set(toolId, { spec, params: { ...d.params }, stack: d.id });
+      else seen.params = mergeParams(seen.params, d.params);
+    }
+  }
+  return into;
+}
+
+/** One tool of a read-only check: on this computer (`present`) or not (`missing`, with the plain reason). */
+export interface CheckedTool {
+  id: string;
+  name: string;
+  stack: string;
+  state: 'present' | 'missing';
+  version?: string;
+  note?: string;
+}
+
+/**
+ * Which tools the detected stacks need and whether each is on this computer (in the same tool box the agents use).
+ * Read-only: it runs only the tools' own checks and never the installer, a resolver or a dependency step.
+ */
+export async function checkTools(detections: Detection[], deps: EnsureDeps): Promise<CheckedTool[]> {
+  const tables = deps.tables ?? { stacks: STACKS, tools: TOOLS };
+  const out: CheckedTool[] = [];
+  for (const [id, t] of toolNeeds(detections, tables, deps.platform)) {
+    const { spec, params } = t;
+    if (spec.id === PLAYWRIGHT_TOOL_ID) {
+      const r = chromiumRequestFor(params, deps.platform, process.arch);
+      if (r.kind === 'skip') continue;
+      if (r.kind === 'fail') {
+        out.push({ id, name: spec.name, stack: t.stack, state: 'missing', note: r.message.slice(0, 300) });
+        continue;
+      }
+    }
+    const r = await probe(spec, params, deps);
+    out.push({
+      id,
+      name: spec.name,
+      stack: t.stack,
+      state: r.ok ? 'present' : 'missing',
+      ...(r.version ? { version: r.version.slice(0, 60) } : {}),
+      ...(r.ok ? {} : { note: (r.detail ?? r.output).trim().slice(0, 300) || 'not found' }),
+    });
+  }
+  return out;
+}
+
 /** Step 1 of `ensureEnvironment` (read-only): what the repositories use, shared with `planEnvironment`. */
 async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables, log: (l: string) => void) {
   const reports: ToolReport[] = [];
@@ -595,19 +666,8 @@ async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables,
       remote: r.remoteUrlNormalized,
       projectPath: projectDir === repo.localPath ? '.' : relative(repo.localPath, projectDir),
     });
-    for (const d of detections) {
-      stackList.push({ id: d.id, name: d.name, repo: r.name });
-      const stack = tables.stacks.find((s) => s.id === d.id);
-      for (const toolId of stack?.tools(d, deps.platform) ?? []) {
-        const spec = tables.tools[toolId];
-        if (!spec) continue;
-        if (deps.onlyTools && !deps.onlyTools.includes(toolId)) continue;
-        const seen = need.get(toolId);
-        // Two repositories asking for different versions: the higher one wins.
-        if (!seen) need.set(toolId, { spec, params: { ...d.params }, stack: d.id });
-        else seen.params = mergeParams(seen.params, d.params);
-      }
-    }
+    for (const d of detections) stackList.push({ id: d.id, name: d.name, repo: r.name });
+    toolNeeds(detections, tables, deps.platform, deps.onlyTools, need);
   }
 
   for (const toolId of deps.extraTools ?? []) {
@@ -1096,6 +1156,14 @@ async function ensureTool(
     log(
       `${spec.name}: ok${before.version ? ` ${before.version}` : ''}${before.detail ? ` ${before.detail}` : ''}`,
     );
+    // Another project using a tool the manager installed: Settings > Tools lists every project that uses it.
+    if (deps.toolManager) {
+      try {
+        deps.toolManager.manager.noteUsed(spec.id, before.version, deps.toolManager.ctx.projectId);
+      } catch (err) {
+        log(`${spec.name}: could not record the project: ${(err as Error).message}`);
+      }
+    }
     return {
       ...base,
       status: 'ok',
@@ -1150,7 +1218,51 @@ async function ensureTool(
   // quiet-approvals [D3]: a tools-only run downloads only through a checksum-verified resolver
   if (deps.toolsOnly && !resolver) return { ...base, status: 'needs_access', detail: TOOLS_ONLY_DEFERRED };
 
-  if (!access.allowInstall)
+  // The tool manager decides who may install this tool (organization policy, capped by this computer's own level).
+  // The version the project needs decides whether the trusted entry serves it (id and version, never the id alone); the
+  // probe above failed, so a stored record of the tool is not taken as proof that it is there.
+  let approvedOffList = false;
+  let approvedRequestId: string | undefined;
+  const wanted = spec.minVersion?.(params);
+  if (deps.toolManager && resolver) {
+    const tm = deps.toolManager;
+    const need = { id: spec.id, missing: true, ...(wanted ? { version: wanted } : {}) };
+    const out = (await tm.manager.ensure([need], tm.ctx))[0];
+    if (out?.status === 'held')
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `Waiting for your answer on the Desk: install ${spec.name}`,
+      };
+    if (out?.status === 'declined')
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `You said no to installing ${spec.name} on the Desk.`,
+      };
+    if (out?.status === 'refused')
+      return {
+        ...base,
+        status: 'failed',
+        detail:
+          "Not installed: your organization's tool policy is Never install. Agents work with what is there.",
+      };
+    if (out?.status === 'failed') return { ...base, status: 'failed', detail: out.detail };
+    if (out?.status === 'installed' || out?.status === 'reused') {
+      const done = await probe(spec, params, deps);
+      return done.ok
+        ? {
+            ...base,
+            status: out.status === 'installed' ? 'installed' : 'ok',
+            ...(done.version ? { version: done.version } : {}),
+          }
+        : { ...base, status: 'failed', detail: done.output || 'still not found after installing' };
+    }
+    approvedOffList = out?.status === 'approved';
+    if (out?.status === 'approved' && out.requestId) approvedRequestId = out.requestId;
+  }
+
+  if (!access.allowInstall && !approvedOffList)
     return needsAccess(
       before.output,
       `Turn on "Install packages and tools" for this workstation's DevOps engineer (website, Workstations page), then check again.`,
@@ -1198,10 +1310,21 @@ async function ensureTool(
       return changed;
     }
   }
+  // An install the manager let through that fails is recorded, so Settings > Tools shows its failed state.
+  const noteFailed = (detail: string) => {
+    if (!approvedOffList || !deps.toolManager) return;
+    try {
+      deps.toolManager.manager.noteFailed(spec.id, detail, deps.toolManager.ctx, wanted);
+    } catch (err) {
+      log(`${spec.name}: could not record the failure: ${(err as Error).message}`);
+    }
+  };
   const result = resolver ? await installer.install(spec.id, resolver, params, log) : null;
   if (result) {
-    if (!result.ok)
+    if (!result.ok) {
+      noteFailed(result.detail);
       return { ...base, status: 'failed', detail: result.detail, ...(manual ? { fix: manual } : {}) };
+    }
     how = "a checksum-verified download into the runner's toolchains folder";
   } else if (steps?.length && !deps.toolsOnly) {
     if (deps.approvedActions && !deps.approvedActions.has(recipeToolAction(spec, params, steps).hash))
@@ -1225,6 +1348,15 @@ async function ensureTool(
   const after = await probe(spec, params, deps);
   if (after.ok) {
     log(`${spec.name}: installed${after.version ? ` ${after.version}` : ''}`);
+    if (approvedOffList && deps.toolManager)
+      deps.toolManager.manager.noteInstalled(
+        spec.id,
+        spec.name,
+        after.version ?? '',
+        rootOf(deps),
+        deps.toolManager.ctx.projectId,
+        approvedRequestId,
+      );
     return {
       ...base,
       status: 'installed',
@@ -1232,10 +1364,12 @@ async function ensureTool(
       detail: `installed with ${how}`,
     };
   }
+  const failed = lastErr || after.output || 'still not found after installing';
+  noteFailed(failed);
   return {
     ...base,
     status: 'failed',
-    detail: lastErr || after.output || 'still not found after installing',
+    detail: failed,
     ...(isNoDns(lastErr) ? { fix: NO_DNS_FIX } : manual ? { fix: manual } : {}),
   };
 }

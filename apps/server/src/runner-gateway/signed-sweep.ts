@@ -97,6 +97,7 @@ export async function sweepUnsignedRunnersIn(
     );
     const ids = codes.map((c) => c.id);
     if (ids.length) {
+      // a desktop session whose link paired a kept workstation stays; its unused fallback code goes (ON DELETE SET NULL)
       await exec(tx, 'DELETE FROM installer_sessions WHERE pairing_code_id = ANY($1::uuid[])', [ids]);
       await exec(tx, 'DELETE FROM pairing_codes WHERE id = ANY($1::uuid[])', [ids]);
     }

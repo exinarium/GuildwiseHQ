@@ -170,6 +170,8 @@ export class LiveSocket {
         void this.qc.invalidateQueries({ queryKey: ['workstations'] });
         void this.qc.invalidateQueries({ queryKey: ['admin', 'workstations'] });
         void this.qc.invalidateQueries({ queryKey: ['chats'] });
+        void this.qc.invalidateQueries({ queryKey: ['setup-checklist'] });
+        void this.qc.invalidateQueries({ queryKey: ['ai-capacity'] });
         break;
       case 'shift.progress':
         for (const cb of this.watchers.get(msg.shiftId) ?? []) cb(msg.items, msg.cardId);

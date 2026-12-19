@@ -1,5 +1,6 @@
 import type {
   ChangeDocumentStatusRequest,
+  DocumentApproval,
   DocumentDto,
   DocumentKind,
   DocumentStatus,
@@ -20,6 +21,8 @@ export function useDocuments(
     q?: string;
     /** Documents that carry all of these tags. */
     tags?: string[];
+    /** Documents filed by a shift in this approval state. */
+    approval?: DocumentApproval;
   } = {},
 ) {
   const { tags, ...rest } = filter;
@@ -105,6 +108,21 @@ export function useChangeDocumentStatus(id: string) {
       void qc.invalidateQueries({ queryKey: ['discovery'] });
       return qc.invalidateQueries({ queryKey: ['documents'] });
     },
+  });
+}
+
+/** Approves a document filed by a shift (it is then copied to the vault) or rejects it with a reason. */
+export function useDecideDocument(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (b: { decision: 'approve' } | { decision: 'reject'; reason: string }) =>
+      (
+        await post<{ document: DocumentWithContentDto }>(
+          `/documents/${id}/${b.decision}`,
+          b.decision === 'reject' ? { reason: b.reason } : {},
+        )
+      ).document,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['documents'] }),
   });
 }
 

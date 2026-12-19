@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "aa291caf842cb1ba61818e9ea8810ad11a87670f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 9090,
+  "summary": "Adds GBP to the Currency union and symbol table with a test; the change is consistent with the existing money logic.",
+  "findings": [],
+  "changedLines": 10,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 569,
+    "cacheReadTokens": 94879,
+    "cacheWriteTokens": 12513,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0652459
+  }
+}

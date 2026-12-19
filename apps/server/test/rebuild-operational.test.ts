@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { storeSafetyState } from '../src/commands/safety.ts';
 import type { Pool } from '../src/db/pool.ts';
 import { rebuildProjections, unsavedCascadeTargets } from '../src/projections/rebuild.ts';
 import { closeAdminPool, inRolledBackTransaction, q } from './helpers/db.ts';
@@ -12,6 +13,22 @@ afterAll(async () => {
   await w.t.close();
   await closeAdminPool();
 });
+
+const SAFETY_STATE = {
+  preset: 'strict',
+  choiceOpen: false,
+  canChange: 'passkey',
+  settings: [{ id: 'profile', value: 'Strict' }],
+  switches: {
+    devopsRequests: 'ask',
+    deploy: 'ask',
+    devopsInstall: false,
+    toolInstall: false,
+    hygiene: 'run',
+    ceilingDocker: true,
+    containerEgress: false,
+  },
+};
 
 const count = async (sql: string, p: unknown[] = []) => Number((await q(sql, p))[0]?.n);
 
@@ -50,6 +67,97 @@ describe('projections:rebuild keeps operational data', () => {
     expect(
       await count(`SELECT count(*) n FROM cloud_workstations WHERE org_id = $1 AND name = 'vps'`, [org]),
     ).toBe(1);
+  });
+
+  it('2.0 operational rows and the reported safety settings survive a rebuild', async () => {
+    const uid = w.owner.id;
+    const ws = w.workstationId;
+    const org = (await q('SELECT org_id FROM org_members WHERE user_id = $1 LIMIT 1', [uid]))[0]
+      ?.org_id as string;
+    expect(org).toBeTruthy();
+
+    // workstation_safety_requests (3053): one still waiting, one the computer refused
+    await q(
+      `INSERT INTO workstation_safety_requests (id, workstation_id, requested_by, change, command_id, status)
+       VALUES (gen_random_uuid(), $1, $2, '{"preset":"strict"}', gen_random_uuid(), 'sent')`,
+      [ws, uid],
+    );
+    await q(
+      `INSERT INTO workstation_safety_requests (id, workstation_id, requested_by, change, command_id, status, reason, decided_at)
+       VALUES (gen_random_uuid(), $1, $2, '{"preset":"open"}', gen_random_uuid(), 'refused', 'not approved', now())`,
+      [ws, uid],
+    );
+    // workstations.safety_state (3053), through its real writer
+    await storeSafetyState(w.t.app.ctx, ws, SAFETY_STATE);
+    // repo_inspections (3052)
+    await q(
+      `INSERT INTO repo_inspections (id, org_id, user_id, workstation_id, source_kind, repo_name, state)
+       VALUES (gen_random_uuid(), $1, $2, $3, 'git', 'rebuild-insp', 'done')`,
+      [org, uid, ws],
+    );
+    // copy_addresses, copy_access_grants, copy_sessions (3053)
+    const address = (
+      await q(
+        `INSERT INTO copy_addresses (id, org_id, project_id, kind, label, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'starter', 'rebuild-copy-label', now(), now()) RETURNING id`,
+        [org, w.projectId],
+      )
+    )[0]?.id as string;
+    await q(
+      `INSERT INTO copy_access_grants (code_hash, address_id, user_id, session_id, path, expires_at)
+       VALUES ('rebuild-grant', $1, $2, 's1', '/', now() + interval '1 hour')`,
+      [address, uid],
+    );
+    await q(
+      `INSERT INTO copy_sessions (token_hash, address_id, user_id, app_session_id, created_at, expires_at)
+       VALUES ('rebuild-session', $1, $2, 's1', now(), now() + interval '1 day')`,
+      [address, uid],
+    );
+    // installer_sessions with the 3050 columns (desktop channel, organization, fallback code)
+    const code = (
+      await q(
+        `INSERT INTO pairing_codes (id, user_id, code_hash, expires_at, created_at)
+         VALUES (gen_random_uuid(), $1, 'rebuild-fallback-code', now() + interval '10 minutes', now()) RETURNING id`,
+        [uid],
+      )
+    )[0]?.id as string;
+    await q(
+      `INSERT INTO installer_sessions (id, user_id, token_hash, os, created_at, expires_at, channel, fallback_code_id, org_id)
+       VALUES (gen_random_uuid(), $1, 'rebuild-installer', 'linux', now(), now() + interval '1 hour', 'desktop', $2, $3)`,
+      [uid, code, org],
+    );
+
+    const snapshot = async () => ({
+      safety: await q(
+        `SELECT id, command_id, status, reason, change FROM workstation_safety_requests WHERE workstation_id = $1 ORDER BY id`,
+        [ws],
+      ),
+      state: (await q('SELECT safety_state FROM workstations WHERE id = $1', [ws]))[0]?.safety_state,
+      inspections: await q(
+        `SELECT id, state FROM repo_inspections WHERE repo_name = 'rebuild-insp' ORDER BY id`,
+      ),
+      addresses: await q(`SELECT id, label FROM copy_addresses WHERE id = $1`, [address]),
+      grants: await q(`SELECT code_hash FROM copy_access_grants WHERE address_id = $1`, [address]),
+      sessions: await q(`SELECT token_hash FROM copy_sessions WHERE address_id = $1`, [address]),
+      installer: await q(
+        `SELECT id, channel, fallback_code_id, org_id FROM installer_sessions WHERE token_hash = 'rebuild-installer'`,
+      ),
+    });
+    const before = await snapshot();
+    expect(before.safety).toHaveLength(2);
+    expect(before.state).toEqual(SAFETY_STATE);
+    expect(before.inspections).toHaveLength(1);
+    expect(before.addresses).toHaveLength(1);
+    expect(before.grants).toHaveLength(1);
+    expect(before.sessions).toHaveLength(1);
+    expect(before.installer).toHaveLength(1);
+
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
+
+    expect(await snapshot()).toEqual(before);
+    // a second rebuild neither loses nor duplicates rows
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
+    expect(await snapshot()).toEqual(before);
   });
 
   it('refuses a rebuild that would empty an unsaved operational table, and empties nothing', async () => {

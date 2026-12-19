@@ -17,6 +17,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { subjectProjectPaused } from '../dispatcher/project-hold.ts';
 import { agentSpecFor, shiftVault } from '../runner-gateway/brief.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { buildCeoBrief } from './brief.ts';
 import { carrierProject } from './carrier.ts';
 import { buildFloorDigest } from './digest.ts';
@@ -439,7 +440,7 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
       await releaseBatch(ctx, batchId, 'could not build the brief (the CEO role is missing)');
       continue;
     }
-    if (!ctx.services.runners.send(reach.workstationId as string, 'shift.start', built, now)) {
+    if (!(await sendShiftStartMessage(ctx, reach.workstationId as string, built, now))) {
       await releaseBatch(ctx, batchId, 'the runner is not connected');
       continue;
     }

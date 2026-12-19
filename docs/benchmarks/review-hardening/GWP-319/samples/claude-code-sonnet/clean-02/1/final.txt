@@ -1,0 +1,2 @@
+===REVIEW-JSON===
+{"summary":"Adds SKU-prefix matching to product search, alongside the existing name substring match, and adds a test for it. The logic is correct, and the new test's expected results match the fixtures and the name sort order. I found no defects.","findings":[]}

@@ -34,6 +34,9 @@ export const LeanCardDtoSchema = z.object({
   groupId: z.string().nullable(),
   cardBrief: z.string().nullable(),
   headSha: z.string().nullable(),
+  /** The commits the review approval and the test pass were given for (null: none yet, or they lapsed). */
+  reviewedSha: z.string().nullable().optional(),
+  testedSha: z.string().nullable().optional(),
   /** Computed by the server from the paths of the diff; an agent cannot lower it. */
   highRisk: z.boolean(),
   highRiskPaths: z.array(z.string()),

@@ -1,9 +1,11 @@
 import type { CardApproval } from '@aom/shared';
 import { useState } from 'react';
 import { useApprovalSendBack, useApprove } from '../api/queries/approval.ts';
+import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { ApprovalReview } from './ApprovalReview.tsx';
 import { ApprovalDesign } from './DesignGatePanel.tsx';
+import { PasskeyApprove } from './desk/PasskeyApprove.tsx';
 import { Badge, Button, ErrorBox, Panel, TextArea } from './ui.tsx';
 
 const STATE_LABEL: Record<CardApproval['state'], string> = {
@@ -77,21 +79,39 @@ export function ApprovalPanel({ cardId, approval }: { cardId: string; approval: 
             >
               {!failing ? (
                 <>
-                  <Button
-                    variant="primary"
-                    loading={approve.isPending}
-                    disabled={busy}
-                    data-testid="approval-approve"
-                    onClick={() =>
-                      approve.mutate({
-                        ...(note.trim() ? { note: note.trim() } : {}),
-                        // the commit whose diff is shown: the server refuses when the branch has moved
-                        ...(approval.review?.sha ? { sha: approval.review.sha } : {}),
-                      })
-                    }
-                  >
-                    {design ? 'Approve the design' : 'Approve'}
-                  </Button>
+                  {approval.passkeyApproval && approval.deskItemId ? (
+                    <PasskeyApprove
+                      itemId={approval.deskItemId}
+                      title={approval.stageLabel}
+                      label={PASSKEY_WORDS.approveStep}
+                      versionLabel={approval.passkeyApproval.versionLabel}
+                      disabled={busy}
+                      submit={(passkey) =>
+                        approve.mutateAsync({
+                          ...(note.trim() ? { note: note.trim() } : {}),
+                          ...(approval.review?.sha ? { sha: approval.review.sha } : {}),
+                          passkey,
+                        })
+                      }
+                      testId="approval-approve"
+                    />
+                  ) : (
+                    <Button
+                      variant="primary"
+                      loading={approve.isPending}
+                      disabled={busy}
+                      data-testid="approval-approve"
+                      onClick={() =>
+                        approve.mutate({
+                          ...(note.trim() ? { note: note.trim() } : {}),
+                          // the commit whose diff is shown: the server refuses when the branch has moved
+                          ...(approval.review?.sha ? { sha: approval.review.sha } : {}),
+                        })
+                      }
+                    >
+                      {design ? 'Approve the design' : 'Approve'}
+                    </Button>
+                  )}
                   <Button
                     variant="danger"
                     disabled={busy}

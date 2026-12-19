@@ -10,6 +10,7 @@ import {
   IntegrationCommandResultSchema,
   type IntegrationConnectRequest,
   type IntegrationInputRequest,
+  type IntegrationInstallRequest,
   type IntegrationRequestDto,
   IntegrationSessionMsgSchema,
   type IntegrationSessionRequest,
@@ -296,6 +297,16 @@ export async function sweepIntegrations(ctx: Ctx): Promise<void> {
       WHERE type='runner.diagnostics' AND (result IS NOT NULL OR status IN ('pending','sent'))
         AND created_at < $1`,
     [new Date(now.getTime() - 5 * 60_000)],
+  );
+  // The recipe files read for review hold up to 1.5 MiB of text: an hour after the read, or once it expired unread, it goes
+  // (the page asks for a new read).
+  await exec(
+    ctx.pool,
+    `UPDATE runner_commands SET result=NULL, status='failed', last_error='expired'
+      WHERE type='recipe.files'
+        AND ((result IS NOT NULL AND created_at < $1)
+          OR (status IN ('pending','sent') AND expires_at IS NOT NULL AND expires_at < $2))`,
+    [new Date(now.getTime() - 60 * 60_000), now],
   );
   // An output delivery nobody collected holds message text: empty it (the run's own deadline records the failed try).
   await exec(
@@ -808,7 +819,7 @@ async function requestAction(
   ctx: Ctx,
   user: AuthSession['user'],
   workstationId: string,
-  op: 'test' | 'remove',
+  op: 'test' | 'remove' | 'install',
   body: IntegrationActionRequest,
 ): Promise<{ id: string; state: string }> {
   const w = await ownWorkstation(ctx, user.id, workstationId);
@@ -845,6 +856,13 @@ export const requestTest = (
   workstationId: string,
   body: IntegrationActionRequest,
 ) => requestAction(ctx, user, workstationId, 'test', body);
+/** Installs a missing AI runtime on the workstation: a relay like test; the answer is a status or one sentence. */
+export const requestInstall = (
+  ctx: Ctx,
+  user: AuthSession['user'],
+  workstationId: string,
+  body: IntegrationInstallRequest,
+) => requestAction(ctx, user, workstationId, 'install', { ...body, instance: '' });
 export const requestRemove = (
   ctx: Ctx,
   user: AuthSession['user'],

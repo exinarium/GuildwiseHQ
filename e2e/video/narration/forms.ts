@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Forms in the sidebar. Each form shows its fields and its latest version. Open one to edit it.',
+        text: 'Open Apps and forms in the sidebar. Each form shows its fields and its latest version. Open one to edit it.',
       },
       {
         id: 'c1-b',

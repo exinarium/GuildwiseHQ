@@ -122,6 +122,7 @@ import {
 } from '../capabilities/registry.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
+import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
 import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
 import { handoffConcurrency } from '../checks/schedule.ts';
@@ -171,6 +172,7 @@ import {
 import {
   type HygieneContainers,
   type KeptContainer,
+  type RunEnvStates,
   requestContainers,
   scanContainers,
 } from '../devops/containers.ts';
@@ -217,6 +219,12 @@ import {
   SCAN_RPC_ALLOWED,
   shiftTexts,
 } from '../devops/requests.ts';
+import {
+  ceoFileDocRequest,
+  ceoFileDocument,
+  docFileRequest,
+  fileDocumentFromAgent,
+} from '../documents/file.ts';
 import { type ExternalAdapters, formatSource } from '../external/index.ts';
 import { checkFeedItemsFetched, FetchedUrls } from '../feeds/validation.ts';
 import { approvalDiff } from '../git/approval-diff.ts';
@@ -397,14 +405,17 @@ import { CardBarrier, SIGN_OFF_WAIT_MS } from './card-barrier.ts';
 import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 import {
   type BranchSnapshot,
+  branchRewritten,
   builderE2eMatcher,
   type DirtySnapshot,
   discardOutOfScope,
   discardTestArtifacts,
   type GuardInput,
+  historyRuleApplies,
   mayEdit,
   type OriginReadFailure,
   ownerOf,
+  RollbackError,
   resetReadOnlyWorktree,
   runGuard,
   snapshotBranches,
@@ -769,8 +780,15 @@ interface ActiveShift {
   /** A release prep task: its detached worktree from the release work ref. */
   prepTask?: PrepTaskWorktree;
   startSha?: string;
+  /**
+   * Where a committing role that may not move its branch is rolled back to when it rewrote the branch (`branchRewritten`):
+   * the start, then the branch tip after each accepted report (absent: `startSha`).
+   */
+  restoreSha?: string;
   /** lean team: the paths changed since the commit the owner approved (reported on shift.started). */
   approvalDiff?: Awaited<ReturnType<typeof approvalDiff>>;
+  /** lean team: the paths changed since the reviewed and tested commits (reported on shift.started). */
+  verdictDiffs?: Awaited<ReturnType<typeof approvalDiff>>[];
   branchesAtStart: BranchSnapshot;
   /** The branches origin had at this shift's fetch (reported on shift.started so the server's branch list is fresh). */
   originBranches?: string[];
@@ -1054,6 +1072,13 @@ export class ShiftSupervisor {
   }
 
   /** Shifts that are running (for `hello` and heartbeats). */
+  /** DevOps requests worked by a shift here or held for approval: their containers are theirs to tear down. */
+  activeRequestIds(): Set<string> {
+    const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
+    for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
+    return active;
+  }
+
   activeShifts(): Array<{ shiftId: string; cardId?: string; agentId: string; startedAt: string }> {
     return [...this.active.values()]
       .filter((s) => s.session || s.resumed)
@@ -2147,6 +2172,11 @@ export class ShiftSupervisor {
       const approvedFrom = msg.prepare.approvalDiffFrom;
       if (approvedFrom && approvedFrom !== s.startSha)
         s.approvalDiff = await approvalDiff(cwd, approvedFrom, s.startSha);
+      const verdictFrom = (msg.prepare.verdictDiffFrom ?? []).filter((from) => from !== s.startSha);
+      if (verdictFrom.length > 0) {
+        const startSha = s.startSha;
+        s.verdictDiffs = await Promise.all(verdictFrom.map((from) => approvalDiff(cwd, from, startSha)));
+      }
       s.startedAtMs = Date.now();
       // gate-fixes-4 S1: the base agents get, set before the base tips are recorded (a resumed shift keeps its own)
       if (!s.baseSha) {
@@ -2256,6 +2286,8 @@ export class ShiftSupervisor {
     // A card shift reads the organization vault only outside the other projects' folders.
     const scopedVaults = cardScopedVaults(msg.kind, vaultCtxs);
     s.brief = withVaultContexts(msg.brief, vaultCtxs);
+    // The guard tests this repository has (GWP-323): the builder's and tester's prompt lists them
+    s.brief = withGuardNames(s.brief, s.worktree?.path);
     // A "run this branch" request: the runner finds BUILD.md and the commits itself (the server never reads repositories).
     if (msg.kind === 'devops' && msg.devops?.run && this.deps.runs) {
       const run = msg.devops.run;
@@ -2709,6 +2741,7 @@ export class ShiftSupervisor {
       this.deps.transport.send('shift.started', {
         shiftId: msg.shiftId,
         ...(s.approvalDiff ? { approvalDiff: s.approvalDiff } : {}),
+        ...(s.verdictDiffs?.length ? { verdictDiffs: s.verdictDiffs } : {}),
         ...(s.worktree
           ? {
               worktree: {
@@ -2865,6 +2898,9 @@ export class ShiftSupervisor {
       if (s.startSha && !(await mergeInProgress(s.worktree.path))) {
         await this.recordBaseTips(s, true);
         const input = await this.guardInput(s, s.worktree.path, s.startSha);
+        // a committing role that may not move its branch (tester, writer, ...) never rewrites it below its restore point:
+        // before anything is discarded, committed or recorded, the branch goes back there (GWP-317 G1)
+        if (historyRuleApplies(input)) await this.undoHistoryRewrite(s, input);
         const r = await discardOutOfScope(input);
         if (r.discarded.length > 0)
           this.log.warn(`discarded out-of-scope changes of shift ${msg.shiftId}: ${r.discarded.join(', ')}`);
@@ -2947,11 +2983,8 @@ export class ShiftSupervisor {
           },
           tip,
         ).catch(() => null));
-      const undone = await resetReadOnlyWorktree({
-        worktree: wt.path,
-        branchName: wt.branchName,
-        startSha: accepted ? tip : s.startSha,
-      });
+      const target = accepted ? tip : s.startSha;
+      const undone = await this.rollBack(s, target, 'read-only rollback');
       if (undone)
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
     }
@@ -3492,6 +3525,12 @@ export class ShiftSupervisor {
         // The runner's own questions to the server about a delegate are not for the agent to ask.
         if (isDelegateServerRpc(req.method)) return { ok: false, error: `${req.method} is not available` };
         // `aom ceo ...` belongs to the CEO's own shifts (the server checks the agent again).
+        // `aom ceo act file-doc`: the CEO's file is read here (her scratch and temp folders only), then staged and filed.
+        if (req.method === 'ceo.file_doc') {
+          if (!(s.msg.kind === 'ceo' && s.msg.agent.roleKey === 'ceo'))
+            return { ok: false, error: 'not_ceo: only the CEO may use `aom ceo`' } as IpcRpcResponse;
+          return this.ceoFileDoc(s, req.params);
+        }
         if (req.method === 'ceo') {
           if (!(s.msg.kind === 'ceo' && s.msg.agent.roleKey === 'ceo'))
             return { ok: false, error: 'not_ceo: only the CEO may use `aom ceo`' } as IpcRpcResponse;
@@ -3521,6 +3560,8 @@ export class ShiftSupervisor {
           return this.batchSource(s, req.method, req.params);
         if (s.msg.kind === 'ba_task' && s.msg.baTask?.batch && req.method === 'card.attach')
           return this.batchAttach(s, req.params);
+        // `aom doc file`: any shift with a working directory, any stage (not an outcome, so no stage gate).
+        if (req.method === 'doc.file') return this.docFile(s, req.params);
         if (req.method === 'card.get' && s.msg.kind === 'ba_task' && req.params.ref)
           return this.deps.rpc(s.msg.shiftId, req.method, req.params);
         if (req.method === 'card.get')
@@ -3684,6 +3725,48 @@ export class ShiftSupervisor {
           ),
         };
       return { ok: false, error: `${method} is not available in this task` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** `aom ceo act file-doc` in a CEO shift: a file of its scratch or temp folder, staged then filed under her policy. */
+  private async ceoFileDoc(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const http = this.deps.http;
+    if (!http) return { ok: false, error: 'this runner cannot reach the server for files' };
+    const sb = s.sandbox;
+    if (!sb) return { ok: false, error: 'this shift has no working directory' };
+    try {
+      return {
+        ok: true,
+        result: await ceoFileDocument({
+          req: ceoFileDocRequest(params),
+          roots: [sb.scratch, sb.tmp],
+          ceo: (p) => this.deps.rpc(s.msg.shiftId, 'ceo', p),
+          http,
+        }),
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** `aom doc file`: a file of the shift's working directory becomes a document that waits for the owner's approval. */
+  private async docFile(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const http = this.deps.http;
+    if (!http) return { ok: false, error: 'this runner cannot reach the server for files' };
+    const workDir = s.worktree?.path ?? s.sandbox?.scratch;
+    if (!workDir) return { ok: false, error: 'this shift has no working directory' };
+    try {
+      return {
+        ok: true,
+        result: await fileDocumentFromAgent({
+          req: docFileRequest(params),
+          workDir,
+          rpc: (m, p) => this.deps.rpc(s.msg.shiftId, m, p),
+          http,
+        }),
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -4345,9 +4428,22 @@ export class ShiftSupervisor {
         findings: [],
       };
     try {
-      const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
-      for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
+      const active = this.activeRequestIds();
+      const runEnvs = this.deps.runs?.hygieneRunEnvs(gate.instance);
       return await scanContainers(dockerApi(gate.upstream), {
+        ...(runEnvs
+          ? {
+              runEnvs: {
+                ...runEnvs,
+                // GWP-277: what the server says about the environments; a failed ask removes nothing
+                states: async (envIds: string[], requestIds: string[]) => {
+                  const r = await this.deps.rpc(shiftId, 'hygiene.run_envs', { envIds, requestIds });
+                  if (!r.ok) throw new Error(r.error ?? 'hygiene.run_envs failed');
+                  return r.result as RunEnvStates;
+                },
+              },
+            }
+          : {}),
         instance: gate.instance,
         now: Date.now,
         log: this.log,
@@ -4778,6 +4874,93 @@ export class ShiftSupervisor {
     };
   }
 
+  /**
+   * Rolls the card worktree back to `target` (`resetReadOnlyWorktree`, fail closed). When it does not complete, the shift
+   * ends with `readonly_rollback_failed` and the card says which branch should be where. Returns true when something
+   * was undone.
+   */
+  private async rollBack(s: ActiveShift, target: string, what: string): Promise<boolean> {
+    const wt = s.worktree;
+    if (!wt) return false;
+    try {
+      return await resetReadOnlyWorktree({
+        worktree: wt.path,
+        branchName: wt.branchName,
+        startSha: target,
+        otherShiftsUse: otherShiftsUse(wt.path, s.msg.shiftId),
+      });
+    } catch (err) {
+      const why = err instanceof RollbackError ? err.message : String(err);
+      const v = {
+        rule: 'readonly_rollback_failed',
+        detail: `the ${what} of ${wt.branchName} to ${target.slice(0, 8)} did not complete: ${why}`,
+      };
+      if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
+        s.guardViolations.push(v);
+      this.log.error(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}`);
+      await this.submit(s, {
+        kind: 'comment',
+        note: `The runner could not roll ${wt.branchName} back to ${target.slice(0, 8)} after this shift: ${why}. The branch may still hold changes this shift was not allowed to make; it should be at ${target}.`,
+      }).catch(() => undefined);
+      return false;
+    }
+  }
+
+  /**
+   * GWP-317 G1: a committing role that may not move its branch rewrote it below its restore point (a `reset --soft`, an
+   * amend of an earlier commit): the branch goes back to the restore point, the shift ends with `history_rewritten`
+   * and the card says what was discarded.
+   */
+  private async undoHistoryRewrite(s: ActiveShift, input: GuardInput): Promise<void> {
+    const wt = s.worktree;
+    const restoreSha = s.restoreSha ?? s.startSha;
+    if (!wt || !restoreSha) return;
+    const moved = await branchRewritten({
+      worktree: wt.path,
+      branchName: wt.branchName,
+      restoreSha,
+      cardRef: s.msg.brief.card.ref,
+      baseBranch: wt.baseBranch,
+    });
+    if (!moved) return;
+    const from = moved.from.slice(0, 8);
+    const to = moved.to.slice(0, 8) || 'nothing';
+    const v = {
+      rule: 'history_rewritten',
+      detail: `${input.roleKey} moved ${wt.branchName} from ${from} to ${to}, which does not descend from it`,
+    };
+    if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+    this.log.warn(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}; resetting it`);
+    // (a failed rollback already said so on the card)
+    if (!(await this.rollBack(s, restoreSha, 'history rollback'))) return;
+    await this.submit(s, {
+      kind: 'comment',
+      note: `The runner reset ${wt.branchName} from ${to} back to ${from}: a ${input.roleKey} shift may not rewrite the branch below its starting point. Changes of this shift after ${from} were discarded.`,
+    }).catch(() => undefined);
+  }
+
+  /**
+   * After an accepted report of a committing role, its branch tip (signed, committed by the runner) is the new restore
+   * point of `undoHistoryRewrite`; only when it descends from the current one, so a rewrite never becomes the baseline.
+   */
+  private async advanceRestorePoint(s: ActiveShift): Promise<void> {
+    const wt = s.worktree;
+    const current = s.restoreSha ?? s.startSha;
+    if (!wt || !current || !s.msg.agent.permissions.mayCommit) return;
+    const tip = (
+      await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])
+    ).stdout.trim();
+    if (!tip || tip === current) return;
+    const moved = await branchRewritten({
+      worktree: wt.path,
+      branchName: wt.branchName,
+      restoreSha: current,
+      cardRef: s.msg.brief.card.ref,
+      baseBranch: wt.baseBranch,
+    }).catch(() => ({ from: current, to: tip }));
+    if (!moved) s.restoreSha = tip;
+  }
+
   /** `aom git push|fetch|merge-main|verify-merge`: the architect's runner-run git (investigate stages only). */
   private async architectGit(
     s: ActiveShift,
@@ -4786,6 +4969,9 @@ export class ShiftSupervisor {
   ): Promise<IpcRpcResponse> {
     const { msg } = s;
     const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
+    // a role that may not commit and edit never has the runner push or merge for it, whatever its stage is called
+    if (!msg.agent.permissions.mayCommit || !msg.agent.permissions.allowedTools.includes('edit'))
+      return denied('`aom git push|fetch|merge-main|verify-merge` are not available to a read-only role');
     if (msg.kind !== 'card' || !msg.brief.shift.stage.startsWith('investigate'))
       return denied(
         '`aom git push|fetch|merge-main|verify-merge` are for the architect in the Investigate & design stage',
@@ -5165,9 +5351,14 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (wt && (cb.detect || cb.detectUnits)) void this.proposeChecks(s, cb);
     const units = msg.agent.roleKey === 'builder' ? (cb.units ?? []) : [];
+    // the guard tests (GWP-323) run in a builder's unit suites, or in the suites the server gives a tester for them
+    const guardUnits =
+      msg.agent.roleKey === 'builder' ? units : msg.agent.roleKey === 'tester' ? (cb.guardSuites ?? []) : [];
+    const guards = wt && guardUnits.length ? presentGuards(wt.path) : [];
     // the built-in assistant pack check can apply with no confirmed suites (docs/RUNNER.md "Handoff checks")
     const packPossible = !!wt && !!s.startSha && existsSync(join(wt.path, ASSISTANT_PACK_GENERATOR_PATH));
-    if (cb.suites.length === 0 && units.length === 0 && !packPossible) return { attach, summary: '' };
+    if (cb.suites.length === 0 && units.length === 0 && !packPossible && guards.length === 0)
+      return { attach, summary: '' };
     if (!wt || !s.startSha)
       return {
         refused:
@@ -5211,7 +5402,12 @@ export class ShiftSupervisor {
       let changedPaths = Array.isArray(attach.changedPaths)
         ? (attach.changedPaths as string[])
         : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
-      if (cb.suites.length === 0 && units.length === 0 && !assistantPackApplies(wt.path, changedPaths))
+      if (
+        cb.suites.length === 0 &&
+        units.length === 0 &&
+        !assistantPackApplies(wt.path, changedPaths) &&
+        matchingGuards(changedPaths, guards).length === 0
+      )
         return { attach, summary: '' };
       // The whole handoff (dependency refresh, checks, unit runs) has one deadline: the sum of the suites' own limits, at
       // most the project's cap (docs/RUNNER.md "Handoff checks", time bound).
@@ -5314,33 +5510,38 @@ export class ShiftSupervisor {
           const gi = await this.guardInput(s, wt.path, startSha);
           const role = msg.agent.roleKey;
           // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
-          const checkSvc = units.length
-            ? decideCheckServices({
-                services: msg.testServices,
-                kind: msg.kind,
-                roleKey: role,
-                isDevops: !!msg.agent.isDevops,
-                platform: process.platform,
-                runnerPorts: this.runnerPorts(),
-              })
-            : [];
+          const guardJobs = matchingGuards(changedPaths, guards).length;
+          const checkSvc =
+            units.length || guardJobs
+              ? decideCheckServices({
+                  services: msg.testServices,
+                  kind: msg.kind,
+                  roleKey: role,
+                  isDevops: !!msg.agent.isDevops,
+                  platform: process.platform,
+                  runnerPorts: this.runnerPorts(),
+                  testerGuards: guardJobs > 0,
+                })
+              : [];
           const svcAllowed = allowedServices(checkSvc);
           let svcProbed = false;
           // Unit runs of independent packages run at once where this workstation allows (docs/RUNNER.md, parallel unit runs)
           const busy = [...this.active.values()].filter((x) => x.checksRunning).length;
-          const isolated = runs && units.length > 1 ? await runs.checksIsolated().catch(() => false) : false;
+          const isolated =
+            runs && units.length + guardJobs > 1 ? await runs.checksIsolated().catch(() => false) : false;
           const concurrency = handoffConcurrency({
             cpus: availableParallelism(),
             isolated,
             override: this.deps.checksConcurrency?.(),
             busy,
-            jobs: units.length,
+            jobs: units.length + guardJobs,
           });
           if (concurrency > 1)
             this.addProgress(s, 'status', `handoff unit runs: up to ${concurrency} at a time`);
           return await runHandoffChecks({
             suites: cb.suites,
             units,
+            guardUnits,
             worktree: wt.path,
             changedPaths,
             headSha,
@@ -6617,6 +6818,12 @@ export class ShiftSupervisor {
       } catch {
         // advisory: the server raises the Desk item either way
       }
+    // lean team: every outcome of a card shift names the commit the branch is at, so the server can refuse a verdict
+    // for a head that moved during the shift.
+    if (toSend.kind === 'outcome' && typeof attach.headSha !== 'string' && s.worktree) {
+      const head = await gitOk(s.worktree.path, ['rev-parse', 'HEAD']).catch(() => '');
+      if (/^[0-9a-f]{7,64}$/.test(head)) attach = { ...attach, headSha: head };
+    }
     this.deps.transport.send('shift.report', { shiftId: msg.shiftId, reportId, report: toSend, ...attach });
     const result = await verdict;
 
@@ -6625,6 +6832,7 @@ export class ShiftSupervisor {
       return { accepted: true, message: `Queued. ${ACCEPTED_MESSAGE}` };
     }
     if (!result.accepted) return rejected(result.error ?? 'the server rejected the report', result.matches);
+    if (report.kind === 'outcome') await this.advanceRestorePoint(s);
     return {
       accepted: true,
       message: `${result.message ?? (terminal ? ACCEPTED_MESSAGE : 'Recorded.')}${checkNote ? ` ${checkNote}` : ''}`,

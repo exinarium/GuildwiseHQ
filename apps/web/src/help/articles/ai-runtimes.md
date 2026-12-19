@@ -17,6 +17,17 @@ Each runtime and provider has one **main account** and any number of **named acc
 
 A tile shows whether the program is installed (with the command to install it), who is signed in, whether a key is set and whose key is in effect, and a **Runner too old** note when the workstation's runner needs an update. The runner looks for a program when it starts, so restart it after installing one.
 
+## Connect AI from the app {#connect-from-app}
+
+**Add an AI account** (on the AI runtime section) opens **Sign in to your AI**. Nothing needs a terminal:
+
+- **Found on this computer**: when Claude Code or Codex is already signed in for you on the computer, the page offers **Use this**. The agents then get their own sign-in: the runner starts the provider's own sign-in for itself, and the provider's page asks you for one **Authorize** click (your browser is usually signed in already). Your own Claude Code or Codex files are never copied, moved or changed, and keep working as before.
+- **Sign in**: the page opens the provider's sign-in page and shows **Waiting for ...** until the runner confirms the sign-in. Codex shows a code to enter there; Claude may ask you to paste the code its page shows.
+- **Install**: when the program is missing on the computer, the runner installs it for itself first (Claude Code, or Codex at the version Guildwise was tested with), then the sign-in continues. If the install fails, the page says why and offers **Try again**.
+- **An API key**: **Paste key** takes an Anthropic (Claude) or OpenAI (ChatGPT, Codex) key. It is sealed in your browser and kept only on the computer; the page then shows **Key ending** and the last four characters. Other providers' keys are set on the AI runtime section.
+
+A sign-in that was cancelled or expired shows why, with **Try again**. The old ways keep working: the terminal installer's sign-in, `claude auth login`, `codex login` and the **Sign in** buttons on the tiles.
+
 ## Sign in {#sign-in}
 
 **Sign in** runs the program's own login on the workstation. Open the link, enter the code (Codex) or paste the code (Claude, Gemini), and the account shows **Signed in**. Each named account keeps its login in a folder of its own, so two accounts never mix. **Remove** deletes the login Guildwise stored for a named account.
@@ -36,3 +47,11 @@ A named account belongs to one workstation and spends its owner's own key or log
 ## Per project {#projects}
 
 In a project's settings, **Accounts for other providers** (and **Claude account**) choose which account the project's tickets use. If the account is out (usage limit, login or key), the tickets pause, or use the main account if you ticked the fallback box. A notice on your desk says which account needs attention.
+
+## Agents at once {#agents-at-once}
+
+After you sign in, Guildwise shows how many agents your AI plan runs at once (for example **Room for about 3 agents at once**). The number comes from a table per plan that the platform administrator keeps; only the plan name leaves your computer, never a sign-in, token or key. When your computer cannot read the plan, choose it on this screen (**Which Claude plan is this?**). An API key uses the **An API key** row. The same number is on the Team page and the project plan. See [what each plan allows](/ai/plans).
+
+## When the plan runs out {#run-out}
+
+**Wait until it resets.** Agents pause, you get one note. Nothing is charged. The board shows when work resumes, and it resumes by itself.

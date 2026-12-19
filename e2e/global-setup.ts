@@ -145,9 +145,29 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       'not a real tarball: the e2e suite never installs it\n',
     );
 
+    // the desktop app the Add workstation page offers: stand-in files and the manifest the server reads (never run)
+    const desktopDir = join(E2E_DIR, 'desktop-release');
+    mkdirSync(desktopDir, { recursive: true });
+    const desktopFiles = {
+      windows: 'Guildwise-0.2.0-setup.exe',
+      macos: 'Guildwise-0.2.0.dmg',
+      linux: 'Guildwise-0.2.0.AppImage',
+    };
+    for (const name of Object.values(desktopFiles)) writeFileSync(join(desktopDir, name), 'not a real app\n');
+    writeFileSync(
+      join(desktopDir, 'latest.json'),
+      JSON.stringify({
+        version: '0.2.0',
+        files: Object.fromEntries(
+          Object.entries(desktopFiles).map(([os, name]) => [os, { name, size: 15, sha256: 'a'.repeat(64) }]),
+        ),
+      }),
+    );
+
     const env = {
       ...process.env,
       DATABASE_URL,
+      AOM_DESKTOP_RELEASE_DIR: desktopDir,
       // the move spec names fixed DNS answers here (an informational check; the Owner may confirm without it)
       AOM_DNS_OVERRIDE_FILE: join(E2E_DIR, 'dns.json'),
       AOM_PORT: String(PORT),

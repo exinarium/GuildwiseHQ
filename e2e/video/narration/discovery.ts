@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Discovery in the sidebar and click New discovery. Give it a title, a starting idea, and the project it is for.',
+        text: 'Open Discovery from Settings, under More pages and click New discovery. Give it a title, a starting idea, and the project it is for.',
       },
       {
         id: 'c1-b',

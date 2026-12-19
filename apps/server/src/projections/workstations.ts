@@ -8,8 +8,8 @@ export const workstationProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO workstations (id, user_id, name, platform, hostname, runner_version, token_hash, status, paired_at,
-         simulation_org_id, release_signed, release_key_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11)`,
+         simulation_org_id, release_signed, release_key_id, mode, office_reason)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11,$12,$13)`,
       [
         p.workstationId,
         p.userId,
@@ -23,8 +23,18 @@ export const workstationProjectors: Record<string, Projector> = {
         // A release the server verified at pairing (R21, R27); `hello` keeps it current.
         !!p.release?.keyId,
         p.release?.keyId ?? null,
+        p.mode ?? 'full',
+        p.mode === 'office' ? (p.officeReason ?? null) : null,
       ],
     );
+  },
+  WorkstationModeChanged: async (tx, e) => {
+    const p = (e.event as EventOf<'WorkstationModeChanged'>).payload;
+    await exec(tx, 'UPDATE workstations SET mode=$2, office_reason=$3 WHERE id=$1', [
+      p.workstationId,
+      p.mode,
+      p.mode === 'office' ? (p.officeReason ?? null) : null,
+    ]);
   },
   WorkstationShiftLimitSet: async (tx, e) => {
     const p = (e.event as EventOf<'WorkstationShiftLimitSet'>).payload;
@@ -37,6 +47,21 @@ export const workstationProjectors: Record<string, Projector> = {
   WorkstationAccountSharingSet: async (tx, e) => {
     const p = (e.event as EventOf<'WorkstationAccountSharingSet'>).payload;
     await exec(tx, 'UPDATE workstations SET share_accounts=$2 WHERE id=$1', [p.workstationId, p.allow]);
+  },
+  WorkstationAiPlanChosen: async (tx, e) => {
+    const p = (e.event as EventOf<'WorkstationAiPlanChosen'>).payload;
+    const k = `${p.scope}|${p.account}`;
+    if (p.planId === null)
+      await exec(tx, 'UPDATE workstations SET ai_plan_choices = ai_plan_choices - $2::text WHERE id=$1', [
+        p.workstationId,
+        k,
+      ]);
+    else
+      await exec(
+        tx,
+        'UPDATE workstations SET ai_plan_choices = ai_plan_choices || jsonb_build_object($2::text, $3::text) WHERE id=$1',
+        [p.workstationId, k, p.planId],
+      );
   },
   WorkstationRenamed: async (tx, e) => {
     const p = (e.event as EventOf<'WorkstationRenamed'>).payload;
@@ -73,6 +98,14 @@ export const workstationProjectors: Record<string, Projector> = {
       `INSERT INTO workstation_passkeys (id, workstation_id, user_id, credential_id, public_key, alg, name, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`,
       [p.passkeyId, p.workstationId, p.by, p.credentialId, p.publicKey, p.alg, p.name, e.createdAt],
+    );
+  },
+  WorkstationPasskeyUsed: async (tx, e) => {
+    const p = (e.event as EventOf<'WorkstationPasskeyUsed'>).payload;
+    await exec(
+      tx,
+      'UPDATE workstation_passkeys SET sign_count=GREATEST(sign_count,$3) WHERE id=$1 AND workstation_id=$2',
+      [p.passkeyId, p.workstationId, p.signCount],
     );
   },
   WorkstationPasskeyRemoved: async (tx, e) => {

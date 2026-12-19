@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { q } from '../support/db.ts';
-import { BASE_URL, BIZORG, NEWORG, SUPER } from '../support/env.ts';
+import { ADMIN, BASE_URL, BIZORG, NEWORG, SUPER } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { freshTotp } from '../support/totp.ts';
 
@@ -14,7 +14,7 @@ test('the platform administrator is held at the two-factor setup, then lands in 
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
   // no work shell: the setup comes first
   await page.getByLabel('Your password').fill(SUPER.password);
@@ -41,7 +41,7 @@ test('signing in again needs a code; a wrong one is refused', async ({ page }) =
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill('000000');
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page.getByRole('alert').first()).toBeVisible();
@@ -58,7 +58,7 @@ test('invites a new organization, the invitee starts it, and the platform suspen
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);
@@ -81,6 +81,9 @@ test('invites a new organization, the invitee starts it, and the platform suspen
   await op.getByLabel('Password', { exact: true }).fill(NEWORG.password);
   await op.getByLabel('Confirm password').fill(NEWORG.password);
   await op.getByRole('button', { name: /start|create|continue|accept/i }).click();
+  // a new organization with no project lands on the setup hub (no shell there): open the shell explicitly
+  await expect(op).toHaveURL(/\/start$/);
+  await op.goto('/desk');
   await expect(op.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(op.getByTestId('org-label')).toContainText(NEWORG.org);
 
@@ -121,7 +124,7 @@ test('an invitee starts an organization with the Business view as default: deliv
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);
@@ -146,6 +149,8 @@ test('an invitee starts an organization with the Business view as default: deliv
   await op.getByLabel('Password', { exact: true }).fill(BIZORG.password);
   await op.getByLabel('Confirm password').fill(BIZORG.password);
   await op.getByRole('button', { name: /start|create|continue|accept/i }).click();
+  await expect(op).toHaveURL(/\/start$/);
+  await op.goto('/desk');
   await expect(op.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(op.getByTestId('org-label')).toContainText(BIZORG.org);
 
@@ -157,8 +162,10 @@ test('an invitee starts an organization with the Business view as default: deliv
   );
   expect(created?.payload.mode).toBe('business');
 
-  // no Releases nav entry; Ask for technical help stays; direct URLs show a gentle note, not "not available"
-  await expect(op.getByTestId('nav-releases')).toHaveCount(0);
+  // no Releases entry (Settings > More pages); Ask for technical help stays; direct URLs show a gentle note, not "not available"
+  await op.goto('/settings/more');
+  await expect(op.getByTestId('more-pages')).toBeVisible();
+  await expect(op.getByTestId('settings-link-releases')).toHaveCount(0);
   await expect(op.getByTestId('ask-devops-button')).toBeVisible();
   for (const url of ['/delivery/releases', '/deploys']) {
     await op.goto(url);
@@ -200,7 +207,7 @@ test('the Videos tab shows each video worker version and flags an older or unver
   await page.goto('/login');
   await page.getByLabel('Email').fill(SUPER.email);
   await page.getByLabel('Password').fill(SUPER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByTestId('login-code').fill(await freshTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).toHaveURL(/\/platform/);
@@ -228,5 +235,65 @@ test('the Videos tab shows each video worker version and flags an older or unver
     await expect(page.getByTestId('video-worker-outdated')).toHaveCount(0);
   } finally {
     await q(`DELETE FROM platform_settings WHERE key IN ('video_worker_render','video_worker_publish')`);
+  }
+});
+
+test('the operator edits an AI plan row; users see the new number on the plans page, others are refused', async ({
+  page,
+  browser,
+}) => {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(SUPER.email);
+  await page.getByLabel('Password').fill(SUPER.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByTestId('login-code').fill(await freshTotp(secret));
+  await page.getByRole('button', { name: 'Verify' }).click();
+  await expect(page).toHaveURL(/\/platform/);
+
+  try {
+    await page.goto('/platform/ai-plans');
+    await expect(page.getByRole('heading', { name: 'AI plans' })).toBeVisible();
+    const row = page.getByTestId('ai-plan-row-claude_max_5x');
+    await expect(row.getByLabel('Agents at once: Claude Max 5x')).toHaveValue('3');
+    await row.getByLabel('Agents at once: Claude Max 5x').fill('0');
+    await expect(row.getByRole('alert')).toContainText('Enter a whole number from 1 to 50.');
+    await expect(row.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await row.getByLabel('Agents at once: Claude Max 5x').fill('6');
+    await row.getByRole('button', { name: 'Save' }).click();
+    await page.reload();
+    await expect(
+      page.getByTestId('ai-plan-row-claude_max_5x').getByLabel('Agents at once: Claude Max 5x'),
+    ).toHaveValue('6');
+
+    // an organization member sees the new number after a refresh, and may not edit the table
+    const adminCtx = await browser.newContext();
+    const member = adminCtx.pages()[0] ?? (await adminCtx.newPage());
+    await member.goto('/login');
+    await member.getByLabel('Email').fill(ADMIN.email);
+    await member.getByLabel('Password').fill(ADMIN.password);
+    await member.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(member).not.toHaveURL(/\/login/);
+    await member.goto('/ai/plans');
+    await expect(member.getByRole('heading', { name: 'What each plan allows' })).toBeVisible();
+    await expect(member.getByTestId('plans-claude')).toContainText('Claude Max 5x');
+    await expect(
+      member.getByTestId('plans-claude').getByRole('row', { name: /Claude Max 5x/ }),
+    ).toContainText('6');
+    await expect(member.getByTestId('plans-claude')).toContainText('Not written yet.');
+    const refused = await member.request.put('/api/platform/ai-plans/claude_max_5x', {
+      data: { agentsAtOnce: 9 },
+    });
+    expect(refused.status()).toBeGreaterThanOrEqual(401);
+    expect(refused.status()).toBeLessThan(500);
+    await adminCtx.close();
+  } finally {
+    await page.goto('/platform/ai-plans');
+    const reset = page
+      .getByTestId('ai-plan-row-claude_max_5x')
+      .getByRole('button', { name: 'Reset to default' });
+    if (await reset.isEnabled()) await reset.click();
+    await expect(
+      page.getByTestId('ai-plan-row-claude_max_5x').getByLabel('Agents at once: Claude Max 5x'),
+    ).toHaveValue('3');
   }
 });

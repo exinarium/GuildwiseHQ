@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Boardroom in the sidebar and click New boardroom. Write the topic, add a short brief, and choose a format. Here it is a pre-mortem.',
+        text: 'Open Boardroom from Settings, under More pages and click New boardroom. Write the topic, add a short brief, and choose a format. Here it is a pre-mortem.',
       },
       {
         id: 'c1-b',

@@ -25,7 +25,8 @@ import {
   unregisterAccount,
 } from './adapters/claude-account-provision.ts';
 import { displayDir, expandHome } from './adapters/claude-accounts.ts';
-import { sandboxDoctorLines, sandboxState } from './adapters/claude-policy.ts';
+import { fixPlatformOf, readOsRelease, startAppApiFromLink } from './app-api/link.ts';
+import { pairForApp } from './app-api/pair.ts';
 import {
   type AppsConnectOptions,
   appProviderOf,
@@ -34,14 +35,21 @@ import {
   readAppKey,
   readHiddenPem,
 } from './apps/cli.ts';
-import { probeBwrap } from './box/bwrap.ts';
-import { t12Warning } from './box/t12.ts';
-import { declaredPorts, readShmContainers, shmDoctorLines, shmSockets } from './box/test-service-shm.ts';
-import { loadConfig, type RunnerConfig, RunnerConfigSchema, saveConfig } from './config.ts';
+import { loadConfig, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { requestRotatedToken } from './connection/rotate.ts';
+import { realDoctorProbes } from './doctor/probes.ts';
+import {
+  buildReport,
+  evaluateDoctor,
+  exitCodeOf,
+  renderJson,
+  renderLines,
+  renderText,
+} from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
+import { gitCredential } from './forge/git-credential.ts';
 import { AzureDevOpsForge, defaultHost, FileTokenStore, gitConnections } from './forge/index.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import {
@@ -50,10 +58,7 @@ import {
   statusTokenStatusLines,
 } from './forge/status-token-cli.ts';
 import { FileStatusTokenStore } from './forge/status-tokens.ts';
-import { gitVersion } from './git/git.ts';
 import { scanAllRepos, withRemote } from './git/repo-scan.ts';
-import { connectionLine } from './health/connection.ts';
-import { caLine, healthFetch, loadInstanceCa, tlsHint } from './health/instance-ca.ts';
 import { readReadiness, SETTLE_DEFAULTS, waitReady } from './health/readiness.ts';
 import { installErrorHandlers } from './health/runner-error.ts';
 import { RunnerHost } from './host.ts';
@@ -64,7 +69,14 @@ import { JiraIntegration } from './integrations/jira.ts';
 import { isFailure, type Outcome } from './integrations/types.ts';
 import { createLogger } from './log.ts';
 import { changeOrgFolder, ORG_ID_RE } from './org-folder.ts';
-import { NEW_WORKSTATION_CONSEQUENCES, pairWithServer, RelinkRefusedError } from './pair-request.ts';
+import {
+  exportPairingProof,
+  NEW_WORKSTATION_CONSEQUENCES,
+  pairCredential,
+  pairWithServer,
+  parseOfficeFlags,
+  RelinkRefusedError,
+} from './pair-request.ts';
 import {
   entryConfigPath,
   entryDir,
@@ -80,7 +92,6 @@ import { defaultAuthority } from './policy/authority.ts';
 import { ceoTurn, defaultCliDeps, registerPolicyCommands } from './policy/cli.ts';
 import {
   applyDockerEnv,
-  daemonSocket,
   dockerChoiceNotice,
   missingDockerSocket,
   readDockerChoice,
@@ -88,19 +99,22 @@ import {
 } from './policy/docker-env.ts';
 import { HeldStore } from './policy/held.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
-import {
-  daemonIsRootless,
-  decideStartup,
-  probeHost,
-  STARTUP_REFUSED_EXIT,
-  trustedDockerCli,
-} from './policy/startup.ts';
+import { decideStartup, probeHost, STARTUP_REFUSED_EXIT } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
+import { type RunnerFixDeps, renderFixJson, runRunnerFixes } from './preflight/fixes.ts';
 import { addRelayIntegration, removeRelayIntegration } from './relay/config.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
+import {
+  askYes,
+  type CompareArgs as CompareBenchmarkArgs,
+  DEFAULT_SET as DEFAULT_BENCHMARK_SET,
+  type RunArgs as RunBenchmarkArgs,
+  reviewBenchmarkCompare,
+  reviewBenchmarkRun,
+} from './review/benchmark/cli.ts';
+import { realBenchmarkRuntime } from './review/benchmark/runtime.ts';
 import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-token-cli.ts';
 import { FileReviewerTokenStore } from './review/reviewer-tokens.ts';
-import { probeLocalPort, type TestServicesSeen } from './sandbox/test-services.ts';
 import { fileKeyOf, RunnerKeys } from './secrets/keys.ts';
 import { legacyDockerNote, removeLegacySudoVault } from './secrets/legacy-sudo.ts';
 import { registerSecret } from './secrets/redact.ts';
@@ -112,14 +126,15 @@ import {
   instanceStartupPaths,
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
+import { type ConnectTarget, runTerminalLogin } from './setup/connect-terminal.ts';
 import { writeOffers } from './setup/offers.ts';
+import { safetyService } from './setup/safety-service.ts';
+import { pairingDirsOf } from './setup/setup.ts';
 import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
-import { clamdClient } from './storage/scan.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
 import { realExecutor } from './toolchain/exec.ts';
-import { EXTRAS, installExtra, isExtraId, keepingToolPin, ytDlpDoctorLines } from './toolchain/extras.ts';
-import { PgpTool } from './toolchain/pgp-verify.ts';
+import { EXTRAS, installExtra, isExtraId, keepingToolPin } from './toolchain/extras.ts';
 import { preparePairing } from './up.ts';
 import { detectServiceMode, scheduleRestart } from './update/apply.ts';
 import { readInstalledBuild } from './update/build.ts';
@@ -129,8 +144,12 @@ import { Updater } from './update/updater.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { localWindowOffers } from './window/api.ts';
 import { audit } from './window/audit.ts';
-import { registerApprovalsCommands } from './window/cli.ts';
-import { startApprovalsWindow } from './window/server.ts';
+import {
+  passkeyRegistrationState,
+  registerApprovalsCommands,
+  startPasskeyRegistration,
+} from './window/cli.ts';
+import { type OfficeWindowDeps, startApprovalsWindow } from './window/server.ts';
 
 const dataDirOpt = [
   '--data-dir <path>',
@@ -164,16 +183,32 @@ function pairingPaths(opts: { dataDir?: string; pairing?: string }) {
 
 async function pair(opts: {
   server: string;
-  code: string;
+  code?: string;
+  linkTokenStdin?: boolean;
   name?: string;
   dataDir?: string;
   mock?: boolean;
   newWorkstation?: boolean;
+  office?: boolean;
+  officeReason?: string;
+  previousFile?: string;
 }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   const name = opts.name ?? hostname();
+  const office = parseOfficeFlags(opts);
+  if (office && platform() !== 'win32')
+    throw new Error('Office work only is for Windows PCs that cannot run the Linux feature.');
+  const credential = await pairCredential(opts, async () => {
+    const { createInterface } = await import('node:readline');
+    const rl = createInterface({ input: process.stdin });
+    for await (const line of rl) {
+      rl.close();
+      return line;
+    }
+    return '';
+  });
   const body = RunnerPairRequestSchema.parse({
-    code: opts.code,
+    ...credential,
     name,
     platform: platform(),
     hostname: hostname(),
@@ -189,11 +224,13 @@ async function pair(opts: {
     out = await pairWithServer({
       root,
       server: opts.server,
-      code: opts.code,
+      ...('code' in credential ? { code: credential.code } : {}),
       name,
       body,
       mock: mockEnabled(opts.mock),
       ...(opts.newWorkstation ? { newWorkstation: true } : {}),
+      ...(office ? { office } : {}),
+      ...(opts.previousFile ? { previousFile: opts.previousFile } : {}),
     });
   } catch (err) {
     if (err instanceof RelinkRefusedError) {
@@ -226,7 +263,9 @@ async function pair(opts: {
       `${r.replaced ? 'Replaced the earlier pairing for' : 'Added next to the existing pairings:'} ${r.entry.id} (${r.count} pairing${r.count === 1 ? '' : 's'} on this machine; the others are untouched). A running runner starts it within a few seconds.`,
     );
   console.log(
-    'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
+    office
+      ? 'Office work only: business agents on an AI API key, no files and no shell. Next: `guildwise-runner start`, then enter the key on the page it opens.'
+      : 'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
   );
 }
 
@@ -414,16 +453,108 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           policy: policyStore,
           passkeys: new PasskeyStore(policyDir()),
           offers: () => localWindowOffers(paths.root),
+          safetyInputs: () => ({
+            pairingDirs: pairingDirsOf(paths.root),
+            home: homedir(),
+            runnerRoot: paths.root,
+            policyFile: policyStore.file,
+            platform: platform(),
+          }),
           blocked: () => [...(hostRef?.running.values() ?? [])].flatMap((r) => r.runner.blockedDevops()),
           log,
           decide: (id, state, extra, expectedVersion) =>
             new HeldStore(policyDir()).decide(id, state, 'local', extra, expectedVersion),
+          ...(officePaired(paths.root)
+            ? {
+                office: {
+                  enterKey: async (input) => {
+                    const o = officeRunner(hostRef);
+                    return o
+                      ? o.enterKey(input)
+                      : { state: 'failed' as const, message: 'This PC did not connect.' };
+                  },
+                  state: () =>
+                    officeRunner(hostRef)?.state() ?? {
+                      pc: hostname(),
+                      connected: false,
+                      keyStored: false,
+                      officeReason: null,
+                    },
+                },
+              }
+            : {}),
         }).catch((err: unknown) => {
           log.warn(`approvals page not started: ${err instanceof Error ? err.message : String(err)}`);
           return undefined;
         });
   if (window)
     windowState = { port: window.port, ...(window.windowError ? { error: window.windowError } : {}) };
+  // The desktop app's loopback API: only when `guildwise-admin app-link` made a link for this runner.
+  if (!mock && first.action !== 'refuse')
+    await startAppApiFromLink({
+      root: paths.root,
+      platform: fixPlatformOf(platform(), process.env, readOsRelease()),
+      status: () => {
+        const running = [...(hostRef?.running.values() ?? [])];
+        let pairings: PairingEntry[] = [];
+        try {
+          pairings = loadIndex(paths.root).pairings;
+        } catch {
+          // not paired yet
+        }
+        return {
+          version: RUNNER_VERSION,
+          instance: instanceOfUser(userInfo().username),
+          runnerUser: userInfo().username,
+          paired: pairings.length > 0,
+          computerName: hostname(),
+          organizations: pairings.map((e) => ({
+            name: new URL(e.serverUrl).host,
+            connected: running.some((r) => r.serverUrl === e.serverUrl && r.runner.client.isReady),
+          })),
+        };
+      },
+      report: async () => {
+        const entries = (() => {
+          try {
+            return loadIndex(paths.root).pairings;
+          } catch {
+            return [];
+          }
+        })();
+        const firstEntry = entries[0];
+        const probes = realDoctorProbes({
+          root: paths.root,
+          paths: firstEntry ? runnerPaths(entryDir(paths.root, firstEntry)) : runnerPaths(paths.root),
+          others: entries.slice(1),
+        });
+        return JSON.parse(renderJson(await evaluateDoctor(probes)));
+      },
+      fix: async (ids) =>
+        (
+          await runRunnerFixes(
+            ids,
+            realRunnerFixDeps((l) => log.info(l)),
+          )
+        ).results,
+      pair: (req) => pairForApp(paths.root, req),
+      pairLink: (req) => pairForApp(paths.root, req),
+      passkeyStart: (name) => startPasskeyRegistration(policyDir(), name),
+      passkeyState: (id) => passkeyRegistrationState(policyDir(), id),
+      ...safetyService({
+        root: paths.root,
+        store: policyStore,
+        inputs: () => ({
+          pairingDirs: pairingDirsOf(paths.root),
+          home: homedir(),
+          runnerRoot: paths.root,
+          policyFile: policyStore.file,
+          platform: platform(),
+        }),
+        log: (l) => log.info(l),
+      }),
+      log: (l) => log.info(l),
+    });
   const host = new RunnerHost({
     root: paths.root,
     log,
@@ -604,18 +735,6 @@ function unpair(selector: string, opts: { dataDir?: string; purge?: boolean }): 
   );
 }
 
-/** The local test services the running runner recorded in its status file (none: an old or stopped runner). */
-function recordedTestServices(statusFile: string): Record<string, TestServicesSeen> | undefined {
-  try {
-    const s = JSON.parse(readFileSync(statusFile, 'utf8')) as {
-      testServices?: Record<string, TestServicesSeen>;
-    };
-    return s.testServices && typeof s.testServices === 'object' ? s.testServices : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Whether the runner of this status file is alive and connected. */
 export function runnerConnected(statusFile: string): boolean {
   try {
@@ -665,7 +784,13 @@ async function ready(opts: {
   process.exitCode = code;
 }
 
-async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<void> {
+async function doctor(opts: {
+  dataDir?: string;
+  pairing?: string;
+  json?: boolean;
+  lines?: boolean;
+  only?: string;
+}): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   let paths = runnerPaths(root);
   let others: PairingEntry[] = [];
@@ -676,224 +801,31 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
   } catch {
     // not paired: the config check below reports it
   }
-  let failed = false;
-  const line = (ok: boolean | 'warn', name: string, detail: string) => {
-    if (ok === false) failed = true;
-    console.log(`${ok === true ? 'ok  ' : ok === 'warn' ? 'warn' : 'FAIL'}  ${name}: ${detail}`);
-  };
-  const nodeMajor = Number(process.versions.node.split('.')[0]);
-  line(nodeMajor >= 22, 'node', process.version);
-  const g = await gitVersion();
-  line(
-    !!g && (g.major > 2 || (g.major === 2 && g.minor >= 40)),
-    'git',
-    g ? `${g.raw} (need >= 2.40)` : 'not found',
-  );
-
-  let config: RunnerConfig | undefined;
+  const probes = realDoctorProbes({ root, paths, others });
+  if (!opts.json && !opts.lines) {
+    const evals = await evaluateDoctor(probes);
+    for (const l of renderText(evals)) console.log(l);
+    if (exitCodeOf(evals) === 1) process.exitCode = 1;
+    return;
+  }
+  // --json: one JSON document on stdout; anything the checks print on the way goes to stderr
+  const saved = { log: console.log, info: console.info, debug: console.debug };
+  const toStderr = (...a: unknown[]) => console.error(...a);
+  console.log = toStderr;
+  console.info = toStderr;
+  console.debug = toStderr;
+  let evals: Awaited<ReturnType<typeof evaluateDoctor>>;
   try {
-    config = loadConfig(paths.config);
-    line(true, 'config', paths.config);
-  } catch (err) {
-    line(false, 'config', err instanceof Error ? err.message : String(err));
+    evals = await evaluateDoctor(probes);
+  } finally {
+    Object.assign(console, saved);
   }
-  if (config?.uploadScan.enabled) {
-    const addr = config.uploadScan.clamd;
-    let up = false;
-    try {
-      up = await clamdClient(addr).ping(3000);
-    } catch {
-      // an address that does not parse is reported as not reachable
-    }
-    line(up, 'clamd', up ? `clamd reachable at ${addr}` : `clamd not reachable at ${addr}`);
-  }
-  {
-    const r = chromiumPdfRenderer();
-    const st = await r.status();
-    await r.close();
-    line(st.ready ? true : 'warn', 'PDF renderer', pdfStatusText(st));
-    const old = join(paths.root, 'browsers');
-    if (existsSync(old)) line(true, 'PDF renderer', `${old} is no longer used and can be removed`);
-  }
-  {
-    const conn = connectionLine(paths.status);
-    if (conn) line(conn.ok, 'server connection', conn.detail);
-  }
-  const claudeBin = config?.runtimes['claude-code'].bin ?? 'claude';
-  const c = await execa(claudeBin, ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
+  process.stdout.write(
+    opts.lines
+      ? renderLines(buildReport(evals), fixPlatformOf(platform(), process.env, readOsRelease()), opts.only)
+      : renderJson(evals),
   );
-  line(
-    c && c.exitCode === 0 ? true : 'warn',
-    'claude',
-    c && c.exitCode === 0
-      ? String(c.stdout).trim()
-      : `\`${claudeBin}\` not found (only needed for the claude-code runtime)`,
-  );
-  const sbCfg = config?.runtimes['claude-code'] ?? RunnerConfigSchema.shape.runtimes.parse({})['claude-code'];
-  // Handoff checks (GWP-248): probe each declared loopback service now, from outside any sandbox (1 s each).
-  const recorded = recordedTestServices(paths.status);
-  const live = recorded
-    ? Object.fromEntries(
-        await Promise.all(
-          Object.entries(recorded).map(async ([k, v]) => [
-            k,
-            {
-              ...v,
-              decisions: await Promise.all(
-                (v.decisions ?? []).map(async (d) => ({
-                  ...d,
-                  answering: await probeLocalPort(d.host, d.port).catch(() => false),
-                })),
-              ),
-            },
-          ]),
-        ),
-      )
-    : undefined;
-  const socat = await execa('socat', ['-V'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
-  );
-  for (const l of sandboxDoctorLines(sandboxState(sbCfg), platform(), live, {
-    socat: !!socat && socat.exitCode === 0,
-  }))
-    line(l.ok, l.name, l.detail);
-  // Shared memory of a Postgres test service (docs/RUNNER.md "Local test services"): read-only, 2 s per request.
-  if (recorded && process.platform !== 'win32') {
-    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-    let policySocket: string | null = null;
-    try {
-      policySocket = daemonSocket(new PolicyStore().get(), uid);
-    } catch {
-      // no policy: the operator's sockets only
-    }
-    const sockets = shmSockets({ policySocket, env: process.env, uid });
-    const containers = await readShmContainers(sockets, declaredPorts(recorded), 2000).catch(() => null);
-    for (const l of shmDoctorLines(recorded, containers)) line(l.ok, l.name, l.detail);
-  }
-  const d = await execa('docker', ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
-  );
-  line(
-    d && d.exitCode === 0 ? true : 'warn',
-    'docker',
-    d && d.exitCode === 0 ? String(d.stdout).trim() : 'not found (optional)',
-  );
-  // `aom fetch-pinned` checks OpenPGP signatures with the host's gpg and gpgv (minisign needs no binary)
-  line(
-    PgpTool.discover() ? true : 'warn',
-    'pinned fetch',
-    PgpTool.discover()
-      ? 'gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)'
-      : 'gpg/gpgv not found: OpenPGP checks of aom fetch-pinned are refused (apt install gnupg gpgv / brew install gnupg)',
-  );
-  // [S5] the toolchains yt-dlp only (never PATH); leftover copies on PATH are named as not used.
-  for (const l of await ytDlpDoctorLines()) line(l.ok, l.name, l.detail);
-  // The runner's Docker (deps-without-sudo §4): its own rootless daemon, the accepted installed or shared one, or none.
-  if (process.platform !== 'win32') {
-    const pol = new PolicyStore().get();
-    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-    if (pol.docker === 'rootless' && uid !== null) {
-      const sockPath = `/run/user/${uid}/docker.sock`;
-      (await daemonIsRootless(
-        sockPath,
-        trustedDockerCli([
-          join(adminDirOf(instanceOfUser(currentUser())), 'docker', 'docker'),
-          '/usr/bin/docker',
-        ]),
-      ))
-        ? line(true, 'docker', `the runner's own rootless daemon (${sockPath})`)
-        : line(
-            'warn',
-            'docker',
-            `the runner's rootless daemon is not running: as this user run \`systemctl --user start docker\`, or run the installer again`,
-          );
-    } else if (pol.docker === 'shared')
-      line(
-        'warn',
-        'docker',
-        `the shared rootless daemon ${pol.sharedDocker?.socket ?? pol.dockerHost ?? '?'} (accepted at install: runners that share it can each control the other's containers)`,
-      );
-    else if (pol.docker === 'host')
-      line('warn', 'docker', 'the installed Docker daemon (root-equivalent, accepted)');
-    else line(true, 'docker', 'none for this runner');
-    // quiet-approvals Rework 1 (REVIEW S4): DevOps needs its safety box; say plainly when it cannot start here
-    if (process.platform === 'linux') {
-      const bw = probeBwrap();
-      line(
-        bw.ok ? true : 'warn',
-        'devops box',
-        bw.ok
-          ? `${bw.reason} (the DevOps safety box can start)`
-          : `DevOps cannot work on this computer yet: ${bw.reason}`,
-      );
-    }
-    // quiet-approvals T12: the runner's daemon also runs a Guildwise server stack (accepted for a local UAT only)
-    if (pol.docker !== 'none') {
-      const t12 = t12Warning({
-        ...process.env,
-        ...(pol.dockerHost ? { DOCKER_HOST: pol.dockerHost } : {}),
-      });
-      if (t12) line('warn', 'docker', t12);
-    }
-  }
-  // The workstation sealing key (provider keys, target secrets are sealed with it): the Workstations page shows its id.
-  try {
-    const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
-    line(true, 'sealing key', `${keys.publicKey.keyId} (the Workstations page shows the same id)`);
-  } catch (err) {
-    line('warn', 'sealing key', err instanceof Error ? err.message : String(err));
-  }
-  if (config) {
-    const scanned = await scanAllRepos(config.repoRoots);
-    const repos = withRemote(scanned);
-    line(
-      repos.length > 0 ? true : 'warn',
-      'repos',
-      `${repos.length} found under ${config.repoRoots.length} root(s)`,
-    );
-    for (const b of scanned.filter((r) => r.broken))
-      line(
-        false,
-        'repo',
-        `${b.localPath} is broken: ${b.broken} (remove the empty placeholder files in its .git, or re-clone it)`,
-      );
-    // runner-bare-bin: a hand run has no NODE_EXTRA_CA_CERTS; the instance CA the unit passes is trusted for these fetches only
-    const ca = loadInstanceCa();
-    const caPem = ca.kind === 'ok' ? ca.pem : undefined;
-    const cl = caLine(ca);
-    if (cl) line(cl.ok, 'server CA', cl.detail);
-    try {
-      const res = await healthFetch(new URL('/api/health', config.serverUrl), caPem);
-      line(res.ok, 'server', `${config.serverUrl} /api/health -> HTTP ${res.status}`);
-    } catch (err) {
-      line(false, 'server', `${config.serverUrl} unreachable: ${tlsHint(err, ca)}`);
-    }
-    for (const o of others) {
-      const oc = (() => {
-        try {
-          return loadConfig(entryConfigPath(root, o));
-        } catch {
-          return undefined;
-        }
-      })();
-      if (!oc) {
-        line(false, `pairing ${o.id}`, `no readable config in ${entryDir(root, o)}`);
-        continue;
-      }
-      try {
-        const res = await healthFetch(new URL('/api/health', oc.serverUrl), caPem);
-        line(
-          res.ok,
-          `server (${o.label})`,
-          `${oc.serverUrl} /api/health -> HTTP ${res.status}${o.disabled ? `; ${o.disabled} by the server` : ''}`,
-        );
-      } catch (err) {
-        line(false, `server (${o.label})`, `${oc.serverUrl} unreachable: ${tlsHint(err, ca)}`);
-      }
-    }
-  }
-  if (failed) process.exitCode = 1;
+  if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }
 
 function runnerAlive(statusFile: string): boolean {
@@ -1570,6 +1502,42 @@ async function gitConnectSsh(
   return code;
 }
 
+/** `connect <ai|github> --terminal`: the sign-in for a computer with no screen (the installer's last two steps). */
+async function connectCommand(
+  target: string,
+  opts: { dataDir?: string; pairing?: string; terminal?: boolean; host?: string; timeout?: string },
+): Promise<void> {
+  if (target !== 'ai' && target !== 'github')
+    throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
+  if (!opts.terminal)
+    throw new Error('Add --terminal: the sign-in shows a link and a code in this terminal.');
+  const { adapters } = headlessAdapters(pairingPaths(opts));
+  const kind = target === 'ai' ? 'claude-code' : 'github';
+  const adapter = adapters.get(kind);
+  if (!adapter?.begin) throw new Error('This runner cannot sign in to that from the terminal.');
+  const begin = adapter.begin.bind(adapter);
+  const instance = target === 'ai' ? '' : (opts.host ?? 'github.com');
+  const { spawnLoginProcess } = await import('./integrations/pty.ts');
+  const seconds = Number(opts.timeout ?? '600');
+  const { terminalPrompter } = await import('./setup/prompt.ts');
+  process.exitCode = await runTerminalLogin({
+    target: target as ConnectTarget,
+    status: () => adapter.status(instance),
+    begin: async () => {
+      if (target === 'github') return begin(instance, 'device', {});
+      const main = await begin('', 'claude_login', {});
+      return 'error' in main ? begin('', 'setup_token', {}) : main;
+    },
+    spawn: spawnLoginProcess,
+    out: (l) => console.log(l),
+    interactive: Boolean(process.stdin.isTTY),
+    confirm: (q, d) => terminalPrompter.confirm(q, d),
+    secret: (q) => terminalPrompter.secret(q),
+    ...(Number.isFinite(seconds) && seconds > 0 ? { limitMs: seconds * 1000 } : {}),
+    instance,
+  });
+}
+
 /** `aom-runner integrations`: every integration of this workstation, as the Integrations page shows them. */
 async function integrationsList(opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const { root, entries } = selectPairings(opts);
@@ -1857,6 +1825,42 @@ async function extrasInstall(name: string): Promise<void> {
   console.log(r.detail);
 }
 
+/** The real installers behind the runner fixes (the same code as `pdf-renderer install` and `extras install`). */
+export function realRunnerFixDeps(log: (l: string) => void): RunnerFixDeps {
+  return {
+    async installPdfRenderer() {
+      const r = chromiumPdfRenderer();
+      try {
+        const st = await r.status();
+        if (st.ready) return { ok: true, detail: 'The PDF renderer is already installed.' };
+        if (st.reason === 'unpinned') return { ok: false, detail: `${st.detail}; nothing was downloaded.` };
+        const res = await keepingToolPin(policyDir(), () => installE2eBrowserNow(log), undefined, log);
+        return { ok: res.ok, detail: res.ok ? `The PDF renderer is installed (${res.detail}).` : res.detail };
+      } finally {
+        await r.close();
+      }
+    },
+    async installYtDlp() {
+      if (typeof process.getuid === 'function' && process.getuid() === 0)
+        return { ok: false, detail: 'Run this as the runner user, not as root.' };
+      return keepingToolPin(policyDir(), () => installExtra('yt-dlp', { log }), undefined, log);
+    },
+  };
+}
+
+/** `guildwise-runner fix <id...>`: the runner-user fixes from the shared fix registry, in order. */
+async function fixCmd(ids: string[], opts: { json?: boolean }): Promise<void> {
+  const log = opts.json ? (l: string) => console.error(l) : (l: string) => console.log(l);
+  const { refused, results } = await runRunnerFixes(ids, realRunnerFixDeps(log));
+  if (refused.length) {
+    process.exitCode = 64;
+    throw new Error(`not a fix this account runs: ${refused.join(', ')}`);
+  }
+  if (opts.json) process.stdout.write(renderFixJson(results));
+  else for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.id}: ${r.detail}`);
+  if (results.some((r) => !r.ok)) process.exitCode = 1;
+}
+
 export function buildProgram(): Command {
   const program = new Command('aom-runner').description('Guildwise HQ runner').version(RUNNER_VERSION);
   program
@@ -1865,15 +1869,47 @@ export function buildProgram(): Command {
       'pair this machine with a server using a code from the Workstations page; an already paired machine gets an additional pairing',
     )
     .requiredOption('--server <url>', 'server URL, e.g. https://aom.example.com')
-    .requiredOption('--code <code>', 'pairing code XXXX-XXXX')
+    .option('--code <code>', 'pairing code XXXX-XXXX')
+    .option(
+      '--link-token-stdin',
+      "read a download link's token (gwpl_...) from stdin instead of --code; it is never shown",
+    )
     .option('--name <name>', 'workstation name (default: hostname)')
     .option('--mock', 'enable the mock runtime (CI and development)')
     .option(
       '--new-workstation',
       'pair as a NEW workstation even when the link cannot re-link the one this computer is paired as (another account, or it was unlinked)',
     )
+    .option(
+      '--office',
+      'office work only (Windows without the Linux feature): business agents on an AI API key, no files, no shell, no code work',
+    )
+    .option(
+      '--office-reason <reason>',
+      'why the Linux feature cannot run: no_admin, virtualization_off or linux_feature_failed',
+    )
+    .option(
+      '--previous-file <path>',
+      'a pairing proof written by `pairing-proof` on this computer (the upgrade from office work only): re-links that workstation; the file is deleted once read',
+    )
     .option(...dataDirOpt)
     .action(pair);
+  program
+    .command('pairing-proof')
+    .description(
+      "write this computer's pairing with a server to a file only you can read, for another runner on this computer to re-link the same workstation (`pair --previous-file`)",
+    )
+    .requiredOption('--server <url>', 'server URL')
+    .requiredOption('--out <path>', 'the file to write')
+    .option('--name <name>', 'workstation name (default: hostname)')
+    .option(...dataDirOpt)
+    .action((o: { server: string; out: string; name?: string; dataDir?: string }) => {
+      const ok = exportPairingProof(resolveDataDir(o.dataDir), o.server, o.name ?? hostname(), o.out);
+      if (!ok) {
+        console.error(`This computer has no pairing with ${o.server} to hand over.`);
+        process.exitCode = 3;
+      }
+    });
   program
     .command('up')
     .description(
@@ -1919,11 +1955,41 @@ export function buildProgram(): Command {
     .option(...dataDirOpt)
     .action(status);
   program
+    .command('git-credential <operation>', { hidden: true })
+    .description(
+      "git's credential helper for GitHub signed in with the runner's own gh (checks the repository limit)",
+    )
+    .requiredOption('--data-dir <path>', 'the data dir of the pairing')
+    .action(async (operation: string, o: { dataDir: string }) => {
+      process.exitCode = await gitCredential(operation, o, {
+        input: async () => {
+          const chunks: Buffer[] = [];
+          for await (const c of process.stdin) chunks.push(c as Buffer);
+          return Buffer.concat(chunks).toString('utf8');
+        },
+        write: (s) => process.stdout.write(s),
+        error: (s) => process.stderr.write(s),
+      });
+    });
+  program
     .command('doctor')
     .description('check git, node, claude, docker and server connectivity')
     .option(...pairingOpt)
     .option(...dataDirOpt)
+    .option('--json', 'print the checks as one JSON document (version 1)')
+    .option(
+      '--lines',
+      'print one tab-separated line per check: state, id, fix id, who runs the fix here, title, detail',
+    )
+    .option('--only <id>', 'with --lines: only the records of this check id')
     .action(doctor);
+  program
+    .command('fix <ids...>')
+    .description(
+      'run the fixes the doctor names that this account may run (e.g. install-pdf-renderer, install-yt-dlp)',
+    )
+    .option('--json', 'print the results as one JSON document (version 1)')
+    .action(fixCmd);
   program
     .command('ready')
     .description(
@@ -1984,6 +2050,59 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(gitConnect);
+  program
+    .command('connect <target>')
+    .description(
+      'sign in to your AI (ai) or connect your code (github) from this terminal: a link and a code to approve in any browser; the sign-in stays on this machine',
+    )
+    .option('--terminal', 'show the link and the code here (for a computer with no screen)')
+    .option('--host <host>', 'github: the host (default github.com)')
+    .option('--timeout <seconds>', 'how long to wait for the approval (default 600)')
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(connectCommand);
+  const benchmark = program
+    .command('review-benchmark', { hidden: true })
+    .description('run the seeded-defect review benchmark through the PR-review path, or compare two runs');
+  benchmark
+    .command('run')
+    .description(
+      'review every case of the set with the named models; prints the number of review calls first',
+    )
+    .option('--set <dir>', `the set folder holding manifest.json (default ${DEFAULT_BENCHMARK_SET})`)
+    .option('--model <id>', 'a reviewer model (repeatable; required)', (v: string, all: string[] = []) => [
+      ...all,
+      v,
+    ])
+    .option('--runtime <id>', 'the runtime (default claude-code)')
+    .option('--samples <n>', 'samples per case (default 3)')
+    .option('--cases <ids>', 'only these case ids, comma separated (the report marks the run partial)')
+    .option('--out <dir>', 'the output folder (default <set>/results/<UTC stamp>)')
+    .option('--dry-run', 'print the plan and stop')
+    .option('--yes', 'start without asking')
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(async (opts: RunBenchmarkArgs & { dataDir?: string; pairing?: string }) => {
+      await reviewBenchmarkRun(opts, {
+        env: process.env,
+        isTTY: !!process.stdin.isTTY,
+        print: (l) => console.log(l),
+        confirm: askYes,
+        runtime: async () => realBenchmarkRuntime(pairingPaths(opts)),
+      });
+    });
+  benchmark
+    .command('compare <a> <b>')
+    .description('compare two result.json files of the same set version and prompt')
+    .option(
+      '--threshold <pp>',
+      'flag a model whose catch or false-alarm rate moved more than this (default 15)',
+    )
+    .option('--force', 'compare runs of different set versions or prompts (marked NOT COMPARABLE)')
+    .option('--out <dir>', 'also write compare.json and compare.md here')
+    .action((a: string, b: string, opts: CompareBenchmarkArgs) => {
+      process.exitCode = reviewBenchmarkCompare(a, b, opts, (l) => console.log(l));
+    });
   program
     .command('reviewer-token <action> [remote-url]')
     .description(
@@ -2260,3 +2379,26 @@ buildProgram()
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
+
+/** Is a pairing of this computer in office-work-only mode (setup --office)? Then the local AI key page is served. */
+function officePaired(root: string): boolean {
+  try {
+    return loadIndex(root).pairings.some((e) => {
+      try {
+        return loadConfig(entryConfigPath(root, e)).mode === 'office';
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+function officeRunner(host: RunnerHost | undefined): OfficeWindowDeps | null {
+  for (const r of host?.running.values() ?? []) {
+    const o = r.runner.officeWindow();
+    if (o) return o;
+  }
+  return null;
+}

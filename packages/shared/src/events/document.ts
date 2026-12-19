@@ -30,6 +30,76 @@ export const documentEvents = [
           sha256: z.string().regex(/^[0-9a-f]{64}$/),
         })
         .optional(),
+      /** Absent: authored or uploaded by a person (as always). `agent`: filed by a shift; `adopted`: found in the vault. */
+      origin: z.enum(['agent', 'adopted']).optional(),
+      filedBy: z
+        .object({
+          kind: z.literal('agent'),
+          agentId: Id,
+          agentName: z.string().max(200),
+          shiftId: Id.nullable(),
+          /** Filed by the CEO (Ada): from her chat or a background shift. Absent: a shift that works a card. */
+          via: z.enum(['ceo_chat', 'ceo_shift']).optional(),
+        })
+        .optional(),
+      /** The card the document belongs to. */
+      card: z.object({ id: Id, ref: z.string().min(1).max(40) }).optional(),
+      /** `awaiting`: written to the vault only once a person approves it (`DocumentApprovalDecided`). */
+      approval: z.literal('awaiting').optional(),
+      /** The sha256 of the filed bytes (text documents too), to recognise the same file filed again. */
+      filedSha256: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+      /** Adoption: the vault paths the document already has (kept as found, never renamed). */
+      fixedPaths: z
+        .object({
+          path: z.string().min(1).max(500).optional(),
+          filePath: z.string().min(1).max(500).optional(),
+        })
+        .optional(),
+    }),
+  ),
+  /** A person (or, later, an agent allowed to) approved or rejected a document that was waiting for approval. */
+  defineEvent(
+    'DocumentApprovalDecided',
+    z.object({
+      docId: Id,
+      decision: z.enum(['approved', 'rejected']),
+      by: z.object({ kind: z.enum(['user', 'agent']), id: Id }),
+      reason: z.string().max(500).optional(),
+      /** The CEO action that decided it (Ada under policy decide): the report's Undo names it. */
+      ceoActionId: Id.optional(),
+    }),
+  ),
+  /** Ada's recommendation on a document waiting for approval (policy recommend): shown on the document, decided by the owner. */
+  defineEvent(
+    'DocumentCeoRecommended',
+    z.object({
+      docId: Id,
+      verdict: z.enum(['approve', 'reject']),
+      why: z.string().min(1).max(200),
+      confidence: z.number().min(0).max(1),
+      agentId: Id,
+      actionId: Id,
+    }),
+  ),
+  /** The owner undid Ada's approval: the document leaves the vault and waits for the owner's approval again. */
+  defineEvent(
+    'DocumentCeoApprovalUndone',
+    z.object({ docId: Id, actionId: Id, by: Id, version: z.number().int().min(1) }),
+  ),
+  /** The owner undid Ada's rejection: the document waits for the owner's approval again. */
+  defineEvent('DocumentCeoRejectionUndone', z.object({ docId: Id, actionId: Id, by: Id })),
+  /** The vault copy (and stub) of a withdrawn document was handed to a workstation as a `vault.remove` command. */
+  defineEvent(
+    'DocumentVaultRemovalQueued',
+    z.object({
+      docId: Id,
+      paths: z.array(z.string().min(1).max(500)).min(1).max(10),
+      vaultId: Id,
+      workstationId: Id,
+      commandId: z.string().min(1).max(100),
     }),
   ),
   /** The whole set of tags (not a diff). */

@@ -4,9 +4,11 @@ import {
   PasskeyApprovalRequestSchema,
   PasskeyApprovalResponseSchema,
   PasskeyRegistrationOptionsResponseSchema,
+  SafetyChangeSchema,
   WorkstationApprovalsResponseSchema,
   WorkstationPasskeyDtoSchema,
   WorkstationPasskeysResponseSchema,
+  WorkstationSafetyResponseSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -21,6 +23,7 @@ import {
   removePasskey,
   workstationApprovals,
 } from '../commands/passkeys.ts';
+import { relaySafetyRequest, workstationSafety } from '../commands/safety.ts';
 import { relayHeldDeny } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
 import { typed } from './util.ts';
@@ -106,6 +109,29 @@ export function passkeyRoutes(ctx: Ctx) {
         const r = await relayHeldDeny(ctx, s.user, req.params.id, req.params.itemId);
         reply.code(202);
         return PasskeyApprovalResponseSchema.parse(r);
+      },
+    );
+
+    // A6: the safety settings this computer last reported, and the last change asked (display only)
+    app.get(
+      '/api/workstations/:id/safety',
+      { schema: { params: z.object({ id: z.uuid() }) } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return WorkstationSafetyResponseSchema.parse(await workstationSafety(ctx, s.user, req.params.id));
+      },
+    );
+
+    // A6: propose a change of the safety settings. Nothing changes until the approval passkey of that computer is touched.
+    app.post(
+      '/api/workstations/:id/safety-requests',
+      { schema: { params: z.object({ id: z.uuid() }), body: SafetyChangeSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        if (ctx.config.rateLimit) relays.hit(s.user.id);
+        const r = await relaySafetyRequest(ctx, s.user, req.params.id, req.body);
+        reply.code(202);
+        return r;
       },
     );
   };

@@ -142,11 +142,21 @@ export const RunStopProblemSchema = z.object({
       }),
     )
     .max(50),
+  /** Containers of the environment that could not be removed (older runners never send it). */
+  containers: z
+    .array(z.object({ name: z.string().max(200), error: z.string().max(300) }))
+    .max(20)
+    .optional(),
   checkedAt: z.number(),
 });
 export type RunStopProblem = z.infer<typeof RunStopProblemSchema>;
 
-/** "port 5173 held by node (pid 1234)" for each port of a stop problem. */
+/** True when a stop problem still holds something (a port or a container). */
+export function hasStopProblem(p: RunStopProblem | null | undefined): boolean {
+  return !!p && (p.ports.length > 0 || (p.containers?.length ?? 0) > 0);
+}
+
+/** "port 5173 held by node (pid 1234)" for each port of a stop problem, then each container that is left. */
 export function stopProblemText(p: RunStopProblem): string {
   return p.ports
     .map((h) => {
@@ -154,6 +164,7 @@ export function stopProblemText(p: RunStopProblem): string {
         h.command && h.pid ? `${h.command} (pid ${h.pid})` : (h.command ?? (h.pid ? `pid ${h.pid}` : ''));
       return `port ${h.port} is still held${who ? ` by ${who}` : ''}`;
     })
+    .concat((p.containers ?? []).map((c) => `container ${c.name} could not be removed: ${c.error}`))
     .join('; ');
 }
 
@@ -163,8 +174,7 @@ export function stopCauseText(
   reason: string | null | undefined,
   opts: { idleMinutes?: number | null; by?: string | null; problem?: RunStopProblem | null } = {},
 ): string {
-  if (opts.problem && opts.problem.ports.length > 0)
-    return `could not stop: ${stopProblemText(opts.problem)}`;
+  if (opts.problem && hasStopProblem(opts.problem)) return `could not stop: ${stopProblemText(opts.problem)}`;
   switch (cause ?? reason) {
     case 'verdict':
       return 'stopped at the verdict';

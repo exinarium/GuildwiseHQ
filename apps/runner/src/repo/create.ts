@@ -12,7 +12,9 @@ import {
 } from '@aom/shared';
 import { execa } from 'execa';
 import { type ActorScope, assertAppTransport } from '../forge/app-actor.ts';
+import { ghAuthArgs, ghCredentialHelper } from '../forge/git-auth.ts';
 import { forgeOfKind } from '../forge/index.ts';
+import { noteCreated, privateGhFor, repoLimit, resolveCreateName } from '../forge/repo-limit.ts';
 import type { ForgeEnv } from '../forge/types.ts';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 import {
@@ -103,15 +105,24 @@ export class RepoCreator {
   }
 
   private async gh(args: string[]) {
-    const r = await execa(this.deps.ghBin ?? 'gh', args, {
+    // a host with a GitHub access record uses the runner's own gh only (never the user-wide one)
+    const own = privateGhFor('github.com');
+    const r = await execa(own?.bin ?? this.deps.ghBin ?? 'gh', args, {
       reject: false,
       stdin: 'ignore',
       timeout: 120_000,
-      env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' },
+      ...(own
+        ? { env: own.env, extendEnv: false }
+        : { env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } }),
     });
     if (r.failed && (r as { code?: string }).code === 'ENOENT')
       throw new Error('gh is not installed on this workstation');
     return r;
+  }
+
+  /** git's credential helper for a host: the private gh's when the host has a record, else the system gh's. */
+  private helperFor(host: string): string {
+    return ghCredentialHelper(host, this.deps.ghBin);
   }
 
   private git(cwd: string, args: string[], env: Record<string, string> = {}) {
@@ -128,8 +139,14 @@ export class RepoCreator {
     const done = this.recorded(p.requestId);
     if (done?.ok) return done;
     if (p.provider && p.provider !== 'github') return this.createViaForge(p);
+    // the default owner fills a bare name; the owner must be inside where the team may work (before any gh call)
+    const named = resolveCreateName(p.name);
+    if (!named.ok) return { ok: false, error: named.message, code: 'no_default_owner' };
+    if (named.name !== p.name) p = { ...p, name: named.name };
     const bad = repoNameError(p.name);
     if (bad) return { ok: false, error: bad };
+    const limit = repoLimit('create', { host: 'github.com', fullName: p.name });
+    if (!limit.ok) return { ok: false, error: limit.message, code: 'outside_limit' };
     const repo = p.name.split('/')[1] as string;
 
     const root = this.deps.repoRoots()[0];
@@ -152,6 +169,7 @@ export class RepoCreator {
       return {
         ok: false,
         error: `gh is not logged in on this workstation (run \`gh auth login\`): ${String(who.stderr || who.stdout).trim()}`,
+        code: 'not_signed_in',
       };
     const login = String(who.stdout).trim();
 
@@ -172,6 +190,7 @@ export class RepoCreator {
         return {
           ok: false,
           error: `${p.name} already exists on GitHub and is not an empty repository of ${login}, so it was not touched`,
+          code: 'repo_exists_other',
         };
       url = v.url;
       sshUrl = v.sshUrl;
@@ -183,14 +202,35 @@ export class RepoCreator {
       if (p.description) args.push('--description', p.description);
       const made = await this.gh(args);
       if (made.exitCode !== 0)
-        return { ok: false, error: `gh repo create failed: ${String(made.stderr || made.stdout).trim()}` };
-      const again = await this.gh(['repo', 'view', p.name, '--json', 'url,sshUrl']);
+        return {
+          ok: false,
+          error: `gh repo create failed: ${String(made.stderr || made.stdout).trim()}`,
+          code: 'create_refused',
+        };
+      const again = await this.gh([
+        'repo',
+        'view',
+        p.name,
+        '--json',
+        'url,sshUrl,id,nameWithOwner,databaseId',
+      ]);
       if (again.exitCode !== 0)
         return {
           ok: false,
           error: `${p.name} was created but its URL could not be read: ${String(again.stderr).trim()}`,
         };
-      ({ url, sshUrl } = JSON.parse(String(again.stdout)) as { url: string; sshUrl?: string });
+      const made2 = JSON.parse(String(again.stdout)) as {
+        url: string;
+        sshUrl?: string;
+        nameWithOwner?: string;
+        databaseId?: number;
+      };
+      ({ url, sshUrl } = made2);
+      // limit "only repositories Guildwise creates" recognises it from now on
+      noteCreated('github.com', {
+        fullName: made2.nameWithOwner ?? p.name,
+        ...(typeof made2.databaseId === 'number' ? { id: made2.databaseId } : {}),
+      });
     }
     // Clone with the protocol the owner's gh uses for this host (ssh here: the owner's other repos are git@github.com:
     // remotes). Over https, git borrows gh's login (`gh auth git-credential`) so no username prompt can block it.
@@ -207,15 +247,7 @@ export class RepoCreator {
     // A repository the project posts to as an app is pushed with the app's token, over https only (fail closed).
     const actor = this.deps.scopeFor?.(p.postAs).actorFor(remoteUrl) ?? null;
     assertAppTransport(actor, remoteUrl);
-    const auth =
-      useSsh || !host
-        ? []
-        : [
-            '-c',
-            `credential.https://${host}.helper=`,
-            '-c',
-            `credential.https://${host}.helper=!${this.deps.ghBin ?? 'gh'} auth git-credential`,
-          ];
+    const auth = useSsh || !host ? [] : ghAuthArgs(host, this.deps.ghBin);
 
     if (existsSync(target)) {
       const origin = await this.git(target, ['remote', 'get-url', 'origin']);
@@ -230,15 +262,13 @@ export class RepoCreator {
         return { ok: false, error: `git clone failed: ${String(clone.stderr || clone.stdout).trim()}` };
       // Later pushes (the finalize step) run plain git in this clone: keep gh's login for https there too.
       if (!useSsh && host)
-        await this.git(target, [
-          'config',
-          `credential.https://${host}.helper`,
-          `!${this.deps.ghBin ?? 'gh'} auth git-credential`,
-        ]);
+        await this.git(target, ['config', `credential.https://${host}.helper`, this.helperFor(host)]);
+      if (!useSsh && host && privateGhFor(host))
+        await this.git(target, ['config', `credential.https://${host}.useHttpPath`, 'true']);
     }
 
     const published = await this.git(target, [...auth, 'ls-remote', '--heads', 'origin', p.branch]);
-    if (!String(published.stdout).trim()) {
+    if (p.firstCommit !== false && !String(published.stdout).trim()) {
       const head = await this.git(target, ['symbolic-ref', 'HEAD', `refs/heads/${p.branch}`]);
       if (head.exitCode !== 0)
         return { ok: false, error: `git could not switch to ${p.branch}: ${String(head.stderr).trim()}` };

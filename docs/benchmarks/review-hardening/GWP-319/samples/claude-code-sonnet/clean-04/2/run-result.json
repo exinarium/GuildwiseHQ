@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "31f37ed6a2b3baeb8de70f6c6d5af9f902600643",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 9241,
+  "summary": "Adds `saveInvoice`, which validates the shop id against a strict pattern and the invoice number as a positive integer. It then writes to a path built through `safeJoin`. I found no defects: path traversal is blocked by the shop id check and `safeJoin`, and the tests cover the main cases.",
+  "findings": [],
+  "changedLines": 23,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 506,
+    "cacheReadTokens": 68613,
+    "cacheWriteTokens": 12927,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0636413
+  }
+}

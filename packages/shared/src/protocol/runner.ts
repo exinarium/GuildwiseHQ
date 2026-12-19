@@ -8,6 +8,7 @@ import {
   AppTestPayloadSchema,
 } from '../apps/index.ts';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
+import { BootstrapStepPayloadSchema } from '../bootstrap/protocol.ts';
 import { PackAgentBriefSchema } from '../capabilities/pack-team.ts';
 import {
   PackAuthorSavePayloadSchema,
@@ -62,6 +63,7 @@ import {
   DeployExecPayloadSchema,
   DeployScriptsPayloadSchema,
   DeploySecretSetPayloadSchema,
+  RecipeFilesPayloadSchema,
   RecipeInspectPayloadSchema,
   RecipeWritePayloadSchema,
 } from '../delivery/protocol.ts';
@@ -84,6 +86,7 @@ import {
   ForgeKindSchema,
   ForgeReposPayloadSchema,
   GitConnectionsSchema,
+  GitHubAccessPayloadSchema,
   GitSshPayloadSchema,
   RepoAccessPayloadSchema,
 } from '../forge/index.ts';
@@ -101,6 +104,7 @@ import {
   IntegrationCancelPayloadSchema,
   IntegrationConnectPayloadSchema,
   IntegrationInputPayloadSchema,
+  IntegrationInstallPayloadSchema,
   IntegrationRequestPayloadSchema,
   IntegrationSessionMsgSchema,
   IntegrationStatusSchema,
@@ -121,6 +125,8 @@ import {
 } from '../models/direct.ts';
 import { PrivateEndpointsSetSchema } from '../models/private-endpoints.ts';
 import { BaTaskShiftSchema, BranchCheckMergedPayloadSchema } from '../phases/index.ts';
+import { PreflightReportSchema } from '../preflight/index.ts';
+import { RepoInspectPayloadSchema } from '../projects/repo-inspection.ts';
 import { LocalTestServiceSchema } from '../projects/test-services.ts';
 import { RELAY_BODY_HARD_MAX_BYTES, RELAY_RESPONSE_MAX_BYTES, RelayKindSchema } from '../relay/index.ts';
 import { ReleaseDocsPrepPayloadSchema } from '../release/docs-prep-dto.ts';
@@ -132,8 +138,10 @@ import {
   CommitAsSchema,
   ComponentRuleSchema,
   ComponentRulesSchema,
+  RepoCreateLocalPayloadSchema,
   RepoCreatePayloadSchema,
   RepoIdentityFactSchema,
+  RepoMoveToHostPayloadSchema,
 } from '../repo/index.ts';
 import { AppAccessCheckPayloadSchema, PostAsPlanSchema, TrackerAppSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
@@ -166,6 +174,7 @@ import {
   RunStopPayloadSchema,
 } from '../runs/types.ts';
 import { VaultFolderSchema } from '../safe.ts';
+import { SafetyRequestPayloadSchema, SafetyStateSchema as SafetyStatePayloadSchema } from '../safety.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
 import { localCommandOk } from '../security/local-steps.ts';
 import { SessionTurnSpecSchema } from '../sessions/index.ts';
@@ -190,6 +199,8 @@ import {
   VaultIdSchema,
   VaultMergeCommandSchema,
   VaultMoveCommandSchema,
+  VaultReadFileCommandSchema,
+  VaultRemoveCommandSchema,
   VaultWriteCommandSchema,
   VaultWriteFileCommandSchema,
 } from '../vaults/index.ts';
@@ -662,6 +673,13 @@ export const ShiftBriefSchema = z.object({
       detect: z.boolean().default(false),
       units: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
       detectUnits: z.boolean().optional(),
+      /**
+       * A tester only: the repository's confirmed unit suites, used only to run the handoff guard tests (`HANDOFF_GUARDS`)
+       * in them, never a related run. Absent: an older server (the tester's guards are then skipped, no unit suite).
+       */
+      guardSuites: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+      /** The handoff guard tests present in the card's repository (names), filled by the runner at shift start. */
+      guards: z.array(z.string().max(50)).max(10).optional(),
       /** The project's handoff budget cap in minutes (absent: an older server; the runner uses the default of 20). */
       handoffBudgetCapMin: z.number().int().min(1).max(HANDOFF_BUDGET_CAP_MAX_MIN).optional(),
     })
@@ -1505,16 +1523,21 @@ export const RunnerCommandNameSchema = z.enum([
   'vault.write',
   'vault.write_file',
   'vault.move',
+  'vault.read_file',
+  'vault.remove',
   'vault.merge',
   'finalize.execute',
   'outbound.post',
   'repo.create',
+  'repo.create_local',
+  'repo.move_to_host',
   'branch.check_merged',
   'worktrees.sweep',
   'integration.run',
   'delivery.send',
   'journey.webhook.call',
   'repo.clone',
+  'bootstrap.step',
   'env.ensure',
   'repo.initial_commit',
   'rights.verify',
@@ -1522,7 +1545,9 @@ export const RunnerCommandNameSchema = z.enum([
   'env.secret.clear',
   'git.status',
   'forge.repos',
+  'repo.inspect',
   'git.ssh',
+  'github.access',
   'repo.access',
   'repo.open_pr',
   'repo.release_facts',
@@ -1530,6 +1555,9 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.commit_status',
   'repo.list_merged_prs',
   'pr_review.run',
+  /** Draft a project plan with Ada's model; payloads in projects/plan-run.ts (kept apart: no import cycle). */
+  'project.plan',
+  'project.plan.cancel',
   'pr_review.cancel',
   'devops.cancel',
   /** A DevOps request reached a terminal status: stop and remove the containers it started. */
@@ -1543,6 +1571,9 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.bump_submodule',
   'org.folder',
   'toolchain.remove',
+  'tool.install',
+  'tool.decline',
+  'tool.retry',
   'repo.sync',
   'run.start',
   'run.stop',
@@ -1554,6 +1585,7 @@ export const RunnerCommandNameSchema = z.enum([
   'integration.cancel',
   'integration.test',
   'integration.remove',
+  'integration.install',
   'storage.connect',
   'storage.auth.begin',
   'storage.auth.cancel',
@@ -1570,12 +1602,15 @@ export const RunnerCommandNameSchema = z.enum([
   'shifts.limit',
   'runner.pin',
   'runner.update.check',
+  /** Run the preflight checks now and send a `preflight.report` ("Check again" on Settings). */
+  'preflight.check',
   'runner.diagnostics',
   'graph.index',
   'graph.update',
   'graph.org',
   'recipe.inspect',
   'deploy.scripts',
+  'recipe.files',
   'deploy.exec',
   'deploy.secret.set',
   'deploy.probe',
@@ -1611,6 +1646,8 @@ export const RunnerCommandNameSchema = z.enum([
   'approval.passkey',
   // A24: refuse a held item from the web (never approves)
   'approval.deny',
+  // A6: a proposed change of the safety settings; the runner holds it for the approval passkey of that computer
+  'safety.request',
   'release.sign',
   // W14 (R30): package the runner for a deploy target with its public key before it is signed
   'release.prepare',
@@ -1640,6 +1677,8 @@ export const CommandPayloadSchemas = {
   'vault.write': VaultWriteCommandSchema,
   'vault.write_file': VaultWriteFileCommandSchema,
   'vault.move': VaultMoveCommandSchema,
+  'vault.read_file': VaultReadFileCommandSchema,
+  'vault.remove': VaultRemoveCommandSchema,
   'vault.merge': VaultMergeCommandSchema,
   'agent.wipe': z.object({ agentId: z.uuid() }),
   'worktree.remove': z.object({
@@ -1652,12 +1691,15 @@ export const CommandPayloadSchemas = {
   'finalize.execute': FinalizeExecutePayloadSchema,
   'outbound.post': OutboundPostPayloadSchema,
   'repo.create': RepoCreatePayloadSchema,
+  'repo.create_local': RepoCreateLocalPayloadSchema,
+  'repo.move_to_host': RepoMoveToHostPayloadSchema,
   'branch.check_merged': BranchCheckMergedPayloadSchema,
   'worktrees.sweep': WorktreesSweepPayloadSchema,
   'integration.run': IntegrationRunPayloadSchema,
   'delivery.send': DeliverySendPayloadSchema,
   'journey.webhook.call': JourneyWebhookCallPayloadSchema,
   'repo.clone': RepoClonePayloadSchema,
+  'bootstrap.step': BootstrapStepPayloadSchema,
   'env.ensure': EnvEnsurePayloadSchema,
   'repo.initial_commit': RepoInitialCommitPayloadSchema,
   'rights.verify': RightsVerifyPayloadSchema,
@@ -1665,7 +1707,9 @@ export const CommandPayloadSchemas = {
   'env.secret.clear': EnvSecretClearPayloadSchema,
   'git.status': z.object({}),
   'forge.repos': ForgeReposPayloadSchema,
+  'repo.inspect': RepoInspectPayloadSchema,
   'git.ssh': GitSshPayloadSchema,
+  'github.access': GitHubAccessPayloadSchema,
   'repo.access': RepoAccessCommandPayloadSchema,
   'repo.open_pr': RepoOpenPrPayloadSchema,
   'repo.release_facts': RepoReleaseFactsPayloadSchema,
@@ -1699,6 +1743,9 @@ export const CommandPayloadSchemas = {
   'repo.bump_submodule': RepoBumpSubmodulePayloadSchema,
   'org.folder': OrgFolderCommandSchema,
   'toolchain.remove': z.object({ name: z.string().min(1).max(80) }),
+  'tool.install': z.object({ requestId: z.uuid() }),
+  'tool.decline': z.object({ requestId: z.uuid() }),
+  'tool.retry': z.object({ toolId: z.string().min(1).max(80), projectId: z.uuid() }),
   'repo.sync': RepoSyncPayloadSchema,
   'run.start': RunStartPayloadSchema,
   'run.stop': RunStopPayloadSchema,
@@ -1710,6 +1757,7 @@ export const CommandPayloadSchemas = {
   'integration.cancel': IntegrationCancelPayloadSchema,
   'integration.test': IntegrationRequestPayloadSchema,
   'integration.remove': IntegrationRequestPayloadSchema,
+  'integration.install': IntegrationInstallPayloadSchema,
   'storage.connect': StorageConnectPayloadSchema,
   'storage.auth.begin': StorageAuthBeginPayloadSchema,
   'storage.auth.cancel': StorageAuthCancelPayloadSchema,
@@ -1738,6 +1786,7 @@ export const CommandPayloadSchemas = {
   'runner.pin': z.object({ version: z.string().max(40).nullable() }),
   /** "Check for updates" on the Workstations page: run the updater's check now instead of at the next timer. */
   'runner.update.check': z.object({}),
+  'preflight.check': z.object({}).strict(),
   /** The CEO's full-power owner turn reads this runner's logs and status (read-only, masked; runner 0.1.65+). */
   'runner.diagnostics': RunnerDiagnosticsRequestSchema,
   /** Project graphs: index a repository into the project vault / bring the graph up to a merge commit (docs/design/project-graphs.md). */
@@ -1749,6 +1798,8 @@ export const CommandPayloadSchemas = {
   'recipe.inspect': RecipeInspectPayloadSchema,
   /** The project's own deploy script: list the vault's script files, or read one (read-only). */
   'deploy.scripts': DeployScriptsPayloadSchema,
+  /** The text of `delivery/` for review on the Environments page (read-only). */
+  'recipe.files': RecipeFilesPayloadSchema,
   'deploy.exec': DeployExecPayloadSchema,
   'deploy.secret.set': DeploySecretSetPayloadSchema,
   /** Guided deploy setup (docs/design/deploy-run-ux-design.md): a read-only probe of Docker / a server, and writing the generated `delivery/` files. */
@@ -1774,6 +1825,7 @@ export const CommandPayloadSchemas = {
   'approval.passkey': ApprovalPasskeyPayloadSchema,
   /** A24: refuse a held item from the web. The runner only ever sets it to denied; the server cannot approve. */
   'approval.deny': ApprovalDenyPayloadSchema,
+  'safety.request': SafetyRequestPayloadSchema,
   /** Release signing per deploy target (R30): held until a local approval unless the key has `autoSign`. */
   'release.sign': ReleaseSignPayloadSchema,
   /** Packaging the runner for one target with that target's public key (R30, W14); answered by `release.artefact.prepared`. */
@@ -1998,6 +2050,62 @@ export const MAX_TOOLCHAINS = 64;
 export const ToolchainsReportSchema = msg('toolchains.report', {
   toolchains: z.array(ToolchainInfoSchema).max(MAX_TOOLCHAINS),
 });
+/** Announced in `hello.capabilities` by runners that send `preflight.report` and answer `preflight.check`. */
+export const PREFLIGHT_CAPABILITY = 'preflight:1';
+/**
+ * The preflight check records (the same list as `guildwise-runner doctor --json`, details redacted), sent a minute after
+ * `welcome`, every few hours and after a `preflight.check` command.
+ */
+export const PreflightReportMsgSchema = msg('preflight.report', {
+  ...PreflightReportSchema.shape,
+  checkedAt: z.iso.datetime(),
+});
+export type PreflightReportMsg = z.infer<typeof PreflightReportMsgSchema>;
+/** Announced in `hello.capabilities` by a runner with the tool manager (trusted list, per-tool Desk requests). */
+export const TOOL_MANAGER_CAPABILITY = 'tool-manager:1';
+/** Announced in `welcome.features` by a server that sends the organization's tool policy with install requests. */
+export const TOOL_POLICY_FEATURE = 'tool-policy:1';
+/**
+ * `tool.request` (acked): the runner asks on the Desk before installing a tool. No URL and no path: the server only
+ * names the tool; the runner installs only a request it raised itself.
+ */
+export const ToolRequestSchema = msg('tool.request', {
+  requestId: z.uuid(),
+  projectId: z.uuid(),
+  orgId: z.uuid(),
+  cardId: z.uuid().optional(),
+  agentId: z.uuid().optional(),
+  shiftId: z.uuid().optional(),
+  toolId: z.string().min(1).max(80),
+  label: z.string().min(1).max(80),
+  version: z.string().max(40),
+  sizeBytes: z.number().int().min(0),
+  onList: z.boolean(),
+  needsPasskey: z.boolean(),
+  why: z.string().max(300).optional(),
+}).strict();
+export const InstalledToolInfoSchema = z
+  .object({
+    toolId: z.string().min(1).max(80),
+    label: z.string().min(1).max(80),
+    version: z.string().max(40),
+    source: z.enum(['trusted', 'approved', 'found']),
+    projectIds: z.array(z.uuid()).max(50),
+    state: z.enum(['installed', 'installing', 'failed']),
+    failure: z
+      .object({
+        code: z.enum(['download_failed', 'checksum_failed', 'unsupported']),
+        percent: z.number().int().min(0).max(100).optional(),
+      })
+      .optional(),
+  })
+  .strict();
+export type InstalledToolInfo = z.infer<typeof InstalledToolInfoSchema>;
+export const MAX_TOOLS_REPORTED = 100;
+/** Sent after `welcome` and on change (not acked): what the tool manager has installed on this computer. */
+export const ToolsReportSchema = msg('tools.report', {
+  tools: z.array(InstalledToolInfoSchema).max(MAX_TOOLS_REPORTED),
+});
 /** Announced in `hello.capabilities` by runners that execute session turns (`chat.start.session`). */
 export const SESSION_TURNS_CAPABILITY = 'session-turns:1';
 /** Announced in `welcome.features` by servers that accept `capabilities.report`. */
@@ -2054,6 +2162,8 @@ export const ReposReportSchema = msg('repos.report', {
 });
 /** Announced in `welcome.features` by a server that parks DevOps work on a `devops_blocked` rejection and reads `devops.state`. */
 export const DEVOPS_PARK_FEATURE = 'devops-park:1';
+/** A6: announced in `welcome.features` by a server that stores `safety.state` for Settings > Computers. */
+export const SAFETY_STATE_FEATURE = 'safety-state:1';
 /** Announced in `hello.capabilities` by a runner that sends `devops.state`. */
 export const DEVOPS_STATE_CAPABILITY = 'devops-state:1';
 /** The causes a runner reports today. The wire field is a plain string so a newer runner's cause does not fail parsing. */
@@ -2135,6 +2245,8 @@ export const ShiftStartedSchema = msg('shift.started', {
   runtimeSessionId: z.string().optional(),
   /** The paths changed between `prepare.approvalDiffFrom` and the shift's start commit (absent: not asked, or an older runner). */
   approvalDiff: ApprovalDiffSchema.optional(),
+  /** The paths changed between each `prepare.verdictDiffFrom` commit and the shift's start commit. */
+  verdictDiffs: z.array(ApprovalDiffSchema).max(3).optional(),
   worktree: z
     .object({
       path: z.string(),
@@ -2431,6 +2543,10 @@ export const ChatDoneSchema = msg('chat.done', {
   usage: Usage,
   /** Runtime session to `--resume` on the next message of this conversation. */
   runtimeSessionId: z.string().optional(),
+  /** The context size after the turn (what the next message resumes on top of); the server rotates a long session on it. */
+  contextTokens: z.number().int().nonnegative().optional(),
+  /** False: a resume was asked for but the session was not on this workstation, so a new one started from `history`. */
+  resumed: z.boolean().optional(),
   /** CEO owner and order turns: what the session used (the server's off-board job backstop reads it). */
   toolCounts: ToolCountsSchema.optional(),
   /** The turn ran in the restricted profile although it asked for full power (`full_power_off`). */
@@ -2514,6 +2630,8 @@ export const DevopsStateSchema = msg('devops.state', {
   grants: z.array(z.object({ orgId: z.uuid(), agentId: z.uuid() })).max(500),
   boxes: z.array(z.object({ runtime: z.string().max(40), missing: z.string().max(300).nullable() })).max(20),
 });
+/** A6: the twelve safety settings and the preset of this computer, sent on welcome and when they change. Not acked. */
+export const SafetyStateMsgSchema = msg('safety.state', SafetyStatePayloadSchema.shape);
 /** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 export const ReleaseArtefactPreparedSchema = msg(
   'release.artefact.prepared',
@@ -2572,6 +2690,11 @@ export const ShiftStartSchema = msg('shift.start', {
     approvalDiffFrom: z
       .string()
       .regex(/^[0-9a-f]{7,64}$/)
+      .optional(),
+    /** lean team: the reviewed and tested commits; the runner reports the paths changed since each in `shift.started.verdictDiffs`. */
+    verdictDiffFrom: z
+      .array(z.string().regex(/^[0-9a-f]{7,64}$/))
+      .max(3)
       .optional(),
   }),
   /** The organization the shift belongs to (the runner resolves the organization source folder with it). */
@@ -2683,6 +2806,18 @@ export const ChatStartSchema = msg('chat.start', {
    * (corrections first, rules, preferences, tasks), later turns a short delta. `handover` starts a new session with a summary.
    */
   briefDelta: z.string().optional(),
+  /**
+   * Sent with a turn that asks to resume (`resumeSessionId`): the full first-turn context (rules, corrections, open tasks,
+   * Desk list, handover). The runner uses it instead of `briefDelta` when that session is not on this workstation, so a new
+   * session never starts with only the short delta.
+   */
+  briefFresh: z.string().optional(),
+  /**
+   * The conversation so far (oldest first, without the message this turn answers), rendered by `renderConversationHistory`
+   * with its trim rule. The runner puts it before the message only when it starts a new session (no `resumeSessionId`, or
+   * that session is not on this workstation); a resumed session already has it.
+   */
+  history: z.string().max(200_000).optional(),
   /** Order turns: the authorization the runner checks again (mark and hash) before it starts. */
   order: CeoOrderSpecSchema.optional(),
   /**
@@ -2713,6 +2848,21 @@ export const ChatStartSchema = msg('chat.start', {
 export const TokenRotatedSchema = msg('token.rotated', { token: z.string().min(1) });
 /** A browser started (or stopped) following the logs of a run environment: the runner sends `run.log` only meanwhile. */
 export const RunFollowSchema = msg('run.follow', { envId: z.uuid(), follow: z.boolean() });
+/**
+ * Owner-only copy addresses: the server asks the runner for one pipe to a copy's port. The runner checks that the
+ * environment is live and the port is its own, then dials back `/api/runner/copy-dial/<dialId>` (not through the queue:
+ * a dial that nobody answers in seconds is dropped, never sent again).
+ */
+export const CopyDialSchema = msg('copy.dial', {
+  dialId: z.uuid(),
+  envId: z.uuid(),
+  port: z.number().int().min(1).max(65535),
+});
+/** The runner would not or could not open the pipe. */
+export const CopyDialFailedSchema = msg('copy.dial.failed', {
+  dialId: z.uuid(),
+  reason: z.enum(['not_live', 'port_refused', 'connect_failed']),
+});
 export const ChatCancelSchema = msg('chat.cancel', { chatId: z.string() });
 export const CommandSchema = msg('command', {
   commandId: z.string(),
@@ -3070,6 +3220,9 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   OrgFoldersReportSchema,
   McpServersReportSchema,
   ToolchainsReportSchema,
+  PreflightReportMsgSchema,
+  ToolRequestSchema,
+  ToolsReportSchema,
   CapabilitiesReportSchema,
   PacksReportMsgSchema,
   ProjectCapabilitiesReportMsgSchema,
@@ -3123,7 +3276,9 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
   DevopsStateSchema,
+  SafetyStateMsgSchema,
   ReleaseArtefactPreparedSchema,
+  CopyDialFailedSchema,
   AckSchema,
 ]);
 export type RunnerToServer = z.infer<typeof RunnerToServerSchema>;
@@ -3141,6 +3296,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   CommandSchema,
   TokenRotatedSchema,
   RunFollowSchema,
+  CopyDialSchema,
   RelayServeResultSchema,
   RelayRequestSchema,
   RepoCommitProbeSchema,
@@ -3179,6 +3335,7 @@ export const RUNNER_ACKED_TYPES: ReadonlySet<string> = new Set<RunnerToServerTyp
   'chat.error',
   'command.result',
   'vault.conflict',
+  'tool.request',
   'run.plan.saved',
   'run.replay.failed',
   'integration.session',

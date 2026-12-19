@@ -20,11 +20,14 @@ import {
   RUN_USAGE_FEATURE,
   type RunnerToServer,
   type RunnerToServerOf,
+  SAFETY_STATE_FEATURE,
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
+  TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
+import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';
 import { ceoRpc } from '../ceo/gateway.ts';
 import { announceRestart } from '../ceo/restart.ts';
@@ -52,6 +55,7 @@ import {
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
+import { docFileBeginRpc, failDocumentUpload } from '../commands/document-filing.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
 import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
@@ -59,7 +63,7 @@ import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';
 import { applyForgeReposResult, applyGitReport, applyJiraReport } from '../commands/forges.ts';
 import { applyGraphResult, seedProjectGraphs } from '../commands/graph.ts';
-import { applyWorktreeSweepResult } from '../commands/hygiene.ts';
+import { applyWorktreeSweepResult, runEnvStates } from '../commands/hygiene.ts';
 import { intakeRpc } from '../commands/intake.ts';
 import {
   applyIntegrationCommandResult,
@@ -67,6 +71,7 @@ import {
   applyIntegrationsReport,
 } from '../commands/integrations.ts';
 import { investigationRecordRpc } from '../commands/investigation.ts';
+import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';
@@ -91,11 +96,14 @@ import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
 import { applySplitNoticeResult } from '../commands/pr-size-check.ts';
 import { applyCommitStatusResult } from '../commands/pr-size-status.ts';
+import { applyPreflightReport } from '../commands/preflight.ts';
+import { applyPlanResult } from '../commands/project-plan.ts';
 import { syncProviderAccountNotices } from '../commands/provider-account-notices.ts';
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';
 import { questionStatus } from '../commands/question-flow.ts';
 import { applyReleasePrResult } from '../commands/release-pr.ts';
 import { applyRepoCreateResult, repoCreateRpc } from '../commands/repo-create.ts';
+import { applyRepoInspectResult } from '../commands/repo-inspections.ts';
 import { applyRepoSyncStatus, seedRepoSync } from '../commands/repo-sync.ts';
 import { riskTierRpc } from '../commands/risk.ts';
 import { applyDevopsAudit, applyRoleSmoke, applyRunnerError } from '../commands/runner-telemetry.ts';
@@ -107,6 +115,7 @@ import {
   applyRunStatus,
   resendStuckStopsOnReconnect,
 } from '../commands/runs.ts';
+import { applySafetyRequestResult, storeSafetyState } from '../commands/safety.ts';
 import { applyDeliverySendResult } from '../commands/schedule-delivery.ts';
 import { applyIntegrationResult } from '../commands/schedule-triggers.ts';
 import { setupOffersFor } from '../commands/setup-offers.ts';
@@ -130,6 +139,7 @@ import {
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
+import { applyToolRequest, applyToolsReport } from '../commands/tools.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
 import { applyUpdateCheckResult } from '../commands/update-check.ts';
 import {
@@ -156,6 +166,7 @@ import {
   deliver,
   environmentRequestEvents,
 } from '../commands/workstation-setup.ts';
+import { officeFromHello, syncWorkstationMode } from '../commands/workstations.ts';
 import { liveWorktreePaths } from '../commands/worktree-sweep.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
@@ -326,7 +337,7 @@ export class RunnerHandlers {
         ]);
         return;
       case 'git.report':
-        await applyGitReport(this.ctx, conn.workstationId, msg.connections, msg.statusTokens);
+        await applyGitReport(this.ctx, conn.workstationId, msg.connections, msg.statusTokens, conn.userId);
         return;
       case 'integrations.report':
         await applyIntegrationsReport(this.ctx, conn.workstationId, msg);
@@ -339,6 +350,9 @@ export class RunnerHandlers {
         return;
       case 'repo.sync_status':
         await applyRepoSyncStatus(this.ctx, conn.workstationId, msg.status);
+        return;
+      case 'copy.dial.failed':
+        this.ctx.services.copyDial.failed(conn.workstationId, msg.dialId, msg.reason);
         return;
       case 'run.status':
         await applyRunStatus(this.ctx, conn.workstationId, msg);
@@ -371,6 +385,15 @@ export class RunnerHandlers {
         return;
       case 'toolchains.report':
         await applyToolchainsReport(this.ctx, conn.workstationId, msg);
+        return;
+      case 'preflight.report':
+        await applyPreflightReport(this.ctx, conn.workstationId, msg);
+        return;
+      case 'tool.request':
+        await applyToolRequest(this.ctx, conn.workstationId, msg);
+        return this.ack(conn, msg);
+      case 'tools.report':
+        await applyToolsReport(this.ctx, conn.workstationId, msg);
         return;
       case 'shift.accepted':
         await markShiftAccepted(this.ctx, ws, msg.shiftId);
@@ -595,6 +618,13 @@ export class RunnerHandlers {
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
         return;
+      case 'safety.state':
+        // A6: the twelve safety settings of this computer, kept for Settings > Computers (display only)
+        {
+          const { v: _v, id: _id, type: _t, ts: _ts, ...state } = msg;
+          await storeSafetyState(this.ctx, conn.workstationId, state);
+        }
+        return;
       case 'devops.state':
         // A20: the grants and box setups this computer has now: parked DevOps work whose cause is gone resumes
         if (await resumeFromState(this.ctx, ws, msg)) this.ctx.services.dispatcher.trigger();
@@ -690,6 +720,16 @@ export class RunnerHandlers {
         msg.commandId,
       ]);
       await applyJourneyWebhookResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'vault.read_file') {
+      // Terminal: a vault file to adopt was sent to its ticket, or the ticket fails (the adoption asks again later).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      if (!msg.ok && typeof cmd.payload?.uploadId === 'string')
+        await failDocumentUpload(
+          this.ctx,
+          conn.workstationId,
+          cmd.payload.uploadId,
+          String(msg.error ?? 'the workstation could not read the file'),
+        );
     } else if (cmd?.type === 'repo.create') {
       // Terminal like outbound.post: created and added to the project, or a failure on the desk (no blind retry).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
@@ -701,10 +741,34 @@ export class RunnerHandlers {
         msg.result,
         msg.error,
       );
+    } else if (cmd?.type === 'repo.create_local') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyLocalRepoCreateResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.requestId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'repo.move_to_host') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRepoMoveResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload.moveId,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
     } else if (cmd?.type === 'repo.clone') {
       // Terminal: cloned, created, or a reason that shows in the Repositories tab (the manager retries there).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyRepoCloneResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'bootstrap.step') {
+      // Terminal: the answer is applied once; a runner killed mid-step gets the command again (nothing is lost).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyBootstrapStepResult(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'env.ensure') {
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyEnvEnsureResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result, msg.error);
@@ -743,6 +807,16 @@ export class RunnerHandlers {
       // Terminal: the merged pull requests the replay takes its 20 from (or why not).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyMergedPrList(this.ctx, cmd.payload, msg.ok, msg.result, msg.error);
+    } else if (cmd?.type === 'project.plan') {
+      // Terminal: Ada's plan, her question or a failure goes on the draft (checked again; a late result is ignored).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyPlanResult(this.ctx, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'repo.inspect') {
+      // Terminal: the stored answer is what the page polls; the address is blanked from the queue.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyRepoInspectResult(this.ctx, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'project.plan.cancel') {
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
     } else if (cmd?.type === 'pr_review.run') {
       // Terminal: a timeout or a failure is recorded as it is (never redelivered: a second run would be a second review).
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
@@ -830,11 +904,19 @@ export class RunnerHandlers {
         msg.result,
         msg.error,
       );
+    } else if (cmd?.type === 'safety.request') {
+      // Terminal: applied on the computer after its passkey, or why nothing changed (refused, expired, stale, failed)
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applySafetyRequestResult(this.ctx, msg.commandId, msg.ok, msg.result, msg.error);
     } else if (cmd?.type === 'runner.update.check') {
       // Terminal: the outcome (up to date, found, paused, disabled, failed) is stored for the Workstations page.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyUpdateCheckResult(this.ctx, conn.workstationId, msg.ok, msg.result, msg.error);
-    } else if (cmd?.type === 'runner.diagnostics' || cmd?.type === 'deploy.scripts') {
+    } else if (
+      cmd?.type === 'runner.diagnostics' ||
+      cmd?.type === 'deploy.scripts' ||
+      cmd?.type === 'recipe.files'
+    ) {
       // Terminal: the CEO's call is waiting on the row. The answer is kept on it until read (operational data, never an event).
       if (msg.ok && msg.result !== undefined)
         await exec(this.ctx.pool, `UPDATE runner_commands SET result=$2::jsonb WHERE id=$1`, [
@@ -1269,6 +1351,9 @@ export class RunnerHandlers {
          max_run_environments=EXCLUDED.max_run_environments, updated_at=EXCLUDED.updated_at`,
       [conn.workstationId, msg.capabilities ?? [], msg.maxRunEnvironments ?? null, now],
     );
+    // Office work only (or full again after setup was rerun): the hello is authoritative after pairing. Only a Windows
+    // runner can be office only (the same rule as pairing): any other platform is always full.
+    await syncWorkstationMode(ctx, conn.workstationId, officeFromHello(msg));
     ctx.services.browser.resendRunFollows(conn.workstationId);
     // `welcome` carries the shift limit: an older, unanswered `shifts.limit` must not be replayed over it.
     await dropStaleShiftLimitCommands(ctx.pool, conn.workstationId);
@@ -1358,6 +1443,7 @@ export class RunnerHandlers {
       features: [
         CHAT_ACTIVITY_FEATURE,
         DEVOPS_PARK_FEATURE,
+        SAFETY_STATE_FEATURE,
         RUN_USAGE_FEATURE,
         RUN_STATUS_ACK_FEATURE,
         DELEGATE_GRANTS_FEATURE,
@@ -1365,6 +1451,7 @@ export class RunnerHandlers {
         PACKS_CAPABILITY,
         RELAY_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
+        TOOL_POLICY_FEATURE,
       ],
       // R21, R27: the runner then refuses to start as a root-equivalent user, whatever its local policy says.
       ...((await securitySetting(ctx, 'requireSignedRunners')) ? { requireSignedRunners: true } : {}),
@@ -1664,9 +1751,14 @@ export class RunnerHandlers {
     );
     const matched = new Set<string>();
     const brokenHits: BrokenCloneHit[] = [];
+    // An office-only workstation is never linked to a repository (no git, no files there), whatever it reports.
+    const office =
+      (await one(ctx.pool, 'SELECT mode FROM workstations WHERE id=$1', [conn.workstationId]))?.mode ===
+      'office';
+    const reported = office ? [] : conn.lastRepos;
     await withAppendTx(ctx.pool, async (tx) => {
       await exec(tx, 'DELETE FROM workstation_repos WHERE workstation_id=$1', [conn.workstationId]);
-      for (const r of conn.lastRepos) {
+      for (const r of reported) {
         const n = normalizeRemoteUrl(r.remoteUrl);
         const matches = await rows(
           tx,
@@ -1985,6 +2077,8 @@ export class RunnerHandlers {
       if (msg.method === 'ledger.retire') return reply(...(await ledgerRetireRpc(ctx, shift, msg.params)));
       if (msg.method === 'platform.triage')
         return reply(...(await platformTriageRpc(ctx, shift, msg.params)));
+      // `aom doc file`: a shift that works a card files a document (any stage); it waits for approval.
+      if (msg.method === 'doc.file.begin') return reply(...(await docFileBeginRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.attachments' || msg.method === 'card.attach.begin')
         return reply(...(await attachmentRpc(ctx, shift, msg.method, msg.params)));
       // Delivery recipes: `aom deploy run|trial|status`, `aom recipe save` (the CEO's verb, or DevOps in a recipe request).
@@ -2030,6 +2124,11 @@ export class RunnerHandlers {
         const states: Record<string, string | null> = Object.fromEntries(list.map((i) => [i, null]));
         for (const r of found) states[r.id as string] = r.status as string;
         return reply(true, { states });
+      }
+      // Hygiene (GWP-277): which run (test) environments of this workstation ended, to remove their leftover containers.
+      if (msg.method === 'hygiene.run_envs') {
+        if (shift.kind !== 'devops') return reply(false, undefined, 'only a DevOps shift asks this');
+        return reply(true, await runEnvStates(ctx.pool, conn.workstationId, msg.params));
       }
       if (msg.method === 'devops.request')
         return reply(...(await this.devopsRequest(conn, shift, msg.params)));

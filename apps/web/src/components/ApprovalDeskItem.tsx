@@ -2,7 +2,9 @@ import type { DeskItemDto } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useApprovalSendBack, useApprove, useCardDiff } from '../api/queries/approval.ts';
+import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { DiffView } from './DiffView.tsx';
+import { PasskeyApprove } from './desk/PasskeyApprove.tsx';
 import { Button, ErrorBox, TextArea } from './ui.tsx';
 
 /** The desk item of an approval step: approve, or send the card back with a comment (same actions as the card page). */
@@ -63,21 +65,39 @@ export function ApprovalDeskItem({ item }: { item: DeskItemDto }) {
       <div className="sticky-actions flex flex-wrap gap-2 max-md:[&>button]:flex-1">
         {!failing ? (
           <>
-            <Button
-              variant="primary"
-              loading={approve.isPending}
-              disabled={busy}
-              data-testid="approval-desk-approve"
-              onClick={() =>
-                approve.mutate({
-                  ...(note.trim() ? { note: note.trim() } : {}),
-                  // the commit whose diff was shown here (when the diff was opened)
-                  ...(showDiff && diff.data?.sha ? { sha: diff.data.sha } : {}),
-                })
-              }
-            >
-              {design ? 'Approve the design' : 'Approve'}
-            </Button>
+            {item.passkeyApproval ? (
+              <PasskeyApprove
+                itemId={item.id}
+                title={item.title}
+                label={PASSKEY_WORDS.approveStep}
+                versionLabel={item.passkeyApproval.versionLabel}
+                disabled={busy}
+                submit={(passkey) =>
+                  approve.mutateAsync({
+                    ...(note.trim() ? { note: note.trim() } : {}),
+                    ...(showDiff && diff.data?.sha ? { sha: diff.data.sha } : {}),
+                    passkey,
+                  })
+                }
+                testId="approval-desk-approve"
+              />
+            ) : (
+              <Button
+                variant="primary"
+                loading={approve.isPending}
+                disabled={busy}
+                data-testid="approval-desk-approve"
+                onClick={() =>
+                  approve.mutate({
+                    ...(note.trim() ? { note: note.trim() } : {}),
+                    // the commit whose diff was shown here (when the diff was opened)
+                    ...(showDiff && diff.data?.sha ? { sha: diff.data.sha } : {}),
+                  })
+                }
+              >
+                {design ? 'Approve the design' : 'Approve'}
+              </Button>
+            )}
             <Button
               variant="danger"
               disabled={busy}

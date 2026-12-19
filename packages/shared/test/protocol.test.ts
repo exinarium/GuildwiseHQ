@@ -93,6 +93,37 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     state: 'awaiting_user',
     prompt: { url: 'https://github.com/login/device', urlHost: 'github.com', userCode: 'ABCD-1234' },
   },
+  'preflight.report': {
+    ...env('preflight.report'),
+    version: 1,
+    checkedAt: '2026-12-16T10:00:00.000Z',
+    checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' }],
+  },
+  'tool.request': {
+    ...env('tool.request'),
+    requestId: U.a,
+    projectId: U.b,
+    orgId: U.c,
+    toolId: 'ffmpeg',
+    label: 'FFmpeg',
+    version: '7.1',
+    sizeBytes: 80_000_000,
+    onList: true,
+    needsPasskey: false,
+  },
+  'tools.report': {
+    ...env('tools.report'),
+    tools: [
+      {
+        toolId: 'ffmpeg',
+        label: 'FFmpeg',
+        version: '7.1',
+        source: 'trusted',
+        projectIds: [U.b],
+        state: 'installed',
+      },
+    ],
+  },
   'toolchains.report': {
     ...env('toolchains.report'),
     toolchains: [
@@ -287,6 +318,22 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   'vault.conflict': { ...env('vault.conflict'), vaultId: 'v1', files: ['standing-orders.md'] },
   'devops.install.local': { ...env('devops.install.local'), on: true },
   'devops.state': { ...env('devops.state'), grants: [], boxes: [] },
+  'safety.state': {
+    ...env('safety.state'),
+    preset: 'balanced',
+    choiceOpen: false,
+    canChange: 'passkey',
+    settings: [{ id: 'profile', value: 'Balanced' }],
+    switches: {
+      devopsRequests: 'ask',
+      deploy: 'ask',
+      devopsInstall: true,
+      toolInstall: true,
+      hygiene: 'run',
+      ceilingDocker: true,
+      containerEgress: false,
+    },
+  },
   'approvals.held': {
     ...env('approvals.held'),
     items: [
@@ -300,6 +347,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
       },
     ],
   },
+  'copy.dial.failed': { ...env('copy.dial.failed'), dialId: U.a, reason: 'not_live' },
   'release.artefact.prepared': {
     ...env('release.artefact.prepared'),
     releaseId: U.a,
@@ -418,6 +466,7 @@ const serverToRunner: Record<string, Record<string, unknown>> = {
     maxShiftMinutes: 60,
   },
   'run.follow': { ...env('run.follow'), envId: U.a, follow: true },
+  'copy.dial': { ...env('copy.dial'), dialId: U.a, envId: U.b, port: 3000 },
   'shift.stop': { ...env('shift.stop'), shiftId: U.a, reason: 'timeout' },
   'shift.kill_tools': { ...env('shift.kill_tools'), shiftId: U.a },
   'shift.report.result': { ...env('shift.report.result'), reportId: U.d, accepted: false, error: 'nope' },

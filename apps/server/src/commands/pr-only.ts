@@ -5,10 +5,11 @@ import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
-import { forbidden, notFound } from '../errors.ts';
+import { conflict, forbidden, notFound } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { isLocalRepo, LOCAL_REPO_REFUSAL } from './local-repo.ts';
 import { evaluateRepoSizes, resolveTimedOutTwice, writeOpenChangeSnapshot } from './pr-size-check.ts';
 import { evaluateSizeStatuses, SIZE_POLL_SQL } from './pr-size-status.ts';
 import { withdrawSizeExceptionOnClose } from './size-exception.ts';
@@ -44,6 +45,7 @@ export async function setRepoPrOnly(
       [repoId, projectId],
     );
     if (!r) throw notFound('repository not found');
+    if (prOnly && (await isLocalRepo(tx, repoId))) throw conflict('local_repo', LOCAL_REPO_REFUSAL);
     if ((r.pr_only ?? false) === prOnly) return false;
     await ctx.store.append(
       [

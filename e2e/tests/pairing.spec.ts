@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { apiAs } from '../support/api.ts';
 import { BASE_URL, MEMBER, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import { expandWorkstation, openFromSettings } from '../support/ui.ts';
 
 test.use({ storageState: undefined });
 
@@ -14,8 +14,11 @@ test('AC2: pairing code, aom-runner pair + start, workstation Connected with the
   await page.goto('/login');
   await page.getByLabel('Email').fill(MEMBER.email);
   await page.getByLabel('Password').fill(MEMBER.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('link', { name: 'Workstations' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  // an organization with no project and setup open lands on the setup hub (no shell there): open the shell explicitly
+  await page.waitForURL((u) => u.pathname !== '/login');
+  await page.goto('/desk');
+  await openFromSettings(page, 'workstations');
 
   await page
     .getByRole('button', { name: /pair with a code/i })
@@ -68,7 +71,7 @@ test('AC2: pairing code, aom-runner pair + start, workstation Connected with the
     ).status(),
   ).toBe(200);
 
-  await page.getByRole('link', { name: 'Workstations' }).click();
+  await openFromSettings(page, 'workstations');
   await expandWorkstation(page.getByTestId('workstation-E2E Desktop'));
   await expect(page.getByTestId('workstation-E2E Desktop').getByTestId('workstation-repos')).toContainText(
     'toy',

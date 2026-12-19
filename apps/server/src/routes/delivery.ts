@@ -17,6 +17,7 @@ import {
   PreviewSetupRequestSchema,
   ProbeRequestSchema,
   PublishSetupRequestSchema,
+  RecipeDryRunRequestSchema,
   RejectRecipeRequestSchema,
   ReleaseRequestSchema,
   RemoveEnvironmentRequestSchema,
@@ -96,6 +97,7 @@ import {
 } from '../delivery/move.ts';
 import { listProbeDtos, requestProbe } from '../delivery/probes.ts';
 import { deliverySettings, listBindings, listPresets, releaseQueue, toRunDto } from '../delivery/queries.ts';
+import { recipeFilesResult, requestRecipeDryRun, requestRecipeFiles } from '../delivery/recipe-review.ts';
 import { approveRecipe, rejectRecipe, requestRecipeInspect, setDeliveryMode } from '../delivery/recipes.ts';
 import {
   cancelRun,
@@ -367,6 +369,37 @@ export function deliveryRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         return vaultScriptsResult(ctx, s.user, req.params.id, req.params.commandId);
+      },
+    );
+
+    /** A recipe written by hand: the text of delivery/ for review, read by the vault's computer (any project member). */
+    app.post(
+      '/api/projects/:id/delivery/recipe/files',
+      { schema: { params: IdParamsSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const r = await requestRecipeFiles(ctx, s.user, req.params.id);
+        reply.code(202);
+        return r;
+      },
+    );
+
+    app.get(
+      '/api/projects/:id/delivery/recipe/files/:commandId',
+      { schema: { params: z.object({ id: z.uuid(), commandId: z.uuid() }) } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return recipeFilesResult(ctx, s.user, req.params.id, req.params.commandId);
+      },
+    );
+
+    /** A recipe written by hand: dry run one environment of the version the Owner looked at (Owner only). */
+    app.post(
+      '/api/projects/:id/delivery/recipe/dry-run',
+      { schema: { params: IdParamsSchema, body: RecipeDryRunRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return requestRecipeDryRun(ctx, s.user, req.params.id, req.body.env, req.body.hash);
       },
     );
 

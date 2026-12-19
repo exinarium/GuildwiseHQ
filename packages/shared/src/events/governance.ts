@@ -49,10 +49,44 @@ export const governanceEvents = [
       /** The person who held the link (the token is bound to them). */
       userId: Id,
       action: z.string().max(80),
-      outcome: z.enum(['applied', 'refused']),
+      /**
+       * applied: answered (from a notification: held for the undo window); undone; delivered: a held answer reached the
+       * team after the window; refused (reason); not_now: the notification was put away, nothing changed.
+       */
+      outcome: z.enum(['applied', 'refused', 'undone', 'delivered', 'not_now']),
       reason: z.string().max(200).optional(),
       /** The signed-in person who opened the link, when that was somebody else. */
       attemptedBy: Id.optional(),
+      /** Where it was taken: the confirm page (absent on older events) or the notification button itself. */
+      channel: z.enum(['confirm_page', 'notification']).optional(),
+      /** The push subscription (device) that tapped, when known. */
+      deviceId: Id.optional(),
+      deviceLabel: z.string().max(80).optional(),
+      /** The held answer (desk_pending_answers) this event is about. */
+      pendingId: Id.optional(),
+      undoUntil: z.iso.datetime().optional(),
+    }),
+  ),
+  /**
+   * The audit record of a passkey approval of a Desk item (a merge, an approval step or a release): approved with the
+   * version it was signed against, or refused with the reason. No key material.
+   */
+  defineEvent(
+    'DeskPasskeyApprovalChecked',
+    z.object({
+      orgId: Id,
+      deskItemId: Id,
+      userId: Id,
+      outcome: z.enum(['approved', 'refused']),
+      reason: z.string().max(80).optional(),
+      versionHash: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+      versionLabel: z.string().max(64).optional(),
+      challengeId: Id.optional(),
+      passkeyId: Id.optional(),
+      workstationId: Id.optional(),
     }),
   ),
   /** A member was taken out of the organization and the offboarding checklist ran. */

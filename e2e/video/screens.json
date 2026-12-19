@@ -24,9 +24,12 @@
     "apps/web/src/pages/ChangePasswordRequired.tsx",
     "apps/web/src/pages/SecuritySetup.tsx",
     "apps/web/src/pages/DeskActionConfirm.tsx",
+    "apps/web/src/pages/Pair.tsx",
     "apps/web/src/pages/RecoverTwoFactor.tsx",
     "apps/web/src/pages/OwnershipTransfer.tsx",
-    "apps/web/src/pages/WorkstationDevopsLog.tsx"
+    "apps/web/src/pages/WorkstationDevopsLog.tsx",
+    "apps/web/src/pages/CopyAccess.tsx",
+    "apps/web/src/pages/BuilderBenchmark.tsx"
   ],
   "videos": {
     "agents": {
@@ -35,6 +38,8 @@
           "name": "Agents",
           "files": [
             "apps/web/src/pages/Agents.tsx",
+            "apps/web/src/pages/Team.tsx",
+            "apps/web/src/components/team/**",
             "apps/web/src/components/agents/**",
             "apps/web/src/components/hr/**"
           ]
@@ -177,7 +182,12 @@
         { "name": "Desk", "files": ["apps/web/src/pages/Desk.tsx"] },
         {
           "name": "Setup and tour",
-          "files": ["apps/web/src/components/setup/**", "apps/web/src/components/tour/**"]
+          "files": [
+            "apps/web/src/components/setup/**",
+            "apps/web/src/components/tour/**",
+            "apps/web/src/pages/SetupHub.tsx",
+            "apps/web/src/pages/Home.tsx"
+          ]
         }
       ]
     },
@@ -343,5 +353,16 @@
       ]
     }
   },
-  "planned": {}
+  "planned": {
+    "tools": { "title": "Tools", "pages": ["apps/web/src/pages/SettingsTools.tsx"] },
+    "devices": {
+      "title": "Phones and watches",
+      "pages": ["apps/web/src/pages/StartDevices.tsx", "apps/web/src/pages/settings/Devices.tsx"]
+    },
+    "home": {
+      "title": "Home",
+      "pages": ["apps/web/src/pages/Home.tsx", "apps/web/src/components/home/**"]
+    },
+    "ai-plans": { "title": "What each plan allows", "pages": ["apps/web/src/pages/AiPlans.tsx"] }
+  }
 }

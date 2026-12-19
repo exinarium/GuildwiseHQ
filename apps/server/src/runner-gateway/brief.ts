@@ -528,7 +528,8 @@ async function testGapsOf(ctx: Ctx, card: Row, agent: Row): Promise<{ testGaps?:
  * The handoff checks of an agent stage with a worktree claimed by a builder, tester or writer (`HANDOFF_CHECK_ROLES`): the
  * project's confirmed checks of the card's repository (the runner runs them over the whole repository at the role's success
  * handoff) and whether the runner should propose checks or unit suites from the repository first (once per repository).
- * A builder also gets the confirmed unit suites (the tests of the changed files run at its handoff); a tester never does.
+ * A builder also gets the confirmed unit suites (the tests of the changed files run at its handoff); a tester never does,
+ * but gets them as `guardSuites`, used only to run the handoff guard tests (GWP-323), never a related run.
  * A suite card's tester gets `regressionUnits`: every confirmed unit suite of the repository, which the runner runs whole.
  * An older runner ignores all of it.
  */
@@ -549,6 +550,7 @@ export function checksBrief(
     !s.checkDetection.includes(repo) && !s.suites.some((x) => x.kind === 'check' && x.repoId === repo);
   const builder = agent.role_key === 'builder';
   const units = builder ? unitSuites(s, repo) : [];
+  const guardSuites = agent.role_key === 'tester' ? unitSuites(s, repo) : [];
   const detectUnits =
     builder &&
     !s.unitDetection.includes(repo) &&
@@ -582,6 +584,7 @@ export function checksBrief(
       handoffBudgetCapMin: s.handoffBudgetCapMin,
       ...(units.length ? { units } : {}),
       ...(detectUnits ? { detectUnits } : {}),
+      ...(guardSuites.length ? { guardSuites } : {}),
     },
     ...(regression.length ? { regressionUnits: regression } : {}),
     ...(handoffUnfinished ? { handoffUnfinished } : {}),
@@ -921,13 +924,21 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
   // lean team: the runner reports the paths changed since the commit the owner approved
   const approval = await one(
     ctx.pool,
-    'SELECT owner_approval_required, owner_approved_sha FROM cards WHERE id=$1',
+    'SELECT owner_approval_required, owner_approved_sha, reviewed_sha, tested_sha FROM cards WHERE id=$1',
     [brief.card.id],
   );
   const approvalDiffFrom =
     approval?.owner_approval_required === true && /^[0-9a-f]{7,64}$/.test(approval.owner_approved_sha ?? '')
       ? (approval.owner_approved_sha as string)
       : undefined;
+  // lean team: and since the commits the review and the test pass were given for
+  const verdictDiffFrom = [
+    ...new Set(
+      [approval?.reviewed_sha, approval?.tested_sha].filter(
+        (sha): sha is string => typeof sha === 'string' && /^[0-9a-f]{7,64}$/.test(sha),
+      ),
+    ),
+  ];
   return {
     shiftId: claim.shiftId,
     claimId: claim.claimId,
@@ -939,6 +950,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
       rebase: claim.rebase,
       ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
       ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
+      ...(verdictDiffFrom.length ? { verdictDiffFrom } : {}),
     },
     orgId: agent.org_id,
     maxShiftMinutes: claim.maxShiftMinutes,

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
 import { paths } from '../support/env.ts';
-import { caption, click, type } from './captions.ts';
+import { caption, click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, BA_ANSWER, BA_QUESTION, CHAPTERS, DESK_QUESTION } from './narration/getting-started.ts';
 import { demoApi, pairWorkstation } from './seed.ts';
@@ -132,24 +132,26 @@ test('record the getting-started video', async ({ browser }) => {
 
   // ---- intro: the empty organization ----------------------------------------------------------------------------
   await page.goto('/desk');
-  await expect(page.getByTestId('setup-widget')).toBeVisible();
+  await expect(page.getByTestId('health-line')).toBeVisible();
   await narrate('intro-1');
 
-  // ---- 1. the Get started checklist ------------------------------------------------------------------------------
+  // ---- 1. the setup hub ------------------------------------------------------------------------------------------
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('setup-widget'));
-    await expect(page.getByTestId('setup-checklist')).toBeVisible();
+    await click(page, page.getByTestId('health-line'));
+    await expect(page).toHaveURL(/\/start$/);
+    await expect(page.getByTestId('hub-step-computer')).toBeVisible();
+    await expect(page.getByTestId('hub-step-project')).toBeVisible();
     await pause(4000);
     await page.mouse.move(640, 330, { steps: 20 });
     await pause(3000);
-    await click(page, page.getByRole('dialog').getByRole('button', { name: 'Close' }).last());
+    await page.goto('/desk');
   });
 
   // ---- 2. a workstation ------------------------------------------------------------------------------------------
   await chapter(2);
   await narrate('c2-a', async () => {
-    await click(page, nav(page, 'Workstations'));
+    await openFromSettings(page, 'workstations');
     await click(page, page.getByTestId('add-workstation-button'));
     await expect(page.getByTestId('add-workstation')).toBeVisible();
   });
@@ -212,7 +214,7 @@ test('record the getting-started video', async ({ browser }) => {
     await expect(page.getByTestId(`agent-${name}`)).toBeVisible();
   };
   await narrate('c4-a', async () => {
-    await click(page, nav(page, 'Agents'));
+    await click(page, nav(page, 'Team'));
     await hire('Business analyst', 'Bea', true);
   });
   await narrate('c4-b', async () => {
@@ -291,7 +293,7 @@ test('record the getting-started video', async ({ browser }) => {
   // ---- 7. the board ------------------------------------------------------------------------------------------------
   await chapter(7);
   await narrate('c7-a', async () => {
-    await click(page, nav(page, 'Board'));
+    await openFromSettings(page, 'board');
     await expect(page.getByTestId('board')).toBeVisible();
     const tile = page.getByTestId('card-tile-SHOP-1');
     await expect(tile).toBeVisible();
@@ -310,7 +312,7 @@ test('record the getting-started video', async ({ browser }) => {
   // ---- 8. Help, the tour and Ctrl K ------------------------------------------------------------------------------
   await chapter(8);
   await narrate('c8-a', async () => {
-    await click(page, nav(page, 'Help'));
+    await openFromSettings(page, 'help');
     await expect(page.getByTestId('help-tour')).toBeVisible();
     const tour = page.getByTestId('help-replay-tour');
     // the tour card at the top of the view (the Help centre opens with this very video above it)

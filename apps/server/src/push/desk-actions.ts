@@ -6,7 +6,9 @@ import {
   type DeskActionPreview,
   MAX_PUSH_ACTIONS,
   type PushAction,
+  STEP_UP_APPROVALS,
   streamId,
+  type WristPolicy,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import { signValue, verifySigned } from '../auth/secrets.ts';
@@ -14,10 +16,12 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { orgScope, userActor } from '../commands/common.ts';
 import { answerDeskItem, resolveDeskItem } from '../commands/desk.ts';
+import { sweepDeskPasskeyChallenges } from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
-import { canAnswerItem } from '../queries/desk.ts';
+import { canAnswerItem, levelOf as deskItemLevel } from '../queries/desk.ts';
+import { answerSettingFor } from './answer-setting.ts';
 import { safeBody } from './text.ts';
 
 const PURPOSE = 'desk-action';
@@ -60,7 +64,32 @@ export function quickActionsOf(item: Row): QuickAction[] {
   return [];
 }
 
-const mayAct = async (ctx: Ctx, userId: string, item: Row): Promise<boolean> => {
+/** The item's level (GWP-261), worked out from the row on every call; anything unreadable is passkey. */
+export const isRoutine = (item: Row): boolean => {
+  try {
+    return deskItemLevel(item).level === 'routine';
+  } catch {
+    return false;
+  }
+};
+
+/** Defence in depth, independent of the level: anything that needs a fresh sign-in to approve is never answered from a notification. */
+const needsStepUpToApprove = (item: Row, action: DeskActionKind): boolean =>
+  action === 'approve' && item.kind === 'approval' && !!item.subkind && STEP_UP_APPROVALS.has(item.subkind);
+
+/**
+ * Whether `action` may be applied straight from a notification button: a routine item, no step-up approval, and the
+ * action still one of the item's one-tap actions. Decided on the server from the database row only.
+ * Returns the refusal code, or null when allowed.
+ */
+export function directRefusal(item: Row, action: DeskActionKind): 'passkey_level' | 'not_quick' | null {
+  if (!isRoutine(item) || needsStepUpToApprove(item, action)) return 'passkey_level';
+  if (item.subkind && NO_QUICK_ACTION.has(item.subkind)) return 'not_quick';
+  if (!quickActionsOf(item).some((q) => q.kind === action)) return 'not_quick';
+  return null;
+}
+
+export const mayAct = async (ctx: Ctx, userId: string, item: Row): Promise<boolean> => {
   const role = item.project_id ? await projectRole(ctx.pool, userId, item.project_id) : null;
   return canAnswerItem(item, userId, role, await orgRoleOf(ctx.pool, userId, item.org_id));
 };
@@ -79,17 +108,28 @@ export async function issueDeskActionToken(
   return signValue(ctx, PURPOSE, id);
 }
 
-/** The buttons of a desk push for one person (empty when the item has none or the person may not act on it). */
+const DESK_ITEM_SQL = `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy
+       FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id WHERE d.id=$1`;
+
+/**
+ * The buttons of a desk push for one person (empty when the item has none or the person may not act on it).
+ * A passkey-level item gets Review and Not now, never a token. A routine item gets its answers: applied at once
+ * (`direct`) when the person's "Answer from notifications" is on, else the confirm page as before; then Not now.
+ */
 export async function pushActionsFor(ctx: Ctx, userId: string, itemId: string): Promise<PushAction[]> {
-  const item = await one(
-    ctx.pool,
-    `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy
-       FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id WHERE d.id=$1`,
-    [itemId],
-  );
-  if (!item) return [];
+  const item = await one(ctx.pool, DESK_ITEM_SQL, [itemId]);
+  if (!item || item.status !== 'open') return [];
+  if (!(await mayAct(ctx, userId, item))) return [];
+  const deskUrl = `/desk#desk-item-${item.id}`;
+  const notNow: PushAction = { action: 'not_now', title: 'Not now', url: deskUrl, mode: 'not_now' };
+  if (!isRoutine(item)) return [{ action: 'review', title: 'Review', url: deskUrl, mode: 'review' }, notNow];
   const quick = quickActionsOf(item);
-  if (quick.length === 0 || !(await mayAct(ctx, userId, item))) return [];
+  if (quick.length === 0) return [];
+  const setting = await answerSettingFor(ctx, userId);
+  // The wrist policy "Nothing: just tell me": the notification only opens the item.
+  if (setting.explicit === false)
+    return [{ action: 'review', title: 'Review', url: deskUrl, mode: 'review' }];
+  const direct = setting.enabled;
   const out: PushAction[] = [];
   for (const q of quick) {
     const token = await issueDeskActionToken(ctx, {
@@ -102,12 +142,26 @@ export async function pushActionsFor(ctx: Ctx, userId: string, itemId: string): 
       action: q.kind === 'approve' || q.kind === 'reject' ? q.kind : q.kind.slice('option:'.length),
       title: q.label,
       url: `/m/desk/${encodeURIComponent(token)}`,
+      ...(direct && !directRefusal(item, q.kind) ? { mode: 'direct' as const } : {}),
     });
   }
-  return out;
+  return direct && out.some((a) => a.mode === 'direct') ? [...out, notNow] : out;
 }
 
-interface TokenRow extends Row {
+/** The buttons of a test notification: what the wrist policy allows on a routine decision. They open the devices page and change nothing. */
+export function testPushActions(policy: WristPolicy): PushAction[] {
+  const url = '/settings/devices';
+  if (policy === 'nothing') return [{ action: 'test-review', title: 'Review', url, mode: 'test' }];
+  return [
+    { action: 'test-approve', title: 'Approve', url, mode: 'test' },
+    { action: 'test-notnow', title: 'Not now', url, mode: 'test' },
+  ];
+}
+
+/** The item row the push and direct-answer paths read (the level needs kind, sub-kind and data). */
+export const loadDeskItemForPush = (ctx: Ctx, itemId: string) => one(ctx.pool, DESK_ITEM_SQL, [itemId]);
+
+export interface TokenRow extends Row {
   id: string;
   org_id: string;
   user_id: string;
@@ -117,7 +171,7 @@ interface TokenRow extends Row {
   used_at: Date | null;
 }
 
-async function loadToken(ctx: Ctx, token: string): Promise<TokenRow> {
+export async function loadToken(ctx: Ctx, token: string): Promise<TokenRow> {
   const id = await verifySigned(ctx, PURPOSE, token);
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) throw notFound('this link is not valid', 'bad_token');
   const row = await one<TokenRow>(ctx.pool, 'SELECT * FROM desk_action_tokens WHERE id=$1', [id]);
@@ -125,7 +179,7 @@ async function loadToken(ctx: Ctx, token: string): Promise<TokenRow> {
   return row;
 }
 
-const labelOf = (item: Row, action: DeskActionKind): string => {
+export const labelOf = (item: Row, action: DeskActionKind): string => {
   if (action === 'approve') return 'Approve';
   if (action === 'reject') return 'Reject';
   const id = action.slice('option:'.length);
@@ -226,6 +280,22 @@ export async function applyDeskAction(
     return refuse('used', conflict('link_used', 'this link was already used: open the Desk to see the item'));
   const item = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [t.desk_item_id]);
   if (!item) return refuse('missing', notFound('desk item not found'));
+  // Re-checked on the server whatever the notification carried: the item's level and the person's wrist policy.
+  const leveled = await loadDeskItemForPush(ctx, item.id);
+  if (!leveled || directRefusal(leveled, t.action) === 'passkey_level')
+    return refuse(
+      'passkey_level',
+      new HttpError(
+        403,
+        'passkey_level',
+        'this decision needs your passkey: open it on your phone or computer',
+      ),
+    );
+  if ((await answerSettingFor(ctx, user.id)).explicit === false)
+    return refuse(
+      'wrist_nothing',
+      new HttpError(403, 'wrist_nothing', 'answers from notifications are off: open it on the Desk'),
+    );
   const label = labelOf(item, t.action);
   try {
     if (t.action === 'approve' || t.action === 'reject') {
@@ -256,10 +326,15 @@ export async function applyDeskAction(
   };
 }
 
-/** Spent and expired tokens older than a day go (a housekeeping pass). */
+/** Spent and expired tokens older than a day go, and settled held answers after 30 days (a housekeeping pass). */
 export async function sweepDeskActionTokens(ctx: Ctx): Promise<number> {
+  const now = ctx.clock.now().getTime();
   const r = await ctx.pool.query(`DELETE FROM desk_action_tokens WHERE expires_at < $1`, [
-    new Date(ctx.clock.now().getTime() - 24 * 3600_000),
+    new Date(now - 24 * 3600_000),
   ]);
+  await ctx.pool.query(`DELETE FROM desk_pending_answers WHERE state <> 'pending' AND settled_at < $1`, [
+    new Date(now - 30 * 24 * 3600_000),
+  ]);
+  await sweepDeskPasskeyChallenges(ctx);
   return r.rowCount ?? 0;
 }

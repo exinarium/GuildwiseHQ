@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, readlink } from 'node:fs/promises';
+import { lstat, readlink, unlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import {
   type AgentPermissions,
@@ -585,24 +585,121 @@ export function outOfScope(input: GuardInput, changed: string[]): string[] {
   return changed.filter((p) => !inScope(p));
 }
 
+/** A rollback of the worktree that did not complete or could not be verified: the branch may still be moved. */
+export class RollbackError extends Error {
+  override name = 'RollbackError';
+}
+
 /**
- * A role that may not commit leaves nothing behind: whatever it changed (committed, staged, edited, untracked) is
- * rolled back to the start of the shift. The worktree returns to its branch first so a stray checkout cannot make
- * the reset hit another branch. Returns true when something had to be undone.
+ * A role that may not commit leaves nothing behind: whatever it changed (committed, staged, edited, untracked, its
+ * branch ref) is rolled back to the start of the shift (`startSha`, or the runner's accepted tip). The branch ref is set
+ * first (`update-ref`, which needs no index and re-creates a deleted branch), then HEAD is attached to it, so a stray
+ * checkout cannot make the reset hit another branch. Every step is checked and the result verified: anything short of
+ * the branch at the target, HEAD on the branch and a clean tree throws a `RollbackError` (fail closed). A stale
+ * `index.lock` in the worktree's own git admin dir is removed first, only when no other shift uses the worktree
+ * (`otherShiftsUse`). Returns true when something had to be undone.
  */
 export async function resetReadOnlyWorktree(input: {
   worktree: string;
   branchName: string;
   startSha: string;
+  otherShiftsUse?: boolean;
 }): Promise<boolean> {
-  const head = (await git(input.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
-  const dirty = (await statusLinesWithoutStubs(input.worktree)).lines.length > 0;
-  const branch = await currentBranch(input.worktree);
-  if (head === input.startSha && !dirty && branch === input.branchName) return false;
-  await git(input.worktree, ['checkout', '-f', input.branchName]);
-  await git(input.worktree, ['reset', '--hard', input.startSha]);
-  await git(input.worktree, ['clean', '-fd']);
+  const { worktree: wt, branchName, startSha: target } = input;
+  const ref = `refs/heads/${branchName}`;
+  const state = async () => {
+    const status = await statusLinesWithoutStubs(wt);
+    return {
+      head: (await git(wt, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim(),
+      tip: (await git(wt, ['rev-parse', '--verify', '-q', ref])).stdout.trim(),
+      clean: status.ok && status.lines.length === 0,
+      branch: await currentBranch(wt),
+    };
+  };
+  const done = (s: Awaited<ReturnType<typeof state>>) =>
+    s.head === target && s.tip === target && s.clean && s.branch === branchName;
+  if (done(await state())) return false;
+  if (!input.otherShiftsUse) await removeStaleIndexLock(wt);
+  const step = async (what: string, args: string[]) => {
+    const r = await git(wt, args);
+    if (r.exitCode !== 0)
+      throw new RollbackError(`${what} failed: ${(r.stderr || r.stdout).trim().split('\n')[0] ?? ''}`);
+  };
+  await step('update-ref', ['update-ref', '-m', 'read-only rollback', ref, target]);
+  await step('symbolic-ref', ['symbolic-ref', 'HEAD', ref]);
+  await step('reset', ['reset', '--hard', '-q', target]);
+  await step('clean', ['clean', '-fdq']);
+  const after = await state();
+  if (!done(after))
+    throw new RollbackError(
+      `the worktree is not back at ${target.slice(0, 8)} on ${branchName} (HEAD ${after.head.slice(0, 8) || 'none'}, ` +
+        `${branchName} ${after.tip.slice(0, 8) || 'missing'}, ${after.branch ? `on ${after.branch}` : 'detached'}, ` +
+        `${after.clean ? 'clean' : 'not clean'})`,
+    );
   return true;
+}
+
+/** Removes `index.lock` from the worktree's own git admin dir, only when it is a regular file. */
+async function removeStaleIndexLock(worktree: string): Promise<void> {
+  const r = await git(worktree, ['rev-parse', '--absolute-git-dir']);
+  const admin = r.exitCode === 0 ? r.stdout.trim() : '';
+  if (!admin) return;
+  const lock = join(admin, 'index.lock');
+  try {
+    if ((await lstat(lock)).isFile()) await unlink(lock);
+  } catch {
+    // absent or not removable: the reset below fails and says so
+  }
+}
+
+/**
+ * A committing role that may not move branches (tester, writer, architect, a custom path-scoped role) must leave its
+ * branch descending from `restoreSha` (the shift's start, or the tip after its last accepted report). Returns the move
+ * (`from` restoreSha, `to` the tip) when the tip no longer descends from it, or null. Read in the runner's private
+ * repository; the runner's own recorded moves (a sign-off) are accepted. A history that cannot be read counts as a
+ * rewrite (fail closed); a missing branch too.
+ */
+export async function branchRewritten(input: {
+  worktree: string;
+  branchName: string;
+  restoreSha: string;
+  cardRef?: string;
+  baseBranch?: string;
+}): Promise<{ from: string; to: string } | null> {
+  const tip = (
+    await git(input.worktree, ['rev-parse', '--verify', '-q', `refs/heads/${input.branchName}`])
+  ).stdout.trim();
+  const move = { from: input.restoreSha, to: tip };
+  if (tip === input.restoreSha) return null;
+  if (!tip) return move;
+  try {
+    if (await withTrustedHistory(input.worktree, (h) => h.isAncestor(input.restoreSha, tip))) return null;
+  } catch (err) {
+    if (!(err instanceof TrustedHistoryError)) throw err;
+  }
+  const chain = await runnerChain(
+    {
+      worktree: input.worktree,
+      branchName: input.branchName,
+      ...(input.cardRef ? { cardRef: input.cardRef } : {}),
+      ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}),
+      startSha: input.restoreSha,
+    },
+    tip,
+  ).catch(() => null);
+  return chain ? null : move;
+}
+
+/** Roles that move their branch themselves (rebase, reset): the history rule of `branchRewritten` is not theirs. */
+const MOVES_BRANCH_ROLES = new Set(['builder', 'devops-box']);
+
+/** Does `branchRewritten` apply to this shift: a committing, path-scoped role that may not move its branch? */
+export function historyRuleApplies(input: GuardInput): boolean {
+  return (
+    input.permissions.mayCommit &&
+    !MOVES_BRANCH_ROLES.has(input.roleKey) &&
+    effectiveWritableGlobs(input) !== null
+  );
 }
 
 export interface DiscardResult {

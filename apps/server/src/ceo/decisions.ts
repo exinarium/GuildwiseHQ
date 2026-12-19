@@ -41,6 +41,7 @@ export const REVIEWED_CLASSES = new Set([
   'agent.retire',
   'standing_order.activate',
   'standing_order.retire',
+  'document.approve',
 ]);
 
 export const clip = (s: string, n: number): string => {

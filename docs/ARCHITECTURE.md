@@ -176,7 +176,7 @@ Decision: projections update synchronously in the append transaction. A command'
 - Projectors must be deterministic functions of the event and prior projection state: they use `e.createdAt`, never `now()`, and never call external services.
 - `pnpm --filter @aom/server projections:rebuild` truncates every projection table (list in `projections/index.ts`) and replays all events in `seq` order in batches of 1000 within one transaction. Operational columns (lease expiry, `connected`, `last_seen_at`) are reset to safe values (leases recomputed as `claimed_at + 1h`).
 
-**Operational tables survive a rebuild.** The `TRUNCATE ... RESTART IDENTITY CASCADE` of the projection tables also empties every table with a foreign key (direct or indirect) to them, so `projections/rebuild.ts` copies those tables to temp tables first (`SAVED`) and re-inserts them after the replay, parents before children, keeping only rows whose users, organizations, workstations or projects exist again (a rebuild reproduces the same ids). Saved: `auth_sessions`, `pairing_codes`, `installer_sessions`, `user_totp`, `user_recovery_codes`, `login_challenges`, `password_resets`, `email_verifications`, `billing_subscriptions`, `billing_invoices`, `billing_profiles`, `support_tickets`, `support_messages`, `support_attachments`, `forge_repo_lists`, `runner_commands`, `workstation_keys`, `runner_token_rotations`, `workstation_repos`, `workstation_vaults`, `transcripts`. Login sessions are kept on purpose (nobody is signed out by a rebuild). Tables without a foreign key to a projection (`mail_inboxes`, `mail_addresses`, `mail_threads`, `mail_messages`, `inbound_counters`, `billing_fx_rates`, `billing_notices`, `blog_api_keys`, `blog_writer_runs`, `blog_api_log`, `blog_digests`, `social_*`, `cloud_workstations`, `assistant` counters, `data_migrations`, ...) are never touched. Two guards stop a new table from being lost: `rebuildProjections` first calls `unsavedCascadeTargets` and aborts, before truncating anything, if the CASCADE would empty a table that is neither a projection nor in `SAVED`; and `rebuild-operational.test.ts` asserts the same and that billing, support, verification, API key and cloud workstation rows survive. A new operational table with a foreign key to a projection table must be added to `SAVED`.
+**Operational tables survive a rebuild.** The `TRUNCATE ... RESTART IDENTITY CASCADE` of the projection tables also empties every table with a foreign key (direct or indirect) to them, so `projections/rebuild.ts` copies those tables to temp tables first (`SAVED`) and re-inserts them after the replay, parents before children, keeping only rows whose users, organizations, workstations or projects exist again (a rebuild reproduces the same ids). Saved: `auth_sessions`, `pairing_codes`, `installer_sessions`, `user_totp`, `user_recovery_codes`, `login_challenges`, `password_resets`, `email_verifications`, `billing_subscriptions`, `billing_invoices`, `billing_profiles`, `support_tickets`, `support_messages`, `support_attachments`, `forge_repo_lists`, `runner_commands`, `workstation_keys`, `runner_token_rotations`, `workstation_repos`, `workstation_vaults`, `transcripts`, `project_plan_drafts`, `repo_inspections`, `copy_addresses`, `copy_access_grants`, `copy_sessions`, `workstation_safety_requests` (the full list is `SAVED`). Columns of `workstations` that the runner reports rather than events (connection, versions, toolchains, `status_tokens`, `safety_state`, ...) are carried over through the `_save_ws` temp table and restored with an `UPDATE` after the replay. Login sessions are kept on purpose (nobody is signed out by a rebuild). Tables without a foreign key to a projection (`mail_inboxes`, `mail_addresses`, `mail_threads`, `mail_messages`, `inbound_counters`, `billing_fx_rates`, `billing_notices`, `blog_api_keys`, `blog_writer_runs`, `blog_api_log`, `blog_digests`, `social_*`, `cloud_workstations`, `assistant` counters, `data_migrations`, ...) are never touched. Two guards stop a new table from being lost: `rebuildProjections` first calls `unsavedCascadeTargets` and aborts, before truncating anything, if the CASCADE would empty a table that is neither a projection nor in `SAVED`; and `rebuild-operational.test.ts` asserts the same and that billing, support, verification, API key and cloud workstation rows survive. A new operational table with a foreign key to a projection table must be added to `SAVED`.
 
 **Deleted projects and rebuild.** The event log is append-only and a project's events (its `project-`, `card-`, `thread-`, `shift-`... streams) are never purged. `ProjectDeleted` is a tombstone: its projector runs `deleteProjectRows()`, which deletes every row of the project in foreign-key order (cards and what hangs off them: transitions, handoffs, activity, dependencies, blockers, test runs, intake links, agent stats and review log, digest items, research publications, outbound drafts, shifts; threads and messages; desk items and project/card ledger entries; schedules, `feed_seen`, `transcripts`, repo requests, project repos and their `workstation_repos`, the project vault registration, members, the project row) and detaches rows that merely point at its cards (a parent/worktree reference from another project, a DevOps request's `card_id`, an intake's `mapped_project_id`). A rebuild replays the events in `seq` order, so the project's rows are recreated by its earlier events and removed again when the tombstone is reached: the end state equals the live state, and nothing is resurrected. Chosen over purging the streams because purging needs an exception to the append-only trigger (§3.5), leaves holes in `seq`/`stream_version` that subscribers and the optimistic-concurrency check do not expect, and loses the audit trail; the cost is that the deleted project's payloads (card titles, messages) remain in the `events` table, which is the accepted trade-off of an event-sourced audit log (the database *rows* the application reads are gone). Agents belong to the organization and are kept: `agents.hired_for_project_id` keeps the id as history (it has no foreign key), the project leaves every allow-list and focus (an agent allowed on that project only ends with an empty allow-list: benched, and `deleteProject` raises one org-level desk notice, subkind `agents_benched`, naming those agents), and nothing is retired or wiped. The vault folder is never touched. Covered by `apps/server/test/project-archive.test.ts` (including a rebuild after the delete).
 
@@ -589,6 +589,82 @@ CREATE TABLE runner_inbox (                     -- idempotency for runner->serve
 );
 ```
 
+### 4.1b `project_plan_drafts` (2.0 B4, migration 3049)
+
+The plan Ada drafted from one sentence, with the user's edits, until "Start the project". An operational table, not a
+projection. One open draft per user per organization (`UNIQUE (org_id, user_id) WHERE state <> 'started'`). Its
+foreign keys to `organizations` and `users` put it in the rebuild's CASCADE, so it is in `SAVED` (section 3.3): drafts and
+their edits survive `projections:rebuild` (`project-plan.test.ts` checks).
+
+`id, org_id, user_id, version` (bumped on every change; edits carry it, a stale one is 409 `plan_changed`), `state`
+(`drafting | question | ready | failed | started`), `phase` (`sent | received` while drafting; `received` once the queue
+has delivered the command on the computer's live connection), `source` (jsonb: a sentence or a starting point),
+`exchanges` (jsonb: Ada's questions and the answers, at most 5), `question`, `plan` (jsonb, `ProjectPlanSchema`),
+`failure`, `workstation_id`, `request_id` (the current request; a result for another one is ignored), `command_id`,
+`attempt`, `sent_at` (a draft in `drafting` for more than 6 minutes becomes `failed/timeout` when read), `project_id`,
+`created_at, updated_at`.
+
+No column holds a git, AI or database sign-in. Text is checked for secrets on the way in (422 `plan_secret`) and the
+plan's schemas are strict. Throwing the draft away **deletes** the row and cancels the command; the queue row's payload
+is blanked once answered or cancelled, so the sentence does not stay in `runner_commands`. A started draft is kept as the
+hand-over record for the project bootstrap.
+
+Routes (`apps/server/src/routes/project-plan.ts`) are on the **active organization** (the `x-aom-org` header), like
+`/api/projects`: `GET|POST|PUT|DELETE /api/project-plan`, `POST /api/project-plan/{answer,retry,redraft,start}`.
+Nothing in the drafting flow creates a project, repository, agent or card: `startFromPlan` (`POST /api/project-plan/start`
+with `{version}`) locks the draft, checks the plan again and starts one bootstrap job (4.1c), answering
+`{projectId, jobId}`. A second click or a concurrent request with the same version answers with the same job. The server
+files of this flow import no model or provider code (`apps/server/test/project-plan-no-model.test.ts`).
+
+### 4.1c `bootstrap_jobs` and `bootstrap_steps` (2.0 B5, migration 3052)
+
+"Start the project" as one tracked job. A projection of the `bootstrap-<jobId>` streams (events in
+`packages/shared/src/events/bootstrap.ts`, projector `projections/bootstrap.ts`), listed in `PROJECTION_TABLES`.
+
+`bootstrap_jobs`: `id, org_id, project_id` (reserved when the job starts, `UNIQUE`), `started_by, workstation_id`,
+`draft_id` (`UNIQUE`: one job per plan draft), `spec` (jsonb, the frozen plan: `specFromPlan`), `state`
+(`running | failed | done`), `created_at, updated_at, finished_at`.
+
+`bootstrap_steps`: one row per step, `PRIMARY KEY (job_id, step)`, `position` 1 to 8, `state`
+(`waiting | running | done | failed | skipped`), `attempt` (bumped by Try again; an answer for another attempt is ignored),
+`command_id`, `env_id` (the test copy's run), `error_code, error_facts, error_at` (the last failure), `facts` (strict
+facts such as tool id, counts, `~`-relative folder, sha; `notApplicable` on a step that does not apply),
+`waiting_on_desk`, `started_at, finished_at, updated_at`.
+
+The eight steps, in order (`packages/shared/src/bootstrap/steps.ts`): `project`, `repository`, `tools`, `starter`,
+`commit`, `testcopy`, `crew`, `handover`. The job state follows from the steps (`jobStateOf`): any failed step fails the
+job, every step done or skipped finishes it. The engine (`apps/server/src/bootstrap/engine.ts`) always runs the first step
+that is not done or skipped:
+
+- **Server steps** (`project`, `crew`, `handover`) run in the same transaction as their `BootstrapStepDone`, under
+  `FOR UPDATE` on the job row: the project with the reserved id, the plan's crew (`hireCrewIn`) and the analyst's intake
+  with the first cards. A re-run finds its own work and creates nothing new.
+- **Machine steps** (`repository`, `tools`, `starter`, `commit`) are sent to the job's workstation as `bootstrap.step`
+  (section 11.3, docs/RUNNER.md). A computer that is offline leaves the step waiting; it carries on when the computer is
+  back.
+- **The test copy** (`testcopy`) is a run of the starter's plan on the workstation (`startRunIn`). In the same transaction
+  it gives the starter its owner-only address (`ensureCopyAddressIn`, `apps/server/src/copy-address/`): one
+  `copy_addresses` row per subject (the starter, or a card), re-pointed at each new copy so the address does not change.
+  A card's test copy gets its address in `startTestRunIn`. The state shown is derived from the environment
+  (`copyAddressState`, packages/shared). The bytes are relayed on a separate domain (`AOM_COPY_DOMAIN`) by a separate
+  `node:http` listener; the owner is checked on every request, and the runner dials a pipe back for each connection
+  (`copy.dial`, docs/RUNNER.md).
+
+Steps that do not apply (`stepsNotApplicable`: a project with no code, existing code, the empty starter, no tools) start
+as skipped with `notApplicable` and never offer a button. Only `tools` and `testcopy` may be skipped, and only from the
+failed state (`STEP_SKIPPABLE`). A start whose plan needs the runner is refused with 409 `runner_too_old` when the
+workstation does not announce `bootstrap:1`.
+
+A project made by a bootstrap job never gets the empty-repository Desk item, and its environment is not prepared from a
+clone report (`repo_cloned`, `repo_found`) until the commit step is done or skipped: the job asks for it itself.
+
+Routes (`apps/server/src/routes/bootstrap.ts`, active organization; the person who started the job, or an Owner or Admin):
+`GET /api/bootstrap-jobs` (the jobs that are not done, for Home), `GET /api/bootstrap-jobs/:id`,
+`POST /api/bootstrap-jobs/:id/steps/:step/{retry,skip,ask-atlas}`. Retry and skip answer 409 `not_failed` for a step that
+has not failed, skip answers 409 `not_skippable` for a step that may not be skipped, and ask-atlas opens a DevOps request
+for the job's workstation (202). Every sentence the web app shows comes from `packages/shared/src/bootstrap/words.ts`; no
+row holds a git, AI or database sign-in.
+
 ### 4.2 Later-milestone tables (columns fixed here; DDL written in the milestone)
 
 | Table | Milestone | Columns |
@@ -732,6 +808,7 @@ Heartbeats are not events.
 | Event | Payload | Projection effect |
 | --- | --- | --- |
 | `ShiftStarted` | `{shiftId, agentId, workstationId, cardId?, kind, stage?, runtime, model, overflow, runtimeSessionId?}` | shifts status running |
+| `ShiftEffortRecorded` | `{shiftId, effort}` | shifts.effort (the `agent.effort` of the shift.start the server sent; appended by `sendShiftStartMessage`) |
 | `ShiftSessionRecorded` | `{shiftId, runtimeSessionId?, contextTokens?, resumeState?}` | shifts.runtime_session_id, context_tokens, resume_state |
 | **`ShiftEnded`** | `{shiftId, agentId, cardId?, outcome, reportOutcome?, durationMs, usage, exitCode?, guardViolations[]}` | shifts ended, tokens, duration; agents.last_shift_ended_at |
 | **`AgentHired`** | `{agentId, orgId, projectId?, hiredByUserId, workstationId, name, roleKey, roleVersion, seniority, runtime, model, effort?, skills, permissions, capacity, isDevops}` | insert agents |
@@ -1705,6 +1782,24 @@ Presence: server marks `connected=true` + `WorkstationConnected` on `welcome`, `
 
 `runner_commands` gives durable delivery to offline runners (`agent.wipe` after a firing, `worktree.remove` after finalize, `vault.write` after an answer, `finalize.execute`, `outbound.post`, `worktrees.sweep` with each repository hygiene run, `integration.run` for an issue poll of a schedule). Delivered on connect and immediately if connected; marked `done` on `command.result ok`; retried with backoff (max 10 attempts, then `failed` + desk escalation). Command handlers on the runner must be idempotent (wiping a missing dir is success; writing an identical vault file is success).
 
+`project.plan` (capability `project-plan:1`) drafts a project plan with Ada's model on the user's computer, and
+`project.plan.cancel` stops it (see RUNNER.md, "Drafting a project plan"). The server queues it only for a computer that
+is online and announces the capability: otherwise the draft fails at once as `offline` or `outdated`, and a computer that
+disconnects fails its waiting drafts as `offline`. The request is delivered after the draft's transaction commits. The
+result is applied by `applyPlanResult` (`commands/project-plan.ts`): parsed with `ProjectPlanRunResultSchema`, the key
+checked against the organization again, and any failure becomes `failed/bad_output`. The payload and result schemas
+live in `packages/shared/src/projects/plan-run.ts` and are not in `CommandPayloadSchemas`, because the plan type reads
+the crews, which read the agent API types, which read the protocol (an import cycle); each side parses them itself.
+
+`bootstrap.step` (capability `bootstrap:1`) is the example of a terminal command that is redelivered on purpose. "Start the
+project" is one event-sourced job (stream `bootstrap-<jobId>`, tables `bootstrap_jobs` and `bootstrap_steps`) with eight
+steps. The server steps (project, crew, handover) run in the same transaction as their `BootstrapStepDone`; the machine
+steps (repository, tools, starter, commit) go to the runner as `bootstrap.step` and the test copy is a plan replay. The
+command is not in `AT_MOST_ONCE_COMMANDS`: a runner killed mid-step gets the same command after it reconnects, and every
+executor looks at what is already there first (the clone, the starter's files, the `Bootstrap-Job` trailer on origin), so a
+re-run reports done without doing the work twice. The server ignores an answer whose attempt is not the step's current
+attempt. Answers carry a code and strict facts, never free text, so no credential or path reaches the server.
+
 ---
 
 ### 11.4 Cloud workstations (VPS over SSH, GitHub Codespaces)
@@ -2283,11 +2378,13 @@ Root scripts: `pnpm test` (all vitest), `pnpm e2e`, `pnpm typecheck` (`tsc --noE
 
 ## 27. Runner installer and Contact us (built)
 
-**Installer sessions** (`migrations/1319_installer_sessions.sql`, `commands/installer.ts`, `routes/installer.ts`, `installer/`). Operational tables, not event-sourced (like `pairing_codes`). `POST /api/workstations/installers {os, name?}` creates a wizard session: a `pairing_codes` row (30 minute TTL; earlier unused installer codes of the user are retired first so the three-active-codes limit never bites) and an `installer_sessions` row holding the SHA-256 of a random token (24 bytes, base64url). The script links are `/install/<token>/{install.sh, install-mac.sh, install.ps1, install-linux-wsl.sh}` (unauthenticated; the token is the credential; 30 minutes). Only a hash of a pairing code is stored, so **each fetch of a script mints a new code** for the session (same expiry, previous copy stops working); a used code stays used and the script is still served (a re-run repairs a paired machine). `POST /install/<token>/progress {step, status, detail}` (accepted for 6 hours; 300 entries at most) appends to `installer_sessions.steps`; `step: "installer"` starts it, `"Paired"` or `"Pairing" info` marks pairing, `"doctor:<name>"` are `guildwise-runner doctor` lines and `"summary" done` ends it. `GET /api/workstations/installers/:id` (owner only) derives `waiting | running | paired | checking | done | expired` (pairing is also read from `pairing_codes.used_at` and `pairing_codes.workstation_id`, which `pairRunner` now sets). `commands/workstations.ts: createPairingCode` takes a TTL and the codes to retire.
+**Installer sessions** (`migrations/1319_installer_sessions.sql`, `commands/installer.ts`, `routes/installer.ts`, `installer/`). Operational tables, not event-sourced (like `pairing_codes`). `POST /api/workstations/installers {os, name?}` creates a wizard session: a `pairing_codes` row (30 minute TTL; earlier unused installer codes of the user are retired first so the three-active-codes limit never bites) and an `installer_sessions` row holding the SHA-256 of a random token (24 bytes, base64url). The script links are `/install/<token>/{install.sh, install-mac.sh, install.ps1, install-linux-wsl.sh}` (unauthenticated; the token is the credential; 30 minutes). Only a hash of a pairing code is stored, so **each fetch of a script mints a new code** for the session (same expiry, previous copy stops working); a used code stays used and the script is still served (a re-run repairs a paired machine). `POST /install/<token>/progress {step, status, detail}` (accepted for 6 hours; 300 entries at most) appends to `installer_sessions.steps`; `step: "installer"` starts it, `"Paired"` or `"Pairing" info` marks pairing, `"doctor:<name>"` are `guildwise-runner doctor` lines and `"summary" done` ends it. `GET /api/workstations/installers/:id` (owner only) derives `waiting | running | paired | checking | done | expired` (pairing is also read from `pairing_codes.used_at` and `pairing_codes.workstation_id`, which `pairRunner` now sets). `commands/workstations.ts: createPairingCode` takes a TTL and the codes to retire. The desktop app's copy, `GET /install/app/{linux.sh, macos.sh, windows.ps1}` (`appInstallerScript`; unauthenticated, 30 a minute, `no-store`), renders the same templates with no pairing code, no session token and no installer session, so it holds no secret and reports no progress to the server; the app runs it with `--app` (see `docs/RUNNER.md`, "Fixes and the desktop app's API").
 
 **Scripts** (`installer/templates/{common.sh,linux.sh,macos.sh,windows.ps1}`, `installer/render.ts`). Real files so they can be linted; the rendered script is a generated header (`SERVER_URL=...`, `PAIRING_CODE=...`, release version and sha256, workstation name, all through `shq` for bash and `psq` for PowerShell, the only two quoting functions) followed by the fixed body, and always ends with `main "$@"` so `curl | bash` reads it whole before running. The PowerShell script is ASCII with CRLF. In the bundled server the templates are copied to `dist/installer-templates` (tsup `onSuccess`). Lint: `scripts/lint-installers.sh`; real runs in containers: `scripts/test-installer-docker.sh`; unit tests render and check quoting and shellcheck (`test/installer-render.test.ts`).
 
 **Release serving** (`installer/release.ts`). `AOM_RUNNER_RELEASE_DIR` (the image builds `/app/release` with `scripts/package-runner.sh`), else `release/` near the working directory or repository. `GET /api/runner/release` (newest version, sha256, size), `GET /api/runner/release/aom-runner-<version>.tgz` and `.tgz.sha256`.
+
+**Desktop app releases** (`installer/desktop-release.ts`, shared schema `packages/shared/src/desktop/release.ts`). `AOM_DESKTOP_RELEASE_DIR`, else `desktop/` in the runner release directory. The signed source is `desktop-manifest.json` (strict schema: product literal, version, and per file name, os, arch, kind `nsis | dmg | mac-zip | deb | rpm`, size, sha256 and a `signed` flag) with `desktop-manifest.json.minisig`, checked with the runner release key and the trusted comment `guildwise-desktop <version>`, then every listed file's size and sha256. The result is cached until the manifest, its signature, the key or a listed file's size or mtime changes, so the bytes served are the bytes signed. A signed manifest that fails any check (`no_trusted_key`, `bad_signature`, `bad_manifest`, `missing_file`, `bad_file`) means no desktop app is offered at all; the server logs a warning and `GET /api/platform/runner-updates` returns the reason under `desktop`. Only when no `desktop-manifest.json` exists is a hand-made `latest.json` read, as an unverified test build for download only. Routes: `GET /api/desktop/release/:os?arch&pkg` (`available, version, size, verified, fileName, sha256` (verified only), `autoUpdatePaused`, `choices`), `GET /desktop/download/:os?token&arch&pkg` (notes the A4b link token, redirects to the file) and `GET /api/desktop/releases/:file` (only names the manifest lists; from a verified release also the manifest, the `.minisig` and a generated `SHA256SUMS`, with `x-desktop-updates-paused` carrying the platform pause). The app's own updater (`apps/desktop/src/core/update/`) reads only the signed manifest: minisign with its compiled-in key, then the download's sha256, then the OS check (Windows Authenticode subject, macOS team ID: a signed app takes only a file of the same publisher, an unsigned test build may take an unsigned one; Linux: the package name `guildwise`) before anything is installed, and again just before install. It never updates the runner.
 
 **Contact us and the legal pages** are part of the hosted extension (section 40), not the core: the support desk (tickets, the platform Support inbox, support mail routing) and the prerendered Terms, Privacy and POPIA pages. The core keeps the platform administrator's notification settings (`platform_settings`, `commands/platform-settings.ts`).
 
@@ -2363,7 +2460,7 @@ An optional stage before 28b/28c: **not** the "release prep 2/4 .. 4/4" phases a
 
 ## 30. Setup checklist, card notices and the landing-page assistant (built)
 
-**Get started checklist** (`migrations/1430_setup_checklist.sql`, `queries/setup-checklist.ts`, `routes/setup-checklist.ts`, `components/setup/SetupChecklist.tsx`). `GET /api/setup-checklist` computes five steps for the tab's organization from live state, nothing is stored: a non-interest active project; a repository on one; an active workstation paired by a member of the organization; the roles ba, builder, reviewer and tester each hired (DevOps does not count; it comes with the workstation); an intake, or a chat with a BA that has a user message. Each step carries `done`, `actionable` (project and repository: Owner and Admin; the others: every member) and a deep link (`/projects?new=1`, `/projects/:id/settings#repos`, `/workstations?add=1`, `/agents?hire=<first missing role>`, `/intake`); a step the viewer cannot do has no link. Hiding is per user: `PUT /api/setup-checklist {dismissed}` appends `UserSetupChecklistChanged` (projected to `users.setup_checklist_dismissed`, allowed while an organization is suspended). The web shows a sidebar button (progress `n/5`, hidden when dismissed or complete) that opens a dialog, and a card on the Help page that brings it back. The tour's last step points at it.
+**Setup hub** (`queries/setup-checklist.ts`, `queries/setup-hub.ts`, `routes/setup-checklist.ts`, web `pages/SetupHub.tsx`, `components/setup/`). `GET /api/setup-checklist` returns `hub` (shared `SetupHubSchema`), computed from live state, nothing stored: the steps computer, ai, code, project and the optional devices (left out when push is off), each with `state` (todo, waiting, failed, done), a `reason` for waiting/failed (`installer_running`, `installer_failed`, `signin_expired`, `git_refused`, `git_unreachable`), `actionable`, `link` and `values`. The facts: active workstations of active members (name, connected, `runtimes`, `git_connections`), the doctor lines of the install that paired the first one (`checksPassed`), the viewer's latest installer session (state via `installerSessionState`), the first active project and the count of active non-DevOps agents, the first project repository (`remote_url_normalized`, as owner/name, never a clone URL) and the viewer's push subscription labels. `buildSetupHub` (pure) copies out labels only into a strict `SetupHubValuesSchema`; the AI e-mail and git account go only to the computer's owner. In the Business view the code step is optional (3 required). Also `doneCount`, `requiredCount`, `allRequiredDone`, `resumeAt` (first required step not done, else the optional one) and `landOnStart` (setup open and no project: `/` redirects to `/start`). `/start` renders in a bare frame (`RequireAuth bare`, no shell); `/home` shows the "Finish setting up" card; the sidebar `setupSlot` shows "Setup not finished". Live: `setup-checklist` is invalidated for workstation, project, agent and org events and on presence; `applyGitReport` appends `WorkstationGitConnectionsChanged` (owner scope, no projection) when the signed-in hosts change; the hub polls every 5 s while a step waits (20 s otherwise). The old fields (`steps`, `doneCount`, `complete`, `dismissed`) are kept, deprecated: the old five/seven-step checklist and its per-user hide preference (`PUT /api/setup-checklist`, `UserSetupChecklistChanged`, `users.setup_checklist_dismissed`) have no client left.
 
 **Card notices on the board.** `getBoard` (`queries/cards.ts`, `boardNotices`) adds three optional fields to `BoardCardSchema`: `blockedReason` (the first open desk item in `card_blockers`, with a count of others), `hygiene` (open `hygiene_findings` of the card's repository) and `budget` (the project's state when `warning`, `paused` or `overridden`; a paused budget only on queued cards; amounts hidden from viewers who may not see them). Shown by `components/BoardCardNotices.tsx` as `CardNotice` banners with fix links (desk, repository settings, budget settings for managers).
 

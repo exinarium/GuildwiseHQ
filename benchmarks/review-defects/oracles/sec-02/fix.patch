@@ -1,0 +1,14 @@
+diff --git a/src/storage/files.ts b/src/storage/files.ts
+index c60a479..9c942c0 100644
+--- a/src/storage/files.ts
++++ b/src/storage/files.ts
+@@ -32,7 +32,8 @@ export function saveExport(fs: FileSystem, base: string, shopId: string, name: s
+ }
+ 
+ export function readAttachment(fs: FileSystem, base: string, orderId: string, fileName: string): string {
+-  const data = fs.read(path.posix.join(base, 'attachments', orderId, fileName));
++  const folder = safeJoin(base, 'attachments', orderId);
++  const data = fs.read(safeJoin(folder, fileName));
+   if (data === undefined) throw new NotFoundError(`No attachment named ${fileName}`);
+   return data;
+ }

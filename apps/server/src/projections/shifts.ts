@@ -32,6 +32,10 @@ export const shiftProjectors: Record<string, Projector> = {
       ],
     );
   },
+  ShiftEffortRecorded: async (tx, e) => {
+    const p = (e.event as EventOf<'ShiftEffortRecorded'>).payload;
+    await exec(tx, 'UPDATE shifts SET effort=$2 WHERE id=$1', [p.shiftId, p.effort]);
+  },
   ShiftStarted: async (tx, e) => {
     const p = (e.event as EventOf<'ShiftStarted'>).payload;
     const a = await one<{ org_id: string }>(tx, 'SELECT org_id FROM agents WHERE id=$1', [p.agentId]);

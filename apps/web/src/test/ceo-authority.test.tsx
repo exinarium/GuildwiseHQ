@@ -29,6 +29,24 @@ describe('the CEO authority tab', () => {
     expect(screen.queryByText(/billing/i)).toBeNull();
   });
 
+  it('lists filing and approving documents with their defaults and notes, and saves a change', async () => {
+    const calls = stubApi('owner', [['GET /api/ceo/status', () => ceoStatus()], policyRoute()]);
+    renderCeoPage('?tab=authority');
+    const file = await screen.findByTestId('ceo-class-document.file');
+    const fileName = "File a document in a project's knowledge (vault)";
+    expect(within(file).getByRole('radio', { name: `${fileName}: Decide` })).toBeChecked();
+    expect(file).toHaveTextContent('Documents Ada files wait for approval in Documents.');
+    const approve = screen.getByTestId('ceo-class-document.approve');
+    const approveName = 'Approve documents the team files';
+    expect(within(approve).getByRole('radio', { name: `${approveName}: Recommend` })).toBeChecked();
+    expect(within(approve).getByRole('radio', { name: `${approveName}: Decide` })).not.toBeChecked();
+    expect(approve).toHaveTextContent(/Documents you upload are never touched/);
+    await userEvent.click(within(approve).getByRole('radio', { name: `${approveName}: Decide` }));
+    await userEvent.click(screen.getByTestId('ceo-policy-save'));
+    await waitFor(() => expect(putBody(calls)?.policy.classes['document.approve']?.mode).toBe('decide'));
+    expect(putBody(calls)?.policy.classes['document.file']?.mode).toBe('decide');
+  });
+
   it('has no training lock: staffing rows are plain, editable rows', async () => {
     stubApi('owner', [['GET /api/ceo/status', () => ceoStatus()], policyRoute()]);
     renderCeoPage('?tab=authority');

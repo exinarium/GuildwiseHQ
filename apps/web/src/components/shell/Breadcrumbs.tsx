@@ -20,6 +20,23 @@ export function crumbsFor(
 ): Crumb[] {
   const name = (k?: string) => projects.find((p) => p.key === k)?.name ?? k ?? '';
   const table: Array<[string, (p: Record<string, string | undefined>) => Crumb[]]> = [
+    ['/p/:key', (p) => [{ label: 'Projects', to: '/projects' }, { label: name(p.key) }]],
+    [
+      '/p/:key/stack',
+      (p) => [
+        { label: 'Projects', to: '/projects' },
+        { label: name(p.key), to: `/p/${p.key}` },
+        { label: 'Stack and tools' },
+      ],
+    ],
+    [
+      '/p/:key/where-it-runs',
+      (p) => [
+        { label: 'Projects', to: '/projects' },
+        { label: name(p.key), to: `/p/${p.key}` },
+        { label: 'Where it runs' },
+      ],
+    ],
     ['/p/:key/board', (p) => [{ label: name(p.key) }, { label: 'Board' }]],
     ['/p/:key/archive', (p) => [{ label: name(p.key), to: `/p/${p.key}/board` }, { label: 'Archive' }]],
     ['/p/:key/feed', (p) => [{ label: name(p.key), to: `/p/${p.key}/board` }, { label: 'Feed' }]],
@@ -63,8 +80,9 @@ export function crumbsFor(
         { label: 'Settings' },
       ],
     ],
-    ['/agents', () => [{ label: 'Organization' }, { label: 'Agents' }]],
-    ['/hr', () => [{ label: 'Organization' }, { label: 'Agents' }]],
+    ['/team', () => [{ label: 'Team' }]],
+    ['/agents', () => [{ label: 'Team' }]],
+    ['/hr', () => [{ label: 'Team' }]],
     ['/org/ceo', () => [{ label: 'Organization' }, { label: 'CEO' }]],
     ['/org', () => [{ label: 'Organization' }, { label: 'Roles & workflows' }]],
     [
@@ -78,26 +96,27 @@ export function crumbsFor(
     [
       '/workstations/:id/integrations',
       () => [
-        { label: 'Organization' },
-        { label: 'Workstations', to: '/workstations' },
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/workstations' },
         { label: 'Integrations' },
       ],
     ],
     [
       '/workstations/:id/approvals',
       () => [
-        { label: 'Organization' },
-        { label: 'Workstations', to: '/workstations' },
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/workstations' },
         { label: 'Approvals' },
       ],
     ],
     ['/integrations', () => [{ label: 'Organization' }, { label: 'Integrations' }]],
-    ['/workstations', () => [{ label: 'Organization' }, { label: 'Workstations' }]],
+    ['/workstations', () => [{ label: 'Settings', to: '/settings' }, { label: 'Computers' }]],
     [RELEASES_PATH, () => [{ label: 'Organization' }, { label: 'Releases' }]],
     ['/metrics', () => [{ label: 'Organization' }, { label: 'Metrics' }]],
     ['/ledger', () => [{ label: 'Knowledge' }, { label: terms.ledger }]],
     ['/interests', () => [{ label: 'Knowledge' }, { label: 'Interests' }]],
     ['/settings/vaults', () => [{ label: 'Knowledge' }, { label: terms.vaultsPage }]],
+    ['/settings/tools', () => [{ label: 'Settings', to: '/settings' }, { label: 'Tools' }]],
     ['/settings', () => [{ label: 'Settings' }]],
     ['/help/contact', () => [{ label: 'Help', to: '/help' }, { label: 'Contact us' }]],
     [
@@ -118,6 +137,12 @@ export function crumbsFor(
     ['/desk', () => [{ label: 'Desk' }]],
     ['/automations', () => [{ label: 'Work' }, { label: 'Automations' }]],
     ['/settings/org', () => [{ label: 'Settings', to: '/settings' }, { label: 'Organization' }]],
+    ['/settings/computers', () => [{ label: 'Settings', to: '/settings' }, { label: 'Computers' }]],
+    ['/settings/ai', () => [{ label: 'Settings', to: '/settings' }, { label: 'AI accounts' }]],
+    ['/settings/code', () => [{ label: 'Settings', to: '/settings' }, { label: 'Code hosting' }]],
+    ['/settings/devices', () => [{ label: 'Settings', to: '/settings' }, { label: 'Phones and watches' }]],
+    ['/settings/account', () => [{ label: 'Settings', to: '/settings' }, { label: 'Your account' }]],
+    ['/settings/more', () => [{ label: 'Settings', to: '/settings' }, { label: 'More pages' }]],
   ];
   for (const [pattern, build] of table) {
     const m = matchPath(pattern, pathname);

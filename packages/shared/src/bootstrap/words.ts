@@ -1,0 +1,274 @@
+import { STARTERS } from '../stacks/catalogue.ts';
+import { commandText } from '../stacks/command.ts';
+import type { BootstrapErrorCode, BootstrapFacts } from './errors.ts';
+import type { BootstrapSpec } from './spec.ts';
+import type { BootstrapStepKey } from './steps.ts';
+
+/**
+ * Every sentence of the bootstrap job (GW2-01-SPEC section 4; the undrawn ones are marked for the owner to confirm).
+ * Nothing else builds a bootstrap sentence: the runner sends codes and facts, never text.
+ */
+const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+
+export const BOOTSTRAP_WORDS = {
+  pageTitle: (name: string) => `Setting up ${name}`,
+  lead: 'Each line is something you used to do by hand. Leave this page if you like; Home shows the progress.',
+  tryAgain: 'Try again',
+  skipTools: 'Skip, install it later',
+  skipTestCopy: 'Skip, start it later',
+  askAtlas: 'Ask Atlas to look',
+  askAtlasToast: 'Atlas is looking. You will get a Desk note.',
+  saveAndClose: 'Save and close',
+  /** The state of a line, read out to screen readers (B2r: "waiting, running, done or failed"). */
+  stepState: {
+    waiting: 'Waiting',
+    running: 'Running',
+    done: 'Done',
+    failed: 'Failed',
+    skipped: 'Skipped',
+  },
+  notNeeded: 'Not needed for this project.',
+  skipped: (step: BootstrapStepKey) =>
+    step === 'tools'
+      ? 'Skipped. Agents ask for it on the Desk when they need it.'
+      : 'Skipped. You can start a test copy from the project later.',
+  offline: (computer: string) =>
+    `Waiting for ${computer} to come back online. The step carries on by itself.`,
+  waitingOnDesk: (n: number) => `Waiting for your answer on the Desk (${n})`,
+  openDesk: 'Open Desk',
+  homeTitle: (name: string) => `Setting up ${name}`,
+  homeProgress: (done: number) => `${done} of 8 steps done`,
+  homeNeedsYou: (title: string) => `${title} needs you`,
+  homeContinue: 'Continue',
+  runningTitle: (name: string) => `${name} is running`,
+  openProject: 'Open the project',
+  emptyStarter: 'Nothing to create: the repository starts empty.',
+} as const;
+
+export function stepTitle(
+  step: BootstrapStepKey,
+  spec: BootstrapSpec,
+  computer: string,
+  ba = 'the analyst',
+): string {
+  switch (step) {
+    case 'project':
+      return 'Create the project';
+    case 'repository':
+      return spec.repository.kind === 'local'
+        ? `Create the code folder on ${computer}`
+        : spec.repository.kind === 'existing'
+          ? `Copy the code to ${computer}`
+          : 'Create the repository on GitHub';
+    case 'tools':
+      return 'Install the tools';
+    case 'starter':
+      return 'Create the starter app';
+    case 'commit':
+      return 'Save the first version';
+    case 'testcopy':
+      return 'Start a test copy';
+    case 'crew':
+      return 'Hire the team';
+    case 'handover':
+      return `Hand over to ${ba}`;
+  }
+}
+
+export function stepSubtitle(
+  step: BootstrapStepKey,
+  spec: BootstrapSpec,
+  ctx: { computer: string; facts?: BootstrapFacts; crewNames?: string[]; ba?: string; slug?: string },
+): string {
+  const r = spec.repository;
+  switch (step) {
+    case 'project':
+      return `${spec.projectName}, key ${spec.projectKey}`;
+    case 'repository':
+      if (r.kind === 'local') return ctx.facts?.localFolder ?? `~/guildwise/${ctx.slug ?? r.name}`;
+      if (r.kind === 'github')
+        return `${ctx.facts?.repoFullName ?? (r.owner ? `${r.owner}/${r.name}` : r.name)}, private`;
+      if (r.kind === 'existing') return r.name;
+      return '';
+    case 'tools':
+      return spec.tools.map((t) => t.label).join(' · ');
+    case 'starter': {
+      const st = STARTERS.find((s) => s.id === spec.starter.id);
+      if (!st || st.id === 'empty') return BOOTSTRAP_WORDS.emptyStarter;
+      return commandText(st.create.steps, { name: ctx.slug ?? 'app' });
+    }
+    case 'commit':
+      return `First commit by ${spec.commitAs?.name ?? 'you'}, built with Guildwise`;
+    case 'testcopy':
+      return `Runs on ${ctx.computer}, only you can open it`;
+    case 'crew':
+      return (ctx.crewNames ?? []).join(', ');
+    case 'handover': {
+      const n = COUNT_WORDS[spec.firstCards.length] ?? String(spec.firstCards.length);
+      return `${ctx.ba ?? 'The analyst'} writes the first ${n} ${spec.firstCards.length === 1 ? 'card' : 'cards'}`;
+    }
+  }
+}
+
+const TOOL_PLAIN: Record<string, string> = { 'playwright-browser': 'browser for tests' };
+const plain = (spec: BootstrapSpec, id?: string) =>
+  id ? (TOOL_PLAIN[id] ?? spec.tools.find((t) => t.id === id)?.label ?? id) : 'tool';
+
+/** The drawn failed callout (np-07 pattern): a bold title and a body. */
+export function failureText(
+  code: BootstrapErrorCode,
+  facts: BootstrapFacts,
+  spec: BootstrapSpec,
+  computer: string,
+): { title: string; body: string } {
+  const repo =
+    facts.repoFullName ??
+    (spec.repository.kind === 'github'
+      ? spec.repository.owner
+        ? `${spec.repository.owner}/${spec.repository.name}`
+        : spec.repository.name
+      : spec.repository.kind === 'none'
+        ? ''
+        : spec.repository.name);
+  const tool = plain(spec, facts.toolId);
+  switch (code) {
+    case 'download_failed': {
+      const left =
+        facts.toolsTotal !== undefined &&
+        facts.toolsDone !== undefined &&
+        facts.toolsDone < facts.toolsTotal - 1
+          ? `; ${facts.toolsDone} of ${facts.toolsTotal} tools are installed.`
+          : '; the other tools are installed.';
+      return {
+        title: `The ${tool} did not download.`,
+        body:
+          facts.percent !== undefined
+            ? `The connection dropped at ${Math.round(facts.percent)}%. Nothing is broken${left}`
+            : `The download stopped. Nothing is broken${left}`,
+      };
+    }
+    case 'checksum_failed':
+      return {
+        title: `The ${tool} download did not match its checksum.`,
+        body: 'Nothing was installed. Try again; if it happens again, ask Atlas to look.',
+      };
+    case 'tool_unsupported':
+      return {
+        title: `The ${tool} cannot be installed on ${computer}.`,
+        body: 'Skip it for now, or ask Atlas to look.',
+      };
+    case 'tool_not_allowed':
+      return {
+        title: `The ${tool} is not on your trusted list.`,
+        body: 'Change the trusted list under Settings, then try again.',
+      };
+    case 'tools_declined':
+      return {
+        title: `The ${tool} was declined.`,
+        body: 'Skip it for now, or try again and say yes on the Desk.',
+      };
+    case 'tool_install_failed':
+      return {
+        title: `The ${tool} was not installed.`,
+        body: 'Nothing is broken. Try again, or ask Atlas to look.',
+      };
+    case 'not_signed_in':
+      return {
+        title: `Guildwise is not signed in to GitHub on ${computer}.`,
+        body: 'Connect your code, then try again.',
+      };
+    case 'no_default_owner':
+      return {
+        title: 'Guildwise does not know where to create new repositories.',
+        body: 'Pick it under Settings, Code hosting, then try again.',
+      };
+    case 'outside_limit':
+      return {
+        title: `${repo} is outside where the team may work.`,
+        body: 'Change it under Settings, Code hosting, then try again.',
+      };
+    case 'repo_exists_other':
+      return {
+        title: `${repo} already exists and has code in it.`,
+        body: 'Nothing was changed. Pick another name on the plan, or ask Atlas to look.',
+      };
+    case 'folder_exists':
+      return {
+        title: `The folder for ${repo || spec.projectName} already exists on ${computer}.`,
+        body: 'Nothing was changed. Pick another name on the plan, or ask Atlas to look.',
+      };
+    case 'create_refused':
+      return {
+        title: `${repo || 'The repository'} was not created.`,
+        body: 'Nothing was changed. Try again, or ask Atlas to look.',
+      };
+    case 'clone_failed':
+      return {
+        title: `${repo} could not be copied to ${computer}.`,
+        body: 'Nothing was changed. Try again, or ask Atlas to look.',
+      };
+    case 'starter_failed':
+    case 'starter_timeout': {
+      const st = STARTERS.find((s) => s.id === spec.starter.id);
+      const cmd = st ? commandText(st.create.steps, { name: 'app' }) : 'The command';
+      return {
+        title: 'The starter app was not created.',
+        body: `${cmd} stopped with an error${facts.exitCode !== undefined ? ` (code ${facts.exitCode})` : ''}. Nothing was saved. Ask Atlas to look, or try again.`,
+      };
+    }
+    case 'no_identity':
+      return {
+        title: 'There is no name to commit as.',
+        body: 'Set Commit as in the project settings, then try again.',
+      };
+    case 'push_refused':
+      return {
+        title: `The first version was not saved to ${repo}.`,
+        body: 'The host refused it. Nothing was changed. Ask Atlas to look.',
+      };
+    case 'origin_unreachable':
+      return {
+        title: `The first version was not saved to ${repo}.`,
+        body: `${computer} could not reach it. Try again.`,
+      };
+    case 'repo_not_empty':
+      return {
+        title: `The first version was not saved to ${repo}.`,
+        body: 'The repository already has code in it. Nothing was changed.',
+      };
+    case 'start_failed':
+      return {
+        title: 'The test copy did not start.',
+        body: 'Atlas can look at why; the team can work without it.',
+      };
+    case 'hire_refused':
+      return {
+        title: 'The team was not hired.',
+        body: `${facts.slot !== undefined ? `Slot ${facts.slot + 1}` : 'A member'} could not be hired${facts.httpCode ? ` (${facts.httpCode})` : ''}. Nothing was hired.`,
+      };
+    case 'runner_offline':
+      return { title: `${computer} is offline.`, body: 'Bring it back online, then try again.' };
+    case 'runner_too_old':
+      return {
+        title: `The Guildwise app on ${computer} is too old.`,
+        body: `Update the Guildwise app on ${computer}, then try again.`,
+      };
+    case 'runner_lost':
+      return { title: `${computer} stopped answering.`, body: 'Nothing was changed. Try again.' };
+    case 'key_taken':
+      return {
+        title: `The key ${spec.projectKey} is already used.`,
+        body: 'Go back to the plan and pick another key.',
+      };
+    case 'no_ba':
+      return { title: 'The analyst is not on the team.', body: 'Hire one, then try again.' };
+    case 'no_workstation':
+      return { title: 'There is no computer for the team.', body: 'Connect a computer, then try again.' };
+    default:
+      return { title: 'Something went wrong.', body: 'Nothing was lost. Try again, or ask Atlas to look.' };
+  }
+}
+
+/** The failure words for Atlas's Desk note. */
+export const askAtlasSummary = (project: string, step: BootstrapStepKey, code: BootstrapErrorCode): string =>
+  `Setting up ${project}: the step "${step}" failed (${code}). Please look at why.`;

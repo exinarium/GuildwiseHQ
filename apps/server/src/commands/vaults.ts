@@ -12,6 +12,7 @@ import {
   type VaultConfig,
   type VaultConfigureCommand,
   type VaultDto,
+  type VaultRemoveCommand,
   type VaultWriteCommand,
   type VaultWriteFileCommand,
 } from '@aom/shared';
@@ -643,6 +644,20 @@ export async function enqueueVaultFileWrite(
   target: Exclude<VaultWriteTarget, { reason: string }>,
 ): Promise<string> {
   return enqueueRunnerCommand(db, target.workstationId, 'vault.write_file', {
+    vaultId,
+    push: target.push,
+    ...cmd,
+  });
+}
+
+/** Queues a `vault.remove` command: the runner deletes the files (a withdrawn document and its stub) in one commit. */
+export async function enqueueVaultRemove(
+  db: Queryable,
+  vaultId: string,
+  cmd: Omit<VaultRemoveCommand, 'vaultId' | 'push'>,
+  target: Exclude<VaultWriteTarget, { reason: string }>,
+): Promise<string> {
+  return enqueueRunnerCommand(db, target.workstationId, 'vault.remove', {
     vaultId,
     push: target.push,
     ...cmd,

@@ -8,7 +8,12 @@ const ev = <
     | 'DocumentVersionSaved'
     | 'DocumentStatusChanged'
     | 'DocumentPublishQueued'
-    | 'DocumentTagsChanged',
+    | 'DocumentTagsChanged'
+    | 'DocumentApprovalDecided'
+    | 'DocumentCeoRecommended'
+    | 'DocumentCeoApprovalUndone'
+    | 'DocumentCeoRejectionUndone'
+    | 'DocumentVaultRemovalQueued',
 >(
   e: StoredEvent,
 ) => e.event as EventOf<T>;
@@ -20,8 +25,10 @@ export const documentProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO documents (id, org_id, project_id, kind, title, slug, status, current_version, source_thread_ids, created_by, created_at, updated_at,
-                              tags, file_name, file_content_type, file_size, file_sha256)
-       VALUES ($1,$2,$3,$4,$5,$6,'draft',0,$7,$8,$9,$9,$10,$11,$12,$13,$14)
+                              tags, file_name, file_content_type, file_size, file_sha256,
+                              origin, filed_by_agent_id, filed_by_agent_name, filed_shift_id, card_id, card_ref,
+                              filed_sha256, approval, vault_path_fixed, file_vault_path_fixed, filed_via)
+       VALUES ($1,$2,$3,$4,$5,$6,'draft',0,$7,$8,$9,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.docId,
@@ -38,8 +45,86 @@ export const documentProjectors: Record<string, Projector> = {
         p.file?.contentType ?? null,
         p.file?.size ?? null,
         p.file?.sha256 ?? null,
+        p.origin ?? null,
+        p.filedBy?.agentId ?? null,
+        p.filedBy?.agentName ?? null,
+        p.filedBy?.shiftId ?? null,
+        p.card?.id ?? null,
+        p.card?.ref ?? null,
+        p.filedSha256 ?? null,
+        p.approval ?? null,
+        p.fixedPaths?.path ?? null,
+        p.fixedPaths?.filePath ?? null,
+        p.filedBy?.via ?? null,
       ],
     );
+  },
+  DocumentApprovalDecided: async (tx, e) => {
+    const p = ev<'DocumentApprovalDecided'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE documents SET approval = $2, approval_by_kind = $3, approval_by_id = $4, approval_at = $5,
+              approval_reason = $6, approval_ceo_action_id = $7, updated_at = $5,
+              -- Approved again before a withdrawal reached the vault: the new publish rewrites the same paths.
+              vault_remove_state = CASE WHEN $2 = 'approved' AND vault_remove_state = 'pending' THEN 'none'
+                                        ELSE vault_remove_state END
+        WHERE id = $1`,
+      [p.docId, p.decision, p.by.kind, p.by.id, e.createdAt, p.reason ?? null, p.ceoActionId ?? null],
+    );
+  },
+  DocumentCeoRecommended: async (tx, e) => {
+    const p = ev<'DocumentCeoRecommended'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE documents SET ceo_recommendation = $2::jsonb
+                || jsonb_build_object('agentName', (SELECT name FROM agents WHERE id = $4)), updated_at = $3
+        WHERE id = $1`,
+      [
+        p.docId,
+        JSON.stringify({
+          verdict: p.verdict,
+          why: p.why,
+          confidence: p.confidence,
+          agentId: p.agentId,
+          actionId: p.actionId,
+          at: e.createdAt,
+        }),
+        e.createdAt,
+        p.agentId,
+      ],
+    );
+  },
+  // The owner undid Ada's approval: back to awaiting, out of the vault (removal pending), and only the owner decides it now.
+  DocumentCeoApprovalUndone: async (tx, e) => {
+    const p = ev<'DocumentCeoApprovalUndone'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE documents SET approval = 'awaiting', status = 'in_review',
+              approval_by_kind = NULL, approval_by_id = NULL, approval_at = NULL, approval_reason = NULL,
+              approval_ceo_action_id = NULL, approved_version = NULL, publish_state = 'none', publish_version = NULL,
+              published_version = NULL, vault_path = NULL, owner_decides = true, vault_remove_state = 'pending',
+              updated_at = $2
+        WHERE id = $1`,
+      [p.docId, e.createdAt],
+    );
+  },
+  DocumentCeoRejectionUndone: async (tx, e) => {
+    const p = ev<'DocumentCeoRejectionUndone'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE documents SET approval = 'awaiting', status = 'in_review',
+              approval_by_kind = NULL, approval_by_id = NULL, approval_at = NULL, approval_reason = NULL,
+              approval_ceo_action_id = NULL, owner_decides = true, updated_at = $2
+        WHERE id = $1`,
+      [p.docId, e.createdAt],
+    );
+  },
+  DocumentVaultRemovalQueued: async (tx, e) => {
+    const p = ev<'DocumentVaultRemovalQueued'>(e).payload;
+    await exec(tx, `UPDATE documents SET vault_remove_state = 'queued', updated_at = $2 WHERE id = $1`, [
+      p.docId,
+      e.createdAt,
+    ]);
   },
   DocumentTagsChanged: async (tx, e) => {
     const p = ev<'DocumentTagsChanged'>(e).payload;

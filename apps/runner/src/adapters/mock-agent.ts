@@ -25,6 +25,11 @@ type Action =
   | 'escalate'
   /** Adds a follow-up to the project backlog (`aom backlog suggest`), then carries on with the stage as usual. */
   | 'suggest'
+  /**
+   * Files a document for the owner's approval (`aom doc file`), then carries on with the stage as usual: Markdown in a
+   * build stage, an HTML file in any other stage (design included).
+   */
+  | 'doc_file'
   /** Architect: the first report contains a (fake) secret, the runner refuses it, the report is rewritten clean. */
   | 'secret';
 
@@ -144,8 +149,37 @@ function buildWork(brief: Brief): void {
   ]);
 }
 
+/** `doc_file`: a file of the working directory becomes a document waiting for approval; the answer is a progress line. */
+function fileDocument(brief: Brief): void {
+  const stage = brief.shift.stage;
+  const html = stage !== 'build';
+  mkdirSync('.guildwise-mock', { recursive: true });
+  const file = join('.guildwise-mock', `${brief.card.ref}-${stage}.${html ? 'html' : 'md'}`);
+  writeFileSync(
+    file,
+    html
+      ? `<!doctype html>\n<html><body><h1>${brief.card.ref} ${stage}</h1></body></html>\n`
+      : `# ${brief.card.ref} ${stage}\n\nFiled from the ${stage} shift.\n`,
+  );
+  const r = aom([
+    'doc',
+    'file',
+    '--file',
+    file,
+    '--title',
+    `${brief.card.ref} ${stage} notes`,
+    '--tags',
+    'mock',
+  ]);
+  emit({
+    kind: 'progress',
+    text: `mock doc file: ${(r.code === 0 ? r.out : `refused: ${r.err}`).trim()}`.slice(0, 300),
+  });
+}
+
 async function report(brief: Brief, action: Action): Promise<{ code: number; out: string; err: string }> {
   const stage = brief.shift.stage;
+  if (action === 'doc_file') fileDocument(brief);
   if (brief.card.cardType === 'research') {
     if (brief.shift.outcomes.some((o) => o.id === 'published')) return checkerWork(brief, action);
     if (brief.shift.outcomes.some((o) => o.id === 'handoff')) return researcherWork(brief);

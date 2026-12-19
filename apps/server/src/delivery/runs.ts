@@ -119,6 +119,11 @@ export interface RequestDeployInput {
   ciRecheck?: boolean | undefined;
   /** The commit a preview showed. When the default now resolves to another commit the request is refused (409 `commit_moved`). */
   expectCommit?: string | undefined;
+  /**
+   * Server-internal (the dry run of a recipe written by hand): the recipe version the person looked at. When the version this
+   * request would run is another one, it is refused (409 `recipe_changed`), checked inside the request lock.
+   */
+  expectHash?: string | undefined;
 }
 
 export interface DeployRunOutcome {
@@ -481,6 +486,7 @@ const refusedEvent = (
     trigger: string;
     requester: DeployRequester;
     trial: boolean;
+    dryRun: boolean;
     releasedBy: 'owner' | 'ceo' | 'auto';
     phaseFollowupId?: string | undefined;
     commitSource?: DeployRunCommitSource;
@@ -508,6 +514,7 @@ const refusedEvent = (
         requestedBy: actorOnly(req.requester),
         origin: originOf(req.requester),
         trial: req.trial,
+        dryRun: req.dryRun,
         releasedBy: req.releasedBy,
         ...(req.phaseFollowupId ? { phaseFollowupId: req.phaseFollowupId } : {}),
         ...(req.commitSource ? { commitSource: req.commitSource } : {}),
@@ -526,7 +533,7 @@ async function refuseAll(
   input: RequestDeployInput,
   reason: string,
   detail: string,
-  extra: { recipeId?: string | null; hash?: string } = {},
+  extra: { recipeId?: string | null; hash?: string; dryRun?: boolean } = {},
 ): Promise<RequestDeployResult> {
   const runId = randomUUID();
   await ctx.store.append([
@@ -544,6 +551,7 @@ async function refuseAll(
         trigger: input.trigger,
         requester: input.requester,
         trial: input.trial === true,
+        dryRun: extra.dryRun ?? (input.trial === true && input.dryRun === true),
         releasedBy: 'owner',
         phaseFollowupId: input.phaseFollowupId,
       },
@@ -651,6 +659,13 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     hash = recipeRow.approved_hash;
     vaultCommit = recipeRow.approved_commit ?? null;
   }
+  if (input.expectHash && hash !== input.expectHash)
+    throw new HttpError(
+      409,
+      'recipe_changed',
+      'the recipe changed since you looked at it: review the new version',
+      { expected: input.expectHash, current: hash },
+    );
   const env = recipe?.environments.find((e) => e.name === input.env);
   if (!recipe || !env)
     return refuseAll(
@@ -659,7 +674,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       input,
       'unknown_env',
       `the recipe has no environment ${input.env} (it has ${recipe?.environments.map((e) => e.name).join(', ') ?? 'none'})`,
-      { recipeId: recipeRow.id, hash },
+      { recipeId: recipeRow.id, hash, dryRun: dryRun || (trial && input.dryRun === true) },
     );
   if (input.trigger !== 'request' && !env.triggers.includes(input.trigger as Trigger))
     return refuseAll(
@@ -671,11 +686,16 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       {
         recipeId: recipeRow.id,
         hash,
+        dryRun: dryRun || (trial && input.dryRun === true),
       },
     );
   const vault = await projectVault(ctx.pool, project.id);
   if (!vault)
-    return refuseAll(ctx, project, input, 'no_vault', NO_PROJECT_VAULT, { recipeId: recipeRow.id, hash });
+    return refuseAll(ctx, project, input, 'no_vault', NO_PROJECT_VAULT, {
+      recipeId: recipeRow.id,
+      hash,
+      dryRun: dryRun || (trial && input.dryRun === true),
+    });
   // an environment that is being moved to a new server is not deployed meanwhile (the move copies a version, then switches)
   const moving = await one(
     ctx.pool,
@@ -689,7 +709,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       input,
       'move_in_progress',
       `${env.name} is being moved to a new server: deploys wait until the move is finished or given up`,
-      { recipeId: recipeRow.id, hash },
+      { recipeId: recipeRow.id, hash, dryRun: dryRun || (trial && input.dryRun === true) },
     );
 
   const targetRows = await rows(
@@ -711,6 +731,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       {
         recipeId: recipeRow.id,
         hash,
+        dryRun: dryRun || (trial && input.dryRun === true),
       },
     );
 
@@ -731,6 +752,8 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     const runId = randomUUID();
     const targetName = 'missing' in t ? t.missing : t.name;
     const production = !('missing' in t) && !!t.production;
+    // Trials of an unapproved recipe never touch production: only a dry run (AOM_DEPLOY_DRY_RUN=1) may.
+    const runDry = dryRun || (trial && (production || input.dryRun === true));
     const base = {
       recipeId: recipeRow.id as string,
       targetId: 'missing' in t ? null : (t.id as string),
@@ -739,6 +762,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       trigger: input.rollback ? 'rollback' : input.trigger,
       requester: input.requester,
       trial,
+      dryRun: runDry,
       releasedBy: env.releasedBy,
       phaseFollowupId: input.phaseFollowupId,
     };
@@ -771,8 +795,6 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       refuse('unknown_target', `the deploy target ${targetName} does not exist in ${project.key}`);
       continue;
     }
-    // Trials of an unapproved recipe never touch production: only a dry run (AOM_DEPLOY_DRY_RUN=1) may.
-    const runDry = dryRun || (trial && (production || input.dryRun === true));
     if (runDry) dryRuns = true;
     // Where the deploy runs comes first: the commit is read there (the workstation holds the clone).
     const ws = await deployWorkstation(ctx.pool, project, vault, t);

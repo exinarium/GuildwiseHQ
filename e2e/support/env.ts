@@ -339,3 +339,44 @@ export const IN_AGENT_SESSION = !!(process.env.AOM_SHIFT_TOKEN || process.env.AO
 export const LOCAL_APPROVAL_REASON =
   'needs a local approval on its own test runner, which the runner refuses from an agent session ' +
   '("the local approval settings are never written from an agent session"): run outside the sandbox by DevOps';
+
+/** Crews spec: own user, a paired mock runner whose reported runtimes get a Claude account (3 or unsized seats), project CRW. */
+export const CREWER = {
+  email: 'crewer@e2e.test',
+  name: 'E2E Crewer',
+  password: 'crewer-password-12345',
+};
+
+/** Team spec: own user, a paired mock runner and project TMS. */
+export const TEAMER = {
+  email: 'teamer@e2e.test',
+  name: 'E2E Teamer',
+  password: 'teamer-password-12345',
+};
+
+/** Office work only spec (GWP-244): an owner whose only computer is a Windows PC without the Linux feature. */
+export const OFFICER = {
+  email: 'officer@e2e.test',
+  name: 'E2E Officer',
+  password: 'officer-password-12345',
+};
+
+/** Project plan spec (2.0 B4): own user, a paired mock runner and an organization with its built-in CEO (Ada). */
+export const PLANNER = {
+  email: 'planner@e2e.test',
+  name: 'E2E Planner',
+  password: 'planner-password-12345',
+};
+/** Recipe-script spec: an owner whose vault delivery/ holds a recipe written by hand (no setup.json). */
+export const RECIPER = {
+  email: 'reciper@e2e.test',
+  name: 'E2E Reciper',
+  password: 'reciper-password-12345',
+};
+
+/** Document filing spec: own user, own runner (mock), project DOC on the toy repo, the organization vault, a team with an architect. */
+export const DOCFILER = {
+  email: 'docfiler@e2e.test',
+  name: 'E2E Doc Filer',
+  password: 'docfiler-password-12345',
+};

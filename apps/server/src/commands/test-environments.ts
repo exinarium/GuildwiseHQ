@@ -32,6 +32,7 @@ import {
 } from '@aom/shared';
 import { loadWorkflowById, resolveWorkflow, type WorkflowVersionRow } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
+import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -276,6 +277,14 @@ export async function startTestRunIn(
       planRow?.version ?? null,
     ],
   );
+  await ensureCopyAddressIn(ctx, tx, {
+    orgId: project.org_id,
+    projectId: project.id,
+    kind: 'card',
+    cardId: card.id,
+    envId,
+    workstationId: ws.id,
+  });
   let requestId: string | null = null;
   if (!replay) {
     const summary = `Make ${project.name} run so the integration tests of ${card.ref} can start: ${sources

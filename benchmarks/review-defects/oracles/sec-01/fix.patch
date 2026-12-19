@@ -1,0 +1,19 @@
+diff --git a/src/api/handlers.ts b/src/api/handlers.ts
+index 64582f1..881cb01 100644
+--- a/src/api/handlers.ts
++++ b/src/api/handlers.ts
+@@ -1,4 +1,4 @@
+-import { requirePermission, requireShopAccess, requireSignedIn } from '../accounts/permissions.ts';
++import { requirePermission, requireShopAccess } from '../accounts/permissions.ts';
+ import type { User } from '../accounts/users.ts';
+ import type { Catalog } from '../catalog/products.ts';
+ import type { OrderStore } from '../orders/store.ts';
+@@ -74,7 +74,7 @@ export const refundOrder = handle((req, deps) => {
+ });
+ 
+ export const getSalesExport = handle((req, deps) => {
+-  const user = requireSignedIn(req.user);
++  const user = requireShopAccess(req.user, param(req, 'shopId'));
+   requirePermission(user, 'exports:read');
+   const fileName = `sales-${param(req, 'month')}.csv`;
+   const csv = readExport(deps.files, deps.storageRoot, param(req, 'shopId'), fileName);

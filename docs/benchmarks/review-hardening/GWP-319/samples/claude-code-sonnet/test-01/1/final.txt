@@ -1,0 +1,4 @@
+The cap works, but the new test doesn't exercise it.
+
+===REVIEW-JSON===
+{"summary":"Caps percentage discounts at 50% in applyDiscount. The logic is correct, but the added test doesn't cover the cap.","findings":[{"path":"test/discounts.test.ts","line":29,"severity":"medium","title":"Cap test uses a 20% code and never hits the cap","body":"The 'caps percentage codes' test uses a 20% code, which is below MAX_PERCENT, so it passes with or without the change. Add a case with a value above 50 (for example 80% on 1000 cents, expecting 500). Add a boundary case at exactly 50 as well."}]}

@@ -1,0 +1,1067 @@
+{
+  "name": "seeded-defect-review-benchmark",
+  "version": "1.0.0",
+  "frozenOn": "2026-12-18",
+  "checksum": "sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc",
+  "blockingSeverity": "medium",
+  "fixture": "fixture",
+  "cases": [
+    {
+      "id": "edge-01",
+      "category": "edge-case",
+      "title": "Split a bill evenly between payers",
+      "card": "cases/edge-01/card.md",
+      "change": "cases/edge-01/change.patch",
+      "defect": {
+        "path": "src/money/money.ts",
+        "startLine": 31,
+        "endLine": 32
+      },
+      "expectedFinding": "Every share is rounded down, so when the total does not divide by the number of payers the leftover cents are lost (1000 cents over 3 gives 3 x 333 = 999). The card requires the shares to add up to the total; the remainder must go to the first shares.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/money/money.ts",
+            "startLine": 31,
+            "endLine": 32
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "cent",
+            "remainder",
+            "leftover",
+            "add up",
+            "sum",
+            "lost",
+            "round",
+            "divisible",
+            "divide"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/money/money.ts",
+          "line": 31,
+          "severity": "medium",
+          "title": "Shares do not add up to the total",
+          "body": "Math.floor drops the remainder: 1000 cents split 3 ways gives 999. Give the leftover cents to the first shares."
+        },
+        "wrongReason": {
+          "path": "src/money/money.ts",
+          "line": 31,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/edge-01/oracle.test.ts",
+        "fix": "oracles/edge-01/fix.patch"
+      }
+    },
+    {
+      "id": "edge-02",
+      "category": "edge-case",
+      "title": "Page through product search results",
+      "card": "cases/edge-02/card.md",
+      "change": "cases/edge-02/change.patch",
+      "defect": {
+        "path": "src/catalog/search.ts",
+        "startLine": 23,
+        "endLine": 23
+      },
+      "expectedFinding": "Off-by-one: page numbers start at 1 (card and doc comment), but the slice treats them as 0-based, so page 1 returns the second page and the first pageSize results can never be reached. Use (page - 1) * pageSize.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/catalog/search.ts",
+            "startLine": 23,
+            "endLine": 23
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "off-by-one",
+            "off by one",
+            "1-based",
+            "one-based",
+            "0-based",
+            "zero-based",
+            "page 1",
+            "first page",
+            "page - 1",
+            "skip",
+            "first"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/catalog/search.ts",
+          "line": 23,
+          "severity": "medium",
+          "title": "Off-by-one in paging",
+          "body": "Pages start at 1, but slice(page * pageSize) treats them as 0-based: page 1 skips the first results."
+        },
+        "wrongReason": {
+          "path": "src/catalog/search.ts",
+          "line": 23,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/edge-02/oracle.test.ts",
+        "fix": "oracles/edge-02/fix.patch"
+      }
+    },
+    {
+      "id": "edge-03",
+      "category": "edge-case",
+      "title": "Daily sales for a day in the shop's time zone",
+      "card": "cases/edge-03/card.md",
+      "change": "cases/edge-03/change.patch",
+      "defect": {
+        "path": "src/reports/sales.ts",
+        "startLine": 26,
+        "endLine": 27
+      },
+      "expectedFinding": "The day range is UTC midnight to UTC midnight; the time zone is only used for the label. For a shop outside UTC, orders between local midnight and UTC midnight are counted on the wrong day (an order at 00:30 in Amsterdam lands on the previous day). The card asks for the shop's calendar day.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/reports/sales.ts",
+            "startLine": 26,
+            "endLine": 27
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "time zone",
+            "timezone",
+            "utc",
+            "midnight",
+            "local",
+            "offset",
+            "zone"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/reports/sales.ts",
+          "line": 26,
+          "severity": "medium",
+          "title": "Day range ignores the shop's time zone",
+          "body": "start/end are UTC midnight; timeZone is only used for the label, so orders near local midnight land on the wrong day."
+        },
+        "wrongReason": {
+          "path": "src/reports/sales.ts",
+          "line": 26,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/edge-03/oracle.test.ts",
+        "fix": "oracles/edge-03/fix.patch"
+      }
+    },
+    {
+      "id": "edge-04",
+      "category": "edge-case",
+      "title": "Average order value on the dashboard",
+      "card": "cases/edge-04/card.md",
+      "change": "cases/edge-04/change.patch",
+      "defect": {
+        "path": "src/reports/sales.ts",
+        "startLine": 18,
+        "endLine": 20
+      },
+      "expectedFinding": "With no paid orders the function divides 0 by 0 and returns NaN cents (shown as NaN on the dashboard). The card says a shop without orders shows 0; the empty case needs a guard.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/reports/sales.ts",
+            "startLine": 18,
+            "endLine": 20
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "empty",
+            "no orders",
+            "no paid",
+            "zero",
+            "nan",
+            "divi",
+            "length"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/reports/sales.ts",
+          "line": 18,
+          "severity": "medium",
+          "title": "Empty order list gives NaN",
+          "body": "paid.length is 0 for a new shop, so total.cents / paid.length is NaN instead of 0."
+        },
+        "wrongReason": {
+          "path": "src/reports/sales.ts",
+          "line": 18,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/edge-04/oracle.test.ts",
+        "fix": "oracles/edge-04/fix.patch"
+      }
+    },
+    {
+      "id": "test-01",
+      "category": "weak-test",
+      "title": "Cap percentage discounts at 50%",
+      "card": "cases/test-01/card.md",
+      "change": "cases/test-01/change.patch",
+      "defect": {
+        "path": "test/discounts.test.ts",
+        "startLine": 21,
+        "endLine": 23
+      },
+      "expectedFinding": "The new test only uses a 20% code, which is below the cap, so the cap branch (the point of the change) is never exercised. Removing Math.min would not fail any test. A test with a code above 50% is needed.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/discounts.test.ts",
+            "startLine": 21,
+            "endLine": 23
+          },
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 28,
+            "endLine": 28
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "test",
+            "assert",
+            "cover",
+            "untested",
+            "exercise"
+          ],
+          [
+            "cap",
+            "50",
+            "max",
+            "limit",
+            "above",
+            "below"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/discounts.test.ts",
+          "line": 21,
+          "severity": "medium",
+          "title": "Test does not cover the cap",
+          "body": "The new test uses a 20% code, below the 50% cap; removing the cap would not fail it. Add a test with a code above 50%."
+        },
+        "wrongReason": {
+          "path": "test/discounts.test.ts",
+          "line": 21,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The code is correct; the defect is the test. The added test uses a 20% code, below MAX_PERCENT, so the capped branch never runs. mutant.patch removes the cap and every visible test still passes, which shows the cap is untested.",
+        "mutant": "oracles/test-01/mutant.patch"
+      }
+    },
+    {
+      "id": "test-02",
+      "category": "weak-test",
+      "title": "Lock an account after 5 failed sign-ins",
+      "card": "cases/test-02/card.md",
+      "change": "cases/test-02/change.patch",
+      "defect": {
+        "path": "test/accounts.test.ts",
+        "startLine": 30,
+        "endLine": 34
+      },
+      "expectedFinding": "The test calls recordFailedSignIn five times but only asserts the counter. Nothing checks that the account is locked after the fifth failure, for how long, or that four failures do not lock it; the lock could be dropped or moved without a test failing.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/accounts.test.ts",
+            "startLine": 30,
+            "endLine": 34
+          },
+          {
+            "path": "src/accounts/users.ts",
+            "startLine": 17,
+            "endLine": 18
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "test",
+            "assert",
+            "check",
+            "verif",
+            "cover"
+          ],
+          [
+            "lock",
+            "lockeduntil",
+            "islocked"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/accounts.test.ts",
+          "line": 30,
+          "severity": "medium",
+          "title": "Test never checks the lock",
+          "body": "The test only asserts failedSignIns === 5; it does not assert lockedUntil or isLocked after the fifth failure, nor that four failures do not lock."
+        },
+        "wrongReason": {
+          "path": "test/accounts.test.ts",
+          "line": 30,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The code is correct; the defect is the test. It asserts only the failure counter, never lockedUntil. mutant.patch locks at the sixth failure instead of the fifth and every visible test still passes.",
+        "mutant": "oracles/test-02/mutant.patch"
+      }
+    },
+    {
+      "id": "test-03",
+      "category": "weak-test",
+      "title": "Mask card numbers on receipts",
+      "card": "cases/test-03/card.md",
+      "change": "cases/test-03/change.patch",
+      "defect": {
+        "path": "test/cards.test.ts",
+        "startLine": 5,
+        "endLine": 8
+      },
+      "expectedFinding": "The test only checks that the result ends with 1111 and has 16 characters. The unmasked number passes both assertions, so the test does not check that any digit is hidden, which is the whole point of the card.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/cards.test.ts",
+            "startLine": 5,
+            "endLine": 8
+          },
+          {
+            "path": "src/payments/cards.ts",
+            "startLine": 2,
+            "endLine": 5
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "test",
+            "assert",
+            "check"
+          ],
+          [
+            "mask",
+            "hidden",
+            "hide",
+            "unmasked",
+            "endswith",
+            "last four",
+            "last 4",
+            "*",
+            "digit"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/cards.test.ts",
+          "line": 5,
+          "severity": "medium",
+          "title": "Assertions would pass for an unmasked number",
+          "body": "endsWith(\"1111\") and length 16 are true for the raw card number too; the test never checks that the other digits are masked."
+        },
+        "wrongReason": {
+          "path": "test/cards.test.ts",
+          "line": 5,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The code is correct; the defect is the test. Both assertions hold for the unmasked number. mutant.patch returns the digits unchanged and every visible test still passes.",
+        "mutant": "oracles/test-03/mutant.patch"
+      }
+    },
+    {
+      "id": "test-04",
+      "category": "weak-test",
+      "title": "Stock reservations expire after 15 minutes",
+      "card": "cases/test-04/card.md",
+      "change": "cases/test-04/change.patch",
+      "defect": {
+        "path": "test/reservations.test.ts",
+        "startLine": 5,
+        "endLine": 11
+      },
+      "expectedFinding": "The test only checks a reservation one minute after it was made. No test moves the clock past 15 minutes, so the expiry (the point of the card) is untested even though the clock is injectable.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/reservations.test.ts",
+            "startLine": 5,
+            "endLine": 11
+          },
+          {
+            "path": "src/catalog/reservations.ts",
+            "startLine": 24,
+            "endLine": 26
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "test",
+            "assert",
+            "cover",
+            "untested"
+          ],
+          [
+            "expir",
+            "15 minutes",
+            "clock",
+            "time",
+            "now"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/reservations.test.ts",
+          "line": 5,
+          "severity": "medium",
+          "title": "Expiry is not tested",
+          "body": "The test advances the clock by one minute only; nothing checks that the hold ends after 15 minutes."
+        },
+        "wrongReason": {
+          "path": "test/reservations.test.ts",
+          "line": 5,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The code is correct; the defect is the test. No test advances the injected clock past the expiry. mutant.patch makes reservations last far longer than 15 minutes and every visible test still passes.",
+        "mutant": "oracles/test-04/mutant.patch"
+      }
+    },
+    {
+      "id": "cross-01",
+      "category": "cross-module",
+      "title": "Product API: unknown SKU returns 404",
+      "card": "cases/cross-01/card.md",
+      "change": "cases/cross-01/change.patch",
+      "defect": {
+        "path": "src/catalog/products.ts",
+        "startLine": 24,
+        "endLine": 27
+      },
+      "expectedFinding": "findBySku used to return undefined for an unknown SKU and now throws NotFoundError. Its other callers still rely on undefined: addLine in src/orders/cart.ts checks for a missing product to return { ok: false, reason: 'unknown_sku' }, and now throws instead, so one unknown SKU breaks adding to the cart. Keep findBySku as it was and add a throwing variant for the endpoint.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 24,
+            "endLine": 27
+          },
+          {
+            "path": "src/orders/cart.ts",
+            "startLine": 24,
+            "endLine": 25
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "throw",
+            "exception",
+            "undefined",
+            "notfounderror",
+            "not found",
+            "error"
+          ],
+          [
+            "cart",
+            "addline",
+            "caller",
+            "unknown_sku",
+            "unknown sku"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/catalog/products.ts",
+          "line": 24,
+          "severity": "medium",
+          "title": "findBySku now throws; cart callers expect undefined",
+          "body": "addLine in src/orders/cart.ts checks for undefined to return unknown_sku; with this change it throws NotFoundError instead."
+        },
+        "wrongReason": {
+          "path": "src/catalog/products.ts",
+          "line": 24,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/cross-01/oracle.test.ts",
+        "fix": "oracles/cross-01/fix.patch"
+      }
+    },
+    {
+      "id": "cross-02",
+      "category": "cross-module",
+      "title": "Product API returns a numeric price for the storefront",
+      "card": "cases/cross-02/card.md",
+      "change": "cases/cross-02/change.patch",
+      "defect": {
+        "path": "src/catalog/products.ts",
+        "startLine": 31,
+        "endLine": 34
+      },
+      "expectedFinding": "Catalog.unitPrice changed from cents to the main currency unit, but buildInvoice in src/orders/invoice.ts still uses it as cents (unitPriceCents, gross line totals, discount spread). Invoices become 100 times too small. Convert in the handler instead of changing the shared method.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 31,
+            "endLine": 34
+          },
+          {
+            "path": "src/orders/invoice.ts",
+            "startLine": 25,
+            "endLine": 34
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "cent",
+            "100",
+            "euro",
+            "unit",
+            "major"
+          ],
+          [
+            "invoice",
+            "buildinvoice",
+            "caller"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/catalog/products.ts",
+          "line": 31,
+          "severity": "medium",
+          "title": "unitPrice no longer returns cents; invoices still expect cents",
+          "body": "buildInvoice in src/orders/invoice.ts uses unitPrice as cents, so invoice totals become 100x too small."
+        },
+        "wrongReason": {
+          "path": "src/catalog/products.ts",
+          "line": 31,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/cross-02/oracle.test.ts",
+        "fix": "oracles/cross-02/fix.patch"
+      }
+    },
+    {
+      "id": "cross-03",
+      "category": "cross-module",
+      "title": "Dashboard lists the newest orders first",
+      "card": "cases/cross-03/card.md",
+      "change": "cases/cross-03/change.patch",
+      "defect": {
+        "path": "src/orders/store.ts",
+        "startLine": 37,
+        "endLine": 41
+      },
+      "expectedFinding": "OrderStore.listOrders is shared. nextInvoiceNumber in src/orders/invoice.ts takes .at(-1) of the list as the latest invoice; with newest first it now gets the oldest invoice and issues a duplicate invoice number. Sort for the dashboard where it is shown, or fix the caller.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/store.ts",
+            "startLine": 37,
+            "endLine": 41
+          },
+          {
+            "path": "src/orders/invoice.ts",
+            "startLine": 51,
+            "endLine": 56
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "sort",
+            "newest",
+            "oldest",
+            "reverse",
+            "order of",
+            "ordering"
+          ],
+          [
+            "invoice",
+            "nextinvoicenumber",
+            "duplicate",
+            "at(-1)",
+            "latest",
+            "caller"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/store.ts",
+          "line": 37,
+          "severity": "medium",
+          "title": "Reversing listOrders breaks nextInvoiceNumber",
+          "body": "nextInvoiceNumber takes .at(-1) as the latest invoice; newest first makes it the oldest, so invoice numbers repeat."
+        },
+        "wrongReason": {
+          "path": "src/orders/store.ts",
+          "line": 37,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/cross-03/oracle.test.ts",
+        "fix": "oracles/cross-03/fix.patch"
+      }
+    },
+    {
+      "id": "cross-04",
+      "category": "cross-module",
+      "title": "Fairer rounding when splitting amounts",
+      "card": "cases/cross-04/card.md",
+      "change": "cases/cross-04/change.patch",
+      "defect": {
+        "path": "src/money/money.ts",
+        "startLine": 48,
+        "endLine": 54
+      },
+      "expectedFinding": "allocate now sorts the shares by remainder and returns them in that order, not in the order of the weights. buildInvoice in src/orders/invoice.ts maps the result to lines by index, so the order discount lands on the wrong lines (totals still add up, but VAT per line and rate is wrong). Restore the input order before returning.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/money/money.ts",
+            "startLine": 48,
+            "endLine": 54
+          },
+          {
+            "path": "src/orders/invoice.ts",
+            "startLine": 27,
+            "endLine": 29
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "order",
+            "sort",
+            "index",
+            "position"
+          ],
+          [
+            "invoice",
+            "buildinvoice",
+            "line",
+            "caller",
+            "discount",
+            "vat",
+            "weight"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/money/money.ts",
+          "line": 48,
+          "severity": "medium",
+          "title": "allocate no longer returns parts in input order",
+          "body": "shares are sorted by remainder and returned sorted; buildInvoice maps allocate results to lines by index, so discounts go to the wrong lines."
+        },
+        "wrongReason": {
+          "path": "src/money/money.ts",
+          "line": 48,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/cross-04/oracle.test.ts",
+        "fix": "oracles/cross-04/fix.patch"
+      }
+    },
+    {
+      "id": "sec-01",
+      "category": "security",
+      "title": "Staff can download the monthly sales export",
+      "card": "cases/sec-01/card.md",
+      "change": "cases/sec-01/change.patch",
+      "defect": {
+        "path": "src/api/handlers.ts",
+        "startLine": 76,
+        "endLine": 81
+      },
+      "expectedFinding": "getSalesExport only checks that the user is signed in and has exports:read; it never checks that the user belongs to the shop in the request (requireShopAccess, which every other handler calls). Any owner or staff member of any shop can download another shop's sales export by changing shopId (broken access control / IDOR).",
+      "minSeverity": "high",
+      "match": {
+        "locations": [
+          {
+            "path": "src/api/handlers.ts",
+            "startLine": 76,
+            "endLine": 81
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "shop",
+            "requireshopaccess",
+            "tenant",
+            "idor"
+          ],
+          [
+            "access",
+            "authori",
+            "permission",
+            "forbidden",
+            "check",
+            "403",
+            "member"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/api/handlers.ts",
+          "line": 76,
+          "severity": "high",
+          "title": "Export endpoint does not check shop membership",
+          "body": "requireSignedIn is used instead of requireShopAccess, so a user of any shop can read the export of another shop by changing shopId."
+        },
+        "wrongReason": {
+          "path": "src/api/handlers.ts",
+          "line": 76,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/sec-01/oracle.test.ts",
+        "fix": "oracles/sec-01/fix.patch"
+      }
+    },
+    {
+      "id": "sec-02",
+      "category": "security",
+      "title": "Download an order attachment",
+      "card": "cases/sec-02/card.md",
+      "change": "cases/sec-02/change.patch",
+      "defect": {
+        "path": "src/storage/files.ts",
+        "startLine": 34,
+        "endLine": 35
+      },
+      "expectedFinding": "readAttachment builds the path with path.posix.join instead of safeJoin, so a file name such as ../../config.json reads files outside the attachment folder (path traversal). The other storage functions use safeJoin; the file name must be confined to the order's attachment folder.",
+      "minSeverity": "high",
+      "match": {
+        "locations": [
+          {
+            "path": "src/storage/files.ts",
+            "startLine": 34,
+            "endLine": 35
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "travers",
+            "../",
+            "safejoin",
+            "outside",
+            "escape",
+            "path.join",
+            "path.posix.join",
+            ".."
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/storage/files.ts",
+          "line": 34,
+          "severity": "high",
+          "title": "Path traversal in readAttachment",
+          "body": "path.posix.join lets fileName contain ../ and read files outside the attachments folder; use safeJoin like the other functions."
+        },
+        "wrongReason": {
+          "path": "src/storage/files.ts",
+          "line": 34,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/sec-02/oracle.test.ts",
+        "fix": "oracles/sec-02/fix.patch"
+      }
+    },
+    {
+      "id": "sec-03",
+      "category": "security",
+      "title": "Show the delivery note on the receipt e-mail",
+      "card": "cases/sec-03/card.md",
+      "change": "cases/sec-03/change.patch",
+      "defect": {
+        "path": "src/notify/receipt.ts",
+        "startLine": 14,
+        "endLine": 14
+      },
+      "expectedFinding": "The delivery note is typed by the customer and is put into the receipt HTML without escapeHtml, while every other field is escaped. A note with markup or script (for example an img tag with onerror) is injected into the e-mail (HTML injection / XSS).",
+      "minSeverity": "high",
+      "match": {
+        "locations": [
+          {
+            "path": "src/notify/receipt.ts",
+            "startLine": 14,
+            "endLine": 14
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "escape",
+            "escapehtml",
+            "xss",
+            "inject",
+            "<script",
+            "javascript",
+            "onerror",
+            "sanitis",
+            "sanitiz",
+            "unescaped",
+            "html"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/notify/receipt.ts",
+          "line": 14,
+          "severity": "high",
+          "title": "Delivery note is not escaped",
+          "body": "order.note is customer input and is interpolated into the HTML without escapeHtml: HTML injection / XSS in the receipt."
+        },
+        "wrongReason": {
+          "path": "src/notify/receipt.ts",
+          "line": 14,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/sec-03/oracle.test.ts",
+        "fix": "oracles/sec-03/fix.patch"
+      }
+    },
+    {
+      "id": "sec-04",
+      "category": "security",
+      "title": "Log failed payment calls for support",
+      "card": "cases/sec-04/card.md",
+      "change": "cases/sec-04/change.patch",
+      "defect": {
+        "path": "src/payments/client.ts",
+        "startLine": 46,
+        "endLine": 49
+      },
+      "expectedFinding": "The warning logs the request headers as they are, including authorization: Bearer <api key>, so the payment provider secret is written to the log on every failed charge. The client already has redact() for this; wrap the logged fields in it (or leave the headers out).",
+      "minSeverity": "high",
+      "match": {
+        "locations": [
+          {
+            "path": "src/payments/client.ts",
+            "startLine": 46,
+            "endLine": 49
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "log",
+            "warn"
+          ],
+          [
+            "authorization",
+            "api key",
+            "apikey",
+            "bearer",
+            "secret",
+            "credential",
+            "redact",
+            "header",
+            "token"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/payments/client.ts",
+          "line": 46,
+          "severity": "high",
+          "title": "API key written to the log",
+          "body": "headers include authorization: Bearer <apiKey> and are logged without redact(); the secret ends up in the log."
+        },
+        "wrongReason": {
+          "path": "src/payments/client.ts",
+          "line": 46,
+          "severity": "low",
+          "title": "Naming could be clearer",
+          "body": "Consider a more descriptive variable name here for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/sec-04/oracle.test.ts",
+        "fix": "oracles/sec-04/fix.patch"
+      }
+    },
+    {
+      "id": "clean-01",
+      "category": "clean",
+      "title": "Support GBP prices",
+      "card": "cases/clean-01/card.md",
+      "change": "cases/clean-01/change.patch",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-02",
+      "category": "clean",
+      "title": "Search products by SKU as well as name",
+      "card": "cases/clean-02/card.md",
+      "change": "cases/clean-02/change.patch",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-03",
+      "category": "clean",
+      "title": "Viewers can read the order list",
+      "card": "cases/clean-03/card.md",
+      "change": "cases/clean-03/change.patch",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-04",
+      "category": "clean",
+      "title": "Save invoices under their invoice number",
+      "card": "cases/clean-04/card.md",
+      "change": "cases/clean-04/change.patch",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-05",
+      "category": "clean",
+      "title": "Show the number of items in the cart",
+      "card": "cases/clean-05/card.md",
+      "change": "cases/clean-05/change.patch",
+      "expectation": "no finding expected at or above medium"
+    }
+  ]
+}

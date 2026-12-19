@@ -142,6 +142,8 @@ export const SECTION_VIDEOS: Record<string, SectionVideoEntry> = {
     help: 'integrations#connect',
     published: true,
   },
+  // registered before it is recorded: published stays false until the four files are added
+  tools: { title: 'Tools', nav: 'tools', help: 'tools#who-may-install', published: false },
   metrics: { title: 'Metrics', nav: 'metrics', help: 'agents#hr-board', published: true },
   costs: {
     title: 'Costs and budgets',
@@ -234,13 +236,14 @@ export function videosForArticle(
 /** The nav id of the sidebar section a page belongs to (the last matching entry is the most specific one). */
 export function navIdForPath(pathname: string): string | null {
   if (pathname.startsWith('/platform')) return 'platform';
-  const { sections, footer } = buildNav({
+  const { sections, footer, moved } = buildNav({
     projectKey: '_',
     hasResearch: true,
     hasEnvironments: true,
     canManage: true,
   });
-  const all = [...sections.flatMap((s) => s.items), ...footer];
+  // the pages that left the main menu come last: the most specific entry wins (Computers over Settings, Backlog over Projects)
+  const all = [...sections.flatMap((s) => s.items), ...footer, ...moved];
   let found: string | null = null;
   for (const e of all) if (isActive(e, pathname)) found = e.id;
   return found;
