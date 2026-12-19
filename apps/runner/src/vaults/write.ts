@@ -204,10 +204,13 @@ export async function removeVaultDocFiles(
   const env = await vaultCommitEnv(dir);
   const tracked: string[] = [];
   for (const path of removed)
-    if ((await git(dir, ['ls-files', '--error-unmatch', '--', path], { env })).exitCode === 0) tracked.push(path);
+    if ((await git(dir, ['ls-files', '--error-unmatch', '--', path], { env })).exitCode === 0)
+      tracked.push(path);
   if (!tracked.length) return { removed, committed: false };
   await gitOk(dir, ['add', '-A', '--', ...tracked], { env });
-  await gitOk(dir, ['-c', 'commit.gpgsign=false', 'commit', '-m', cmd.commitMessage, '--', ...tracked], { env });
+  await gitOk(dir, ['-c', 'commit.gpgsign=false', 'commit', '-m', cmd.commitMessage, '--', ...tracked], {
+    env,
+  });
   return { removed, committed: true };
 }
 

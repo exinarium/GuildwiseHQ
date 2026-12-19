@@ -84,12 +84,24 @@ const fileDoc: ActionDef<FileDocParams> = {
   },
 };
 
-function recommendedEvent(env: ActionEnv, d: { id: string; scope: AppendInput['scope'] }, p: ApproveDocParams, confidence: number): AppendInput {
+function recommendedEvent(
+  env: ActionEnv,
+  d: { id: string; scope: AppendInput['scope'] },
+  p: ApproveDocParams,
+  confidence: number,
+): AppendInput {
   return {
     streamId: streamId.document(d.id),
     event: {
       type: 'DocumentCeoRecommended',
-      payload: { docId: d.id, verdict: p.verdict, why: p.why, confidence, agentId: env.agentId, actionId: env.actionId },
+      payload: {
+        docId: d.id,
+        verdict: p.verdict,
+        why: p.why,
+        confidence,
+        agentId: env.agentId,
+        actionId: env.actionId,
+      },
     },
     actor: { kind: 'agent', id: env.agentId },
     scope: d.scope,
@@ -122,7 +134,10 @@ const approveDoc: ActionDef<ApproveDocParams> = {
     };
     if (d.origin !== 'agent') return { ...base, refuse: 'documents you upload are never approved by Ada' };
     if (d.approval !== 'awaiting' || d.status !== 'in_review')
-      return { ...base, refuse: `this document is not waiting for approval (it is ${d.approval ?? d.status})` };
+      return {
+        ...base,
+        refuse: `this document is not waiting for approval (it is ${d.approval ?? d.status})`,
+      };
     if (d.owner_decides)
       return { ...base, refuse: 'the owner took this decision back; only the owner decides it now' };
     return base;

@@ -450,7 +450,11 @@ export async function undoCeoAction(
           ? { orgId, projectId: d.project_id as string, audience: 'project' as const }
           : orgScope(orgId);
         if (inv.action === 'unapprove-doc') {
-          if (d.approval !== 'approved' || d.status !== 'approved' || d.approved_version !== inv.params.version)
+          if (
+            d.approval !== 'approved' ||
+            d.status !== 'approved' ||
+            d.approved_version !== inv.params.version
+          )
             throw conflict('stale', `cannot undo: the document is ${d.approval ?? d.status} now`);
           if (!(await vaultRemovalPossible(tx, d)))
             throw conflict(
@@ -473,7 +477,10 @@ export async function undoCeoAction(
             throw conflict('stale', `cannot undo: the document is ${d.approval ?? d.status} now`);
           events.push({
             streamId: streamId.document(d.id),
-            event: { type: 'DocumentCeoRejectionUndone' as const, payload: { docId: d.id, actionId, by: user.id } },
+            event: {
+              type: 'DocumentCeoRejectionUndone' as const,
+              payload: { docId: d.id, actionId, by: user.id },
+            },
             actor: userActor(user.id),
             scope,
           });

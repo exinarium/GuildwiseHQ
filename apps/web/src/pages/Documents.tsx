@@ -22,6 +22,7 @@ import {
   useUploadDocument,
 } from '../api/queries/documents.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { UndoButton } from '../components/ceo/UndoButton.tsx';
 import { DOC_STATUS_LABEL, DocumentBody } from '../components/discovery/DraftPanel.tsx';
 import { TagInput } from '../components/TagInput.tsx';
 import {
@@ -68,9 +69,16 @@ const ACCEPT = Object.keys(ATTACHMENT_KINDS)
 export function ApprovalBadge({ doc }: { doc: DocumentDto }) {
   if (doc.approval?.state === 'awaiting')
     return (
-      <Badge tone="warning" data-testid="document-approval-badge">
-        Awaiting approval
-      </Badge>
+      <>
+        <Badge tone="warning" data-testid="document-approval-badge">
+          Awaiting approval
+        </Badge>
+        {doc.ceoRecommendation && (
+          <Badge tone="neutral" data-testid="document-ceo-chip">
+            Ada: {doc.ceoRecommendation.verdict}
+          </Badge>
+        )}
+      </>
     );
   if (doc.approval?.state === 'rejected')
     return (
@@ -97,8 +105,30 @@ export function DocumentProvenance({ doc }: { doc: DocumentDto }) {
       {doc.filedBy && (
         <p>
           Filed by {doc.filedBy.name}
-          {cardLink && <> from {cardLink}</>} on {dateOf(doc.createdAt)}
+          {doc.filedBy.via === 'ceo_chat'
+            ? ' from her chat'
+            : doc.filedBy.via === 'ceo_shift'
+              ? ' (a background shift)'
+              : null}
+          {cardLink && (
+            <>
+              {' '}
+              {doc.filedBy.via ? 'for' : 'from'} {cardLink}
+            </>
+          )}{' '}
+          on {dateOf(doc.createdAt)}
         </p>
+      )}
+      {a?.state === 'awaiting' && doc.ceoRecommendation && (
+        <p data-testid="document-ceo-recommendation">
+          {doc.ceoRecommendation.agentName ?? 'Ada'} recommends{' '}
+          {doc.ceoRecommendation.verdict === 'approve' ? 'approving' : 'rejecting'}:{' '}
+          {doc.ceoRecommendation.why} ({Math.round(doc.ceoRecommendation.confidence * 100)}% sure,{' '}
+          {dateOf(doc.ceoRecommendation.at)})
+        </p>
+      )}
+      {doc.ownerDecides && a?.state === 'awaiting' && (
+        <p data-testid="document-owner-decides">You took Ada's decision back; you decide this one.</p>
       )}
       {doc.origin === 'adopted' && (
         <p>Provided by the owner (adopted from the vault){cardLink && <>, linked to {cardLink}</>}</p>
@@ -106,7 +136,8 @@ export function DocumentProvenance({ doc }: { doc: DocumentDto }) {
       {!doc.filedBy && doc.origin !== 'adopted' && cardLink && <p>Linked to {cardLink}</p>}
       {a?.state === 'approved' && (
         <p>
-          Approved by {a.by?.name ?? 'someone'} on {dateOf(a.at)}
+          Approved by {a.by?.name ?? 'someone'}
+          {a.ceoActionId ? ' (you let her decide document approvals)' : ''} on {dateOf(a.at)}
         </p>
       )}
       {a?.state === 'rejected' && (
@@ -114,6 +145,14 @@ export function DocumentProvenance({ doc }: { doc: DocumentDto }) {
           Rejected by {a.by?.name ?? 'someone'} on {dateOf(a.at)}
           {a.reason ? `: ${a.reason}` : ''}
         </p>
+      )}
+      {a?.ceoActionId && (a.state === 'approved' || a.state === 'rejected') && (
+        <span>
+          <UndoButton
+            actionId={a.ceoActionId}
+            what={`${a.state === 'approved' ? 'Approval' : 'Rejection'} of "${doc.title}"`}
+          />
+        </span>
       )}
     </div>
   );

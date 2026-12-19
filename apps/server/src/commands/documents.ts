@@ -979,8 +979,9 @@ async function documentVaultId(db: Queryable, d: Row): Promise<string | undefine
     const v = await one(db, 'SELECT id FROM vaults WHERE project_id=$1', [d.project_id]);
     if (v) return v.id as string;
   }
-  return (await one(db, `SELECT id FROM vaults WHERE org_id=$1 AND kind='org' AND project_id IS NULL`, [d.org_id]))
-    ?.id;
+  return (
+    await one(db, `SELECT id FROM vaults WHERE org_id=$1 AND kind='org' AND project_id IS NULL`, [d.org_id])
+  )?.id;
 }
 
 /**
@@ -994,7 +995,9 @@ export async function unpublishDocument(ctx: Ctx, docId: string): Promise<boolea
   if (!vaultId) return false;
   let folder: string | null = null;
   if (d.project_id) {
-    const p = await one(ctx.pool, 'SELECT key, vault_folder, vault_dir FROM projects WHERE id=$1', [d.project_id]);
+    const p = await one(ctx.pool, 'SELECT key, vault_folder, vault_dir FROM projects WHERE id=$1', [
+      d.project_id,
+    ]);
     if (p) folder = projectVaultFolder({ key: p.key, vaultFolder: p.vault_folder, vaultDir: p.vault_dir });
   }
   const ext = d.file_name ? attachmentExtension(d.file_name) : null;

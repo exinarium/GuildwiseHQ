@@ -66,7 +66,6 @@ import {
   isKeyScope,
   LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
-  VAULT_REMOVE_CAPABILITY,
   MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
@@ -150,6 +149,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  VAULT_REMOVE_CAPABILITY,
   type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';

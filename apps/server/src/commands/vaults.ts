@@ -12,8 +12,8 @@ import {
   type VaultConfig,
   type VaultConfigureCommand,
   type VaultDto,
-  type VaultWriteCommand,
   type VaultRemoveCommand,
+  type VaultWriteCommand,
   type VaultWriteFileCommand,
 } from '@aom/shared';
 import { orgOwnerId, orgRoleOf, type Who } from '../auth/org-context.ts';
@@ -657,7 +657,11 @@ export async function enqueueVaultRemove(
   cmd: Omit<VaultRemoveCommand, 'vaultId' | 'push'>,
   target: Exclude<VaultWriteTarget, { reason: string }>,
 ): Promise<string> {
-  return enqueueRunnerCommand(db, target.workstationId, 'vault.remove', { vaultId, push: target.push, ...cmd });
+  return enqueueRunnerCommand(db, target.workstationId, 'vault.remove', {
+    vaultId,
+    push: target.push,
+    ...cmd,
+  });
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

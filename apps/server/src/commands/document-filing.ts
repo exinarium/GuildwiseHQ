@@ -117,9 +117,11 @@ export async function docFileBeginRpc(
 
 /** The ticket checks shared by a shift's and Ada's filing: the size limit and no secret in the title or tags. */
 function ticketRefusal(name: string, size: number, title: string, tags: string[]): string | null {
-  if (size > MAX_ATTACHMENT_BYTES) return `${name}: the file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB`;
+  if (size > MAX_ATTACHMENT_BYTES)
+    return `${name}: the file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB`;
   const labels = scanReportForSecrets([title, ...tags].join('\n'));
-  if (labels.length) return `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`;
+  if (labels.length)
+    return `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`;
   return null;
 }
 
@@ -131,12 +133,23 @@ export async function ceoFileDocBegin(
   ctx: Ctx,
   shift: Row,
   orgId: string,
-  p: { name: string; size: number; sha256: string; title: string; tags: string[]; card?: string | undefined; project?: string | undefined },
+  p: {
+    name: string;
+    size: number;
+    sha256: string;
+    title: string;
+    tags: string[];
+    card?: string | undefined;
+    project?: string | undefined;
+  },
 ): Promise<{ uploadId: string; ref: string | null; projectKey: string; name: string }> {
   let card: Row | undefined;
   let project: Row | undefined;
   if (p.card) {
-    card = await one(ctx.pool, 'SELECT * FROM cards WHERE org_id=$1 AND upper(ref)=upper($2)', [orgId, p.card]);
+    card = await one(ctx.pool, 'SELECT * FROM cards WHERE org_id=$1 AND upper(ref)=upper($2)', [
+      orgId,
+      p.card,
+    ]);
     if (!card) throw notFound(`card ${p.card} not found`);
     project = await one(ctx.pool, 'SELECT id, key FROM projects WHERE id=$1', [card.project_id]);
   } else if (p.project) {
@@ -146,7 +159,8 @@ export async function ceoFileDocBegin(
     ]);
     if (!project) throw notFound(`project ${p.project} not found`);
   }
-  if (!project) throw unprocessable('document_target', 'name the card or the project the document belongs to');
+  if (!project)
+    throw unprocessable('document_target', 'name the card or the project the document belongs to');
   const name = safeAttachmentName(p.name);
   const refused = ticketRefusal(name, p.size, p.title, p.tags);
   if (refused) throw unprocessable('document_rejected', refused);
@@ -174,7 +188,12 @@ export async function ceoFileDocBegin(
       now,
     ],
   );
-  return { uploadId, ref: (card?.ref as string | undefined) ?? null, projectKey: project.key as string, name };
+  return {
+    uploadId,
+    ref: (card?.ref as string | undefined) ?? null,
+    projectKey: project.key as string,
+    name,
+  };
 }
 
 export const documentUrl = (ctx: Ctx, id: string) =>

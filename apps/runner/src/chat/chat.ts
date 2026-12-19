@@ -66,9 +66,9 @@ import {
 } from '../devops/card-fence.ts';
 import { redactCommand } from '../devops/guard.ts';
 import { withInstallScriptsOff } from '../devops/install-env.ts';
+import { ceoFileDocRequest, ceoFileDocument } from '../documents/file.ts';
 import { type ExternalAdapters, formatSource, readScopedJira } from '../external/index.ts';
 import { confine } from '../fs-safe.ts';
-import { ceoFileDocRequest, ceoFileDocument } from '../documents/file.ts';
 import { resolveCommitIdentity } from '../git/identity.ts';
 import { writerStart } from '../git/pushable-tips.ts';
 import { CHAT_GRAPH_NOTE } from '../graph/brief.ts';

@@ -31,6 +31,9 @@ const CLASS_NOTE: Partial<Record<string, string>> = {
   'card.cancel': 'Cancelling more than 3 cards at once is always yours.',
   'devops.approve': 'Destructive DevOps actions are listed below as owner-reserved.',
   'memory.write': 'Only things you said or decided.',
+  'document.file': 'Documents Ada files wait for approval in Documents.',
+  'document.approve':
+    'Recommend: Ada adds her view to each document waiting in Documents, and you approve. Decide: she approves or rejects them herself; each approval is in her daily report with Undo. Documents you upload are never touched.',
 };
 
 type LimitField = { label: string; min: number; max: number; step?: number; hint?: string };

@@ -67,7 +67,9 @@ export function readFiledFile(
   if (!check.ok) throw new Error(`${name}: ${check.reason} (nothing was stored)`);
   const labels = documentSecretLabels(name, bytes, [title, ...tags]);
   if (labels.length)
-    throw new Error(`${name} seems to contain ${labels.join(', ')}: remove it and file again (nothing was stored)`);
+    throw new Error(
+      `${name} seems to contain ${labels.join(', ')}: remove it and file again (nothing was stored)`,
+    );
   return { name, bytes };
 }
 
@@ -120,8 +122,10 @@ export interface CeoFileDocRequest extends DocFileRequest {
 
 export function ceoFileDocRequest(params: Record<string, unknown>): CeoFileDocRequest {
   const base = docFileRequest(params);
-  const project = typeof params.project === 'string' && params.project.trim() ? params.project.trim() : undefined;
-  if (!base.card && !project) throw new Error('name the card (--card REF) or the project (--project KEY) the document belongs to');
+  const project =
+    typeof params.project === 'string' && params.project.trim() ? params.project.trim() : undefined;
+  if (!base.card && !project)
+    throw new Error('name the card (--card REF) or the project (--project KEY) the document belongs to');
   return {
     ...base,
     project,
@@ -147,7 +151,10 @@ export async function ceoFileDocument(opts: {
 }): Promise<unknown> {
   const { req } = opts;
   const { name, bytes } = readFiledFile(req.path, opts.roots, req.title, req.tags);
-  const target = { ...(req.card ? { card: req.card } : {}), ...(req.project ? { project: req.project } : {}) };
+  const target = {
+    ...(req.card ? { card: req.card } : {}),
+    ...(req.project ? { project: req.project } : {}),
+  };
   const begin = await opts.ceo({
     op: 'file_doc_begin',
     name,

@@ -192,6 +192,8 @@ The evidence must cite a detector or HR recommendation id (`TesterBottleneck`, `
 
 **Undo**: `POST /api/ceo/actions/:id/undo` checks the preconditions (for example, the agent the CEO hired has no ended shift, or the card priority still equals what the CEO set). It runs the inverse as actor `user:<owner>`, appends `CeoActionUndone {actionId, by, note?}`, and records a **correction memory candidate** (§7). A failed precondition returns 409 with what changed.
 
+Document approvals (policy `document.approve` on decide): `unapprove-doc` puts the document back to awaiting approval, marks it owner-decides and queues a `vault.remove` of the document and its stub (a workstation without `vault-remove:1` refuses the undo); `unreject-doc` puts a rejected document back to awaiting approval. Both run in the undo transaction and refuse when the document was decided again since.
+
 Cooling-off (`delayMinutes > 0`): the action is stored `scheduled` with a desk notice ("CEO will … at 10:42 — Cancel / Do now"). A scheduler tick executes it.
 
 ---
