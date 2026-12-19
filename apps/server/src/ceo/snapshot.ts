@@ -8,6 +8,7 @@ import { closeSupersededNotices } from './notice-supersede.ts';
 import { loadCeo } from './state.ts';
 
 const MAX_CHARS = 22_000; // about 6k tokens
+const DRAFT_CAP = 10; // newest drafts listed; the rest are counted in one line
 const clip = (s: unknown, n: number): string => {
   const t = String(s ?? '')
     .replace(/\s+/g, ' ')
@@ -122,6 +123,30 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
       );
     if (cs.length)
       out.push(renderCeoData('Card titles', cs.map((c) => `${c.ref}: ${clip(c.title, 100)}`).join('\n')));
+    // Drafts: listed apart, capped, never counted as work in progress; nothing is added when there are none
+    const drafts = await rows(
+      ctx.pool,
+      `SELECT c.ref, c.title, c.card_type, c.created_at, count(*) OVER () AS total
+         FROM cards c JOIN projects p ON p.id=c.project_id AND p.status='active' AND p.paused_at IS NULL
+        WHERE c.org_id=$1 AND c.status='draft'
+        ORDER BY c.created_at DESC, c.number DESC LIMIT $2`,
+      [orgId, DRAFT_CAP],
+    );
+    if (drafts.length) {
+      const more = Number(drafts[0]!.total) - drafts.length;
+      out.push(
+        `## Draft cards (not started: not work in progress and not in the figures above; they wait to be specified)\n${drafts
+          .map((c) => `${c.ref} DRAFT ${c.card_type} age=${ago(c.created_at, now)}`)
+          .join('\n')}${
+          more > 0
+            ? `\n...and ${more} more draft${more === 1 ? '' : 's'}: find one with \`aom ceo search cards "<words or REF>"\``
+            : ''
+        }`,
+      );
+      out.push(
+        renderCeoData('Draft card titles', drafts.map((c) => `${c.ref}: ${clip(c.title, 80)}`).join('\n')),
+      );
+    }
   }
 
   if (want('shifts')) {

@@ -628,10 +628,25 @@ async function search(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'searc
     );
   }
   if (rpc.in === 'cards') {
+    // a card reference anywhere in the query matches exactly; otherwise every word must appear in the title
+    const refs = [
+      ...new Set((rpc.q.match(/\b[A-Za-z][A-Za-z0-9]{1,9}-\d+\b/g) ?? []).map((r) => r.toUpperCase())),
+    ].slice(0, 10);
+    const words = rpc.q
+      .split(/\s+/)
+      .map((w) => w.replace(/[%_\\]/g, ''))
+      .filter(Boolean)
+      .slice(0, 8)
+      .map((w) => `%${w}%`);
+    if (!refs.length && !words.length) return 'no cards match';
+    // cardinality guard: ILIKE ALL of an empty array is true and would match every card
     const c = await rows(
       ctx.pool,
-      `SELECT ref, id, status, title FROM cards WHERE org_id=$1 AND title ILIKE $2 ORDER BY updated_at DESC LIMIT 10`,
-      [orgId, like],
+      `SELECT ref, id, status, title FROM cards
+        WHERE org_id=$1
+          AND (ref = ANY($2::text[]) OR (cardinality($3::text[]) > 0 AND title ILIKE ALL ($3::text[])))
+        ORDER BY (ref = ANY($2::text[])) DESC, updated_at DESC LIMIT 10`,
+      [orgId, refs, words],
     );
     return c.length
       ? renderCeoData('Cards', c.map((x) => `${x.ref} (${x.status}) ${x.title}`).join('\n'))
