@@ -1,7 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { runnerPaths } from '../src/paths.ts';
 import { whileAlive } from '../src/review/benchmark/keep-alive.ts';
+import { loadSet } from '../src/review/benchmark/manifest.ts';
+import { runBenchmark } from '../src/review/benchmark/run.ts';
+import { scriptedReviewer } from './helpers/scripted-reviewer.ts';
+import { tmp } from './helpers.ts';
 
 const MODULE = join(import.meta.dirname, '../src/review/benchmark/keep-alive.ts');
 
@@ -33,4 +38,45 @@ describe('the benchmark waits for every review', () => {
   it('releases the hold when the work fails', async () => {
     await expect(whileAlive(() => Promise.reject(new Error('x')))).rejects.toThrow('x');
   });
+});
+
+describe('runBenchmark holds the process open for the whole run', () => {
+  it('starts a referenced interval before the first review and clears it when the run ends', async () => {
+    const set = loadSet(join(import.meta.dirname, '../../../benchmarks/review-defects'), {
+      caseIds: ['clean-01'],
+    });
+    const held: unknown[] = [];
+    const released: unknown[] = [];
+    const realSet = globalThis.setInterval;
+    const realClear = globalThis.clearInterval;
+    const setSpy = vi.spyOn(globalThis, 'setInterval').mockImplementation(((...a: unknown[]) => {
+      const h = (realSet as (...x: unknown[]) => ReturnType<typeof setInterval>)(...a);
+      held.push(h);
+      return h;
+    }) as typeof setInterval);
+    const clearSpy = vi.spyOn(globalThis, 'clearInterval').mockImplementation(((h: never) => {
+      released.push(h);
+      realClear(h);
+    }) as typeof clearInterval);
+    try {
+      const base = tmp();
+      await runBenchmark({
+        set,
+        models: [{ runtime: 'claude-code', model: 'sonnet' }],
+        samples: 1,
+        out: join(base, 'out'),
+        paths: runnerPaths(join(base, 'runner')),
+        adapters: new Map([['claude-code', scriptedReviewer(() => ({ findings: [] }))]]),
+        sandboxState: () => ({ state: 'enforced', reason: 'test' }),
+        timeoutMs: 20_000,
+        partial: true,
+      });
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+    expect(held.length).toBeGreaterThan(0);
+    expect((held[0] as { hasRef(): boolean }).hasRef()).toBe(true); // a referenced timer keeps Node alive
+    expect(released).toContain(held[0]);
+  }, 120_000);
 });
