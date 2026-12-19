@@ -100,11 +100,12 @@ measure the board's Review shift. The reviewer sees the title, the diff and a re
 so nothing is posted, pushed or sent to a server, and the daily review cap is not touched.
 
 ```
-guildwise-runner review-benchmark run --model sonnet --samples 3 [--model opus] [--cases edge-01,clean-02] [--dry-run] [--yes]
-guildwise-runner review-benchmark compare <a>/result.json <b>/result.json [--threshold 15] [--force] [--out <dir>]
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run --model sonnet --samples 3 [--model opus] [--cases edge-01,clean-02] [--dry-run] [--yes]
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark compare <a>/result.json <b>/result.json [--threshold 15] [--force] [--out <dir>]
 ```
 
-From the source tree: `pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run ...`. Without `--set`, the
+The command runs from a source checkout only (tsx, as above). A runner release, or a built `apps/runner/dist`, carries
+no benchmark code: there `review-benchmark` prints that it is only available from a source checkout. Without `--set`, the
 set is found by walking up from the working directory (then from the runner's own location) to
 `benchmarks/review-defects`, so the command works from the repository root, from `apps/runner` or from elsewhere.
 A suggested order:

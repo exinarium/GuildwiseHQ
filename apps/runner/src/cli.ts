@@ -104,15 +104,13 @@ import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
 import { type RunnerFixDeps, renderFixJson, runRunnerFixes } from './preflight/fixes.ts';
 import { addRelayIntegration, removeRelayIntegration } from './relay/config.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
-import {
-  askYes,
-  type CompareArgs as CompareBenchmarkArgs,
-  DEFAULT_SET as DEFAULT_BENCHMARK_SET,
-  type RunArgs as RunBenchmarkArgs,
-  reviewBenchmarkCompare,
-  reviewBenchmarkRun,
+// Types only: a value import from the benchmark would bundle benchmarks/ into the release (see load.ts).
+import type {
+  CompareArgs as CompareBenchmarkArgs,
+  RunArgs as RunBenchmarkArgs,
 } from './review/benchmark/cli.ts';
-import { realBenchmarkRuntime } from './review/benchmark/runtime.ts';
+import { DEFAULT_SET as DEFAULT_BENCHMARK_SET } from './review/benchmark/default-set.ts';
+import { loadReviewBenchmark } from './review/benchmark/load.ts';
 import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-token-cli.ts';
 import { FileReviewerTokenStore } from './review/reviewer-tokens.ts';
 import { fileKeyOf, RunnerKeys } from './secrets/keys.ts';
@@ -2083,12 +2081,13 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(async (opts: RunBenchmarkArgs & { dataDir?: string; pairing?: string }) => {
-      await reviewBenchmarkRun(opts, {
+      const b = await loadReviewBenchmark();
+      await b.reviewBenchmarkRun(opts, {
         env: process.env,
         isTTY: !!process.stdin.isTTY,
         print: (l) => console.log(l),
-        confirm: askYes,
-        runtime: async () => realBenchmarkRuntime(pairingPaths(opts)),
+        confirm: b.askYes,
+        runtime: async () => b.realBenchmarkRuntime(pairingPaths(opts)),
       });
     });
   benchmark
@@ -2100,8 +2099,9 @@ export function buildProgram(): Command {
     )
     .option('--force', 'compare runs of different set versions or prompts (marked NOT COMPARABLE)')
     .option('--out <dir>', 'also write compare.json and compare.md here')
-    .action((a: string, b: string, opts: CompareBenchmarkArgs) => {
-      process.exitCode = reviewBenchmarkCompare(a, b, opts, (l) => console.log(l));
+    .action(async (a: string, b: string, opts: CompareBenchmarkArgs) => {
+      const m = await loadReviewBenchmark();
+      process.exitCode = m.reviewBenchmarkCompare(a, b, opts, (l) => console.log(l));
     });
   program
     .command('reviewer-token <action> [remote-url]')
