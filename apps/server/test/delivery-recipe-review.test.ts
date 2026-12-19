@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { DeliverySetupSchema, localAdoptEnv, RECIPE_FILES_CAPABILITY } from '@aom/shared';
+import {
+  DEPLOY_COMMIT_PROBE_CAPABILITY,
+  DeliverySetupSchema,
+  localAdoptEnv,
+  RECIPE_FILES_CAPABILITY,
+} from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sweepIntegrations } from '../src/commands/integrations.ts';
 import { RECIPE_FILES_TTL_MS } from '../src/delivery/recipe-review.ts';
@@ -16,7 +21,8 @@ const q = async (sql: string, params?: unknown[]): Promise<any[]> => (await rawQ
 
 let d: DeliveryWorld;
 let r: FakeRunner;
-const CAPS = ['ceo:1', 'delivery:1', 'runs:1', 'runs:2'];
+// connectRunner advertises the commit probe for a deploying runner; withFilesCap must not strip it.
+const CAPS = ['ceo:1', 'delivery:1', DEPLOY_COMMIT_PROBE_CAPABILITY, 'runs:1', 'runs:2'];
 
 beforeAll(async () => {
   d = await deliveryWorld();
@@ -305,11 +311,42 @@ describe('the dry run of a recipe written by hand', () => {
     expect(wrong.body.error.code).toBe('recipe_changed');
     const res = await req('POST', `${base()}/delivery/recipe/dry-run`, { env: 'local', hash });
     expect(res.status).toBe(200);
-    const runs = await q(`SELECT trial, dry_run, hash FROM deploy_runs WHERE project_id=$1 AND env='local'`, [
-      d.w.projectId,
-    ]);
+    const runs = await q(
+      `SELECT status, trial, dry_run, hash FROM deploy_runs WHERE project_id=$1 AND env='local'`,
+      [d.w.projectId],
+    );
     expect(runs.length).toBeGreaterThan(0);
-    for (const run of runs) expect(run).toMatchObject({ trial: true, dry_run: true, hash });
+    for (const run of runs) {
+      expect(run).toMatchObject({ trial: true, dry_run: true, hash });
+      expect(run.status).not.toBe('refused');
+    }
+    await until(async () => commands('deploy.exec').length > 0, 5000, 'the dry run reaches the runner');
+    for (const cmd of commands('deploy.exec'))
+      expect(cmd.payload).toMatchObject({ trial: true, dryRun: true, hash });
+  });
+
+  it('a Try the runner cannot take is still recorded as a dry run, and shows on the card', async () => {
+    const { hash } = await d.observe();
+    await q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+      d.w.workstationId,
+      [...CAPS, RECIPE_FILES_CAPABILITY].filter((c) => c !== 'deploy-commit-probe:1'),
+    ]);
+    const res = await req('POST', `${base()}/delivery/recipe/dry-run`, { env: 'local', hash });
+    expect(res.status).toBe(200);
+    const runs = await q(
+      `SELECT status, refusal, trial, dry_run, hash FROM deploy_runs WHERE project_id=$1 AND env='local'`,
+      [d.w.projectId],
+    );
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      status: 'refused',
+      refusal: 'commit_unresolved',
+      trial: true,
+      dry_run: true,
+      hash,
+    });
+    const card = (await status()).find((x) => x.env === 'local');
+    expect(card.dryRuns?.[0]).toMatchObject({ status: 'refused' });
   });
 
   it('a project with a setup.json uses the setup screen dry run', async () => {

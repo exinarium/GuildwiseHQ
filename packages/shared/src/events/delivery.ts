@@ -281,6 +281,8 @@ export const deliveryEvents = [
           requestedBy: DeployActor,
           origin: DeployOrigin.default({ untrusted: false }),
           trial: z.boolean().default(false),
+          /** The request only checks (AOM_DEPLOY_DRY_RUN=1): a refused Try is still a dry run. */
+          dryRun: z.boolean().default(false),
           releasedBy: z.enum(['owner', 'ceo', 'auto']).default('owner'),
           phaseFollowupId: Id.optional(),
           commitSource: CommitSource.optional(),
