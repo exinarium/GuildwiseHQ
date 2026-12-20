@@ -50,7 +50,12 @@ import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
 import { notifyPlatformDesk } from '../platform-team/desk.ts';
 import { type ComposeFn, composeNext } from './compose.ts';
-import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
+import {
+  DestinationError,
+  type DestinationPayload,
+  dropLegacyInstagramContainer,
+  type ShortDestination,
+} from './destinations.ts';
 import {
   type FileRejection,
   type IgFallback,
@@ -154,6 +159,8 @@ export interface SweepDeps {
   reelsCopy?: (src: string, dest: string) => Promise<ReelsCopyResult>;
   /** Makes the branded images of a blog post. Defaults to `renderComposition` of @aom/video (loaded on first use). */
   compose?: ComposeFn;
+  /** Waits between Instagram status polls; defaults to a real timer (tests pass a no-op). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 const defaultReelsCheck = async (file: string): Promise<ReelsCheck> => {
@@ -1177,6 +1184,8 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     // Instagram: the article's composed square as the Reel cover, decided only when a new container is made (an existing
     // container already has whatever was sent). A cover Instagram refused is not sent again for the same image.
     let instagramCoverUrl: string | undefined;
+    // a container of an earlier route is dropped first, so the cover and link decisions see the new container to come
+    if (network === 'instagram' && dropLegacyInstagramContainer(state)) await save();
     if (network === 'instagram' && !state.igContainer) {
       const key = await instagramCoverKey(ctx, post);
       const prev = readIgCover(detail);
@@ -1193,6 +1202,7 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     // Instagram fetches the file itself: a new signed address (about 15 minutes, this file only) while the file has not been
     // handed over yet. The grant is on record before the upload request, since Meta may fetch while it is still open.
     let instagramVideoUrl: string | undefined;
+    let instagramVideoUrlExpiresAt: number | undefined;
     if (network === 'instagram' && !state.igUploaded) {
       const issued = await issueShareMediaUrl(
         ctx,
@@ -1204,6 +1214,7 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       state.igMedia = issued.grant;
       await save();
       instagramVideoUrl = issued.url;
+      instagramVideoUrlExpiresAt = issued.grant.exp * 1000;
     }
     await beatHeartbeat(ctx, 'publish', { busy: 'post' });
     const payload: DestinationPayload = {
@@ -1218,12 +1229,12 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       title: meta.title,
       ...(tiktok ? { tiktok } : {}),
       ...(instagramCoverUrl ? { instagramCoverUrl } : {}),
-      ...(instagramVideoUrl ? { instagramVideoUrl } : {}),
+      ...(instagramVideoUrl ? { instagramVideoUrl, instagramVideoUrlExpiresAt } : {}),
     };
     const out = await ctx.videoDestinations.publish(payload, {
       state,
       save,
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
       now: () => ctx.clock.now().getTime(),
     });
     delete detail.metaDiagnosis;
@@ -1413,6 +1424,7 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     const cover = network === 'instagram' ? readIgCover(detail) : undefined;
     if (
       cover?.status === 'sent' &&
+      !(err instanceof DestinationError && err.code === 'ig_link_expired') &&
       (kind === 'final' || exhausted) &&
       (diag?.stage === 'container' || diag?.stage === 'processing')
     ) {
