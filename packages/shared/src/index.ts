@@ -84,6 +84,7 @@ export * from './review/marks.ts';
 export * from './review/merge.ts';
 export * from './review/pr-review.ts';
 export * from './review/replay.ts';
+export * from './review/repo-settings.ts';
 export * from './review/reviewer-run.ts';
 export * from './review/second-opinion.ts';
 export * from './review/summary.ts';

@@ -282,6 +282,8 @@ export const PrReviewRunPayloadSchema = z
     reviewer: PrReviewerSchema,
     runtime: z.string().max(40),
     model: z.string().max(120),
+    /** The reviewer's effort; sent only to `pr-review-settings:1` runners (absent: the model's default). */
+    effort: z.string().max(20).optional(),
     timeoutMs: z.number().int().positive().max(PR_REVIEW_TIMEOUT_MS),
     /** Offline run (20-PR replay): nothing is posted and no reviewer token is needed. `prReviewId` is the replay PR id. */
     offline: z.literal(true).optional(),
@@ -337,6 +339,15 @@ export const PrReviewRunResultSchema = z.discriminatedUnion('outcome', [
       .optional(),
     /** Follow-up only: the head the round reviewed from; `rewritten`: history changed, the whole change was reviewed. */
     followUp: z.object({ sinceSha: Sha40, rewritten: z.boolean() }).optional(),
+    /** The REVIEW.md the run read (never its text); absent: none, or an older runner. */
+    houseRules: z
+      .object({
+        source: z.enum(['head', 'base']),
+        bytes: z.number().int().nonnegative(),
+        truncated: z.boolean(),
+        changed: z.boolean(),
+      })
+      .optional(),
   }),
   /** Follow-up: the head is the one already reviewed. Nothing was checked out or reviewed. */
   z.object({

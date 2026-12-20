@@ -87,9 +87,53 @@ export interface SummaryInput {
   sections?: string;
   roundMarker: string;
   headMarker?: string;
+  /** The kinds the repository posts (default: all); the counts and sections list only these. */
+  kinds?: readonly FindingKind[];
 }
 
 export const DEFAULT_CHECKED = ['defects', 'scope', 'bloat', 'tests'] as const;
+
+/** The checked-list entry of each kind ('intent' has no kind and always stays). */
+const CHECKED_OF_KIND: Record<FindingKind, string> = {
+  defect: 'defects',
+  criteria: 'criteria',
+  scope: 'scope',
+  bloat: 'bloat',
+  test: 'tests',
+};
+
+/** What a run read from REVIEW.md, for the checked list. */
+export interface HouseRulesNote {
+  source: 'head' | 'base';
+  truncated: boolean;
+  changed: boolean;
+}
+
+/**
+ * The "Checked" list: today's list (`base`, default `DEFAULT_CHECKED`) without the kinds the repository turned off,
+ * plus the REVIEW.md clause when house rules were used. With no kinds and no house rules it is `base` unchanged.
+ */
+export function checkedList(opts: {
+  base?: readonly string[];
+  kinds?: readonly FindingKind[];
+  houseRules?: HouseRulesNote | null;
+}): string[] {
+  const base = [...(opts.base ?? DEFAULT_CHECKED)];
+  const off = opts.kinds
+    ? new Set(REVIEW_FINDING_KINDS.filter((k) => !opts.kinds?.includes(k)).map((k) => CHECKED_OF_KIND[k]))
+    : new Set<string>();
+  const out = base.filter((c) => !off.has(c));
+  const hr = opts.houseRules;
+  if (hr) {
+    const notes = [
+      ...(hr.source === 'base' ? ['from the base branch'] : []),
+      ...(hr.truncated ? ['shortened to the first 16 KB'] : []),
+      ...(hr.changed ? ['edited in this change'] : []),
+    ];
+    out.push(`house rules from REVIEW.md${notes.length ? ` (${notes.join(', ')})` : ''}`);
+  }
+  return out;
+}
 
 const WHAT_LIMIT = 400;
 
@@ -162,13 +206,14 @@ export function renderReviewSummary(input: SummaryInput): string {
         )
         .join('\n'),
     );
-  const counts = REVIEW_FINDING_KINDS.map(
+  const kinds = REVIEW_FINDING_KINDS.filter((k) => !input.kinds || input.kinds.includes(k));
+  const counts = kinds.map(
     (k) => `${k} ${input.findings.filter((f) => f.kind === k).length}`,
   ).join(' · ');
   parts.push(`**Findings by kind:** ${counts}`);
   const sections = input.sections?.trim();
   if (sections) parts.push(sections);
-  for (const kind of REVIEW_FINDING_KINDS) {
+  for (const kind of kinds) {
     const list = ordinary.filter((f) => f.kind === kind);
     if (list.length === 0) continue;
     parts.push(`#### ${KIND_LABEL[kind]}`);
