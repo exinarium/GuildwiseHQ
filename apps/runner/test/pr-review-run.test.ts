@@ -461,7 +461,12 @@ describe('intent in context: the run passes the sources and returns an assessmen
       fx.deps,
       payload({
         timeoutMs: 5000,
-        workItem: { source: 'card', title: 'The thing', description: 'Why', criteria: ['It works', 'It is fast'] },
+        workItem: {
+          source: 'card',
+          title: 'The thing',
+          description: 'Why',
+          criteria: ['It works', 'It is fast'],
+        },
       }),
     );
     const msg = (fx.starts[0] as ChatStartInput).message;

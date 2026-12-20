@@ -402,7 +402,10 @@ export class GitHubForge implements Forge {
       throw new Error(`gh pr view failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
     const j = JSON.parse(r.stdout || '{}') as {
       body?: unknown;
-      closingIssuesReferences?: Array<{ number?: unknown; repository?: { name?: unknown; owner?: { login?: unknown } } }>;
+      closingIssuesReferences?: Array<{
+        number?: unknown;
+        repository?: { name?: unknown; owner?: { login?: unknown } };
+      }>;
     };
     const body = typeof j.body === 'string' ? j.body : '';
     const issueNumber = sameRepoIssue(j.closingIssuesReferences ?? [], repo.fullName);

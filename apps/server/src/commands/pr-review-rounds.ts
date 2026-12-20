@@ -200,7 +200,11 @@ export async function startPrReviewRound(
     ? await reviewWorkItemFor(
         tx,
         input.projectId,
-        { url: String(row.url ?? ''), title: String(row.title ?? ''), headBranch: String(row.head_branch ?? '') },
+        {
+          url: String(row.url ?? ''),
+          title: String(row.title ?? ''),
+          headBranch: String(row.head_branch ?? ''),
+        },
         (m) => ctx.log.info({ prReviewId: input.prReviewId }, m),
       )
     : undefined;

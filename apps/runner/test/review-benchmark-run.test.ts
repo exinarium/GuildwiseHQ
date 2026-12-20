@@ -278,9 +278,7 @@ describe('prompt identity', () => {
       expect(s.input.instructionsMarkdown).toBe(renderReviewerInstructions());
     }
     expect(result.meta.prompt.instructionsHash).toBe(sha256(renderReviewerInstructions()));
-    expect(result.meta.prompt.promptHash).toBe(
-      sha256(renderReviewerPrompt(PROMPT_HASH_INPUT)),
-    );
+    expect(result.meta.prompt.promptHash).toBe(sha256(renderReviewerPrompt(PROMPT_HASH_INPUT)));
     const start = JSON.parse(readFileSync(join(out, result.samples[0]?.dir ?? '', 'start.json'), 'utf8'));
     expect(start.messageSha256).toBe(sha256(seen[0]?.input.message ?? ''));
   });

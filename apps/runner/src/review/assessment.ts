@@ -35,7 +35,10 @@ export function buildAssessment(
       ? { path, role: f.role, reason: cutTo(f.reason, 200) }
       : { path, role: 'unclassified' as const, reason: '' };
   });
-  const leaner = out.leaner && out.leaner.note.trim() ? { note: out.leaner.note, linesSaved: out.leaner.linesSaved } : null;
+  const leaner =
+    out.leaner && out.leaner.note.trim()
+      ? { note: out.leaner.note, linesSaved: out.leaner.linesSaved }
+      : null;
   const tests = (out.tests ?? []).slice(0, 20).map((t) => ({
     behaviour: t.behaviour,
     covered: t.covered,

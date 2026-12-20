@@ -59,7 +59,10 @@ const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 /** The work item sent to the reviewer: title, context and requirements, criteria. Never the card ref. */
 export function workItemFromCard(card: { title: string; fields: unknown }): ReviewWorkItem {
-  const fields = (card.fields && typeof card.fields === 'object' ? card.fields : {}) as Record<string, unknown>;
+  const fields = (card.fields && typeof card.fields === 'object' ? card.fields : {}) as Record<
+    string,
+    unknown
+  >;
   const parts: string[] = [];
   if (text(fields.context)) parts.push(`Context:\n${text(fields.context)}`);
   if (text(fields.requirements)) parts.push(`Requirements:\n${text(fields.requirements)}`);

@@ -5,11 +5,11 @@ import {
   INTENT_LIMITS,
   normaliseKind,
   normaliseSeverity,
-  parseCriteriaFromMarkdown,
   type PrReviewFailureCode,
   type PrReviewFinding,
   type PrReviewRunPayload,
   type PrReviewRunResult,
+  parseCriteriaFromMarkdown,
   ReviewerCriterionSchema,
   ReviewerFileSchema,
   ReviewerLeanerSchema,
@@ -154,15 +154,25 @@ function prepareOutput(raw: unknown, log?: (line: string) => void): unknown {
     if (v === undefined) log?.(`pr review: the ${name} section was not valid and was dropped`);
     else out[name] = v;
   };
-  const list = (schema: { safeParse: (v: unknown) => { success: boolean; data?: unknown } }, max: number) =>
+  const list =
+    (schema: { safeParse: (v: unknown) => { success: boolean; data?: unknown } }, max: number) =>
     (v: unknown) => {
       if (!Array.isArray(v)) return undefined;
       const items = v.slice(0, max).map((x) => schema.safeParse(x));
       return items.every((i) => i.success) ? items.map((i) => i.data) : undefined;
     };
   section('criteria', (v) =>
-    list(ReviewerCriterionSchema, 30)(
-      Array.isArray(v) ? v.map((c) => (c && typeof c === 'object' ? { ...c, status: criterionStatus((c as { status?: unknown }).status) } : c)) : v,
+    list(
+      ReviewerCriterionSchema,
+      30,
+    )(
+      Array.isArray(v)
+        ? v.map((c) =>
+            c && typeof c === 'object'
+              ? { ...c, status: criterionStatus((c as { status?: unknown }).status) }
+              : c,
+          )
+        : v,
     ),
   );
   section('files', list(ReviewerFileSchema, 300));
@@ -177,7 +187,13 @@ function prepareOutput(raw: unknown, log?: (line: string) => void): unknown {
 
 /** `met`; `not met`, `not_met`, `unmet` → `not_met`; anything else `unclear`. */
 function criterionStatus(v: unknown): 'met' | 'not_met' | 'unclear' {
-  const s = typeof v === 'string' ? v.trim().toLowerCase().replace(/[\s-]+/g, '_') : '';
+  const s =
+    typeof v === 'string'
+      ? v
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, '_')
+      : '';
   if (s === 'met') return 'met';
   if (s === 'not_met' || s === 'unmet') return 'not_met';
   return 'unclear';
@@ -303,7 +319,9 @@ export async function runPrReview(
     // 3b. what the change is meant to do: never fails the run (a source that cannot be read says so in the prompt)
     let fetched: FetchedIntent = { prBody: { state: 'unavailable' }, issue: null };
     if (payload.prBody !== undefined)
-      fetched = { prBody: payload.prBody.trim() ? { state: 'present', text: payload.prBody } : { state: 'empty' } };
+      fetched = {
+        prBody: payload.prBody.trim() ? { state: 'present', text: payload.prBody } : { state: 'empty' },
+      };
     else if (deps.intent)
       fetched = await deps.intent(payload).catch((err): FetchedIntent => {
         deps.log?.(`pr review ${payload.runId}: could not read the pull request description: ${msg(err)}`);
@@ -534,7 +552,10 @@ export async function readGuide(run: ReviewerRun): Promise<GuideSource> {
 }
 
 /** Picks the first guide file of `git ls-tree` output that is a regular file; `read` returns null when it is too large. */
-export async function pickGuide(lsTree: string, read: (sha: string) => Promise<string | null>): Promise<GuideSource> {
+export async function pickGuide(
+  lsTree: string,
+  read: (sha: string) => Promise<string | null>,
+): Promise<GuideSource> {
   const entries = new Map<string, { mode: string; type: string; sha: string }>();
   for (const line of lsTree.split('\n')) {
     const m = /^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/.exec(line);

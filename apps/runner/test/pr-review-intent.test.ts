@@ -79,7 +79,9 @@ describe('the reviewer prompt: intent sources (AC1)', () => {
 
   it('a work item without criteria tells the reviewer to use the description as the goal', () => {
     const p = renderReviewerPrompt({ ...base, workItem: { ...card, criteria: [] } });
-    expect(p).toContain('Acceptance criteria: none were given. Use the pull request description as the goal.');
+    expect(p).toContain(
+      'Acceptance criteria: none were given. Use the pull request description as the goal.',
+    );
   });
 
   it('cuts each source at its limit and says so on the label line', () => {
@@ -157,7 +159,9 @@ const finding = (over: Record<string, unknown> = {}) => ({
 describe('parseReviewerOutput: kinds and sections (AC5)', () => {
   it('keeps every kind', () => {
     const kinds = ['defect', 'criteria', 'scope', 'bloat', 'test'];
-    const out = parseReviewerOutput(block({ summary: 's', findings: kinds.map((kind) => finding({ kind })) }));
+    const out = parseReviewerOutput(
+      block({ summary: 's', findings: kinds.map((kind) => finding({ kind })) }),
+    );
     expect(out?.findings.map((x) => x.kind)).toEqual(kinds);
   });
 
@@ -208,7 +212,12 @@ describe('parseReviewerOutput: kinds and sections (AC5)', () => {
 describe('buildAssessment (AC3, AC4)', () => {
   it('fills skipped criteria as unclear and drops unknown ids', () => {
     const a = buildAssessment(
-      { criteria: [{ id: 'C2', status: 'not_met', evidence: 'no £' }, { id: 'C9', status: 'met', evidence: '' }] },
+      {
+        criteria: [
+          { id: 'C2', status: 'not_met', evidence: 'no £' },
+          { id: 'C9', status: 'met', evidence: '' },
+        ],
+      },
       { criteria: ['GBP supported', 'uses £'], changedPaths: [], hasDescription: true, workItem: 'card' },
     );
     expect(a.goal).toBe('criteria');
@@ -267,7 +276,10 @@ describe('intent sources on the runner', () => {
       await pickGuide(ls([`100644 blob ${sha}\tCONTRIBUTING.md`, `100644 blob ${sha}\tCLAUDE.md`]), read),
     ).toEqual({ file: 'CLAUDE.md', text: 'text' });
     expect(
-      await pickGuide(ls([`120000 blob ${sha}\tCLAUDE.md`, `100644 blob ${sha}\tdocs/CONTRIBUTING.md`]), read),
+      await pickGuide(
+        ls([`120000 blob ${sha}\tCLAUDE.md`, `100644 blob ${sha}\tdocs/CONTRIBUTING.md`]),
+        read,
+      ),
     ).toEqual({ file: 'docs/CONTRIBUTING.md', text: 'text' });
     expect(await pickGuide(`100644 blob ${'b'.repeat(40)}\tCLAUDE.md`, read)).toEqual({
       file: null,

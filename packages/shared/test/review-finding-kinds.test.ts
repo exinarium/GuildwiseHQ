@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  type ReviewAssessment,
   findingLabel,
   parseCriteriaFromMarkdown,
   parseCriteriaList,
+  type ReviewAssessment,
   renderReviewBody,
 } from '../src/review/assessment.ts';
 import { applyFindingsCap, type FindingKind, kindCap, normaliseKind } from '../src/review/findings.ts';
@@ -11,7 +11,11 @@ import { groupKind, type MergeInput, mergeFindings } from '../src/review/merge.t
 import { ReviewerOutputSchema } from '../src/review/pr-review.ts';
 
 type Sev = 'high' | 'medium' | 'low';
-const f = (title: string, severity: Sev, kind?: FindingKind) => ({ title, severity, ...(kind ? { kind } : {}) });
+const f = (title: string, severity: Sev, kind?: FindingKind) => ({
+  title,
+  severity,
+  ...(kind ? { kind } : {}),
+});
 
 describe('kinds', () => {
   it('normaliseKind keeps known kinds and makes anything else a defect', () => {
@@ -102,7 +106,9 @@ describe('criteria parsing', () => {
   });
 
   it('parseCriteriaList keeps 30 and cuts long items', () => {
-    const r = parseCriteriaList(Array.from({ length: 40 }, (_, i) => `- c${i} ${'x'.repeat(600)}`).join('\n'));
+    const r = parseCriteriaList(
+      Array.from({ length: 40 }, (_, i) => `- c${i} ${'x'.repeat(600)}`).join('\n'),
+    );
     expect(r.items).toHaveLength(30);
     expect(r.total).toBe(40);
     expect(r.items[0]?.length).toBe(500);
@@ -110,7 +116,8 @@ describe('criteria parsing', () => {
   });
 
   it('parseCriteriaFromMarkdown reads only the acceptance criteria section', () => {
-    const body = '## Why\n- not this\n\n## Acceptance criteria\n- [ ] A\n- [ ] B\n\n## Notes\n- not this either';
+    const body =
+      '## Why\n- not this\n\n## Acceptance criteria\n- [ ] A\n- [ ] B\n\n## Notes\n- not this either';
     expect(parseCriteriaFromMarkdown(body).items).toEqual(['A', 'B']);
     expect(parseCriteriaFromMarkdown('**Definition of done**\n- C').items).toEqual(['C']);
     expect(parseCriteriaFromMarkdown('- no heading').items).toEqual([]);
@@ -158,7 +165,9 @@ describe('renderReviewBody', () => {
       summary: 's',
       assessment: { ...assessment, goal: 'description', workItem: null, criteria: [] },
     });
-    expect(body).toContain('No acceptance criteria were given; the review used the pull request description as the goal.');
+    expect(body).toContain(
+      'No acceptance criteria were given; the review used the pull request description as the goal.',
+    );
   });
 
   it('is exactly the summary without an assessment', () => {

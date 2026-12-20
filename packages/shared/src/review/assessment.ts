@@ -90,7 +90,10 @@ export function parseCriteriaList(text: string | null | undefined): { items: str
 const HEADING = /^\s*(?:#{1,6}\s+(.*?)\s*#*\s*|\*\*(.+?)\*\*:?\s*|__(.+?)__:?\s*)$/;
 
 /** The criteria under the first "Acceptance criteria" or "Definition of done" heading of a markdown body; none without one. */
-export function parseCriteriaFromMarkdown(body: string | null | undefined): { items: string[]; total: number } {
+export function parseCriteriaFromMarkdown(body: string | null | undefined): {
+  items: string[];
+  total: number;
+} {
   const lines = (body ?? '').replace(/\r\n?/g, '\n').split('\n');
   let start = -1;
   for (const [i, l] of lines.entries()) {
@@ -133,14 +136,20 @@ export function renderAssessment(a: ReviewAssessment | null | undefined): string
     );
   } else {
     for (const c of a.criteria)
-      out.push(`- ${STATUS_LABEL[c.status]}: ${c.id} ${oneLine(c.text, 300)}${c.evidence ? ` (${oneLine(c.evidence, 300)})` : ''}`);
+      out.push(
+        `- ${STATUS_LABEL[c.status]}: ${c.id} ${oneLine(c.text, 300)}${c.evidence ? ` (${oneLine(c.evidence, 300)})` : ''}`,
+      );
   }
 
   if (a.files.length > 0) {
     out.push('', '### Scope');
     const count = (r: FileRole) => a.files.filter((f) => f.role === r).length;
     const n = (k: number, what: string) => `${k} file${k === 1 ? '' : 's'} ${what}`;
-    const head = [n(count('needed'), 'needed'), `${count('supporting')} supporting`, `${count('unrelated')} unrelated`];
+    const head = [
+      n(count('needed'), 'needed'),
+      `${count('supporting')} supporting`,
+      `${count('unrelated')} unrelated`,
+    ];
     const un = count('unclassified');
     out.push(`${head.join(', ')}${un > 0 ? ` (${un} not classified)` : ''}.`);
     const listed = [
@@ -158,13 +167,16 @@ export function renderAssessment(a: ReviewAssessment | null | undefined): string
   if (a.leaner && note) {
     out.push('', '### Leaner version');
     const saved = a.leaner.linesSaved;
-    out.push(`${oneLine(note, 1000)}${saved !== null && saved > 0 ? ` (about ${saved} lines could go)` : ''}`);
+    out.push(
+      `${oneLine(note, 1000)}${saved !== null && saved > 0 ? ` (about ${saved} lines could go)` : ''}`,
+    );
   }
 
   if (a.tests.length > 0) {
     out.push('', '### Tests');
     const missing = a.tests.filter((t) => !t.covered);
-    if (missing.length === 0) out.push('Every changed behaviour has a test that would fail if it were reverted.');
+    if (missing.length === 0)
+      out.push('Every changed behaviour has a test that would fail if it were reverted.');
     else {
       out.push('Changed behaviour without a test that would fail if it were reverted:');
       for (const t of missing)
@@ -175,7 +187,11 @@ export function renderAssessment(a: ReviewAssessment | null | undefined): string
 }
 
 /** A posted finding's title label: `[kind · severity] title` (a missing kind reads as defect). */
-export function findingLabel(f: { kind?: FindingKind | null | undefined; severity: string; title: string }): string {
+export function findingLabel(f: {
+  kind?: FindingKind | null | undefined;
+  severity: string;
+  title: string;
+}): string {
   return `[${f.kind ?? 'defect'} · ${f.severity}] ${f.title}`;
 }
 
