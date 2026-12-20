@@ -59,6 +59,7 @@ import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../comman
 import { moveRepoToHost } from '../commands/local-repo.ts';
 import { mcpServerCandidates, setProjectMcpServers } from '../commands/mcp-servers.ts';
 import { postMergeRunsOf } from '../commands/post-merge-suites.ts';
+import { suiteJobsOf } from '../commands/suite-jobs.ts';
 import { setRepoPrOnly } from '../commands/pr-only.ts';
 import { isSpendOwner, prReviewQueue, setPrReviewDailyCap } from '../commands/pr-review-cap.ts';
 import {
@@ -532,6 +533,13 @@ export function projectRoutes(ctx: Ctx) {
       // the same visibility as the project detail
       await getProjectDetail(ctx, a.session.user.id, req.params.id);
       return postMergeRunsOf(ctx.pool, req.params.id);
+    });
+
+    // The latest regression suite jobs of the project: progress (batch n of m, counts) and the final summary.
+    app.get('/api/projects/:id/suite-runs', { schema: { params: IdParamsSchema } }, async (req) => {
+      const a = await requireOrg(ctx, req);
+      await getProjectDetail(ctx, a.session.user.id, req.params.id);
+      return suiteJobsOf(ctx.pool, req.params.id);
     });
 
     app.put(
