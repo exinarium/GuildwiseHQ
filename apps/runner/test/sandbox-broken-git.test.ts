@@ -35,6 +35,16 @@ describe('ensureSandbox repairs a broken .git at an agent folder root', () => {
     expect(existsSync(join(sb.scratch, moved as string, 'junk'))).toBe(true);
   });
 
+  it('leaves a scratch/.git as it is when the caller owns it (keepScratchGit), but still repairs home', async () => {
+    const { paths, sb } = await setup();
+    mkdirSync(join(sb.scratch, '.git', 'info'), { recursive: true });
+    mkdirSync(join(sb.home, '.git'));
+    await ensureSandbox(paths, A, 'A', null, undefined, { keepScratchGit: true });
+    expect(existsSync(join(sb.scratch, '.git', 'info'))).toBe(true);
+    expect(readdirSync(sb.scratch).some((n) => n.startsWith('.git.broken-'))).toBe(false);
+    expect(existsSync(join(sb.home, '.git'))).toBe(false);
+  });
+
   it('adds hooks to a repository that has HEAD and config but no hooks', async () => {
     const { paths, sb } = await setup();
     mkdirSync(join(sb.scratch, '.git'));

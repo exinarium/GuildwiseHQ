@@ -458,7 +458,11 @@ export class Approvals {
       command = localCommand(this.deps.cli, step.verb, step.args ?? []) ?? undefined;
       if (!command) return null;
     }
-    const hint = page ? ceilingStepHint(this.deps.windowPort?.()) : undefined;
+    const hint = !page
+      ? undefined
+      : step.kind === 'devops.ceiling'
+        ? ceilingStepHint(this.deps.windowPort?.())
+        : 'Nothing to run: check the folder on this computer.';
     const prev = this.steps.get(step.key);
     this.steps.set(step.key, {
       key: step.key,
