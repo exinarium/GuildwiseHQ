@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { boxRefusal } from '../src/devops/requests.ts';
 import type { ShiftIpcHandler } from '../src/ipc/server.ts';
@@ -22,6 +23,7 @@ function setup(on: boolean) {
   mkdirSync(paths.logs, { recursive: true });
   const state = { on };
   const handled: Array<{ method: string; orgId: string; requestId: string }> = [];
+  const requestDirs: Array<string | null | undefined> = [];
   const forwarded: string[] = [];
   const sup = new ShiftSupervisor({
     paths,
@@ -29,8 +31,9 @@ function setup(on: boolean) {
     ipc: new IpcServer(),
     maintenance: {
       allowed: (orgId: string) => state.on && orgId === ORG,
-      handle: async (s: { orgId: string; requestId: string }, method: string) => {
+      handle: async (s: { orgId: string; requestId: string; requestDir?: string | null }, method: string) => {
         handled.push({ method, orgId: s.orgId, requestId: s.requestId });
+        requestDirs.push(s.requestDir);
         return { ok: true, result: { handled: method } };
       },
     },
@@ -44,8 +47,10 @@ function setup(on: boolean) {
     isDevops?: boolean;
     mode?: 'box' | 'outside';
     orgId?: string;
+    sandboxRoot?: string;
   }): ShiftIpcHandler =>
     (sup as unknown as { handlerFor(s: unknown): ShiftIpcHandler }).handlerFor({
+      ...(o.sandboxRoot ? { sandbox: { root: o.sandboxRoot } } : {}),
       msg: {
         shiftId: SHIFT,
         kind: o.kind ?? 'devops',
@@ -56,7 +61,7 @@ function setup(on: boolean) {
       },
       devopsMode: o.mode,
     });
-  return { state, handled, forwarded, handler };
+  return { state, handled, requestDirs, forwarded, handler };
 }
 
 describe('maintenance dispatch', () => {
@@ -90,6 +95,14 @@ describe('maintenance dispatch', () => {
       });
     expect(t.handled[0]).toEqual({ method: VERBS[0], orgId: ORG, requestId: 'req-1' });
     expect(t.forwarded).toEqual([]);
+  });
+
+  it("passes the shift's request folder to the runner side (the benchmark output is copied there)", async () => {
+    const t = setup(true);
+    const method = MAINTENANCE_RPC.benchmarkStart;
+    await t.handler({ mode: 'box', sandboxRoot: '/sb' }).rpc({ method, params: {} });
+    await t.handler({ mode: 'box' }).rpc({ method, params: {} });
+    expect(t.requestDirs).toEqual([join('/sb', 'devops', 'req-1'), null]);
   });
 
   it('another organization, or a shift that is not DevOps, takes today path', async () => {

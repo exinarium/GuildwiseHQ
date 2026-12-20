@@ -3598,6 +3598,10 @@ export class ShiftSupervisor {
               orgId: s.msg.orgId,
               requestId: s.msg.devops?.requestId ?? '',
               remoteNormalized: s.msg.devops?.card?.remoteUrlNormalized ?? '',
+              requestDir:
+                s.sandbox && s.msg.devops?.requestId
+                  ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId)
+                  : null,
             },
             req.method,
             req.params ?? {},

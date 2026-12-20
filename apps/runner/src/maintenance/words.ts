@@ -20,8 +20,12 @@ export const MAINTENANCE_DEVOPS_WORDS = {
   stoppedRestart: 'stopped: the runner restarted',
   startNote: (o: { repo: string; commit: string; out: string; plan: string }) =>
     `Review benchmark started under the maintenance permission: ${o.repo} at ${o.commit.slice(0, 12)}. ${o.plan} Output folder: ${o.out}. Only merged code of the working branch runs here.`,
-  endNote: (o: { result: string; out: string; withheld: number }) =>
-    `Review benchmark ended under the maintenance permission: ${o.result}. Output folder: ${o.out}.${o.withheld ? ` ${o.withheld} files were withheld because they held a sign-in secret.` : ''}`,
+  endNote: (o: { result: string; out: string; withheld: number; copiedTo: string | null }) =>
+    `Review benchmark ended under the maintenance permission: ${o.result}. Output folder: ${o.out}.${
+      o.copiedTo
+        ? ` A copy of the output (report, result, run log, samples, staged files) is in your request folder: ${o.copiedTo}.`
+        : ' The output stays in the runner data folder only; no copy was made in a request folder.'
+    }${o.withheld ? ` ${o.withheld} files were withheld because they held a sign-in secret.` : ''}`,
 } as const;
 
 /** The DevOps note section, only for a shift whose organization has the permission on. */

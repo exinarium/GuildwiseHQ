@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -2776,7 +2777,13 @@ export class Runner {
         return [c.oauthToken, c.apiKey].filter((v): v is string => !!v);
       },
       home: homedir(),
-      requestDir: () => null,
+      pidCwd: (pid) => {
+        try {
+          return readlinkSync(`/proc/${pid}/cwd`);
+        } catch {
+          return null;
+        }
+      },
     });
     const points = new RestorePoints({
       policyDir: pdir,

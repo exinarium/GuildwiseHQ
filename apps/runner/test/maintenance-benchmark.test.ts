@@ -59,7 +59,13 @@ function setup(o: { on?: boolean } = {}) {
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
   const r = repos(root);
-  const state = { on: o.on ?? true };
+  const state = {
+    on: o.on ?? true,
+    prepOk: true,
+    preps: 0,
+    cwdOf: new Map<number, string>(),
+    requestDir: null as string | null,
+  };
   const logs: MaintenanceLogEvent[] = [];
   const notes: string[] = [];
   const spawned: Array<{ argv: string[]; cwd: string; env: Record<string, string> }> = [];
@@ -81,7 +87,10 @@ function setup(o: { on?: boolean } = {}) {
         return { code: 1, stdout: '' };
       }
     },
-    prepare: async () => ({ ok: true, note: '' }),
+    prepare: async () => {
+      state.preps++;
+      return state.prepOk ? { ok: true, note: '' } : { ok: false, note: 'install failed' };
+    },
     spawn: (argv, so) => {
       spawned.push({ argv, ...so });
       const c = new FakeChild();
@@ -96,11 +105,18 @@ function setup(o: { on?: boolean } = {}) {
     pnpm: () => '/opt/verified/bin/pnpm',
     secretValues: () => [SECRET],
     home: '/home/runner',
-    requestDir: () => null,
+    pidCwd: (pid) => state.cwdOf.get(pid) ?? null,
     setTimer: () => ({ unref: () => {} }),
   });
   const start = (params: Record<string, unknown>, orgId = ORG) =>
-    svc.start({ orgId, shiftId: SHIFT, requestId: 'req', remoteNormalized: 'example.com/acme/app', params });
+    svc.start({
+      orgId,
+      shiftId: SHIFT,
+      requestId: 'req',
+      remoteNormalized: 'example.com/acme/app',
+      requestDir: state.requestDir,
+      params,
+    });
   return { root, dataDir, r, state, logs, notes, spawned, kills, children, svc, start };
 }
 
@@ -251,6 +267,113 @@ describe('review benchmark with the main sign-in', () => {
       state: 'stopped',
       result: MAINTENANCE_DEVOPS_WORDS.stoppedRestart,
     });
+  });
+
+  it('at start, a saved pid now used by an unrelated process is never killed', async () => {
+    const t = setup();
+    await t.start({ model: ['sonnet'] });
+    const killed: Array<[number, string]> = [];
+    const d = (t.svc as unknown as { d: object }).d;
+    // the pid now belongs to a process in another folder
+    t.state.cwdOf.set(4242, '/home/someone/project');
+    new BenchmarkService({ ...d, kill: (p: number, s: string) => killed.push([p, s]) } as never).markStale();
+    expect(killed).toEqual([]);
+    // no process with that pid at all
+    const t2 = setup();
+    await t2.start({ model: ['sonnet'] });
+    const d2 = (t2.svc as unknown as { d: object }).d;
+    new BenchmarkService({ ...d2, kill: (p: number, s: string) => killed.push([p, s]) } as never).markStale();
+    expect(killed).toEqual([]);
+    expect(new BenchmarkService({ ...d2, kill: () => {} } as never).jobs()[0]?.state).toBe('stopped');
+  });
+
+  it('at start, a harness still running in its worktree is killed with its process group', async () => {
+    const t = setup();
+    await t.start({ model: ['sonnet'] });
+    const killed: Array<[number, string]> = [];
+    t.state.cwdOf.set(4242, join(t.dataDir, 'maintenance', 'benchmark', 'by-commit', t.r.main));
+    const d = (t.svc as unknown as { d: object }).d;
+    const again = new BenchmarkService({
+      ...d,
+      kill: (p: number, s: string) => killed.push([p, s]),
+    } as never);
+    again.markStale();
+    expect(killed).toEqual([[4242, 'SIGKILL']]);
+    expect(again.jobs()[0]?.state).toBe('stopped');
+  });
+
+  it('a worktree whose install failed is removed, and the next start makes and installs it again', async () => {
+    const t = setup();
+    const wt = join(t.dataDir, 'maintenance', 'benchmark', 'by-commit', t.r.main);
+    t.state.prepOk = false;
+    const res = await t.start({ model: ['sonnet'] });
+    expect(res).toEqual({ ok: false, error: 'the dependencies could not be installed: install failed' });
+    expect(t.spawned).toEqual([]);
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(`${wt}.ready`)).toBe(false);
+    expect(git(t.r.clone, 'worktree', 'list')).not.toContain(wt);
+    t.state.prepOk = true;
+    expect((await t.start({ model: ['sonnet'] })).ok).toBe(true);
+    expect(t.state.preps).toBe(2);
+    expect(existsSync(`${wt}.ready`)).toBe(true);
+    expect(t.spawned[0]?.cwd).toBe(wt);
+  });
+
+  it('a worktree left without its ready mark (the runner stopped during the install) is installed again', async () => {
+    const t = setup();
+    const wt = join(t.dataDir, 'maintenance', 'benchmark', 'by-commit', t.r.main);
+    mkdirSync(join(t.dataDir, 'maintenance', 'benchmark', 'by-commit'), { recursive: true });
+    git(t.r.clone, 'worktree', 'add', '--detach', wt, t.r.main);
+    expect((await t.start({ model: ['sonnet'] })).ok).toBe(true);
+    expect(t.state.preps).toBe(1);
+    expect(existsSync(`${wt}.ready`)).toBe(true);
+    // a ready worktree is reused without a new install
+    const child = t.children[0] as FakeChild;
+    child.emit('exit', 0, null);
+    await t.svc.idle();
+    expect((await t.start({ model: ['sonnet'] })).ok).toBe(true);
+    expect(t.state.preps).toBe(1);
+  });
+
+  it('copies the scanned output into the request folder and names it on the card', async () => {
+    const t = setup();
+    const reqDir = join(t.root, 'sandbox', 'devops', 'req');
+    mkdirSync(reqDir, { recursive: true });
+    t.state.requestDir = reqDir;
+    const res = await t.start({ model: ['sonnet'], samples: 1, cases: 'edge-01' });
+    const { out, runId } = (res as { result: { out: string; runId: string } }).result;
+    writeFileSync(join(out, 'report.md'), '# report');
+    writeFileSync(join(out, 'result.json'), '{"meta":{}}');
+    mkdirSync(join(out, 'samples', 'a'), { recursive: true });
+    writeFileSync(join(out, 'samples', 'a', 'events.jsonl'), `{"t":"${SECRET}"}`);
+    (t.children[0] as FakeChild).emit('exit', 0, null);
+    await t.svc.idle();
+    const copy = join(reqDir, `benchmark-${runId}`);
+    expect(readFileSync(join(copy, 'report.md'), 'utf8')).toBe('# report');
+    expect(existsSync(join(copy, 'result.json'))).toBe(true);
+    expect(existsSync(join(copy, 'samples', 'a', 'events.jsonl'))).toBe(false);
+    expect(readFileSync(join(copy, 'samples', 'a', 'events.jsonl.withheld.txt'), 'utf8')).toBe(WITHHELD_TEXT);
+    // the original stays in the data dir; the staging folder is gone
+    expect(readFileSync(join(out, 'report.md'), 'utf8')).toBe('# report');
+    expect(existsSync(join(t.dataDir, 'maintenance', 'benchmark', runId, 'share'))).toBe(false);
+    expect(t.notes.at(-1)).toContain(
+      `A copy of the output (report, result, run log, samples, staged files) is in your request folder: ${copy}.`,
+    );
+    expect(t.logs.at(-1)?.text).toContain(`copied to ${copy}`);
+    const st = await t.svc.status({ orgId: ORG, shiftId: SHIFT, params: { runId } });
+    expect(st).toMatchObject({ ok: true, result: { copiedTo: copy } });
+  });
+
+  it('without a request folder, the end note says the output stays in the data folder', async () => {
+    const t = setup();
+    t.state.requestDir = join(t.root, 'gone');
+    const res = await t.start({ model: ['sonnet'] });
+    const { out } = (res as { result: { out: string } }).result;
+    (t.children[0] as FakeChild).emit('exit', 0, null);
+    await t.svc.idle();
+    expect(t.notes.at(-1)).toContain(`Output folder: ${out}.`);
+    expect(t.notes.at(-1)).toContain('The output stays in the runner data folder only');
+    expect(existsSync(join(t.root, 'gone'))).toBe(false);
   });
 });
 

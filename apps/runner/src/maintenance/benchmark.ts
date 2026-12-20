@@ -3,9 +3,12 @@ import {
   appendFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -52,6 +55,10 @@ export interface BenchmarkJob {
   exit: number | null;
   result?: string;
   withheld?: number;
+  /** The starting shift's request folder (the copy target at the end). */
+  requestDir?: string | null;
+  /** Where the output was copied for the shift (absent: it stays in the data dir only). */
+  copiedTo?: string;
 }
 
 export interface ChildLike {
@@ -83,8 +90,8 @@ export interface BenchmarkDeps {
   /** The sign-in values, read in the runner's process for the scan only (never written). */
   secretValues: () => string[];
   home: string;
-  /** The request folder of a DevOps request (null: gone). */
-  requestDir: (requestId: string) => string | null;
+  /** The working folder of a live process (null: gone, or not readable on this platform). */
+  pidCwd: (pid: number) => string | null;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => { unref?: () => void };
 }
@@ -94,6 +101,8 @@ export interface StartInput {
   shiftId: string;
   requestId: string;
   remoteNormalized: string;
+  /** The starting shift's request folder: the output is copied there at the end (null: none). */
+  requestDir?: string | null;
   params: Record<string, unknown>;
 }
 
@@ -203,11 +212,14 @@ export class BenchmarkService {
     renameSync(tmp, this.registry);
   }
 
-  /** On runner start: a job left `running` by an earlier runner is stopped (its process is gone or no longer watched). */
+  /**
+   * On runner start: a job left `running` by an earlier runner is marked stopped. Its process group is killed only when
+   * the saved pid still runs in that job's worktree, so a reused pid of an unrelated process is never hit.
+   */
   markStale(): void {
     for (const j of this.jobs()) {
       if (j.state !== 'running') continue;
-      if (j.pid) {
+      if (j.pid && this.isHarness(j)) {
         try {
           this.d.kill(j.pid, 'SIGKILL');
         } catch {
@@ -217,6 +229,19 @@ export class BenchmarkService {
       const done = { ...j, state: 'stopped' as const, result: W.stoppedRestart };
       this.save(done);
       this.d.log({ ...this.who(done), decision: 'allowed', text: this.endText(done) });
+    }
+  }
+
+  private isHarness(j: BenchmarkJob): boolean {
+    if (!j.pid || !COMMIT_RE.test(j.commit)) return false;
+    const cwd = this.d.pidCwd(j.pid);
+    if (cwd === null) return false;
+    const want = join(this.root, 'by-commit', j.commit);
+    if (cwd === want) return true;
+    try {
+      return cwd === realpathSync(want);
+    } catch {
+      return false;
     }
   }
 
@@ -234,7 +259,7 @@ export class BenchmarkService {
   }
 
   private endText(j: BenchmarkJob): string {
-    return `Review benchmark finished under the maintenance permission: ${j.repo} at ${j.commit.slice(0, 12)}, model ${j.models.join(', ')}, ${j.samples} samples, output ${j.out}, result ${j.result ?? j.state}; ${j.withheld ?? 0} files withheld`;
+    return `Review benchmark finished under the maintenance permission: ${j.repo} at ${j.commit.slice(0, 12)}, model ${j.models.join(', ')}, ${j.samples} samples, output ${j.out}, result ${j.result ?? j.state}; ${j.withheld ?? 0} files withheld${j.copiedTo ? `; copied to ${j.copiedTo}` : ''}`;
   }
 
   async start(i: StartInput): Promise<Answer> {
@@ -264,14 +289,26 @@ export class BenchmarkService {
       const has = await this.d.git(clone, ['cat-file', '-e', `${commit}:${f}`]);
       if (has.code !== 0) return this.refuse(i, `this commit has no review benchmark (${f} is missing)`);
     }
-    // a worktree per commit, in a runner folder no box can write; the smoke and full runs share one install
+    // a worktree per commit, in a runner folder no box can write; the smoke and full runs share one install. It is
+    // reused only once its install finished (the ready mark beside it); a worktree whose install failed is removed, and
+    // one left without the mark (a runner that stopped in between) gets its install run again.
     const worktree = join(this.root, 'by-commit', commit);
-    if (!existsSync(worktree)) {
-      mkdirSync(join(this.root, 'by-commit'), { recursive: true, mode: 0o700 });
-      const added = await this.d.git(clone, ['worktree', 'add', '--detach', worktree, commit]);
-      if (added.code !== 0) return this.refuse(i, 'the runner could not make a worktree of this commit');
+    const ready = `${worktree}.ready`;
+    if (!existsSync(worktree)) rmSync(ready, { force: true });
+    if (!existsSync(ready)) {
+      if (!existsSync(worktree)) {
+        mkdirSync(join(this.root, 'by-commit'), { recursive: true, mode: 0o700 });
+        const added = await this.d.git(clone, ['worktree', 'add', '--detach', worktree, commit]);
+        if (added.code !== 0) return this.refuse(i, 'the runner could not make a worktree of this commit');
+      }
       const prep = await this.d.prepare(worktree);
-      if (!prep.ok) return this.refuse(i, `the dependencies could not be installed: ${prep.note}`);
+      if (!prep.ok) {
+        await this.d.git(clone, ['worktree', 'remove', '--force', worktree]);
+        rmSync(worktree, { recursive: true, force: true });
+        await this.d.git(clone, ['worktree', 'prune']);
+        return this.refuse(i, `the dependencies could not be installed: ${prep.note}`);
+      }
+      writeFileSync(ready, `${new Date(this.now()).toISOString()}\n`, { mode: 0o600 });
     }
     // the permission is read again right before the start (a switch-off during the preparation counts)
     if (!this.d.allowed(i.orgId, KIND))
@@ -303,6 +340,7 @@ export class BenchmarkService {
       pid: null,
       state: 'running',
       exit: null,
+      requestDir: i.requestDir ?? null,
     };
     let child: ChildLike;
     try {
@@ -406,19 +444,45 @@ export class BenchmarkService {
       withheld = [];
     }
     job.withheld = withheld.length;
-    const reqDir = job.requestId ? this.d.requestDir(job.requestId) : null;
-    if (reqDir)
-      try {
-        cpSync(job.out, join(reqDir, `benchmark-${job.runId}`), { recursive: true, verbatimSymlinks: true });
-      } catch {
-        // the original stays in the data dir
-      }
+    const copied = this.copyForShift(job);
+    if (copied) job.copiedTo = copied;
     this.live = null;
     this.save(job);
     this.d.log({ ...this.who(job), decision: 'allowed', text: this.endText(job) });
     await this.d
-      .note(job.shiftId, W.endNote({ result: job.result ?? job.state, out: job.out, withheld: job.withheld }))
+      .note(
+        job.shiftId,
+        W.endNote({
+          result: job.result ?? job.state,
+          out: job.out,
+          withheld: job.withheld,
+          copiedTo: job.copiedTo ?? null,
+        }),
+      )
       .catch(() => {});
+  }
+
+  /**
+   * After the scan: the output is copied into the starting shift's request folder, so the shift can read the report and
+   * quote it on the card. The copy is made in the run's own folder (no box can write it) and then moved in by one rename,
+   * so nothing the shift placed in its folder can redirect the write. Null: no folder (the request ended) or the copy
+   * failed; the original always stays in the data dir.
+   */
+  private copyForShift(job: BenchmarkJob): string | null {
+    const reqDir = job.requestDir;
+    if (!reqDir) return null;
+    const stage = join(this.root, job.runId, 'share');
+    try {
+      if (!lstatSync(reqDir).isDirectory()) return null;
+      rmSync(stage, { recursive: true, force: true });
+      cpSync(job.out, stage, { recursive: true, verbatimSymlinks: true });
+      const to = join(reqDir, `benchmark-${job.runId}`);
+      renameSync(stage, to);
+      return to;
+    } catch {
+      rmSync(stage, { recursive: true, force: true });
+      return null;
+    }
   }
 
   /** The staged index of the run's set, next to the output (the staged folders stay unreadable to agents). */
@@ -465,6 +529,7 @@ export class BenchmarkService {
       result: job.result ?? null,
       out: job.out,
       withheld: job.withheld ?? 0,
+      copiedTo: job.copiedTo ?? null,
       tail: tail.map((l) => redactSecrets(l)),
     });
   }

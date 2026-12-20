@@ -18,6 +18,8 @@ export interface MaintenanceShift {
   requestId: string;
   /** The request card's repository (normalized remote). */
   remoteNormalized: string;
+  /** The shift's request folder, where the benchmark output is copied at its end (null: none). */
+  requestDir?: string | null;
 }
 
 export interface MaintenanceServiceDeps {
@@ -63,6 +65,7 @@ export class MaintenanceService {
           shiftId: s.shiftId,
           requestId: s.requestId,
           remoteNormalized: s.remoteNormalized,
+          requestDir: s.requestDir ?? null,
           params,
         });
       case MAINTENANCE_RPC.benchmarkStatus:
