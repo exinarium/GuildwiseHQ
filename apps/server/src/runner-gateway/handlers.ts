@@ -57,6 +57,7 @@ import {
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { docFileBeginRpc, failDocumentUpload } from '../commands/document-filing.ts';
+import { maintenanceVaultFileBegin } from '../commands/maintenance-documents.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
 import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
@@ -2096,6 +2097,9 @@ export class RunnerHandlers {
         return reply(...(await platformTriageRpc(ctx, shift, msg.params)));
       // `aom doc file`: a shift that works a card files a document (any stage); it waits for approval.
       if (msg.method === 'doc.file.begin') return reply(...(await docFileBeginRpc(ctx, shift, msg.params)));
+      // `aom maintenance vault-file`: DevOps under the maintenance permission puts a document at a fixed vault path.
+      if (msg.method === 'maintenance.vault_file.begin')
+        return reply(...(await maintenanceVaultFileBegin(ctx, shift, msg.params)));
       if (msg.method === 'card.attachments' || msg.method === 'card.attach.begin')
         return reply(...(await attachmentRpc(ctx, shift, msg.method, msg.params)));
       // Delivery recipes: `aom deploy run|trial|status`, `aom recipe save` (the CEO's verb, or DevOps in a recipe request).

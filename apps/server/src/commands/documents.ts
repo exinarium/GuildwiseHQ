@@ -456,7 +456,7 @@ export interface StoreOptions {
   /** `approved`: published at once (owner upload, adoption); `in_review`: waits for a person's approval. */
   target: 'approved' | 'in_review';
   note: string;
-  origin?: 'agent' | 'adopted';
+  origin?: 'agent' | 'adopted' | 'maintenance';
   filedBy?: { kind: 'agent'; agentId: string; agentName: string; shiftId: string | null };
   card?: { id: string; ref: string };
   approval?: 'awaiting';
@@ -850,7 +850,14 @@ export type PublishResult =
  * `<project folder>/docs/<slug>.md` in the project's vault (else the organization vault), or `org/docs/<slug>.md` for an
  * organization document. With no vault or no workstation the document stays `pending` and is retried.
  */
-export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishResult> {
+export async function publishDocument(
+  ctx: Ctx,
+  docId: string,
+  o: {
+    /** The workstation that should write it (the maintenance permission writes on the computer that asked). */
+    preferWorkstationId?: string;
+  } = {},
+): Promise<PublishResult> {
   const d = await one(ctx.pool, 'SELECT * FROM documents WHERE id=$1', [docId]);
   if (
     !d ||
@@ -888,7 +895,7 @@ export async function publishDocument(ctx: Ctx, docId: string): Promise<PublishR
   );
   const path = paths.path;
   // An uploaded file goes first (same workstation, FIFO), then the sidecar that points at it.
-  const target = await vaultWriteTarget(ctx.pool, vaultId);
+  const target = await vaultWriteTarget(ctx.pool, vaultId, o.preferWorkstationId);
   if ('reason' in target) return { queued: false, reason: 'no_workstation' };
   let file: { path: string; name: string } | undefined;
   if (d.file_name && paths.filePath && paths.fileRel) {

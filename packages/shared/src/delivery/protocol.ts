@@ -350,11 +350,17 @@ export const DeployStatusParamsSchema = z.object({
 });
 /** `recipe.save` is two server calls: `begin` names the vault, `done` reports what the workstation wrote. */
 export const RecipeSaveParamsSchema = z.discriminatedUnion('phase', [
-  z.object({ phase: z.literal('begin'), project: z.string().min(2).max(10) }),
+  z.object({
+    phase: z.literal('begin'),
+    project: z.string().min(2).max(10),
+    /** Set by the runner (never the agent) when this computer has the maintenance permission on. */
+    maintenance: z.literal(true).optional(),
+  }),
   z.object({
     phase: z.literal('done'),
     project: z.string().min(2).max(10),
     inspected: RecipeInspectResultSchema,
+    maintenance: z.literal(true).optional(),
   }),
 ]);
 

@@ -340,6 +340,9 @@ export const RpcMethodSchema = z.enum([
   /** `aom doc file`: a shift files a document (answered by the runner, which asks the server for an upload ticket). */
   'doc.file',
   'doc.file.begin',
+  /** `aom maintenance vault-file` (DevOps, under the maintenance permission): answered by the runner, which asks the server. */
+  'maintenance.vault_file',
+  'maintenance.vault_file.begin',
   /** `aom ceo act file-doc`: the CEO files a document (answered by the runner: it reads the file, then `ceo` ops). */
   'ceo.file_doc',
   /** The DevOps engineer of a `run` request starts and checks the services of its environment; answered by the runner itself. */

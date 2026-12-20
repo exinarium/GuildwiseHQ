@@ -598,7 +598,11 @@ export async function chooseVaultWriteTarget(
 export type VaultWriteTarget = { workstationId: string; push: boolean } | { reason: string };
 
 /** Where a write to the vault goes: the one workstation of a local vault, else the chosen connected workstation. */
-export async function vaultWriteTarget(db: Queryable, vaultId: string): Promise<VaultWriteTarget> {
+export async function vaultWriteTarget(
+  db: Queryable,
+  vaultId: string,
+  preferWorkstationId?: string,
+): Promise<VaultWriteTarget> {
   const vault = await one(
     db,
     'SELECT id, org_id, project_id, storage, local_workstation_id FROM vaults WHERE id=$1',
@@ -609,6 +613,15 @@ export async function vaultWriteTarget(db: Queryable, vaultId: string): Promise<
     // A local vault exists on one workstation only: the write goes there (queued until it connects).
     if (!vault.local_workstation_id) return { reason: 'no_workstation' };
     return { workstationId: vault.local_workstation_id, push: false };
+  }
+  if (preferWorkstationId) {
+    // the preferred workstation, when it is active and in the vault's audience
+    const audience = await vaultAudience(db, vault as never);
+    const ok = await one(db, `SELECT 1 AS x FROM workstations WHERE id=$1 AND user_id = ANY($2::uuid[]) AND status='active'`, [
+      preferWorkstationId,
+      audience,
+    ]);
+    if (ok) return { workstationId: preferWorkstationId, push: true };
   }
   const workstationId = await chooseVaultWriteTarget(db, vault as never);
   if (!workstationId) return { reason: 'no_workstation' };
