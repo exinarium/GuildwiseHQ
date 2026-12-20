@@ -122,8 +122,8 @@
   {
     "kind": "role",
     "key": "tester",
-    "version": 18,
-    "sha256": "9e6bd098018c30464f336e2174e701d9c19a858a6ac4e7c03b7a2de6d00c8e90"
+    "version": 17,
+    "sha256": "37e2f3affd4dc1c1ce6f4b1657588b96c69a646e3342c3896f4cb1a678d267f1"
   },
   {
     "kind": "role",
