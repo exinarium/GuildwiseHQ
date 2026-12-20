@@ -2,7 +2,7 @@
 
 Date: 2026-12-20. Status: **design**, checked by the architect (section 14). The owner's approval is not needed. Build cards API-2 to API-6 start from this document (section 13).
 
-**Names.** A name marked **(new)** does not exist yet. Every other code name was checked in this repository on 2026-12-20.
+**Names.** A name marked **(new)** does not exist yet. Every other code name was checked in this repository on 2026-12-20, except that the first version wrongly listed `users.kind` as new: it exists and is widened (section 3.3).
 
 ## 0. The question
 
@@ -25,7 +25,7 @@ It must also be a thin layer over the server commands that already exist, not a 
 | D4 | **Events: both** signed webhooks and a resumable stream (Server-Sent Events), plus a replay list. All three read the same source: the event store's global `seq` | Webhooks suit servers with a public address. Tools behind NAT, command-line tools and a phone app cannot receive webhooks, so they use the stream. With one source and one mapper, "both" is not two implementations. `seq` gives ordering and resume for free |
 | D5 | Webhook signature: **reuse** `signWebhook` (`commands/schedule-delivery.ts`). That is `sha256=` + hex HMAC-SHA256 of `<timestamp>.<body>` in `X-Guildwise-Signature`. The SSRF checks are reused too (`assertWebhookUrl`, `assertResolvesPublic`) | Receivers of automation webhooks already verify this scheme. The edge already removes this header from its logs |
 | D6 | Ada chat through a key is a **wake with `untrusted: true`** (`enqueueWake`, `ceo/gateway.ts` origin `wake`). It is never an owner turn | `evaluatePolicy` already handles untrusted wakes: owner-reserved actions become a recommendation, `HARD_NEVER` is denied, and staffing and deploy actions are only recommended. The owner's inline confirmations stay with his own session |
-| D7 | A test deploy goes through **`requestDeployRun`** with a new requester kind `operator` (new). The API refuses every production target before the call. `releaseDecision` then decides as it does for the CEO path: a run waits for the owner unless the recipe says `auto` | The key asks for a deploy. Whether it is released stays with the recipe and the owner |
+| D7 | A test deploy goes through **`requestDeployRun`** with a new requester kind `operator` (new). The API refuses every production target before the call. `releaseDecision` then decides: a run waits for the owner unless the recipe says `auto` on a non-production environment; for an operator requester on production it always waits for the owner (new rule, API-4) | The key asks for a deploy. Whether it is released stays with the recipe and the owner |
 | D8 | One operation table **`PUBLIC_API_OPERATIONS`** (new, `packages/shared/src/public-api/operations.ts`) is the single source for route registration, the scope check, the rate class, the idempotency rule and the OpenAPI file | The scope map, the server and the documentation cannot drift. A unit test compares the registered routes with the table |
 | D9 | No Guildwise Cloud change is needed for 2.0. One optional Cloud hardening card is suggested for the backlog (section 11) | The Cloud edge already sends `/api/v1/*` to the app and already removes `Authorization` and `X-Guildwise-Signature` from its logs |
 
@@ -41,7 +41,10 @@ It must also be a thin layer over the server commands that already exist, not a 
 ### 3.1 Data model (new, migration in API-2)
 
 ```sql
-ALTER TABLE users ADD COLUMN kind text NOT NULL DEFAULT 'person' CHECK (kind IN ('person','operator'));
+-- users.kind already exists (migrations/1310_organizations.sql: DEFAULT 'user', CHECK kind IN ('user','super_admin')).
+-- API-2 only widens the CHECK constraint (drop and re-add); the default and the existing rows stay.
+ALTER TABLE users DROP CONSTRAINT <existing kind check name>;
+ALTER TABLE users ADD CONSTRAINT users_kind_check CHECK (kind IN ('user','super_admin','operator'));
 
 CREATE TABLE org_api_keys (
   id               uuid PRIMARY KEY,
@@ -94,6 +97,7 @@ Retention: `org_api_log` keeps 400 days. The existing hygiene sweep deletes olde
 ### 3.3 The operator user (new)
 
 - Created in the same transaction as the key. `display_name` = `<key name> (API key)`. The email is the synthetic `key-<keyId>@operators.invalid`, which satisfies the unique index and can never receive mail. The password hash column holds a fixed marker that no real hash can match.
+- `users.kind` is an existing column (`'user' | 'super_admin'`, read in `auth/guards.ts`, `auth/sessions.ts`, `browser-gateway/visibility.ts`, `queries/me.ts` and typed in `packages/shared/src/authz/index.ts`). API-2 adds the value `'operator'`: it widens the CHECK constraint and the shared type to `'user' | 'super_admin' | 'operator'`. All existing `super_admin` checks stay as they are; an operator is never a super admin.
 - `users.kind = 'operator'` is refused, without saying why, by: sign-in (password, passkey, magic links), password reset, invitations, passkey registration (`commands/passkeys.ts`), 2FA setup, device pairing and `createSession`. A unit test calls each one with an operator user.
 - Organization membership role: **`member`**, always. The API never offers an operation that changes it. `orgRoleOf` therefore never returns owner or admin for a key, so every `requireOwner`, `isOrgManager` and `role !== 'owner'` check in a command refuses it.
 - Event actor: `{ kind: 'user', id: operatorUserId }` (the existing `ActorKind`, no new kind). The web shows a small "API key" badge next to names of users with `kind = 'operator'`. A new actor kind would touch every visibility path for nothing.
@@ -223,7 +227,7 @@ A table-driven unit test (API-2) runs `keyMayCloseDeskItem` for **every** sub-ki
 
 - (a) every passkey-level sub-kind is refused;
 - (b) every sub-kind with a reserved key is refused, also when that key is in `delegated`;
-- (c) `recipe_approval`, grant, step-up and plan sub-kinds are refused;
+- (c) `recipe_approval`, grant, step-up and plan sub-kinds are refused. Note: the Desk sub-kind `recipe_approval` is a passkey-level grant, so the gate returns `security_approval` for it (details.reason), not `recipe_approval`; `recipe_approval` is returned for the recipe routes and `KEY_NEVER_SUBKINDS` fallbacks. The matrix and the E2E test expect `security_approval` there;
 - (d) only environment sub-kinds pass with `desk:answer:environment`.
 
 A route test (API-4) proves the route calls the gate before the command, using a spy command that must never be reached. The end-to-end test (API-6) does it over HTTP (section 13).
@@ -445,7 +449,7 @@ Reads that return text written by others (card fields, thread, Desk bodies) retu
 | Link | POST `/backlog/{itemId}/links` | `{ cardId }` | `BacklogItem` | `backlog:write` | `backlog_item_not_found`, `card_not_found`, `other_project` | `linkBacklogItemsIn` (`commands/backlog.ts`) |
 | Unlink | DELETE `/backlog/{itemId}/links/{cardId}` | – | `BacklogItem` | `backlog:write` | same | `unlinkBacklogItemsIn` |
 | Regression run | POST `/projects/{projectId}/regression-runs` | `{ platform }` (`RegressionRequestSchema`) | 201 `{ cards: CardSummary[] }` | `regression:run` | `project_not_found`, `project_archived` | `requestRegression` (`commands/regression.ts`) + `dispatcher.trigger()` |
-| Test deploy | POST `/projects/{projectId}/test-deploys` | `{ env, commit? }` | 202 `{ run: DeployRun }`; `run.status` is `waiting_release` when the recipe has the owner or Ada release it | `deploy:test` | `env_not_found`, `never_by_key` (`production`), `no_recipe`, and the refusals of `requestDeployRun` | `requestDeployRun` (`delivery/runs.ts`) with `requester: { kind: 'operator' (new), id: keyId, name: keyName, provenance: 'api_key', untrusted: true }`. `releaseDecision` gains no rule: `operator` falls through to `releasedBy`, as `trigger` does, and is never `owner`/`admin` |
+| Test deploy | POST `/projects/{projectId}/test-deploys` | `{ env, commit? }` | 202 `{ run: DeployRun }`; `run.status` is `waiting_release` when the recipe has the owner or Ada release it | `deploy:test` | `env_not_found`, `never_by_key` (`production`), `no_recipe`, and the refusals of `requestDeployRun` | `requestDeployRun` (`delivery/runs.ts`) with `requester: { kind: 'operator' (new), id: keyId, name: keyName, provenance: 'api_key', untrusted: true }`. `releaseDecision` (`delivery/runs.ts`) releases an auto environment for any non-CEO requester, production included, so API-4 adds defence in depth: an `operator` requester on production always waits for the owner, with a unit test. The route-level refusal is then not the only guard |
 | Chat with Ada / ask her to act | POST `/ada/messages` | `{ text (1..4000), intent: 'chat' \| 'act', subject?: { cardId? , projectId? } }` | 202 `{ messageId, threadId, wakeQueued }` | `ada:chat` | `ada_off`, `ada_paused` (the message is kept and the wake queued for later) | The message is posted in the key's own Ada thread (created on first use with the same helper as `newCeoChatThread`, `ceo/home.ts`, owned by the operator user). Then `enqueueWake(db, orgId, { reason: 'operator_message' (new), subjectKind: 'api_key', subjectId: keyId, untrusted: true, … })`. Ada works it as a **wake** (`ceoCallContext` origin `wake`, `untrusted: true`), and every action goes through `evaluatePolicy` and the action gate. At the end of the wake, her `done` summary is posted in the key's thread as her reply (`ada.message`) |
 
 ## 9. Reuse and migration: blog keys
