@@ -1,4 +1,4 @@
-import type { DeskItemDto } from '@aom/shared';
+import { choiceLabel, type DeskItemDto } from '@aom/shared';
 import { Bot } from 'lucide-react';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { Reword } from '../../components/Reword.tsx';
@@ -23,6 +23,8 @@ function CeoAnsweredBody({ item, actionId }: { item: DeskItemDto; actionId: stri
   const owner = useActiveOrgRole() === 'owner';
   const c = item.ceo;
   if (!c) return null;
+  // An item Ada only annotated is still open: it waits for a person, so it was not "answered".
+  const open = item.status === 'open';
   return (
     <div
       className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-control border border-brand/25 bg-brand-soft p-3 text-sm text-brand-soft-fg"
@@ -30,11 +32,11 @@ function CeoAnsweredBody({ item, actionId }: { item: DeskItemDto; actionId: stri
     >
       <Bot aria-hidden="true" className="size-4 shrink-0" />
       <p className="min-w-0 flex-1">
-        Answered by {ceoName(item)}
+        {open ? `${ceoName(item)}'s note` : `Answered by ${ceoName(item)}`}
         {c.reason ? `: ${c.reason}` : ''}
         {c.confidence !== null && ` (confidence ${pct(c.confidence)})`}
       </p>
-      {c.undoable && owner && (
+      {!open && c.undoable && owner && (
         <UndoButton actionId={actionId} what="The answer is withdrawn and the item reopens" />
       )}
     </div>
@@ -54,7 +56,8 @@ export function CeoRecommendation({
 }) {
   const r = item.ceo?.recommendation;
   if (!r) return null;
-  const option = item.options.find((o) => o.id === r.option)?.label;
+  const option =
+    item.options.find((o) => o.id === r.option)?.label ?? choiceLabel(item.subkind, r.choice) ?? undefined;
   return (
     <div
       className="mt-3 rounded-control border border-brand/25 bg-brand-soft p-3 text-sm text-brand-soft-fg"

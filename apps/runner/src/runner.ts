@@ -1382,6 +1382,8 @@ export class Runner {
           match: ['folder', folder],
           shiftId,
         }),
+      onScratchGitContent: (agentId, path, summary) =>
+        this.approvals.needStep({ key: `scratch.git:${agentId}:${path}`, kind: 'scratch.git', summary }),
       toolchainWrite: () => this.toolchainWrite(),
       dockerGate: () => {
         const p = this.authority.policy();

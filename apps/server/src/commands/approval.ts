@@ -27,6 +27,7 @@ import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard } from '../authz/scope.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { onOwnerDecided } from '../ceo/learning.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -379,6 +380,7 @@ async function decide(
   viewedSha?: string,
   proof?: PasskeyProof,
 ): Promise<'stale' | undefined> {
+  let recommended: Row | undefined;
   const stale = await withAppendTx(ctx.pool, async (tx): Promise<'stale' | undefined> => {
     const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef);
     // lean team: the review is for one commit; when the code moved since, the owner's approval cannot stand in for it.
@@ -440,9 +442,11 @@ async function decide(
     const scope = projectScope(card.org_id, card.project_id);
     const who = await nameOf(tx, user.id);
     const toLabel = getStage(def.definition, toStage)?.label ?? toStage;
-    const deskOpen = ap.deskItemId
-      ? (await one(tx, 'SELECT status FROM desk_items WHERE id=$1', [ap.deskItemId]))?.status === 'open'
-      : false;
+    const deskRow = ap.deskItemId
+      ? await one(tx, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId])
+      : undefined;
+    const deskOpen = deskRow?.status === 'open';
+    if (deskOpen && deskRow?.ceo_recommendation) recommended = deskRow;
     await ctx.store.append(
       [
         ...(passkeyApproval && proof ? passkeyApprovedEvents(user.id, passkeyItem as Row, proof) : []),
@@ -515,6 +519,14 @@ async function decide(
     );
     return undefined;
   });
+  if (!stale && recommended)
+    await onOwnerDecided(
+      ctx,
+      recommended.org_id,
+      user.id,
+      recommended,
+      kind === 'approved' ? 'approved' : 'send_back',
+    ).catch(() => undefined);
   ctx.services.dispatcher.trigger();
   return stale;
 }
