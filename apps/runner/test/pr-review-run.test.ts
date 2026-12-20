@@ -439,3 +439,64 @@ describe('a command sent again while its run is live', () => {
     expect(cmds.liveRunIds()).toEqual([]);
   });
 });
+
+describe('intent in context: the run passes the sources and returns an assessment', () => {
+  it('a card work item, the fetched description and the guide reach the prompt; the answer becomes the assessment', async () => {
+    fx.deps.intent = async () => ({ prBody: { state: 'present', text: 'Adds the thing.' }, issue: null });
+    fx.deps.guide = async () => ({ file: 'CLAUDE.md', text: 'House rules.' });
+    fx.deps.changedPaths = async () => ['src/a.ts', 'src/new.ts'];
+    fx.setScript(async function* () {
+      yield {
+        kind: 'final',
+        text: `===REVIEW-JSON===\n${JSON.stringify({
+          summary: 's',
+          criteria: [{ id: 'C1', status: 'met', evidence: 'src/a.ts:2' }],
+          files: [{ path: 'src/a.ts', role: 'needed', reason: 'the change' }],
+          findings: [{ ...f('src/a.ts', 2), kind: 'scope' }, f('src/a.ts', 3)],
+        })}`,
+      } as RuntimeEvent;
+      yield { kind: 'exit', code: 0 } as RuntimeEvent;
+    });
+    const out = await runPrReview(
+      fx.deps,
+      payload({
+        timeoutMs: 5000,
+        workItem: { source: 'card', title: 'The thing', description: 'Why', criteria: ['It works', 'It is fast'] },
+      }),
+    );
+    const msg = (fx.starts[0] as ChatStartInput).message;
+    expect(msg).toContain('Adds the thing.');
+    expect(msg).toContain('C1. It works');
+    expect(msg).toContain('House rules.');
+    expect(out.outcome).toBe('completed');
+    if (out.outcome !== 'completed') return;
+    expect(out.findings.map((x) => x.kind)).toEqual(['scope', 'defect']);
+    expect(out.assessment?.goal).toBe('criteria');
+    expect(out.assessment?.workItem).toBe('card');
+    expect(out.assessment?.criteria.map((c) => c.status)).toEqual(['met', 'unclear']);
+    expect(out.assessment?.files.map((x) => x.role)).toEqual(['needed', 'unclassified']);
+  });
+
+  it('a description fetch that fails never fails the run: the prompt says it is not available', async () => {
+    fx.deps.intent = async () => {
+      throw new Error('gh down');
+    };
+    fx.deps.guide = async () => ({ file: null, reason: 'missing' });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(out.outcome).toBe('completed');
+    const msg = (fx.starts[0] as ChatStartInput).message;
+    expect(msg).toContain('Pull request description: not available');
+    expect(msg).toContain('Linked card or issue: missing');
+  });
+
+  it('the payload description (benchmark) wins over fetching', async () => {
+    let fetched = false;
+    fx.deps.intent = async () => {
+      fetched = true;
+      return { prBody: { state: 'empty' } };
+    };
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000, prBody: 'From the payload.' }));
+    expect(fetched).toBe(false);
+    expect((fx.starts[0] as ChatStartInput).message).toContain('From the payload.');
+  });
+});

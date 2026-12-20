@@ -41,6 +41,7 @@ export function HeldBackFindings({ prReviewId, count }: { prReviewId: string; co
                   <p className="flex flex-wrap items-center gap-2">
                     <Badge tone="neutral">Held back: not posted to the PR</Badge>
                     {f.rank != null && <span>#{f.rank}</span>}
+                    <span>Kind: {f.kind ?? 'defect'}</span>
                     <span>Severity: {SEVERITY_LABEL[f.severity]}</span>
                   </p>
                   <p className="break-words text-muted">

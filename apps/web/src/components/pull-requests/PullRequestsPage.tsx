@@ -55,8 +55,8 @@ function Detail({ pr }: { pr: PrReviewDto }) {
         {run && (run.heldBackCount ?? 0) > 0
           ? ` · Posted ${(run.findingsCount ?? 0) - (run.heldBackCount ?? 0)} of ${run.findingsCount} findings: ${
               run.changedLines == null
-                ? 'the limit is 5'
-                : `${run.changedLines} changed lines allow ${run.findingsCap}`
+                ? 'the limit is 5 defect findings and 2 of each other kind'
+                : `${run.changedLines} changed lines allow ${run.findingsCap} defect finding${run.findingsCap === 1 ? '' : 's'} and up to ${Math.min(2, run.findingsCap ?? 5)} of each other kind`
             } (1 per 100 lines, at most 5)`
           : run && ` · ${run.postedCount} comment${run.postedCount === 1 ? '' : 's'}`}
         {run?.reviewUrl && (

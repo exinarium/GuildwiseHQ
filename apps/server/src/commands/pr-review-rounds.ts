@@ -3,6 +3,7 @@ import {
   GitRefSchema,
   type OrgRole,
   PR_REVIEW_CAPABILITY,
+  PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   PrReviewRunPayloadSchema,
@@ -19,6 +20,7 @@ import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
 import { pickReviewerWorkstation, reviewerGate } from '../review/reviewer-gate.ts';
 import { reviewersFor } from '../review/reviewers-for.ts';
+import { reviewWorkItemFor } from '../review/work-item.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
@@ -125,7 +127,7 @@ export async function startPrReviewRound(
   const row = await one(
     tx,
     `SELECT pr.id, pr.project_repo_id, pr.change_id, pr.title, pr.base_branch, pr.review_state, pr.closed_at,
-            r.remote_url_normalized, r.pr_only
+            pr.url, pr.head_branch, r.remote_url_normalized, r.pr_only
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id
       WHERE pr.id=$1 AND pr.project_id=$2 FOR UPDATE OF pr`,
     [input.prReviewId, input.projectId],
@@ -188,6 +190,20 @@ export async function startPrReviewRound(
   }
   const org = await one(tx, 'SELECT org_id FROM projects WHERE id=$1', [input.projectId]);
   if (!org) return { started: false, reason: 'gone' };
+  // the linked card goes only to a runner that takes it (the run payload is strict: an older runner would refuse it)
+  const intent = await one(
+    tx,
+    'SELECT 1 FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY (capabilities)',
+    [pick.id, PR_REVIEW_INTENT_CAPABILITY],
+  );
+  const workItem = intent
+    ? await reviewWorkItemFor(
+        tx,
+        input.projectId,
+        { url: String(row.url ?? ''), title: String(row.title ?? ''), headBranch: String(row.head_branch ?? '') },
+        (m) => ctx.log.info({ prReviewId: input.prReviewId }, m),
+      )
+    : undefined;
   const scope = projectScope(org.org_id as string, input.projectId);
   const at = now.toISOString();
   // a round of one is its run: the posting id (and marker) is the run id, as before rounds. A pair gets an id of its own.
@@ -245,6 +261,7 @@ export async function startPrReviewRound(
         runtime: model.runtime,
         model: model.model,
         timeoutMs: PR_REVIEW_TIMEOUT_MS,
+        ...(workItem ? { workItem } : {}),
       }),
     };
   });

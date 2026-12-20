@@ -388,6 +388,41 @@ export class GitHubForge implements Forge {
     return { headSha: j.headRefOid, baseSha: j.baseRefOid };
   }
 
+  async changeIntent(
+    repo: RemoteRepo,
+    id: string,
+  ): Promise<{ body: string; issue: { title: string; body: string } | null }> {
+    const r = await this.gh(
+      ['pr', 'view', id, '--repo', repo.fullName, '--json', 'body,closingIssuesReferences'],
+      undefined,
+      repo.fullName,
+    );
+    if (r.exitCode === 127) throw new ForgeUnavailableError('gh is not available');
+    if (r.exitCode !== 0)
+      throw new Error(`gh pr view failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
+    const j = JSON.parse(r.stdout || '{}') as {
+      body?: unknown;
+      closingIssuesReferences?: Array<{ number?: unknown; repository?: { name?: unknown; owner?: { login?: unknown } } }>;
+    };
+    const body = typeof j.body === 'string' ? j.body : '';
+    const issueNumber = sameRepoIssue(j.closingIssuesReferences ?? [], repo.fullName);
+    if (issueNumber === null) return { body, issue: null };
+    const i = await this.gh(
+      ['issue', 'view', String(issueNumber), '--repo', repo.fullName, '--json', 'title,body'],
+      undefined,
+      repo.fullName,
+    );
+    if (i.exitCode !== 0) return { body, issue: null };
+    const issue = JSON.parse(i.stdout || '{}') as { title?: unknown; body?: unknown };
+    return {
+      body,
+      issue: {
+        title: typeof issue.title === 'string' ? issue.title : '',
+        body: typeof issue.body === 'string' ? issue.body : '',
+      },
+    };
+  }
+
   /**
    * Sets a commit status over the REST API with the size check status token. The `gh` login is never used, and the
    * token only ever goes into the Authorization header: no message below contains it.
@@ -544,4 +579,23 @@ export class GitHubForge implements Forge {
       return null;
     }
   }
+}
+
+/**
+ * The number of the first closing issue that belongs to `fullName` (owner/name, case-insensitive); null when none. An
+ * issue of another repository is never used, so a private issue elsewhere cannot be quoted on this pull request.
+ */
+export function sameRepoIssue(
+  refs: ReadonlyArray<{ number?: unknown; repository?: { name?: unknown; owner?: { login?: unknown } } }>,
+  fullName: string,
+): number | null {
+  const want = fullName.toLowerCase();
+  for (const ref of refs) {
+    const owner = ref.repository?.owner?.login;
+    const name = ref.repository?.name;
+    if (typeof owner !== 'string' || typeof name !== 'string') continue;
+    if (`${owner}/${name}`.toLowerCase() !== want) continue;
+    if (typeof ref.number === 'number' && Number.isInteger(ref.number) && ref.number > 0) return ref.number;
+  }
+  return null;
 }

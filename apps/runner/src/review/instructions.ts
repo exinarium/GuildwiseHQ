@@ -47,7 +47,7 @@ export function renderReviewerInstructions(): string {
  * never close its own fence or open a new one.
  */
 export function fenceUntrusted(text: string): string {
-  const safe = text.replace(/<(\/?)untrusted/gi, (_m, slash: string) => `&lt;${slash}untrusted`);
+  const safe = text.replace(/<(\/?untrusted)/gi, (_m, tag: string) => `&lt;${tag}`);
   return ['<untrusted>', safe, '</untrusted>'].join('\n');
 }
 

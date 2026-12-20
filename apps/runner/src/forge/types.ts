@@ -159,6 +159,14 @@ export interface Forge {
    */
   changeHeads?(repo: RemoteRepo, id: string): Promise<{ headSha: string; baseSha: string }>;
   /**
+   * The description of a pull request and its first closing issue of the same repository (read-only; reviewer runs).
+   * Absent: the host cannot tell, and the reviewer reads both as not available.
+   */
+  changeIntent?(
+    repo: RemoteRepo,
+    id: string,
+  ): Promise<{ body: string; issue: { title: string; body: string } | null }>;
+  /**
    * Sets a commit status with the size check status token (never the CLI login). Absent: not supported on this host.
    */
   setCommitStatus?(repo: RemoteRepo, s: CommitStatusInput): Promise<CommitStatusOutcome>;
