@@ -747,8 +747,8 @@ const deskHoldItem = async (holdId: string) =>
 // The approvals page row and the Desk item of a grouped hold render one Cancel per DevOps request named in the data
 // below (group member requestId, Desk data.devopsRequestIds); the web component tests cover that rendering. This test
 // drives the runner and the server through the same Cancel and Retry calls the buttons make.
-  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
 test('a DevOps request grouped with an environment step of its card repo: Cancel from the approvals page and from the Desk drops only the request; the environment step stays held alone; Retry is grouped and asked again', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   test.setTimeout(300_000);
   for (const r of await q<{ id: string }>(
     `SELECT id FROM devops_requests WHERE workstation_id=$1 AND status NOT IN ('done','failed','cancelled')`,
