@@ -19,6 +19,7 @@ import {
   PatchCeoTaskRequestSchema,
   PauseCeoRequestSchema,
   QueuedTurnDecisionSchema,
+  ResetCeoPolicyRequestSchema,
   ResolveRepeatRequestSchema,
   SetThreadModelRequestSchema,
   streamId,
@@ -106,14 +107,23 @@ export function ceoRoutes(ctx: Ctx) {
       return { policy, defaults: DEFAULT_CEO_POLICY, canEdit: true };
     });
 
-    app.post('/api/ceo/policy/reset', async (req) => {
-      const a = await owner(req);
-      return {
-        policy: await resetCeoPolicy(ctx, a.session.user, a.orgId),
-        defaults: DEFAULT_CEO_POLICY,
-        canEdit: true,
-      };
-    });
+    app.post(
+      '/api/ceo/policy/reset',
+      { schema: { body: ResetCeoPolicyRequestSchema.nullish() } },
+      async (req) => {
+        const a = await owner(req);
+        return {
+          policy: await resetCeoPolicy(
+            ctx,
+            a.session.user,
+            a.orgId,
+            req.body?.confirmDelegation === false ? { confirmDelegation: false } : {},
+          ),
+          defaults: DEFAULT_CEO_POLICY,
+          canEdit: true,
+        };
+      },
+    );
 
     app.post('/api/ceo/pause', { schema: { body: PauseCeoRequestSchema.optional() } }, async (req) => {
       const a = await requireOrg(ctx, req, { min: 'admin' });

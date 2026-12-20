@@ -160,6 +160,57 @@ describe('the CEO authority tab', () => {
     await waitFor(() => expect(calls.some((c) => c.url === '/api/ceo/policy/reset')).toBe(true));
   });
 
+  it('with the default policy the reset dialog lists no delegations to restore', async () => {
+    stubApi('owner', [['GET /api/ceo/status', () => ceoStatus()], policyRoute()]);
+    renderCeoPage('?tab=authority');
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset to defaults' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByTestId('ceo-reset-delegations')).toBeNull();
+  });
+
+  it('after a take-back, one reset confirmation names the working branch and shows the reset policy', async () => {
+    let version = 1;
+    const takenBack = () => ({ ...clonePolicy(DEFAULT_CEO_POLICY), delegated: [], version });
+    const calls = stubApi('owner', [
+      ['GET /api/ceo/status', () => ceoStatus()],
+      [
+        'POST /api/ceo/policy/reset',
+        () => {
+          version = 2;
+          return {
+            policy: { ...clonePolicy(DEFAULT_CEO_POLICY), version },
+            defaults: DEFAULT_CEO_POLICY,
+            canEdit: true,
+          };
+        },
+      ],
+      [
+        'GET /api/ceo/policy',
+        () => ({
+          policy: version === 1 ? takenBack() : { ...clonePolicy(DEFAULT_CEO_POLICY), version },
+          defaults: DEFAULT_CEO_POLICY,
+          canEdit: true,
+        }),
+      ],
+    ]);
+    renderCeoPage('?tab=authority');
+    const wb = 'Choosing which branch a repository works on';
+    expect(await screen.findByRole('button', { name: new RegExp(`^Delegate: ${wb}`) })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
+    const dialog = await screen.findByRole('dialog');
+    const list = within(dialog).getByTestId('ceo-reset-delegations');
+    expect(list).toHaveTextContent(wb);
+    expect(list).toHaveTextContent(/without asking you/);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(screen.getByTestId('ceo-policy-version')).toHaveTextContent('version 2'));
+    const resets = calls.filter((c) => c.method === 'POST' && c.url === '/api/ceo/policy/reset');
+    expect(resets).toHaveLength(1);
+    expect(resets[0]?.body).toEqual({ confirmDelegation: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await screen.findByRole('button', { name: new RegExp(`^Take back: ${wb}`) })).toBeInTheDocument();
+  });
+
   it('is read only for an Admin: disabled radios, no Save, no Delegate', async () => {
     stubApi('admin', [['GET /api/ceo/status', () => ceoStatus({ isOwner: false })], policyRoute(false)]);
     renderCeoPage('?tab=authority');
