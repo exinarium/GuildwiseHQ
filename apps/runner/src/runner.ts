@@ -5686,6 +5686,7 @@ export class Runner {
           redact: redactCommand,
         });
       },
+      withVault: (vaultId, fn) => (this.vaults.vault(vaultId) ? this.vaults.exclusive(vaultId, fn) : null),
     };
   }
 

@@ -17,6 +17,8 @@ export interface MaintenanceDeps {
     command: string;
     maintenance: MaintenanceAction;
   }) => void;
+  /** A vault clone on this computer under the vault's lock (null: that vault is not configured here). */
+  withVault?: <T>(vaultId: string, fn: (dir: string) => Promise<T>) => Promise<T> | null;
 }
 
 /** One shift's view of the permission for one action kind. */

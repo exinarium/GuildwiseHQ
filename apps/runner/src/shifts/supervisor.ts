@@ -325,6 +325,8 @@ import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
+import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
+import { MAINTENANCE_WORDS } from '../policy/maintenance.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
@@ -3669,6 +3671,8 @@ export class ShiftSupervisor {
             );
           return r;
         }
+        // `aom maintenance vault-file` (DevOps, under the maintenance permission of this computer)
+        if (req.method === 'maintenance.vault_file') return this.maintenanceVaultFile(s, req.params);
         // `aom recipe save` (DevOps): the workstation writes the drafted recipe into the project vault and reports its hash.
         if (req.method === 'recipe.save')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.recipeSave
@@ -3851,6 +3855,31 @@ export class ShiftSupervisor {
     if (orgId && m && m.refusal(orgId, 'delivery.file.write') === null)
       return save(s.msg.shiftId, clean, maintenanceScope(m, orgId, 'delivery.file.write', s.msg.shiftId));
     return save(s.msg.shiftId, clean);
+  }
+
+  /** `aom maintenance vault-file`: a document at a fixed path of this organization's project vault, under the grant. */
+  private async maintenanceVaultFile(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true)
+      return { ok: false, error: 'only the DevOps engineer uses the maintenance permission' };
+    const m = this.deps.maintenance;
+    const http = this.deps.http;
+    const orgId = s.msg.orgId;
+    const roots = [s.worktree?.path, s.sandbox?.scratch].filter((x): x is string => !!x);
+    // no permission wiring, no organization: off, with the same words
+    if (!m || !orgId || !http || !m.withVault)
+      return { ok: false, error: MAINTENANCE_WORDS.refusedVault };
+    const withVault = m.withVault;
+    try {
+      return await maintenanceVaultFile(vaultFileRequest(params), {
+        scope: maintenanceScope(m, orgId, 'vault.document.write', s.msg.shiftId),
+        roots,
+        rpc: (method, p) => this.deps.rpc(s.msg.shiftId, method, p),
+        http,
+        withVault,
+      });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   /** `aom doc file`: a file of the shift's working directory becomes a document that waits for the owner's approval. */
