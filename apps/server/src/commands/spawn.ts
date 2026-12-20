@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { type CardType, type CompletionAction, cardRef, type RiskTier, streamId } from '@aom/shared';
+import {
+  type CardType,
+  type CompletionAction,
+  cardRef,
+  type RiskTier,
+  regressionScopeOf,
+  streamId,
+} from '@aom/shared';
 import { loadWorkflowById, resolveWorkflow } from '../catalogue/loader.ts';
 import { one, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
@@ -53,6 +60,12 @@ export async function spawnCardEvent(
   if (!wf) throw new Error(`workflow ${input.workflowKey ?? '(card workflow)'} is not available`);
   const cardId = randomUUID();
   const ref = cardRef(project.key, number);
+  // A suite card keeps the "What the regression runs" setting as it was when the card was created (GWP-384).
+  const isSuite = input.cardType === 'regression' && (input.origin === 'full_suite' || input.origin === 'regression');
+  const fields =
+    isSuite && input.fields.regressionScope === undefined
+      ? { ...input.fields, regressionScope: regressionScopeOf(project.regression_scope) }
+      : input.fields;
   return {
     cardId,
     ref,
@@ -70,7 +83,7 @@ export async function spawnCardEvent(
           workflowVersionId: wf.id,
           stage: input.stage ?? wf.definition.initialStage,
           status: input.status,
-          fields: input.fields,
+          fields,
           ownerUserId: input.ownerUserId ?? from.owner_user_id,
           origin: input.origin,
           parentCardId: input.parentCardId,

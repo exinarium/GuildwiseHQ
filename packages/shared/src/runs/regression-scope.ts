@@ -168,7 +168,7 @@ export const sameRegressionScope = (a: RegressionScope, b: RegressionScope): boo
 
 /** The catalog of a repository from the job's own Playwright listing. */
 export function catalogFromListing(
-  listing: SuiteListing & { projects: Array<SuiteListing['projects'][number] & { regression?: unknown }> },
+  listing: SuiteListing,
   opts: { repoId: string; commit: string; listedAt: string; dockerProjects?: readonly string[] },
 ): RegressionCatalog {
   const docker = new Set(opts.dockerProjects ?? []);

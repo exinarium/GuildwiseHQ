@@ -7,6 +7,8 @@ export interface SuiteListingProject {
   name: string;
   dependencies?: string[];
   teardown?: string;
+  /** The project's own `metadata.regression` (what part of the estate it belongs to), as written by the listing. */
+  regression?: unknown;
 }
 export interface SuiteListingTest {
   project: string;

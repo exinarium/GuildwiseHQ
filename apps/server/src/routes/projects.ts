@@ -23,6 +23,7 @@ import {
   SetDesignGateRequestSchema,
   SetE2eAreasRequestSchema,
   SetFullSuiteRequestSchema,
+  SetRegressionScopeRequestSchema,
   SetHighRiskApprovalRequestSchema,
   SetManualQaRequestSchema,
   SetMergePolicyRequestSchema,
@@ -85,6 +86,7 @@ import {
   setClaudeAccount,
   setConcurrencyCap,
   setFullSuite,
+  setRegressionScope,
   setHighRiskApproval,
   setManualQa,
   setMergePolicy,
@@ -491,6 +493,22 @@ export function projectRoutes(ctx: Ctx) {
           { id: a.orgId, role: a.role },
           req.params.id,
           req.body.enabled,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/regression-scope',
+      { schema: { params: IdParamsSchema, body: SetRegressionScopeRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setRegressionScope(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.body.scope,
         );
         return getProjectDetail(ctx, a.session.user.id, req.params.id);
       },

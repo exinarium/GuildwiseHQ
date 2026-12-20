@@ -39,6 +39,7 @@ import {
   streamId,
   unfinishedAcceptedNote,
   unfinishedSuites,
+  regressionUnitSuites,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
   type WorktreeSpec,
@@ -49,6 +50,7 @@ import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import { briefAttachments } from '../commands/card-attachments.ts';
 import { workflowView } from '../commands/cards.ts';
 import { SYSTEM_ACTOR } from '../commands/common.ts';
+import { effectiveScope } from '../commands/regression-scope.ts';
 import { effectiveCompletionAction } from '../commands/completion.ts';
 import { projectWaivesMergeApproval } from '../commands/devops-routing.ts';
 import { e2eChangesOf } from '../commands/e2e-changes.ts';
@@ -594,7 +596,7 @@ export function checksBrief(
     !s.suites.some((x) => x.kind === 'unit' && x.repoId === repo);
   // An older runner (no `checks:2`) cannot run the unit suites of a suite card: it keeps today's behaviour for one release.
   const suiteCard = policy2 && agent.role_key === 'tester' && isSuiteCard(card.card_type, card.origin);
-  let regression = suiteCard ? unitSuites(s, repo) : [];
+  let regression = suiteCard ? regressionUnitSuites(s, repo, effectiveScope(card, project)) : [];
   // GWP-118: the unit suites the builder's handoff did not finish (no failures) run in full in the Test stage, each with
   // its own timeout. The latest build evidence decides: a later round that finished its checks clears it.
   let handoffUnfinished: ShiftBrief['handoffUnfinished'];
