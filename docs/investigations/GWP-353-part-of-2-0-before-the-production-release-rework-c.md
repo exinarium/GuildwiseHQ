@@ -336,3 +336,23 @@ apps/server. Mutation proof for the handoff: restore the old SQL (no `rework`/`t
 | Requirement 6: question and budget line reflect the counting | both read `cardUsage`; the text +1 only for counted stages |
 
 Out of scope: budget sizes, `STOP_LOSS_EXTENSION`, CEO and agent arbitration limits, `brief.ts` content, Guildwise-Cloud.
+
+## Build result
+
+Built as designed. `personGrantSinceLastBuild(db, cardId, stage = 'build')` now grants only a user send-back into the
+claimed stage (`QaSentBack`, `CardMovedByManager`, `CardReopened` with `toStage` = stage; `StageCompleted` with
+`rework` and `toStage` = stage; `RequirementGapKeptOpen` for build). `PERSON_PASS_EVENTS` is gone. Claim passes
+`row.stage` and uses `REVIEW_ROUND_STAGES` (`review`, `merge_review`). `cardUsage` counts `changes` handoffs of both
+stages; the rejection stop-loss text adds the rejection through `usageWithRejection`, which adds nothing for
+`pre_review`.
+
+GWP-236, in short: the "4/5 review rounds" in its third stop-loss was raised by a `pre_review` or `merge_review`
+rejection, and the text added that rejection (+1) although `cardUsage` never counted it. The later stop-losses were
+raised at claim and showed the stored count, 3. No round was lost. For a `pre_review` rejection 3 was right. For a
+`merge_review` rejection the true count was 4: merge-review rejections were checked as review rounds but never
+counted. Both are fixed: the text adds +1 only for a counted stage, and merge-review rejections count. Covered by
+`stop-loss-hard.test.ts`, "review rounds (GWP-236)".
+
+Mutation check: with the old grant SQL (any of the five types by a user), the owner-approval case, the three
+needs-split cases, the mixed sequence and the review-stage case fail. With the fix all 18 tests in
+`stop-loss-hard.test.ts` pass.

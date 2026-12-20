@@ -105,7 +105,7 @@ import { raiseQuestion } from './questions.ts';
 import { isRealConflict, rebaseConflictEvents, rebaseErrorText } from './rebase.ts';
 import { buildPublicationEvents } from './research.ts';
 import { mergeRisk, riskFields, type StoredRisk, withoutRisk } from './review-risk.ts';
-import { cardUsage, limitReached, stopLossBudget, stopLossEvents } from './stop-loss.ts';
+import { cardUsage, limitReached, stopLossBudget, stopLossEvents, usageWithRejection } from './stop-loss.ts';
 import {
   endTestEnvironmentForShiftIn,
   endTestEnvironmentIn,
@@ -592,14 +592,7 @@ export async function applyShiftReport(
       );
       if (limit) {
         followUps.push(
-          ...(await stopLossEvents(
-            ctx,
-            tx,
-            card,
-            limit,
-            { ...usage, reviewRounds: usage.reviewRounds + 1 },
-            budget,
-          )),
+          ...(await stopLossEvents(ctx, tx, card, limit, usageWithRejection(usage, card.stage), budget)),
         );
       } else {
         const builderId =
