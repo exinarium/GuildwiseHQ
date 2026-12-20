@@ -148,7 +148,7 @@ function startAtLogin(): void {
     // an AppImage runs from a mount that changes each start: APPIMAGE is the file itself
     const exe = process.env.APPIMAGE || process.execPath;
     writeFileSync(join(dir, 'guildwise.desktop'), autostartEntry(exe), { mode: 0o644 });
-  } else app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
+  } else app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
 }
 
 /**
@@ -246,9 +246,9 @@ function setupStatePath(): string {
 }
 
 const linkCrypto: LinkCrypto = {
-  available: () => safeStorage.isEncryptionAvailable(),
-  encrypt: (text) => safeStorage.encryptString(text).toString('base64'),
-  decrypt: (b64) => safeStorage.decryptString(Buffer.from(b64, 'base64')),
+  available: () => safeStorage.isAsyncEncryptionAvailable(),
+  encrypt: async (text) => (await safeStorage.encryptStringAsync(text)).toString('base64'),
+  decrypt: async (b64) => (await safeStorage.decryptStringAsync(Buffer.from(b64, 'base64'))).result,
 };
 
 /** Tells the server what setup found, with the download link's token (never spent); true when the guide was sent. */
@@ -348,7 +348,7 @@ async function windowsButton(action: unknown): Promise<void> {
       win?.hide();
       return;
     case 'ask-it':
-      clipboard.writeText(WIN_SETUP_TEXT.itNote);
+      await clipboard.writeText(WIN_SETUP_TEXT.itNote);
       return;
     case 'other-computer':
     case 'server':
@@ -367,7 +367,7 @@ async function windowsButton(action: unknown): Promise<void> {
 async function resumeSetup(): Promise<void> {
   if (os !== 'win32') return;
   await run(disarmResumeCommand());
-  const saved = takeSetupState(setupStore, linkCrypto);
+  const saved = await takeSetupState(setupStore, linkCrypto);
   if (!saved) return;
   showWindow();
   await controller.resumeWindows(
@@ -557,9 +557,7 @@ function wireIpc(): void {
 function startApp(): void {
   controller = makeController();
   earlyLink = linkFromArgv(process.argv);
-  startHidden =
-    process.argv.includes('--hidden') ||
-    (os === 'darwin' && app.getLoginItemSettings().wasOpenedAsHidden === true);
+  startHidden = process.argv.includes('--hidden');
   // macOS hands links over as an event, possibly before the app is ready
   app.on('will-finish-launching', () => {
     app.on('open-url', (e, url) => {
