@@ -1,3 +1,4 @@
+import { collectHostedForShift } from './ci/hosted-collect.ts';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -1363,6 +1364,13 @@ export class Runner {
       ...(opts.runTiming ? { timing: opts.runTiming } : {}),
     });
     this.supervisor = new ShiftSupervisor({
+      hostedCi: async (i) =>
+        collectHostedForShift(this.forgeEnv, {
+          remoteUrl: (await this.findRepo(i.remoteUrlNormalized))?.remoteUrl,
+          commit: i.commit,
+          worktree: i.worktree,
+          onlyFiles: i.onlyFiles,
+        }),
       onDevopsApproval: (msg, data, mode) => {
         this.noteDevopsApproval(msg, data);
         this.noteAskedCommands(msg, data, mode);
