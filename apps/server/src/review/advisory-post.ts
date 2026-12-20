@@ -7,8 +7,8 @@ import {
   prReviewMarker,
   renderReviewSummary,
   reviewHeadMarker,
-  sameFinding,
   type SummaryFinding,
+  sameFinding,
 } from '@aom/shared';
 
 /** GitHub refuses a review body over 65,536 characters. */
@@ -101,7 +101,12 @@ export function buildAdvisoryPost(
             sinceSha: followUp.sinceSha,
             rewritten: followUp.rewritten,
             stillOpen: followUp.stillOpen,
-            closed: followUp.closed.map((c) => ({ title: c.title, path: c.path, line: c.line, note: c.note })),
+            closed: followUp.closed.map((c) => ({
+              title: c.title,
+              path: c.path,
+              line: c.line,
+              note: c.note,
+            })),
           },
         }
       : {}),

@@ -1,4 +1,9 @@
-import { PrReviewPostPayloadSchema, prReviewMarker, reviewFindingMarker, reviewHeadMarker } from '@aom/shared';
+import {
+  PrReviewPostPayloadSchema,
+  prReviewMarker,
+  reviewFindingMarker,
+  reviewHeadMarker,
+} from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { type AdvisoryFinding, buildAdvisoryPost, repeatsOfEarlier } from '../src/review/advisory-post.ts';
 import { manualReviewAction } from '../src/review/manual-action.ts';
@@ -45,7 +50,9 @@ describe('the advisory post of a round', () => {
     expect(p.summary.endsWith(`${prReviewMarker(ROUND)}\n${reviewHeadMarker(HEAD)}`)).toBe(true);
     expect(p.summary).not.toContain('Finding 2');
     expect(p.findings[0]?.finding).toMatchObject({ line: 1, title: '[medium · defect] Finding 1' });
-    expect(p.findings[0]?.finding.body).toContain('_Worth a second look: Touches sign-in or access control._');
+    expect(p.findings[0]?.finding.body).toContain(
+      '_Worth a second look: Touches sign-in or access control._',
+    );
     expect(p.findings[0]?.finding.body).toContain(reviewFindingMarker(ID(1)));
     expect(p.findings[1]?.finding.line).toBeUndefined();
     expect(p.findings[1]?.finding.body).toMatch(/^Line 3, outside the changed lines\./);
@@ -58,7 +65,14 @@ describe('the advisory post of a round', () => {
       stillOpen: 1,
       closed: [
         { findingId: ID(5), path: 'a.ts', line: 2, title: 'Null deref', commentId: 77, note: 'Guarded.' },
-        { findingId: ID(6), path: 'b.ts', line: null, title: 'Missing test', commentId: null, note: 'Added.' },
+        {
+          findingId: ID(6),
+          path: 'b.ts',
+          line: null,
+          title: 'Missing test',
+          commentId: null,
+          note: 'Added.',
+        },
       ],
     });
     expect(p.summary).toContain('2 earlier findings closed, 1 still open.');

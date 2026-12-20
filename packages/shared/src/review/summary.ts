@@ -1,9 +1,5 @@
 import { parseRemote } from '../forge/index.ts';
-import {
-  type FindingKind,
-  REVIEW_FINDING_KINDS,
-  type SecondOpinionArea,
-} from './pr-review.ts';
+import { type FindingKind, REVIEW_FINDING_KINDS, type SecondOpinionArea } from './pr-review.ts';
 
 /**
  * The text of a posted review: a short, neutral summary first (what the change does, what was checked, the findings

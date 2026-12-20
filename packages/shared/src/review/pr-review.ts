@@ -353,7 +353,10 @@ export const PrReviewPostPayloadSchema = z
       .max(50)
       .optional(),
     /** A commit range without a pull request: posted as a commit comment on `sha`, never on a pull request. */
-    target: z.object({ kind: z.literal('commit'), sha: Sha40 }).strict().optional(),
+    target: z
+      .object({ kind: z.literal('commit'), sha: Sha40 })
+      .strict()
+      .optional(),
   })
   .strict();
 export type PrReviewPostPayload = z.infer<typeof PrReviewPostPayloadSchema>;

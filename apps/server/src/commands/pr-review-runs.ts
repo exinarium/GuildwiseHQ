@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
   applyFindingsCap,
-  type FindingKind,
-  PR_REVIEW_FOLLOWUP_CAPABILITY,
   type FindingDisposition,
+  type FindingKind,
   type HeldBackFindingsResponse,
   type MergeInput,
   mergeFindings,
   type OrgRole,
+  PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   type PrReviewDto,
   type PrReviewer,
@@ -456,7 +456,15 @@ async function mergeAndPostRound(
       ...perRun.flat().flatMap((f) => {
         const into = repeats.get(f.id);
         return into
-          ? [{ findingId: f.id, disposition: 'merged' as const, rank: null, mergedInto: into, severity: f.severity }]
+          ? [
+              {
+                findingId: f.id,
+                disposition: 'merged' as const,
+                rank: null,
+                mergedInto: into,
+                severity: f.severity,
+              },
+            ]
           : [];
       }),
     ],
@@ -1150,7 +1158,8 @@ export async function listPrReviews(
             mergedCount: hide ? null : Number(l.merged_count ?? 0),
             runs,
             secondOpinionCount: Number(l.second_opinion_count ?? 0),
-            closedCount: l.closed_count === null || l.closed_count === undefined ? null : Number(l.closed_count),
+            closedCount:
+              l.closed_count === null || l.closed_count === undefined ? null : Number(l.closed_count),
             followUp: l.follow_up_of_round_id ? { sinceSha: (l.since_sha as string | null) ?? '' } : null,
           }
         : null,

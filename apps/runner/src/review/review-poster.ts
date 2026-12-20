@@ -138,7 +138,9 @@ export class GitHubReviewPoster implements ReviewPoster {
   }
 
   /** The REST path of the repository, after the token is resolved (no request is made without a token). */
-  private async repo(spec: Pick<PostTarget, 'remoteUrlNormalized'>): Promise<{ token: string; base: string }> {
+  private async repo(
+    spec: Pick<PostTarget, 'remoteUrlNormalized'>,
+  ): Promise<{ token: string; base: string }> {
     const token = await this.tokenFor(spec);
     const remote = parseRemote(spec.remoteUrlNormalized);
     if (!remote || remote.kind !== 'github')
@@ -157,7 +159,11 @@ export class GitHubReviewPoster implements ReviewPoster {
     let res = await this.send(url, token, withLines);
     if (res.status === 422 && withLines.comments.length > 0) {
       // a line outside the diff makes the host refuse the whole review: post the same findings in the body, once
-      res = await this.send(url, token, buildReviewRequest(spec.headSha, findings, summary, { ...opts, inBody: true }));
+      res = await this.send(
+        url,
+        token,
+        buildReviewRequest(spec.headSha, findings, summary, { ...opts, inBody: true }),
+      );
     }
     await this.check(res);
     const out = (await res.json().catch(() => ({}))) as { id?: number | string; html_url?: string };
@@ -264,7 +270,11 @@ export class GitHubReviewPoster implements ReviewPoster {
   private async check(res: Response): Promise<void> {
     if (res.ok) return;
     const text = redactSecrets((await res.text().catch(() => '')).slice(0, 300));
-    throw new ReviewPostError('rejected', `the host answered ${res.status}${text ? `: ${text}` : ''}`, res.status);
+    throw new ReviewPostError(
+      'rejected',
+      `the host answered ${res.status}${text ? `: ${text}` : ''}`,
+      res.status,
+    );
   }
 
   private async send(url: string, token: string, body: ReviewRequest): Promise<Response> {
@@ -306,7 +316,10 @@ export class GitHubReviewPoster implements ReviewPoster {
         ...(safe ? { body: JSON.stringify(safe) } : {}),
       });
     } catch (err) {
-      throw new ReviewPostError('unreachable', redactSecrets(err instanceof Error ? err.message : String(err)));
+      throw new ReviewPostError(
+        'unreachable',
+        redactSecrets(err instanceof Error ? err.message : String(err)),
+      );
     }
   }
 }

@@ -2,8 +2,8 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type PrReviewPostPayload,
-  type PrReviewRunPayload,
   PrReviewPostPayloadSchema,
+  type PrReviewRunPayload,
   prReviewMarker,
   reviewFindingMarker,
   reviewHeadMarker,
@@ -12,7 +12,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatStartInput, RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { postPrReview } from '../src/review/post.ts';
-import { buildReviewRequest, GitHubReviewPoster, nextLink, ReviewPostError } from '../src/review/review-poster.ts';
+import {
+  buildReviewRequest,
+  GitHubReviewPoster,
+  nextLink,
+  ReviewPostError,
+} from '../src/review/review-poster.ts';
 import type { ReviewerRun } from '../src/review/reviewer-sandbox.ts';
 import { MemoryReviewerTokenStore } from '../src/review/reviewer-tokens.ts';
 import { runPrReview } from '../src/review/run.ts';
@@ -49,10 +54,13 @@ function host(route: (method: string, url: string) => Answer | undefined) {
     const method = init.method ?? 'GET';
     calls.push({ method, url, body: init.body ? JSON.parse(String(init.body)) : undefined });
     const a = route(method, url) ?? {};
-    return new Response(JSON.stringify(a.json ?? (method === 'GET' ? [] : { id: 1, html_url: 'https://x/r/1' })), {
-      status: a.status ?? 200,
-      headers: a.link ? { link: a.link } : {},
-    });
+    return new Response(
+      JSON.stringify(a.json ?? (method === 'GET' ? [] : { id: 1, html_url: 'https://x/r/1' })),
+      {
+        status: a.status ?? 200,
+        headers: a.link ? { link: a.link } : {},
+      },
+    );
   }) as unknown as typeof fetch;
   return { calls, f };
 }
@@ -99,14 +107,19 @@ describe('never blocking: every review is a COMMENT', () => {
     };
     for (const event of ['APPROVE', 'REQUEST_CHANGES'])
       await expect(
-        p.request('https://api.github.com/repos/acme/toy/pulls/7/reviews', TOKEN, 'POST', { event, body: 'x' }),
+        p.request('https://api.github.com/repos/acme/toy/pulls/7/reviews', TOKEN, 'POST', {
+          event,
+          body: 'x',
+        }),
       ).rejects.toThrow('only comment reviews are posted');
     for (const url of [
       `https://api.github.com/repos/acme/toy/statuses/${HEAD}`,
       'https://api.github.com/repos/acme/toy/check-runs',
       `https://api.github.com/repos/acme/toy/commits/${HEAD}/status`,
     ])
-      await expect(p.request(url, TOKEN, 'POST', { state: 'failure' })).rejects.toThrow(/never sets a commit status/);
+      await expect(p.request(url, TOKEN, 'POST', { state: 'failure' })).rejects.toThrow(
+        /never sets a commit status/,
+      );
     expect(h.calls).toHaveLength(0);
   });
 });
@@ -143,9 +156,18 @@ const advisoryPayload = (over: Partial<PrReviewPostPayload> = {}): PrReviewPostP
   findings: [
     {
       findingId: ID(1),
-      finding: { path: 'a.ts', line: 2, side: 'RIGHT', title: '[high · defect] A', body: `x\n\n${reviewFindingMarker(ID(1))}` },
+      finding: {
+        path: 'a.ts',
+        line: 2,
+        side: 'RIGHT',
+        title: '[high · defect] A',
+        body: `x\n\n${reviewFindingMarker(ID(1))}`,
+      },
     },
-    { findingId: ID(2), finding: { path: 'b.ts', title: '[low · test] B', body: `y\n\n${reviewFindingMarker(ID(2))}` } },
+    {
+      findingId: ID(2),
+      finding: { path: 'b.ts', title: '[low · test] B', body: `y\n\n${reviewFindingMarker(ID(2))}` },
+    },
   ],
   ...over,
 });
@@ -163,7 +185,11 @@ describe('posting a round', () => {
         : undefined,
     );
     const out = await postPrReview({ poster: poster(h.f) }, advisoryPayload());
-    expect(out).toMatchObject({ ok: true, alreadyPosted: false, comments: [{ findingId: ID(1), commentId: 501 }] });
+    expect(out).toMatchObject({
+      ok: true,
+      alreadyPosted: false,
+      comments: [{ findingId: ID(1), commentId: 501 }],
+    });
     const post = h.calls.find((c) => c.method === 'POST');
     expect(post?.body.event).toBe('COMMENT');
     expect(post?.body.body).toBe(advisoryPayload().summary);
@@ -384,7 +410,9 @@ describe('follow-up rounds on the runner', () => {
   it('a migration finding gets the second-look flag from the path floor', async () => {
     const fx = runFixture({
       summary: 's',
-      findings: [{ path: 'db/migrations/0002.sql', line: null, severity: 'medium', title: 'Drop', body: 'b' }],
+      findings: [
+        { path: 'db/migrations/0002.sql', line: null, severity: 'medium', title: 'Drop', body: 'b' },
+      ],
     });
     const r = await runPrReview(fx.deps, runPayload());
     if (r.outcome !== 'completed') throw new Error(JSON.stringify(r));

@@ -1,4 +1,9 @@
-import { REVIEW_FINDING_KINDS, SECOND_OPINION_AREAS, type FindingKind, type SecondOpinionArea } from './pr-review.ts';
+import {
+  type FindingKind,
+  REVIEW_FINDING_KINDS,
+  SECOND_OPINION_AREAS,
+  type SecondOpinionArea,
+} from './pr-review.ts';
 import { oneSentence, SECOND_OPINION_REASON } from './summary.ts';
 
 /**
@@ -70,7 +75,12 @@ export function applySecondOpinionFloor<T extends Flaggable>(
     if (f.secondOpinion) return f;
     const area = areaOfPath(f.path, numstat.get(f.path));
     if (!area) return f;
-    return { ...f, secondOpinion: true, secondOpinionArea: area, secondOpinionReason: SECOND_OPINION_REASON[area] };
+    return {
+      ...f,
+      secondOpinion: true,
+      secondOpinionArea: area,
+      secondOpinionReason: SECOND_OPINION_REASON[area],
+    };
   });
 }
 
@@ -93,9 +103,9 @@ export function normaliseFindingFlags(raw: Record<string, unknown>): Record<stri
     return out;
   }
   const areaRaw = typeof raw.secondOpinionArea === 'string' ? raw.secondOpinionArea.trim().toLowerCase() : '';
-  const area = ((SECOND_OPINION_AREAS as readonly string[]).includes(areaRaw)
-    ? areaRaw
-    : 'unsure') as SecondOpinionArea;
+  const area = (
+    (SECOND_OPINION_AREAS as readonly string[]).includes(areaRaw) ? areaRaw : 'unsure'
+  ) as SecondOpinionArea;
   out.secondOpinion = true;
   out.secondOpinionArea = area;
   out.secondOpinionReason = oneSentence(

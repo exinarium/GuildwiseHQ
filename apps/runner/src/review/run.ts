@@ -46,7 +46,9 @@ export interface PrReviewRunDeps {
   /** Follow-up: `git diff` (or `--numstat` when `numstat`) of `since..HEAD`; production runs git in the checkout. */
   rangeDiff?: (run: ReviewerRun, since: string, numstat: boolean) => Promise<string>;
   /** Follow-up: the replies on the earlier findings' comments (production: the review comments of the pull request). */
-  thread?: (payload: PrReviewRunPayload) => Promise<Array<{ inReplyTo: number; author: string | null; body: string }>>;
+  thread?: (
+    payload: PrReviewRunPayload,
+  ) => Promise<Array<{ inReplyTo: number; author: string | null; body: string }>>;
   /** How long a timed-out run waits for its own cleanup before it answers anyway (default 3 s). */
   graceMs?: number;
   /** Aborted when the server cancels the run (its partner timed out or failed): the run stops and answers `cancelled`. */
@@ -257,7 +259,9 @@ export async function runPrReview(
           modelDiff = await (deps.rangeDiff ?? gitRangeDiff)(run, previous.headSha, false);
           numstatText = await (deps.rangeDiff ?? gitRangeDiff)(run, previous.headSha, true);
         } catch (err) {
-          deps.log?.(`pr review ${payload.runId}: could not read the new commits, reviewing all: ${msg(err)}`);
+          deps.log?.(
+            `pr review ${payload.runId}: could not read the new commits, reviewing all: ${msg(err)}`,
+          );
           modelDiff = diffText;
           numstatText = undefined;
           followUp = { sinceSha: previous.headSha, rewritten: true };
