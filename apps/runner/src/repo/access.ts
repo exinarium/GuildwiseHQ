@@ -3,6 +3,7 @@ import { forgeForUrl, gitAuthFor, originUrl } from '../forge/index.ts';
 import { defaultMethodFor, sshGitAuth } from '../forge/ssh.ts';
 import type { ForgeEnv } from '../forge/types.ts';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
+import { getRefJournal } from '../git/ref-journal.ts';
 import type { Executor } from '../toolchain/exec.ts';
 
 export interface RepoAccessResult {
@@ -31,12 +32,15 @@ export class RepoAccessUpdater {
     },
   ) {}
 
-  private git(cwd: string, args: string[], env: Record<string, string> = {}) {
-    return this.deps.exec.run('git', hardenedGitArgs(args), {
+  private async git(cwd: string, args: string[], env: Record<string, string> = {}) {
+    const r = await this.deps.exec.run('git', hardenedGitArgs(args), {
       cwd,
       timeoutMs: 60_000,
       env: { ...GIT_HARDEN_ENV, ...env },
     });
+    // GWP-358: the runner's own config writes (origin url, ssh command, credential helper) are not a read-only shift's
+    if (r.exitCode === 0) getRefJournal()?.noteConfigWrite(args);
+    return r;
   }
 
   async run(p: RepoAccessPayload): Promise<RepoAccessResult> {

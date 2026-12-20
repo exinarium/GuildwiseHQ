@@ -233,12 +233,21 @@ describe('GWP-358: a read-only shift may not write the shared repository', () =>
     h!.server.send('shift.start', msg);
     const rejected = await h!.server.waitFor('shift.rejected', (m) => m.shiftId === msg.shiftId, 60_000);
     expect(JSON.stringify(rejected)).toMatch(/quarantine/);
+    // legitimate moves between the failure and the retry: a sibling's new branch (runner git) and a moved tag
+    const tip = git(out.repo.clone, 'rev-parse', 'refs/heads/main');
+    const other = git(out.repo.clone, 'rev-parse', 'refs/heads/other');
+    await runnerGit(out.repo.clone, ['branch', 'sibling', other]);
+    git(out.repo.clone, 'tag', '-f', 'v1', other);
     // the lock goes; the CAS retry verifies and lifts the quarantine
     rmSync(join(common, 'refs/heads/other.lock'), { force: true });
     const again = await h!.runShift({ stage: 'review', e2eGlobs: ['e2e/**'] });
     expect(JSON.stringify(again.ended)).not.toMatch(/quarantined/);
     const q = JSON.parse(readFileSync(join(h!.dataDir, 'quarantine.json'), 'utf8')) as unknown[];
     expect(q).toHaveLength(0);
+    // only the recorded item was put back; the later moves survive the retry
+    expect(git(out.repo.clone, 'rev-parse', 'refs/heads/other')).toBe(tip);
+    expect(git(out.repo.clone, 'rev-parse', 'refs/heads/sibling')).toBe(other);
+    expect(git(out.repo.clone, 'rev-parse', 'refs/tags/v1')).toBe(other);
   }, 180_000);
 
   it('a runner-made ref move during the shift is accepted', async () => {

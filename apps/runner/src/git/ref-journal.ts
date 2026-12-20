@@ -41,10 +41,63 @@ export interface JournalEntry {
 
 const ZERO = /^0+$/;
 const MAX_AGE_MS = 24 * 3600_000;
+const SWEEP_EVERY_MS = 3600_000;
+
+/** A config key in one spelling: section and variable lower case, the subsection as it is (as `git config --list`). */
+export function normalizeConfigKey(key: string): string {
+  const first = key.indexOf('.');
+  const last = key.lastIndexOf('.');
+  if (first < 0 || last === first) return key.toLowerCase();
+  return `${key.slice(0, first).toLowerCase()}${key.slice(first, last)}${key.slice(last).toLowerCase()}`;
+}
+
+const CONFIG_READS = new Set([
+  '--get',
+  '--get-all',
+  '--get-regexp',
+  '--get-urlmatch',
+  '-l',
+  '--list',
+  'get',
+  'list',
+]);
+
+/** The config keys a git command line writes: `config [opts] <key> ...` and `remote set-url <name>`; [] otherwise. */
+export function configKeysWritten(args: readonly string[]): string[] {
+  if (args[0] === 'remote' && args[1] === 'set-url') {
+    const name = args.slice(2).find((a) => !a.startsWith('-'));
+    return name ? [normalizeConfigKey(`remote.${name}.url`)] : [];
+  }
+  if (args[0] !== 'config') return [];
+  const rest = args.slice(1);
+  if (rest.some((a) => CONFIG_READS.has(a))) return [];
+  let i = 0;
+  // the subcommand form (`git config set|unset <key>`)
+  if (rest[0] === 'set' || rest[0] === 'unset') i = 1;
+  for (; i < rest.length; i++) {
+    const a = rest[i] ?? '';
+    if (
+      a === '-f' ||
+      a === '--file' ||
+      a === '--blob' ||
+      a === '--type' ||
+      a === '--comment' ||
+      a === '--value'
+    ) {
+      i++;
+      continue;
+    }
+    if (a.startsWith('-')) continue;
+    return [normalizeConfigKey(a)];
+  }
+  return [];
+}
 
 export class RefJournal {
   readonly hooksDir: string;
   readonly dir: string;
+  private sweptAt = 0;
+  private configWrites: { key: string; at: number }[] = [];
 
   private constructor(root: string) {
     this.hooksDir = join(root, 'git-hooks');
@@ -64,8 +117,9 @@ export class RefJournal {
   }
 
   /** Entries written at or after `fromMs` (two seconds of slack for the one-second file names), in time order. */
-  since(fromMs: number): JournalEntry[] {
+  since(fromMs: number, now = Date.now()): JournalEntry[] {
     const out: JournalEntry[] = [];
+    if (now - this.sweptAt > SWEEP_EVERY_MS) this.sweep(now);
     let names: string[];
     try {
       names = readdirSync(this.dir);
@@ -74,6 +128,9 @@ export class RefJournal {
     }
     const files: { name: string; at: number }[] = [];
     for (const name of names) {
+      // the file name starts with the second the hook ran: older files are skipped without a stat
+      const secs = Number(/^(\d+)-/.exec(name)?.[1]);
+      if (Number.isFinite(secs) && (secs + 1) * 1000 < fromMs - 2000) continue;
       try {
         const at = statSync(join(this.dir, name)).mtimeMs;
         if (at >= fromMs - 2000) files.push({ name, at });
@@ -97,8 +154,27 @@ export class RefJournal {
     return out;
   }
 
+  /**
+   * Notes the config keys a runner git command writes (`git config <key> ...`, `git remote set-url`); the guard of a
+   * read-only shift does not count them as the shift's. In memory: a restart starts the list again.
+   */
+  noteConfigWrite(args: readonly string[], now = Date.now()): void {
+    const keys = configKeysWritten(args);
+    if (keys.length === 0) return;
+    for (const key of keys) this.configWrites.push({ key, at: now });
+    const cut = now - MAX_AGE_MS;
+    if (this.configWrites.length > 1000 || (this.configWrites[0]?.at ?? now) < cut)
+      this.configWrites = this.configWrites.filter((w) => w.at >= cut).slice(-1000);
+  }
+
+  /** The config keys (normalized: section and variable lower case) the runner wrote at or after `fromMs`. */
+  configKeysSince(fromMs: number): Set<string> {
+    return new Set(this.configWrites.filter((w) => w.at >= fromMs - 2000).map((w) => w.key));
+  }
+
   /** Removes journal files older than a day. */
   sweep(now = Date.now()): void {
+    this.sweptAt = now;
     if (!existsSync(this.dir)) return;
     for (const name of readdirSync(this.dir)) {
       try {

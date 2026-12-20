@@ -1,15 +1,30 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RefJournal } from '../src/git/ref-journal.ts';
+import { configKeysWritten, RefJournal } from '../src/git/ref-journal.ts';
 import {
   compareRepo,
+  loadSnapshot,
   PinError,
+  pendingAfter,
   pinRepo,
   pointerProblem,
+  RestoreError,
   readRepoState,
   restoreRepo,
+  retryPending,
+  samePin,
   snapshotRepo,
+  storeSnapshot,
 } from '../src/shifts/repo-snapshot.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
@@ -240,6 +255,135 @@ describe('fail closed', () => {
     sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/other', t.second]);
     writeFileSync(join(t.common, 'refs/heads/other.lock'), '');
     await expect(restoreRepo(t.snap, BRANCH)).rejects.toThrow(/could not be put back/);
+  });
+
+  it('a failed restore records only what is still wrong; the retry puts back only that and leaves later moves alone', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/other', t.second]);
+    writeFileSync(join(t.common, 'refs/heads/other.lock'), '');
+    const err = (await restoreRepo(t.snap, BRANCH).catch((e: unknown) => e)) as RestoreError;
+    expect(err).toBeInstanceOf(RestoreError);
+    expect(err.pending).toEqual([
+      { kind: 'ref', name: 'refs/heads/other', expected: t.mainSha, bad: t.second },
+    ]);
+    // between the failure and the retry: a sibling's branch, a runner sync of main, a fetched tag
+    sh(t.repo.clone, 'git', ['branch', 'sibling', t.second]);
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/main', t.second]);
+    sh(t.repo.clone, 'git', ['tag', 'v9', t.second]);
+    rmSync(join(t.common, 'refs/heads/other.lock'));
+    await retryPending(t.pin, err.pending ?? []);
+    expect(t.rev('refs/heads/other')).toBe(t.mainSha);
+    expect(t.rev('refs/heads/sibling')).toBe(t.second);
+    expect(t.rev('refs/heads/main')).toBe(t.second);
+    expect(t.rev('refs/tags/v9')).toBe(t.second);
+  });
+
+  it('the retry keeps the quarantine when a recorded item moved to a third value, and changes nothing', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/other', t.second]);
+    sh(t.repo.clone, 'git', ['tag', 'v2', t.second]);
+    writeFileSync(join(t.common, 'refs/heads/other.lock'), '');
+    const err = (await restoreRepo(t.snap, BRANCH).catch((e: unknown) => e)) as RestoreError;
+    expect(err.pending?.map((p) => p.name).sort()).toEqual(['refs/heads/other', 'refs/tags/v2']);
+    rmSync(join(t.common, 'refs/heads/other.lock'));
+    const third = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'third', `${t.mainSha}^{tree}`]);
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/other', third]);
+    await expect(retryPending(t.pin, err.pending ?? [])).rejects.toThrow(/changed again/);
+    expect(t.rev('refs/heads/other')).toBe(third);
+    expect(t.rev('refs/tags/v2')).toBe(t.second);
+  });
+
+  it('the retry puts back a recorded file and pointer item only while it is at its bad value', async () => {
+    const t = await setup();
+    const hook = join(t.common, 'hooks', 'pre-commit');
+    mkdirSync(join(t.common, 'hooks'), { recursive: true });
+    writeFileSync(hook, 'evil\n');
+    const original = readFileSync(join(t.wt, '.git'), 'utf8');
+    writeFileSync(join(t.wt, '.git'), `gitdir: ${tmp('fake-')}\n`);
+    const items = await pendingAfter(t.snap, BRANCH);
+    expect(items.map((i) => i.name)).toEqual(expect.arrayContaining([hook, join(t.wt, '.git')]));
+    await retryPending(t.pin, items);
+    expect(existsSync(hook)).toBe(false);
+    expect(readFileSync(join(t.wt, '.git'), 'utf8')).toBe(original);
+    expect(pointerProblem(t.pin)).toBeUndefined();
+  });
+});
+
+describe('review rework: stash and runner config writes', () => {
+  it('a stored snapshot (a resumed shift) still sees and puts back what changed before the restart', async () => {
+    const t = await setup();
+    mkdirSync(join(t.common, 'hooks'), { recursive: true });
+    writeFileSync(join(t.common, 'hooks', 'kept'), 'kept\n');
+    const snap = await snapshotRepo(t.pin, BRANCH);
+    const stored = JSON.parse(JSON.stringify(storeSnapshot(snap))) as ReturnType<typeof storeSnapshot>;
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/other', t.second]);
+    writeFileSync(join(t.common, 'hooks', 'kept'), 'evil\n');
+    const back = loadSnapshot(stored);
+    expect(samePin(back.pin, t.pin)).toBe(true);
+    const found = (await compareRepo(back, await readRepoState(t.pin, BRANCH, back.hookDirs))).map(
+      (c) => c.detail,
+    );
+    expect(found.join('\n')).toContain('refs/heads/other moved');
+    await restoreRepo(back, BRANCH);
+    expect(readFileSync(join(t.common, 'hooks', 'kept'), 'utf8')).toBe('kept\n');
+    expect(t.rev('refs/heads/other')).toBe(t.mainSha);
+    expect(() => loadSnapshot({ v: 1, snap: {} })).toThrow();
+  });
+
+  it('refs/stash is not part of the snapshot', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['update-ref', 'refs/stash', t.second]);
+    expect(await rules(t)).toEqual([]);
+  });
+
+  it("config keys the runner's own git wrote are excused; any other key in the same file is not", async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['config', 'branch.fresh.remote', 'origin']);
+    sh(t.repo.clone, 'git', ['config', 'branch.fresh.merge', 'refs/heads/fresh']);
+    sh(t.repo.clone, 'git', ['config', 'core.sshCommand', 'ssh -i key']);
+    const keys = new Set([
+      ...configKeysWritten(['config', 'branch.fresh.remote', 'origin']),
+      ...configKeysWritten(['config', 'branch.fresh.merge', 'refs/heads/fresh']),
+      ...configKeysWritten(['config', 'core.sshCommand', 'ssh -i key']),
+    ]);
+    expect(await rules(t, { runnerConfigKeys: keys })).toEqual([]);
+    sh(t.repo.clone, 'git', ['config', 'core.fsmonitor', 'evil']);
+    expect((await rules(t, { runnerConfigKeys: keys })).join('\n')).toContain('core.fsmonitor');
+  });
+
+  it('configKeysWritten reads write forms only', () => {
+    expect(configKeysWritten(['config', '--unset', 'core.sshCommand'])).toEqual(['core.sshcommand']);
+    expect(configKeysWritten(['config', '--file', 'x', 'Branch.My-Br.Remote', 'o'])).toEqual([
+      'branch.My-Br.remote',
+    ]);
+    expect(configKeysWritten(['remote', 'set-url', 'origin', 'u'])).toEqual(['remote.origin.url']);
+    expect(configKeysWritten(['config', '--get', 'core.sshCommand'])).toEqual([]);
+    expect(configKeysWritten(['config', '--list'])).toEqual([]);
+    expect(configKeysWritten(['status'])).toEqual([]);
+  });
+
+  it('the journal keeps the runner config writes it was told of, by time', () => {
+    const j = RefJournal.forRoot(tmp('journal-'));
+    j.noteConfigWrite(['config', 'core.sshCommand', 'x'], 1_000_000);
+    j.noteConfigWrite(['config', '--get', 'core.other'], 1_000_000);
+    expect([...j.configKeysSince(1_000_000)]).toEqual(['core.sshcommand']);
+    expect([...j.configKeysSince(2_000_000)]).toEqual([]);
+  });
+
+  it('the journal skips files named for an older second and sweeps while it runs', () => {
+    const j = RefJournal.forRoot(tmp('journal-'));
+    const line = `${'1'.repeat(40)} ${'2'.repeat(40)} refs/heads/x\n`;
+    writeFileSync(join(j.dir, '100-1-1'), line);
+    const nowSecs = Math.floor(Date.now() / 1000);
+    writeFileSync(join(j.dir, `${nowSecs}-1-1`), line);
+    expect(j.since(Date.now() - 5000)).toHaveLength(1);
+    // an old file by mtime is swept on a later read
+    const old = join(j.dir, `${nowSecs}-2-2`);
+    writeFileSync(old, line);
+    const past = new Date(Date.now() - 48 * 3600_000);
+    utimesSync(old, past, past);
+    j.since(0, Date.now() + 2 * 3600_000);
+    expect(existsSync(old)).toBe(false);
   });
 });
 

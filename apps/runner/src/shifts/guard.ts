@@ -183,6 +183,8 @@ export interface GuardInput {
   committingBranches?: () => ReadonlySet<string>;
   /** GWP-358: a fresh read of origin's heads and tags; null when it could not be read. */
   originNow?: () => Promise<Map<string, string> | null>;
+  /** GWP-358: the config keys the runner's own git wrote since the shift started. */
+  runnerConfigKeys?: () => ReadonlySet<string>;
 }
 
 /**
@@ -1428,11 +1430,15 @@ export async function readOnlyRepoViolations(input: GuardInput): Promise<GuardVi
 
 /** The journal, sibling and origin knowledge the comparison excuses runner and owner writes with. */
 export function repoCompareOpts(
-  input: Pick<GuardInput, 'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow'>,
+  input: Pick<
+    GuardInput,
+    'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow' | 'runnerConfigKeys'
+  >,
 ): CompareOpts {
   const pin = input.repoAtStart?.pin;
   return {
     journal: input.refJournal?.() ?? [],
+    ...(input.runnerConfigKeys ? { runnerConfigKeys: input.runnerConfigKeys() } : {}),
     ...(input.committingBranches ? { committingBranches: input.committingBranches() } : {}),
     ...(input.originNow ? { originNow: input.originNow } : {}),
     ...(pin

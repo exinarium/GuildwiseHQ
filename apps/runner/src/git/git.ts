@@ -229,6 +229,8 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
       ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
     });
     const res = { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? ''), exitCode: r.exitCode ?? 1 };
+    // GWP-358: the runner's own config writes are not a read-only shift's
+    if (res.exitCode === 0) journal?.noteConfigWrite(args);
     if (afterHook) await afterHook(args, cwd, res);
     const delay = lockRetry.delaysMs[attempt];
     // A sandbox's empty read-only config.lock stub (never a real lock) is removed; the command then runs again.

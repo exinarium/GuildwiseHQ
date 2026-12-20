@@ -434,15 +434,34 @@ import {
 } from './guard.ts';
 import { Quarantine } from './quarantine.ts';
 import {
+  loadSnapshot,
+  type PendingItem,
   PinError,
+  type PinnedRepo,
   pinRepo,
+  pointerPending,
   pointerProblem,
   type RepoSnapshot,
+  RestoreError,
   restoreRepo,
+  retryPending,
+  type StoredSnapshot,
+  samePin,
   snapshotRepo,
+  storeSnapshot,
 } from './repo-snapshot.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
+
+/** GWP-358: a resumed read-only shift whose start snapshot is gone or no longer fits its worktree (fail closed). */
+class RepoUnverifiable extends Error {
+  constructor(
+    readonly commonDir: string,
+    why: string,
+  ) {
+    super(`readonly_repo_unverifiable: ${why}`);
+  }
+}
 
 /** GWP-358: the card branches of worktrees where a committing shift ran (from, to; no `to` while it runs). */
 const committingWindows: { shiftId: string; branch: string; from: number; to?: number }[] = [];
@@ -834,7 +853,9 @@ interface ActiveShift {
   /** lean team: the paths changed since the reviewed and tested commits (reported on shift.started). */
   verdictDiffs?: Awaited<ReturnType<typeof approvalDiff>>[];
   branchesAtStart: BranchSnapshot;
-  /** GWP-358: the repository snapshot of a read-only shift (taken at the start, not kept across a runner restart). */
+  /** GWP-358: the stored start snapshot a resumed read-only shift keeps (from its persisted record). */
+  storedRepoAtStart?: StoredSnapshot;
+  /** GWP-358: the repository snapshot of a read-only shift (taken at the first start, kept with the shift's record). */
   repoAtStart?: RepoSnapshot;
   /** The branches origin had at this shift's fetch (reported on shift.started so the server's branch list is fresh). */
   originBranches?: string[];
@@ -1013,6 +1034,8 @@ interface PersistedShift {
   originHeadWhy?: string;
   originReadError?: OriginReadFailure;
   dirtyAtStart?: DirtySnapshot;
+  /** GWP-358: a read-only shift's repository snapshot of its first start */
+  repoAtStart?: StoredSnapshot;
 }
 
 /**
@@ -1100,7 +1123,10 @@ export class ShiftSupervisor {
   /** GWP-358: clones and worktrees whose restore after a read-only shift could not be proven. */
   private readonly quarantine: Quarantine;
   /** GWP-358: the snapshot each quarantined path failed to restore to (kept to retry at the next start). */
-  private readonly quarantinedSnapshots = new Map<string, { snap: RepoSnapshot; branch: string }>();
+  private readonly quarantinedSnapshots = new Map<
+    string,
+    { pin: PinnedRepo; shiftId: string; pending: PendingItem[] | undefined }
+  >();
 
   constructor(private readonly deps: SupervisorDeps) {
     this.log = deps.log ?? nullLogger;
@@ -1236,6 +1262,7 @@ export class ShiftSupervisor {
       originHeadWhy?: string;
       originReadError?: OriginReadFailure;
       dirtyAtStart?: DirtySnapshot;
+      repoAtStart?: StoredSnapshot;
     },
     opts: {
       devopsMode?: DevopsMode;
@@ -1303,6 +1330,7 @@ export class ShiftSupervisor {
       ...(resume?.originHeadWhy ? { originHeadWhy: resume.originHeadWhy } : {}),
       ...(resume?.originReadError ? { originReadError: { ...resume.originReadError } } : {}),
       ...(resume?.dirtyAtStart ? { dirtyAtStart: { ...resume.dirtyAtStart } } : {}),
+      ...(resume?.repoAtStart ? { storedRepoAtStart: resume.repoAtStart } : {}),
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
       ...(opts.devopsMode ? { devopsMode: opts.devopsMode } : {}),
@@ -1421,6 +1449,7 @@ export class ShiftSupervisor {
             ...(rec.originHeadWhy ? { originHeadWhy: rec.originHeadWhy } : {}),
             ...(rec.originReadError ? { originReadError: rec.originReadError } : {}),
             ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
+            ...(rec.repoAtStart ? { repoAtStart: rec.repoAtStart } : {}),
           },
           devopsMode ? { devopsMode } : {},
         );
@@ -1506,6 +1535,7 @@ export class ShiftSupervisor {
         ...(s.originHeadWhy ? { originHeadWhy: s.originHeadWhy } : {}),
         ...(s.originReadError ? { originReadError: s.originReadError } : {}),
         ...(s.dirtyAtStart ? { dirtyAtStart: s.dirtyAtStart } : {}),
+        ...(s.repoAtStart ? { repoAtStart: storeSnapshot(s.repoAtStart) } : {}),
       };
       writeFileSync(`${file}.tmp`, JSON.stringify(rec), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
@@ -2232,11 +2262,38 @@ export class ShiftSupervisor {
       if (isReadOnlyWorktreeRole(msg.agent.permissions)) {
         try {
           const pin = await pinRepo(cwd, repo.localPath);
-          s.repoAtStart = await snapshotRepo(pin, s.worktree.branchName);
+          if (s.resumed) {
+            // a resumed shift is compared with the snapshot of its first start, never a new one: what it changed
+            // before the runner restarted would otherwise be taken as the start (fail closed without one)
+            const stored = s.storedRepoAtStart;
+            if (!stored)
+              throw new RepoUnverifiable(pin.commonDir, 'the start snapshot of this resumed shift is gone');
+            let snap: RepoSnapshot;
+            try {
+              snap = loadSnapshot(stored);
+            } catch (e) {
+              throw new RepoUnverifiable(pin.commonDir, e instanceof Error ? e.message : String(e));
+            }
+            if (!samePin(snap.pin, pin))
+              throw new RepoUnverifiable(
+                pin.commonDir,
+                `the worktree now belongs to ${pin.commonDir}, not ${snap.pin.commonDir}`,
+              );
+            s.repoAtStart = snap;
+          } else s.repoAtStart = await snapshotRepo(pin, s.worktree.branchName);
           this.quarantine.lift('worktree', cwd);
         } catch (err) {
           const why = err instanceof Error ? err.message : String(err);
-          if (err instanceof PinError)
+          // what a resumed read-only shift changed before the restart cannot be told apart: the clone waits for a person
+          if (err instanceof RepoUnverifiable)
+            this.quarantine.add({
+              scope: 'clone',
+              path: err.commonDir,
+              shiftId: msg.shiftId,
+              cardRef: msg.brief.card.ref,
+              reason: why,
+            });
+          else if (err instanceof PinError)
             this.quarantine.add({
               scope: 'worktree',
               path: cwd,
@@ -3076,11 +3133,16 @@ export class ShiftSupervisor {
           branchName: wt.branchName,
         } as GuardInput);
         if (problem)
-          await this.failRestore(s, `the worktree pointer is wrong after the rollback: ${problem}`);
+          await this.failRestore(
+            s,
+            `the worktree pointer is wrong after the rollback: ${problem}`,
+            pointerPending(s.repoAtStart),
+          );
         else if (now !== undefined && now !== target)
           await this.failRestore(
             s,
             `refs/heads/${wt.branchName} is at ${now.slice(0, 8) || 'nothing'} after the rollback, expected ${target.slice(0, 8)}`,
+            [{ kind: 'ref', name: `refs/heads/${wt.branchName}`, expected: target, bad: now || undefined }],
           );
       }
       if (undone)
@@ -4285,12 +4347,16 @@ export class ShiftSupervisor {
   /** GWP-358: what the guard needs to compare a read-only shift's repository with its snapshot. */
   private repoGuardInput(
     s: ActiveShift,
-  ): Pick<GuardInput, 'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow'> {
+  ): Pick<
+    GuardInput,
+    'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow' | 'runnerConfigKeys'
+  > {
     const snap = s.repoAtStart;
     if (!snap) return {};
     return {
       repoAtStart: snap,
       refJournal: () => getRefJournal()?.since(snap.takenAtMs) ?? [],
+      runnerConfigKeys: () => getRefJournal()?.configKeysSince(snap.takenAtMs) ?? new Set<string>(),
       committingBranches: () => committingBranchesSince(snap.takenAtMs, s.msg.shiftId),
       originNow: () => this.originNow(s),
     };
@@ -4304,9 +4370,10 @@ export class ShiftSupervisor {
     const rec = this.quarantine.list().find((r) => r.scope === 'clone' && this.sameClone(r.path, clonePath));
     if (!rec) return undefined;
     const kept = this.quarantinedSnapshots.get(rec.path);
-    if (kept) {
+    if (kept?.pending) {
       try {
-        await restoreRepo(kept.snap, kept.branch, {});
+        // only the items the failed restore left wrong, each only while it is still at that wrong value
+        await retryPending(kept.pin, kept.pending);
         this.quarantine.lift('clone', rec.path);
         this.quarantinedSnapshots.delete(rec.path);
         this.log.info(`quarantine of ${rec.path} lifted: the restore verified`);
@@ -4378,12 +4445,20 @@ export class ShiftSupervisor {
         note: `The runner put back what this ${s.msg.agent.roleKey} shift changed in the repository: ${list}. A read-only role may not change refs, git configuration, hooks or the worktree pointer. If a ref was moved by hand (for example a commit on main in the clone), run \`git update-ref <ref> <value>\` in ${snap.pin.commonDir} to put it back; the clone's index and files were not touched.`,
       }).catch(() => undefined);
     } catch (err) {
-      await this.failRestore(s, err instanceof Error ? err.message : String(err));
+      await this.failRestore(
+        s,
+        err instanceof Error ? err.message : String(err),
+        err instanceof RestoreError ? err.pending : undefined,
+      );
     }
   }
 
-  /** The shared failure path of a restore: `readonly_rollback_failed`, a card comment and a quarantine of the clone. */
-  private async failRestore(s: ActiveShift, why: string): Promise<void> {
+  /**
+   * The shared failure path of a restore: `readonly_rollback_failed`, a card comment and a quarantine of the clone.
+   * `pending` is what was still wrong (the only items the retry at the next start may put back); undefined: the
+   * quarantine is lifted by hand only.
+   */
+  private async failRestore(s: ActiveShift, why: string, pending: PendingItem[] | undefined): Promise<void> {
     const snap = s.repoAtStart;
     const wt = s.worktree;
     if (!snap || !wt) return;
@@ -4400,7 +4475,22 @@ export class ShiftSupervisor {
       cardRef: s.msg.brief.card.ref,
       reason: why,
     });
-    this.quarantinedSnapshots.set(snap.pin.commonDir, { snap, branch: wt.branchName });
+    // a second failure of the same shift (the re-check after the rollback) adds its items; one unknown set: by hand only
+    const prev = this.quarantinedSnapshots.get(snap.pin.commonDir);
+    const items =
+      prev && prev.shiftId === s.msg.shiftId
+        ? prev.pending && pending
+          ? [
+              ...prev.pending,
+              ...pending.filter((p) => !prev.pending?.some((q) => q.kind === p.kind && q.name === p.name)),
+            ]
+          : undefined
+        : pending;
+    this.quarantinedSnapshots.set(snap.pin.commonDir, {
+      pin: snap.pin,
+      shiftId: s.msg.shiftId,
+      pending: items,
+    });
     await this.submit(s, {
       kind: 'comment',
       note: `The runner could not put the repository ${snap.pin.commonDir} back after this shift: ${why}. It is quarantined: no shift starts on it until the restore is verified.`,

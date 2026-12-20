@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { git } from '../git/git.ts';
-import { type JournalEntry, journalValue } from '../git/ref-journal.ts';
+import { type JournalEntry, journalValue, normalizeConfigKey } from '../git/ref-journal.ts';
 
 /**
  * GWP-358: the repository snapshot of a read-only shift and what undoes a change to it. A read-only role must leave the
@@ -31,7 +31,25 @@ import { type JournalEntry, journalValue } from '../git/ref-journal.ts';
 export const BLOB_MAX = 1024 * 1024;
 
 export class PinError extends Error {}
-export class RestoreError extends Error {}
+export class RestoreError extends Error {
+  /**
+   * What was still wrong when the restore failed: the only items a later retry may touch. Undefined when even that could
+   * not be read (the quarantine is then lifted by hand only).
+   */
+  pending?: PendingItem[];
+}
+
+/**
+ * One item a failed restore left wrong: its snapshot value (`expected`) and the value it had when the restore failed
+ * (`bad`). A retry puts back only these, and only while an item is still at `bad` (compare-and-swap): whatever moved
+ * since (a sibling builder's commit, a runner sync, the owner) is left alone, and an item that moved again keeps the
+ * quarantine.
+ */
+export type PendingItem =
+  | { kind: 'ref'; name: string; expected?: string; bad?: string }
+  | { kind: 'packed'; name: string; expected?: string; bad: string }
+  | { kind: 'head'; name: 'HEAD'; expected: string; bad: string }
+  | { kind: 'file'; name: string; expected: FileEntry; bad: FileEntry };
 
 export interface FileEntry {
   kind: 'file' | 'link' | 'dir' | 'missing';
@@ -216,6 +234,13 @@ const parsePacked = (text: string | undefined): Record<string, string> => {
 
 const cardRefName = (branch: string): string => `refs/heads/${branch}`;
 
+/**
+ * Refs the snapshot leaves out: remote-tracking refs (fetches), the card branch (judged by the worktree guard) and
+ * `refs/stash`, which a builder or the owner may push in another checkout of the clone during the shift.
+ */
+const skipRef = (name: string, cardBranch: string): boolean =>
+  name.startsWith('refs/remotes/') || name === cardRefName(cardBranch) || name === 'refs/stash';
+
 async function readRefs(pin: PinnedRepo, cardBranch: string): Promise<RefState> {
   const r = await pinned(pin, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)']);
   if (r.exitCode !== 0)
@@ -227,12 +252,11 @@ async function readRefs(pin: PinnedRepo, cardBranch: string): Promise<RefState> 
     if (!line) continue;
     const [name, oid, symref] = line.split('\0');
     if (!name || !oid) continue;
-    if (name.startsWith('refs/remotes/') || name === cardRefName(cardBranch)) continue;
+    if (skipRef(name, cardBranch)) continue;
     refs[name] = symref ? `symref:${symref}` : oid;
   }
   const packed = parsePacked(readText(join(pin.commonDir, 'packed-refs')));
-  for (const name of Object.keys(packed))
-    if (name.startsWith('refs/remotes/') || name === cardRefName(cardBranch)) delete packed[name];
+  for (const name of Object.keys(packed)) if (skipRef(name, cardBranch)) delete packed[name];
   return {
     refs,
     packed,
@@ -346,6 +370,71 @@ export async function snapshotRepo(pin: PinnedRepo, cardBranch: string): Promise
   return { pin, takenAtMs: Date.now(), state, hookDirs };
 }
 
+/** A snapshot as plain JSON (file contents base64), kept with a running shift's record so a resumed shift keeps it. */
+export type StoredSnapshot = { v: 1; snap: unknown };
+
+const entryToJson = (e: FileEntry): Record<string, unknown> => ({
+  ...e,
+  ...(e.content ? { content: e.content.toString('base64') } : {}),
+});
+
+const entryFromJson = (raw: unknown): FileEntry => {
+  const o = raw as Record<string, unknown>;
+  const kind = o.kind;
+  if (kind !== 'file' && kind !== 'link' && kind !== 'dir' && kind !== 'missing')
+    throw new Error('a stored file entry has no kind');
+  return {
+    kind,
+    ...(typeof o.mode === 'number' ? { mode: o.mode } : {}),
+    ...(typeof o.sha256 === 'string' ? { sha256: o.sha256 } : {}),
+    ...(typeof o.size === 'number' ? { size: o.size } : {}),
+    ...(typeof o.target === 'string' ? { target: o.target } : {}),
+    ...(typeof o.content === 'string' ? { content: Buffer.from(o.content, 'base64') } : {}),
+  };
+};
+
+export function storeSnapshot(snap: RepoSnapshot): StoredSnapshot {
+  const files: Record<string, unknown> = {};
+  for (const [p, e] of Object.entries(snap.state.files)) files[p] = entryToJson(e);
+  return {
+    v: 1,
+    snap: {
+      ...snap,
+      pin: { ...snap.pin, dotGit: entryToJson(snap.pin.dotGit) },
+      state: { ...snap.state, files },
+    },
+  };
+}
+
+/** The snapshot back from its stored form; throws when it is not one (the caller fails closed). */
+export function loadSnapshot(stored: StoredSnapshot): RepoSnapshot {
+  if (stored?.v !== 1) throw new Error('unknown stored snapshot');
+  const s = stored.snap as RepoSnapshot & {
+    pin: PinnedRepo & { dotGit: unknown };
+    state: RepoState & { files: Record<string, unknown> };
+  };
+  if (
+    !s?.pin?.commonDir ||
+    !s.pin.adminDir ||
+    !s.pin.worktree ||
+    !s.state?.refs ||
+    !Array.isArray(s.hookDirs)
+  )
+    throw new Error('a stored snapshot is incomplete');
+  const files: Record<string, FileEntry> = {};
+  for (const [p, e] of Object.entries(s.state.files ?? {})) files[p] = entryFromJson(e);
+  return {
+    pin: { ...s.pin, dotGit: entryFromJson(s.pin.dotGit) },
+    takenAtMs: Number(s.takenAtMs),
+    state: { refs: s.state.refs, files, config: s.state.config ?? {} },
+    hookDirs: s.hookDirs,
+  };
+}
+
+/** The stored snapshot still belongs to this worktree: the same pinned repository and admin folder as a fresh pin. */
+export const samePin = (a: PinnedRepo, b: PinnedRepo): boolean =>
+  a.worktree === b.worktree && a.commonDir === b.commonDir && a.adminDir === b.adminDir;
+
 export type ChangeRule =
   | 'readonly_ref_changed'
   | 'readonly_git_config_changed'
@@ -369,7 +458,15 @@ export interface CompareOpts {
   originNow?: () => Promise<Map<string, string> | null>;
   /** is `a` an ancestor of `b` (E3's forward move) */
   isAncestor?: (a: string, b: string) => Promise<boolean>;
+  /** config keys the runner's own git wrote since the snapshot (normalized with `configKeyOf`) */
+  runnerConfigKeys?: ReadonlySet<string>;
 }
+
+/**
+ * A config key in one spelling: section and variable lower case (as `git config --list` prints them), the subsection as
+ * it is. Takes `key` or `key=value`.
+ */
+export const configKeyOf = (k: string): string => normalizeConfigKey(k.split('=')[0] ?? '');
 
 const short = (v: string | undefined): string => (v ? v.slice(0, 8) : 'nothing');
 
@@ -460,6 +557,14 @@ export async function compareRepo(
         const removedOnly = keys.every((k) => sa.has(k) && !sb.has(k));
         if (keys.length > 0 && removedOnly && keys.every((k) => runnerDeletedBranchKey(k, last, now)))
           continue;
+        // keys the runner's own git wrote (a local branch's upstream, the clone's ssh command, the origin url)
+        const runnerKeys = opts.runnerConfigKeys;
+        if (
+          keys.length > 0 &&
+          runnerKeys &&
+          keys.every((k) => runnerKeys.has(configKeyOf(k)) || runnerDeletedBranchKey(k, last, now))
+        )
+          continue;
         const names2 = [...new Set(keys.map((k) => k.split('=')[0]))].slice(0, 6).join(', ');
         out.push({
           rule: 'readonly_git_config_changed',
@@ -522,6 +627,194 @@ export async function restoreRepo(
   cardBranch: string,
   opts: CompareOpts = {},
 ): Promise<RepoChange[]> {
+  try {
+    return await restoreOnce(snap, cardBranch, opts);
+  } catch (err) {
+    const e =
+      err instanceof RestoreError ? err : new RestoreError(err instanceof Error ? err.message : String(err));
+    e.pending = await pendingAfter(snap, cardBranch, opts).catch(() => undefined);
+    throw e;
+  }
+}
+
+const MISSING: FileEntry = { kind: 'missing' };
+
+/** The pointer files that differ from the snapshot, as pending items. */
+export function pointerPending(snap: RepoSnapshot): PendingItem[] {
+  const pin = snap.pin;
+  const out: PendingItem[] = [];
+  const dotGit = join(pin.worktree, '.git');
+  const now = readEntry(dotGit);
+  if (!sameEntry(now, pin.dotGit)) out.push({ kind: 'file', name: dotGit, expected: pin.dotGit, bad: now });
+  for (const f of ['commondir', 'gitdir']) {
+    const p = join(pin.adminDir, f);
+    const expected = snap.state.files[p] ?? MISSING;
+    const bad = readEntry(p);
+    if (!sameEntry(expected, bad)) out.push({ kind: 'file', name: p, expected, bad });
+  }
+  return out;
+}
+
+/** Everything still different from the snapshot (minus what the runner did), with its current value. */
+export async function pendingAfter(
+  snap: RepoSnapshot,
+  cardBranch: string,
+  opts: CompareOpts = {},
+): Promise<PendingItem[]> {
+  const out: PendingItem[] = pointerPending(snap);
+  const now = await readRepoState(snap.pin, cardBranch, snap.hookDirs);
+  const start = snap.state;
+  for (const c of await compareRepo(snap, now, opts)) {
+    if (c.kind === 'ref')
+      out.push({ kind: 'ref', name: c.name, expected: start.refs.refs[c.name], bad: now.refs.refs[c.name] });
+    else if (c.kind === 'packed') {
+      const bad = now.refs.packed[c.name];
+      if (bad) out.push({ kind: 'packed', name: c.name, expected: start.refs.refs[c.name], bad });
+    } else if (c.kind === 'head')
+      out.push({ kind: 'head', name: 'HEAD', expected: start.refs.head, bad: now.refs.head });
+    else if (!out.some((x) => x.kind === 'file' && x.name === c.name))
+      out.push({
+        kind: 'file',
+        name: c.name,
+        expected: start.files[c.name] ?? MISSING,
+        bad: now.files[c.name] ?? MISSING,
+      });
+  }
+  return out;
+}
+
+/** The current value of one ref (`symref:<target>` for a symbolic one), read through the pin; undefined when absent. */
+async function refNow(pin: PinnedRepo, name: string): Promise<string | undefined> {
+  const r = await pinned(pin, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)', name]);
+  if (r.exitCode !== 0) throw new RestoreError(`${name} could not be read: ${r.stderr.trim() || r.exitCode}`);
+  for (const line of r.stdout.split('\n')) {
+    const [n, oid, symref] = line.split('\0');
+    if (n === name && oid) return symref ? `symref:${symref}` : oid;
+  }
+  return undefined;
+}
+
+const packedNow = (pin: PinnedRepo, name: string): string | undefined =>
+  parsePacked(readText(join(pin.commonDir, 'packed-refs')))[name];
+
+const headNow = (pin: PinnedRepo): string => (readText(join(pin.commonDir, 'HEAD')) ?? '').trim();
+
+type ItemState = 'expected' | 'bad' | 'other';
+
+async function itemState(pin: PinnedRepo, it: PendingItem): Promise<ItemState> {
+  switch (it.kind) {
+    case 'ref': {
+      const v = await refNow(pin, it.name);
+      return v === it.expected ? 'expected' : v === it.bad ? 'bad' : 'other';
+    }
+    case 'packed': {
+      const p = packedNow(pin, it.name);
+      if (p === it.bad) return 'bad';
+      return (await refNow(pin, it.name)) === it.expected ? 'expected' : 'other';
+    }
+    case 'head': {
+      const v = headNow(pin);
+      return v === it.expected ? 'expected' : v === it.bad ? 'bad' : 'other';
+    }
+    case 'file': {
+      const v = readEntry(it.name);
+      return sameEntry(v, it.expected) ? 'expected' : sameEntry(v, it.bad) ? 'bad' : 'other';
+    }
+  }
+}
+
+const itemLabel = (it: PendingItem): string =>
+  it.kind === 'head'
+    ? 'HEAD of the main checkout'
+    : it.kind === 'packed'
+      ? `packed-refs ${it.name}`
+      : it.name;
+
+/**
+ * The retry of a failed restore: puts back only the recorded items, each only while it is still at the value it had when
+ * the restore failed (compare-and-swap). Nothing else in the repository is read or touched. Throws RestoreError when an
+ * item moved to a third value (a person must look), cannot be written, or does not verify.
+ */
+export async function retryPending(pin: PinnedRepo, items: readonly PendingItem[]): Promise<void> {
+  const todo: PendingItem[] = [];
+  for (const it of items) {
+    const st = await itemState(pin, it);
+    if (st === 'other')
+      throw new RestoreError(`${itemLabel(it)} changed again since the failed restore; check it by hand`);
+    if (st === 'bad') todo.push(it);
+  }
+  const isPointer = (it: PendingItem): boolean =>
+    it.kind === 'file' && (it.name === join(pin.worktree, '.git') || it.name.startsWith(`${pin.adminDir}/`));
+  const putFile = (it: PendingItem & { kind: 'file' }): void => {
+    try {
+      restoreFile(it.name, it.expected);
+    } catch (err) {
+      throw new RestoreError(
+        `${it.name} could not be put back: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+  // the pointer first, as in the restore itself
+  for (const it of todo) if (it.kind === 'file' && isPointer(it)) putFile(it);
+  const refs = todo.filter((it): it is PendingItem & { kind: 'ref' } => it.kind === 'ref');
+  if (refs.length > 0) {
+    const lines = ['start'];
+    for (const it of refs) {
+      if (it.expected?.startsWith('symref:') || it.bad?.startsWith('symref:'))
+        throw new RestoreError(`${it.name} is a symbolic ref and cannot be put back`);
+      if (it.expected && it.bad) lines.push(`update ${it.name} ${it.expected} ${it.bad}`);
+      else if (it.expected) lines.push(`create ${it.name} ${it.expected}`);
+      else if (it.bad) lines.push(`delete ${it.name} ${it.bad}`);
+    }
+    lines.push('prepare', 'commit', '');
+    const r = await pinned(
+      pin,
+      ['update-ref', '-m', 'read-only rollback retry', '--stdin'],
+      lines.join('\n'),
+    );
+    if (r.exitCode !== 0)
+      throw new RestoreError(
+        `the refs ${refs
+          .map((it) => it.name)
+          .slice(0, 5)
+          .join(', ')} could not be put back: ${r.stderr.trim().split('\n')[0] || r.exitCode}`,
+      );
+  }
+  for (const it of todo) {
+    if (it.kind === 'packed') {
+      const cur = await refNow(pin, it.name);
+      const rm = await pinned(pin, [
+        'update-ref',
+        '-d',
+        it.name,
+        ...(cur && !cur.startsWith('symref:') ? [cur] : []),
+      ]);
+      if (rm.exitCode !== 0) throw new RestoreError(`${it.name} could not be put back: ${rm.stderr.trim()}`);
+      if (it.expected) {
+        const cr = await pinned(pin, ['update-ref', it.name, it.expected, '']);
+        if (cr.exitCode !== 0)
+          throw new RestoreError(`${it.name} could not be put back: ${cr.stderr.trim()}`);
+      }
+    } else if (it.kind === 'head') {
+      const m = /^ref:\s*(\S+)$/.exec(it.expected);
+      const r = m?.[1]
+        ? await pinned(pin, ['symbolic-ref', 'HEAD', m[1]])
+        : { exitCode: 1, stderr: `HEAD was detached at ${it.expected}` };
+      if (r.exitCode !== 0)
+        throw new RestoreError(`HEAD of the main checkout could not be put back: ${r.stderr.trim()}`);
+    } else if (it.kind === 'file' && !isPointer(it)) putFile(it);
+  }
+  // verify every recorded item, and the pointer as a whole
+  for (const it of items)
+    if ((await itemState(pin, it)) !== 'expected')
+      throw new RestoreError(`${itemLabel(it)} is still not back after the retry`);
+  if (items.some(isPointer)) {
+    const still = pointerProblem(pin);
+    if (still) throw new RestoreError(`the worktree pointer could not be put back: ${still}`);
+  }
+}
+
+async function restoreOnce(snap: RepoSnapshot, cardBranch: string, opts: CompareOpts): Promise<RepoChange[]> {
   const pin = snap.pin;
   // 0. the pointer, always first (gap 4): never through the worktree's own .git
   const problem = pointerProblem(pin);
