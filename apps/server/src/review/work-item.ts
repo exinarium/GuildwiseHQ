@@ -1,5 +1,6 @@
 import {
   cardTicketRef,
+  criteriaFromItems,
   INTENT_LIMITS,
   parseCriteriaList,
   type ReviewWorkItem,
@@ -68,7 +69,10 @@ export function workItemFromCard(card: { title: string; fields: unknown }): Revi
   if (text(fields.requirements)) parts.push(`Requirements:\n${text(fields.requirements)}`);
   const description = parts.join('\n\n').replace(/\r\n?/g, '\n');
   const cut = description.length > INTENT_LIMITS.workItemDescription;
-  const criteria = parseCriteriaList(text(fields.acceptanceCriteria));
+  // Cards store a list (CodeFieldsSchema); free text is accepted as a fallback for older or imported fields.
+  const criteria = Array.isArray(fields.acceptanceCriteria)
+    ? criteriaFromItems(fields.acceptanceCriteria)
+    : parseCriteriaList(text(fields.acceptanceCriteria));
   return ReviewWorkItemSchema.parse({
     source: 'card',
     title: card.title.replace(/\s+/g, ' ').trim().slice(0, INTENT_LIMITS.workItemTitle),

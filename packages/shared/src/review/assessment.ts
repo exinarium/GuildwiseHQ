@@ -87,6 +87,24 @@ export function parseCriteriaList(text: string | null | undefined): { items: str
   };
 }
 
+/**
+ * Acceptance criteria stored as a list (a card's `acceptanceCriteria`): one criterion per item, a leading list
+ * marker or checkbox stripped, whitespace collapsed, empty items dropped; `total` counts every non-empty item.
+ */
+export function criteriaFromItems(list: readonly unknown[]): { items: string[]; total: number } {
+  const raw = list
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => {
+      const t = v.replace(/\s+/g, ' ').trim();
+      return (LIST_ITEM.exec(t)?.[1] ?? t).trim();
+    })
+    .filter((v) => v.length > 0);
+  return {
+    items: raw.slice(0, INTENT_LIMITS.criteria).map((l) => oneLine(l, INTENT_LIMITS.criterion)),
+    total: raw.length,
+  };
+}
+
 const HEADING = /^\s*(?:#{1,6}\s+(.*?)\s*#*\s*|\*\*(.+?)\*\*:?\s*|__(.+?)__:?\s*)$/;
 
 /** The criteria under the first "Acceptance criteria" or "Definition of done" heading of a markdown body; none without one. */

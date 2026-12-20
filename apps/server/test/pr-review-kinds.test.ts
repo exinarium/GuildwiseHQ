@@ -119,7 +119,7 @@ describe('the linked card of a pull request', () => {
       fields: {
         context: 'Shops sell in the UK.',
         requirements: 'Add GBP.',
-        acceptanceCriteria: '- [ ] GBP is supported\n- [ ] £ is shown',
+        acceptanceCriteria: ['GBP is supported', '  ', '£ is shown '],
       },
     });
     expect(w).toEqual({
@@ -128,6 +128,18 @@ describe('the linked card of a pull request', () => {
       description: 'Context:\nShops sell in the UK.\n\nRequirements:\nAdd GBP.',
       criteria: ['GBP is supported', '£ is shown'],
     });
+    const many = workItemFromCard({
+      title: 't',
+      fields: { acceptanceCriteria: Array.from({ length: 32 }, (_, i) => `c${i} ${'x'.repeat(600)}`) },
+    });
+    expect(many.criteria).toHaveLength(30);
+    expect(many.criteriaTotal).toBe(32);
+    expect(many.criteria[0]).toHaveLength(500);
+    const legacy = workItemFromCard({
+      title: 't',
+      fields: { acceptanceCriteria: '- [ ] GBP is supported\n- [x] £ is shown' },
+    });
+    expect(legacy.criteria).toEqual(['GBP is supported', '£ is shown']);
     const long = workItemFromCard({ title: 't', fields: { context: 'x'.repeat(7000) } });
     expect(long.truncated).toBe(true);
     expect(long.description).toHaveLength(6000);

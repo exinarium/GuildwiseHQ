@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  criteriaFromItems,
   findingLabel,
   parseCriteriaFromMarkdown,
   parseCriteriaList,
@@ -113,6 +114,17 @@ describe('criteria parsing', () => {
     expect(r.total).toBe(40);
     expect(r.items[0]?.length).toBe(500);
     expect(r.items[0]?.endsWith('…')).toBe(true);
+  });
+
+  it('criteriaFromItems takes one criterion per list item', () => {
+    expect(criteriaFromItems(['  GBP is supported ', '', '   ', '- [ ] £ is\n  shown', 7, 'three'])).toEqual({
+      items: ['GBP is supported', '£ is shown', 'three'],
+      total: 3,
+    });
+    const r = criteriaFromItems(Array.from({ length: 35 }, (_, i) => `c${i} ${'x'.repeat(600)}`));
+    expect(r.items).toHaveLength(30);
+    expect(r.total).toBe(35);
+    expect(r.items[0]?.length).toBe(500);
   });
 
   it('parseCriteriaFromMarkdown reads only the acceptance criteria section', () => {
