@@ -1,8 +1,8 @@
 {
   "name": "seeded-defect-review-benchmark",
-  "version": "1.0.0",
-  "frozenOn": "2026-12-18",
-  "checksum": "sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc",
+  "version": "1.0.1",
+  "frozenOn": "2026-12-20",
+  "checksum": "sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222",
   "blockingSeverity": "medium",
   "fixture": "fixture",
   "cases": [
@@ -31,15 +31,17 @@
         "fileLevel": true,
         "keywords": [
           [
-            "cent",
             "remainder",
             "leftover",
+            "left over",
             "add up",
-            "sum",
+            "adds up",
+            "sum to",
+            "sums to",
             "lost",
-            "round",
-            "divisible",
-            "divide"
+            "loses",
+            "999",
+            "divisible"
           ]
         ]
       },
@@ -99,8 +101,7 @@
             "page 1",
             "first page",
             "page - 1",
-            "skip",
-            "first"
+            "page-1"
           ]
         ]
       },
@@ -155,9 +156,11 @@
             "timezone",
             "utc",
             "midnight",
-            "local",
-            "offset",
-            "zone"
+            "local midnight",
+            "local day",
+            "local time",
+            "local date",
+            "offset"
           ]
         ]
       },
@@ -208,13 +211,18 @@
         "fileLevel": true,
         "keywords": [
           [
-            "empty",
+            "nan",
             "no orders",
             "no paid",
-            "zero",
-            "nan",
-            "divi",
-            "length"
+            "zero orders",
+            "0 orders",
+            "empty",
+            "by zero",
+            "by 0",
+            "0 / 0",
+            "0/0",
+            "length is 0",
+            "length === 0"
           ]
         ]
       },
@@ -278,11 +286,11 @@
           ],
           [
             "cap",
-            "50",
-            "max",
-            "limit",
-            "above",
-            "below"
+            "50%",
+            "50 %",
+            "fifty",
+            "math.min",
+            "limit"
           ]
         ]
       },
@@ -340,7 +348,6 @@
           [
             "test",
             "assert",
-            "check",
             "verif",
             "cover"
           ],
@@ -404,8 +411,7 @@
         "keywords": [
           [
             "test",
-            "assert",
-            "check"
+            "assert"
           ],
           [
             "mask",
@@ -415,7 +421,6 @@
             "endswith",
             "last four",
             "last 4",
-            "*",
             "digit"
           ]
         ]
@@ -479,10 +484,9 @@
           ],
           [
             "expir",
-            "15 minutes",
-            "clock",
-            "time",
-            "now"
+            "15 min",
+            "fifteen",
+            "clock"
           ]
         ]
       },
@@ -542,8 +546,7 @@
             "exception",
             "undefined",
             "notfounderror",
-            "not found",
-            "error"
+            "not found"
           ],
           [
             "cart",
@@ -606,11 +609,18 @@
         "fileLevel": true,
         "keywords": [
           [
-            "cent",
-            "100",
-            "euro",
-            "unit",
-            "major"
+            "cents",
+            "100x",
+            "100 times",
+            "x100",
+            "× 100",
+            "* 100",
+            "/ 100",
+            "major unit",
+            "currency unit",
+            "main unit",
+            "main currency",
+            "euro"
           ],
           [
             "invoice",
@@ -681,9 +691,7 @@
           [
             "invoice",
             "nextinvoicenumber",
-            "duplicate",
             "at(-1)",
-            "latest",
             "caller"
           ]
         ]
@@ -740,19 +748,23 @@
         "fileLevel": true,
         "keywords": [
           [
-            "order",
             "sort",
+            "input order",
+            "original order",
+            "weight order",
+            "order of the weights",
             "index",
-            "position"
+            "position",
+            "reorder",
+            "scrambl"
           ],
           [
             "invoice",
             "buildinvoice",
-            "line",
             "caller",
-            "discount",
+            "weight",
             "vat",
-            "weight"
+            "discount"
           ]
         ]
       },
@@ -803,8 +815,8 @@
         "fileLevel": true,
         "keywords": [
           [
-            "shop",
             "requireshopaccess",
+            "member",
             "tenant",
             "idor"
           ],
@@ -813,7 +825,6 @@
             "authori",
             "permission",
             "forbidden",
-            "check",
             "403",
             "member"
           ]
@@ -868,12 +879,14 @@
           [
             "travers",
             "../",
+            "..\\",
             "safejoin",
-            "outside",
-            "escape",
-            "path.join",
-            "path.posix.join",
-            ".."
+            "outside the attachment",
+            "outside of the attachment",
+            "outside the base",
+            "outside the folder",
+            "outside the directory",
+            "arbitrary file"
           ]
         ]
       },
@@ -924,17 +937,18 @@
         "fileLevel": true,
         "keywords": [
           [
+            "note"
+          ],
+          [
             "escape",
-            "escapehtml",
+            "escaping",
+            "unescaped",
             "xss",
             "inject",
             "<script",
-            "javascript",
             "onerror",
             "sanitis",
-            "sanitiz",
-            "unescaped",
-            "html"
+            "sanitiz"
           ]
         ]
       },
@@ -995,8 +1009,6 @@
             "bearer",
             "secret",
             "credential",
-            "redact",
-            "header",
             "token"
           ]
         ]
