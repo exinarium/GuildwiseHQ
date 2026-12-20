@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { sealLarge } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import {
@@ -31,6 +31,11 @@ import { RunnerKeys } from '../src/secrets/keys.ts';
 import { binHome } from './bin-home.ts';
 import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
+
+// the binary lookup checks owners up to `/`: in a sandbox that leaves root unmapped, read the overflow owner as root
+vi.mock('node:fs', async (importOriginal) =>
+  (await import('./userns-root.ts')).overflowOwnerAsRoot(await importOriginal<typeof import('node:fs')>()),
+);
 
 cleanupTmp();
 
