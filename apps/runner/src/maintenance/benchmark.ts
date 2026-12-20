@@ -1,0 +1,463 @@
+import { randomUUID } from 'node:crypto';
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import type { MaintenanceKind } from '../policy/maintenance.ts';
+import { redactSecrets } from '../secrets/redact.ts';
+import type { MaintenanceLogEvent } from './log.ts';
+import { scanOutput } from './secret-scan.ts';
+import { MAINTENANCE_DEVOPS_WORDS as W } from './words.ts';
+
+/**
+ * The review benchmark with this computer's main sign-in, run by the runner for a DevOps shift while the maintenance
+ * permission is on for its organization. The real harness (`review-benchmark run`) runs from a worktree the runner makes
+ * of a commit of the working branch (merged code only), as the runner user, with an environment built from nothing: the
+ * harness reads the sign-in itself from the runner's store, so it never passes through argv, env, the shift or this module.
+ */
+export const KIND: MaintenanceKind = 'review.benchmark.main_signin';
+const MODEL_RE = /^[A-Za-z0-9._:/@-]{1,100}$/;
+const CASES_RE = /^[a-z0-9][a-z0-9-]{0,40}(,[a-z0-9][a-z0-9-]{0,40}){0,49}$/;
+const COMMIT_RE = /^[0-9a-f]{7,40}$/;
+const CONSOLE_CAP = 20 * 1024 * 1024;
+const TAIL_LINES = 200;
+const STOP_GRACE_MS = 10_000;
+/** One review call's time limit in the harness, for the run's timeout. */
+const CALL_MS = 10 * 60_000;
+const EXTRA_MS = 30 * 60_000;
+
+export type JobState = 'running' | 'completed' | 'failed' | 'stopped' | 'timed_out';
+
+export interface BenchmarkJob {
+  runId: string;
+  orgId: string;
+  shiftId: string;
+  requestId: string;
+  repo: string;
+  commit: string;
+  models: string[];
+  samples: number;
+  cases: string | null;
+  dryRun: boolean;
+  out: string;
+  startedAt: string;
+  pid: number | null;
+  state: JobState;
+  exit: number | null;
+  result?: string;
+  withheld?: number;
+}
+
+export interface ChildLike {
+  pid?: number | undefined;
+  stdout: NodeJS.ReadableStream | null;
+  stderr: NodeJS.ReadableStream | null;
+  on(ev: 'exit', fn: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+}
+
+export interface BenchmarkDeps {
+  /** The runner's data dir (`--data-dir` of the harness). */
+  dataDir: string;
+  allowed: (orgId: string, kind: MaintenanceKind) => boolean;
+  log: (e: MaintenanceLogEvent) => void;
+  /** A card note through the live shift (rejects quietly when it ended). */
+  note: (shiftId: string, text: string) => Promise<void>;
+  /** The registered clone of this repository for this organization (null: not a repository the runner serves for it). */
+  repoOf: (orgId: string, remoteNormalized: string) => Promise<{ localPath: string; name: string } | string>;
+  git: (cwd: string, args: string[]) => Promise<{ code: number; stdout: string }>;
+  /** The offline, sandboxed dependency install of a worktree (`prepareWorktree`). */
+  prepare: (worktree: string) => Promise<{ ok: boolean; note: string }>;
+  spawn: (argv: string[], o: { cwd: string; env: Record<string, string> }) => ChildLike;
+  /** Stops the process group. */
+  kill: (pid: number, signal: NodeJS.Signals) => void;
+  /** The verified node/pnpm bin folders (only when their tool folder matches its pin). */
+  verifiedBins: () => string[];
+  /** The pnpm executable to start the harness with. */
+  pnpm: () => string;
+  /** The sign-in values, read in the runner's process for the scan only (never written). */
+  secretValues: () => string[];
+  home: string;
+  /** The request folder of a DevOps request (null: gone). */
+  requestDir: (requestId: string) => string | null;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => { unref?: () => void };
+}
+
+export interface StartInput {
+  orgId: string;
+  shiftId: string;
+  requestId: string;
+  remoteNormalized: string;
+  params: Record<string, unknown>;
+}
+
+type Validated = {
+  models: string[];
+  samples: number;
+  cases: string | null;
+  dryRun: boolean;
+  commit: string | null;
+};
+
+export function validateParams(p: Record<string, unknown>): Validated | string {
+  const models = Array.isArray(p.model) ? p.model : typeof p.model === 'string' ? [p.model] : [];
+  if (models.length < 1 || models.length > 3) return 'name one to three models with --model';
+  if (!models.every((m) => typeof m === 'string' && MODEL_RE.test(m))) return 'a model id is not valid';
+  const samples = p.samples === undefined ? 3 : p.samples;
+  if (typeof samples !== 'number' || !Number.isInteger(samples) || samples < 1 || samples > 20)
+    return '--samples is a whole number from 1 to 20';
+  const cases = p.cases === undefined ? null : p.cases;
+  if (cases !== null && (typeof cases !== 'string' || !CASES_RE.test(cases)))
+    return '--cases is a comma-separated list of case ids';
+  if (p.dryRun !== undefined && typeof p.dryRun !== 'boolean') return '--dry-run takes no value';
+  const commit = p.commit === undefined ? null : p.commit;
+  if (commit !== null && (typeof commit !== 'string' || !COMMIT_RE.test(commit.toLowerCase())))
+    return '--commit is 7 to 40 hex characters';
+  return {
+    models: models as string[],
+    samples,
+    cases,
+    dryRun: p.dryRun === true,
+    commit: commit ? commit.toLowerCase() : null,
+  };
+}
+
+/** The harness command line, from validated values only (no shell). */
+export function benchArgv(pnpm: string, v: Validated, out: string, dataDir: string): string[] {
+  return [
+    pnpm,
+    '--filter',
+    '@aom/runner',
+    'exec',
+    'tsx',
+    'src/cli.ts',
+    'review-benchmark',
+    'run',
+    ...v.models.flatMap((m) => ['--model', m]),
+    '--samples',
+    String(v.samples),
+    ...(v.cases ? ['--cases', v.cases] : []),
+    v.dryRun ? '--dry-run' : '--yes',
+    '--out',
+    out,
+    '--data-dir',
+    dataDir,
+  ];
+}
+
+/** The harness environment, built from nothing: no CI, no token, nothing of the runner's own env. */
+export function benchEnv(bins: readonly string[], home: string, tmp: string): Record<string, string> {
+  return {
+    PATH: [...bins, '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
+    HOME: home,
+    LANG: 'C.UTF-8',
+    TMPDIR: tmp,
+  };
+}
+
+const ok = (result: unknown) => ({ ok: true as const, result });
+const no = (error: string) => ({ ok: false as const, error });
+export type Answer = ReturnType<typeof ok> | ReturnType<typeof no>;
+
+interface Live {
+  job: BenchmarkJob;
+  tail: string[];
+  consoleBytes: number;
+  stopReason: string | null;
+  done: Promise<void>;
+}
+
+export class BenchmarkService {
+  private live: Live | null = null;
+  private readonly root: string;
+  private readonly registry: string;
+  private readonly now: () => number;
+
+  constructor(private readonly d: BenchmarkDeps) {
+    this.root = join(d.dataDir, 'maintenance', 'benchmark');
+    this.registry = join(d.dataDir, 'maintenance', 'benchmark-jobs.json');
+    this.now = d.now ?? Date.now;
+  }
+
+  jobs(): BenchmarkJob[] {
+    try {
+      const v = JSON.parse(readFileSync(this.registry, 'utf8')) as unknown;
+      return Array.isArray(v) ? (v as BenchmarkJob[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private save(job: BenchmarkJob): void {
+    const all = this.jobs().filter((j) => j.runId !== job.runId);
+    all.push(job);
+    mkdirSync(join(this.d.dataDir, 'maintenance'), { recursive: true, mode: 0o700 });
+    const tmp = `${this.registry}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(all.slice(-50), null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, this.registry);
+  }
+
+  /** On runner start: a job left `running` by an earlier runner is stopped (its process is gone or no longer watched). */
+  markStale(): void {
+    for (const j of this.jobs()) {
+      if (j.state !== 'running') continue;
+      if (j.pid) {
+        try {
+          this.d.kill(j.pid, 'SIGKILL');
+        } catch {
+          // gone already
+        }
+      }
+      const done = { ...j, state: 'stopped' as const, result: W.stoppedRestart };
+      this.save(done);
+      this.d.log({ ...this.who(done), decision: 'allowed', text: this.endText(done) });
+    }
+  }
+
+  private who(j: Pick<BenchmarkJob, 'shiftId' | 'orgId'>) {
+    return { shiftId: j.shiftId, orgId: j.orgId, kind: KIND };
+  }
+
+  private refuse(i: { shiftId: string; orgId: string }, reason: string): Answer {
+    this.d.log({ ...this.who(i), decision: 'refused', text: `Review benchmark refused under the maintenance permission: ${reason}` });
+    return no(reason);
+  }
+
+  private endText(j: BenchmarkJob): string {
+    return `Review benchmark finished under the maintenance permission: ${j.repo} at ${j.commit.slice(0, 12)}, model ${j.models.join(', ')}, ${j.samples} samples, output ${j.out}, result ${j.result ?? j.state}; ${j.withheld ?? 0} files withheld`;
+  }
+
+  async start(i: StartInput): Promise<Answer> {
+    const v = validateParams(i.params);
+    if (typeof v === 'string') return this.refuse(i, v);
+    if (this.live) return this.refuse(i, W.busy(this.live.job.runId));
+    if (!this.d.allowed(i.orgId, KIND))
+      return this.refuse(i, 'the maintenance permission is off for this organization on this computer');
+    if (!i.remoteNormalized) return this.refuse(i, 'this request names no repository of this organization');
+    const repo = await this.d.repoOf(i.orgId, i.remoteNormalized);
+    if (typeof repo === 'string') return this.refuse(i, repo);
+    const clone = repo.localPath;
+    // D1: only merged code of the working branch, after a fresh fetch by the runner itself
+    const fetched = await this.d.git(clone, ['fetch', '--quiet', 'origin']);
+    if (fetched.code !== 0) return this.refuse(i, 'the runner could not fetch the repository');
+    const head = await this.d.git(clone, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+    const branch = head.code === 0 && head.stdout.trim() ? head.stdout.trim() : 'origin/main';
+    const tip = await this.d.git(clone, ['rev-parse', '--verify', `${branch}^{commit}`]);
+    if (tip.code !== 0) return this.refuse(i, 'the working branch was not found in the repository');
+    const want = v.commit ?? tip.stdout.trim();
+    const full = await this.d.git(clone, ['rev-parse', '--verify', `${want}^{commit}`]);
+    if (full.code !== 0) return this.refuse(i, W.notOnBranch);
+    const commit = full.stdout.trim();
+    const anc = await this.d.git(clone, ['merge-base', '--is-ancestor', commit, branch]);
+    if (anc.code !== 0) return this.refuse(i, W.notOnBranch);
+    for (const f of ['benchmarks/review-defects/manifest.json', 'apps/runner/src/cli.ts']) {
+      const has = await this.d.git(clone, ['cat-file', '-e', `${commit}:${f}`]);
+      if (has.code !== 0) return this.refuse(i, `this commit has no review benchmark (${f} is missing)`);
+    }
+    // a worktree per commit, in a runner folder no box can write; the smoke and full runs share one install
+    const worktree = join(this.root, 'by-commit', commit);
+    if (!existsSync(worktree)) {
+      mkdirSync(join(this.root, 'by-commit'), { recursive: true, mode: 0o700 });
+      const added = await this.d.git(clone, ['worktree', 'add', '--detach', worktree, commit]);
+      if (added.code !== 0) return this.refuse(i, 'the runner could not make a worktree of this commit');
+      const prep = await this.d.prepare(worktree);
+      if (!prep.ok) return this.refuse(i, `the dependencies could not be installed: ${prep.note}`);
+    }
+    // the permission is read again right before the start (a switch-off during the preparation counts)
+    if (!this.d.allowed(i.orgId, KIND))
+      return this.refuse(i, 'the maintenance permission is off for this organization on this computer');
+    // another start may have begun while this one fetched and prepared
+    const other = this.live as Live | null;
+    if (other) return this.refuse(i, W.busy(other.job.runId));
+    const runId = randomUUID();
+    const runDir = join(this.root, runId);
+    const out = join(runDir, 'out');
+    const tmp = join(runDir, 'tmp');
+    mkdirSync(out, { recursive: true, mode: 0o700 });
+    mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    const argv = benchArgv(this.d.pnpm(), v, out, this.d.dataDir);
+    const env = benchEnv(this.d.verifiedBins(), this.d.home, tmp);
+    const job: BenchmarkJob = {
+      runId,
+      orgId: i.orgId.toLowerCase(),
+      shiftId: i.shiftId,
+      requestId: i.requestId,
+      repo: repo.name,
+      commit,
+      models: v.models,
+      samples: v.samples,
+      cases: v.cases,
+      dryRun: v.dryRun,
+      out,
+      startedAt: new Date(this.now()).toISOString(),
+      pid: null,
+      state: 'running',
+      exit: null,
+    };
+    let child: ChildLike;
+    try {
+      child = this.d.spawn(argv, { cwd: worktree, env });
+    } catch (err) {
+      return this.refuse(i, `the benchmark could not start: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    job.pid = child.pid ?? null;
+    let resolveDone: () => void = () => {};
+    const live: Live = {
+      job,
+      tail: [],
+      consoleBytes: 0,
+      stopReason: null,
+      done: new Promise<void>((r) => {
+        resolveDone = r;
+      }),
+    };
+    this.live = live;
+    this.save(job);
+    const consoleFile = join(out, 'console.log');
+    const take = (chunk: Buffer | string): void => {
+      const text = chunk.toString();
+      for (const line of text.split('\n')) if (line) live.tail.push(line);
+      if (live.tail.length > TAIL_LINES) live.tail.splice(0, live.tail.length - TAIL_LINES);
+      if (live.consoleBytes >= CONSOLE_CAP) return;
+      const room = CONSOLE_CAP - live.consoleBytes;
+      const part = text.length > room ? `${text.slice(0, room)}\n[cut off at 20 MB]\n` : text;
+      live.consoleBytes += Buffer.byteLength(part);
+      try {
+        appendFileSync(consoleFile, part, { mode: 0o600 });
+      } catch {
+        // the tail stays in memory
+      }
+    };
+    child.stdout?.on('data', take);
+    child.stderr?.on('data', take);
+    const calls = v.models.length * v.samples * (v.cases ? v.cases.split(',').length : 21);
+    const timer = (this.d.setTimer ?? setTimeout)(() => {
+      if (this.live === live) this.stop('timed_out', 'timed out');
+    }, calls * CALL_MS + EXTRA_MS);
+    timer.unref?.();
+    child.on('exit', (code) => {
+      void this.finish(live, code).finally(resolveDone);
+    });
+    const plan = `${v.models.join(', ')}, ${v.samples} samples, ${v.cases ?? 'all cases'}${v.dryRun ? ' (dry run)' : ''}.`;
+    this.d.log({
+      ...this.who(job),
+      decision: 'allowed',
+      text: `Review benchmark started under the maintenance permission: ${repo.name} at ${commit.slice(0, 12)}, model ${v.models.join(', ')}, ${v.samples} samples, ${v.cases ?? 'all cases'}, output ${out}`,
+    });
+    await this.d.note(i.shiftId, W.startNote({ repo: repo.name, commit, out, plan })).catch(() => {});
+    return ok({ runId, out, commit, plan });
+  }
+
+  private stop(state: 'stopped' | 'timed_out', reason: string): void {
+    const live = this.live;
+    if (!live || live.stopReason) return;
+    live.stopReason = reason;
+    live.job.state = state;
+    const pid = live.job.pid;
+    if (!pid) return;
+    try {
+      this.d.kill(pid, 'SIGTERM');
+    } catch {
+      return;
+    }
+    const t = (this.d.setTimer ?? setTimeout)(() => {
+      if (this.live === live)
+        try {
+          this.d.kill(pid, 'SIGKILL');
+        } catch {
+          // gone
+        }
+    }, STOP_GRACE_MS);
+    t.unref?.();
+  }
+
+  private async finish(live: Live, code: number | null): Promise<void> {
+    const job = live.job;
+    job.exit = code;
+    if (live.stopReason) job.result = live.stopReason;
+    else if (code === 0) {
+      job.state = 'completed';
+      job.result = 'completed';
+    } else {
+      job.state = 'failed';
+      job.result = `failed (exit ${code ?? 'signal'})`;
+    }
+    this.copyStaged(job.out);
+    let withheld: string[] = [];
+    try {
+      withheld = scanOutput(job.out, this.d.secretValues()).withheld;
+    } catch {
+      withheld = [];
+    }
+    job.withheld = withheld.length;
+    const reqDir = job.requestId ? this.d.requestDir(job.requestId) : null;
+    if (reqDir)
+      try {
+        cpSync(job.out, join(reqDir, `benchmark-${job.runId}`), { recursive: true, verbatimSymlinks: true });
+      } catch {
+        // the original stays in the data dir
+      }
+    this.live = null;
+    this.save(job);
+    this.d.log({ ...this.who(job), decision: 'allowed', text: this.endText(job) });
+    await this.d
+      .note(job.shiftId, W.endNote({ result: job.result ?? job.state, out: job.out, withheld: job.withheld }))
+      .catch(() => {});
+  }
+
+  /** The staged index of the run's set, next to the output (the staged folders stay unreadable to agents). */
+  private copyStaged(out: string): void {
+    try {
+      const r = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8')) as { meta?: { setChecksum?: unknown } };
+      const sum = typeof r.meta?.setChecksum === 'string' ? r.meta.setChecksum : '';
+      const id = /^[0-9a-f]{16,64}$/.test(sum) ? sum.slice(0, 16) : '';
+      if (!id) return;
+      const staged = join(this.d.dataDir, 'benchmarks', 'review', id, 'staged.json');
+      if (!existsSync(staged)) return;
+      mkdirSync(join(out, 'staged'), { recursive: true, mode: 0o700 });
+      cpSync(staged, join(out, 'staged', 'staged.json'));
+    } catch {
+      // no result: nothing staged to copy
+    }
+  }
+
+  /** D5: a switch-off stops the live run at once (called from the 2-second approvals tick and every status call). */
+  enforceGrant(): void {
+    const live = this.live;
+    if (!live || live.stopReason) return;
+    if (!this.d.allowed(live.job.orgId, KIND)) this.stop('stopped', W.stoppedOff);
+  }
+
+  async status(i: { orgId: string; shiftId: string; params: Record<string, unknown> }): Promise<Answer> {
+    this.enforceGrant();
+    const runId = typeof i.params.runId === 'string' ? i.params.runId : '';
+    const wait = typeof i.params.wait === 'number' ? Math.min(Math.max(i.params.wait, 0), 30) : 0;
+    const org = i.orgId.toLowerCase();
+    const live = this.live && this.live.job.runId === runId && this.live.job.orgId === org ? this.live : null;
+    if (live && wait > 0)
+      await Promise.race([live.done, new Promise((r) => setTimeout(r, wait * 60_000).unref?.())]);
+    const job = this.live?.job.runId === runId ? this.live.job : this.jobs().find((j) => j.runId === runId);
+    if (!job || job.orgId !== org) return no(`no review benchmark run ${runId || '(no id)'} for this organization`);
+    const tail = this.live?.job.runId === runId ? this.live.tail.slice(-50) : [];
+    return ok({
+      runId: job.runId,
+      state: job.state,
+      exit: job.exit,
+      result: job.result ?? null,
+      out: job.out,
+      withheld: job.withheld ?? 0,
+      tail: tail.map((l) => redactSecrets(l)),
+    });
+  }
+
+  /** Test hook: resolves when the live run has ended and its end steps ran. */
+  idle(): Promise<void> {
+    return this.live ? this.live.done : Promise.resolve();
+  }
+}
