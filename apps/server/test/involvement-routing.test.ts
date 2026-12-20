@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, type InvolvementKind, involvementPreset, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { releaseInvolvementHoldsWithoutCeo } from '../src/ceo/signals.ts';
-import { orgScope } from '../src/commands/common.ts';
+import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { appoint, keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -55,7 +55,7 @@ const raise = async (
           ...(over.data ? { data: over.data } : {}),
         },
       },
-      actor: { kind: 'system' },
+      actor: SYSTEM_ACTOR,
       scope: orgScope(org),
     },
   ]);
