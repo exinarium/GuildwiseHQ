@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { approvalCarry } from '../src/commands/owner-approval-carry.ts';
 import { verdictHeadProblem, verdictSha } from '../src/commands/shifts.ts';
-import { reviewCarry, testCarry, testerCommitCarry, verdictLapse } from '../src/commands/verdict-binding.ts';
+import {
+  landingCheck,
+  reviewCarry,
+  testCarry,
+  testerCommitCarry,
+  verdictLapse,
+} from '../src/commands/verdict-binding.ts';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -182,5 +188,78 @@ describe("testerCommitCarry: the passing tester's own commit keeps the test pass
   it('fails closed on an unreadable or truncated diff', () => {
     expect(carry(['e2e/x.spec.ts'], B, { error: 'bad object' })).toMatchObject({ kept: false });
     expect(carry(['e2e/x.spec.ts'], B, { truncated: true })).toMatchObject({ kept: false });
+  });
+});
+
+describe('landingCheck: what a landing gate may land', () => {
+  const lean = [
+    { head_sha: A, reviewed_sha: A, tested_sha: A },
+    { head_sha: B, reviewed_sha: A, tested_sha: B },
+    { head_sha: B, reviewed_sha: B, tested_sha: A },
+    { head_sha: null, reviewed_sha: A, tested_sha: null },
+    { head_sha: null, reviewed_sha: null, tested_sha: null },
+    { head_sha: A, reviewed_sha: null, tested_sha: null },
+  ];
+
+  it('lean team: the same decision as verdictLapse, and no expected commit of its own', () => {
+    for (const card of lean) {
+      const lapse = verdictLapse(card);
+      expect(landingCheck(card, false)).toEqual(lapse ? { kind: 'lapsed', lapse } : { kind: 'ok' });
+    }
+  });
+
+  it('classic with a head: lands only the head while the verdicts hold', () => {
+    expect(landingCheck({ head_sha: A, reviewed_sha: A, tested_sha: A }, true)).toEqual({
+      kind: 'ok',
+      expectedSha: A,
+    });
+  });
+
+  it('classic with a head: a moved head lapses as in lean', () => {
+    expect(landingCheck({ head_sha: B, reviewed_sha: A, tested_sha: A }, true)).toEqual({
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: A, actualSha: B },
+    });
+    expect(landingCheck({ head_sha: B, reviewed_sha: B, tested_sha: A }, true)).toEqual({
+      kind: 'lapsed',
+      lapse: { verdict: 'test', boundSha: A, actualSha: B },
+    });
+  });
+
+  it('classic with a head: a review that recorded no commit fails closed', () => {
+    expect(landingCheck({ head_sha: A, reviewed_sha: null, tested_sha: A }, true)).toEqual({
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: A, actualSha: A },
+      unbound: true,
+    });
+  });
+
+  it('classic with no head yet: lands only the reviewed commit', () => {
+    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: A }, true)).toEqual({
+      kind: 'ok',
+      expectedSha: A,
+    });
+    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: null }, true)).toEqual({
+      kind: 'ok',
+      expectedSha: A,
+    });
+  });
+
+  it('classic with no head yet: tests at another commit than the review lapse the review', () => {
+    expect(landingCheck({ head_sha: null, reviewed_sha: A, tested_sha: B }, true)).toEqual({
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: A, actualSha: B },
+    });
+  });
+
+  it('classic with no head yet: no review commit fails closed', () => {
+    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: B }, true)).toEqual({
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: B, actualSha: B },
+      unbound: true,
+    });
+    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: null }, true)).toEqual({
+      kind: 'unbound',
+    });
   });
 });
