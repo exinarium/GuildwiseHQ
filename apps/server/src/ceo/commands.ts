@@ -152,6 +152,7 @@ export async function updateCeoPolicy(
               policy: next,
               by: user.id,
               ...(opts.note ? { note: opts.note } : {}),
+              ...(added.length ? { confirmedDelegation: added } : {}),
             },
           },
           actor: userActor(user.id),
@@ -164,8 +165,20 @@ export async function updateCeoPolicy(
   });
 }
 
-export async function resetCeoPolicy(ctx: Ctx, user: AuthSession['user'], orgId: string): Promise<CeoPolicy> {
-  return updateCeoPolicy(ctx, user, orgId, clonePolicy(DEFAULT_CEO_POLICY), { note: 'reset to defaults' });
+/**
+ * The owner's reset: the defaults as a new version. The reset's own confirmation confirms the delegations it restores;
+ * `confirmDelegation: false` refuses them as a plain update would.
+ */
+export async function resetCeoPolicy(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  orgId: string,
+  opts: { confirmDelegation?: boolean } = {},
+): Promise<CeoPolicy> {
+  return updateCeoPolicy(ctx, user, orgId, clonePolicy(DEFAULT_CEO_POLICY), {
+    note: 'reset to defaults',
+    confirmDelegation: opts.confirmDelegation !== false,
+  });
 }
 
 /** Agreement scores of the training observations (class, agreed, total). */

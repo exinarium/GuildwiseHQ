@@ -16,6 +16,10 @@ export const UpdateCeoPolicyRequestSchema = z.object({
 });
 export type UpdateCeoPolicyRequest = z.infer<typeof UpdateCeoPolicyRequestSchema>;
 
+/** The reset confirms the delegations the defaults restore; `false` refuses them as a plain update would. */
+export const ResetCeoPolicyRequestSchema = z.object({ confirmDelegation: z.boolean().optional() });
+export type ResetCeoPolicyRequest = z.infer<typeof ResetCeoPolicyRequestSchema>;
+
 export { UpdateCeoSettingsRequestSchema };
 
 export const MoveCeoRequestSchema = z.object({

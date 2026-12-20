@@ -107,6 +107,9 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
   if (!q.data || !draft) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
   const canEdit = q.data.canEdit;
   const dirty = JSON.stringify(draft) !== JSON.stringify(q.data.policy);
+  const saved = q.data.policy;
+  /** Delegations the reset gives back to the CEO (from the saved policy, not the draft). */
+  const restored = q.data.defaults.delegated.filter((k) => !saved.delegated.includes(k));
   const setClass = (c: string, mode: CeoMode) =>
     setDraft((d) => {
       if (!d) return d;
@@ -334,8 +337,32 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
         description="Every mode, limit and delegation goes back to the defaults. This becomes a new policy version."
         confirmLabel="Reset"
         pending={reset.isPending}
-        onConfirm={() => reset.mutate(undefined, { onSuccess: () => setConfirmReset(false) })}
-      />
+        onConfirm={() =>
+          reset.mutate(undefined, {
+            onSuccess: () => {
+              save.reset();
+              setConfirmReset(false);
+            },
+          })
+        }
+      >
+        {restored.length > 0 && (
+          <div className="flex flex-col gap-2 text-sm text-muted" data-testid="ceo-reset-delegations">
+            <p>This also delegates to the CEO:</p>
+            <ul className="list-disc pl-5">
+              {restored.map((k) => (
+                <li key={k} className="font-medium text-fg">
+                  {OWNER_RESERVED_LABEL[k]}
+                </li>
+              ))}
+            </ul>
+            <p>
+              The CEO will decide this without asking you. You can take it back at any time, but not what was
+              already done.
+            </p>
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CeoPolicySchema } from '../ceo/policy.ts';
+import { CeoPolicySchema, OwnerReservedKey } from '../ceo/policy.ts';
 import { FixCardSchema } from '../ceo/review.ts';
 import { CeoSettingsSchema, CeoTrainingSchema, NotifyKind, RecommendationResponse } from '../ceo/settings.ts';
 import { CeoPermissionDecision, CeoTurnMode, RepeatSuggestion, ToolCountsSchema } from '../ceo/turns.ts';
@@ -85,6 +85,8 @@ export const ceoEvents = [
       policy: CeoPolicySchema,
       by: Id,
       note: z.string().max(500).optional(),
+      /** The owner-reserved matters the owner confirmed delegating with this version. */
+      confirmedDelegation: z.array(OwnerReservedKey).optional(),
     }),
   ),
   defineEvent('CeoSettingsChanged', z.object({ orgId: Id, settings: CeoSettingsSchema, by: Id })),
