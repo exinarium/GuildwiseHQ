@@ -4,6 +4,8 @@ import { Usage } from '../events/define.ts';
 import { PostAsPlanSchema } from '../repo/post-as.ts';
 import { localParts } from '../reporter/index.ts';
 import { GitRefSchema } from '../safe.ts';
+import { INTENT_LIMITS, ReviewAssessmentSchema, ReviewWorkItemSchema } from './assessment.ts';
+import { FindingKindSchema } from './findings.ts';
 import { ReviewerRunSpecSchema, ReviewFindingSchema } from './reviewer-run.ts';
 
 /**
@@ -159,12 +161,39 @@ export const ReviewerFindingSchema = z.object({
   severity: z.enum(['high', 'medium', 'low']),
   title: z.string().min(1).max(200),
   body: z.string().min(1).max(4000),
+  /** What the finding is about; missing (older output) means `defect`. */
+  kind: FindingKindSchema.default('defect'),
 });
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
+
+/** The reviewer's answer per acceptance criterion (`C1`, `C2`, … as the prompt numbered them). */
+export const ReviewerCriterionSchema = z.object({
+  id: z.string().min(1).max(8),
+  status: z.enum(['met', 'not_met', 'unclear']),
+  evidence: z.string().max(500).default(''),
+});
+export const ReviewerFileSchema = z.object({
+  path: z.string().min(1).max(500),
+  role: z.enum(['needed', 'supporting', 'unrelated']),
+  reason: z.string().max(200).default(''),
+});
+export const ReviewerLeanerSchema = z.object({
+  note: z.string().max(1000),
+  linesSaved: z.number().int().nonnegative().nullable().default(null),
+});
+export const ReviewerTestSchema = z.object({
+  behaviour: z.string().min(1).max(300),
+  covered: z.boolean(),
+  test: z.string().max(300).default(''),
+});
 
 export const ReviewerOutputSchema = z.object({
   summary: z.string().max(2000),
   findings: z.array(ReviewerFindingSchema).max(50),
+  criteria: z.array(ReviewerCriterionSchema).max(30).optional(),
+  files: z.array(ReviewerFileSchema).max(300).optional(),
+  leaner: ReviewerLeanerSchema.nullable().optional(),
+  tests: z.array(ReviewerTestSchema).max(20).optional(),
 });
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 
@@ -192,10 +221,17 @@ export const PrReviewRunPayloadSchema = z
     replay: ReplayRunBlockSchema.optional(),
     /** The project's "post as" plan (absent: no app selected, today's credentials). */
     postAs: PostAsPlanSchema.optional(),
+    /** The card the pull request was made for; sent only to `pr-review-intent:1` runners (an older runner refuses it). */
+    workItem: ReviewWorkItemSchema.optional(),
+    /** The pull request description, used instead of fetching it (benchmark and offline use only). */
+    prBody: z.string().max(INTENT_LIMITS.prBody).optional(),
   })
   .strict()
   .refine((p) => !p.replay || p.offline === true, { message: 'replay requires offline' });
 export type PrReviewRunPayload = z.infer<typeof PrReviewRunPayloadSchema>;
+
+/** A runner that announces this takes `workItem` and `prBody` in `pr_review.run` and answers with kinds and an assessment. */
+export const PR_REVIEW_INTENT_CAPABILITY = 'pr-review-intent:1';
 
 export const PR_REVIEW_FAILURE_CODES = [
   'model_error',
@@ -223,6 +259,8 @@ export const PrReviewRunResultSchema = z.discriminatedUnion('outcome', [
     /** Added + removed lines of the change; absent when the runner could not count them (the cap is then 5). */
     changedLines: z.number().int().nonnegative().optional(),
     usage: Usage.optional(),
+    /** Criteria, file roles, leaner note and tests; absent from an older runner. */
+    assessment: ReviewAssessmentSchema.optional(),
   }),
   z.object({
     outcome: z.literal('timeout'),

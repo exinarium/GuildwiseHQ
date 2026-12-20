@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FindingDispositionSchema } from '../review/findings.ts';
+import { FindingDispositionSchema, FindingKindSchema } from '../review/findings.ts';
 import { PrReviewerSchema } from '../review/pr-review.ts';
 import { ReplayFailureReasonSchema, ReplayResultSchema } from '../review/replay.ts';
 import { defineEvent, Id, IsoDate } from './define.ts';
@@ -97,6 +97,8 @@ export const prReplayEvents = [
             line: z.number().int().positive().nullable(),
             anchored: z.boolean(),
             severity: z.enum(['high', 'medium', 'low']),
+            /** Absent in older events: a defect. */
+            kind: FindingKindSchema.optional(),
             title: z.string().max(200),
             body: z.string().max(4000),
             /** `posted`: would have been posted (never actually posted). */
