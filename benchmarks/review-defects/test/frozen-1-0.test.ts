@@ -9,11 +9,27 @@ const root = path.resolve(import.meta.dirname, '..');
 
 /** The 21 cases of set 1.0.0, which every later version keeps byte for byte. */
 const SET_1_0_IDS = [
-  'edge-01', 'edge-02', 'edge-03', 'edge-04',
-  'test-01', 'test-02', 'test-03', 'test-04',
-  'cross-01', 'cross-02', 'cross-03', 'cross-04',
-  'sec-01', 'sec-02', 'sec-03', 'sec-04',
-  'clean-01', 'clean-02', 'clean-03', 'clean-04', 'clean-05',
+  'edge-01',
+  'edge-02',
+  'edge-03',
+  'edge-04',
+  'test-01',
+  'test-02',
+  'test-03',
+  'test-04',
+  'cross-01',
+  'cross-02',
+  'cross-03',
+  'cross-04',
+  'sec-01',
+  'sec-02',
+  'sec-03',
+  'sec-04',
+  'clean-01',
+  'clean-02',
+  'clean-03',
+  'clean-04',
+  'clean-05',
 ];
 
 /** Pinned on set 1.0.1 (the 1.0 cases with the tightened keywords), before any 1.1 case was added. */

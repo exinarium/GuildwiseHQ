@@ -213,7 +213,10 @@ describe('intent', () => {
         change: 'cases/x/change.patch',
         pr: 'cases/x/pr.md',
         expectedFinding: 'The totals are shown without the currency symbol, which the card asks for.',
-        samples: { caught: f({ title, body: 'A body found nowhere else.' }), wrongReason: f({ title: 'Naming', body: 'Consider a clearer name.' }) },
+        samples: {
+          caught: f({ title, body: 'A body found nowhere else.' }),
+          wrongReason: f({ title: 'Naming', body: 'Consider a clearer name.' }),
+        },
         proof: { kind: 'oracle', oracle: 'o.ts', fix: 'f.patch' },
       }) as never;
     const root = caseDir('Totals show the currency symbol now.\n');
