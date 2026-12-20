@@ -7,6 +7,7 @@ import {
   AppSyncPayloadSchema,
   AppTestPayloadSchema,
 } from '../apps/index.ts';
+import { MaintenanceActionSchema } from '../api/least-privilege.ts';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
 import { BootstrapStepPayloadSchema } from '../bootstrap/protocol.ts';
 import { PackAgentBriefSchema } from '../capabilities/pack-team.ts';
@@ -2402,6 +2403,8 @@ export const DevopsAuditEntrySchema = z
     target: z.string().max(4000).optional(),
     /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
     targetIsDir: z.boolean().optional(),
+    /** A `maintenance` entry of an action done under the permission (written by the runner itself, never by the hook). */
+    maintenance: MaintenanceActionSchema.optional(),
   })
   .refine((e) => e.kind !== 'maintenance' || !!e.orgId, {
     message: 'a maintenance entry names its organization',
