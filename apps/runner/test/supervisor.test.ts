@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { sandboxFor } from '../src/sandbox/sandbox.ts';
 import { extractFallbackReport } from '../src/shifts/supervisor.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { type Harness, startHarness, worktreeOf } from './harness.ts';
@@ -813,6 +814,131 @@ describe('supervisor', () => {
       () => !existsSync(join(dir, `${msg.shiftId}.json`)),
       5000,
       'the persisted shift forgotten',
+    );
+  });
+
+  describe('a leftover .git in the agent scratch folder at shift start', () => {
+    const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789b1';
+    const B = '019e3f6a-7b1c-7a2d-8c3e-0123456789b2';
+    const scratchOf = (agentId: string) => sandboxFor(h!.runner.paths, agentId).scratch;
+    const stub = (scratch: string) => {
+      const g = join(scratch, '.git');
+      for (const d of [
+        'branches',
+        'info',
+        'modules',
+        'remotes',
+        'worktrees',
+        'glab-cli',
+        'NOTES_MERGE_WORKTREE',
+      ])
+        mkdirSync(join(g, d), { recursive: true });
+      writeFileSync(join(g, 'config.worktree'), '');
+      writeFileSync(join(g, 'commondir'), '.\n');
+      writeFileSync(join(g, 'info', 'exclude'), '# claude-code scrub-mode stubs\n');
+    };
+    const steps = () => h!.runner.approvals.listSteps().filter((s) => s.kind === 'scratch.git');
+    const logs: string[] = [];
+    const startWith = async (atLaunch: (agentId: string) => void = () => undefined) => {
+      logs.length = 0;
+      const adapter = new ScriptedAdapter(async (input) => {
+        atLaunch(input.agent.agentId);
+      });
+      const push = (m: string) => void logs.push(String(m));
+      h = await startHarness(
+        {},
+        { adapters: new Map([['mock', adapter]]), log: { info: push, warn: push, error: push } },
+      );
+    };
+
+    it('removes a stub-only .git before the agent runs, logs it, leaves other scratch content', async () => {
+      await startWith();
+      const sc = scratchOf(A);
+      mkdirSync(sc, { recursive: true });
+      stub(sc);
+      writeFileSync(join(sc, '.env'), '');
+      writeFileSync(join(sc, 'notes.txt'), 'keep');
+      const { shiftId } = await h!.runShift({ stage: 'build', agentId: A });
+      expect(existsSync(join(sc, '.git'))).toBe(false);
+      expect(existsSync(join(sc, '.env'))).toBe(true);
+      expect(existsSync(join(sc, 'notes.txt'))).toBe(true);
+      const line = logs.find((l) => l.includes('removed the leftover scrub stub'));
+      expect(line).toContain(A);
+      expect(line).toContain(shiftId);
+      expect(line).toContain(join(sc, '.git'));
+      expect(steps()).toHaveLength(0);
+    });
+
+    it('the .git is already gone when the agent session starts', async () => {
+      let seen: boolean | undefined;
+      await startWith((id) => {
+        seen = existsSync(join(scratchOf(id), '.git'));
+      });
+      const sc = scratchOf(A);
+      mkdirSync(sc, { recursive: true });
+      stub(sc);
+      await h!.runShift({ stage: 'build', agentId: A });
+      expect(seen).toBe(false);
+    });
+
+    it('leaves it alone, and logs the skip, while a persisted shift of the same agent exists', async () => {
+      await startWith();
+      mkdirSync(h!.runner.paths.activeShifts, { recursive: true });
+      writeFileSync(
+        join(h!.runner.paths.activeShifts, 'other.json'),
+        JSON.stringify({ msg: { shiftId: 'other-shift', agent: { agentId: A } }, startedSent: true }),
+      );
+      const sc = scratchOf(A);
+      mkdirSync(sc, { recursive: true });
+      stub(sc);
+      await h!.runShift({ stage: 'build', agentId: A });
+      expect(existsSync(join(sc, '.git', 'commondir'))).toBe(true);
+      expect(logs.some((l) => l.includes('left alone') && l.includes(A))).toBe(true);
+    });
+
+    it("a shift of another agent never touches this agent's .git", async () => {
+      await startWith();
+      const scA = scratchOf(A);
+      mkdirSync(scA, { recursive: true });
+      stub(scA);
+      await h!.runShift({ stage: 'build', agentId: B });
+      expect(existsSync(join(scA, '.git', 'commondir'))).toBe(true);
+    });
+
+    it('keeps a .git with real content, raises one alert without contents, none again for the same content', async () => {
+      await startWith();
+      const sc = scratchOf(A);
+      mkdirSync(sc, { recursive: true });
+      stub(sc);
+      writeFileSync(join(sc, '.git', 'config'), 'TOPSECRET');
+      await h!.runShift({ stage: 'build', agentId: A });
+      await h!.runShift({ stage: 'build', agentId: A });
+      expect(readFileSync(join(sc, '.git', 'config'), 'utf8')).toBe('TOPSECRET');
+      const s = steps();
+      expect(s).toHaveLength(1);
+      expect(s[0]?.summary).toContain(A);
+      expect(s[0]?.summary).toContain(join(sc, '.git'));
+      expect(s[0]?.summary).toContain('config (9 bytes)');
+      expect(s[0]?.summary).not.toContain('TOPSECRET');
+      expect(logs.filter((l) => l.includes('holds real content and was left alone'))).toHaveLength(1);
+    });
+
+    it.skipIf(process.getuid?.() === 0)(
+      'a removal that fails is logged and the shift still starts',
+      async () => {
+        await startWith();
+        const sc = scratchOf(A);
+        mkdirSync(sc, { recursive: true });
+        stub(sc);
+        chmodSync(sc, 0o500);
+        try {
+          const { ended } = await h!.runShift({ stage: 'build', agentId: A });
+          expect(ended.outcome).toBeDefined();
+          expect(logs.some((l) => l.includes('scratch .git check') && l.includes('failed'))).toBe(true);
+        } finally {
+          chmodSync(sc, 0o700);
+        }
+      },
     );
   });
 

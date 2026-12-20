@@ -47,7 +47,9 @@ export function classifyScratchGit(scratch: string): ScratchGitState {
       else if (
         s.isFile() &&
         p === 'info/exclude' &&
-        readFileSync(full, 'utf8').includes(SCRUB_EXCLUDE_HEADER)
+        readFileSync(full, 'utf8')
+          .replace(/^[#\s]+/, '')
+          .startsWith(SCRUB_EXCLUDE_HEADER)
       )
         continue;
       else bad.push({ path: p, size: s.size });

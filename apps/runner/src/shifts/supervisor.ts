@@ -337,6 +337,7 @@ import {
   holdAgentTmp,
   type Sandbox,
   sandboxEnv,
+  sandboxFor,
 } from '../sandbox/sandbox.ts';
 import { DEFAULT_SCRATCH_POLICY, describePrune, pruneScratch } from '../sandbox/scratch.ts';
 import { cleanScratchGit, type ScratchGitEntry } from '../sandbox/scratch-git.ts';
@@ -1444,7 +1445,7 @@ export class ShiftSupervisor {
           this.deps.onScratchGitContent?.(
             agent,
             path,
-            `The scratch folder of agent ${agent} holds a .git with real content, so it was left alone and may stop the agent's shifts: ${path}. First entries: ${list}. Move or delete it on this computer.`,
+            `Agent ${agent}: ${path} holds real content (${list}); left alone, it may stop the agent's shifts. Move or delete it.`,
           );
         } catch (err) {
           this.log.warn(`could not raise the scratch .git alert: ${String(err)}`);
@@ -1971,17 +1972,15 @@ export class ShiftSupervisor {
       if (appIdentity) identity = appIdentity;
     }
     s.identity = identity;
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      identity,
-      accountKey === 'main' ? undefined : accountKey,
-      { log: this.log },
-    );
-    s.sandbox = sandbox;
+    const acct = accountKey === 'main' ? undefined : accountKey;
     // a leftover scrub stub `.git` in scratch would stop every Bash call of the shift: removed before the box is built
-    this.cleanScratchGitAtStart(msg, sandbox.scratch);
+    // (and before ensureSandbox, which would otherwise move it aside without asking whether another shift uses it)
+    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct).scratch);
+    const sandbox = await ensureSandbox(paths, msg.agent.agentId, msg.agent.name, identity, acct, {
+      log: this.log,
+      keepScratchGit: true,
+    });
+    s.sandbox = sandbox;
     // The DevOps engineer's directory carries a marker, so an unpair can clear it (see unpaired.ts).
     if (msg.agent.isDevops)
       try {

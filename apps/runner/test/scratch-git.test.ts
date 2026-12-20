@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -46,6 +47,10 @@ describe('classifyScratchGit', () => {
     [
       'info/exclude without the header',
       () => writeFileSync(join(git(), 'info', 'exclude'), 'node_modules\n'),
+    ],
+    [
+      'info/exclude that only mentions the header later',
+      () => writeFileSync(join(git(), 'info', 'exclude'), 'node_modules\n# claude-code scrub-mode stubs\n'),
     ],
     ['a symlink', () => symlinkSync('/etc', join(git(), 'link'))],
     [
@@ -124,6 +129,20 @@ describe('cleanScratchGit', () => {
     cleanScratchGit(deps);
     expect(readFileSync(join(git(), 'config'), 'utf8')).toBe('secret-token');
     expect(onRealContent).toHaveBeenCalledWith('a1', git(), [{ path: 'config', size: 12 }]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('a removal that fails is logged and does not throw', () => {
+    stubLayout();
+    chmodSync(scratch, 0o500); // the folder cannot be changed: rm fails with a permission error
+    try {
+      const { deps, log } = mk();
+      expect(() => cleanScratchGit(deps)).not.toThrow();
+      expect(existsSync(git())).toBe(true);
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      expect(log.info).not.toHaveBeenCalled();
+    } finally {
+      chmodSync(scratch, 0o700);
+    }
   });
 
   it('an error is logged and does not throw', () => {
