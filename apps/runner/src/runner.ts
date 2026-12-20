@@ -245,6 +245,7 @@ import { DeployPreparer } from './delivery/prepare.ts';
 import { runDeployProbe } from './delivery/probe.ts';
 import { DeliveryService } from './delivery/service.ts';
 import { expireKeptContainers, teardownRequest } from './devops/containers.ts';
+import { redactCommand } from './devops/guard.ts';
 import {
   installCacheRoot,
   runDependencyChange,
@@ -385,9 +386,12 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import type { MaintenanceDeps } from './maintenance/deps.ts';
+import { maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
   pendingMaintenanceLog,
+  recordMaintenanceAction,
   serverTakesMaintenance,
   withMaintenanceState,
 } from './policy/maintenance-log.ts';
@@ -1429,7 +1433,8 @@ export class Runner {
       findRepo: (norm) => this.findRepo(norm),
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
-      recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
+      recipeSave: (shiftId, params, maintenance) => this.delivery.save(shiftId, params, maintenance),
+      maintenance: this.maintenanceDeps(),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
       // the pinned-key list (trust/) is never written by a shift: only the owner changes it
       writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
@@ -5662,6 +5667,26 @@ export class Runner {
     } catch {
       return new Set();
     }
+  }
+
+  /**
+   * The maintenance permission for actions taken under it: the check reads the policy afresh on every call (switching
+   * off stops the very next step), and each action is logged in the workstation's DevOps log and, for a server that
+   * stores maintenance entries, sent to it.
+   */
+  private maintenanceDeps(): MaintenanceDeps {
+    return {
+      refusal: (orgId, kind) => maintenanceRefusal(new PolicyStore(this.opts.policyDir ?? policyDir()), orgId, kind),
+      log: (entry) => {
+        recordMaintenanceAction(entry, {
+          logFile: join(this.paths.logs, 'devops-audit.jsonl'),
+          send: serverTakesMaintenance(this.serverFeatures)
+            ? (entries) => this.client.send('devops.audit', { entries })
+            : null,
+          redact: redactCommand,
+        });
+      },
+    };
   }
 
   /**

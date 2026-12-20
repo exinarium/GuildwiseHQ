@@ -324,6 +324,7 @@ import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
+import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
@@ -583,7 +584,13 @@ export interface SupervisorDeps {
   /** The project graph (docs/design/project-graphs.md): `aom graph ...` and the "Graph context" section. Absent: none. */
   graph?: () => GraphService | undefined;
   /** `aom recipe save`: write a drafted delivery recipe into the project vault (docs/design/ceo-front-door.md 10). */
-  recipeSave?: (shiftId: string, params: Record<string, unknown>) => Promise<IpcRpcResponse>;
+  recipeSave?: (
+    shiftId: string,
+    params: Record<string, unknown>,
+    maintenance?: MaintenanceScope,
+  ) => Promise<IpcRpcResponse>;
+  /** The maintenance permission of this computer (grant check, DevOps log). Absent: counts as off. */
+  maintenance?: MaintenanceDeps;
   /** `aom deploy probe` (DevOps in a scan): the fixed read-only probe, answered on this workstation. */
   deployProbe?: (
     shiftId: string,
@@ -3665,7 +3672,7 @@ export class ShiftSupervisor {
         // `aom recipe save` (DevOps): the workstation writes the drafted recipe into the project vault and reports its hash.
         if (req.method === 'recipe.save')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.recipeSave
-            ? this.deps.recipeSave(s.msg.shiftId, req.params)
+            ? this.recipeSave(s, req.params)
             : ({ ok: false, error: 'only the DevOps engineer saves a recipe' } as IpcRpcResponse);
         if (req.method === 'deploy.probe')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.deployProbe
@@ -3830,6 +3837,20 @@ export class ShiftSupervisor {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * `aom recipe save`: a `maintenance` the caller sent is dropped (an agent can talk to the socket itself); the delivery
+   * service gets the maintenance permission only when this computer has it on for the shift's organization.
+   */
+  private recipeSave(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const { maintenance: _ignored, ...clean } = params;
+    const orgId = s.msg.orgId;
+    const m = this.deps.maintenance;
+    const save = this.deps.recipeSave!;
+    if (orgId && m && m.refusal(orgId, 'delivery.file.write') === null)
+      return save(s.msg.shiftId, clean, maintenanceScope(m, orgId, 'delivery.file.write', s.msg.shiftId));
+    return save(s.msg.shiftId, clean);
   }
 
   /** `aom doc file`: a file of the shift's working directory becomes a document that waits for the owner's approval. */
