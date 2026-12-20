@@ -92,6 +92,11 @@ export function suiteFailProblem(
   return `${open.length} failed test(s) of the suite job are in no "Test: <file> > <title>" line of a "Bug:" section and in no "Not filed: <file> > <title>: <reason>" line:\n${list}${open.length > 10 ? `\n... and ${open.length - 10} more (see tests.json)` : ''}`;
 }
 
+/** The "Excluded" section of the regression report: what "What the regression runs" left out, and why. */
+export function excludedBlock(lines: readonly string[] | undefined): string[] {
+  return lines?.length ? ['Excluded:', ...lines] : [];
+}
+
 /** The block the runner appends to the tester's note: the job's commit, counts, batches and not-run reasons. */
 export function suiteJobNoteBlock(job: BriefSuiteJob): string {
   const lines = [
@@ -101,6 +106,7 @@ export function suiteJobNoteBlock(job: BriefSuiteJob): string {
         `- batch ${b.seq} (${b.targets.join(', ') || 'no project'}; ${b.runsIn}): ${b.status}${b.reason ? ` (${b.reason})` : ''}`,
     ),
     ...job.notRun.map((n) => `- not run: ${n.what}: ${n.reason} (${n.tests} tests)`),
+    ...excludedBlock(job.excluded),
   ];
   return lines.join('\n').slice(0, 6000);
 }
@@ -109,12 +115,16 @@ export function suiteJobNoteBlock(job: BriefSuiteJob): string {
 export function suiteJobInstructions(job: BriefSuiteJob, resultsDir: string | null): string {
   const batches = job.batches.map((b) => `batch ${b.seq} ${b.status}`).join('; ') || 'no batches';
   const notRun = job.notRun.map((n) => `${n.what}: ${n.reason}`).join('; ') || 'none';
+  const excluded = job.excluded?.length
+    ? `Excluded (What the regression runs; name it in your report): ${job.excluded.join(' ')}`
+    : null;
   return [
     '## The suite has already run',
     `The runner has already run the end-to-end suite on commit ${job.commit ?? 'unknown'} in a test copy outside your sandbox (job ${job.jobId.slice(0, 8)}): ${countsLine(job.counts)}; verdict ${job.verdict}. Per batch: ${batches}. Not run: ${notRun}.`,
     resultsDir
       ? `The results are in $AOM_SUITE_RESULTS (${resultsDir}): summary.json and tests.json (suite, project, file, title, status, duration, message, log tail).`
       : 'The results folder is not on this workstation: tell the owner with aom test fail and say so; do not run the suite.',
+    ...(excluded ? [excluded] : []),
     'Do not run the suite again. Read the failures, group them into distinct product bugs and report once with aom test fail: one "Bug:" section per bug with its "Test: <file> > <title>" lines, and "Not filed: <file> > <title>: <reason>" lines for causes in the test itself. Use aom test pass only when the job passed.',
   ].join('\n');
 }

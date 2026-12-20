@@ -39,7 +39,10 @@ import {
   streamId,
   unfinishedAcceptedNote,
   unfinishedSuites,
+  excludedUnitSuites,
+  RegressionScopeReportSchema,
   regressionUnitSuites,
+  renderExcludedSection,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
   type WorktreeSpec,
@@ -539,7 +542,22 @@ async function testGapsOf(ctx: Ctx, card: Row, agent: Row): Promise<{ testGaps?:
 export async function suiteJobBrief(ctx: Ctx, card: Row, agent: Row): Promise<Partial<ShiftBrief>> {
   if (agent.role_key !== 'tester' || agent.is_devops || !isSuiteCard(card.card_type, card.origin)) return {};
   const job = await finalSuiteJobOf(ctx.pool, card.id as string);
-  if (!job || job.verdict === 'no_suite') return {};
+  if (!job || job.verdict === 'no_suite') {
+    // no job: the old flow, but the report still says what "What the regression runs" leaves out
+    const project = await one(ctx.pool, 'SELECT * FROM projects WHERE id=$1', [card.project_id]);
+    const lines = renderExcludedSection(
+      RegressionScopeReportSchema.parse({
+        scope: effectiveScope(card, project),
+        excluded: excludedUnitSuites(
+          integrationTestsOf(project),
+          (card.repo_id ?? null) as string | null,
+          effectiveScope(card, project),
+          false,
+        ),
+      }),
+    );
+    return lines.length ? { suiteScopeExcluded: lines.slice(0, 200) } : {};
+  }
   const summary = (job.summary ?? null) as SuiteJobSummary | null;
   const verdict = job.verdict === 'passed' || job.verdict === 'failed' ? job.verdict : 'incomplete';
   return {
@@ -559,6 +577,7 @@ export async function suiteJobBrief(ctx: Ctx, card: Row, agent: Row): Promise<Pa
       })),
       notRun: (summary?.notRun ?? []).slice(0, 200),
       resultsSha256: (job.results_sha256 ?? null) as string | null,
+      ...(summary?.scopeReport ? { excluded: renderExcludedSection(summary.scopeReport).slice(0, 200) } : {}),
     },
   };
 }

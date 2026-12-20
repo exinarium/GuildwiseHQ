@@ -11,12 +11,19 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+  catalogFromListing,
   classifyPlaywrightReport,
   countSuiteTests,
   emptySuiteCounts,
   isSafeRelativeDir,
   type PlaywrightReportTest,
+  planRegression,
   planSuiteBatches,
+  type RegressionCatalog,
+  type RegressionExclusion,
+  type RegressionScopeReport,
+  RegressionScopeReportSchema,
+  renderExcludedSection,
   type RunDockerOff,
   SUITE_JOB_FAILURES_MAX,
   SUITE_JOB_LOG_TAIL_LINES,
@@ -39,6 +46,7 @@ import type { DetachedCheckout, detachedCheckout } from '../delivery/checkout.ts
 import { type Logger, nullLogger } from '../log.ts';
 import { redactSecrets } from '../secrets/redact.ts';
 import { stripAnsi } from './attribute.ts';
+import { probeAvailability } from './regression-scope.ts';
 
 /**
  * `suite.run`: a regression's whole end-to-end suite, run by the runner (never inside an agent shift) in a disposable
@@ -88,6 +96,8 @@ export interface SuiteJobsDeps {
   busy(): boolean;
   /** The workstation side of the Docker switch (empty: Docker may be used). */
   dockerOff(): RunDockerOff[];
+  /** Can the hosted-build and desktop areas run here? (tests replace it) */
+  probe?: typeof probeAvailability;
   send?(type: 'suite.progress', payload: SuiteJobProgressPayload): void;
   progressSteps?: () => boolean;
   log?: Logger;
@@ -120,7 +130,7 @@ export default class SuiteListReporter {
     if (!out) return;
     writeFileSync(out, JSON.stringify({
       metadata: config.metadata ?? {},
-      projects: config.projects.map((p) => ({ name: p.name, dependencies: p.dependencies ?? [], teardown: typeof p.teardown === 'string' ? p.teardown : undefined })),
+      projects: config.projects.map((p) => ({ name: p.name, dependencies: p.dependencies ?? [], teardown: typeof p.teardown === 'string' ? p.teardown : undefined, regression: p.metadata && p.metadata.regression !== undefined ? p.metadata.regression : undefined })),
       tests: suite.allTests().map((t) => {
         const path = t.titlePath();
         return { project: t.parent.project()?.name ?? path[1] ?? '', file: path[2] ?? '', title: path.slice(3).join(' > ') };
@@ -408,6 +418,8 @@ export class SuiteJobs {
     const prepare: SuiteJobSummary['prepare'] = [];
     const tests: SuiteTestResult[] = [];
     const batches: SuiteBatchResult[] = [];
+    const scoped: Array<{ report: RegressionScopeReport; catalog: RegressionCatalog }> = [];
+    const commandAreas: { ran: string[]; off: string[] } = { ran: [], off: [] };
     const dockerOff = this.deps.dockerOff();
     const dockerReason = !p.allowDocker
       ? 'not run: no Docker (the project does not allow Docker)'
@@ -419,11 +431,13 @@ export class SuiteJobs {
     const finish = (status: SuiteJobStatus, extra?: { reason?: string }): SuiteJobResult => {
       const counts = countSuiteTests(tests);
       const notRun = this.notRunList(tests);
+      const scopeReport = this.mergeScope(p, scoped, commandAreas);
       const base = {
         status,
         counts,
         batches,
         docker: { available: dockerReason === null },
+        scopeReport,
       };
       let verdict = suiteJobVerdict(base, { noSuite });
       if (prepare.some((s) => s.status === 'failed') && verdict === 'passed') verdict = 'incomplete';
@@ -440,7 +454,13 @@ export class SuiteJobs {
         counts,
         batches,
         notRun,
-        excluded: p.excluded,
+        excluded: scopeReport
+          ? renderExcludedSection(scopeReport)
+              .slice(0, 200)
+              .map((line) => ({ name: 'excluded', reason: line.replace(/^- /, '').slice(0, 300) }))
+          : p.excluded.map((x) => ({ name: x.name, reason: x.reason })),
+        ...(scopeReport ? { scopeReport } : {}),
+        ...(scoped[0] ? { catalog: scoped[0].catalog } : {}),
         docker: { available: dockerReason === null, reason: dockerReason },
         prepare,
       };
@@ -549,12 +569,23 @@ export class SuiteJobs {
         seqBase++;
         continue;
       }
+      if (p.scope && suite.kind === 'command') {
+        // a non-Playwright suite is one area: it runs whole, or not at all
+        const off = !p.scope.e2e || p.scope.e2eAreasOff.some((x) => x.toLowerCase() === suite.name.toLowerCase());
+        if (off) {
+          commandAreas.off.push(suite.name);
+          continue;
+        }
+        commandAreas.ran.push(suite.name);
+      }
       const res =
         suite.kind === 'command'
           ? await this.runCommandSuite(p, suite, cwd, commit, seqBase, c, logDir)
           : await this.runPlaywrightSuite(p, suite, cwd, co.path, commit, seqBase, c, logDir, dockerReason);
       tests.push(...res.tests);
       batches.push(...res.batches);
+      const resScope = (res as { scope?: { report: RegressionScopeReport; catalog: RegressionCatalog } }).scope;
+      if (resScope) scoped.push(resScope);
       seqBase += Math.max(1, res.batches.length);
       if (c.signal.aborted) break;
     }
@@ -723,7 +754,11 @@ export class SuiteJobs {
     },
     logDir: string,
     dockerReason: string | null,
-  ): Promise<{ tests: SuiteTestResult[]; batches: SuiteBatchResult[] }> {
+  ): Promise<{
+    tests: SuiteTestResult[];
+    batches: SuiteBatchResult[];
+    scope?: { report: RegressionScopeReport; catalog: RegressionCatalog };
+  }> {
     const dir = this.dir(p.jobId);
     const work = join(checkout, '.suite-job');
     mkdirSync(work, { recursive: true });
@@ -767,12 +802,31 @@ export class SuiteJobs {
       : [];
     const dockerProjects = suite.dockerProjects ?? metaDocker;
     const planFile = join(dir, 'plan.json');
+    const scopeFile = join(dir, `scope-${seq0}.json`);
     let plan = p.resume ? readJson<ReturnType<typeof planSuiteBatches>>(planFile) : null;
+    let scoped = p.resume
+      ? readJson<{ report: RegressionScopeReport; catalog: RegressionCatalog }>(scopeFile)
+      : null;
     if (!plan) {
+      let projects: readonly string[] | null = suite.projects ?? null;
+      if (p.scope) {
+        const catalog = catalogFromListing(listing, {
+          repoId: p.repo.id,
+          commit,
+          listedAt: new Date(c.now()).toISOString(),
+          dockerProjects,
+        });
+        const availability = await (this.deps.probe ?? probeAvailability)(catalog.areas, dockerReason);
+        const rp = planRegression(p.scope, catalog, availability, this.serverExclusions(p));
+        scoped = { report: rp.report, catalog };
+        writeJson(scopeFile, scoped);
+        // an allow-list the suite itself declares narrows the scope further
+        projects = projects ? rp.projects.filter((n) => projects?.includes(n)) : rp.projects;
+      }
       plan = planSuiteBatches(listing, {
         batchTargetMin: p.batchTargetMin,
         dockerProjects,
-        projects: suite.projects ?? null,
+        projects,
       });
       writeJson(planFile, plan);
     }
@@ -939,7 +993,50 @@ export class SuiteJobs {
         logTail: tailLines(r.output, 10),
       });
     }
-    return { tests, batches: results };
+    return { tests, batches: results, ...(scoped ? { scope: scoped } : {}) };
+  }
+
+  /** One scope report for the whole job: the suites' reports, command suites and the server's rows. */
+  private mergeScope(
+    p: SuiteJobPayload,
+    scoped: Array<{ report: RegressionScopeReport }>,
+    commandAreas: { ran: string[]; off: string[] },
+  ): RegressionScopeReport | undefined {
+    if (!p.scope) return undefined;
+    const server = this.serverExclusions(p);
+    const reports = scoped.map((x) => x.report);
+    return RegressionScopeReportSchema.parse({
+      scope: p.scope,
+      ran: [
+        ...reports.flatMap((r) => r.ran),
+        ...commandAreas.ran.map((name) => ({ part: 'e2e' as const, name })),
+      ],
+      ranAsSetup: reports.flatMap((r) => r.ranAsSetup),
+      excluded: [
+        ...reports.flatMap((r) => r.excluded),
+        ...commandAreas.off.map((name) => ({
+          part: 'e2e' as const,
+          name,
+          reason: 'off_in_setting' as const,
+          selected: false,
+        })),
+        ...server,
+      ]
+        .filter((x, i, all) => all.findIndex((y) => JSON.stringify(y) === JSON.stringify(x)) === i)
+        .slice(0, 500),
+    });
+  }
+
+  /** The exclusions the server worked out itself (unit suites), as scope rows. */
+  private serverExclusions(p: SuiteJobPayload): RegressionExclusion[] {
+    return p.excluded
+      .filter((x) => x.part && x.reasonKind)
+      .map((x) => ({
+        part: x.part as RegressionExclusion['part'],
+        name: x.name,
+        reason: x.reasonKind as RegressionExclusion['reason'],
+        selected: x.selected ?? false,
+      }));
   }
 
   /** Keeps the latest job folders only. */
