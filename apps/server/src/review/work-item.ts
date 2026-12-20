@@ -30,18 +30,23 @@ interface CardRow {
   title: string;
   fields: unknown;
   prUrl: string | null;
+  /** The card's own branch: a pull request opened from it is that card's pull request. */
+  branchName?: string | null;
 }
 
 /**
- * Picks the card a pull request was made for, among the cards of its own project. Pure.
- * 1. The card whose finalize result names this pull request's url.
- * 2. Else a card whose ref or ticket key appears in the title or head branch; more than one card is ambiguous: none.
+ * Picks the card a pull request was made for, among the cards of its own project (newest first). Pure.
+ * 1. The newest card whose branch is exactly the pull request's head branch (a pull request the card opened).
+ * 2. Else the card whose finalize result names this pull request's url.
+ * 3. Else a card whose ref or ticket key appears in the title or head branch; more than one card is ambiguous: none.
  * A reference only in the description is not seen (the server does not have the description).
  */
 export function pickWorkItemCard(
   cards: readonly CardRow[],
   pr: { url: string; title: string; headBranch: string },
 ): { card: CardRow | null; ambiguous: boolean } {
+  const byBranch = pr.headBranch ? cards.find((c) => c.branchName === pr.headBranch) : undefined;
+  if (byBranch) return { card: byBranch, ambiguous: false };
   const url = normalisePrUrl(pr.url);
   const byUrl = cards.find((c) => c.prUrl && normalisePrUrl(c.prUrl) === url);
   if (byUrl) return { card: byUrl, ambiguous: false };
@@ -93,12 +98,14 @@ export async function reviewWorkItemFor(
   const tokens = refTokens(pr.title, pr.headBranch);
   const list = await rows(
     db,
-    `SELECT id, ref, title, fields, finalize_result->>'prUrl' AS pr_url FROM cards
+    `SELECT id, ref, title, fields, branch_name, finalize_result->>'prUrl' AS pr_url FROM cards
       WHERE project_id=$1 AND status <> 'cancelled'
-        AND (lower(rtrim(finalize_result->>'prUrl', '/')) = lower($2)
+        AND (branch_name = $4
+             OR lower(rtrim(finalize_result->>'prUrl', '/')) = lower($2)
              OR upper(ref) = ANY($3::text[])
-             OR (cardinality($3::text[]) > 0 AND fields->>'externalRef' IS NOT NULL))`,
-    [projectId, normalisePrUrl(pr.url), tokens],
+             OR (cardinality($3::text[]) > 0 AND fields->>'externalRef' IS NOT NULL))
+      ORDER BY created_at DESC, id`,
+    [projectId, normalisePrUrl(pr.url), tokens, pr.headBranch],
   );
   const picked = pickWorkItemCard(
     list.map((c) => ({
@@ -107,6 +114,7 @@ export async function reviewWorkItemFor(
       title: c.title as string,
       fields: c.fields,
       prUrl: (c.pr_url as string | null) ?? null,
+      branchName: (c.branch_name as string | null) ?? null,
     })),
     pr,
   );
