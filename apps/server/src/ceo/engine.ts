@@ -233,7 +233,8 @@ export function makeEnv(
   return {
     ctx,
     orgId: ceo.orgId,
-    ceo,
+    // The engine and the actions read `ceo.policy`: they see the effective policy (involvement applied).
+    ceo: { ...ceo, policy: ceo.effectivePolicy },
     agentId: agent.id,
     agentName: agent.name,
     owner,

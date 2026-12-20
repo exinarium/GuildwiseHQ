@@ -255,6 +255,7 @@ export const PROJECTION_TABLES = [
   'agents',
   'ceo_settings',
   'ceo_actions',
+  'involvement_decisions',
   'ceo_tasks',
   'ceo_memories',
   'ceo_turns',

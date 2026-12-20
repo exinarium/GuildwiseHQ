@@ -242,7 +242,7 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
     );
     const lines = ds.map(
       (d) =>
-        `item=${d.id} ${d.kind}${d.subkind ? `:${d.subkind}` : ''}${d.blocking ? ' BLOCKING' : ''}${d.pinned ? ' PINNED' : ''}${d.triage === 'pending' ? ' HELD' : ''}${d.recommended ? ' (you recommended)' : ''} age=${ago(d.created_at, now)} your_mode=${ceo ? deskMode(ceo.policy, d.kind, d.subkind) : '-'}`,
+        `item=${d.id} ${d.kind}${d.subkind ? `:${d.subkind}` : ''}${d.blocking ? ' BLOCKING' : ''}${d.pinned ? ' PINNED' : ''}${d.triage === 'pending' ? ' HELD' : ''}${d.recommended ? ' (you recommended)' : ''} age=${ago(d.created_at, now)} your_mode=${ceo ? deskMode(ceo.effectivePolicy, d.kind, d.subkind) : '-'}`,
     );
     out.push(`## Open desk items\n${lines.join('\n') || 'none'}`);
     if (ds.length)

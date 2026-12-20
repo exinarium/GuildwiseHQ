@@ -8,6 +8,9 @@ import {
   CeoSettingsSchema,
   clonePolicy,
   DEFAULT_CEO_POLICY,
+  INVOLVEMENT_KIND_LABEL,
+  type InvolvementKind,
+  involvementLoosening,
   isOrgManager,
   type RecommendationResponse,
   streamId,
@@ -111,6 +114,13 @@ export async function updateCeoSettings(
   });
 }
 
+const involvementLabel = (k: string): string =>
+  k === 'go_with_recommendations'
+    ? 'go with your recommendations'
+    : k.startsWith('level:')
+      ? `level ${k.slice(6).replace('_', '-')}`
+      : (INVOLVEMENT_KIND_LABEL[k as InvolvementKind] ?? k);
+
 const POLICY_DELEGATION_RISK =
   'Delegating an owner-reserved matter lets the CEO decide it without asking you.';
 
@@ -132,7 +142,18 @@ export async function updateCeoPolicy(
         'invalid_policy',
         parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; '),
       );
-    const next = { ...parsed.data, version: ceo.policyVersion + 1 };
+    // A client that sends no involvement block keeps the stored one (it never silently drops the owner's level).
+    const next = {
+      ...parsed.data,
+      ...(parsed.data.involvement || !ceo.policy.involvement ? {} : { involvement: ceo.policy.involvement }),
+      version: ceo.policyVersion + 1,
+    };
+    const loosened = involvementLoosening(ceo.policy, next);
+    if (loosened.length && !opts.confirmDelegation)
+      throw conflict(
+        'involvement_unconfirmed',
+        `Giving Ada more freedom needs your confirmation: ${loosened.map(involvementLabel).join(', ')}.`,
+      );
     const added = next.delegated.filter((k) => !ceo.policy.delegated.includes(k));
     if (added.length && !opts.confirmDelegation)
       throw conflict(
@@ -153,6 +174,7 @@ export async function updateCeoPolicy(
               by: user.id,
               ...(opts.note ? { note: opts.note } : {}),
               ...(added.length ? { confirmedDelegation: added } : {}),
+              ...(loosened.length ? { confirmedInvolvement: loosened } : {}),
             },
           },
           actor: userActor(user.id),
@@ -175,7 +197,11 @@ export async function resetCeoPolicy(
   orgId: string,
   opts: { confirmDelegation?: boolean } = {},
 ): Promise<CeoPolicy> {
-  return updateCeoPolicy(ctx, user, orgId, clonePolicy(DEFAULT_CEO_POLICY), {
+  // Choosing a level is the reset of the involvement block: a reset keeps it (GW2-07 8.2).
+  const kept = (await loadCeo(ctx.pool, orgId))?.policy.involvement;
+  const defaults = clonePolicy(DEFAULT_CEO_POLICY);
+  if (kept) defaults.involvement = kept;
+  return updateCeoPolicy(ctx, user, orgId, defaults, {
     note: 'reset to defaults',
     confirmDelegation: opts.confirmDelegation !== false,
   });

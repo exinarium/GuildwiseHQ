@@ -87,6 +87,8 @@ export const ceoEvents = [
       note: z.string().max(500).optional(),
       /** The owner-reserved matters the owner confirmed delegating with this version. */
       confirmedDelegation: z.array(OwnerReservedKey).optional(),
+      /** What the owner confirmed handing to Ada with this version: switches, the level, go with your recommendations. */
+      confirmedInvolvement: z.array(z.string().max(80)).optional(),
     }),
   ),
   defineEvent('CeoSettingsChanged', z.object({ orgId: Id, settings: CeoSettingsSchema, by: Id })),
@@ -104,6 +106,36 @@ export const ceoEvents = [
       scores: z
         .array(z.object({ class: z.string(), agreed: z.number().int(), total: z.number().int() }))
         .default([]),
+    }),
+  ),
+  /** A decision taken on the owner's behalf because of the involvement level, a switch or "go with your recommendations". */
+  defineEvent(
+    'InvolvementDecisionTaken',
+    z.object({
+      decisionId: Id,
+      orgId: Id,
+      projectId: Id.optional(),
+      cardId: Id.optional(),
+      section: z.enum(['decided', 'handled']),
+      /** The kind of decision (an involvement kind), `section3:<sub-kind>`, or an owner-reserved key. */
+      matter: z.string().min(1).max(80),
+      basis: z.enum(['level', 'switch', 'go_with_recommendations', 'handover']),
+      level: z.enum(['hands_off', 'check_ins', 'hands_on']),
+      what: z.string().min(1).max(300),
+      why: z.string().max(1000),
+      subject: z.object({ kind: z.string().max(40), id: z.string().max(100), label: z.string().max(300) }),
+      actionId: Id.optional(),
+      deskItemId: Id.optional(),
+      /** What "Show the change" opens. */
+      change: z
+        .object({
+          kind: z.enum(['card_diff', 'commit', 'pull_request', 'design_report']),
+          cardId: Id.optional(),
+          sha: z.string().max(80).optional(),
+          url: z.string().max(500).optional(),
+        })
+        .optional(),
+      reversible: z.boolean().default(false),
     }),
   ),
   /** The standing chat thread of the owner with the CEO. */

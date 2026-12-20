@@ -7,6 +7,7 @@ import {
   DESK_SUBKIND,
   type DeskActor,
   deskMode,
+  effectiveSwitch,
   NEEDS_SPLIT_QUESTION_SUBKIND,
   reservedKeyOfDesk,
   streamId,
@@ -134,7 +135,11 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     if (p.option && !(item.options as Array<{ id: string }>).some((o) => o.id === p.option))
       return { ...base, refuse: `option ${p.option} is not one of the item's options` };
     // An environment problem is the owner's: only they say it is fixed or send it to DevOps.
-    if (item.subkind === DESK_SUBKIND.environmentProblem)
+    // Unless the owner handed that kind to Ada (the environment-problem switch).
+    if (
+      item.subkind === DESK_SUBKIND.environmentProblem &&
+      effectiveSwitch(env.ceo.policy, 'environment_problem') === 'owner'
+    )
       return {
         ...base,
         refuse: 'an environment problem is decided by the owner on the desk, not by the CEO',
@@ -144,7 +149,7 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
       item.card_id &&
       (item.subkind === DESK_SUBKIND.stopLoss || item.subkind === DESK_SUBKIND.testerLoop)
     ) {
-      const why = await ceoArbitrationRefusal(tx, item.card_id as string, item.subkind as string);
+      const why = await ceoArbitrationRefusal(tx, item.card_id as string, item.subkind as string, env.orgId);
       if (why) return { ...base, refuse: why };
     }
     // The cancel option of a tester-loop question cancels the card: the owner's `card.cancel` policy applies to it too.
