@@ -29,7 +29,7 @@ describe('sendShiftStartMessage records the start model', () => {
     const { ctx, append } = fakeCtx();
     await sendShiftStartMessage(ctx, 'ws', payload({ model: 'claude-opus-4-1', effort: 'high' }), new Date());
     const e = events(append);
-    expect(e.map((x) => (x?.event as { type: string }).type)).toEqual([
+    expect(e.map((x) => (x as { event: { type: string } }).event.type)).toEqual([
       'ShiftEffortRecorded',
       'ShiftModelRecorded',
     ]);
