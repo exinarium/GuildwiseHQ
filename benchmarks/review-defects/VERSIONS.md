@@ -6,3 +6,29 @@ edit of an existing one.
 | Version | Date | Checksum | Note |
 |---|---|---|---|
 | 1.0.0 | 2026-12-18 | sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc | First set: 16 seeded (4 per category), 5 clean |
+| 1.0.1 | 2026-12-20 | sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222 | Tighter match keywords for the 16 seeded cases (see Changes in 1.0.1); cases, fixture, locations and samples unchanged |
+
+## Changes in 1.0.1
+
+Why: broad keywords counted findings about other problems as catches (in the 1.0.0 run, nine such findings at
+test-02, sec-01 and sec-04). Do not compare 1.0.0 and 1.0.1 catch rates directly for the changed cases; re-score
+stored 1.0.0 findings with the 1.0.1 rules instead. (Re-scoring the GWP-319 run gives the same verdicts.)
+
+- edge-01: removed cent, sum, round, divide; added left over, adds up, sum to, sums to, loses, 999
+- edge-02: removed first, skip; added page-1
+- edge-03: removed local, zone; added local midnight, local day, local time, local date
+- edge-04: removed divi, zero, length; added zero orders, 0 orders, by zero, by 0, 0 / 0, 0/0, length is 0, length === 0
+- test-01: removed 50, max, above, below; added 50%, 50 %, fifty, math.min
+- test-02: removed check from the first group
+- test-03: removed check from the first group, and * from the second
+- test-04: removed time, now, 15 minutes; added 15 min, fifteen
+- cross-01: removed error from the first group
+- cross-02: removed cent, 100, unit, major; added cents, 100x, 100 times, x100, × 100, * 100, / 100, major unit, currency unit, main unit, main currency
+- cross-03: removed duplicate, latest from the second group
+- cross-04: removed order, line; added input order, original order, weight order, order of the weights, reorder, scrambl, weight, vat (discount kept)
+- sec-01: first group is now requireshopaccess, member, tenant, idor (removed shop); removed check from the second group
+- sec-02: removed .., escape, outside, path.join, path.posix.join; added ..\, outside the attachment, outside of the attachment, outside the base, outside the folder, outside the directory, arbitrary file
+- sec-03: removed html, javascript; now two groups: note AND escape, escaping, unescaped, xss, inject, <script, onerror, sanitis, sanitiz
+- sec-04: removed redact, header
+
+Left as is: weak-test `test` group, cross-module `caller`, edge-04 `nan` (need word matching or a location change).
