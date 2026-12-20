@@ -55,13 +55,15 @@ export function pendingMaintenanceLog(
   if (!existsSync(file)) return null;
   let st: ReturnType<typeof statSync>;
   let text: Buffer;
+  const cur = readCursor(cursorFile);
   try {
     st = statSync(file);
+    // nothing new since the last batch: skip reading the log
+    if (cur && cur.ino === Number(st.ino) && cur.offset === st.size) return null;
     text = readFileSync(file);
   } catch {
     return null;
   }
-  const cur = readCursor(cursorFile);
   const rescan = !cur || cur.ino !== Number(st.ino) || cur.offset > text.length;
   let offset = rescan ? 0 : cur.offset;
   const skipUpTo = rescan ? cur?.lastTime : undefined;
