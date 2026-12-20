@@ -188,7 +188,11 @@ export function repoKindLimit(
 /** Today's order and per-kind caps, with the repository's kind filter and caps. Settings null = `applyFindingsCap`. */
 export function applyRepoFindingsPolicy<
   T extends { severity: FindingSeverity; kind?: FindingKind | undefined; secondOpinion?: boolean },
->(findings: readonly T[], changedLines: number | null | undefined, settings: PrReviewRepoSettings | null | undefined) {
+>(
+  findings: readonly T[],
+  changedLines: number | null | undefined,
+  settings: PrReviewRepoSettings | null | undefined,
+) {
   const r = applyFindingsCap(findings, changedLines, (k) => repoKindLimit(k, changedLines, settings));
   const ordered = r.ordered.map((f) => {
     const kind = f.kind ?? 'defect';

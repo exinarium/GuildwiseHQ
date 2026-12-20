@@ -47,16 +47,40 @@ describe('PrReviewRepoSettingsSchema', () => {
   });
 
   it.each([
-    ['unknown kind in postedKinds', { postedKinds: ['defect', 'style'] }, /postedKinds\.1: unknown finding kind "style"; use one of defect, criteria, scope, bloat, test/],
-    ['unknown kind in capPerKind', { capPerKind: { style: 1 } }, /capPerKind.*unknown finding kind|capPerKind/],
+    [
+      'unknown kind in postedKinds',
+      { postedKinds: ['defect', 'style'] },
+      /postedKinds\.1: unknown finding kind "style"; use one of defect, criteria, scope, bloat, test/,
+    ],
+    [
+      'unknown kind in capPerKind',
+      { capPerKind: { style: 1 } },
+      /capPerKind.*unknown finding kind|capPerKind/,
+    ],
     ['negative cap', { capPerKind: { bloat: -1 } }, /capPerKind\.bloat: the cap cannot be negative/],
     ['cap over the maximum', { capPerKind: { bloat: 6 } }, /capPerKind\.bloat: the cap is at most 5/],
     ['fractional cap', { capPerKind: { bloat: 1.5 } }, /capPerKind\.bloat: the cap must be a whole number/],
     ['unknown model', { model: 'gpt-x' }, /model: unknown model "gpt-x"; use one of haiku, sonnet, opus/],
-    ['effort not offered for the model', { model: 'sonnet', effort: 'xhigh' }, /effort: effort "xhigh" is not offered for this model; use one of low, medium, high/],
-    ['effort on a model without effort', { model: 'haiku', effort: 'low' }, /effort: this model has no effort setting/],
-    ['schedule on without a cron', { triggers: { pullRequest: true, merge: false, schedule: true, manual: true } }, /scheduleCron: choose a schedule/],
-    ['a cron that is not offered', { scheduleCron: '1 2 3 4 5' }, /scheduleCron: choose one of the offered schedules/],
+    [
+      'effort not offered for the model',
+      { model: 'sonnet', effort: 'xhigh' },
+      /effort: effort "xhigh" is not offered for this model; use one of low, medium, high/,
+    ],
+    [
+      'effort on a model without effort',
+      { model: 'haiku', effort: 'low' },
+      /effort: this model has no effort setting/,
+    ],
+    [
+      'schedule on without a cron',
+      { triggers: { pullRequest: true, merge: false, schedule: true, manual: true } },
+      /scheduleCron: choose a schedule/,
+    ],
+    [
+      'a cron that is not offered',
+      { scheduleCron: '1 2 3 4 5' },
+      /scheduleCron: choose one of the offered schedules/,
+    ],
     ['an unsafe branch name', { pullRequestBranches: ['main', 'bad..name'] }, /pullRequestBranches/],
     ['duplicate kinds', { postedKinds: ['defect', 'defect'] }, /postedKinds: name each kind once/],
     ['an unknown field', { extra: true }, /extra|Unrecognized/i],
@@ -98,7 +122,11 @@ describe('branches and model helpers', () => {
 });
 
 type Sev = 'high' | 'medium' | 'low';
-const fd = (kind: FindingKind, severity: Sev = 'medium', secondOpinion = false) => ({ kind, severity, secondOpinion });
+const fd = (kind: FindingKind, severity: Sev = 'medium', secondOpinion = false) => ({
+  kind,
+  severity,
+  secondOpinion,
+});
 const posted = (r: { ordered: Array<{ kind?: FindingKind; disposition: string }> }, kind: FindingKind) =>
   r.ordered.filter((o) => (o.kind ?? 'defect') === kind && o.disposition === 'posted').length;
 
@@ -122,7 +150,11 @@ describe('applyRepoFindingsPolicy', () => {
     const s = with_({ capPerKind: { defect: 2 } }) as PrReviewRepoSettings;
     const r = applyRepoFindingsPolicy(many, 500, s);
     expect(posted(r, 'defect')).toBe(2);
-    expect(r.ordered.filter((o) => o.kind === 'defect' && o.disposition === 'held_back').every((o) => o.heldReason === 'kind_cap')).toBe(true);
+    expect(
+      r.ordered
+        .filter((o) => o.kind === 'defect' && o.disposition === 'held_back')
+        .every((o) => o.heldReason === 'kind_cap'),
+    ).toBe(true);
   });
 
   it('a configured bloat cap of 4 is bounded by the size cap', () => {
@@ -148,7 +180,10 @@ describe('applyRepoFindingsPolicy', () => {
 
   it('defects never lose a slot to another kind', () => {
     const s = with_({ capPerKind: { bloat: 5 } }) as PrReviewRepoSettings;
-    const list = [...Array.from({ length: 5 }, () => fd('bloat', 'high')), ...Array.from({ length: 5 }, () => fd('defect', 'low'))];
+    const list = [
+      ...Array.from({ length: 5 }, () => fd('bloat', 'high')),
+      ...Array.from({ length: 5 }, () => fd('defect', 'low')),
+    ];
     expect(posted(applyRepoFindingsPolicy(list, 500, s), 'defect')).toBe(5);
   });
 
@@ -172,7 +207,9 @@ describe('applyRepoFindingsPolicy', () => {
         const r = applyRepoFindingsPolicy(list, lines, s);
         expect(r.cap).toBe(today.cap);
         expect(r.heldBackCount).toBe(today.heldBackCount);
-        expect(r.ordered.map((o) => [o.rank, o.disposition])).toEqual(today.ordered.map((o) => [o.rank, o.disposition]));
+        expect(r.ordered.map((o) => [o.rank, o.disposition])).toEqual(
+          today.ordered.map((o) => [o.rank, o.disposition]),
+        );
       }
     }
   });
@@ -183,7 +220,11 @@ describe('checkedList and the summary', () => {
 
   it('no options is today', () => {
     expect(checkedList({})).toEqual([...DEFAULT_CHECKED]);
-    expect(checkedList({ base: ['intent', 'criteria', ...DEFAULT_CHECKED] })).toEqual(['intent', 'criteria', ...DEFAULT_CHECKED]);
+    expect(checkedList({ base: ['intent', 'criteria', ...DEFAULT_CHECKED] })).toEqual([
+      'intent',
+      'criteria',
+      ...DEFAULT_CHECKED,
+    ]);
     expect(renderReviewSummary({ ...base, kinds: [...FINDING_KINDS] })).toBe(renderReviewSummary(base));
   });
 
@@ -198,8 +239,14 @@ describe('checkedList and the summary', () => {
 
   it.each([
     [{ source: 'head', truncated: false, changed: false }, 'house rules from REVIEW.md'],
-    [{ source: 'base', truncated: false, changed: false }, 'house rules from REVIEW.md (from the base branch)'],
-    [{ source: 'head', truncated: true, changed: true }, 'house rules from REVIEW.md (shortened to the first 16 KB, edited in this change)'],
+    [
+      { source: 'base', truncated: false, changed: false },
+      'house rules from REVIEW.md (from the base branch)',
+    ],
+    [
+      { source: 'head', truncated: true, changed: true },
+      'house rules from REVIEW.md (shortened to the first 16 KB, edited in this change)',
+    ],
   ] as const)('names REVIEW.md: %o', (houseRules, clause) => {
     const list = checkedList({ houseRules });
     expect(list.at(-1)).toBe(clause);

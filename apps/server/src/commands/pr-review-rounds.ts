@@ -6,11 +6,12 @@ import {
   PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
+  PR_REVIEW_SETTINGS_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   type PreviousRound,
   PrReviewRunPayloadSchema,
   type PrReviewRunState,
-  REVIEWER_MODEL,
+  reviewerModelFor,
   streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
@@ -20,6 +21,7 @@ import { conflict } from '../errors.ts';
 import { latestRecordedReplay } from '../queries/pr-replays.ts';
 import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
+import { loadPrReviewRepoSettings } from '../review/repo-settings.ts';
 import { pickReviewerWorkstation, reviewerGate } from '../review/reviewer-gate.ts';
 import { reviewersFor } from '../review/reviewers-for.ts';
 import { reviewWorkItemFor } from '../review/work-item.ts';
@@ -231,6 +233,13 @@ export async function startPrReviewRound(
         (m) => ctx.log.info({ prReviewId: input.prReviewId }, m),
       )
     : undefined;
+  // the repository's model and effort (first reviewer only); effort only to a runner that takes it (strict payload)
+  const repoSettings = await loadPrReviewRepoSettings(tx, repoId);
+  const takesEffort = await one(
+    tx,
+    'SELECT 1 FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY (capabilities)',
+    [pick.id, PR_REVIEW_SETTINGS_CAPABILITY],
+  );
   const scope = projectScope(org.org_id as string, input.projectId);
   const at = now.toISOString();
   // a round of one is its run: the posting id (and marker) is the run id, as before rounds. A pair gets an id of its own.
@@ -253,7 +262,8 @@ export async function startPrReviewRound(
     },
   ];
   const runs = reviewers.map((reviewer) => {
-    const model = REVIEWER_MODEL[reviewer];
+    const model = reviewerModelFor(reviewer, repoSettings);
+    const effort = takesEffort && model.effort ? model.effort : undefined;
     const runId = soloRunId ?? randomUUID();
     events.push({
       type: 'PrReviewRunStarted',
@@ -266,6 +276,7 @@ export async function startPrReviewRound(
         reviewer,
         runtime: model.runtime,
         model: model.model,
+        ...(effort ? { effort } : {}),
         workstationId: pick.id,
         timeoutMs: PR_REVIEW_TIMEOUT_MS,
         trigger: input.trigger,
@@ -288,6 +299,7 @@ export async function startPrReviewRound(
         reviewer,
         runtime: model.runtime,
         model: model.model,
+        ...(effort ? { effort } : {}),
         timeoutMs: PR_REVIEW_TIMEOUT_MS,
         ...(previous ? { previous } : {}),
         ...(workItem ? { workItem } : {}),

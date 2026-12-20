@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
-  applyFindingsCap,
+  applyRepoFindingsPolicy,
   type FindingDisposition,
   type FindingKind,
   findingLabel,
   type HeldBackFindingsResponse,
+  type HouseRulesUsed,
+  HouseRulesUsedSchema,
   type MergeInput,
   mergeFindings,
   normaliseKind,
@@ -35,6 +37,7 @@ import { conflict, notFound } from '../errors.ts';
 import { type AdvisoryFinding, buildAdvisoryPost, repeatsOfEarlier } from '../review/advisory-post.ts';
 import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
+import { loadPrReviewRepoSettings, loadPrReviewSettingsOfPr } from '../review/repo-settings.ts';
 import { reviewerTokenStates } from '../review/reviewer-gate.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
@@ -439,10 +442,14 @@ async function mergeAndPostRound(
     if (pr?.changed_lines !== null && pr?.changed_lines !== undefined)
       changedLines = Number(pr.changed_lines);
   }
-  const { cap, ordered } = applyFindingsCap(
+  // the repository's kind filter and caps apply to the new findings only (closing earlier findings is never capped)
+  const settings = await loadPrReviewSettingsOfPr(tx, prReviewId);
+  const { cap, ordered: withReason } = applyRepoFindingsPolicy(
     merged.map((m) => ({ ...m.canonical, severity: m.severity, kind: m.kind })),
     changedLines,
+    settings,
   );
+  const ordered = withReason.map(({ heldReason: _reason, ...f }) => f);
   await emit('PrReviewRoundMerged', {
     projectId,
     prReviewId,
@@ -547,6 +554,7 @@ async function mergeAndPostRound(
             closed: closed.map((c) => ({ ...c, note: notes.get(c.findingId) ?? '' })),
           }
         : undefined,
+      { kinds: settings?.postedKinds, houseRules: houseRulesOf(runs) },
     );
     await enqueueReviewPost(tx, first, postTo, post, new Date(now.getTime() + POST_WAIT_MS));
     return postTo;
@@ -697,7 +705,9 @@ export async function applyPrReviewRunResult(
       return;
     }
     // the cap is decided here, from the runner's line count (the round decides it again over the merged findings)
-    const { cap, ordered } = applyFindingsCap(r.findings, r.changedLines);
+    const settings = await loadPrReviewRepoSettings(tx, p.projectRepoId);
+    const { cap, ordered: withReason } = applyRepoFindingsPolicy(r.findings, r.changedLines, settings);
+    const ordered = withReason.map(({ heldReason: _reason, ...f }) => f);
     if (r.changedLines === undefined)
       ctx.log.info({ runId: p.runId }, 'no changed-line count from the runner; findings cap 5');
     const findings = ordered.map((f) => ({ ...f, findingId: randomUUID() }));
@@ -713,6 +723,7 @@ export async function applyPrReviewRunResult(
       ...(r.resolved?.length ? { resolved: r.resolved } : {}),
       ...(r.followUp ? { followUp: r.followUp } : {}),
       ...(r.assessment ? { assessment: r.assessment } : {}),
+      ...(r.houseRules ? { houseRules: r.houseRules } : {}),
     });
     const waiting = await one(
       tx,
@@ -1245,4 +1256,13 @@ export async function heldBackFindings(
       secondOpinionReason: (f.second_opinion_reason as string | null) ?? null,
     })),
   };
+}
+
+/** The REVIEW.md of the first run (reviewer order) that read one; null when none did. */
+function houseRulesOf(runs: ReadonlyArray<Record<string, unknown>>): HouseRulesUsed | null {
+  for (const run of runs) {
+    const r = HouseRulesUsedSchema.safeParse(run.house_rules);
+    if (r.success) return r.data;
+  }
+  return null;
 }

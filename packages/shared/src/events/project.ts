@@ -248,6 +248,8 @@ export const projectEvents = [
       reviewer: PrReviewerSchema,
       runtime: z.string().max(40),
       model: z.string().max(120),
+      /** The effort sent to the runner (absent: none, the model's default). */
+      effort: z.string().max(20).nullable().optional(),
       workstationId: Id,
       timeoutMs: z.number().int().positive(),
       /** Events from before the daily cap read as automatic. */
@@ -290,6 +292,15 @@ export const projectEvents = [
       followUp: z.object({ sinceSha: z.string(), rewritten: z.boolean() }).optional(),
       /** Criteria, file roles, leaner note and tests (absent from older runners and older events). */
       assessment: ReviewAssessmentSchema.optional(),
+      /** The REVIEW.md the run read (never its text); absent: none, or an older runner. */
+      houseRules: z
+        .object({
+          source: z.enum(['head', 'base']),
+          bytes: z.number().int().nonnegative(),
+          truncated: z.boolean(),
+          changed: z.boolean(),
+        })
+        .optional(),
       at: IsoDate,
     }),
   ),
@@ -428,6 +439,16 @@ export const projectEvents = [
   defineEvent(
     'ProjectSecondReviewerSet',
     z.object({ projectId: Id, enabled: z.boolean(), by: Id, replayId: Id.nullable().default(null) }),
+  ),
+  /** The owner set (or, with null, cleared) a repository's PR review settings. Lenient: later rules never break old events. */
+  defineEvent(
+    'ProjectRepoPrReviewSettingsSet',
+    z.object({
+      projectId: Id,
+      repoId: Id,
+      settings: z.record(z.string(), z.unknown()).nullable(),
+      by: Id,
+    }),
   ),
   /** A review round started: the reviewers' runs follow as `PrReviewRunStarted` with this round id. */
   defineEvent(

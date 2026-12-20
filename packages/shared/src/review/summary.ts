@@ -207,9 +207,7 @@ export function renderReviewSummary(input: SummaryInput): string {
         .join('\n'),
     );
   const kinds = REVIEW_FINDING_KINDS.filter((k) => !input.kinds || input.kinds.includes(k));
-  const counts = kinds.map(
-    (k) => `${k} ${input.findings.filter((f) => f.kind === k).length}`,
-  ).join(' · ');
+  const counts = kinds.map((k) => `${k} ${input.findings.filter((f) => f.kind === k).length}`).join(' · ');
   parts.push(`**Findings by kind:** ${counts}`);
   const sections = input.sections?.trim();
   if (sections) parts.push(sections);
