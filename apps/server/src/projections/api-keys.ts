@@ -48,5 +48,18 @@ export const apiKeyProjectors: Record<string, Projector> = {
       p.operatorUserId,
       e.createdAt,
     ]);
+    // Its memberships end too, so a revoked key holds no seat, no project role and no place in any list.
+    await exec(
+      tx,
+      `UPDATE org_members SET status='removed', removed_at=$3 WHERE org_id=$1 AND user_id=$2 AND status='active'`,
+      [p.orgId, p.operatorUserId, e.createdAt],
+    );
+    await exec(
+      tx,
+      `UPDATE project_members SET org_grant=false, direct=false, status='removed', role='manager',
+              removed_at = COALESCE(removed_at, $3)
+        WHERE user_id=$2 AND status <> 'removed' AND project_id IN (SELECT id FROM projects WHERE org_id=$1)`,
+      [p.orgId, p.operatorUserId, e.createdAt],
+    );
   },
 };

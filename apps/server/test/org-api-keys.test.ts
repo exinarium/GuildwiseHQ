@@ -130,6 +130,48 @@ describe('organization API keys', () => {
     expect(orgId).toBeTruthy();
   });
 
+  it('the operator cannot be promoted, handed ownership, listed as a member or picked as project owner', async () => {
+    const { key } = (await create({ cardAccess: 'all' })).body;
+    const op = (await q('SELECT operator_user_id FROM org_api_keys WHERE id=$1', [key.id]))[0]
+      ?.operator_user_id as string;
+    const promote = await w.t.req('PATCH', `/api/org/members/${op}`, {
+      cookie: w.owner.cookie,
+      body: { role: 'admin' },
+    });
+    expect(promote.status).toBe(403);
+    const transfer = await w.t.req('POST', '/api/org/transfer-ownership', {
+      cookie: w.owner.cookie,
+      body: { userId: op, password: 'x' },
+    });
+    expect([400, 403]).toContain(transfer.status);
+    const members = await ok(w.t.req('GET', '/api/org/members', { cookie: w.owner.cookie }));
+    expect(members.members.some((m: any) => m.userId === op)).toBe(false);
+    const { orgUsage } = await import('../src/orgs/limits.ts');
+    const { inRolledBackTransaction } = await import('./helpers/db.ts');
+    const counted = await inRolledBackTransaction(async (db) => (await orgUsage(db, orgId)).members);
+    const real = (
+      await q(
+        `SELECT count(*)::int AS n FROM org_members om JOIN users u ON u.id=om.user_id
+          WHERE om.org_id=$1 AND om.status='active' AND u.kind <> 'operator'`,
+        [orgId],
+      )
+    )[0]?.n;
+    expect(counted).toBe(real);
+    const owners = await q(
+      `SELECT 1 FROM project_members WHERE project_id=$1 AND role='owner' AND status='active'
+         AND user_id NOT IN (SELECT id FROM users WHERE kind='operator')`,
+      [w.projectId],
+    );
+    expect(owners.length).toBeGreaterThan(0);
+    // revoke ends the memberships
+    await ok(w.t.req('POST', `/api/org/api-keys/${key.id}/revoke`, { cookie: w.owner.cookie }));
+    const om = await q(`SELECT status FROM org_members WHERE user_id=$1`, [op]);
+    expect(om.every((r: any) => r.status === 'removed')).toBe(true);
+    const pm = await q(`SELECT status FROM project_members WHERE user_id=$1`, [op]);
+    expect(pm.length).toBeGreaterThan(0);
+    expect(pm.every((r: any) => r.status === 'removed')).toBe(true);
+  });
+
   it('a key without the scope gets 403 naming it', async () => {
     const { secret } = (await create()).body;
     const { checkScope } = await import('../src/api-keys/core.ts');
