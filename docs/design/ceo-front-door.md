@@ -407,6 +407,10 @@ Claude Code keys sessions by project directory, so `--resume` must run from the 
 with `aom ceo dir add <path>`, which persists on the thread (`ChatThreadDirsSet`). Changing the default `cwd` starts a
 new session with a handover (5.4).
 
+In the full-power profile the runner runs each owner turn in a box whose working folder and Claude config dir are kept per
+conversation (`<data dir>/ceo-conversations/<agent>/<thread>/`), so `--resume` finds the earlier turns; secrets stay per turn,
+and the kept dir is removed on a new chat, a restricted turn, or after 24 hours idle (docs/RUNNER.md "CEO full power").
+
 ### 5.3 The brief and memory continuity
 
 - **First turn of a session:** the full brief goes into `--append-system-prompt-file`. That is the persona, the routing

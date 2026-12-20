@@ -35,6 +35,7 @@ import {
   SetPrReviewCapRequestSchema,
   SetReferenceReposRequestSchema,
   SetRegressionLoopRequestSchema,
+  SetRegressionScopeRequestSchema,
   SetReviewSettingsRequestSchema,
   SetSecondReviewerRequestSchema,
   SetStopLossRequestSchema,
@@ -94,6 +95,7 @@ import {
   setProviderAccount,
   setReferenceRepos,
   setRegressionLoop,
+  setRegressionScope,
   setReviewSettings,
   setStopLoss,
   setTestServices,
@@ -102,6 +104,7 @@ import {
 import { requestReleasePr } from '../commands/release-pr.ts';
 import { setRepoAccessMethod } from '../commands/repo-access.ts';
 import { listSizeExceptions } from '../commands/size-exception.ts';
+import { suiteJobsOf } from '../commands/suite-jobs.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { gone, notFound } from '../errors.ts';
@@ -496,6 +499,22 @@ export function projectRoutes(ctx: Ctx) {
     );
 
     app.put(
+      '/api/projects/:id/regression-scope',
+      { schema: { params: IdParamsSchema, body: SetRegressionScopeRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setRegressionScope(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.body.scope,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.put(
       '/api/projects/:id/post-merge-units',
       { schema: { params: IdParamsSchema, body: SetPostMergeUnitsRequestSchema } },
       async (req) => {
@@ -532,6 +551,13 @@ export function projectRoutes(ctx: Ctx) {
       // the same visibility as the project detail
       await getProjectDetail(ctx, a.session.user.id, req.params.id);
       return postMergeRunsOf(ctx.pool, req.params.id);
+    });
+
+    // The latest regression suite jobs of the project: progress (batch n of m, counts) and the final summary.
+    app.get('/api/projects/:id/suite-runs', { schema: { params: IdParamsSchema } }, async (req) => {
+      const a = await requireOrg(ctx, req);
+      await getProjectDetail(ctx, a.session.user.id, req.params.id);
+      return suiteJobsOf(ctx.pool, req.params.id);
     });
 
     app.put(

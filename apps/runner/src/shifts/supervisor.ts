@@ -450,6 +450,15 @@ import {
   snapshotRepo,
   storeSnapshot,
 } from './repo-snapshot.ts';
+import {
+  copySuiteResults,
+  excludedBlock,
+  type SuiteResultsCopy,
+  suiteFailProblem,
+  suiteJobInstructions,
+  suiteJobNoteBlock,
+  suitePassProblem,
+} from './suite-results.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 
@@ -952,6 +961,8 @@ interface ActiveShift {
   };
   /** A suite card's unit suites, run by the runner in the background (tester shifts with `brief.regressionUnits`). */
   regressionUnits?: RegressionUnits;
+  /** A suite card's tester: the suite job's results copied into the shift's scratch (null: the job folder is not here). */
+  suiteResults?: SuiteResultsCopy | null;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
   lastRefusalHash?: string;
   /** The dependencies were prepared (or found prepared) before this shift's handoff checks. */
@@ -2628,6 +2639,11 @@ export class ShiftSupervisor {
       texts.instructions += `\n${testerScratchNote(testerEnv.AOM_E2E_DIR)}\n`;
       if (browsersPath) texts.instructions += `\n${testerBrowserNote(browsersPath)}\n`;
     }
+    // A suite card whose suite already ran as a runner job: the tester reads the results and never reruns the suite.
+    if (isTester && msg.brief.suiteJob) {
+      s.suiteResults = copySuiteResults(this.deps.paths.root, msg.brief.suiteJob, sandbox.tmp);
+      texts.instructions += `\n${suiteJobInstructions(msg.brief.suiteJob, s.suiteResults?.dir ?? null)}\n`;
+    }
     // Delegation (R3b): only an agent that was granted targets is told about `aom delegate`, and only a Claude Code agent gets
     // native subagents (the same targets, in its own process). The work a child shares with this shift is its working directory.
     s.delegateWork = {
@@ -2664,6 +2680,7 @@ export class ShiftSupervisor {
       ...sandboxEnv(sandbox, undefined, tc?.env, identity),
       ...cred.env,
       ...(s.worktree?.path ? { AOM_WORKDIR: s.worktree.path } : {}),
+      ...(s.suiteResults ? { AOM_SUITE_RESULTS: s.suiteResults.dir } : {}),
       // A suite or regression card of a phase follow-up tests the deployed app: Playwright configs read this.
       ...(msg.agent.roleKey === 'tester' && typeof msg.brief.card.fields.targetUrl === 'string'
         ? { AOM_TARGET_URL: msg.brief.card.fields.targetUrl }
@@ -6829,6 +6846,30 @@ export class ShiftSupervisor {
       // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
       if (report.outcomeId === 'devops_done' && toSend.data)
         toSend = await this.withRequestContainers(s, toSend);
+
+      // A suite card whose suite ran as a runner job: no pass unless the job passed; no failure report that leaves a failed
+      // test unnamed; the job's summary goes on the note. The server checks the verdict again.
+      const job = msg.brief.suiteJob;
+      if (job && outcome.data === 'testEvidence') {
+        if (outcome.kind === 'success') {
+          const problem = suitePassProblem(job);
+          if (problem) return rejected(problem);
+        } else {
+          const problem = suiteFailProblem(job, s.suiteResults?.tests ?? null, report.note);
+          if (problem) return rejected(problem);
+        }
+        toSend = { ...toSend, note: `${report.note.trimEnd()}\n\n${suiteJobNoteBlock(job)}`.slice(0, 20000) };
+      }
+
+      // A suite card without a job: the report still names what "What the regression runs" leaves out.
+      if (!job && msg.brief.suiteScopeExcluded?.length && outcome.data === 'testEvidence')
+        toSend = {
+          ...toSend,
+          note: `${report.note.trimEnd()}\n\n${excludedBlock(msg.brief.suiteScopeExcluded).join('\n')}`.slice(
+            0,
+            20000,
+          ),
+        };
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
       // bug section per failing test file (the server files one bug card each, a rerun's same failure is seen again).

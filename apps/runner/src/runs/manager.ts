@@ -1709,6 +1709,50 @@ export class RunManager {
     };
   }
 
+  /**
+   * One command of a regression suite job (`checks/suite-jobs.ts`), never through the agent's sandbox (`sandboxFor`,
+   * `ensureSandbox`). `sandbox`: the run-step sandbox with the host network and a private test root (checkLaunch).
+   * `docker`: outside the sandbox like a Docker run step, only with the project's and the computer's Docker switches on
+   * (the caller checks them); still the scrubbed environment (no runner credentials, no `AOM_*`) and a tmp dir of its own.
+   */
+  async suiteLaunch(o: {
+    key: string;
+    worktree: string;
+    argv: string[];
+    runsIn: 'sandbox' | 'docker';
+    runId?: string;
+    extraEnv?: Record<string, string>;
+  }): Promise<{
+    cmd: string;
+    args: string[];
+    env: Record<string, string>;
+    fdArgs?: string[];
+    sandbox: 'sandboxed' | 'off';
+    tmp: string;
+    network: 'host' | 'none';
+  }> {
+    if (o.runsIn === 'sandbox')
+      return this.checkLaunch({
+        key: o.key,
+        worktree: o.worktree,
+        argv: o.argv,
+        network: 'host',
+        testRoot: true,
+        ...(o.runId ? { runId: o.runId } : {}),
+        ...(o.extraEnv ? { extraEnv: o.extraEnv } : {}),
+      });
+    const argv = offlineArgv(o.argv);
+    const tmp = `${agentTmpRoot()}/aom-suite-${slug(o.key).slice(0, 16)}`;
+    mkdirSync(join(tmp, 'home'), { recursive: true, mode: 0o700 });
+    const env = this.scrubbedEnv();
+    Object.assign(env, offlineEnv(this.deps.realHome ?? homedir()), o.extraEnv ?? {});
+    env.NO_COLOR = '1';
+    env.FORCE_COLOR = '0';
+    env.TMPDIR = tmp;
+    if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
+    return { cmd: argv[0] as string, args: argv.slice(1), env, sandbox: 'off', tmp, network: 'host' };
+  }
+
   /** Logs a sandbox warning (for example DNS unavailable) once per distinct message. */
   private warnSandbox(w: string | undefined): void {
     if (!w || this.sandboxWarned.has(w)) return;

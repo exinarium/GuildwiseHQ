@@ -39,24 +39,83 @@ export function cardSize(card: Row): CardSize {
  */
 const SINCE = `COALESCE((SELECT b.since FROM card_stop_loss_baseline b WHERE b.card_id = $1), '-infinity'::timestamptz)`;
 
+/**
+ * SQL condition on a card event `ev`: a person's action that grants the pass about to start in `stage` (an SQL
+ * expression). Shared by {@link personGrantSinceLastBuild} and the rebase-only rule so the two cannot drift.
+ */
+const personGrantClause = (stage: string) => `ev.actor_kind = 'user'
+        AND (   (ev.type IN ('QaSentBack', 'CardMovedByManager', 'CardReopened') AND ev.payload->>'toStage' = ${stage})
+             OR (ev.type = 'StageCompleted' AND ev.payload->>'rework' = 'true' AND ev.payload->>'toStage' = ${stage})
+             OR (ev.type = 'RequirementGapKeptOpen' AND ${stage} = 'build'))`;
+
+const MAX_SEQ = '9223372036854775807';
+
+/**
+ * SQL: the build pass in the event window (lo, hi) (`events.seq` order; SQL expressions, NULL for open) was caused only by
+ * a real rebase conflict. $1 = card id, $2 = card stream. The cause of a pass is every entry into Build from another
+ * stage in its window; the rule relies on `card_transitions` recording every such move (all moves go through the
+ * projections' recordTransition). Rebase-only: at least one entry is a `RebaseConflict` marked `realConflict`, no other
+ * entry, and no person's grant in the window (that is a second cause, so the pass counts).
+ */
+const rebaseOnlyWindow = (lo: string, hi: string) => {
+  const inWindow = (col: string) => `${col} > COALESCE(${lo}, 0) AND ${col} < COALESCE(${hi}, ${MAX_SEQ})`;
+  const entry = `t.card_id = $1 AND t.to_stage = 'build' AND t.from_stage IS DISTINCT FROM 'build' AND ${inWindow('t.event_seq')}`;
+  const marked = `t.reason = 'RebaseConflict' AND COALESCE(ev.payload->>'realConflict', '') = 'true'`;
+  return `(
+    EXISTS (SELECT 1 FROM card_transitions t JOIN events ev ON ev.seq = t.event_seq WHERE ${entry} AND ${marked})
+    AND NOT EXISTS (SELECT 1 FROM card_transitions t LEFT JOIN events ev ON ev.seq = t.event_seq
+                     WHERE ${entry} AND NOT (${marked}))
+    AND NOT EXISTS (SELECT 1 FROM events ev WHERE ev.stream_id = $2 AND ${inWindow('ev.seq')}
+                       AND ${personGrantClause(`'build'`)})
+  )`;
+};
+
 export interface CardUsage {
   buildPasses: number;
   reviewRounds: number;
   shifts: number;
+  /** The build pass about to start (since the last build handoff) was caused only by a real rebase conflict: it will not be counted. */
+  pendingBuildPassFree?: boolean;
   /** Counted shifts that ended without a report (crashed, no_report, timeout, lost). */
   failedShifts?: number;
   /** The outcome most of those failed shifts share. */
   failureKind?: string;
 }
 
+/**
+ * Stages whose "changes" verdict is a review round. The lean pre-review is not one: only the build passes it causes
+ * cap its loop.
+ */
+export const REVIEW_ROUND_STAGES: readonly string[] = ['review', 'merge_review'];
+
+/**
+ * The usage to report when a rejection in `stage` raises the stop-loss: the rejection's handoff is written in the same
+ * append, so it is added when it will be counted as a review round, and only then.
+ */
+export function usageWithRejection(usage: CardUsage, stage: string): CardUsage {
+  return REVIEW_ROUND_STAGES.includes(stage) ? { ...usage, reviewRounds: usage.reviewRounds + 1 } : usage;
+}
+
 /** What the card has used so far: build handoffs, review rounds that asked for changes, shifts that ran. */
 export async function cardUsage(db: Queryable, cardId: string): Promise<CardUsage> {
-  const h = await one<{ builds: number; changes: number }>(
+  const h = await one<{ changes: number }>(
     db,
-    `SELECT count(*) FILTER (WHERE stage = 'build')::int AS builds,
-            count(*) FILTER (WHERE stage = 'review' AND outcome = 'changes')::int AS changes
+    `SELECT count(*) FILTER (WHERE stage = ANY($2::text[]) AND outcome = 'changes')::int AS changes
        FROM card_handoffs WHERE card_id=$1 AND created_at >= ${SINCE}`,
-    [cardId],
+    [cardId, [...REVIEW_ROUND_STAGES]],
+  );
+  // A build pass is a build handoff, unless its only cause was a real rebase conflict. Its window starts at the previous
+  // build handoff (lag over all of them, before the baseline filter, so the first pass after the baseline is right).
+  const b = await one<{ builds: number; pending_free: boolean }>(
+    db,
+    `WITH bh AS (
+       SELECT h.event_seq, h.created_at, lag(h.event_seq) OVER (ORDER BY h.event_seq, h.created_at) AS prev_seq
+         FROM card_handoffs h WHERE h.card_id = $1 AND h.stage = 'build'
+     )
+     SELECT (SELECT count(*) FROM bh WHERE bh.created_at >= ${SINCE}
+                AND NOT ${rebaseOnlyWindow('bh.prev_seq', 'bh.event_seq')})::int AS builds,
+            ${rebaseOnlyWindow(`(SELECT max(h.event_seq) FROM card_handoffs h WHERE h.card_id = $1 AND h.stage = 'build')`, 'NULL')} AS pending_free`,
+    [cardId, streamId.card(cardId)],
   );
   // GWP-214: a failed test sends the card back to Build like a review rejection does: it counts as a review round.
   const t = await one<{ n: number }>(
@@ -83,7 +142,8 @@ export async function cardUsage(db: Queryable, cardId: string): Promise<CardUsag
   );
   const failedShifts = f.reduce((a, x) => a + Number(x.n), 0);
   return {
-    buildPasses: Number(h?.builds ?? 0),
+    buildPasses: Number(b?.builds ?? 0),
+    ...(b?.pending_free ? { pendingBuildPassFree: true } : {}),
     reviewRounds: Number(h?.changes ?? 0) + Number(t?.n ?? 0),
     shifts: Number(s?.n ?? 0),
     failedShifts,
@@ -175,28 +235,29 @@ export async function ceoStopLossArbitrations(
   return Number(r?.n ?? 0);
 }
 
-/** Events a person (owner or manager) causes when they send a card back to work. */
-export const PERSON_PASS_EVENTS = [
-  'CardMovedByManager',
-  'CardReopened',
-  'QaSentBack',
-  'RequirementGapKeptOpen',
-  'StageCompleted',
-] as const;
-
 /**
- * A person (not an agent) sent the card back to work since its last build handoff: that decision grants the next
- * pass, exactly one (the next build handoff moves the window).
+ * A person's send-back since the card's last build handoff grants the pass about to start in `stage`, exactly one (the
+ * next build handoff closes the window). Decided by who acted (a user) and what the event recorded, never by message
+ * text: an approval send back (`StageCompleted` with `rework`), a manual QA send back, a requirement gap kept open, or
+ * a person moving or reopening the card into this stage. Not a grant: an approval that approves, a design-gate move, a
+ * needs-split confirm or answer (owner or CEO; they record forward moves or moves to other stages), any agent or system
+ * event. Extensions are counted separately (resolved stop-loss items, `stopLossExtensions`).
+ * The builder brief's `personSendBack` (approval and QA send-backs) is a subset of this.
  */
-export async function personGrantSinceLastBuild(db: Queryable, cardId: string): Promise<boolean> {
+export async function personGrantSinceLastBuild(
+  db: Queryable,
+  cardId: string,
+  stage = 'build',
+): Promise<boolean> {
   const r = await one(
     db,
     `SELECT 1 FROM events ev
-      WHERE ev.stream_id = $2 AND ev.actor_kind = 'user' AND ev.type = ANY($3::text[])
+      WHERE ev.stream_id = $2
         AND ev.created_at > COALESCE((SELECT max(h.created_at) FROM card_handoffs h WHERE h.card_id=$1 AND h.stage='build'),
                                      '-infinity'::timestamptz)
+        AND ${personGrantClause('$3')}
       LIMIT 1`,
-    [cardId, streamId.card(cardId), [...PERSON_PASS_EVENTS]],
+    [cardId, streamId.card(cardId), stage],
   );
   return !!r;
 }

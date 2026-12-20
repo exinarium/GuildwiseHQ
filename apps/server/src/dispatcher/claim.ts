@@ -7,6 +7,7 @@ import {
   cardUsage,
   limitReached,
   personGrantSinceLastBuild,
+  REVIEW_ROUND_STAGES,
   stopLossBudget,
   stopLossEvents,
 } from '../commands/stop-loss.ts';
@@ -147,10 +148,11 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
         const usage = await cardUsage(tx, row.id);
         const budget = await stopLossBudget(tx, row);
         const isBuild = row.stage === 'build';
-        const isReview = row.stage === 'review' || row.stage === 'merge_review';
-        const granted = (isBuild || isReview) && (await personGrantSinceLastBuild(tx, row.id));
+        const isReview = REVIEW_ROUND_STAGES.includes(row.stage);
+        const granted = (isBuild || isReview) && (await personGrantSinceLastBuild(tx, row.id, row.stage));
         const limit = limitReached(usage, budget, {
-          buildPass: isBuild && !granted,
+          // A pass caused only by a real rebase conflict does not use a build pass, so the cap does not hold it back.
+          buildPass: isBuild && !granted && !usage.pendingBuildPassFree,
           reviewStart: isReview && !granted,
         });
         if (limit) {

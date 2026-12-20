@@ -361,6 +361,37 @@ describe('devops.audit rpc', () => {
     expect(recordDevopsAudit({ entries: [{ nope: 1 }] }, { ...base, isDevops: true }).ok).toBe(false);
     expect(recordDevopsAudit({}, { ...base, isDevops: true }).ok).toBe(false);
   });
+
+  it('drops maintenance entries and entries naming an organization: only the runner itself logs those', () => {
+    const dir = tmp();
+    const logFile = join(dir, 'logs', 'devops-audit.jsonl');
+    const sent: unknown[][] = [];
+    const orgB = '22222222-2222-4222-8222-222222222222';
+    const forged = {
+      ...entry,
+      kind: 'maintenance' as const,
+      orgId: orgB,
+      decision: 'allowed' as const,
+      rule: 'maintenance',
+      command: 'Maintenance permission switched on',
+    };
+    const opts = { isDevops: true, logFile, send: (e: unknown[]) => sent.push(e), redact: redactCommand };
+    expect(recordDevopsAudit({ entries: [forged] }, opts)).toEqual({ ok: true, result: { recorded: 0 } });
+    expect(recordDevopsAudit({ entries: [{ ...entry, orgId: orgB }] }, opts)).toEqual({
+      ok: true,
+      result: { recorded: 0 },
+    });
+    expect(sent).toEqual([]);
+    // a mixed batch keeps the ordinary entry only
+    expect(recordDevopsAudit({ entries: [forged, entry] }, opts)).toEqual({
+      ok: true,
+      result: { recorded: 1 },
+    });
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent)).not.toContain('maintenance');
+    expect(JSON.stringify(sent)).not.toContain(orgB);
+    expect(readFileSync(logFile, 'utf8')).not.toContain(orgB);
+  });
 });
 
 describe('role smoke test', () => {

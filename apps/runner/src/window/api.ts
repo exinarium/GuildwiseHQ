@@ -13,6 +13,14 @@ import * as grants from '../policy/grants.ts';
 import { GROUP_ID, type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
 import { groupDetail, groupsOf } from '../policy/held-groups.ts';
 import { localCommand } from '../policy/local-command.ts';
+import {
+  MAINTENANCE_DESCRIPTION,
+  MAINTENANCE_KINDS,
+  MAINTENANCE_WORDS,
+  maintenanceOnFor,
+  maintenanceSince,
+  switchMaintenance,
+} from '../policy/maintenance.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import { listsTarget, normalizeTargetId } from '../policy/target-id.ts';
 import { profileOf, standardContents } from '../policy/trust-profile.ts';
@@ -159,6 +167,8 @@ export const SAFETY_ACTIONS: ReadonlySet<string> = new Set([
   'ceiling.set',
   'repo.scripts',
   'deploy.mode',
+  // the maintenance permission: turning it on needs the passkey; turning it off never does (narrowing)
+  'maintenance.on',
 ]);
 /** The held kind of a proposed change of the safety settings. */
 export const SAFETY_CHANGE_KIND = 'safety.change';
@@ -213,6 +223,19 @@ function seenDeployTargets(deps: ApprovalsWindowDeps): SeenTarget[] {
   } catch {
     return [];
   }
+}
+
+/** One row of the maintenance section (the words come from `MAINTENANCE_WORDS`, the one place). */
+function maintenanceRow(p: Policy, orgId: string, orgName: string): Record<string, unknown> {
+  const since = maintenanceSince(p, orgId);
+  return {
+    orgId,
+    orgName,
+    on: maintenanceOnFor(p, orgId),
+    ...(since ? { since, value: MAINTENANCE_WORDS.valueOn(since.slice(0, 10)) } : {}),
+    line: MAINTENANCE_WORDS.line(orgName),
+    bounds: MAINTENANCE_WORDS.bounds(orgName),
+  };
 }
 
 export function buildState(
@@ -326,6 +349,21 @@ export function buildState(
         folders: [...e.folders],
       })),
       writeFoldersCommand: cmd(ctx, 'devops write-folders list'),
+      // the maintenance permission per offered organization (and any still on for one no longer offered)
+      maintenance: [
+        ...offers.orgs.map((o) => maintenanceRow(p, o.orgId, o.orgName)),
+        ...Object.keys(p.devops.maintenance ?? {})
+          .filter((id) => !offers.orgs.some((o) => o.orgId.toLowerCase() === id))
+          .map((id) => maintenanceRow(p, id, id)),
+      ],
+      maintenanceWords: {
+        title: MAINTENANCE_WORDS.title,
+        off: MAINTENANCE_WORDS.off,
+        valueOff: MAINTENANCE_WORDS.valueOff,
+        turnOn: MAINTENANCE_WORDS.turnOn,
+        turnOff: MAINTENANCE_WORDS.turnOff,
+      },
+      maintenanceContents: MAINTENANCE_KINDS.map((k) => MAINTENANCE_DESCRIPTION[k]),
       // A12: the trust profile (never set by the server); the page shows the contents and the phrase to widen
       trustProfile: profileOf(p),
       trustProfileContents: standardContents(),
@@ -472,6 +510,8 @@ export const ChangeSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('devops.grant'), orgId: Uuid }).strict(),
   z.object({ action: z.literal('devops.revoke'), orgId: Uuid }).strict(),
+  z.object({ action: z.literal('maintenance.on'), orgId: Uuid }).strict(),
+  z.object({ action: z.literal('maintenance.off'), orgId: Uuid }).strict(),
   // p8 (S2): remove only; a write folder is added only by a local yes on a held item that names it
   z
     .object({ action: z.literal('writeFolder.remove'), orgId: Uuid, path: z.string().min(1).max(4000) })
@@ -689,6 +729,28 @@ export async function applyChange(
           (p) => grants.devopsRevoke(p, o.orgId),
           (p) => p.devops.agents[o.orgId] ?? null,
         );
+      }
+      case 'maintenance.on':
+      case 'maintenance.off': {
+        const on = c.action === 'maintenance.on';
+        // off works for any organization that is on, also one no longer offered (narrowing is always allowed)
+        if (on && !offers().orgs.some((x) => x.orgId.toLowerCase() === c.orgId.toLowerCase()))
+          return refuse(403, 'This organization is not offered to this computer.');
+        if (on) {
+          const read = deps.policy.read();
+          if (read.error) return refuse(409, 'The local policy file is not valid; fix it first.');
+          if (setupPending(read.policy))
+            return refuse(409, `Setup is not finished on this computer. Run: ${cmd(ctx, 'setup')}`);
+        }
+        switchMaintenance(
+          deps.policy,
+          c.orgId,
+          on,
+          { device, method: touch === 'passkey' ? 'setup-passkey' : 'paired-browser' },
+          deps.log,
+          ctx.now,
+        );
+        return { status: 200, body: { ok: true } };
       }
       case 'writeFolder.remove': {
         const has = (p: Policy) => !!p.devops.writeFolders?.[c.orgId]?.folders.includes(c.path);

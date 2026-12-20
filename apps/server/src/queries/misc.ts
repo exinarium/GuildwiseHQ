@@ -16,6 +16,7 @@ import {
   type RoleCatalogueEntrySchema,
   RUNNER_UPDATE_CHECK_CAPABILITY,
   RunnerUpdateCheckResultSchema,
+  regressionScopeOf,
   repoTagUrl,
   reviewSettingsStatus,
   SHIFT_LIMIT_CAPABILITY,
@@ -59,6 +60,7 @@ import {
   workstationRepoCandidates,
 } from '../runner-gateway/workstation-repos.ts';
 import { latestRecordedReplay } from './pr-replays.ts';
+import { regressionCatalogsOf } from './regression-catalogs.ts';
 import { usageLimitsFor } from './usage-limit.ts';
 
 /** The department of a project's workflow (its type): the owner's own workflow first, else the built-in. */
@@ -76,7 +78,8 @@ const LEAN_TEAM_SQL = `(SELECT COALESCE((w.definition->>'leanTeam')::boolean, fa
     ORDER BY (w.org_id IS NULL), w.version DESC LIMIT 1) AS lean_team`;
 
 /** Display name of whoever last changed the large-merge setting. */
-const MERGE_CHANGED_BY_SQL = `(SELECT u.display_name FROM users u WHERE u.id = p.merge_large_changed_by) AS merge_large_changed_by_name,
+const MERGE_CHANGED_BY_SQL = `(SELECT u.display_name FROM users u WHERE u.id = p.regression_scope_changed_by) AS regression_scope_changed_by_name,
+  (SELECT u.display_name FROM users u WHERE u.id = p.merge_large_changed_by) AS merge_large_changed_by_name,
   (SELECT u.display_name FROM users u WHERE u.id = p.owner_approval_high_risk_changed_by) AS owner_approval_high_risk_changed_by_name`;
 
 /** Display name of whoever paused the project by hand. */
@@ -145,6 +148,13 @@ export function toProjectDto(p: Row, myRole: 'owner' | 'manager'): ProjectDto {
     postMergeUnits: p.post_merge_units ?? true,
     postMergeKnownFailures: knownFailuresOf(p.post_merge_known_failures),
     regressionLoop: p.regression_loop ?? false,
+    regressionScope: regressionScopeOf(p.regression_scope),
+    regressionScopeChanged: p.regression_scope_changed_at
+      ? {
+          byName: p.regression_scope_changed_by_name ?? 'unknown',
+          at: iso(p.regression_scope_changed_at) as string,
+        }
+      : null,
     reviewTargets: {
       precisionTarget: p.review_precision_target == null ? null : Number(p.review_precision_target),
       effortTargetHoursPerWeek:
@@ -427,7 +437,9 @@ export async function getProjectDetail(
     );
     if (m) moves.set(r.id as string, m);
   }
+  const regressionCatalogs = await regressionCatalogsOf(ctx.pool, projectId);
   return {
+    regressionCatalogs,
     project: {
       ...toProjectDto(p, p.my_role),
       secondReviewer: await secondReviewerDto(ctx, p),

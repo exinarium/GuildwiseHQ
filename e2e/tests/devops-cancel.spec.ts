@@ -11,7 +11,7 @@ import {
 } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths, runEmail } from '../support/env.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
 import { stepUp } from '../support/step-up.ts';
@@ -505,13 +505,12 @@ test('@ui AC2: Cancel and Retry on the card page', async ({ browser }) => {
 
 // The workstation grants DevOps locally; the mock runtime has no safety box, so every DevOps request is held on the
 // workstation for a local yes (`held devops.task ...`). Its own policy folder keeps the grant out of other specs.
-// The person at the workstation runs these commands in their own terminal, never inside an agent session: when the
-// suite itself runs inside one, its session variables are cleared (the runner refuses local settings writes from there).
+// The person at the workstation runs these commands in their own terminal, never inside an agent session: the runner
+// refuses local settings writes from there, so these tests are skipped when the suite runs inside an agent session.
 const POLICY = `${HOME}-policy`;
-const OWN_TERMINAL = { AOM_SHIFT_ID: '', AOM_SHIFT_TOKEN: '', AOM_RUNNER_POLICY_DIR: POLICY };
 const runnerCli = (...args: string[]) =>
   execFileSync('node', [paths.runnerBin, ...args], {
-    env: { ...process.env, AOM_RUNNER_MOCK: '1', AOM_RUNNER_HOME: HOME, ...OWN_TERMINAL },
+    env: { ...process.env, AOM_RUNNER_MOCK: '1', AOM_RUNNER_HOME: HOME, AOM_RUNNER_POLICY_DIR: POLICY },
     encoding: 'utf8',
   });
 
@@ -538,6 +537,7 @@ const heldOnWorkstation = (requestId: string) =>
   ).then((r) => r[0]?.hold_id as string);
 
 test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws it there within one poll and ends its shift; `guildwise-runner deny` gives the same server state', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // nothing earlier is left open (the @ui tests may not have run)
   for (const r of await q<{ id: string }>(
     `SELECT id FROM devops_requests WHERE workstation_id=$1 AND status NOT IN ('done','failed','cancelled')`,
@@ -555,7 +555,7 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   killRunner('SIGTERM', HOME);
   await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
   runnerCli('devops', 'grant', agent.org_id, '--agent', agent.id);
-  startRunner(OWN_TERMINAL, HOME);
+  startRunner({}, HOME);
   await waitFor('the runner reconnected', connected, (c) => c, 30_000);
   await waitFor('DevOps is no longer parked', parked, (p) => !p, 60_000);
 
@@ -662,6 +662,7 @@ const openHold = async (requestId: string) =>
   )[0]?.hold_id;
 
 test('a held request blocks only itself: a second request is held next to it, and cancelling or retrying one leaves the other held', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // (1) request A is held on the workstation and waits for a local yes
   const a = await askDevops('delete the old temporary exports');
   const holdA = await heldOnWorkstation(a);
@@ -747,6 +748,7 @@ const deskHoldItem = async (holdId: string) =>
 // below (group member requestId, Desk data.devopsRequestIds); the web component tests cover that rendering. This test
 // drives the runner and the server through the same Cancel and Retry calls the buttons make.
 test('a DevOps request grouped with an environment step of its card repo: Cancel from the approvals page and from the Desk drops only the request; the environment step stays held alone; Retry is grouped and asked again', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   test.setTimeout(300_000);
   for (const r of await q<{ id: string }>(
     `SELECT id FROM devops_requests WHERE workstation_id=$1 AND status NOT IN ('done','failed','cancelled')`,
@@ -759,7 +761,7 @@ test('a DevOps request grouped with an environment step of its card repo: Cancel
   killRunner('SIGTERM', HOME);
   await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
   addRepoRoot(paths.repoRoot, HOME);
-  startRunner(OWN_TERMINAL, HOME);
+  startRunner({}, HOME);
   await waitFor('the runner reconnected', connected, (c) => c, 30_000);
   await waitFor(
     'the card repository is on the workstation',
@@ -912,7 +914,7 @@ test('a DevOps request grouped with an environment step of its card repo: Cancel
   const c3 = await cancel(api, id, 'list');
   expect(c3.status(), await c3.text()).toBe(200);
   expect(await requestById(id)).toMatchObject({ status: 'cancelled', cancel_source: 'list', attempt: 3 });
-  startRunner(OWN_TERMINAL, HOME);
+  startRunner({}, HOME);
   await waitFor('the runner reconnected', connected, (c) => c, 30_000);
   // the queued cancel, and the one the server sends again for a cancelled request the workstation still reports in a
   // group: every one of them is taken

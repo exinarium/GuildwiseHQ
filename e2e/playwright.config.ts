@@ -30,6 +30,7 @@ const OUTSIDE_SHIFT: { name: string; reason: string }[] = [
 const config = defineConfig({
   metadata: {
     stack: { database: DB_NAME, baseUrl: BASE_URL },
+    dockerProjects: DOCKER_PROJECTS,
     ...(NO_DOCKER ? { excludedProjects: OUTSIDE_SHIFT } : {}),
   },
   outputDir: `${RESULTS_DIR}/test-results`,
@@ -82,9 +83,12 @@ const config = defineConfig({
     { name: 'pr-only', testMatch: 'pr-only.spec.ts', dependencies: ['auth'] },
     // The read-only builder benchmark under Costs: page, report, CSV, refusal without a session.
     { name: 'builder-benchmark', testMatch: 'builder-benchmark.spec.ts', dependencies: ['auth'] },
+    // GWP-408: a shift records the model it was started with; the shift view and the benchmark use it.
+    { name: 'shift-start-model', testMatch: 'shift-start-model.spec.ts', dependencies: ['core-loop'] },
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
+    { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
     { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
@@ -219,6 +223,7 @@ const config = defineConfig({
     { name: 'safety-choice', testMatch: 'safety-choice.spec.ts', dependencies: ['auth'] },
     // fr-06 in the desktop app's window: the one safety choice against the runner's app API (the runner's answers played)
     { name: 'desktop-safety', testMatch: 'desktop-safety.spec.ts' },
+    { name: 'maintenance-permission', testMatch: 'maintenance-permission.spec.ts', dependencies: ['auth'] },
     // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
     { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
     // signed desktop releases and the app's own update: a second server with a release signed by the test-only key

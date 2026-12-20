@@ -15,6 +15,7 @@ import {
   type DevopsShift,
   devopsBriefOutcomes,
   effectiveFeatures,
+  excludedUnitSuites,
   getStage,
   highRiskSummary,
   type InvestigationLocation,
@@ -28,12 +29,16 @@ import {
   type PackPersonaRef,
   packAgentBriefOf,
   type ReadRepo,
+  RegressionScopeReportSchema,
+  regressionUnitSuites,
+  renderExcludedSection,
   renderOrgText,
   renderUntrusted,
   resolveReportTarget,
   type Seniority,
   type ServerToRunnerOf,
   type ShiftBrief,
+  type SuiteJobSummary,
   scrubRemoteUrl,
   streamId,
   unfinishedAcceptedNote,
@@ -56,9 +61,11 @@ import { graphScopeFor } from '../commands/graph.ts';
 import { runnerHasChecksPolicy } from '../commands/handoff-checks.ts';
 import { integrationTestsOf } from '../commands/integration-tests.ts';
 import { grantedMcpServers } from '../commands/mcp-servers.ts';
+import { effectiveScope } from '../commands/regression-scope.ts';
 import { riskOf } from '../commands/review-risk.ts';
 import { runBriefFor } from '../commands/runs.ts';
 import { scanBriefFor } from '../commands/setup-proposals.ts';
+import { finalSuiteJobOf } from '../commands/suite-jobs.ts';
 import { shiftEnvironmentFor } from '../commands/test-environments.ts';
 import { projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
@@ -173,7 +180,10 @@ async function lastTestRework(
   };
 }
 
-/** The latest send back by a person, from manual QA or an approval step: who, what and when (null: none). */
+/**
+ * The latest send back by a person, from manual QA or an approval step: who, what and when (null: none). Both are
+ * person grants in `personGrantSinceLastBuild` (commands/stop-loss.ts); keep the two in step.
+ */
 async function personSendBack(
   db: Queryable,
   card: Row,
@@ -474,6 +484,7 @@ export async function buildBrief(
       agent,
       await runnerHasChecksPolicy(ctx.pool, shift.workstation_id ?? agent.workstation_id),
     ),
+    ...(await suiteJobBrief(ctx, card, agent)),
     ...(project.test_without_environment && agent.role_key === 'tester' && !agent.is_devops
       ? { testWithoutEnvironment: true }
       : {}),
@@ -525,6 +536,53 @@ async function testGapsOf(ctx: Ctx, card: Row, agent: Row): Promise<{ testGaps?:
 }
 
 /**
+ * A suite card's tester gets the result of the runner's suite job (the suite has already run; the tester reads the
+ * results). No job, or a job whose verdict is `no_suite`, keeps the old flow (nothing is added for `no_suite`).
+ */
+export async function suiteJobBrief(ctx: Ctx, card: Row, agent: Row): Promise<Partial<ShiftBrief>> {
+  if (agent.role_key !== 'tester' || agent.is_devops || !isSuiteCard(card.card_type, card.origin)) return {};
+  const job = await finalSuiteJobOf(ctx.pool, card.id as string);
+  if (!job || job.verdict === 'no_suite') {
+    // no job: the old flow, but the report still says what "What the regression runs" leaves out
+    const project = await one(ctx.pool, 'SELECT * FROM projects WHERE id=$1', [card.project_id]);
+    const lines = renderExcludedSection(
+      RegressionScopeReportSchema.parse({
+        scope: effectiveScope(card, project),
+        excluded: excludedUnitSuites(
+          integrationTestsOf(project),
+          (card.repo_id ?? null) as string | null,
+          effectiveScope(card, project),
+          false,
+        ),
+      }),
+    );
+    return lines.length ? { suiteScopeExcluded: lines.slice(0, 200) } : {};
+  }
+  const summary = (job.summary ?? null) as SuiteJobSummary | null;
+  const verdict = job.verdict === 'passed' || job.verdict === 'failed' ? job.verdict : 'incomplete';
+  return {
+    suiteJob: {
+      jobId: job.id as string,
+      status: job.status as string,
+      verdict,
+      commit: (job.commit ?? null) as string | null,
+      counts: summary?.counts ?? { passed: 0, failed: 0, skipped: 0, notRun: 0, timedOut: 0, total: 0 },
+      batches: (summary?.batches ?? []).slice(0, 400).map((b) => ({
+        seq: b.seq,
+        targets: b.targets,
+        runsIn: b.runsIn,
+        status: b.status,
+        reason: b.reason,
+        counts: b.counts,
+      })),
+      notRun: (summary?.notRun ?? []).slice(0, 200),
+      resultsSha256: (job.results_sha256 ?? null) as string | null,
+      ...(summary?.scopeReport ? { excluded: renderExcludedSection(summary.scopeReport).slice(0, 200) } : {}),
+    },
+  };
+}
+
+/**
  * The handoff checks of an agent stage with a worktree claimed by a builder, tester or writer (`HANDOFF_CHECK_ROLES`): the
  * project's confirmed checks of the card's repository (the runner runs them over the whole repository at the role's success
  * handoff) and whether the runner should propose checks or unit suites from the repository first (once per repository).
@@ -557,7 +615,7 @@ export function checksBrief(
     !s.suites.some((x) => x.kind === 'unit' && x.repoId === repo);
   // An older runner (no `checks:2`) cannot run the unit suites of a suite card: it keeps today's behaviour for one release.
   const suiteCard = policy2 && agent.role_key === 'tester' && isSuiteCard(card.card_type, card.origin);
-  let regression = suiteCard ? unitSuites(s, repo) : [];
+  let regression = suiteCard ? regressionUnitSuites(s, repo, effectiveScope(card, project)) : [];
   // GWP-118: the unit suites the builder's handoff did not finish (no failures) run in full in the Test stage, each with
   // its own timeout. The latest build evidence decides: a later round that finished its checks clears it.
   let handoffUnfinished: ShiftBrief['handoffUnfinished'];

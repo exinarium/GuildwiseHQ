@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import {
   applyFindingsCap,
   type FindingDisposition,
+  findingLabel,
   type HeldBackFindingsResponse,
   type MergeInput,
   mergeFindings,
+  normaliseKind,
   type OrgRole,
   PR_REVIEW_TIMEOUT_MS,
   type PrReviewDto,
@@ -19,6 +21,9 @@ import {
   type PrReviewState,
   type PrReviewTriggerRequest,
   prReviewMarker,
+  type ReviewAssessment,
+  ReviewAssessmentSchema,
+  renderReviewBody,
   streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
@@ -178,7 +183,14 @@ export function selectFindingsToPost<T extends { disposition?: FindingDispositio
  * refusal of the whole review. The text never names the model or the reviewer slot.
  */
 export function buildReviewPost(
-  run: { runId: string; summary: string; headSha: string; baseSha: string },
+  run: {
+    runId: string;
+    summary: string;
+    headSha: string;
+    baseSha: string;
+    /** The run's assessment; absent (an older runner): the body is the summary alone, as before. */
+    assessment?: ReviewAssessment | null;
+  },
   spec: {
     projectId: string;
     projectRepoId: string;
@@ -190,7 +202,8 @@ export function buildReviewPost(
 ): PrReviewPostPayload {
   const chosen = selectFindingsToPost(findings);
   const marker = prReviewMarker(run.runId);
-  const text = (run.summary.trim() || (chosen.length ? '' : 'No findings.')).slice(0, BODY_LIMIT - 1000);
+  const summary = run.summary.trim() || (chosen.length || run.assessment ? '' : 'No findings.');
+  const text = renderReviewBody({ summary, assessment: run.assessment ?? null }).slice(0, BODY_LIMIT - 1000);
   return {
     runId: run.runId,
     spec: {
@@ -209,7 +222,7 @@ export function buildReviewPost(
       finding: {
         path: f.path,
         ...(f.anchored && f.line ? { line: f.line, side: 'RIGHT' as const } : {}),
-        title: `[${f.severity}] ${f.title}`.slice(0, 200),
+        title: findingLabel(f).slice(0, 200),
         body: (f.line && !f.anchored
           ? `Line ${f.line}, outside the changed lines.\n\n${f.body}`
           : f.body
@@ -358,7 +371,7 @@ async function mergeAndPostRound(
   for (const run of runs) {
     const list = await rows(
       tx,
-      `SELECT id, idx, path, line, anchored, severity, title, body FROM pr_review_findings WHERE run_id=$1 ORDER BY idx`,
+      `SELECT id, idx, path, line, anchored, severity, kind, title, body FROM pr_review_findings WHERE run_id=$1 ORDER BY idx`,
       [run.id],
     );
     perRun.push(
@@ -371,6 +384,7 @@ async function mergeAndPostRound(
         line: f.line === null ? null : Number(f.line),
         anchored: Boolean(f.anchored),
         severity: f.severity as 'high' | 'medium' | 'low',
+        kind: normaliseKind(f.kind),
         title: f.title as string,
         body: f.body as string,
       })),
@@ -385,7 +399,7 @@ async function mergeAndPostRound(
       changedLines = Number(pr.changed_lines);
   }
   const { cap, ordered } = applyFindingsCap(
-    merged.map((m) => ({ ...m.canonical, severity: m.severity })),
+    merged.map((m) => ({ ...m.canonical, severity: m.severity, kind: m.kind })),
     changedLines,
   );
   await emit('PrReviewRoundMerged', {
@@ -401,6 +415,7 @@ async function mergeAndPostRound(
         rank: o.rank,
         mergedInto: null,
         severity: o.severity,
+        kind: o.kind,
       })),
       ...merged.flatMap((m) =>
         m.duplicates.map((d) => ({
@@ -422,6 +437,9 @@ async function mergeAndPostRound(
       : chosen.length === 0
         ? 'Automated review: no findings.'
         : `Automated review: ${chosen.length} finding${chosen.length === 1 ? '' : 's'} posted.`;
+  // the first completed run (reviewer order) that has an assessment; not attributed, so blind marking holds
+  const withAssessment = runs.find((r) => r.assessment);
+  const assessment = withAssessment ? ReviewAssessmentSchema.safeParse(withAssessment.assessment) : undefined;
   const spec = await one(
     tx,
     `SELECT r.remote_url_normalized, r.id AS repo_id, pr.change_id, pr.base_branch
@@ -435,6 +453,7 @@ async function mergeAndPostRound(
       summary,
       headSha: first.head_sha as string,
       baseSha: first.base_sha as string,
+      assessment: assessment?.success ? assessment.data : null,
     },
     {
       projectId,
@@ -449,6 +468,7 @@ async function mergeAndPostRound(
       line: o.line,
       anchored: o.anchored,
       severity: o.severity,
+      kind: o.kind,
       title: o.title,
       body: o.body,
       rank: o.rank,
@@ -567,6 +587,7 @@ export async function applyPrReviewRunResult(
       durationMs: r.durationMs,
       summary: r.summary,
       findings,
+      ...(r.assessment ? { assessment: r.assessment } : {}),
     });
     const waiting = await one(
       tx,
@@ -1041,7 +1062,7 @@ export async function heldBackFindings(
     : [{ id: latest.id }];
   const list = await rows(
     db,
-    `SELECT id, rank, severity, path, line, title, body FROM pr_review_findings
+    `SELECT id, rank, severity, kind, path, line, title, body FROM pr_review_findings
       WHERE run_id = ANY($1::uuid[]) AND disposition='held_back' ORDER BY rank NULLS LAST, idx`,
     [runs.map((r) => r.id as string)],
   );
@@ -1051,6 +1072,7 @@ export async function heldBackFindings(
       id: f.id as string,
       rank: f.rank === null ? null : Number(f.rank),
       severity: f.severity as 'high' | 'medium' | 'low',
+      kind: normaliseKind(f.kind),
       path: f.path as string,
       line: f.line === null ? null : Number(f.line),
       title: f.title as string,

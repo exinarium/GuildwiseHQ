@@ -40,6 +40,7 @@ import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';
 import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
+import { RegressionCatalogSchema, RegressionScopeSchema } from '../runs/regression-scope.ts';
 import {
   BranchPrefixSchema,
   GitRefSchema,
@@ -294,6 +295,10 @@ export const ProjectDtoSchema = z.object({
   postMergeKnownFailures: KnownEnvFailuresSchema.optional(),
   /** A failed regression run is redeployed by DevOps and run again once its bugs are merged (default false). */
   regressionLoop: z.boolean().optional(),
+  /** "What the regression runs" (always the effective scope: the defaults until changed). */
+  regressionScope: RegressionScopeSchema.optional(),
+  /** Who last changed the scope and when (null: never). */
+  regressionScopeChanged: z.object({ byName: z.string(), at: IsoTime }).nullable().optional(),
   /** The owner's targets for reviewer precision and baseline review effort (set after the 20-PR replay). */
   reviewTargets: ReviewTargetsDtoSchema.optional(),
   /** lean team: when the owner approves a card after the review (large and high-risk cards by default). */
@@ -513,6 +518,8 @@ export const ProjectDetailResponseSchema = z.object({
       }),
     )
     .default([]),
+  /** The E2E areas of each repository as the runner last listed them (empty before the first full-suite run). */
+  regressionCatalogs: z.array(RegressionCatalogSchema.extend({ repoName: z.string() })).default([]),
 });
 export type ProjectDetailResponse = z.infer<typeof ProjectDetailResponseSchema>;
 
@@ -566,6 +573,8 @@ export const SetProjectPolicyRequestSchema = z
 export type SetProjectPolicyRequest = z.infer<typeof SetProjectPolicyRequestSchema>;
 export const SetFullSuiteRequestSchema = z.object({ enabled: z.boolean() });
 /** `PUT /api/projects/:id/regression-loop` (the project Owner, organization Owners and Admins). */
+/** `PUT /api/projects/:id/regression-scope` (the project Owner, organization Owners and Admins). */
+export const SetRegressionScopeRequestSchema = z.object({ scope: RegressionScopeSchema });
 export const SetRegressionLoopRequestSchema = z.object({ enabled: z.boolean() });
 /** `PUT /api/projects/:id/architect-settings` (organization Owner, Admins and the project owner). */
 export const SetArchitectSettingsRequestSchema = z.object({

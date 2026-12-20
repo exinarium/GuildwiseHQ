@@ -178,7 +178,7 @@ describe('AC1: a completed run posts its findings and the pull request shows rev
     const body = PrReviewPostPayloadSchema.parse(post.payload);
     expect(body.spec).toMatchObject({ headSha: HEAD, baseSha: BASE, prNumber: 1, baseRef: 'main' });
     expect(body.findings.map((f) => f.finding.line)).toEqual([12, undefined, undefined]);
-    expect(body.findings[0]?.finding.title).toBe('[high] Null deref');
+    expect(body.findings[0]?.finding.title).toBe('[defect · high] Null deref');
     expect(body.findings[1]?.finding.body).toContain('Line 99');
     expect(body.summary).toContain(prReviewMarker(cmd.payload.runId));
     expect(JSON.stringify(body).toLowerCase()).not.toMatch(/sonnet|claude/);

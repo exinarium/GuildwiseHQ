@@ -76,7 +76,7 @@ Each repository can be on GitHub, GitLab, Bitbucket Cloud, Azure DevOps or a pla
 - Agents talk to the model provider you configure and to your code host. Posts to Jira, GitHub or email leave only after approval in the outbox. Vaults are kept with your own code, on your side; the Guildwise HQ server (yours, or Guildwise Cloud) keeps the board, the desk, the ledger and the audit trail.
 - The Privacy policy (`/privacy`) and the Terms and conditions (`/terms`) are on the website.
 - There is no SOC 2 or ISO 27001 certification today, and the assistant must not imply one. The product is designed around controls such as approvals, audit logging, role-based access and two-factor login. A customer's own review decides whether it fits.
-- Platform administrators cannot read an organization's projects, cards, workstations, secrets or vaults. Sign-in locks, Confirm it's you, two-factor recovery and workstation approvals are in the "Security and safety settings" help topic.
+- Platform administrators cannot read an organization's projects, cards, workstations, secrets or vaults. Sign-in locks and Confirm it's you are in the "Account security" help article, two-factor recovery in the "Two-factor login" help article, and workstation approvals in the "Workstations and the installer" help article.
 
 ## Open source and self-hosting (say only this)
 

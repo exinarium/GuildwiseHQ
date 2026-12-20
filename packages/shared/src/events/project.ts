@@ -8,7 +8,8 @@ import { LocalTestServicesSchema } from '../projects/test-services.ts';
 import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { ComponentRulesSchema } from '../repo/component-rules.ts';
 import { PostAsAppRefSchema } from '../repo/post-as.ts';
-import { FindingDispositionSchema } from '../review/findings.ts';
+import { ReviewAssessmentSchema } from '../review/assessment.ts';
+import { FindingDispositionSchema, FindingKindSchema } from '../review/findings.ts';
 import { FindingMarkSchema } from '../review/marks.ts';
 import {
   PR_REVIEW_FAILURE_CODES,
@@ -19,6 +20,7 @@ import {
 } from '../review/pr-review.ts';
 import { SPLIT_REASONS } from '../review/size-check.ts';
 import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
+import { RegressionCatalogSchema, RegressionScopeSchema } from '../runs/regression-scope.ts';
 import {
   BranchPrefixSchema,
   GitRefSchema,
@@ -279,6 +281,8 @@ export const projectEvents = [
           }),
         )
         .max(50),
+      /** Criteria, file roles, leaner note and tests (absent from older runners and older events). */
+      assessment: ReviewAssessmentSchema.optional(),
       at: IsoDate,
     }),
   ),
@@ -448,6 +452,8 @@ export const projectEvents = [
             rank: z.number().int().positive().nullable(),
             mergedInto: Id.nullable(),
             severity: z.enum(['high', 'medium', 'low']),
+            /** The merged group's kind (absent in older events: the finding keeps its own). */
+            kind: FindingKindSchema.optional(),
           }),
         )
         .max(100),
@@ -680,6 +686,13 @@ export const projectEvents = [
   defineEvent(
     'ProjectPostMergeKnownFailuresSet',
     z.object({ projectId: Id, entries: KnownEnvFailuresSchema, by: Id }),
+  ),
+  /** "What the regression runs" changed: the whole scope, by whom (GWP-384). */
+  defineEvent('ProjectRegressionScopeSet', z.object({ projectId: Id, scope: RegressionScopeSchema, by: Id })),
+  /** The runner listed the E2E areas of a repository in a suite job (GWP-384). */
+  defineEvent(
+    'RegressionCatalogListed',
+    z.object({ projectId: Id, repoId: Id, catalog: RegressionCatalogSchema }),
   ),
   /** The regression loop (redeploy and rerun a failed regression run once its bugs are merged) turned on or off. */
   defineEvent('ProjectRegressionLoopSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),

@@ -1,3 +1,4 @@
+import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -89,6 +90,7 @@ import {
   PR_LIST_CAPABILITY,
   PR_NOTICE_CAPABILITY,
   PR_REVIEW_CAPABILITY,
+  PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
   PREFLIGHT_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
@@ -143,6 +145,8 @@ import {
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
   type Starter,
+  SUITE_JOB_CAPABILITY,
+  SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
@@ -215,6 +219,8 @@ import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
 import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
+import { capture } from './checks/run.ts';
+import { SuiteJobs } from './checks/suite-jobs.ts';
 import { CiExecutor } from './ci/executor.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
@@ -379,6 +385,12 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import {
+  MAINTENANCE_LOG_CURSOR,
+  pendingMaintenanceLog,
+  serverTakesMaintenance,
+  withMaintenanceState,
+} from './policy/maintenance-log.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
@@ -422,6 +434,7 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
   SafetyChangeRefused,
@@ -728,6 +741,8 @@ export class Runner {
   readonly ciExec: CiExecutor;
   /** The full unit suites after a merge (`postmerge.run`): one at a time, waits while busy, never holds a restart. */
   readonly postMerge: PostMergeRuns;
+  /** A regression's whole end-to-end suite in batches (`suite.run`): one at a time, outside the agent sandbox. */
+  readonly suiteJobs: SuiteJobs;
   /** Dedicated deploy keys, guided connect and server preparation (design v2): keys live in `<data dir>/keys/deploy`. */
   readonly deployKeys: DeployKeys;
   readonly deployConnector: DeployConnector;
@@ -974,6 +989,7 @@ export class Runner {
         this.reportInstallChoice();
         this.reportDevopsState();
         this.reportSafetyState();
+        this.reportMaintenanceLog();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -1604,6 +1620,7 @@ export class Runner {
     });
     this.ciExec = this.createCiExecutor();
     this.postMerge = this.createPostMergeRuns();
+    this.suiteJobs = this.createSuiteJobs();
     this.repoCloner = new RepoCloner({
       repoRoots: () => this.opts.config.repoRoots,
       exec: this.exec,
@@ -1742,6 +1759,7 @@ export class Runner {
       if (!this.office) this.reportDevopsState();
       this.sentSafetyState = undefined;
       this.reportSafetyState();
+      this.reportMaintenanceLog();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -2328,6 +2346,9 @@ export class Runner {
     // session env files of a crashed runner: no token of an earlier process is live (the IPC registry is in memory)
     this.sweepSessionEnv('start');
     this.sweepSessionSettingsDirs('start');
+    // kept CEO owner conversations nobody resumes any more, and per-turn dirs of a stopped runner (never at stop: a kept
+    // conversation survives a restart)
+    this.sweepCeoConversations('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
     // Office work only: no run environments, Docker, post-merge checkouts, vault clones, CI services, repository rescans
@@ -2381,6 +2402,13 @@ export class Runner {
         if (n > 0) this.log.info(`post-merge sweep: removed ${n} checkout(s) a restart left behind`);
       })
       .catch((err) => this.log.warn(`post-merge checkout sweep failed: ${String(err)}`));
+    // checkouts of suite jobs a restart cut (their finished batches stay for the resume)
+    try {
+      const n = this.suiteJobs.sweepLeftCheckouts();
+      if (n > 0) this.log.info(`suite job sweep: removed ${n} checkout(s) a restart left behind`);
+    } catch (err) {
+      this.log.warn(`suite job checkout sweep failed: ${String(err)}`);
+    }
     this.vaults.start();
     this.codeWorkStarted.vaults = true;
     // what the organization vault clone already holds is known before the first sync of this process finishes
@@ -2470,6 +2498,15 @@ export class Runner {
       if (n) this.log.info(`session settings sweep (${when}): removed ${n} leftover session settings dir(s)`);
     } catch (err) {
       this.log.warn(`session settings sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
+    }
+  }
+
+  private sweepCeoConversations(when: 'start' | 'hourly'): void {
+    try {
+      const n = this.chat.sweepConversations(when);
+      if (n) this.log.info(`ceo conversation sweep (${when}): removed ${n} dir(s)`);
+    } catch (err) {
+      this.log.warn(`ceo conversation sweep failed: ${(err as NodeJS.ErrnoException).code ?? String(err)}`);
     }
   }
 
@@ -3022,6 +3059,7 @@ export class Runner {
         PR_REVIEW_CAPABILITY,
         PROJECT_PLAN_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
+        PR_REVIEW_INTENT_CAPABILITY,
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
         RELEASE_SHIP_CAPABILITY,
@@ -3055,6 +3093,10 @@ export class Runner {
           : []),
         // Runs the full unit suites of a repository after a merge (`postmerge.run`) in the check sandbox
         POST_MERGE_UNITS_CAPABILITY,
+        // Runs a regression's whole end-to-end suite in batches (`suite.run`) in a test copy, Linux and macOS (run-step sandbox)
+        ...(platform() === 'linux' || platform() === 'darwin'
+          ? [SUITE_JOB_CAPABILITY, SUITE_JOB_SCOPE_CAPABILITY]
+          : []),
         // ...and builds the images a merge touched (no push, no tag) on the runner's own Docker daemon
         POST_MERGE_IMAGES_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
@@ -3269,7 +3311,10 @@ export class Runner {
     // GWP-158: the DevOps request folders and scratch clones, now (before the resume) and every hour
     void this.sweepDevops();
     const d = setInterval(
-      () => void this.sweepDevops(),
+      () => {
+        void this.sweepDevops();
+        this.sweepCeoConversations('hourly');
+      },
       Math.max(1000, this.opts.devopsSweepMs ?? DEVOPS_SWEEP_INTERVAL_MS),
     );
     d.unref();
@@ -5032,6 +5077,59 @@ export class Runner {
     });
   }
 
+  /** `suite.run`: launches go through `RunManager.suiteLaunch`, never the agent's sandbox. */
+  private createSuiteJobs(): SuiteJobs {
+    const cfg = this.opts.config;
+    return new SuiteJobs({
+      root: this.paths.root,
+      logsDir: this.paths.logs,
+      findRepo: (n) => this.findRepo(n),
+      exec: async (o) => {
+        let l: Awaited<ReturnType<RunManager['suiteLaunch']>> | undefined;
+        try {
+          l = await this.runs.suiteLaunch({
+            key: o.key,
+            worktree: o.cwd,
+            argv: o.argv,
+            runsIn: o.runsIn,
+            ...(o.runId ? { runId: o.runId } : {}),
+            extraEnv: o.env,
+          });
+          return await capture(l as never, o.cwd, o.timeoutMs, o.signal, nodeSpawn, { lowPriority: true });
+        } catch (err) {
+          return { output: '', exitCode: null, timedOut: false, aborted: false, spawnError: String(err) };
+        } finally {
+          if (l?.tmp) rmSync(l.tmp, { recursive: true, force: true });
+        }
+      },
+      prepare: async (o) => {
+        const r = await prepareWorktree({
+          worktree: o.worktree,
+          ...(o.projectPath ? { projectPath: o.projectPath } : {}),
+          launch: (argv, key) =>
+            this.runs.checkLaunch({
+              key: `suite-prep-${key}`,
+              worktree: o.worktree,
+              argv,
+              network: 'none',
+            }) as never,
+          platform: process.platform as Platform,
+          trustLockfile: cfg.prepTrustLockfile !== false,
+        });
+        const bad = r.steps.find((s) => s.status === 'failed');
+        return r.ok
+          ? { ok: true }
+          : { ok: false, problem: bad ? `${bad.name}: ${bad.detail ?? 'failed'}` : 'failed' };
+      },
+      busy: () =>
+        this.supervisor.checksBusy() || this.ciExec.inFlight() > 0 || !this.supervisor.hasFreeSlot(),
+      dockerOff: () => localRunDockerOff(this.authority.policy()),
+      send: (type, payload) => void this.client.send(type as never, payload as never),
+      progressSteps: () => true,
+      log: this.log,
+    });
+  }
+
   private createCiExecutor(): CiExecutor {
     const instance = () => createHash('sha256').update(this.paths.root).digest('hex').slice(0, 16);
     const cfg = this.opts.config;
@@ -5541,16 +5639,48 @@ export class Runner {
         },
         policy,
       );
-      const state = safetyState(policy, this.safetyInputs('this', store.file), {
+      const base = safetyState(policy, this.safetyInputs('this', store.file), {
         choiceOpen,
         canChange: local > 0 ? 'passkey' : 'terminal',
       });
+      // the maintenance permission only for a server that stores it (an older one drops a state it cannot parse)
+      const state = withMaintenanceState(base, this.serverFeatures, policy, this.offeredOrgIds());
       const text = JSON.stringify(state);
       if (text === this.sentSafetyState) return;
       this.sentSafetyState = text;
       this.client.send('safety.state', state);
     } catch (err) {
       this.log.warn(`could not report the safety settings: ${String(err).slice(0, 200)}`);
+    }
+  }
+
+  /** The organizations this pairing's server offers here (lowercase ids). */
+  private offeredOrgIds(): Set<string> {
+    try {
+      return new Set(readAllOffers([this.paths.root]).orgs.map((o) => o.orgId.toLowerCase()));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /**
+   * Sends the maintenance permission's switches (local `window/audit.log`) to this pairing's server as DevOps log entries,
+   * only for the organizations it offers, and only to a server that stores them.
+   */
+  private reportMaintenanceLog(): void {
+    if (!this.client.isReady || !serverTakesMaintenance(this.serverFeatures)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const batch = pendingMaintenanceLog(
+        dir,
+        join(this.paths.root, MAINTENANCE_LOG_CURSOR),
+        this.offeredOrgIds(),
+      );
+      if (!batch) return;
+      this.client.send('devops.audit', { entries: batch.entries });
+      batch.commit();
+    } catch (err) {
+      this.log.warn(`could not report the maintenance permission log: ${String(err).slice(0, 200)}`);
     }
   }
 
@@ -6086,6 +6216,12 @@ export class Runner {
       } else if (command === 'postmerge.run') {
         // The full unit suites after a merge; whatever happens is an answer, never an exception.
         done(true, await this.postMerge.run(CommandPayloadSchemas['postmerge.run'].parse(payload)));
+      } else if (command === 'suite.run') {
+        // A regression's whole end-to-end suite in batches; whatever happens is an answer, never an exception.
+        done(true, await this.suiteJobs.run(CommandPayloadSchemas['suite.run'].parse(payload)));
+      } else if (command === 'suite.cancel') {
+        const { jobId } = CommandPayloadSchemas['suite.cancel'].parse(payload);
+        done(true, { cancelled: this.suiteJobs.cancel(jobId) });
       } else if (command === 'deploy.probe') {
         // Read-only questions to Docker / a server; a failure is an answer, never an exception.
         done(
@@ -6757,6 +6893,7 @@ export const OFFICE_REFUSED_COMMANDS: readonly string[] = [
   'recipe.',
   'ci.',
   'postmerge.',
+  'suite.',
   'graph.',
   'rights.',
   'org.folder',
