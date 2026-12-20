@@ -11,6 +11,7 @@ import {
   expandText,
   expandTitle,
   FEED_FIELD_DEFAULTS,
+  fillHookInstructions,
   HR_DESK_SUBKIND,
   isBriefPlaybookKey,
   isEmailAction,
@@ -529,7 +530,12 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
   if (action.kind === 'ba_task') {
     // The BA reporter is retired (docs/design/ceo-front-door.md step 3): a schedule's `ba_task` action (the name stays so
     // old schedules keep working) is a `scheduled_brief` wake of the CEO, which does what the instructions ask.
-    const instructions = expandText(action.prompt, text);
+    const fromHook = !!spec.hook || (s.trigger as { kind?: string } | null)?.kind === 'webhook_in';
+    const expanded = expandText(action.prompt, text);
+    const filled = fromHook
+      ? fillHookInstructions(expanded, spec.tokens ?? {})
+      : { text: expanded, values: [] as Array<{ token: string; value: string }> };
+    const instructions = filled.text;
     const project = action.projectId
       ? await one(tx, 'SELECT key FROM projects WHERE id=$1', [action.projectId])
       : undefined;
@@ -548,7 +554,10 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
           instructions,
           deliver: action.deliver,
           ...(project ? { projectKey: project.key } : {}),
+          ...(filled.values.length ? { hookValues: filled.values } : {}),
+          ...(spec.hook ? { fromHook: true } : {}),
         },
+        ...(spec.hook ? { untrusted: true } : {}),
       },
       ctx.clock.now(),
     );

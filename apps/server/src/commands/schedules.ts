@@ -13,6 +13,7 @@ import {
   HR_DESK_SUBKIND,
   isEmailAction,
   isEmailAddress,
+  isHookToken,
   isMailTrigger,
   isOrgLevelAction,
   isOrgManager,
@@ -20,6 +21,7 @@ import {
   isPollAction,
   isTriggerImplemented,
   isWebhookAction,
+  mappingTokens,
   normaliseAllowEntry,
   type OrgRole,
   type OutputDestination,
@@ -441,6 +443,12 @@ async function validate(
     throw forbidden('only the Owner can let cards from an incoming webhook start queued');
   if (n.action.kind === 'create_card' && usesHookTokens(n.action.template.mapping) && t.kind !== 'webhook_in')
     throw badRequest('invalid_mapping', 'the {hook.*} fields only exist for an incoming webhook trigger');
+  if (
+    n.action.kind === 'ba_task' &&
+    mappingTokens(n.action.prompt).some(isHookToken) &&
+    t.kind !== 'webhook_in'
+  )
+    throw badRequest('invalid_prompt', 'the {hook.*} fields only exist for an incoming webhook trigger');
   if (t.kind === 'cron' || t.kind === 'issue_labelled') assertCronAndZone(t.cron, t.timezone);
   if (t.kind === 'issue_labelled') {
     if (t.provider === 'github' && !GITHUB_REPO.test(t.query.trim()))
