@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { useHeldBackFindings } from '../../api/queries/pr-reviews.ts';
 import { Badge, ErrorBox } from '../ui.tsx';
+import { FINDING_KIND_LABEL } from './finding-groups.ts';
 
 const SEVERITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
@@ -42,7 +43,12 @@ export function HeldBackFindings({ prReviewId, count }: { prReviewId: string; co
                     <Badge tone="neutral">Held back: not posted to the PR</Badge>
                     {f.rank != null && <span>#{f.rank}</span>}
                     <span>Severity: {SEVERITY_LABEL[f.severity]}</span>
+                    <span>Kind: {FINDING_KIND_LABEL[f.kind ?? 'defect']}</span>
+                    {f.secondOpinion && <Badge tone="amber">Worth a second look</Badge>}
                   </p>
+                  {f.secondOpinion && f.secondOpinionReason && (
+                    <p className="break-words">Why: {f.secondOpinionReason}</p>
+                  )}
                   <p className="break-words text-muted">
                     {f.path}
                     {f.line != null ? `:${f.line}` : ''}

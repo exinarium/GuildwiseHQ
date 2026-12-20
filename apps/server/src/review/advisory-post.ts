@@ -146,6 +146,24 @@ export function buildAdvisoryPost(
   };
 }
 
+/**
+ * The advisory review of a merged commit range that has no pull request: the same summary, posted as a commit comment
+ * on the merged (head) commit. No inline comments and no fixed marks (a commit comment is never edited). Pure.
+ */
+export function buildCommitRangePost(
+  round: { roundId: string; summary: string; headSha: string; baseSha: string },
+  spec: { projectId: string; projectRepoId: string; remoteUrlNormalized: string; baseRef: string },
+  findings: AdvisoryFinding[],
+): PrReviewPostPayload {
+  const pr = buildAdvisoryPost(round, { ...spec, prNumber: 1 }, findings);
+  return {
+    ...pr,
+    spec: { ...pr.spec, prNumber: 0 },
+    findings: [],
+    target: { kind: 'commit', sha: round.headSha },
+  };
+}
+
 /** Keeps the summary under the host's limit; the markers at its end always stay. */
 function fitBody(summary: string): string {
   if (summary.length <= BODY_LIMIT) return summary;

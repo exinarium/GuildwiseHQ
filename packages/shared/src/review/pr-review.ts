@@ -330,7 +330,8 @@ export const PrReviewPostPayloadSchema = z
   .object({
     /** The posting id: the round id (for a round of one it equals the run id). */
     runId: z.uuid(),
-    spec: ReviewerRunSpecSchema,
+    /** `prNumber` is 0 only for a commit target (a commit range without a pull request). */
+    spec: ReviewerRunSpecSchema.extend({ prNumber: z.number().int().nonnegative() }),
     /** Ends with the run marker (`prReviewMarker`), which makes a repeated post harmless. */
     summary: z.string().max(60_000),
     findings: z.array(z.object({ findingId: z.uuid(), finding: ReviewFindingSchema })).max(50),
@@ -358,7 +359,15 @@ export const PrReviewPostPayloadSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine((p) => p.spec.prNumber > 0 || p.target?.kind === 'commit', {
+    message: 'a pull request post needs its pull request number',
+    path: ['spec', 'prNumber'],
+  })
+  .refine((p) => p.target?.kind !== 'commit' || !p.fixed?.length, {
+    message: 'a commit comment marks no earlier findings fixed',
+    path: ['fixed'],
+  });
 export type PrReviewPostPayload = z.infer<typeof PrReviewPostPayloadSchema>;
 
 export const PrReviewPostResultSchema = z.discriminatedUnion('ok', [

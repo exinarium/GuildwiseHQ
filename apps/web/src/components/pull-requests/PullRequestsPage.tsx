@@ -59,6 +59,13 @@ function Detail({ pr }: { pr: PrReviewDto }) {
                 : `${run.changedLines} changed lines allow ${run.findingsCap}`
             } (1 per 100 lines, at most 5)`
           : run && ` · ${run.postedCount} comment${run.postedCount === 1 ? '' : 's'}`}
+        {(run?.secondOpinionCount ?? 0) > 0 && ` · ${run?.secondOpinionCount} worth a second look`}
+        {run?.followUp &&
+          ` · follow-up on new commits since ${run.followUp.sinceSha.slice(0, 7)}${
+            run.closedCount != null
+              ? `: ${run.closedCount} earlier finding${run.closedCount === 1 ? '' : 's'} closed`
+              : ''
+          }`}
         {run?.reviewUrl && (
           <>
             {' · '}

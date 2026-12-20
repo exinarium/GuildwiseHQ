@@ -5,7 +5,12 @@ import {
   reviewHeadMarker,
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { type AdvisoryFinding, buildAdvisoryPost, repeatsOfEarlier } from '../src/review/advisory-post.ts';
+import {
+  type AdvisoryFinding,
+  buildAdvisoryPost,
+  buildCommitRangePost,
+  repeatsOfEarlier,
+} from '../src/review/advisory-post.ts';
 import { manualReviewAction } from '../src/review/manual-action.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -89,6 +94,37 @@ describe('the advisory post of a round', () => {
       [{ findingId: ID(9), path: 'a.ts', line: 10, title: 'Missing null check for user' }],
     );
     expect([...repeats]).toEqual([[ID(1), ID(9)]]);
+  });
+});
+
+describe('the advisory post of a merged commit range without a pull request', () => {
+  const { prNumber: _pr, ...rangeSpec } = spec;
+  it('is a commit comment on the merged commit with the same summary and no inline comments', () => {
+    const findings = [
+      f(1, { kind: 'scope' }),
+      f(2, { secondOpinion: true, secondOpinionReason: 'Changes a database migration.' }),
+    ];
+    const p = buildCommitRangePost(round, rangeSpec, findings);
+    expect(PrReviewPostPayloadSchema.safeParse(p).success).toBe(true);
+    expect(p.target).toEqual({ kind: 'commit', sha: HEAD });
+    expect(p.spec.prNumber).toBe(0);
+    expect(p.findings).toEqual([]);
+    expect(p.fixed).toBeUndefined();
+    expect(p.headMarker).toBe(reviewHeadMarker(HEAD));
+    // the same renderer as the pull request review
+    expect(p.summary).toBe(buildAdvisoryPost(round, spec, findings).summary);
+    expect(p.summary.indexOf('Changes a database migration.')).toBeLessThan(p.summary.indexOf('Finding 1'));
+  });
+  it('a post without a pull request number is refused unless it targets a commit', () => {
+    const p = buildCommitRangePost(round, rangeSpec, []);
+    const { target: _t, ...noTarget } = p;
+    expect(PrReviewPostPayloadSchema.safeParse(noTarget).success).toBe(false);
+    expect(
+      PrReviewPostPayloadSchema.safeParse({
+        ...p,
+        fixed: [{ findingId: ID(1), commentId: 1, sha: HEAD, note: 'x' }],
+      }).success,
+    ).toBe(false);
   });
 });
 
