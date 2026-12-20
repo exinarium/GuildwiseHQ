@@ -50,15 +50,25 @@ export function shiftHelpers(w: World) {
     return (await r.waitFor('shift.start', (f) => f.agent.name === agentName, 5000, from)) as ShiftStart;
   }
 
-  async function startShift(r: FakeRunner, start: ShiftStart, headSha = 'abc1234') {
+  /** `extra`: more `shift.started` fields, such as the `verdictDiffs` the runner measured for the card. */
+  async function startShift(
+    r: FakeRunner,
+    start: ShiftStart,
+    headSha = 'abc1234',
+    extra: Record<string, unknown> = {},
+  ) {
     r.accepted(start.shiftId);
-    r.started(start.shiftId, {
-      path: `/work/${start.brief.card.ref}`,
-      branchName: start.worktree?.branchName ?? 'x',
-      baseBranch: 'main',
-      created: start.worktree?.mode === 'create',
-      headSha,
-    });
+    r.started(
+      start.shiftId,
+      {
+        path: `/work/${start.brief.card.ref}`,
+        branchName: start.worktree?.branchName ?? 'x',
+        baseBranch: 'main',
+        created: start.worktree?.mode === 'create',
+        headSha,
+      },
+      extra,
+    );
     await until(
       async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'running']))[0],
       3000,
