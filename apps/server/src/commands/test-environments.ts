@@ -194,8 +194,7 @@ export async function startTestRunIn(
   const noRebase = opts.noRebase === true || (await keepsReviewedCommit(tx, card));
   const { commitAs, postAs: appPlan } = await loadIdentityPlan(tx, project.id);
   // The card branch is rebased as the project's app: a runner that does not know post-as would rebase as the owner.
-  if (appPlan && !noRebase && !(await canPostAs(tx, ws.id)))
-    return { skip: POST_AS_RUNNER_TOO_OLD_MESSAGE };
+  if (appPlan && !noRebase && !(await canPostAs(tx, ws.id))) return { skip: POST_AS_RUNNER_TOO_OLD_MESSAGE };
   // A post-as:2 runner gets the empty plan when no app is selected.
   const postAs = await explicitPostAs(tx, appPlan, ws.id);
   // Environments of this project on the workstation that are past their purpose go first (the runner waits for them).
