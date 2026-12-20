@@ -42,6 +42,7 @@ import { RepoSyncLine } from '../components/RepoSync.tsx';
 import { ReviewSettingsPanel } from '../components/ReviewSettingsPanel.tsx';
 import { Reword } from '../components/Reword.tsx';
 import { SecondReviewerPanel } from '../components/SecondReviewerPanel.tsx';
+import { RegressionScopePanel } from '../components/RegressionScopePanel.tsx';
 import { SuiteRunsPanel } from '../components/SuiteRunsPanel.tsx';
 import { TestServicesPanel } from '../components/TestServicesPanel.tsx';
 import { UsageLimitBanner } from '../components/UsageLimitBanner.tsx';
@@ -547,6 +548,16 @@ export function ProjectSettings() {
             repos={activeRepos}
           />
           <SuiteRunsPanel projectId={id} />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="regression-scope" className="scroll-mt-20">
+          <RegressionScopePanel
+            projectId={id}
+            project={project}
+            catalogs={q.data?.regressionCatalogs ?? []}
+            canChange={project.myRole === 'owner' || canConvert}
+          />
         </div>
       )}
       {project && repoUi && (

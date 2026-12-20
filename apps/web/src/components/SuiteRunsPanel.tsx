@@ -1,3 +1,4 @@
+import { renderExcludedSection } from '@aom/shared';
 import { type SuiteRunView, useSuiteRuns } from '../api/queries/projects.ts';
 import { Badge, Panel } from './ui.tsx';
 
@@ -32,6 +33,28 @@ const countsText = (c: {
   `${c.passed} passed, ${c.failed} failed, ${c.timedOut} timed out, ${c.skipped} skipped, ${c.notRun} not run`;
 
 const minutes = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))} min`;
+
+/** The "Excluded" section of the report: parts and areas the setting or this computer left out. */
+function ExcludedList({ run }: { run: SuiteRunView }) {
+  const report = run.summary?.scopeReport;
+  const lines = report
+    ? renderExcludedSection(report)
+    : (run.summary?.excluded ?? []).map((x) => `- ${x.name}: ${x.reason}`);
+  if (lines.length === 0) return null;
+  const notRun = report?.excluded.filter((x) => x.selected).length ?? 0;
+  return (
+    <div className="mt-2 text-xs text-muted" data-testid={`suite-excluded-${run.cardRef}`}>
+      <p className="font-medium text-fg">
+        Excluded{notRun > 0 && <Badge tone="warning">{notRun} selected, not run</Badge>}
+      </p>
+      <ul>
+        {lines.map((l) => (
+          <li key={l}>{l.replace(/^- /, '')}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function SuiteRunRow({ run }: { run: SuiteRunView }) {
   const label = STATUS[suiteRunLabel(run)] ?? STATUS.incomplete!;
@@ -83,6 +106,7 @@ function SuiteRunRow({ run }: { run: SuiteRunView }) {
               </tbody>
             </table>
           )}
+          <ExcludedList run={run} />
           {run.summary.notRun.length > 0 && (
             <ul className="mt-2 text-xs text-muted" data-testid={`suite-notrun-${run.cardRef}`}>
               {run.summary.notRun.map((n) => (
