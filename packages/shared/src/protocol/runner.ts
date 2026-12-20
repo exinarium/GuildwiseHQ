@@ -163,6 +163,7 @@ import {
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
 import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
+import { SuiteJobPayloadSchema, SuiteJobProgressPayloadSchema } from '../testing/suite-job.ts';
 import {
   RunExtendPayloadSchema,
   RunLogLinesSchema,
@@ -1619,6 +1620,8 @@ export const RunnerCommandNameSchema = z.enum([
   'ci.write',
   'ci.run',
   'postmerge.run',
+  'suite.run',
+  'suite.cancel',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1811,6 +1814,9 @@ export const CommandPayloadSchemas = {
   'ci.run': CiRunPayloadSchema,
   /** The full unit suites of one repository after a merge (`post-merge-units:1`). */
   'postmerge.run': PostMergeRunPayloadSchema,
+  /** The whole end-to-end suite of a regression, in batches, in a test copy (`suite-job:1`). */
+  'suite.run': SuiteJobPayloadSchema,
+  'suite.cancel': z.object({ jobId: z.uuid() }),
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,
@@ -2611,6 +2617,8 @@ export const PostMergeProgressSchema = msg('postmerge.progress', {
   runId: z.uuid(),
   phase: z.enum(['started', 'waiting', 'resumed']),
 });
+/** A regression suite job started, planned its batches, or began or finished one (best effort, not acked). */
+export const SuiteJobProgressSchema = msg('suite.progress', SuiteJobProgressPayloadSchema.shape);
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
 export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
@@ -3258,6 +3266,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   DeployProgressSchema,
   CiProgressSchema,
   PostMergeProgressSchema,
+  SuiteJobProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,
