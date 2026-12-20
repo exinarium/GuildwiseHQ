@@ -74,7 +74,7 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE pr_review_runs SET state='completed', finished_at=$2, duration_ms=$3, head_sha=$4, base_sha=$5, summary=$6,
-              changed_lines=$7, findings_cap=$8, held_back_count=$9
+              changed_lines=$7, findings_cap=$8, held_back_count=$9, assessment=$10::jsonb
         WHERE id=$1`,
       [
         p.runId,
@@ -86,6 +86,7 @@ export const prReviewRunProjectors: Record<string, Projector> = {
         p.changedLines ?? null,
         p.findingsCap ?? null,
         p.findings.filter((f) => f.disposition === 'held_back').length,
+        p.assessment ? JSON.stringify(p.assessment) : null,
       ],
     );
     // a round of one is posted as soon as its run is done (a round of two waits for its merge)
@@ -104,8 +105,8 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     for (const [idx, f] of p.findings.entries()) {
       await exec(
         tx,
-        `INSERT INTO pr_review_findings (id, run_id, pr_review_id, idx, path, line, anchored, severity, title, body, rank, disposition)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        `INSERT INTO pr_review_findings (id, run_id, pr_review_id, idx, path, line, anchored, severity, title, body, rank, disposition, kind)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          ON CONFLICT (id) DO NOTHING`,
         [
           f.findingId,
@@ -120,6 +121,8 @@ export const prReviewRunProjectors: Record<string, Projector> = {
           f.body,
           f.rank ?? null,
           f.disposition ?? 'posted',
+          // a raw payload from before kinds has none: a defect
+          f.kind ?? 'defect',
         ],
       );
     }
@@ -170,8 +173,8 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     for (const f of p.findings)
       await exec(
         tx,
-        `UPDATE pr_review_findings SET disposition=$2, rank=$3, merged_into=$4, severity=$5 WHERE id=$1`,
-        [f.findingId, f.disposition, f.rank, f.mergedInto, f.severity],
+        `UPDATE pr_review_findings SET disposition=$2, rank=$3, merged_into=$4, severity=$5, kind=COALESCE($6, kind) WHERE id=$1`,
+        [f.findingId, f.disposition, f.rank, f.mergedInto, f.severity, f.kind ?? null],
       );
     await exec(
       tx,

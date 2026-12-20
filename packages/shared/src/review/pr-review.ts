@@ -161,8 +161,8 @@ export const ReviewerFindingSchema = z.object({
   severity: z.enum(['high', 'medium', 'low']),
   title: z.string().min(1).max(200),
   body: z.string().min(1).max(4000),
-  /** What the finding is about; missing (older output) means `defect`. */
-  kind: FindingKindSchema.default('defect'),
+  /** What the finding is about; missing (older output and older events) means `defect`. The runner always sets it. */
+  kind: FindingKindSchema.optional(),
 });
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
 

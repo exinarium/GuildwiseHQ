@@ -30,12 +30,13 @@ describe('kinds', () => {
     expect(kindCap('test', null)).toBe(2);
   });
 
-  it('old reviewer output without a kind parses, as defect', () => {
+  it('old reviewer output without a kind still parses (the cap and the projections read it as defect)', () => {
     const out = ReviewerOutputSchema.parse({
       summary: 's',
       findings: [{ path: 'a.ts', line: 1, severity: 'high', title: 't', body: 'b' }],
     });
-    expect(out.findings[0]?.kind).toBe('defect');
+    expect(out.findings[0]?.kind ?? 'defect').toBe('defect');
+    expect(applyFindingsCap(out.findings, 10).ordered[0]?.disposition).toBe('posted');
   });
 });
 
@@ -64,7 +65,7 @@ describe('applyFindingsCap per kind', () => {
 });
 
 describe('merge kinds', () => {
-  const row = (id: string, reviewer: 'claude' | 'codex', kind?: FindingKind): MergeInput => ({
+  const row = (id: string, reviewer: 'first' | 'second', kind?: FindingKind): MergeInput => ({
     id,
     reviewer,
     idx: 0,
@@ -78,7 +79,7 @@ describe('merge kinds', () => {
   });
 
   it('a scope and a defect on the same line merge as a defect', () => {
-    const merged = mergeFindings([[row('a', 'claude', 'scope')], [row('b', 'codex', 'defect')]]);
+    const merged = mergeFindings([[row('a', 'first', 'scope')], [row('b', 'second', 'defect')]]);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.kind).toBe('defect');
   });
