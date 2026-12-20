@@ -105,7 +105,14 @@ export const LIVE_REVIEWERS = ['first'] as const satisfies readonly PrReviewer[]
 export const PR_REVIEW_PAIR_CAPABILITY = 'pr-review-pair:1';
 
 /** A review round: one or two reviewer runs on one pull request, merged and posted once. */
-export const PR_REVIEW_ROUND_STATES = ['running', 'posting', 'posted', 'timed_out', 'failed'] as const;
+export const PR_REVIEW_ROUND_STATES = [
+  'running',
+  'posting',
+  'posted',
+  'timed_out',
+  'failed',
+  'unchanged',
+] as const;
 export const PrReviewRoundStateSchema = z.enum(PR_REVIEW_ROUND_STATES);
 export type PrReviewRoundState = z.infer<typeof PrReviewRoundStateSchema>;
 
@@ -126,6 +133,9 @@ export const PR_REVIEW_TIMEOUT_MS = 10 * 60_000;
 /** Announced by a runner that understands `pr_review.run` and `pr_review.post`. */
 export const PR_REVIEW_CAPABILITY = 'pr-review:1';
 
+/** Announced by a runner that takes a follow-up round (`previous`), posts commit comments and marks findings fixed. */
+export const PR_REVIEW_FOLLOWUP_CAPABILITY = 'pr-review-followup:1';
+
 export const PR_REVIEW_RUN_STATES = [
   'running',
   'completed',
@@ -134,6 +144,7 @@ export const PR_REVIEW_RUN_STATES = [
   'failed',
   'offline_completed',
   'cancelled',
+  'unchanged',
 ] as const;
 export const PrReviewRunStateSchema = z.enum(PR_REVIEW_RUN_STATES);
 export type PrReviewRunState = z.infer<typeof PrReviewRunStateSchema>;
@@ -151,7 +162,26 @@ export const ReplayRunBlockSchema = z
   .strict();
 export type ReplayRunBlock = z.infer<typeof ReplayRunBlockSchema>;
 
-/** What the model writes (validated on the runner). */
+/** The kinds of a finding, in the order the summary lists them. */
+export const REVIEW_FINDING_KINDS = ['defect', 'criteria', 'scope', 'bloat', 'test'] as const;
+export const FindingKindSchema = z.enum(REVIEW_FINDING_KINDS);
+export type FindingKind = z.infer<typeof FindingKindSchema>;
+
+/** Why a finding needs a second opinion: a high-risk area, or the reviewer is unsure. */
+export const SECOND_OPINION_AREAS = [
+  'security',
+  'data',
+  'money',
+  'auth',
+  'concurrency',
+  'migration',
+  'large_deletion',
+  'unsure',
+] as const;
+export const SecondOpinionAreaSchema = z.enum(SECOND_OPINION_AREAS);
+export type SecondOpinionArea = z.infer<typeof SecondOpinionAreaSchema>;
+
+/** What the model writes (validated on the runner). The kind and second-opinion fields default for older output. */
 export const ReviewerFindingSchema = z.object({
   path: z.string().min(1).max(500),
   /** A line in the new file; null: the finding is about the file or the pull request. */
@@ -159,18 +189,59 @@ export const ReviewerFindingSchema = z.object({
   severity: z.enum(['high', 'medium', 'low']),
   title: z.string().min(1).max(200),
   body: z.string().min(1).max(4000),
+  /** Absent (older output, stored events): `defect`. */
+  kind: FindingKindSchema.optional(),
+  /** Worth a second look: a high-risk area or an uncertain finding. Area and reason are set whenever this is true. */
+  secondOpinion: z.boolean().optional(),
+  secondOpinionArea: SecondOpinionAreaSchema.nullable().optional(),
+  /** One sentence. */
+  secondOpinionReason: z.string().max(240).nullable().optional(),
 });
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
+
+/** A reference to an earlier open finding in a follow-up round's prompt. */
+export const EarlierFindingRefSchema = z.string().regex(/^E\d{1,2}$/);
 
 export const ReviewerOutputSchema = z.object({
   summary: z.string().max(2000),
   findings: z.array(ReviewerFindingSchema).max(50),
+  /** Follow-up only: earlier findings the new commits fix, by their prompt ref (E1..En). */
+  resolved: z
+    .array(z.object({ ref: EarlierFindingRefSchema, note: z.string().max(300) }))
+    .max(50)
+    .optional(),
 });
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 
 /** `anchored`: the line is in a diff hunk (right side), so the host accepts it as an inline comment. */
 export const PrReviewFindingSchema = ReviewerFindingSchema.extend({ anchored: z.boolean() });
 export type PrReviewFinding = z.infer<typeof PrReviewFindingSchema>;
+
+/** One open finding of an earlier round, sent with a follow-up run as `E1..En`. */
+export const PreviousFindingSchema = z
+  .object({
+    findingId: z.uuid(),
+    ref: EarlierFindingRefSchema,
+    path: z.string().max(500),
+    line: z.number().int().positive().nullable(),
+    kind: FindingKindSchema,
+    severity: z.enum(['high', 'medium', 'low']),
+    title: z.string().max(200),
+    body: z.string().max(4000),
+    commentId: z.number().int().positive().nullable(),
+  })
+  .strict();
+export type PreviousFinding = z.infer<typeof PreviousFindingSchema>;
+
+/** The last posted round of the pull request: its head and its findings that are still open. */
+export const PreviousRoundSchema = z
+  .object({
+    roundId: z.uuid(),
+    headSha: Sha40,
+    findings: z.array(PreviousFindingSchema).max(50),
+  })
+  .strict();
+export type PreviousRound = z.infer<typeof PreviousRoundSchema>;
 
 /** `pr_review.run`: no commit ids (the server has none: the runner looks them up). Never a token. */
 export const PrReviewRunPayloadSchema = z
@@ -192,6 +263,8 @@ export const PrReviewRunPayloadSchema = z
     replay: ReplayRunBlockSchema.optional(),
     /** The project's "post as" plan (absent: no app selected, today's credentials). */
     postAs: PostAsPlanSchema.optional(),
+    /** Follow-up round: only for `pr-review-followup:1` runners. */
+    previous: PreviousRoundSchema.optional(),
   })
   .strict()
   .refine((p) => !p.replay || p.offline === true, { message: 'replay requires offline' });
@@ -223,6 +296,19 @@ export const PrReviewRunResultSchema = z.discriminatedUnion('outcome', [
     /** Added + removed lines of the change; absent when the runner could not count them (the cap is then 5). */
     changedLines: z.number().int().nonnegative().optional(),
     usage: Usage.optional(),
+    /** Follow-up only: earlier findings the new commits fix (mapped from the prompt refs). */
+    resolved: z
+      .array(z.object({ findingId: z.uuid(), note: z.string().max(300) }))
+      .max(50)
+      .optional(),
+    /** Follow-up only: the head the round reviewed from; `rewritten`: history changed, the whole change was reviewed. */
+    followUp: z.object({ sinceSha: Sha40, rewritten: z.boolean() }).optional(),
+  }),
+  /** Follow-up: the head is the one already reviewed. Nothing was checked out or reviewed. */
+  z.object({
+    outcome: z.literal('unchanged'),
+    headSha: Sha40,
+    durationMs: z.number().int().nonnegative(),
   }),
   z.object({
     outcome: z.literal('timeout'),
@@ -250,12 +336,41 @@ export const PrReviewPostPayloadSchema = z
     findings: z.array(z.object({ findingId: z.uuid(), finding: ReviewFindingSchema })).max(50),
     /** The project's "post as" plan (absent: no app selected, today's credentials). */
     postAs: PostAsPlanSchema.optional(),
+    /** `reviewHeadMarker(head)`, also in the summary: no second review is posted on a head already reviewed. */
+    headMarker: z.string().max(100).optional(),
+    /** Earlier inline findings to mark fixed on the pull request. */
+    fixed: z
+      .array(
+        z
+          .object({
+            findingId: z.uuid(),
+            commentId: z.number().int().positive(),
+            sha: Sha40,
+            note: z.string().max(300),
+          })
+          .strict(),
+      )
+      .max(50)
+      .optional(),
+    /** A commit range without a pull request: posted as a commit comment on `sha`, never on a pull request. */
+    target: z.object({ kind: z.literal('commit'), sha: Sha40 }).strict().optional(),
   })
   .strict();
 export type PrReviewPostPayload = z.infer<typeof PrReviewPostPayloadSchema>;
 
 export const PrReviewPostResultSchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), reviewUrl: z.string().max(500), alreadyPosted: z.boolean() }),
+  z.object({
+    ok: z.literal(true),
+    reviewUrl: z.string().max(500),
+    alreadyPosted: z.boolean(),
+    /** The inline comment of each posted finding, found by its finding marker. */
+    comments: z
+      .array(z.object({ findingId: z.uuid(), commentId: z.number().int().positive() }))
+      .max(50)
+      .optional(),
+    /** Earlier findings whose comment now shows them fixed. */
+    fixedMarked: z.array(z.uuid()).max(50).optional(),
+  }),
   z.object({
     ok: z.literal(false),
     code: z.enum(['no_token', 'forbidden', 'not_found', 'stale_head', 'unsupported', 'unreachable', 'error']),
@@ -278,7 +393,7 @@ export type PrReviewTriggerRequest = z.infer<typeof PrReviewTriggerRequestSchema
 
 /** What the viewer may start by hand on a PR; null = nothing (not a spend owner, reviewed, closed, run active). */
 export const PrReviewManualActionSchema = z
-  .object({ kind: z.enum(['review_now', 'rerun']), previousRunId: z.uuid().nullable() })
+  .object({ kind: z.enum(['review_now', 'rerun', 'review_again']), previousRunId: z.uuid().nullable() })
   .nullable();
 export type PrReviewManualAction = z.infer<typeof PrReviewManualActionSchema>;
 

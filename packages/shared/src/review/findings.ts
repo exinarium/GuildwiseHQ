@@ -22,8 +22,11 @@ export type FindingSeverity = 'high' | 'medium' | 'low';
 
 const WEIGHT: Record<FindingSeverity, number> = { high: 2, medium: 1, low: 0 };
 
-/** Most important first (severity, then the reviewer's own order), rank 1..n, split at the cap. Pure. */
-export function applyFindingsCap<T extends { severity: FindingSeverity }>(
+/**
+ * Most important first (severity, then findings worth a second look, then the reviewer's own order), rank 1..n, split at
+ * the cap. The second-look flag only breaks ties, so it never displaces a more severe finding. Pure.
+ */
+export function applyFindingsCap<T extends { severity: FindingSeverity; secondOpinion?: boolean }>(
   findings: readonly T[],
   changedLines: number | null | undefined,
 ): {
@@ -34,7 +37,12 @@ export function applyFindingsCap<T extends { severity: FindingSeverity }>(
   const cap = findingsCap(changedLines);
   const ordered = findings
     .map((f, i) => ({ f, i }))
-    .sort((a, b) => (WEIGHT[b.f.severity] ?? 0) - (WEIGHT[a.f.severity] ?? 0) || a.i - b.i)
+    .sort(
+      (a, b) =>
+        (WEIGHT[b.f.severity] ?? 0) - (WEIGHT[a.f.severity] ?? 0) ||
+        Number(b.f.secondOpinion === true) - Number(a.f.secondOpinion === true) ||
+        a.i - b.i,
+    )
     .map(({ f }, k) => ({
       ...f,
       rank: k + 1,
@@ -71,6 +79,9 @@ export const HeldBackFindingDtoSchema = z.object({
   line: z.number().int().positive().nullable(),
   title: z.string(),
   body: z.string(),
+  kind: z.enum(['defect', 'criteria', 'scope', 'bloat', 'test']).optional(),
+  secondOpinion: z.boolean().optional(),
+  secondOpinionReason: z.string().nullable().optional(),
 });
 export type HeldBackFindingDto = z.infer<typeof HeldBackFindingDtoSchema>;
 

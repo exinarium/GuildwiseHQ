@@ -42,6 +42,13 @@ export const PostedFindingDtoSchema = z.object({
   /** Blind marking: null while `mark` is null. */
   reviewers: z.array(FindingReviewerSchema).nullable(),
   canMark: z.boolean(),
+  kind: z.enum(['defect', 'criteria', 'scope', 'bloat', 'test']).optional(),
+  secondOpinion: z.boolean().optional(),
+  secondOpinionReason: z.string().nullable().optional(),
+  /** `fixed`: a later round found it fixed. */
+  status: z.enum(['open', 'fixed']).optional(),
+  fixedAt: z.string().nullable().optional(),
+  fixedNote: z.string().nullable().optional(),
 });
 export type PostedFindingDto = z.infer<typeof PostedFindingDtoSchema>;
 
