@@ -1,0 +1,48 @@
+diff --git a/src/orders/cart.ts b/src/orders/cart.ts
+index 4e9eb7b..eb5773c 100644
+--- a/src/orders/cart.ts
++++ b/src/orders/cart.ts
+@@ -31,6 +31,17 @@ export function addLine(cart: Cart, catalog: Catalog, sku: string, quantity: num
+   return { ok: true };
+ }
+ 
++export type SetQuantityResult = { ok: true } | { ok: false; reason: 'no_line' | 'invalid_quantity' };
++
++/** Sets the quantity of the cart line for `sku`. */
++export function setQuantity(cart: Cart, sku: string, quantity: number): SetQuantityResult {
++  if (!Number.isInteger(quantity) || quantity <= 0) return { ok: false, reason: 'invalid_quantity' };
++  const line = cart.lines.find((l) => l.sku === sku);
++  if (!line) return { ok: false, reason: 'no_line' };
++  line.quantity = quantity;
++  return { ok: true };
++}
++
+ export function cartTotal(cart: Cart, catalog: Catalog): Money {
+   let cents = 0;
+   for (const line of cart.lines) {
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index 5a8dd5c..1b802cb 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import { Catalog } from '../src/catalog/products.ts';
+-import { addLine, cartTotal, createCart } from '../src/orders/cart.ts';
++import { addLine, cartTotal, createCart, setQuantity } from '../src/orders/cart.ts';
+ 
+ const catalog = new Catalog([
+   { sku: 'MUG-01', name: 'Blue mug', priceCents: 1250, currency: 'EUR', active: true },
+@@ -30,3 +30,12 @@ test('totals the cart', () => {
+   addLine(cart, catalog, 'MUG-01', 2);
+   assert.deepEqual(cartTotal(cart, catalog), { cents: 2500, currency: 'EUR' });
+ });
++
++test('sets the quantity of a line', () => {
++  const cart = createCart('EUR');
++  addLine(cart, catalog, 'MUG-01', 1);
++  assert.deepEqual(setQuantity(cart, 'MUG-01', 4), { ok: true });
++  assert.deepEqual(cart.lines, [{ sku: 'MUG-01', quantity: 4 }]);
++  assert.deepEqual(setQuantity(cart, 'MUG-01', -1), { ok: false, reason: 'invalid_quantity' });
++  assert.deepEqual(setQuantity(cart, 'CUP-US', 2), { ok: false, reason: 'no_line' });
++});

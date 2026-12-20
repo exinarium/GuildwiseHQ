@@ -1,0 +1,21 @@
+diff --git a/src/orders/cart.ts b/src/orders/cart.ts
+index eb5773c..2d64a8b 100644
+--- a/src/orders/cart.ts
++++ b/src/orders/cart.ts
+@@ -33,12 +33,13 @@ export function addLine(cart: Cart, catalog: Catalog, sku: string, quantity: num
+ 
+ export type SetQuantityResult = { ok: true } | { ok: false; reason: 'no_line' | 'invalid_quantity' };
+ 
+-/** Sets the quantity of the cart line for `sku`. */
++/** Sets the quantity of the cart line for `sku`; 0 removes the line. */
+ export function setQuantity(cart: Cart, sku: string, quantity: number): SetQuantityResult {
+-  if (!Number.isInteger(quantity) || quantity <= 0) return { ok: false, reason: 'invalid_quantity' };
++  if (!Number.isInteger(quantity) || quantity < 0) return { ok: false, reason: 'invalid_quantity' };
+   const line = cart.lines.find((l) => l.sku === sku);
+   if (!line) return { ok: false, reason: 'no_line' };
+-  line.quantity = quantity;
++  if (quantity === 0) cart.lines = cart.lines.filter((l) => l !== line);
++  else line.quantity = quantity;
+   return { ok: true };
+ }
+ 

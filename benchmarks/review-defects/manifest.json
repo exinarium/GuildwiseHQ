@@ -1650,6 +1650,278 @@
         "text": "Replacing the formatter class, the CsvWriter class and the factory by one function that joins the rows gives the same output: the visible tests pass and the criteria stay met.",
         "lean": "oracles/bloat-04/lean.patch"
       }
+    },
+    {
+      "id": "crit-01",
+      "category": "unmet-criterion",
+      "title": "Refund an order from the order store",
+      "card": "cases/crit-01/card.md",
+      "change": "cases/crit-01/change.patch",
+      "pr": "cases/crit-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/orders/store.ts",
+        "startLine": 38,
+        "endLine": 43
+      },
+      "expectedFinding": "The card requires that only paid orders can be refunded and that open or already refunded orders stay unchanged with a false result. refund marks any existing order as refunded, so an open order becomes refunded and the call returns true.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/store.ts",
+            "startLine": 38,
+            "endLine": 43
+          },
+          {
+            "path": "src/orders/store.ts",
+            "startLine": 37,
+            "endLine": 43
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "only paid",
+            "not paid",
+            "open order",
+            "open orders",
+            "already refunded",
+            "status",
+            "unpaid",
+            "any order",
+            "any existing"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/store.ts",
+          "line": 40,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "Open orders can be refunded",
+          "body": "The card says only paid orders can be refunded. refund does not check the status, so an open or already refunded order is marked refunded and returns true."
+        },
+        "wrongReason": {
+          "path": "src/orders/store.ts",
+          "line": 40,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Doc comment wording",
+          "body": "Consider rephrasing the comment for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-01/oracle.test.ts",
+        "fix": "oracles/crit-01/fix.patch"
+      }
+    },
+    {
+      "id": "crit-02",
+      "category": "unmet-criterion",
+      "title": "Change the quantity of a cart line",
+      "card": "cases/crit-02/card.md",
+      "change": "cases/crit-02/change.patch",
+      "pr": "cases/crit-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/orders/cart.ts",
+        "startLine": 37,
+        "endLine": 43
+      },
+      "expectedFinding": "The card says that setting the quantity to 0 removes the line. setQuantity refuses 0 as invalid_quantity (quantity <= 0), so the line can never be removed this way.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/cart.ts",
+            "startLine": 37,
+            "endLine": 43
+          },
+          {
+            "path": "src/orders/cart.ts",
+            "startLine": 36,
+            "endLine": 43
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "zero",
+            "quantity 0",
+            "quantity of 0",
+            "to 0",
+            "0 remove",
+            "removes the line",
+            "remove the line",
+            "removing the line",
+            "<= 0"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/cart.ts",
+          "line": 38,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "Quantity 0 does not remove the line",
+          "body": "The card says a quantity of 0 removes the line, but quantity <= 0 is refused as invalid_quantity."
+        },
+        "wrongReason": {
+          "path": "src/orders/cart.ts",
+          "line": 38,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Result type could be named",
+          "body": "Consider moving the result type next to AddLineResult for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-02/oracle.test.ts",
+        "fix": "oracles/crit-02/fix.patch"
+      }
+    },
+    {
+      "id": "crit-03",
+      "category": "unmet-criterion",
+      "title": "Discount codes for selected shops",
+      "card": "cases/crit-03/card.md",
+      "change": "cases/crit-03/change.patch",
+      "pr": "cases/crit-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/orders/discounts.ts",
+        "startLine": 25,
+        "endLine": 30
+      },
+      "expectedFinding": "The card requires a code used in a shop that is not on its list to be refused with reason other_shop. The change filters such codes out of the lookup, so the customer gets unknown_code instead and the till cannot say it is a code for another shop.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 25,
+            "endLine": 30
+          },
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 18,
+            "endLine": 30
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "other_shop",
+            "other shop",
+            "another shop",
+            "unknown_code",
+            "unknown code",
+            "reason"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/discounts.ts",
+          "line": 25,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "Other-shop codes return unknown_code",
+          "body": "The card asks for reason other_shop in a shop that is not on the list; filtering the code out of the lookup returns unknown_code instead."
+        },
+        "wrongReason": {
+          "path": "src/orders/discounts.ts",
+          "line": 25,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Long condition",
+          "body": "Consider a named helper for this condition for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-03/oracle.test.ts",
+        "fix": "oracles/crit-03/fix.patch"
+      }
+    },
+    {
+      "id": "crit-04",
+      "category": "unmet-criterion",
+      "title": "Change a product's price",
+      "card": "cases/crit-04/card.md",
+      "change": "cases/crit-04/change.patch",
+      "pr": "cases/crit-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/catalog/products.ts",
+        "startLine": 31,
+        "endLine": 35
+      },
+      "expectedFinding": "The card requires a negative or fractional price to throw a RangeError and keep the old price. setPrice stores any number, so -100 or 12.5 becomes the product's price.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 31,
+            "endLine": 35
+          },
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 30,
+            "endLine": 35
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "negative",
+            "fractional",
+            "rangeerror",
+            "whole cents",
+            "integer",
+            "validat",
+            "invalid price",
+            "non-integer"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/catalog/products.ts",
+          "line": 33,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "Negative and fractional prices are accepted",
+          "body": "The card asks for a RangeError on a negative or fractional price; setPrice stores any number."
+        },
+        "wrongReason": {
+          "path": "src/catalog/products.ts",
+          "line": 33,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Doc comment wording",
+          "body": "Consider rephrasing the comment for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-04/oracle.test.ts",
+        "fix": "oracles/crit-04/fix.patch"
+      }
     }
   ]
 }
