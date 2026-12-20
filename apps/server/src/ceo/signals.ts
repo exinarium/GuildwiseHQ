@@ -9,6 +9,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { type Detected, detectAll } from './detectors.ts';
 import { queueCeoReviews } from './pass.ts';
 import { sameJson } from './same-json.ts';
+import { ceoActive, ceoReachable } from './state.ts';
 import { sweepTopics } from './topics-handoff.ts';
 
 /**
@@ -139,7 +140,7 @@ export class SignalSweep {
 
 export async function sweep(ctx: Ctx): Promise<SignalSweepRun> {
   const now = ctx.clock.now();
-  const released = await releaseExpired(ctx, now);
+  const released = (await releaseExpired(ctx, now)) + (await releaseInvolvementHoldsWithoutCeo(ctx, now));
   const sig = await reconcileSignals(ctx, now);
   const reviews = await queueCeoReviews(ctx, now);
   // Research topics (problem notes, expiry, the one-way hand-off to the blog queue): never blocks the sweep.
@@ -286,5 +287,33 @@ async function reconcileSignals(ctx: Ctx, now: Date): Promise<{ raised: number; 
     }
     await ctx.store.append(events, { tx });
     return { raised, resolved };
+  });
+}
+
+/**
+ * An involvement hold only makes sense while Ada can act: when the CEO is paused, disabled or unreachable, the item goes
+ * to the owner at once (GW2-07 section 2, "if Ada is paused or cannot run").
+ */
+export async function releaseInvolvementHoldsWithoutCeo(ctx: Ctx, now: Date): Promise<number> {
+  const held = await rows<{ id: string; org_id: string }>(
+    ctx.pool,
+    `SELECT id, org_id FROM desk_items WHERE triage='pending' AND status='open' AND held_for IS NOT NULL`,
+  );
+  if (held.length === 0) return 0;
+  const gone: string[] = [];
+  const seen = new Map<string, boolean>();
+  for (const h of held) {
+    if (!seen.has(h.org_id))
+      seen.set(
+        h.org_id,
+        !!(await ceoActive(ctx.pool, h.org_id)) && (await ceoReachable(ctx.pool, h.org_id, now)).ok,
+      );
+    if (!seen.get(h.org_id)) gone.push(h.id);
+  }
+  if (gone.length === 0) return 0;
+  return withAppendTx(ctx.pool, async (tx) => {
+    const events = await releaseHeldEvents(tx, gone, 'Ada is not available: you decide');
+    await ctx.store.append(events, { tx });
+    return events.length;
   });
 }

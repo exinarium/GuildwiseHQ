@@ -34,7 +34,7 @@ import { withDecisionDevice } from '../desk/decision-device.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { workflowView } from './cards.ts';
-import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import {
   assertBoundVersion,
   auditPasskeyRefusal,
@@ -47,6 +47,7 @@ import {
 } from './desk-passkey.ts';
 import { qaOpenEvents } from './qa.ts';
 import { qaAssignee } from './qa-flow.ts';
+import { isHighRisk } from './review-risk.ts';
 import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
 
 /**
@@ -227,6 +228,7 @@ function deskQuestion(card: Row, stage: Stage, approverUserId: string, deskItemI
           stageId: stage.id,
           ...(gate ? { design: gate.design } : {}),
           ...(lapse ? { lapse: lapse.data } : {}),
+          ...(isHighRisk(card) ? { highRisk: true } : {}),
         },
       },
     },
@@ -324,6 +326,7 @@ async function lockApprovalCard(
   tx: Tx,
   user: AuthSession['user'],
   idOrRef: string,
+  skipMayDecide = false,
 ): Promise<{
   card: Row;
   ap: ApprovalDoc;
@@ -337,7 +340,7 @@ async function lockApprovalCard(
   const stage = wf ? getStage(wf.definition, card.stage) : undefined;
   if (!wf || !ap || ap.state !== 'open' || !isApprovalStage(stage) || ap.stageId !== card.stage)
     throw conflict('not_awaiting_approval', `${card.ref} is not waiting for an approval`);
-  if (!(await mayDecide(tx, user, card, visible.role)))
+  if (!skipMayDecide && !(await mayDecide(tx, user, card, visible.role)))
     throw forbidden(
       'only the approver, the project owner or the organization Owner and Admins can decide this',
     );
@@ -378,9 +381,11 @@ async function decide(
   text: string | undefined,
   viewedSha?: string,
   proof?: PasskeyProof,
+  via?: { agentId: string },
 ): Promise<'stale' | undefined> {
   const stale = await withAppendTx(ctx.pool, async (tx): Promise<'stale' | undefined> => {
-    const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef);
+    const { card, ap, stage, def } = await lockApprovalCard(tx, user, idOrRef, !!via);
+    const actor = via ? agentActor(via.agentId) : userActor(user.id);
     // lean team: the review is for one commit; when the code moved since, the owner's approval cannot stand in for it.
     const verdict = kind === 'approved' ? verdictLapse(card) : null;
     if (verdict?.verdict === 'review') {
@@ -428,7 +433,7 @@ async function decide(
       kind === 'approved' && ap.deskItemId
         ? await one(tx, 'SELECT * FROM desk_items WHERE id=$1', [ap.deskItemId])
         : undefined;
-    const passkeyApproval = !!passkeyItem && requiresPasskey(passkeyItem, 'approved');
+    const passkeyApproval = !via && !!passkeyItem && requiresPasskey(passkeyItem, 'approved');
     if (passkeyApproval) await assertBoundVersion(tx, passkeyItem as Row, proof);
     const outcomeId = kind === 'approved' ? 'approve' : 'send_back';
     let toStage: string;
@@ -459,9 +464,10 @@ async function decide(
               toStage,
               ...(ap.deskItemId ? { deskItemId: ap.deskItemId } : {}),
               ...(kind === 'approved' && ap.sha ? { sha: ap.sha } : {}),
+              ...(via ? { byAgentId: via.agentId, involvement: true as const } : {}),
             },
           },
-          actor: userActor(user.id),
+          actor,
           scope,
         },
         {
@@ -476,7 +482,7 @@ async function decide(
               ...(kind === 'sent_back' ? { rework: true } : {}),
             },
           },
-          actor: userActor(user.id),
+          actor,
           scope,
         },
         ...(deskOpen
@@ -517,6 +523,21 @@ async function decide(
   });
   ctx.services.dispatcher.trigger();
   return stale;
+}
+
+/**
+ * Ada's decision at an approval step on the owner's behalf (GW2-07): the same outcome path as the owner's, without the
+ * approver check and the passkey, recorded with the agent as the actor.
+ */
+export async function decideStepForCeo(
+  ctx: Ctx,
+  owner: AuthSession['user'],
+  idOrRef: string,
+  kind: 'approved' | 'sent_back',
+  note: string,
+  agentId: string,
+): Promise<'stale' | undefined> {
+  return decide(ctx, owner, idOrRef, kind, note, undefined, undefined, { agentId });
 }
 
 export async function approveStep(

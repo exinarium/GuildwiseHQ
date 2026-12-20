@@ -3,9 +3,12 @@ import {
   type CeoActionMode,
   type CeoActionName,
   type CeoInverse,
+  type CeoPolicy,
   type CeoRpc,
   ceoLimitText,
+  deskMode,
   evaluatePolicy,
+  involvementOf,
   type PolicyVerdict,
   streamId,
 } from '@aom/shared';
@@ -201,6 +204,59 @@ function auditEvent(
   };
 }
 
+/** The desk mode the owner's stored policy gives the item an action is about (undefined when it is not a Desk item). */
+async function storedDeskMode(
+  env: ActionEnv,
+  stored: CeoPolicy,
+  prepared: Prepared,
+): Promise<Prepared['deskMode']> {
+  const item = prepared.data?.item as { kind?: string; subkind?: string | null } | undefined;
+  if (prepared.subjectKind !== 'desk' || !item?.kind) return prepared.deskMode;
+  void env;
+  return deskMode(stored, item.kind, item.subkind ?? null);
+}
+
+/** The record of a decision taken for the owner because of the involvement settings (read by the daily report). */
+function involvementDecisionEvent(
+  env: ActionEnv,
+  stored: CeoPolicy,
+  def: ActionDef,
+  params: unknown,
+  prepared: Prepared,
+  reason: string,
+  executed: Executed,
+): AppendInput {
+  const inv = prepared.involvement;
+  const cardId = prepared.subjectKind === 'card' ? prepared.subjectId : inv?.change?.cardId;
+  return {
+    streamId: streamId.ceo(env.orgId),
+    event: {
+      type: 'InvolvementDecisionTaken',
+      payload: {
+        decisionId: randomUUID(),
+        orgId: env.orgId,
+        ...(cardId ? { cardId } : {}),
+        section: 'decided',
+        matter: (inv?.matter ?? `section3:${def.cls}`).slice(0, 80),
+        basis: inv?.basis ?? 'level',
+        level: involvementOf(stored).level,
+        what: def.describe(params, prepared).slice(0, 300),
+        why: reason.slice(0, 1000),
+        subject: {
+          kind: prepared.subjectKind.slice(0, 40),
+          id: prepared.subjectId.slice(0, 100),
+          label: prepared.subjectLabel.slice(0, 300),
+        },
+        actionId: env.actionId,
+        ...(inv?.change ? { change: inv.change } : {}),
+        reversible: !!executed.inverse,
+      },
+    },
+    actor: agentActor(env.agentId),
+    scope: orgScope(env.orgId),
+  };
+}
+
 /** A refusal of an action that opted in: its own key, so a retry after the cause clears is not a duplicate. */
 function refusalAudit(
   env: ActionEnv,
@@ -234,7 +290,7 @@ export function makeEnv(
     ctx,
     orgId: ceo.orgId,
     // The engine and the actions read `ceo.policy`: they see the effective policy (involvement applied).
-    ceo: { ...ceo, policy: ceo.effectivePolicy },
+    ceo: { ...ceo, policy: ceo.effectivePolicy, storedPolicy: ceo.policy },
     agentId: agent.id,
     agentName: agent.name,
     owner,
@@ -458,23 +514,24 @@ export async function runAction(
         ? await evidenceFound(ctx, env.orgId, rpc.evidence)
         : 1;
     const limit = prepared.limitReached ?? (await genericLimit(env, eff.cls, prepared, origin));
+    const policyInput = (mode: Prepared['deskMode']) => ({
+      origin: {
+        kind: originKind(origin),
+        ...(origin.order ? { covers: origin.order.covers } : {}),
+      },
+      confidence: rpc.confidence,
+      // An order the wake's scope pre-filter already bounds is not "triggered by outside text".
+      untrustedOrigin: origin.untrusted && !prepared.trustedByScope,
+      reservedKey: prepared.reservedKey ?? null,
+      evidenceMissing: !!prepared.needsEvidence && evidence === 0,
+      deskMode: mode,
+      limitReached: limit,
+    });
     const verdict: PolicyVerdict = opts.force
       ? { verdict: 'allow', reason: 'the owner accepted this recommendation' }
       : opts.recommendOnly
         ? { verdict: 'recommend', reason: 'raised by the CEO as a recommendation', cause: 'mode' }
-        : evaluatePolicy(env.ceo.policy, eff.cls, {
-            origin: {
-              kind: originKind(origin),
-              ...(origin.order ? { covers: origin.order.covers } : {}),
-            },
-            confidence: rpc.confidence,
-            // An order the wake's scope pre-filter already bounds is not "triggered by outside text".
-            untrustedOrigin: origin.untrusted && !prepared.trustedByScope,
-            reservedKey: prepared.reservedKey ?? null,
-            evidenceMissing: !!prepared.needsEvidence && evidence === 0,
-            deskMode: prepared.deskMode,
-            limitReached: limit,
-          });
+        : evaluatePolicy(env.ceo.policy, eff.cls, policyInput(prepared.deskMode));
     const wouldBe: CeoActionMode =
       verdict.verdict === 'allow' ? 'decided' : verdict.verdict === 'recommend' ? 'recommended' : 'refused';
     if (rpc.dryRun)
@@ -531,11 +588,25 @@ export async function runAction(
     const executed = await withActingAgent({ agentId: env.agentId, actionId: env.actionId }, () =>
       def.execute(env, params, prepared),
     );
+    // A decision the owner's stored policy would only have recommended is a decision taken because of the involvement
+    // level, a switch or "go with your recommendations": record what, why and the change for the daily report.
+    const stored = env.ceo.storedPolicy;
+    const heldBack =
+      !opts.force &&
+      !!stored &&
+      stored !== env.ceo.policy &&
+      evaluatePolicy(stored, eff.cls, policyInput(await storedDeskMode(env, stored, prepared))).verdict !==
+        'allow';
+    const decisionEvents =
+      stored && (prepared.involvement || heldBack)
+        ? [involvementDecisionEvent(env, stored, def, params, prepared, rpc.reason, executed)]
+        : [];
     await ctx.store.append([
       auditEvent(env, origin, eff, call, prepared, 'decided', verdict, key, {
         result: executed.result,
         inverse: executed.inverse,
       }),
+      ...decisionEvents,
       ...(await reviewEvents(env, eff, call, prepared, executed, origin)),
     ]);
     return {

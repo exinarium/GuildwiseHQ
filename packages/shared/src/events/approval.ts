@@ -39,6 +39,9 @@ export const approvalEvents = [
       deskItemId: Id.optional(),
       /** lean team: the commit an approval is for. */
       sha: z.string().max(64).optional(),
+      /** Decided by the CEO on the owner's behalf because of the involvement level (`by` is then the owner). */
+      byAgentId: Id.optional(),
+      involvement: z.literal(true).optional(),
     }),
   ),
 ] as const;

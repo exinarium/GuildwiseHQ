@@ -28,6 +28,8 @@ export interface CeoState {
   policy: CeoPolicy;
   /** The policy with the involvement level and switches applied (what the CEO may decide). */
   effectivePolicy: CeoPolicy;
+  /** Set on the action environment only: the owner's stored policy, where `policy` is the effective one. */
+  storedPolicy?: CeoPolicy;
   policyVersion: number;
   training: CeoTraining;
   chatThreadId: string | null;

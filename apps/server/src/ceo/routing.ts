@@ -1,10 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import {
   DESK_SUBKIND,
   type DomainEvent,
+  INVOLVEMENT_HOLD_MINUTES,
+  involvementOf,
+  involvementRoute,
   REPORTER,
   ROUTING_EXEMPT_SUBKINDS,
+  streamId,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
+import { projectScope } from '../commands/common.ts';
+import { actorOf, systemBy } from '../commands/phase-events.ts';
 import type { Ctx } from '../context.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -34,6 +41,28 @@ export function createRoutingInterceptor(ctx: Ctx) {
         cache.set(orgId, !!(await ceoActive(tx, orgId)) && (await ceoReachable(tx, orgId, now)).ok);
       return cache.get(orgId) === true;
     };
+    const involvementDeadline = () =>
+      new Date(now.getTime() + INVOLVEMENT_HOLD_MINUTES * 60_000).toISOString();
+    const policyOf = new Map<string, Awaited<ReturnType<typeof ceoActive>>>();
+    const routeOf = async (
+      orgId: string,
+      kind: string,
+      subkind: string | undefined,
+      data: Record<string, unknown> | undefined,
+    ) => {
+      if (!(await ceoHolds(orgId))) return null;
+      if (!policyOf.has(orgId)) policyOf.set(orgId, await ceoActive(tx, orgId));
+      const ceo = policyOf.get(orgId);
+      if (!ceo) return null;
+      const route = involvementRoute(ceo.policy, kind, subkind, {
+        approvalStage: data?.design ? 'design_gate' : undefined,
+        highRisk: data?.highRisk === true,
+        devopsSwitchItem: !!(data?.devopsSwitch || data?.blockedBy),
+        destructive: data?.destructive === true,
+        data,
+      });
+      return { route, level: involvementOf(ceo.policy).level };
+    };
     const deadline = () => new Date(now.getTime() + REPORTER.triageWindowMinutes * 60_000).toISOString();
 
     const out: AppendInput[] = [];
@@ -51,6 +80,18 @@ export function createRoutingInterceptor(ctx: Ctx) {
           out.push(input);
           continue;
         }
+        const inv = await routeOf(orgId, p.kind, p.subkind, p.data);
+        if (inv?.route === 'ada') {
+          out.push(heldForAda(input, ev, p.subkind ?? p.kind, involvementDeadline()));
+          continue;
+        }
+        if (inv?.route === 'report') {
+          out.push(
+            input,
+            ...reportOnlyEvents(input, p.deskItemId, p.title, p.subkind ?? p.kind, inv.level, p),
+          );
+          continue;
+        }
         // A shift loop burns tokens while it runs (owner decision B1): its alert is never held.
         const loop = subkind === DESK_SUBKIND.loopBackoff;
         const urgent = p.blocking || p.pinned || p.kind !== 'alert' || loop;
@@ -60,6 +101,11 @@ export function createRoutingInterceptor(ctx: Ctx) {
       }
       if (ev.type === 'QuestionRaised') {
         const p = ev.payload;
+        const inv = await routeOf(orgId, 'question', p.subkind, p.data);
+        if (inv?.route === 'ada') {
+          out.push(heldForAda(input, ev, p.subkind ?? 'question', involvementDeadline()));
+          continue;
+        }
         // The DevOps engineer's working-branch question is a non-urgent item unless it holds back a commit: held for
         // the CEO's triage like other non-urgent items (it may answer from the ledger or pass it on).
         if (
@@ -77,4 +123,60 @@ export function createRoutingInterceptor(ctx: Ctx) {
     }
     return out;
   };
+}
+
+/** The same event with an involvement hold: off the owner's Desk, for Ada, even when it is blocking or pinned. */
+function heldForAda(input: AppendInput, ev: DomainEvent, matter: string, deadline: string): AppendInput {
+  const e = ev as Extract<DomainEvent, { type: 'DeskItemCreated' | 'QuestionRaised' }>;
+  return {
+    ...input,
+    event: { ...e, payload: { ...e.payload, triage: { deadline, involvement: matter } } } as DomainEvent,
+  } as AppendInput;
+}
+
+/** A report-only notice (GW2-07 section 3): the item is closed at once and the handling is recorded for the report. */
+function reportOnlyEvents(
+  input: AppendInput,
+  deskItemId: string,
+  title: string,
+  matter: string,
+  level: 'hands_off' | 'check_ins' | 'hands_on',
+  p: { projectId?: string | undefined; cardId?: string | undefined },
+): AppendInput[] {
+  const orgId = input.scope.orgId as string;
+  const scope = p.projectId ? projectScope(orgId, p.projectId) : input.scope;
+  return [
+    {
+      streamId: streamId.desk(deskItemId),
+      event: {
+        type: 'DeskItemResolved',
+        payload: { deskItemId, resolution: 'dismissed', note: 'Handled by the team', by: systemBy },
+      },
+      actor: actorOf(systemBy),
+      scope,
+    },
+    {
+      streamId: streamId.ceo(orgId),
+      event: {
+        type: 'InvolvementDecisionTaken',
+        payload: {
+          decisionId: randomUUID(),
+          orgId,
+          ...(p.projectId ? { projectId: p.projectId } : {}),
+          ...(p.cardId ? { cardId: p.cardId } : {}),
+          section: 'handled',
+          matter: `section3:${matter}`.slice(0, 80),
+          basis: 'level',
+          level,
+          what: title.slice(0, 300),
+          why: 'The team handled this; at your involvement level it is reported, not asked.',
+          subject: { kind: 'desk_item', id: deskItemId, label: title.slice(0, 300) },
+          deskItemId,
+          reversible: false,
+        },
+      },
+      actor: actorOf(systemBy),
+      scope: input.scope,
+    },
+  ];
 }

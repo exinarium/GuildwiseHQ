@@ -8,8 +8,8 @@ import {
   type DeskActor,
   deskMode,
   effectiveSwitch,
+  involvementReservedKey,
   NEEDS_SPLIT_QUESTION_SUBKIND,
-  reservedKeyOfDesk,
   streamId,
   TESTER_LOOP_OPTIONS,
   WORKING_BRANCH_SUBKIND,
@@ -174,10 +174,10 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
       ...base,
       deskMode: foreignOwner
         ? 'recommend'
-        : branchDelegated && tableMode === 'recommend'
+        : (branchDelegated || (!!item.held_for && item.triage === 'pending')) && tableMode === 'recommend'
           ? 'decide'
           : tableMode,
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       // A loop, a park or a stop-loss is released from what the card shows (its thread, handoffs, usage), not from a cited
       // ledger entry: the CEO acts on it without one (owner decision, 22 Oct).
       needsEvidence: !branchDelegated && !LOOP_RELEASE_SUBKINDS.includes(item.subkind),
@@ -348,7 +348,9 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
-    if (p.do !== 'annotate' && (item.kind !== 'alert' || item.blocking || item.pinned))
+    // An item held for the involvement level may be a blocking or pinned alert (a CI block, a conflict): Ada decides it.
+    const heldForAda = !!item.held_for && item.triage === 'pending';
+    if (p.do !== 'annotate' && !heldForAda && (item.kind !== 'alert' || item.blocking || item.pinned))
       return { ...base, refuse: 'only plain alerts can be dismissed or merged; this one needs the owner' };
     if (p.do === 'merge') {
       if (item.triage !== 'pending') return { ...base, refuse: 'only held items can be merged' };
@@ -358,9 +360,17 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     }
     return {
       ...base,
-      deskMode: deskMode(env.ceo.policy, item.kind, item.subkind),
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      deskMode: heldForAda ? 'decide' : deskMode(env.ceo.policy, item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       data: { item },
+      ...(heldForAda
+        ? {
+            involvement: {
+              matter: `section3:${item.subkind ?? item.kind}`.slice(0, 80),
+              basis: 'level' as const,
+            },
+          }
+        : {}),
     };
   },
   async execute(env, p, pr) {
@@ -427,13 +437,22 @@ const resolveNotice: ActionDef<z.infer<typeof ResolveP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
-    if (item.kind !== 'alert' || item.blocking)
+    const heldForAda = !!item.held_for && item.triage === 'pending';
+    if (item.kind !== 'alert' || (item.blocking && !heldForAda))
       return { ...base, refuse: 'only non-blocking alerts can be acknowledged' };
     return {
       ...base,
-      deskMode: deskMode(env.ceo.policy, item.kind, item.subkind),
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      deskMode: heldForAda ? 'decide' : deskMode(env.ceo.policy, item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       data: { item },
+      ...(heldForAda
+        ? {
+            involvement: {
+              matter: `section3:${item.subkind ?? item.kind}`.slice(0, 80),
+              basis: 'level' as const,
+            },
+          }
+        : {}),
     };
   },
   async execute(env, p, pr) {
