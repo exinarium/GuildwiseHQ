@@ -16,7 +16,8 @@ import { withdrawSizeExceptionOnClose } from './size-exception.ts';
 
 /**
  * PR-only review. The owner marks a project repository PR-only: its open pull requests are recorded for review (state
- * `not_reviewed`) and no card is built for them. The pull requests come from a workstation that holds the clone and
+ * `not_reviewed`) and no card is built for them. Pull requests that cards open are recorded too (an advisory second
+ * opinion next to the card's own review); the size check keeps them out of its stacks. The pull requests come from a workstation that holds the clone and
  * lists them with its own git host login (`repo.list_prs`); the server never holds a forge credential.
  */
 
@@ -181,8 +182,8 @@ export async function pollPrOnlyRepos(ctx: Ctx): Promise<void> {
 /**
  * `command.result` of `repo.list_prs`. In one transaction: drops an answer that a newer request replaced, stores the
  * poll status, and, only while the repository is still PR-only, records each pull request opened since PR-only was
- * turned on whose head is not a card branch of the project (`not_reviewed`). A complete list closes recorded pull
- * requests that are no longer open.
+ * turned on (`not_reviewed`), card pull requests included: their review is an advisory second opinion next to the
+ * card's own Review stage, which it never changes. A complete list closes recorded pull requests that are no longer open.
  */
 export async function applyPrListResult(
   ctx: Ctx,
@@ -241,13 +242,6 @@ export async function applyPrListResult(
       return;
     }
     const since = new Date(repo.pr_only_since).getTime();
-    const cardBranches = new Set(
-      (
-        await rows(tx, 'SELECT branch_name FROM cards WHERE project_id=$1 AND branch_name IS NOT NULL', [
-          projectId,
-        ])
-      ).map((c) => c.branch_name as string),
-    );
     const known = new Map(
       (
         await rows(
@@ -277,7 +271,6 @@ export async function applyPrListResult(
         continue;
       }
       if (new Date(c.createdAt).getTime() < since) continue;
-      if (cardBranches.has(c.head)) continue;
       events.push({
         streamId: streamId.project(projectId),
         event: {
