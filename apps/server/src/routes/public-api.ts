@@ -1,4 +1,4 @@
-import { CreateOrgApiKeyRequestSchema, effectiveScopes, operatorName } from '@aom/shared';
+import { CreateBacklogItemRequest, CreateOrgApiKeyRequestSchema, effectiveScopes, operatorName } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
@@ -11,8 +11,14 @@ import {
   orgApiKeyAudit,
   revokeOrgApiKey,
 } from '../commands/org-keys.ts';
+import {
+  addBacklogItemAsKey,
+  answerDeskAsKey,
+  commentAsKey,
+  dismissDeskAsKey,
+  resolveDeskAsKey,
+} from '../commands/org-key-actions.ts';
 import type { Ctx } from '../context.ts';
-import { one } from '../db/sql.ts';
 import { typed } from './util.ts';
 
 const IdParams = z.object({ id: z.string().uuid() });
@@ -85,7 +91,91 @@ export function publicApiRoutes(ctx: Ctx) {
         limits: { read: { perMinute: 120 }, write: { perMinute: 30, perHour: 500 } },
       };
     });
+
+    const CardParams = z.object({ card: z.string().min(1).max(100) });
+    const ItemParams = z.object({ itemId: z.string().uuid() });
+    const ProjectParams = z.object({ projectId: z.string().uuid() });
+
+    app.post(
+      '/api/v1/cards/:card/comments',
+      { schema: { params: CardParams, body: z.object({ body: z.string().min(1).max(20000) }).strict() } },
+      async (req, reply) => {
+        const key = await authenticateOrgKey(ctx, req, reply, {
+          operation: 'card.comment',
+          scope: 'cards:comment',
+          rateClass: 'write',
+        });
+        const out = await commentAsKey(ctx, key, req.params.card, req.body.body);
+        reply.code(201);
+        return { id: out.messageId, cardId: out.cardId };
+      },
+    );
+
+    app.post(
+      '/api/v1/projects/:projectId/backlog',
+      { schema: { params: ProjectParams, body: CreateBacklogItemRequest.strict() } },
+      async (req, reply) => {
+        const key = await authenticateOrgKey(ctx, req, reply, {
+          operation: 'backlog.add',
+          scope: 'backlog:write',
+          rateClass: 'write',
+        });
+        const item = await addBacklogItemAsKey(ctx, key, req.params.projectId, req.body);
+        reply.code(201);
+        return item;
+      },
+    );
+
+    const deskOp = (operation: string) => ({
+      operation,
+      scope: 'desk:answer:environment' as const,
+      rateClass: 'write' as const,
+    });
+
+    app.post(
+      '/api/v1/desk/:itemId/answer',
+      {
+        schema: {
+          params: ItemParams,
+          body: z
+            .object({ answer: z.string().min(1).max(20000), optionId: z.string().min(1).max(200).optional() })
+            .strict(),
+        },
+      },
+      async (req, reply) => {
+        const key = await authenticateOrgKey(ctx, req, reply, deskOp('desk.answer'));
+        return answerDeskAsKey(ctx, key, req.params.itemId, req.body);
+      },
+    );
+
+    app.post(
+      '/api/v1/desk/:itemId/resolve',
+      {
+        schema: {
+          params: ItemParams,
+          body: z
+            .object({
+              resolution: z.enum(['approved', 'rejected', 'acknowledged']),
+              note: z.string().max(2000).optional(),
+            })
+            .strict(),
+        },
+      },
+      async (req, reply) => {
+        const key = await authenticateOrgKey(ctx, req, reply, deskOp('desk.resolve'));
+        await resolveDeskAsKey(ctx, key, req.params.itemId, req.body);
+        return { ok: true };
+      },
+    );
+
+    app.post(
+      '/api/v1/desk/:itemId/dismiss',
+      { schema: { params: ItemParams, body: z.object({ note: z.string().max(2000).optional() }).strict() } },
+      async (req, reply) => {
+        const key = await authenticateOrgKey(ctx, req, reply, deskOp('desk.dismiss'));
+        await dismissDeskAsKey(ctx, key, req.params.itemId, req.body.note);
+        return { ok: true };
+      },
+    );
   };
 }
-
-void one;
