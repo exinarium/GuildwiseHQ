@@ -1,8 +1,20 @@
-import { CreateBacklogItemRequest, CreateOrgApiKeyRequestSchema, effectiveScopes, operatorName } from '@aom/shared';
+import {
+  CreateBacklogItemRequest,
+  CreateOrgApiKeyRequestSchema,
+  effectiveScopes,
+  operatorName,
+} from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
 import { requireStepUp } from '../auth/step-up.ts';
+import {
+  addBacklogItemAsKey,
+  answerDeskAsKey,
+  commentAsKey,
+  dismissDeskAsKey,
+  resolveDeskAsKey,
+} from '../commands/org-key-actions.ts';
 import {
   authenticateOrgKey,
   createOrgApiKey,
@@ -11,13 +23,6 @@ import {
   orgApiKeyAudit,
   revokeOrgApiKey,
 } from '../commands/org-keys.ts';
-import {
-  addBacklogItemAsKey,
-  answerDeskAsKey,
-  commentAsKey,
-  dismissDeskAsKey,
-  resolveDeskAsKey,
-} from '../commands/org-key-actions.ts';
 import type { Ctx } from '../context.ts';
 import { typed } from './util.ts';
 

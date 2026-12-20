@@ -13,10 +13,10 @@ import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { HttpError, notFound } from '../errors.ts';
+import { dismissOnlyCloses } from '../queries/desk.ts';
 import { addBacklogItemIn } from './backlog.ts';
 import { cardMessage } from './common.ts';
 import { answerDeskItem, dismissDeskItem, resolveDeskItem } from './desk.ts';
-import { dismissOnlyCloses } from '../queries/desk.ts';
 import { assertKeyProject, type OrgKeyAuth } from './org-keys.ts';
 
 /**

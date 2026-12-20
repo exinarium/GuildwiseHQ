@@ -15,12 +15,12 @@ import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server';
+import { assertNotOperator } from '../auth/operator.ts';
 import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { createSession } from '../auth/sessions.ts';
 import { checkAssertion } from '../auth/webauthn-assertion.ts';
 import type { Ctx } from '../context.ts';
-import { assertNotOperator } from '../auth/operator.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';

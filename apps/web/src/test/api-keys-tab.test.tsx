@@ -40,7 +40,10 @@ function stub() {
       let out: unknown = {};
       if (url === '/api/org/api-keys' && method === 'GET') out = { keys };
       else if (url === '/api/org/api-keys' && method === 'POST') {
-        const created = key({ id: '0192f3a0-0000-7000-8000-0000000000k2'.replace('k', '0'), name: body.name });
+        const created = key({
+          id: '0192f3a0-0000-7000-8000-0000000000k2'.replace('k', '0'),
+          name: body.name,
+        });
         keys = [...keys, created];
         return new Response(JSON.stringify({ key: created, secret: SECRET }), { status: 201 });
       } else if (url.endsWith('/revoke')) {
@@ -98,7 +101,14 @@ describe('the API keys tab', () => {
       scopes: ['board:read'],
       projectIds: [PROJECT],
     });
-    expect(JSON.stringify(qc.getQueryCache().getAll().map((q) => q.state.data))).not.toContain(SECRET);
+    expect(
+      JSON.stringify(
+        qc
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain(SECRET);
     await user.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByTestId('new-key-secret')).toBeNull());
     expect(document.body.textContent).not.toContain(SECRET);

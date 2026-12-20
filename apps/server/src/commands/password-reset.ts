@@ -1,13 +1,13 @@
 import { type PasswordResetLinkState, streamId } from '@aom/shared';
 import { screenAddress } from '../auth/address-policy.ts';
 import { clearLoginLock, recordFailedSignIn } from '../auth/login-guard.ts';
+import { assertNotOperator } from '../auth/operator.ts';
 import { hashPassword } from '../auth/password.ts';
 import { sendPasswordChangedMail } from '../auth/security-mail.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { hasTwoFactor, verifySecondFactor } from '../auth/two-factor.ts';
 import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import type { Ctx } from '../context.ts';
-import { assertNotOperator } from '../auth/operator.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { afterCommit, withAppendTx } from '../db/tx.ts';

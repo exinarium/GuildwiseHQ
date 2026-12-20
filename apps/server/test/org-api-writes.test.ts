@@ -62,16 +62,19 @@ describe('key-authenticated writes', () => {
     expect(operator).toBeTruthy();
     expect(operator).not.toBe(w.owner.id);
     const ev = (
-      await q(`SELECT actor_kind, actor_id FROM events WHERE type='ThreadMessagePosted' AND payload->>'messageId'=$1`, [
-        r.body.id,
-      ])
+      await q(
+        `SELECT actor_kind, actor_id FROM events WHERE type='ThreadMessagePosted' AND payload->>'messageId'=$1`,
+        [r.body.id],
+      )
     )[0];
     expect(ev?.actor_id).toBe(operator);
     const msg = (await q('SELECT author_user_id FROM thread_messages WHERE id=$1', [r.body.id]))[0];
     expect(msg?.author_user_id).toBe(operator);
     const audit = await ok(w.t.req('GET', `/api/org/api-keys/${key.id}/audit`, { cookie: w.owner.cookie }));
     expect(audit.entries.map((e: any) => e.what)).toContain('POST /api/v1/cards/:card/comments');
-    expect(audit.entries.every((e: any) => e.actor === `api-key:${key.name}` || e.actor !== w.owner.id)).toBe(true);
+    expect(audit.entries.every((e: any) => e.actor === `api-key:${key.name}` || e.actor !== w.owner.id)).toBe(
+      true,
+    );
   });
 
   it('adds a backlog item as the operator and refuses a key without backlog:write', async () => {
@@ -84,7 +87,11 @@ describe('key-authenticated writes', () => {
     expect(r.status).toBe(201);
     const operator = (await q('SELECT operator_user_id FROM org_api_keys WHERE id=$1', [key.id]))[0]
       ?.operator_user_id as string;
-    const ev = (await q(`SELECT actor_id FROM events WHERE type='BacklogItemAdded' AND stream_id LIKE $1`, [`%${r.body.id}`]))[0];
+    const ev = (
+      await q(`SELECT actor_id FROM events WHERE type='BacklogItemAdded' AND stream_id LIKE $1`, [
+        `%${r.body.id}`,
+      ])
+    )[0];
     expect(ev?.actor_id).toBe(operator);
     const other = await api(secret, 'POST', `/api/v1/projects/${randomUUID()}/backlog`, { title: 'x' });
     expect(other.status).toBe(404);
@@ -113,7 +120,9 @@ describe('key-authenticated writes', () => {
       expect(r.body.error.code).toBe('never_by_key');
     }
 
-    const okEnv = await api(env.secret, 'POST', `/api/v1/desk/${environment.id}/answer`, { answer: 'restarted' });
+    const okEnv = await api(env.secret, 'POST', `/api/v1/desk/${environment.id}/answer`, {
+      answer: 'restarted',
+    });
     expect(okEnv.status).toBe(200);
     const okAll = await api(all.secret, 'POST', `/api/v1/desk/${plain.id}/answer`, { answer: 'go ahead' });
     expect(okAll.status).toBe(200);
@@ -123,7 +132,9 @@ describe('key-authenticated writes', () => {
 
   it('a desk item outside the key is a 404, and a key cannot send a passkey', async () => {
     const all = await mint(['desk:answer:all']);
-    expect((await api(all.secret, 'POST', `/api/v1/desk/${randomUUID()}/answer`, { answer: 'x' })).status).toBe(404);
+    expect(
+      (await api(all.secret, 'POST', `/api/v1/desk/${randomUUID()}/answer`, { answer: 'x' })).status,
+    ).toBe(404);
     const item = await deskItem('question', null);
     const r = await api(all.secret, 'POST', `/api/v1/desk/${item.id}/resolve`, {
       resolution: 'approved',
@@ -148,7 +159,8 @@ describe('key-authenticated writes', () => {
       const r = await w.t.req(method, url, {
         cookie: m.cookie,
         headers: h,
-body: method === 'POST' ? { name: 'm', scopes: ['board:read'], projectIds: [w.projectId] } : undefined,
+        body:
+          method === 'POST' ? { name: 'm', scopes: ['board:read'], projectIds: [w.projectId] } : undefined,
       });
       expect(r.status).toBe(403);
     }
@@ -194,13 +206,24 @@ body: method === 'POST' ? { name: 'm', scopes: ['board:read'], projectIds: [w.pr
       () => beginEnrollment(ctx, s.user),
       () => createPairing(ctx, s),
       () => acceptInvitationExisting(ctx, s, 'x', {}),
-      () => addSubscription(ctx, opId, { endpoint: 'https://push.invalid/x', p256dh: 'a', auth: 'b', label: 'x' }),
+      () =>
+        addSubscription(ctx, opId, {
+          endpoint: 'https://push.invalid/x',
+          p256dh: 'a',
+          auth: 'b',
+          label: 'x',
+        }),
       () => createSession(ctx, opId, { ip: '127.0.0.1', userAgent: 'test' }, 'password'),
     ];
-    for (const c of calls) await expect(c()).rejects.toMatchObject({ status: expect.toSatisfy((n: number) => n === 401 || n === 403) });
+    for (const c of calls)
+      await expect(c()).rejects.toMatchObject({
+        status: expect.toSatisfy((n: number) => n === 401 || n === 403),
+      });
     const before = (await q('SELECT count(*)::int AS n FROM password_resets WHERE user_id=$1', [opId]))[0]?.n;
     await requestPasswordReset(ctx, s.user.email, '127.0.0.1');
-    expect((await q('SELECT count(*)::int AS n FROM password_resets WHERE user_id=$1', [opId]))[0]?.n).toBe(before);
+    expect((await q('SELECT count(*)::int AS n FROM password_resets WHERE user_id=$1', [opId]))[0]?.n).toBe(
+      before,
+    );
   });
 
   it('never writes the secret to the database, the events, the audit rows or the logs', async () => {

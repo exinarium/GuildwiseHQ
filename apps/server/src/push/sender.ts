@@ -128,7 +128,10 @@ export async function sendToUser(
   if (!ctx.config.push.enabled || !publicKey || !privateKey || !subject) return { sent: 0, failed: 0 };
   const subs = await subscriptionsOf(ctx, userId, opts.subscriptionId);
   // An API key's operator user is never pushed to (it has no device).
-  if (subs.length > 0 && (await one(ctx.pool, `SELECT 1 FROM users WHERE id=$1 AND kind='operator'`, [userId])))
+  if (
+    subs.length > 0 &&
+    (await one(ctx.pool, `SELECT 1 FROM users WHERE id=$1 AND kind='operator'`, [userId]))
+  )
     return { sent: 0, failed: 0 };
   let sent = 0;
   let failed = 0;

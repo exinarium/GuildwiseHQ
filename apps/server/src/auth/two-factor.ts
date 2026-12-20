@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { streamId } from '@aom/shared';
 import type { Ctx } from '../context.ts';
-import { assertNotOperatorId } from './operator.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict } from '../errors.ts';
 import { secondFactorFailedMail } from '../mail/templates.ts';
 import { enforceLoginGuard, recordFailedSignIn } from './login-guard.ts';
+import { assertNotOperatorId } from './operator.ts';
 import { claimSecurityNotice, sendSecurityMail } from './security-mail.ts';
 import { hasEnvTwoFactorKey, legacyTwoFactorRefused, securitySetting } from './security-settings.ts';
 import { generateTotpSecret, otpauthUri, totpStep, verifyTotp } from './totp.ts';
