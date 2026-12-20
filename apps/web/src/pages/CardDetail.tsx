@@ -1136,6 +1136,8 @@ function ThreadPanel({
                   <Avatar name={m.authorName} size={16} />
                 ))}
               <span className="font-medium">{m.authorName ?? m.authorKind}</span>
+              {/* An API key's operator user is named "<key> (API key)": mark it, it is never a person. */}
+              {m.authorName?.endsWith(' (API key)') && <Badge data-testid="operator-badge">API key</Badge>}
               <Badge>{m.kind}</Badge>
               <span>{formatDateTime(m.createdAt)}</span>
             </div>
