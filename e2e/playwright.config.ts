@@ -30,6 +30,7 @@ const OUTSIDE_SHIFT: { name: string; reason: string }[] = [
 const config = defineConfig({
   metadata: {
     stack: { database: DB_NAME, baseUrl: BASE_URL },
+    dockerProjects: DOCKER_PROJECTS,
     ...(NO_DOCKER ? { excludedProjects: OUTSIDE_SHIFT } : {}),
   },
   outputDir: `${RESULTS_DIR}/test-results`,

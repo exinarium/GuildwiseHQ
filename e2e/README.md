@@ -47,6 +47,9 @@ anyone: when a check fails, step 10 says whom to ask for what.
    `full:shift` sets `AOM_E2E_NO_DOCKER=1`, which leaves the Docker projects and `storage-vault` out and lists them
    in the report as "not run here". Baseline outside the sandbox at `caa6a44f`: 154 passed, 5 failed, 19 skipped, 201 did not run, 13.2 min
    (that includes the Docker projects).
+   - **Suite and regression cards.** The runner runs the whole suite itself as a job, in batches, outside the sandbox
+     (Docker projects included when the computer has Docker; otherwise they are listed as "not run: no Docker"). The
+     tester reads the results in `$AOM_SUITE_RESULTS` (`summary.json`, `tests.json`) and does not rerun the suite.
    - **6a. Projects outside the sandbox.** (Docker projects and `storage-vault`.) `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me the pnpm -C e2e summary output"`.
      Record DevOps's counts as a separate line in your report. Do not wait for the answer; finish the rest first.
 7. **Regression subset:** `aom-env --timeout 20 -- pnpm -C e2e regression -- --project=<name> [--project=<name>]`. Dependencies
@@ -57,6 +60,7 @@ anyone: when a check fails, step 10 says whom to ask for what.
    `$AOM_E2E_DIR/runner*.out.log`. `$TMPDIR` is emptied at shift end: attach what must be kept.
 9. **Report.** `pnpm -C e2e summary` prints `passed N, failed N, skipped N, did not run N, flaky N, duration N min`, the
    failed titles, the did-not-run count per project and the "not run here" lines. Paste it with DevOps's Docker result.
+   On a suite or regression card, report from `$AOM_SUITE_RESULTS` instead: the job already ran the suite.
    Known failures that also occur outside the sandbox (ceo-chat "Archive all", devops AC4, release-docs-prep AC2/AC9,
    business-card-types Software view) are reported as failures. Never skip or change a spec to make a run green.
    - **Storage vault test in a tester shift.** `storage-vault.spec.ts` (the vault folder of Storage connections) needs its
