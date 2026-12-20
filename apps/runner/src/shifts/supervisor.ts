@@ -337,8 +337,10 @@ import {
   holdAgentTmp,
   type Sandbox,
   sandboxEnv,
+  sandboxFor,
 } from '../sandbox/sandbox.ts';
 import { DEFAULT_SCRATCH_POLICY, describePrune, pruneScratch } from '../sandbox/scratch.ts';
+import { cleanScratchGit, type ScratchGitEntry } from '../sandbox/scratch-git.ts';
 import {
   allowedServices,
   decideCheckServices,
@@ -494,6 +496,8 @@ export interface ShiftTransport {
 }
 
 export interface SupervisorDeps {
+  /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
+  onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
   /**
    * UAT 1.10.0 finding 3: a DevOps shift asks for approval (`aom devops-approval`); the runner checks whether a switch of
    * this workstation that is off explains it, to show that on Approvals on this computer.
@@ -1398,6 +1402,58 @@ export class ShiftSupervisor {
     }
   }
 
+  private readonly scratchGitAlerts = new Map<string, string>();
+
+  /** Another shift of `agentId` runs, or is persisted and about to be resumed (not counting `shiftId`). */
+  private otherShiftOfAgent(agentId: string, shiftId: string): boolean {
+    for (const a of this.active.values())
+      if (a.msg.agent.agentId === agentId && a.msg.shiftId !== shiftId) return true;
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.deps.paths.activeShifts).filter((f) => f.endsWith('.json'));
+    } catch {
+      return false;
+    }
+    for (const f of files) {
+      try {
+        const rec = JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift;
+        if (rec.msg.agent.agentId === agentId && rec.msg.shiftId !== shiftId) return true;
+      } catch {
+        // unreadable: resumePersisted discards it
+      }
+    }
+    return false;
+  }
+
+  private cleanScratchGitAtStart(msg: ShiftStartMsg, scratch: string): void {
+    const agentId = msg.agent.agentId;
+    cleanScratchGit({
+      agentId,
+      shiftId: msg.shiftId,
+      scratch,
+      otherShiftOfAgent: () => this.otherShiftOfAgent(agentId, msg.shiftId),
+      log: this.log,
+      onRealContent: (agent, path, entries: ScratchGitEntry[]) => {
+        const list = entries.map((e) => `${e.path} (${e.size} bytes)`).join(', ');
+        const key = `${agent}\0${path}`;
+        if (this.scratchGitAlerts.get(key) === list) return;
+        this.scratchGitAlerts.set(key, list);
+        this.log.warn(
+          `scratch .git of agent ${agent} holds real content and was left alone: ${path}: ${list}`,
+        );
+        try {
+          this.deps.onScratchGitContent?.(
+            agent,
+            path,
+            `Agent ${agent}: ${path} holds real content (${list}); left alone, it may stop the agent's shifts. Move or delete it.`,
+          );
+        } catch (err) {
+          this.log.warn(`could not raise the scratch .git alert: ${String(err)}`);
+        }
+      },
+    });
+  }
+
   /** GWP-158: agent ids of every shift in progress (preparing included): the devops/ sweep leaves them alone. */
   activeAgentIds(): Set<string> {
     return new Set([...this.active.values()].map((s) => s.msg.agent.agentId));
@@ -1916,14 +1972,14 @@ export class ShiftSupervisor {
       if (appIdentity) identity = appIdentity;
     }
     s.identity = identity;
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      identity,
-      accountKey === 'main' ? undefined : accountKey,
-      { log: this.log },
-    );
+    const acct = accountKey === 'main' ? undefined : accountKey;
+    // a leftover scrub stub `.git` in scratch would stop every Bash call of the shift: removed before the box is built
+    // (and before ensureSandbox, which would otherwise move it aside without asking whether another shift uses it)
+    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct).scratch);
+    const sandbox = await ensureSandbox(paths, msg.agent.agentId, msg.agent.name, identity, acct, {
+      log: this.log,
+      keepScratchGit: true,
+    });
     s.sandbox = sandbox;
     // The DevOps engineer's directory carries a marker, so an unpair can clear it (see unpaired.ts).
     if (msg.agent.isDevops)
