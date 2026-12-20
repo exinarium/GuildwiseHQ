@@ -42,6 +42,7 @@ import { RepoSyncLine } from '../components/RepoSync.tsx';
 import { ReviewSettingsPanel } from '../components/ReviewSettingsPanel.tsx';
 import { Reword } from '../components/Reword.tsx';
 import { SecondReviewerPanel } from '../components/SecondReviewerPanel.tsx';
+import { SuiteRunsPanel } from '../components/SuiteRunsPanel.tsx';
 import { TestServicesPanel } from '../components/TestServicesPanel.tsx';
 import { UsageLimitBanner } from '../components/UsageLimitBanner.tsx';
 import {
@@ -545,6 +546,7 @@ export function ProjectSettings() {
             canChange={project.myRole === 'owner' || canConvert}
             repos={activeRepos}
           />
+          <SuiteRunsPanel projectId={id} />
         </div>
       )}
       {project && repoUi && (

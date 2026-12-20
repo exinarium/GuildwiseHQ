@@ -2,13 +2,20 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   changedLinesFromNumstat,
+  INTENT_LIMITS,
+  normaliseKind,
   normaliseSeverity,
   type PrReviewFailureCode,
   type PrReviewFinding,
   type PrReviewRunPayload,
   type PrReviewRunResult,
+  parseCriteriaFromMarkdown,
+  ReviewerCriterionSchema,
+  ReviewerFileSchema,
+  ReviewerLeanerSchema,
   ReviewerOutputSchema,
   ReviewerRunSpecSchema,
+  ReviewerTestSchema,
   type Usage,
 } from '@aom/shared';
 import type { RuntimeAdapter, RuntimeSession } from '../adapters/types.ts';
@@ -16,7 +23,16 @@ import { readSession } from '../delegate/delegate.ts';
 import { git } from '../git/git.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { cleanAgentTmp, sandboxEnv, sandboxFor, wipeAgent } from '../sandbox/sandbox.ts';
-import { REVIEW_JSON_MARKER, renderReviewerInstructions, renderReviewerPrompt } from './instructions.ts';
+import { buildAssessment } from './assessment.ts';
+import {
+  type GuideFile,
+  type GuideSource,
+  type PrBodySource,
+  type PromptWorkItem,
+  REVIEW_JSON_MARKER,
+  renderReviewerInstructions,
+  renderReviewerPrompt,
+} from './instructions.ts';
 import { ReviewCheckoutError, ReviewHeadMovedError, SymlinkNeutralisationError } from './review-checkout.ts';
 import { type ReviewerRefusal, type ReviewerRun, reviewerPermissions } from './reviewer-sandbox.ts';
 
@@ -36,12 +52,24 @@ export interface PrReviewRunDeps {
   diff?: (run: ReviewerRun) => Promise<string>;
   /** `git diff --numstat` of the same range; production runs git in the checkout. Used for the findings cap. */
   numstat?: (run: ReviewerRun) => Promise<string>;
+  /** The pull request description and its first same-repository closing issue (production: `Forge.changeIntent`). Never throws past the run: a failure reads as "not available". */
+  intent?: (payload: PrReviewRunPayload) => Promise<FetchedIntent>;
+  /** The repository's CLAUDE.md or CONTRIBUTING.md at the base commit; production reads it with git in the checkout. */
+  guide?: (run: ReviewerRun) => Promise<GuideSource>;
+  /** The paths the change touches; production runs `git diff --name-only` in the checkout. */
+  changedPaths?: (run: ReviewerRun) => Promise<string[]>;
   now?: () => number;
   log?: (line: string) => void;
   /** How long a timed-out run waits for its own cleanup before it answers anyway (default 3 s). */
   graceMs?: number;
   /** Aborted when the server cancels the run (its partner timed out or failed): the run stops and answers `cancelled`. */
   signal?: AbortSignal;
+}
+
+/** What the runner fetched about the pull request's intent. */
+export interface FetchedIntent {
+  prBody: PrBodySource;
+  issue?: { title: string; body: string } | null;
 }
 
 /** Added and context lines of the new file, per path: the lines a review comment can be attached to. */
@@ -95,22 +123,80 @@ export function parseReviewerOutput(
   }
 }
 
-/** Unknown or missing severities become `low` and more than 50 findings are cut to the first 50, instead of losing the review. */
+/**
+ * Lenient preparation of the reviewer's JSON, so a small slip never loses the review: unknown or missing severities become
+ * `low`, missing or unknown kinds `defect`, more than 50 findings are cut to the first 50, and each optional section
+ * (`criteria`, `files`, `leaner`, `tests`) that does not validate is dropped on its own while the findings are kept.
+ */
 function prepareOutput(raw: unknown, log?: (line: string) => void): unknown {
   if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { findings?: unknown }).findings)) return raw;
-  const o = raw as { findings: unknown[] };
+  const o = raw as Record<string, unknown> & { findings: unknown[] };
   let coerced = 0;
+  let kinds = 0;
   const findings = o.findings.map((f) => {
     if (!f || typeof f !== 'object') return f;
     const sev = (f as { severity?: unknown }).severity;
     const next = normaliseSeverity(sev);
     if (sev !== next) coerced++;
-    return { ...f, severity: next };
+    const kind = (f as { kind?: unknown }).kind;
+    const k = normaliseKind(kind);
+    if (kind !== k) kinds++;
+    return { ...f, severity: next, kind: k };
   });
   if (coerced > 0)
     log?.(`pr review: ${coerced} finding severities were not high/medium/low and were normalised`);
+  if (kinds > 0) log?.(`pr review: ${kinds} finding kinds were missing or unknown and were read as defect`);
   if (findings.length > 50) log?.(`pr review: ${findings.length - 50} findings past the first 50 were cut`);
-  return { ...o, findings: findings.slice(0, 50) };
+  const out: Record<string, unknown> = { summary: o.summary, findings: findings.slice(0, 50) };
+  const section = (name: string, check: (v: unknown) => unknown | undefined) => {
+    if (o[name] === undefined) return;
+    const v = check(o[name]);
+    if (v === undefined) log?.(`pr review: the ${name} section was not valid and was dropped`);
+    else out[name] = v;
+  };
+  const list =
+    (schema: { safeParse: (v: unknown) => { success: boolean; data?: unknown } }, max: number) =>
+    (v: unknown) => {
+      if (!Array.isArray(v)) return undefined;
+      const items = v.slice(0, max).map((x) => schema.safeParse(x));
+      return items.every((i) => i.success) ? items.map((i) => i.data) : undefined;
+    };
+  section('criteria', (v) =>
+    list(
+      ReviewerCriterionSchema,
+      30,
+    )(
+      Array.isArray(v)
+        ? v.map((c) =>
+            c && typeof c === 'object'
+              ? { ...c, status: criterionStatus((c as { status?: unknown }).status) }
+              : c,
+          )
+        : v,
+    ),
+  );
+  section('files', list(ReviewerFileSchema, 300));
+  section('tests', list(ReviewerTestSchema, 20));
+  section('leaner', (v) => {
+    if (v === null) return null;
+    const r = ReviewerLeanerSchema.safeParse(v);
+    return r.success ? r.data : undefined;
+  });
+  return out;
+}
+
+/** `met`; `not met`, `not_met`, `unmet` → `not_met`; anything else `unclear`. */
+function criterionStatus(v: unknown): 'met' | 'not_met' | 'unclear' {
+  const s =
+    typeof v === 'string'
+      ? v
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, '_')
+      : '';
+  if (s === 'met') return 'met';
+  if (s === 'not_met' || s === 'unmet') return 'not_met';
+  return 'unclear';
 }
 
 const fail = (
@@ -230,6 +316,31 @@ export async function runPrReview(
     await mkdir(run.sandbox.scratch, { recursive: true });
     await writeFile(diffPath, diffText);
 
+    // 3b. what the change is meant to do: never fails the run (a source that cannot be read says so in the prompt)
+    let fetched: FetchedIntent = { prBody: { state: 'unavailable' }, issue: null };
+    if (payload.prBody !== undefined)
+      fetched = {
+        prBody: payload.prBody.trim() ? { state: 'present', text: payload.prBody } : { state: 'empty' },
+      };
+    else if (deps.intent)
+      fetched = await deps.intent(payload).catch((err): FetchedIntent => {
+        deps.log?.(`pr review ${payload.runId}: could not read the pull request description: ${msg(err)}`);
+        return { prBody: { state: 'unavailable' }, issue: null };
+      });
+    const workItem: PromptWorkItem | null = payload.workItem
+      ? payload.workItem
+      : fetched.issue
+        ? issueWorkItem(fetched.issue)
+        : null;
+    const guide = await (deps.guide ?? readGuide)(run).catch((err): GuideSource => {
+      deps.log?.(`pr review ${payload.runId}: could not read the repository guide: ${msg(err)}`);
+      return { file: null, reason: 'unreadable' };
+    });
+    const changedPaths = await (deps.changedPaths ?? gitChangedPaths)(run).catch((err): string[] => {
+      deps.log?.(`pr review ${payload.runId}: could not list the changed files: ${msg(err)}`);
+      return [...anchors.keys()];
+    });
+
     // 4. the model
     const gate = deps.adapter.accountGate?.('main');
     if (gate && gate.state !== 'ok')
@@ -255,6 +366,9 @@ export async function runPrReview(
         title: payload.title,
         changedFiles: anchors.size,
         neutralisedLinks: links,
+        prBody: fetched.prBody,
+        workItem,
+        guide,
       }),
       cwd: run.checkout,
       sandbox: run.sandbox,
@@ -306,6 +420,14 @@ export async function runPrReview(
       ...f,
       anchored: f.line !== null && (anchors.get(f.path)?.has(f.line) ?? false),
     }));
+    const assessment = buildAssessment(out, {
+      criteria: workItem?.criteria ?? [],
+      changedPaths,
+      hasDescription:
+        (fetched.prBody.state === 'present' && Boolean(fetched.prBody.text?.trim())) ||
+        Boolean(workItem?.description.trim()),
+      workItem: workItem?.source ?? null,
+    });
     return {
       outcome: 'completed',
       headSha: run.spec.headSha,
@@ -315,6 +437,7 @@ export async function runPrReview(
       findings,
       ...(changedLines !== undefined ? { changedLines } : {}),
       ...(usage ? { usage } : {}),
+      assessment,
     };
   };
 
@@ -387,4 +510,74 @@ async function gitNumstat(run: ReviewerRun): Promise<string> {
   const r = await git(run.checkout, ['diff', '--numstat', 'refs/review/base...HEAD']);
   if (r.exitCode !== 0) throw new Error(r.stderr.trim().slice(0, 200) || 'git diff --numstat failed');
   return r.stdout;
+}
+
+/** A linked issue as the reviewer's work item: its criteria are the items under an "Acceptance criteria" heading. */
+export function issueWorkItem(issue: { title: string; body: string }): PromptWorkItem {
+  const criteria = parseCriteriaFromMarkdown(issue.body);
+  const body = issue.body.replace(/\r\n?/g, '\n');
+  return {
+    source: 'issue',
+    title: issue.title.replace(/\s+/g, ' ').trim().slice(0, INTENT_LIMITS.workItemTitle),
+    description: body.slice(0, INTENT_LIMITS.workItemDescription),
+    criteria: criteria.items,
+    criteriaTotal: criteria.total,
+    truncated: body.length > INTENT_LIMITS.workItemDescription,
+  };
+}
+
+/** The guide files, in the order they are looked for. */
+export const GUIDE_FILES: readonly GuideFile[] = [
+  'CLAUDE.md',
+  'CONTRIBUTING.md',
+  '.github/CONTRIBUTING.md',
+  'docs/CONTRIBUTING.md',
+];
+
+/**
+ * The repository's guide as it is on the BASE commit (never the head: a pull request cannot rewrite the rules it is
+ * reviewed against). A symlink is skipped; a blob over 1 MB is not read.
+ */
+export async function readGuide(run: ReviewerRun): Promise<GuideSource> {
+  const ls = await git(run.checkout, ['ls-tree', 'refs/review/base', '--', ...GUIDE_FILES]);
+  if (ls.exitCode !== 0) throw new Error(ls.stderr.trim().slice(0, 200) || 'git ls-tree failed');
+  return pickGuide(ls.stdout, async (sha) => {
+    const size = await git(run.checkout, ['cat-file', '-s', sha]);
+    if (size.exitCode !== 0) throw new Error('git cat-file -s failed');
+    if (Number(size.stdout.trim()) > INTENT_LIMITS.guideBlobBytes) return null;
+    const blob = await git(run.checkout, ['cat-file', 'blob', sha]);
+    if (blob.exitCode !== 0) throw new Error('git cat-file blob failed');
+    return blob.stdout;
+  });
+}
+
+/** Picks the first guide file of `git ls-tree` output that is a regular file; `read` returns null when it is too large. */
+export async function pickGuide(
+  lsTree: string,
+  read: (sha: string) => Promise<string | null>,
+): Promise<GuideSource> {
+  const entries = new Map<string, { mode: string; type: string; sha: string }>();
+  for (const line of lsTree.split('\n')) {
+    const m = /^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/.exec(line);
+    if (m) entries.set(m[4] as string, { mode: m[1] as string, type: m[2] as string, sha: m[3] as string });
+  }
+  for (const file of GUIDE_FILES) {
+    const e = entries.get(file);
+    if (!e || e.type !== 'blob' || (e.mode !== '100644' && e.mode !== '100755')) continue;
+    const text = await read(e.sha);
+    if (text === null) return { file: null, reason: 'too_large' };
+    return { file, text };
+  }
+  return { file: null, reason: 'missing' };
+}
+
+/** The paths the change touches (at most 300). */
+async function gitChangedPaths(run: ReviewerRun): Promise<string[]> {
+  const r = await git(run.checkout, ['diff', '--name-only', '--no-renames', 'refs/review/base...HEAD']);
+  if (r.exitCode !== 0) throw new Error(r.stderr.trim().slice(0, 200) || 'git diff --name-only failed');
+  return r.stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .slice(0, 300);
 }

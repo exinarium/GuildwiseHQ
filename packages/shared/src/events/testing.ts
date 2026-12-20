@@ -284,4 +284,73 @@ export const testingEvents = [
     'RequirementGapKeptOpen',
     z.object({ cardId: Id, deskItemId: Id, keptBy: Id, note: z.string().max(2000).optional() }),
   ),
+  /** A suite card (full suite or regression) got a regression suite job: the runner runs the whole suite in batches. */
+  defineEvent(
+    'SuiteJobQueued',
+    z.object({
+      jobId: Id,
+      orgId: Id,
+      projectId: Id,
+      repoId: Id,
+      cardId: Id,
+      branch: z.string().max(255),
+      jobTimeoutMs: z.number().int().positive(),
+      queuedAt: z.string(),
+    }),
+  ),
+  /** The job was sent to a workstation as `suite.run` (first time or a resume). */
+  defineEvent(
+    'SuiteJobDispatched',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      cardId: Id,
+      workstationId: Id,
+      commandId: Id,
+      attempt: z.number().int().min(1),
+      deadlineAt: z.string(),
+      at: z.string(),
+    }),
+  ),
+  /** The runner started, planned, or began or finished a batch (dozens per job, never per test). */
+  defineEvent(
+    'SuiteJobProgress',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      phase: z.string().max(30),
+      progress: z.record(z.string(), z.unknown()),
+      deadlineAt: z.string().nullable(),
+      at: z.string(),
+    }),
+  ),
+  /** The job lost its runner (a restart or no answer): it is sent again with `resume`. */
+  defineEvent(
+    'SuiteJobRequeued',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      attempt: z.number().int().min(1),
+      reason: z.string().max(500),
+      at: z.string(),
+    }),
+  ),
+  /** The job ended. `verdict` is the server's own reading of the summary, never a bare claim of the runner. */
+  defineEvent(
+    'SuiteJobFinished',
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      cardId: Id,
+      status: z.enum(['done', 'timed_out', 'not_run', 'lost', 'cancelled']),
+      verdict: z.enum(['passed', 'failed', 'incomplete', 'no_suite']),
+      commit: z.string().max(64).nullable(),
+      reason: z.string().max(500).nullable(),
+      reasonKind: z.string().max(40).nullable(),
+      summary: z.record(z.string(), z.unknown()).nullable(),
+      failures: z.array(z.record(z.string(), z.unknown())).max(500),
+      resultsSha256: z.string().max(64).nullable(),
+      at: z.string(),
+    }),
+  ),
 ] as const;

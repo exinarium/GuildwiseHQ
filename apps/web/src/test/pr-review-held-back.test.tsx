@@ -59,6 +59,7 @@ const held = Array.from({ length: 4 }, (_, i) => ({
   id: `0192f3a0-0000-7000-8000-00000000040${i}`,
   rank: i + 4,
   severity: 'low',
+  ...(i === 0 ? { kind: 'scope' } : {}),
   path: `src/f${i}.ts`,
   line: 10 + i,
   title: `Held ${i}`,
@@ -107,6 +108,12 @@ describe('held-back findings on the Pull requests tab (AC2)', () => {
     fireEvent.click(btn);
     expect(await screen.findByText('Held 0')).toBeTruthy();
     expect(screen.getAllByText('Held back: not posted to the PR')).toHaveLength(4);
+    // the kind shows next to the severity; a finding without one is a defect
+    expect(screen.getAllByText('Kind: scope')).toHaveLength(1);
+    expect(screen.getAllByText('Kind: defect')).toHaveLength(3);
+    expect(screen.getByTestId('pr-review-detail-1').textContent).toMatch(
+      /250 changed lines allow 3 defect findings and up to 2 of each other kind/,
+    );
     expect(screen.getByRole('button', { name: 'Hide held-back findings' })).toHaveAttribute(
       'aria-expanded',
       'true',

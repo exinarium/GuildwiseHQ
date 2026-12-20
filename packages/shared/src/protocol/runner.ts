@@ -195,6 +195,14 @@ import {
 } from '../storage/index.ts';
 import { FinalizeExecutePayloadSchema } from '../testing/index.ts';
 import {
+  SuiteBatchStatusSchema,
+  SuiteCountsSchema,
+  SuiteJobPayloadSchema,
+  SuiteJobProgressPayloadSchema,
+  SuiteJobVerdictSchema,
+  SuiteNotRunSchema,
+} from '../testing/suite-job.ts';
+import {
   VaultConfigureCommandSchema,
   VaultIdSchema,
   VaultMergeCommandSchema,
@@ -689,6 +697,33 @@ export const ShiftBriefSchema = z.object({
    * each whole, in the background, and reports the results itself (`test.suite` with `measured`). Absent: none.
    */
   regressionUnits: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+  /**
+   * A suite card's tester shift after the runner's suite job finished: the job's result. The suite has already run; the
+   * tester reads the results (`AOM_SUITE_RESULTS`) and does not rerun it. Absent: no job (the old flow).
+   */
+  suiteJob: z
+    .object({
+      jobId: z.uuid(),
+      status: z.string().max(30),
+      verdict: SuiteJobVerdictSchema,
+      commit: z.string().max(64).nullable(),
+      counts: SuiteCountsSchema,
+      batches: z
+        .array(
+          z.object({
+            seq: z.number().int().min(0),
+            targets: z.array(z.string().max(120)).max(200),
+            runsIn: z.enum(['sandbox', 'docker']),
+            status: SuiteBatchStatusSchema,
+            reason: z.string().max(500).nullable(),
+            counts: SuiteCountsSchema,
+          }),
+        )
+        .max(400),
+      notRun: z.array(SuiteNotRunSchema).max(200),
+      resultsSha256: z.string().max(64).nullable().optional(),
+    })
+    .optional(),
   /**
    * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
    * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).
@@ -1619,6 +1654,8 @@ export const RunnerCommandNameSchema = z.enum([
   'ci.write',
   'ci.run',
   'postmerge.run',
+  'suite.run',
+  'suite.cancel',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1811,6 +1848,9 @@ export const CommandPayloadSchemas = {
   'ci.run': CiRunPayloadSchema,
   /** The full unit suites of one repository after a merge (`post-merge-units:1`). */
   'postmerge.run': PostMergeRunPayloadSchema,
+  /** The whole end-to-end suite of a regression, in batches, in a test copy (`suite-job:1`). */
+  'suite.run': SuiteJobPayloadSchema,
+  'suite.cancel': z.object({ jobId: z.uuid() }),
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,
@@ -2611,6 +2651,8 @@ export const PostMergeProgressSchema = msg('postmerge.progress', {
   runId: z.uuid(),
   phase: z.enum(['started', 'waiting', 'resumed']),
 });
+/** A regression suite job started, planned its batches, or began or finished one (best effort, not acked). */
+export const SuiteJobProgressSchema = msg('suite.progress', SuiteJobProgressPayloadSchema.shape);
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
 export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
@@ -3258,6 +3300,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   DeployProgressSchema,
   CiProgressSchema,
   PostMergeProgressSchema,
+  SuiteJobProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,

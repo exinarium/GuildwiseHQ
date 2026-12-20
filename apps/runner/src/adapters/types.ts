@@ -387,6 +387,11 @@ export interface OwnerTurnInput {
   env: Record<string, string>;
   /** `<runner root>/ceo-turns/<chatId>`: holds ceo-brief.md, aom-permission.json, floor.json, guard.json. */
   turnDir: string;
+  /**
+   * `<runner root>/ceo-conversations/<agentId>/<threadId>`: the kept `config/` (transcript) and `work/` of an owner conversation.
+   * Absent: both inside `turnDir` (order turns).
+   */
+  conversationDir?: string;
   resumeSessionId?: string;
   addDirs?: string[];
   logFile?: string;

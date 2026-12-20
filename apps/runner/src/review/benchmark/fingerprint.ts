@@ -14,7 +14,15 @@ export interface PromptFingerprint {
 }
 
 /** The template input the prompt hash is taken over: placeholders only, so the hash names the template. */
-export const PROMPT_HASH_INPUT = { diffPath: '<DIFF>', title: '<TITLE>', changedFiles: 2 } as const;
+export const PROMPT_HASH_INPUT = {
+  diffPath: '<DIFF>',
+  title: '<TITLE>',
+  changedFiles: 2,
+  // every block present, so the template hash covers the description, work item and guide blocks too
+  prBody: { state: 'present', text: '<BODY>' },
+  workItem: { source: 'card', title: '<TITLE>', description: '<DESCRIPTION>', criteria: ['<C1>'] },
+  guide: { file: 'CLAUDE.md', text: '<GUIDE>' },
+} as const;
 
 /** Hashes of what the production review stage renders, computed by calling the production render functions. */
 export function promptFingerprint(): PromptFingerprint {

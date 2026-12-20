@@ -102,6 +102,7 @@ import {
 import { requestReleasePr } from '../commands/release-pr.ts';
 import { setRepoAccessMethod } from '../commands/repo-access.ts';
 import { listSizeExceptions } from '../commands/size-exception.ts';
+import { suiteJobsOf } from '../commands/suite-jobs.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { gone, notFound } from '../errors.ts';
@@ -532,6 +533,13 @@ export function projectRoutes(ctx: Ctx) {
       // the same visibility as the project detail
       await getProjectDetail(ctx, a.session.user.id, req.params.id);
       return postMergeRunsOf(ctx.pool, req.params.id);
+    });
+
+    // The latest regression suite jobs of the project: progress (batch n of m, counts) and the final summary.
+    app.get('/api/projects/:id/suite-runs', { schema: { params: IdParamsSchema } }, async (req) => {
+      const a = await requireOrg(ctx, req);
+      await getProjectDetail(ctx, a.session.user.id, req.params.id);
+      return suiteJobsOf(ctx.pool, req.params.id);
     });
 
     app.put(

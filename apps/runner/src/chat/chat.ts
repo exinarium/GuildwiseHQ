@@ -46,6 +46,14 @@ import {
 } from '../attachments/index.ts';
 import type { PackViewer } from '../capabilities/packs.ts';
 import { type CapabilityRegistry, makePackScriptGate, skillRpc } from '../capabilities/registry.ts';
+import {
+  type ConversationDir,
+  conversationDirOf,
+  dropAgentConversations,
+  openConversationDir,
+  sweepConversationDirs,
+  sweepTurnDirs,
+} from '../ceo/conversation-dir.ts';
 import { type GuardClone, markJobStarted } from '../ceo/guard-hook.ts';
 import { selectChatProfile } from '../ceo/profile.ts';
 import { composeTurnMessage, removeTurnDir, turnDirOf, writeTurnFiles } from '../ceo/turn-files.ts';
@@ -84,6 +92,7 @@ import { type IssuedShiftCredential, issueShiftCredential } from '../session/shi
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { agentPath, type ToolchainRegistry, toolchainRpc } from '../toolchain/registry.ts';
 import { readVaultContext } from '../vaults/context.ts';
+import { withResumeFallback } from './resume-fallback.ts';
 
 type ChatStartMsg = ServerToRunnerOf<'chat.start'>;
 
@@ -162,6 +171,8 @@ interface ActiveChat {
   /** A CEO owner or order turn in the full-power profile: it survives a dropped connection. */
   fullPower?: 'owner' | 'order';
   turnDir?: string;
+  /** An owner turn's kept conversation dir (`ceo-conversations/<agentId>/<threadId>`): not removed when the turn ends. */
+  conversationDir?: string;
   /** What a delegate that reads shares with this turn (its working directory and read folders). */
   delegateWork?: DelegateWork;
   /** T9: the card worktrees when this unsandboxed turn (DevOps chat, CEO full power) started. */
@@ -862,8 +873,12 @@ export class ChatManager {
     const permissionMode = this.deps.ceoOwnerPermissions?.() ?? 'auto';
     const effective = mode === 'owner' && permissionMode === 'bypass' ? 'bypass' : 'auto';
     this.auditCommands(msg.chatId, [`# ${mode} turn, permission mode: ${effective}`]);
+    // per turn (removed when it ends): the token, floor, guard and brief
     const turnDir = turnDirOf(paths.root, msg.chatId);
     chat.turnDir = turnDir;
+    // per owner conversation (kept between turns): the transcript's config dir and the working folder's path
+    const conv = mode === 'owner' ? this.claimConversation(chat) : undefined;
+    const keep = conv?.dir ?? turnDir;
     const shiftEnv = this.issueCredential(chat, { extra: { AOM_CEO_TURN_DIR: turnDir } });
     writeTurnFiles({
       turnDir,
@@ -876,25 +891,45 @@ export class ChatManager {
     });
     const cwd = msg.cwd && existsSync(msg.cwd) ? msg.cwd : homedir();
     await this.fenceStart(chat);
-    // A full-power turn runs in a config dir of its own (`<turnDir>/config`); when the earlier session is not there it starts a
-    // new one and reads the conversation history instead of failing on `--resume`.
-    const resume = this.resumeFor(chat, adapter, { configDir: join(turnDir, 'config') }, cwd);
-    chat.session = await adapter.startOwnerTurn({
-      chatId: msg.chatId,
-      mode,
-      message: composeTurnMessage(msg, resume),
-      cwd,
-      agent: msg.agent,
-      env: {
-        ...shiftEnv,
-        PATH: `${paths.bin}${delimiter}${process.env.PATH ?? ''}`,
-      },
-      turnDir,
-      ...(resume.sessionId ? { resumeSessionId: resume.sessionId } : {}),
-      ...(msg.addDirs?.length ? { addDirs: msg.addDirs } : {}),
-      permissionMode,
-      logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
-    });
+    // A full-power turn runs in a config dir of its own (`<conversation>/config`, kept per owner conversation; an order turn's
+    // is `<turnDir>/config`), keyed by its working folder `work/`. When the earlier session is not there it starts a new one
+    // and reads the conversation history instead of failing on `--resume`.
+    const resume = this.resumeFor(chat, adapter, { configDir: join(keep, 'config') }, join(keep, 'work'));
+    if (resume.sessionId)
+      this.log.info(
+        `chat ${msg.chatId.slice(0, 8)}: full-power turn resumes session ${resume.sessionId} of conversation ${msg.threadId.slice(0, 8)}`,
+      );
+    const startOwnerTurn = adapter.startOwnerTurn.bind(adapter);
+    const start = (r: { sessionId?: string; withHistory: boolean; notResumed?: boolean }) =>
+      startOwnerTurn({
+        chatId: msg.chatId,
+        mode,
+        message: composeTurnMessage(msg, r),
+        cwd,
+        agent: msg.agent,
+        env: {
+          ...shiftEnv,
+          PATH: `${paths.bin}${delimiter}${process.env.PATH ?? ''}`,
+        },
+        turnDir,
+        ...(conv ? { conversationDir: conv.dir } : {}),
+        ...(r.sessionId ? { resumeSessionId: r.sessionId } : {}),
+        ...(msg.addDirs?.length ? { addDirs: msg.addDirs } : {}),
+        permissionMode,
+        logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
+      });
+    let session = await start(resume);
+    if (resume.sessionId)
+      session = withResumeFallback(
+        session,
+        async (why) => {
+          // the reset without keepSession drops the transcript that could not be resumed
+          this.noResume(chat, `the session could not be resumed: ${why}`);
+          return start({ withHistory: true, notResumed: true });
+        },
+        () => !!chat.stopReason,
+      );
+    chat.session = session;
     if (chat.stopReason) void chat.session.stop(`chat.${chat.stopReason}`);
     await this.finishTurn(chat, {
       fullPower: true,
@@ -987,6 +1022,75 @@ export class ChatManager {
     if (present) return { sessionId: sid, withHistory: false };
     this.noResume(chat, 'the session is not on this workstation');
     return { withHistory: true, notResumed: true };
+  }
+
+  /** A dir a running turn uses (its per-turn dir or its conversation dir): never removed by a drop or a sweep. */
+  private dirInUse = (dir: string): boolean =>
+    [...this.active.values()].some((c) => c.conversationDir === dir || c.turnDir === dir);
+
+  /**
+   * The kept dir of this owner turn's conversation (`ceo-conversations/<agentId>/<threadId>`), made or checked. The first
+   * full-power turn of another thread of the same CEO is the end of its earlier conversation ("New chat" replaced it): that
+   * conversation's dir is dropped. Undefined (the turn uses the per-turn layout, no resume) when an id is not a safe path
+   * segment, another running turn holds the same dir, or the dir cannot be made.
+   */
+  private claimConversation(chat: ActiveChat): ConversationDir | undefined {
+    const { msg } = chat;
+    const root = this.deps.paths.root;
+    const conv = conversationDirOf(root, msg.agent.agentId, msg.threadId);
+    if (!conv) return undefined;
+    if (this.dirInUse(conv.dir)) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: another turn of conversation ${msg.threadId.slice(0, 8)} is running: this one does not keep its session`,
+      );
+      return undefined;
+    }
+    try {
+      const dropped = dropAgentConversations(root, msg.agent.agentId, msg.threadId, this.dirInUse);
+      if (dropped > 0)
+        this.log.info(
+          `chat ${msg.chatId.slice(0, 8)}: a new CEO conversation: removed ${dropped} earlier one(s)`,
+        );
+      const opened = openConversationDir(conv, new Date());
+      if (opened.why === 'corrupt')
+        this.log.warn(
+          `chat ${msg.chatId.slice(0, 8)}: the kept dir of conversation ${msg.threadId.slice(0, 8)} was not a plain folder: made again`,
+        );
+    } catch (err) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: the conversation dir could not be opened: ${String(err)}`,
+      );
+      return undefined;
+    }
+    chat.conversationDir = conv.dir;
+    return conv;
+  }
+
+  /** A CEO turn that runs restricted (full power off, or no local turn): its full-power transcript is never resumed again. */
+  private dropFullPowerConversations(msg: ChatStartMsg): void {
+    if (msg.agent.roleKey !== 'ceo') return;
+    try {
+      const n = dropAgentConversations(this.deps.paths.root, msg.agent.agentId, undefined, this.dirInUse);
+      if (n > 0)
+        this.log.info(
+          `chat ${msg.chatId.slice(0, 8)}: a restricted CEO turn: removed ${n} kept full-power conversation(s)`,
+        );
+    } catch (err) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: kept conversations could not be removed: ${String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Runner start and hourly: kept owner conversations nobody resumes any more (idle past the server's session rotation, or not
+   * the newest of their CEO) are removed; at start also the per-turn dirs a stopped runner left behind. Returns how many.
+   */
+  sweepConversations(when: 'start' | 'hourly', now = Date.now()): number {
+    const root = this.deps.paths.root;
+    let n = sweepConversationDirs(root, { now, inUse: this.dirInUse });
+    if (when === 'start') n += sweepTurnDirs(root, this.dirInUse);
+    return n;
   }
 
   private noResume(chat: ActiveChat, why: string): void {
@@ -1350,6 +1454,7 @@ export class ChatManager {
     });
     if (profile.kind === 'refuse') return this.error(msg, profile.error);
     if (profile.kind === 'full') return this.runOwnerTurn(chat, profile.mode);
+    this.dropFullPowerConversations(msg);
     const adapter = this.deps.adapters.get(msg.agent.runtime);
     const caps = adapter ? await adapter.capabilities() : undefined;
     if (

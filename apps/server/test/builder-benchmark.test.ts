@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { benchmarkCards, builderBenchmark } from '../src/costs/benchmark.ts';
-import { recordShiftEffort } from '../src/runner-gateway/shift-start.ts';
+import { recordShiftEffort, recordShiftModel } from '../src/runner-gateway/shift-start.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -32,12 +32,13 @@ async function shift(
   stage = 'build',
   outcome = 'reported',
   effort: string | null = null,
+  startModel: string | null = null,
 ) {
   const id = randomUUID();
   await q(
-    `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, outcome, runtime, model, started_at, effort)
-     VALUES ($1,$2,$3,$4,$5,'card',$6,'ended',$7,'claude',$8,$9,$10)`,
-    [id, await orgId(), agent, w.workstationId, cardId, stage, outcome, model, startedAt, effort],
+    `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, outcome, runtime, model, started_at, effort, start_model)
+     VALUES ($1,$2,$3,$4,$5,'card',$6,'ended',$7,'claude',$8,$9,$10,$11)`,
+    [id, await orgId(), agent, w.workstationId, cardId, stage, outcome, model, startedAt, effort, startModel],
   );
   return id;
 }
@@ -208,6 +209,45 @@ describe('builder benchmark', () => {
     const e = async (id: string) => (await q('SELECT effort FROM shifts WHERE id=$1', [id]))[0]?.effort;
     expect(await e(withEffort)).toBe('xhigh');
     expect(await e(without)).toBeNull();
+  });
+
+  it('attributes a raised shift to its recorded start model and keeps legacy shifts on shifts.model', async () => {
+    const raised = await w.card({ title: `raised ${randomUUID().slice(0, 5)}` });
+    await q(`UPDATE cards SET status='done', risk_tier='large' WHERE id=$1`, [raised.id]);
+    await shift(
+      raised.id,
+      'claude-sonnet-4-5',
+      '2026-12-01T10:00:00Z',
+      'build',
+      'reported',
+      null,
+      'claude-opus-4-1',
+    );
+    await transition(raised.id, 'merge', 'done', 'in_progress', 'done', 'CardMerged', '2026-12-08T10:00:00Z');
+    const legacy = await w.card({ title: `legacy ${randomUUID().slice(0, 5)}` });
+    await q(`UPDATE cards SET status='done', risk_tier='large' WHERE id=$1`, [legacy.id]);
+    await shift(legacy.id, 'claude-sonnet-4-5', '2026-12-01T10:00:00Z');
+    await transition(legacy.id, 'merge', 'done', 'in_progress', 'done', 'CardMerged', '2026-12-08T10:00:00Z');
+    const rows = await benchmarkCards(
+      w.t.app.ctx.pool,
+      await orgId(),
+      { start: at('2026-10-01T00:00:00Z'), end: at('2026-12-19T00:00:00Z') },
+      {},
+    );
+    expect(rows.find((r) => r.id === raised.id)?.models).toEqual(['claude-opus-4-1']);
+    expect(rows.find((r) => r.id === legacy.id)?.models).toEqual(['claude-sonnet-4-5']);
+  });
+
+  it('projects the recorded start model onto the shift row and leaves the others NULL', async () => {
+    const c = await w.card({ title: `recm ${randomUUID().slice(0, 5)}` });
+    const withModel = await shift(c.id, 'claude-sonnet-4-5', '2026-12-01T10:00:00Z');
+    const without = await shift(c.id, 'claude-sonnet-4-5', '2026-12-02T10:00:00Z');
+    await recordShiftModel(w.t.app.ctx, withModel, 'claude-opus-4-1');
+    await recordShiftModel(w.t.app.ctx, without, undefined);
+    const m = async (id: string) =>
+      (await q('SELECT start_model FROM shifts WHERE id=$1', [id]))[0]?.start_model;
+    expect(await m(withModel)).toBe('claude-opus-4-1');
+    expect(await m(without)).toBeNull();
   });
 
   it('refuses a member like the Costs report', async () => {

@@ -39,7 +39,7 @@ import { csvField, rangeOf } from './report.ts';
  */
 export const BENCHMARK_CARDS_SQL = `
 WITH builder AS (
-  SELECT s.card_id, min(s.started_at) AS first_build_at, array_agg(DISTINCT s.model) AS models,
+  SELECT s.card_id, min(s.started_at) AS first_build_at, array_agg(DISTINCT COALESCE(s.start_model, s.model)) AS models,
          count(*)::int AS builder_shifts,
          COALESCE(array_agg(DISTINCT lower(s.effort)) FILTER (WHERE s.effort IS NOT NULL), '{}') AS efforts,
          bool_or(s.effort IS NULL) AS effort_missing

@@ -77,7 +77,7 @@ After a card is finalized it goes to **QA** (when the project has it on, which i
 
 ## Full suite and regression {#full-suite}
 
-After finalization, a **full suite** card is created for testers to run the entire E2E suite once. A test-side failure (a flaky test, data or environment) is fixed by the tester; a genuine bug becomes a new bug card and you get a notice. These failures do not block merges.
+After finalization, a **full suite** card is created. The runner on your computer runs the entire E2E suite as a job, in batches, on a test copy of the commit outside the agents' sandbox. It has no shift time limit and can take hours; it ends as **timed out** after 240 minutes by default, with the partial results kept, and is never shown as passed. Batches that need Docker run only when the project and the computer allow Docker; otherwise they are listed as **not run: no Docker** and the rest still runs. A batch that fails does not stop the next one. The project's **Settings** show the batch in progress, the counts so far and, at the end, every batch and what did not run. When the job is final a tester reads the results, without rerunning anything: a test-side failure (a flaky test, data or environment) is reported as not filed; a genuine bug becomes a new bug card and you get a notice. These failures do not block merges.
 
 If you do not want these extra cards, open the project's **Settings**, find **Full test run after each card** and untick **Run the full end-to-end test suite after each finished card**. It is on by default. The project Owner and the organization's Owners and Admins can change it; everyone else sees it read-only. Turning it off only stops new suite cards; the normal testing of every card stays as it is.
 
