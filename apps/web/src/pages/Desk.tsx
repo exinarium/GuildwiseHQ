@@ -1621,6 +1621,18 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
         },
       },
     );
+  // The normal Reject button and Go with Ada's recommendation (when she recommends rejecting) share this handler.
+  const reject = () =>
+    resolve.mutate(
+      { id: item.id, body: { resolution: 'rejected' } },
+      done(
+        item.subkind === 'ceo_recommendation'
+          ? 'Not now'
+          : item.subkind === 'requirement_gap'
+            ? 'Kept open: back to Build'
+            : 'Rejected',
+      ),
+    );
   // A standing order that repeats a live one is refused (409): offer to merge it into that order, or to dismiss it.
   const duplicate =
     resolve.error instanceof ApiError && resolve.error.code === 'duplicate_order' ? resolve.error : null;
@@ -1678,20 +1690,7 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
           <PlaybookWorkstationActions item={item} />
         ) : item.kind === 'approval' ? (
           <>
-            <Button
-              onClick={() =>
-                resolve.mutate(
-                  { id: item.id, body: { resolution: 'rejected' } },
-                  done(
-                    item.subkind === 'ceo_recommendation'
-                      ? 'Not now'
-                      : item.subkind === 'requirement_gap'
-                        ? 'Kept open: back to Build'
-                        : 'Rejected',
-                  ),
-                )
-              }
-            >
+            <Button onClick={reject}>
               {item.subkind === 'ceo_recommendation'
                 ? 'Not now'
                 : item.subkind === 'requirement_gap'
@@ -1749,12 +1748,7 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
               <GoWithAdaButton
                 className="max-sm:order-first max-sm:col-span-2"
                 loading={resolve.isPending}
-                onGo={() =>
-                  resolve.mutate(
-                    { id: item.id, body: { resolution: 'rejected' } },
-                    done('Kept open: back to Build'),
-                  )
-                }
+                onGo={reject}
               />
             ) : null}
           </>

@@ -154,6 +154,27 @@ describe('Ada recommends on a requirement gap', () => {
     await waitFor(() =>
       expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({ resolution: 'rejected' }),
     );
+    expect(await screen.findByText('Kept open: back to Build')).toBeInTheDocument();
+  });
+
+  it('says what the normal Reject says when Ada recommends rejecting a large merge', async () => {
+    const user = userEvent.setup();
+    const base = annotated();
+    const calls = renderWith({
+      ...base,
+      subkind: 'large_merge',
+      title: 'Merge GWP-1: 40 files',
+      ceo: {
+        ...base.ceo!,
+        recommendation: { ...base.ceo!.recommendation!, text: 'Reject', choice: 'rejected' },
+      },
+    } as DeskItemDto);
+    await user.click(screen.getByTestId('desk-go-with-ada'));
+    await waitFor(() =>
+      expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({ resolution: 'rejected' }),
+    );
+    expect(await screen.findByText('Rejected')).toBeInTheDocument();
+    expect(screen.queryByText('Kept open: back to Build')).toBeNull();
   });
 
   it('hides the button without a recommendation, with an unmapped one, or without authority', () => {
