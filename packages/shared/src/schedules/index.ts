@@ -1,3 +1,4 @@
+import { fieldCatalogue } from '../cards/fields.ts';
 import type {
   CardTemplate,
   ScheduleAction,
@@ -362,6 +363,80 @@ export function unknownMappingTokens(mapping: Record<string, string> | undefined
  */
 export function expandMapping(text: string, values: Readonly<Record<string, string | undefined>>): string {
   return text.replace(TOKEN, (whole, name: string) => (isMappingToken(name) ? (values[name] ?? '') : whole));
+}
+
+/** The mapping target that names the card's repository (matched by name against the project's repositories; never a field). */
+export const MAPPING_REPO_TARGET = 'repo';
+
+/** Card targets the editor offers for a webhook automation (any field key still works). */
+export const HOOK_CARD_TARGETS = [
+  'title',
+  'context',
+  'repo',
+  'requirements',
+  'acceptanceCriteria',
+  'affectedAreas',
+  'constraints',
+  'testPlan',
+] as const;
+
+const LIST_ITEM_MAX = 2000;
+const LIST_MAX_ITEMS = 50;
+
+/**
+ * Mapped text for a list field: a JSON array gives one item per entry (strings trimmed, numbers and booleans as text,
+ * objects as JSON); any other text (or malformed JSON) gives one item per non-empty line, with a leading "- ", "* ",
+ * "1." or "[ ]" marker removed. At most 50 items of at most 2000 characters each. Never throws.
+ */
+export function mappedListValue(text: string): string[] {
+  const clean = (s: string) => s.trim().slice(0, LIST_ITEM_MAX);
+  let items: string[] | undefined;
+  const t = text.trim();
+  if (t.startsWith('[')) {
+    try {
+      const v: unknown = JSON.parse(t);
+      if (Array.isArray(v))
+        items = v
+          .map((x) =>
+            typeof x === 'string'
+              ? x
+              : typeof x === 'number' || typeof x === 'boolean'
+                ? String(x)
+                : x === null || x === undefined
+                  ? ''
+                  : JSON.stringify(x),
+          )
+          .map(clean);
+    } catch {
+      items = undefined;
+    }
+  }
+  items ??= t.split(/\r?\n/).map((l) => clean(l.replace(/^\s*(?:[-*]\s+|\d+[.)]\s+|\[[ xX]?\]\s*)/, '')));
+  return items.filter(Boolean).slice(0, LIST_MAX_ITEMS);
+}
+
+/**
+ * Mapped values for the list fields of a field set: a string becomes its items (`mappedListValue`), and the key is left
+ * out when there are none. Other keys, and the uuid lists (`linkedLedgerIds`, `linkedDocIds`), are left as they are.
+ */
+export function coerceMappedFields(
+  fieldSet: string,
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
+  const catalogue = fieldCatalogue(fieldSet);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    if (
+      typeof v === 'string' &&
+      catalogue[k]?.kind === 'list' &&
+      k !== 'linkedLedgerIds' &&
+      k !== 'linkedDocIds'
+    ) {
+      const items = mappedListValue(v);
+      if (items.length) out[k] = items;
+    } else out[k] = v;
+  }
+  return out;
 }
 
 /** One word of at most 64 characters: no spaces, braces or backticks (a number, a status, an id). */

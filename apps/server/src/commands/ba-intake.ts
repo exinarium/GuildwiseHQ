@@ -5,7 +5,7 @@ import { one, type Queryable, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict } from '../errors.ts';
 import { loadManageable } from './cards.ts';
-import { userActor } from './common.ts';
+import { SYSTEM_ACTOR, userActor } from './common.ts';
 import {
   cardMissing,
   hasActiveBa,
@@ -32,6 +32,20 @@ export async function completeDraft(
 ): Promise<{ queued: boolean; text: string; existing?: boolean }> {
   const actor = opts.actor ?? userActor(owner.id);
   const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [cardId])) as Row;
+  return queueCompletion(ctx, tx, orgId, card, missing, actor);
+}
+
+type Actor = Parameters<typeof queueSpecCardTask>[3];
+
+/** `completeDraft` for any actor: the body that decides whether a task is queued and says what became of the card. */
+async function queueCompletion(
+  ctx: Ctx,
+  tx: Tx,
+  orgId: string,
+  card: Row,
+  missing: string[],
+  actor: Actor,
+): Promise<{ queued: boolean; text: string; existing?: boolean; taskId?: string }> {
   const { other, scoping } = await splitMissing(tx, card, missing);
   if (other.length)
     return {
@@ -49,6 +63,7 @@ export async function completeDraft(
     return {
       queued: true,
       existing: q.existing,
+      taskId: q.taskId,
       text: `sent to the ${by === 'ba' ? 'BA' : 'architect'} to find the repository and complete: ${missingText(missing)}`,
     };
   }
@@ -58,7 +73,31 @@ export async function completeDraft(
       text: `it stays a draft: missing ${missingText(missing)} and there is no BA to write it. Recommend hiring a BA`,
     };
   const q = await queueSpecCardTask(ctx, tx, card, actor);
-  return { queued: true, existing: q.existing, text: `sent to the BA to complete: ${missingText(missing)}` };
+  return {
+    queued: true,
+    existing: q.existing,
+    taskId: q.taskId,
+    text: `sent to the BA to complete: ${missingText(missing)}`,
+  };
+}
+
+/**
+ * A draft made by an incoming webhook call: the BA completes what it lacks (a repository in a project with several
+ * included) or, when nothing is missing, reviews it. Never throws for "no BA": the card stays a draft and the text says so.
+ * The card row must exist in `tx` (its events appended).
+ */
+export async function sendWebhookDraftToBa(
+  ctx: Ctx,
+  tx: Tx,
+  cardId: string,
+): Promise<{ queued: boolean; text: string; taskId?: string }> {
+  const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [cardId])) as Row;
+  const missing = await cardMissing(tx, card);
+  if (missing.length) return queueCompletion(ctx, tx, card.org_id, card, missing, SYSTEM_ACTOR);
+  if (!(await hasActiveBa(tx, card.org_id)))
+    return { queued: false, text: 'it stays a draft: there is no BA to review it. Recommend hiring a BA' };
+  const q = await queueSpecCardTask(ctx, tx, card, SYSTEM_ACTOR);
+  return { queued: true, taskId: q.taskId, text: 'sent to the BA to review' };
 }
 
 /**

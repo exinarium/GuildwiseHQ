@@ -212,6 +212,10 @@ export async function buildSpecCardTask(
   );
   if (!card) return null;
   const split = await splitMissing(db, card, await cardMissing(db, card));
+  const needsSplit = await needsSplitTaskPart(db, card);
+  // Nothing is missing and nothing to scope or split: the BA reviews a complete draft (a call from outside) and confirms it.
+  const reviewMode =
+    split.fields.length === 0 && !split.scoping && split.other.length === 0 && !needsSplit.needsSplit;
   const fields: Record<string, string> = {};
   for (const [k, v] of Object.entries((card.fields ?? {}) as Record<string, unknown>)) {
     if (typeof v === 'string') fields[k] = v;
@@ -230,7 +234,8 @@ export async function buildSpecCardTask(
     ...(typeof card.priority === 'number' ? { priority: card.priority } : {}),
     docsNeeded: card.docs_needed === true,
     ...(split.scoping ? { chooseRepo: true, repos: await scopingRepos(db, card.project_id), by } : {}),
-    ...(await needsSplitTaskPart(db, card)),
+    ...needsSplit,
+    ...(reviewMode ? { review: true } : {}),
   };
 }
 
@@ -725,7 +730,7 @@ export async function applySpecCardReport(
         error: `${card.ref} needs no repository from you: write its fields only`,
       };
   }
-  if (!scoping && !data.fields)
+  if (!scoping && !data.fields && !data.confirm)
     return {
       accepted: false,
       error: 'write at least one field, or report that the card cannot be specified',
@@ -737,19 +742,14 @@ export async function applySpecCardReport(
   // rejection rolls back: a repository-only report must not leave the repository set on a card that is still incomplete.
   await tx.query('SAVEPOINT spec_report');
   try {
-    await patchCardIn(
-      ctx,
-      tx,
-      owner,
-      card.id,
-      {
-        ...(data.fields ? { fields: data.fields } : {}),
-        ...(data.docsNeeded !== undefined ? { docsNeeded: data.docsNeeded } : {}),
-        ...(reportedPriority !== undefined ? { priority: reportedPriority } : {}),
-        ...(scoping && data.repo ? { repoId: await resolveRepo(tx, card.project_id, data.repo) } : {}),
-      },
-      acting,
-    );
+    const patch = {
+      ...(data.fields ? { fields: data.fields } : {}),
+      ...(data.docsNeeded !== undefined ? { docsNeeded: data.docsNeeded } : {}),
+      ...(reportedPriority !== undefined ? { priority: reportedPriority } : {}),
+      ...(scoping && data.repo ? { repoId: await resolveRepo(tx, card.project_id, data.repo) } : {}),
+    };
+    // A confirmation of a complete card changes nothing: an empty patch is not sent.
+    if (Object.keys(patch).length > 0) await patchCardIn(ctx, tx, owner, card.id, patch, acting);
   } catch (err) {
     await tx.query('ROLLBACK TO SAVEPOINT spec_report');
     return {

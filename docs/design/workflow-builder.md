@@ -244,6 +244,11 @@ Order: **WP1 -> (WP2 || WP3 || WP5) -> WP4 -> WP6 -> WP7**.
 - **Q4 Inbound e-mail**: build a per-org inbound address via a provider webhook (needs a provider such as Postmark/SES
   and DNS)? *Recommend:* yes, Postmark inbound first; IMAP later only if asked.
 - **Q5 Incoming webhooks**: include now? *Recommend:* later (after mail); outgoing webhooks already exist.
+  Built: a card template of a webhook automation maps the card's repository with the `repo` target (the name of one of the
+  project's repositories, matched case-insensitively; it is never a field and an unknown name never sets a repository)
+  and the structured fields (a text for a list field such as `acceptanceCriteria` becomes items: a JSON array, or one per
+  line). A card that lacks a field planning needs, or names an unknown repository, starts as a draft; every draft from a
+  webhook call goes to the BA's specify step (it completes what is missing, or reviews a complete draft and confirms it).
 - **Q6 Approval**: custom org workflows and roles approved by Owners and Admins (like variants), with role permission
   widening still Owner-only? *Recommend:* yes.
 - **Q7 Untrusted triggers**: cards from e-mail/webhooks start as drafts for the BA by default, "queue directly" only
