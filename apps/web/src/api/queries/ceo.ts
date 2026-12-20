@@ -97,7 +97,8 @@ export const useSaveCeoPolicy = () =>
   useCeoMutation((b: { policy: CeoPolicy; confirmDelegation?: boolean; note?: string }) =>
     put<CeoPolicyDto>('/ceo/policy', b),
   );
-export const useResetCeoPolicy = () => useCeoMutation(() => post<CeoPolicyDto>('/ceo/policy/reset', {}));
+export const useResetCeoPolicy = () =>
+  useCeoMutation(() => post<CeoPolicyDto>('/ceo/policy/reset', { confirmDelegation: true }));
 
 /** Undo an action of the CEO; refreshes the desk too. */
 export const useUndoCeoAction = () =>
