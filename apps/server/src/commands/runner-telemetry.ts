@@ -341,7 +341,7 @@ export async function orgMaintenance(
 ): Promise<Array<{ workstationId: string; name: string; on: boolean | null; ownedByMe: boolean }>> {
   const r = await rows(
     ctx.pool,
-    `SELECT w.id, w.name, w.user_id, w.safety_state->'maintenance'->$1 AS on_value
+    `SELECT w.id, w.name, w.user_id, w.safety_state->'maintenance'->($1::uuid::text) AS on_value
        FROM workstation_org_serving s JOIN workstations w ON w.id = s.workstation_id
       WHERE s.org_id = $2 AND s.serving
       ORDER BY w.name, w.id`,

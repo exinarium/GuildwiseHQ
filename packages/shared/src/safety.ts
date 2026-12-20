@@ -38,6 +38,7 @@ export const MAINTENANCE_WORDS = {
   line: 'Lets DevOps do routine upkeep for your organization on this computer without asking you each time: save documents to the vault and delivery files, clean up leftover test containers, re-run CI, run the review benchmark with your main sign-in, and put back a tool folder it changed.',
   bounds:
     'Only for this organization, only on this computer. It never removes your data, reads your secrets or changes your live sites. Every action is written to the DevOps log.',
+  switchOff: 'You can switch it off at any time. It stops at once.',
   webSection: 'Maintenance permission on computers',
   webNote: 'Switched on or off only on the computer itself.',
   webLog: 'DevOps log',

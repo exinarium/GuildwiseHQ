@@ -9,6 +9,7 @@ import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import type { WinSetupView } from '../core/windows-flow.ts';
 import { connectedWords, linkWords, passkeyWords, stepTitle, updateWords, WORDS } from '../core/words.ts';
+import { MaintenanceNote } from './MaintenanceNote.tsx';
 import { SafetyChoice } from './SafetyChoice.tsx';
 
 export interface Bridge {
@@ -116,6 +117,7 @@ export function Step({
         </div>
       )}
       {step.step === 'safety' && safety && <SafetyChoice view={safety} onChoose={onSafety} />}
+      {step.step === 'safety' && safety && <MaintenanceNote view={safety} />}
       {(step.button === 'create-passkey' || (step.step === 'passkey' && step.button === 'try-again')) && (
         <button type="button" className="primary" onClick={onPasskey}>
           {step.button === 'create-passkey' ? passkeyWords.create(os) : passkeyWords.retry}

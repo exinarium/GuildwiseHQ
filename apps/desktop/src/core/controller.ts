@@ -247,7 +247,9 @@ export class Controller {
       );
       return this.set({ safety: { state: 'failed', safety, detail } });
     }
-    this.set({ safety: { state: 'done', preset } });
+    this.set({
+      safety: { state: 'done', preset, ...(safety.maintenance ? { maintenance: safety.maintenance } : {}) },
+    });
     void this.refresh();
   }
 

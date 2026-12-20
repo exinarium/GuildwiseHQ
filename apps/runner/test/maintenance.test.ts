@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevopsAuditEntrySchema, SafetyStateSchema } from '@aom/shared';
+import { DevopsAuditEntrySchema, MAINTENANCE_FEATURE, SafetyStateSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { FileAuthority } from '../src/policy/authority.ts';
 import { devopsRevoke, maintenanceOff, maintenanceOn } from '../src/policy/grants.ts';
@@ -13,11 +13,18 @@ import {
   maintenanceRefusal,
   switchMaintenance,
 } from '../src/policy/maintenance.ts';
-import { maintenanceState, pendingMaintenanceLog } from '../src/policy/maintenance-log.ts';
+import {
+  maintenanceState,
+  pendingMaintenanceLog,
+  serverTakesMaintenance,
+  withMaintenanceState,
+} from '../src/policy/maintenance-log.ts';
 import { DEFAULT_POLICY, PolicySchema } from '../src/policy/schema.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { applyEdit, editableKeys, initialChoices, presetChoices } from '../src/setup/choices.ts';
+import { SETUP_OFFERS_FILE } from '../src/setup/offers.ts';
 import { safetyHash } from '../src/setup/safety-apply.ts';
+import { maintenanceView } from '../src/setup/safety-service.ts';
 import { renderScreen } from '../src/setup/screen.ts';
 import { readAudit } from '../src/window/audit.ts';
 
@@ -240,5 +247,47 @@ describe('maintenance permission: terminal setup item 12', () => {
     expect(c.maintenance?.map((m) => m.on)).toEqual([false, true]);
     expect(presetChoices(c, 'balanced').maintenance).toEqual(c.maintenance);
     expect(presetChoices(c, 'strict').maintenance).toEqual(c.maintenance);
+  });
+});
+
+describe('maintenance permission: only to a server that takes it', () => {
+  it('an older server gets neither the state field nor the log entries', () => {
+    const p = maintenanceOn(DEFAULT_POLICY, A);
+    const base = { preset: 'strict' };
+    expect(serverTakesMaintenance(new Set())).toBe(false);
+    expect(withMaintenanceState(base, new Set(['other:1']), p, [A])).toBe(base);
+    expect(serverTakesMaintenance(new Set([MAINTENANCE_FEATURE]))).toBe(true);
+    expect(withMaintenanceState(base, new Set([MAINTENANCE_FEATURE]), p, [A, B])).toEqual({
+      preset: 'strict',
+      maintenance: { [A]: true, [B]: false },
+    });
+  });
+});
+
+describe('maintenance permission: the setup window view', () => {
+  it('lists each offered organization, off by default, on once switched on', () => {
+    const pairing = mkdtempSync(join(tmpdir(), 'mnt-pair-'));
+    writeFileSync(
+      join(pairing, SETUP_OFFERS_FILE),
+      JSON.stringify({
+        orgs: [
+          { orgId: A, orgName: 'Acme', role: 'owner' },
+          { orgId: B, orgName: 'Beta', role: 'owner' },
+        ],
+        repos: [],
+      }),
+    );
+    const inp = {
+      pairingDirs: [pairing],
+      home: pairing,
+      runnerRoot: pairing,
+      policyFile: join(pairing, 'p.json'),
+    };
+    expect(maintenanceView(DEFAULT_POLICY, inp)).toEqual([
+      { orgId: A, orgName: 'Acme', on: false },
+      { orgId: B, orgName: 'Beta', on: false },
+    ]);
+    expect(maintenanceView(maintenanceOn(DEFAULT_POLICY, A), inp).map((m) => m.on)).toEqual([true, false]);
+    expect(maintenanceView(DEFAULT_POLICY, { ...inp, pairingDirs: [] })).toEqual([]);
   });
 });

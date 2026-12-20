@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { DevopsAuditEntry } from '@aom/shared';
+import { type DevopsAuditEntry, MAINTENANCE_FEATURE } from '@aom/shared';
 import { auditFile } from '../window/audit.ts';
 import { maintenanceLogText, maintenanceOnFor } from './maintenance.ts';
 import type { Policy } from './schema.ts';
@@ -120,4 +120,20 @@ export function maintenanceState(policy: Policy, offeredOrgs: Iterable<string>):
     if (UUID.test(org)) out[org] = maintenanceOnFor(policy, org);
   }
   return out;
+}
+
+/** Whether the server stores maintenance entries and state (an older one rejects the log kind and the state field). */
+export const serverTakesMaintenance = (features: ReadonlySet<string>): boolean =>
+  features.has(MAINTENANCE_FEATURE);
+
+/** The `safety.state` to send: with `maintenance` only for a server that announces the feature. */
+export function withMaintenanceState<T extends object>(
+  base: T,
+  features: ReadonlySet<string>,
+  policy: Policy,
+  offeredOrgs: Iterable<string>,
+): T | (T & { maintenance: Record<string, boolean> }) {
+  return serverTakesMaintenance(features)
+    ? { ...base, maintenance: maintenanceState(policy, offeredOrgs) }
+    : base;
 }

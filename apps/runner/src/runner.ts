@@ -67,7 +67,6 @@ import {
   isKeyScope,
   LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
-  MAINTENANCE_FEATURE,
   MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
@@ -385,7 +384,12 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
-import { MAINTENANCE_LOG_CURSOR, maintenanceState, pendingMaintenanceLog } from './policy/maintenance-log.ts';
+import {
+  MAINTENANCE_LOG_CURSOR,
+  pendingMaintenanceLog,
+  serverTakesMaintenance,
+  withMaintenanceState,
+} from './policy/maintenance-log.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
@@ -5637,9 +5641,7 @@ export class Runner {
         canChange: local > 0 ? 'passkey' : 'terminal',
       });
       // the maintenance permission only for a server that stores it (an older one drops a state it cannot parse)
-      const state = this.serverFeatures.has(MAINTENANCE_FEATURE)
-        ? { ...base, maintenance: maintenanceState(policy, this.offeredOrgIds()) }
-        : base;
+      const state = withMaintenanceState(base, this.serverFeatures, policy, this.offeredOrgIds());
       const text = JSON.stringify(state);
       if (text === this.sentSafetyState) return;
       this.sentSafetyState = text;
@@ -5663,7 +5665,7 @@ export class Runner {
    * only for the organizations it offers, and only to a server that stores them.
    */
   private reportMaintenanceLog(): void {
-    if (!this.client.isReady || !this.serverFeatures.has(MAINTENANCE_FEATURE)) return;
+    if (!this.client.isReady || !serverTakesMaintenance(this.serverFeatures)) return;
     try {
       const dir = this.opts.policyDir ?? policyDir();
       const batch = pendingMaintenanceLog(
