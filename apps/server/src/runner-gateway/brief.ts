@@ -173,7 +173,10 @@ async function lastTestRework(
   };
 }
 
-/** The latest send back by a person, from manual QA or an approval step: who, what and when (null: none). */
+/**
+ * The latest send back by a person, from manual QA or an approval step: who, what and when (null: none). Both are
+ * person grants in `personGrantSinceLastBuild` (commands/stop-loss.ts); keep the two in step.
+ */
 async function personSendBack(
   db: Queryable,
   card: Row,

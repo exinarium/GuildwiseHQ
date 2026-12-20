@@ -49,14 +49,28 @@ export interface CardUsage {
   failureKind?: string;
 }
 
+/**
+ * Stages whose "changes" verdict is a review round. The lean pre-review is not one: only the build passes it causes
+ * cap its loop.
+ */
+export const REVIEW_ROUND_STAGES: readonly string[] = ['review', 'merge_review'];
+
+/**
+ * The usage to report when a rejection in `stage` raises the stop-loss: the rejection's handoff is written in the same
+ * append, so it is added when it will be counted as a review round, and only then.
+ */
+export function usageWithRejection(usage: CardUsage, stage: string): CardUsage {
+  return REVIEW_ROUND_STAGES.includes(stage) ? { ...usage, reviewRounds: usage.reviewRounds + 1 } : usage;
+}
+
 /** What the card has used so far: build handoffs, review rounds that asked for changes, shifts that ran. */
 export async function cardUsage(db: Queryable, cardId: string): Promise<CardUsage> {
   const h = await one<{ builds: number; changes: number }>(
     db,
     `SELECT count(*) FILTER (WHERE stage = 'build')::int AS builds,
-            count(*) FILTER (WHERE stage = 'review' AND outcome = 'changes')::int AS changes
+            count(*) FILTER (WHERE stage = ANY($2::text[]) AND outcome = 'changes')::int AS changes
        FROM card_handoffs WHERE card_id=$1 AND created_at >= ${SINCE}`,
-    [cardId],
+    [cardId, [...REVIEW_ROUND_STAGES]],
   );
   // GWP-214: a failed test sends the card back to Build like a review rejection does: it counts as a review round.
   const t = await one<{ n: number }>(
@@ -175,28 +189,31 @@ export async function ceoStopLossArbitrations(
   return Number(r?.n ?? 0);
 }
 
-/** Events a person (owner or manager) causes when they send a card back to work. */
-export const PERSON_PASS_EVENTS = [
-  'CardMovedByManager',
-  'CardReopened',
-  'QaSentBack',
-  'RequirementGapKeptOpen',
-  'StageCompleted',
-] as const;
-
 /**
- * A person (not an agent) sent the card back to work since its last build handoff: that decision grants the next
- * pass, exactly one (the next build handoff moves the window).
+ * A person's send-back since the card's last build handoff grants the pass about to start in `stage`, exactly one (the
+ * next build handoff closes the window). Decided by who acted (a user) and what the event recorded, never by message
+ * text: an approval send back (`StageCompleted` with `rework`), a manual QA send back, a requirement gap kept open, or
+ * a person moving or reopening the card into this stage. Not a grant: an approval that approves, a design-gate move, a
+ * needs-split confirm or answer (owner or CEO; they record forward moves or moves to other stages), any agent or system
+ * event. Extensions are counted separately (resolved stop-loss items, `stopLossExtensions`).
+ * The builder brief's `personSendBack` (approval and QA send-backs) is a subset of this.
  */
-export async function personGrantSinceLastBuild(db: Queryable, cardId: string): Promise<boolean> {
+export async function personGrantSinceLastBuild(
+  db: Queryable,
+  cardId: string,
+  stage = 'build',
+): Promise<boolean> {
   const r = await one(
     db,
     `SELECT 1 FROM events ev
-      WHERE ev.stream_id = $2 AND ev.actor_kind = 'user' AND ev.type = ANY($3::text[])
+      WHERE ev.stream_id = $2 AND ev.actor_kind = 'user'
         AND ev.created_at > COALESCE((SELECT max(h.created_at) FROM card_handoffs h WHERE h.card_id=$1 AND h.stage='build'),
                                      '-infinity'::timestamptz)
+        AND (   (ev.type IN ('QaSentBack', 'CardMovedByManager', 'CardReopened') AND ev.payload->>'toStage' = $3)
+             OR (ev.type = 'StageCompleted' AND ev.payload->>'rework' = 'true' AND ev.payload->>'toStage' = $3)
+             OR (ev.type = 'RequirementGapKeptOpen' AND $3 = 'build'))
       LIMIT 1`,
-    [cardId, streamId.card(cardId), [...PERSON_PASS_EVENTS]],
+    [cardId, streamId.card(cardId), stage],
   );
   return !!r;
 }
