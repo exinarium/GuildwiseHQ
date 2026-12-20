@@ -115,6 +115,19 @@ describe('renderReviewSummary: the order is the contract', () => {
     expect(t).toContain('New commits since `bbbbbbb` were reviewed. 1 earlier finding closed, 2 still open.');
     expect(t).toContain('#### Closed since the last review\n\n- ~~Null deref~~ (`a.ts:3`): Guarded now.');
   });
+
+  it('places further sections after the counts and before the kind groups; blank sections add nothing', () => {
+    const base = { whatItDoes: 'Adds x.', findings: [f(1)], roundMarker: prReviewMarker(ID(90)) };
+    const t = renderReviewSummary({
+      ...base,
+      sections: '### Does it do what was asked?\nMeasured against: x.',
+    });
+    const at = t.indexOf('### Does it do what was asked?');
+    expect(t.indexOf('**Findings by kind:**')).toBeLessThan(at);
+    expect(at).toBeLessThan(t.indexOf('#### Defect'));
+    expect(t.endsWith(prReviewMarker(ID(90)))).toBe(true);
+    expect(renderReviewSummary({ ...base, sections: '  ' })).toBe(renderReviewSummary(base));
+  });
 });
 
 describe('the what-it-does sentence', () => {

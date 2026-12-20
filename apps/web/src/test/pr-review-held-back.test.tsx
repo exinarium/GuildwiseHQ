@@ -109,8 +109,9 @@ describe('held-back findings on the Pull requests tab (AC2)', () => {
     expect(await screen.findByText('Held 0')).toBeTruthy();
     expect(screen.getAllByText('Held back: not posted to the PR')).toHaveLength(4);
     // the kind shows next to the severity; a finding without one is a defect
-    expect(screen.getAllByText('Kind: scope')).toHaveLength(1);
-    expect(screen.getAllByText('Kind: defect')).toHaveLength(3);
+    expect(screen.getAllByText('Kind: Scope')).toHaveLength(1);
+    expect(screen.getAllByText('Kind: Defects')).toHaveLength(3);
+    expect(screen.queryByText('Kind: scope')).toBeNull();
     expect(screen.getByTestId('pr-review-detail-1').textContent).toMatch(
       /250 changed lines allow 3 defect findings and up to 2 of each other kind/,
     );

@@ -1,10 +1,13 @@
 import {
   blobUrl,
+  DEFAULT_CHECKED,
   type FindingDisposition,
   type FindingKind,
   findingCommentBody,
   type PrReviewPostPayload,
   prReviewMarker,
+  type ReviewAssessment,
+  renderAssessment,
   renderReviewSummary,
   reviewHeadMarker,
   type SummaryFinding,
@@ -59,7 +62,14 @@ export function repeatsOfEarlier(
  * findings to mark fixed. Only posted findings go out; held-back and merged ones stay out. Pure.
  */
 export function buildAdvisoryPost(
-  round: { roundId: string; summary: string; headSha: string; baseSha: string },
+  round: {
+    roundId: string;
+    summary: string;
+    headSha: string;
+    baseSha: string;
+    /** The round's intent assessment; absent (an older runner): no assessment sections and the default checks. */
+    assessment?: ReviewAssessment | null;
+  },
   spec: {
     projectId: string;
     projectRepoId: string;
@@ -93,6 +103,9 @@ export function buildAdvisoryPost(
   const summary = renderReviewSummary({
     whatItDoes: round.summary,
     findings: view,
+    ...(round.assessment
+      ? { checked: checkedOf(round.assessment), sections: renderAssessment(round.assessment) }
+      : {}),
     roundMarker: prReviewMarker(round.roundId),
     headMarker,
     ...(followUp
@@ -146,12 +159,23 @@ export function buildAdvisoryPost(
   };
 }
 
+/** What a review with an assessment checked: the intent always, the criteria when there were any, then the defaults. */
+export function checkedOf(a: ReviewAssessment): string[] {
+  return ['intent', ...(a.criteria.length > 0 ? ['criteria'] : []), ...DEFAULT_CHECKED];
+}
+
 /**
  * The advisory review of a merged commit range that has no pull request: the same summary, posted as a commit comment
  * on the merged (head) commit. No inline comments and no fixed marks (a commit comment is never edited). Pure.
  */
 export function buildCommitRangePost(
-  round: { roundId: string; summary: string; headSha: string; baseSha: string },
+  round: {
+    roundId: string;
+    summary: string;
+    headSha: string;
+    baseSha: string;
+    assessment?: ReviewAssessment | null;
+  },
   spec: { projectId: string; projectRepoId: string; remoteUrlNormalized: string; baseRef: string },
   findings: AdvisoryFinding[],
 ): PrReviewPostPayload {

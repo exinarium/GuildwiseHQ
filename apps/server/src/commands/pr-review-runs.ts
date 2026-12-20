@@ -515,6 +515,7 @@ async function mergeAndPostRound(
         summary: first.summary as string,
         headSha: first.head_sha as string,
         baseSha: first.base_sha as string,
+        assessment: assessment?.success ? assessment.data : null,
       },
       {
         projectId,

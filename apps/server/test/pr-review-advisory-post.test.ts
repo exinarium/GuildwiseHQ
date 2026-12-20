@@ -1,6 +1,7 @@
 import {
   PrReviewPostPayloadSchema,
   prReviewMarker,
+  type ReviewAssessment,
   reviewFindingMarker,
   reviewHeadMarker,
 } from '@aom/shared';
@@ -83,6 +84,60 @@ describe('the advisory post of a round', () => {
     expect(p.summary).toContain('2 earlier findings closed, 1 still open.');
     expect(p.summary).toContain('~~Missing test~~');
     expect(p.fixed).toEqual([{ findingId: ID(5), commentId: 77, sha: HEAD, note: 'Guarded.' }]);
+  });
+
+  it('posts the intent assessment after the counts and before the kind groups, the markers last', () => {
+    const assessment: ReviewAssessment = {
+      goal: 'criteria',
+      workItem: 'card',
+      criteria: [{ id: 'C1', text: 'Exports the report', status: 'met', evidence: 'src/report.ts' }],
+      files: [{ path: 'src/extra.ts', role: 'unrelated', reason: 'Not part of the report' }],
+      leaner: { note: 'The helper repeats an existing one.', linesSaved: 12 },
+      tests: [{ behaviour: 'CSV export', covered: false, evidence: '' }],
+    };
+    const findings = [f(1, { kind: 'scope' })];
+    const p = buildAdvisoryPost({ ...round, assessment }, spec, findings);
+    const s = p.summary;
+    expect(s).toContain('**Checked:** intent, criteria, defects, scope, bloat, tests.');
+    for (const h of ['### Does it do what was asked?', '### Scope', '### Leaner version', '### Tests'])
+      expect(s).toContain(`\n${h}\n`);
+    expect(s).toContain('- Met: C1 Exports the report (src/report.ts)');
+    expect(s.indexOf('**Findings by kind:**')).toBeLessThan(s.indexOf('### Does it do what was asked?'));
+    expect(s.indexOf('\n### Tests\n')).toBeLessThan(s.indexOf('\n#### Scope\n'));
+    expect(s.endsWith(`${prReviewMarker(ROUND)}\n${reviewHeadMarker(HEAD)}`)).toBe(true);
+
+    // no criteria: intent is checked, criteria is not listed
+    const noCriteria = buildAdvisoryPost(
+      { ...round, assessment: { ...assessment, goal: 'description', criteria: [] } },
+      spec,
+      findings,
+    ).summary;
+    expect(noCriteria).toContain('**Checked:** intent, defects, scope, bloat, tests.');
+
+    // without an assessment the body is as before
+    const plain = buildAdvisoryPost(round, spec, findings).summary;
+    expect(buildAdvisoryPost({ ...round, assessment: null }, spec, findings).summary).toBe(plain);
+    expect(plain).toContain('**Checked:** defects, scope, bloat, tests.');
+    expect(plain).not.toContain('Does it do what was asked?');
+  });
+
+  it('a long assessment is cut, but the markers stay last', () => {
+    const assessment: ReviewAssessment = {
+      goal: 'description',
+      workItem: null,
+      criteria: [],
+      files: Array.from({ length: 300 }, (_, i) => ({
+        path: `src/${'x'.repeat(400)}${i}.ts`,
+        role: 'unrelated' as const,
+        reason: 'r'.repeat(200),
+      })),
+      leaner: null,
+      tests: [],
+    };
+    const many = Array.from({ length: 9 }, (_, i) => f(i + 1, { anchored: false, body: 'b'.repeat(9000) }));
+    const s = buildAdvisoryPost({ ...round, assessment }, spec, many).summary;
+    expect(s.length).toBeLessThanOrEqual(60_000);
+    expect(s.endsWith(`${prReviewMarker(ROUND)}\n${reviewHeadMarker(HEAD)}`)).toBe(true);
   });
 
   it('a new finding repeating an earlier open one is recognised (never posted twice)', () => {

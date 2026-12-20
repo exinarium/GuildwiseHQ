@@ -83,6 +83,8 @@ export interface SummaryInput {
   checked?: readonly string[];
   followUp?: SummaryFollowUp;
   findings: readonly SummaryFinding[];
+  /** Further sections in markdown (the intent assessment), placed after the counts per kind; none when empty. */
+  sections?: string;
   roundMarker: string;
   headMarker?: string;
 }
@@ -164,6 +166,8 @@ export function renderReviewSummary(input: SummaryInput): string {
     (k) => `${k} ${input.findings.filter((f) => f.kind === k).length}`,
   ).join(' · ');
   parts.push(`**Findings by kind:** ${counts}`);
+  const sections = input.sections?.trim();
+  if (sections) parts.push(sections);
   for (const kind of REVIEW_FINDING_KINDS) {
     const list = ordinary.filter((f) => f.kind === kind);
     if (list.length === 0) continue;
