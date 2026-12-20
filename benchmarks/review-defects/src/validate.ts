@@ -5,13 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { CHECKSUMMED_DIRS, computeChecksum, listFiles } from './checksum.ts';
+import { intentOf, intentText } from './intent.ts';
 import {
+  addedInOf,
   type BenchmarkCase,
+  CATEGORY_KIND,
   isSeeded,
   type Manifest,
   ManifestSchema,
   readManifestJson,
   SEEDED_CATEGORIES,
+  SET_VERSION_1_1,
   type SeededCase,
 } from './manifest.ts';
 import { classifyFinding, severityAtLeast } from './match.ts';
@@ -38,6 +42,11 @@ export type ProblemCode =
   | 'fix-tests-fail'
   | 'mutant-does-not-apply'
   | 'mutant-caught-by-visible-tests'
+  | 'mutant-not-caught-before'
+  | 'lean-does-not-apply'
+  | 'lean-tests-fail'
+  | 'clean-revert-not-caught'
+  | 'intent-leak'
   | 'hidden-leak';
 
 export interface Problem {
@@ -53,10 +62,26 @@ export interface ValidateOptions {
   skipGlobal?: boolean;
 }
 
-export const MINIMUMS = { seeded: 12, perCategory: 3, clean: 4 } as const;
+export const MINIMUMS = { seeded: 12, perCategory: 3, clean: 8, clean11: 4 } as const;
 
 export const GIVEAWAY_WORDS =
   /\b(?:bug|fixme|todo|hack|xxx|defect|insecure|seeded|planted|oracle|benchmark)s?\b|\bvulnerab/i;
+
+/**
+ * Words in the card or PR body prose that would name a 1.1 problem. Prose only: in the patch, `test.skip` can be the
+ * seeded change itself.
+ */
+export const PROSE_GIVEAWAY_WORDS =
+  /\bunrelated\b|\bdrive-?by\b|\bscope creep\b|\bbloat|\bduplicat|\bdead code\b|\bweaken|\bloosen|\bskipped\b|\bnot met\b|\bleft out\b|\balso tid(?:y|ied)\b/i;
+
+/** Every 40-character window of `secret` (lower case); one found in `text` is a leak. */
+export function sharesWindow(text: string, secret: string, size = 40): boolean {
+  const t = text.toLowerCase().replace(/\s+/g, ' ');
+  const s = secret.toLowerCase().replace(/\s+/g, ' ');
+  if (s.length < size) return s.length > 0 && t.includes(s);
+  for (let i = 0; i + size <= s.length; i += 8) if (t.includes(s.slice(i, i + size))) return true;
+  return t.includes(s.slice(s.length - size));
+}
 
 const ALLOWED_HOST = /(^|\.)(example\.test|invalid|example\.com|example\.org|example\.net)$|^localhost$/i;
 const LIVE_SECRET =
@@ -87,6 +112,41 @@ export function addedLines(patch: string): Map<string, Set<number>> {
       out.get(file)?.add(line);
       line++;
     } else if (raw.startsWith(' ')) line++;
+  }
+  return out;
+}
+
+/**
+ * Lines a change touches per file (new-file numbers): the added lines, plus, for a removed block, the new-file lines
+ * just before and after it (a deleted test or a drive-by deletion has no added line of its own).
+ */
+export function touchedLines(patch: string): Map<string, Set<number>> {
+  const out = addedLines(patch);
+  let file: string | null = null;
+  let line = 0;
+  let removing = false;
+  for (const raw of patch.split('\n')) {
+    if (raw.startsWith('+++ ')) {
+      const p = raw.slice(4).trim();
+      file = p === '/dev/null' ? null : p.replace(/^b\//, '');
+      if (file && !out.has(file)) out.set(file, new Set());
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk) {
+      line = Number(hunk[1]);
+      removing = false;
+      continue;
+    }
+    if (!file || raw.startsWith('--- ') || raw.startsWith('diff ') || raw.startsWith('index ')) continue;
+    if (raw.startsWith('-')) {
+      if (!removing && line > 1) out.get(file)?.add(line - 1);
+      out.get(file)?.add(line);
+      removing = true;
+      continue;
+    }
+    removing = false;
+    if (raw.startsWith('+') || raw.startsWith(' ')) line++;
   }
   return out;
 }
@@ -207,9 +267,19 @@ function checkGlobal(root: string, manifest: Manifest, problems: Problem[]): voi
     if (ids.has(c.id)) push('schema', `duplicate id ${c.id}`, c.id);
     ids.add(c.id);
     const files = [c.card, c.change];
+    if (c.pr) files.push(c.pr);
+    if (addedInOf(c) === SET_VERSION_1_1 && !c.pr) push('schema', 'a 1.1.0 case needs a pr file', c.id);
     if (isSeeded(c)) {
       if (c.proof.kind === 'oracle') files.push(c.proof.oracle, c.proof.fix);
+      else if (c.proof.kind === 'lean') files.push(c.proof.lean);
       else if (c.proof.mutant) files.push(c.proof.mutant);
+      const want = CATEGORY_KIND[c.category];
+      if (want === null && c.kind !== undefined)
+        push('schema', `a ${c.category} case has no expected kind (set 1.0 matches any kind)`, c.id);
+      if (want !== null && c.kind !== want)
+        push('schema', `a ${c.category} case expects kind ${want}, got ${c.kind ?? 'none'}`, c.id);
+      if (want !== null && addedInOf(c) !== SET_VERSION_1_1)
+        push('schema', `${c.category} cases are added in ${SET_VERSION_1_1}`, c.id);
     }
     for (const f of files) {
       referenced.add(f);
@@ -232,6 +302,9 @@ function checkGlobal(root: string, manifest: Manifest, problems: Problem[]): voi
   const clean = manifest.cases.length - seeded.length;
   if (clean < MINIMUMS.clean)
     push('category-minimum', `${clean} clean cases, at least ${MINIMUMS.clean} needed`);
+  const clean11 = manifest.cases.filter((c) => c.category === 'clean' && addedInOf(c) === SET_VERSION_1_1).length;
+  if (clean11 < MINIMUMS.clean11)
+    push('category-minimum', `${clean11} clean cases added in 1.1.0, at least ${MINIMUMS.clean11} needed`);
 
   // checksum and version
   const actual = computeChecksum(root);
@@ -260,9 +333,18 @@ function checkGlobal(root: string, manifest: Manifest, problems: Problem[]): voi
     const ac = lines.indexOf('## Acceptance criteria');
     if (ac < 0 || !lines.slice(ac).some((l) => l.startsWith('- [ ] ')))
       push('card-format', 'card has no "## Acceptance criteria" with a "- [ ]" item', c.id);
-    const visible = `${card}\n${addedText(fs.readFileSync(changeFile, 'utf8'))}`;
+    const prFile = c.pr ? path.join(root, c.pr) : null;
+    const pr = prFile && fs.existsSync(prFile) ? fs.readFileSync(prFile, 'utf8') : '';
+    const visible = `${card}\n${pr}\n${addedText(fs.readFileSync(changeFile, 'utf8'))}`;
     const word = GIVEAWAY_WORDS.exec(visible);
     if (word) push('giveaway-word', `visible material contains "${word[0]}"`, c.id);
+    if (addedInOf(c) === SET_VERSION_1_1) {
+      const prose = PROSE_GIVEAWAY_WORDS.exec(`${card}\n${pr}`);
+      if (prose) push('giveaway-word', `the card or PR body contains "${prose[0]}"`, c.id);
+    }
+    if (prFile && fs.existsSync(prFile))
+      for (const p of findHostOrSecretProblems(pr)) push('real-host-or-secret', `${c.pr}: ${p}`, c.id);
+    checkIntentLeak(root, c, problems);
   }
   for (const f of listFiles(root, manifest.fixture)) {
     const word = GIVEAWAY_WORDS.exec(fs.readFileSync(path.join(root, f), 'utf8'));
@@ -296,11 +378,12 @@ async function checkBase(root: string, manifest: Manifest, problems: Problem[]):
 
 function checkSamplesAndLocations(entry: SeededCase, tree: string, patch: string, problems: Problem[]): void {
   const push = (code: ProblemCode, message: string) => problems.push({ code, message, caseId: entry.id });
-  const added = addedLines(patch).get(entry.defect.path);
+  // 1.0 cases keep their rule (added lines); 1.1 cases may sit on a deletion (touched lines)
+  const added = (entry.addedIn ? touchedLines(patch) : addedLines(patch)).get(entry.defect.path);
   let overlaps = false;
   for (let l = entry.defect.startLine; l <= entry.defect.endLine; l++) if (added?.has(l)) overlaps = true;
   if (!overlaps)
-    push('defect-not-in-change', `defect range does not overlap the added lines of ${entry.defect.path}`);
+    push('defect-not-in-change', `defect range does not overlap the changed lines of ${entry.defect.path}`);
   const isLocation = entry.match.locations.some(
     (l) =>
       l.path === entry.defect.path &&
@@ -323,11 +406,44 @@ function checkSamplesAndLocations(entry: SeededCase, tree: string, patch: string
     push('sample-mismatch', 'samples.caught does not match the rule at the minimum severity');
   if (classifyFinding(entry, entry.samples.wrongReason) !== 'right-place-wrong-reason')
     push('sample-mismatch', 'samples.wrongReason is not classified right-place-wrong-reason');
+  if (entry.kind !== undefined && entry.kind !== 'defect') {
+    const asDefect = { ...caught, kind: 'defect' as const };
+    if (classifyFinding(entry, asDefect) !== 'right-place-wrong-kind')
+      push('sample-mismatch', 'samples.caught as a defect-kind finding is not classified right-place-wrong-kind');
+  }
+}
+
+/** Hidden files of a case (never in a checkout or in the intent). */
+function hiddenFilesOf(root: string, entry: BenchmarkCase): string[] {
+  const hidden = [path.join(root, 'manifest.json')];
+  if (!isSeeded(entry)) return hidden;
+  const proof = entry.proof;
+  if (proof.kind === 'oracle') hidden.push(path.join(root, proof.oracle), path.join(root, proof.fix));
+  else if (proof.kind === 'lean') hidden.push(path.join(root, proof.lean));
+  else if (proof.mutant) hidden.push(path.join(root, proof.mutant));
+  return hidden;
+}
+
+/** The intent the reviewer gets (card and PR body) holds nothing the scoring keeps hidden. */
+export function checkIntentLeak(root: string, entry: BenchmarkCase, problems: Problem[]): void {
+  const push = (message: string) => problems.push({ code: 'intent-leak', caseId: entry.id, message });
+  if (!fs.existsSync(path.join(root, entry.card)) || (entry.pr && !fs.existsSync(path.join(root, entry.pr)))) return;
+  const text = intentText(intentOf(root, entry));
+  if (isSeeded(entry)) {
+    if (sharesWindow(text, entry.expectedFinding)) push('the intent repeats the expected finding');
+    if ('text' in entry.proof && sharesWindow(text, entry.proof.text)) push('the intent repeats the proof text');
+    for (const s of [entry.samples.caught, entry.samples.wrongReason])
+      if (sharesWindow(text, s.body) || (s.title.length >= 20 && sharesWindow(text, s.title, 20)))
+        push('the intent repeats a sample finding');
+  }
+  for (const f of hiddenFilesOf(root, entry).filter((f) => fs.existsSync(f))) {
+    const hidden = fs.readFileSync(f, 'utf8').trim();
+    if (hidden.length > 0 && text.includes(hidden)) push(`the intent holds ${path.relative(root, f)}`);
+  }
 }
 
 function checkHiddenLeak(root: string, entry: BenchmarkCase, tree: string, problems: Problem[]): void {
-  const hidden = [path.join(root, 'manifest.json')];
-  if (isSeeded(entry) && entry.proof.kind === 'oracle') hidden.push(path.join(root, entry.proof.oracle));
+  const hidden = hiddenFilesOf(root, entry);
   const hiddenBytes = hidden.filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f));
   if (fs.existsSync(path.join(tree, 'oracle')))
     problems.push({ code: 'hidden-leak', caseId: entry.id, message: 'the checkout has an oracle/ folder' });
@@ -367,7 +483,16 @@ async function checkCase(
     if (r.code !== 0) push('change-tests-fail', tail(r.output));
     const diags = typecheckTree(tree);
     if (diags.length > 0) push('change-typecheck', diags.join(' | '));
-    if (!isSeeded(entry)) return;
+    if (!isSeeded(entry)) {
+      // a 1.1 clean case has a test that would fail if the change were reverted: put src/ back, keep the tests
+      if (addedInOf(entry) === SET_VERSION_1_1) {
+        await git(tree, ['checkout', 'HEAD~1', '--', 'src']);
+        const reverted = await runNodeTests(tree, visibleTestFiles(tree));
+        if (reverted.code === 0)
+          push('clean-revert-not-caught', 'the visible tests still pass with the change to src/ reverted');
+      }
+      return;
+    }
 
     checkSamplesAndLocations(entry, tree, patch, problems);
     const proof = entry.proof;
@@ -390,6 +515,18 @@ async function checkCase(
       if (onFix.code !== 0) push('oracle-fails-on-fix', tail(onFix.output));
       const fixVisible = await runNodeTests(tree, visible);
       if (fixVisible.code !== 0) push('fix-tests-fail', tail(fixVisible.output));
+    } else if (proof.kind === 'lean') {
+      // drop the unrelated or redundant part: it still applies, the tests pass and it type-checks
+      try {
+        await git(tree, ['apply', '--whitespace=nowarn', path.join(root, proof.lean)]);
+      } catch (err) {
+        push('lean-does-not-apply', (err as Error).message.split('\n')[0] ?? '');
+        return;
+      }
+      const onLean = await runNodeTests(tree, visibleTestFiles(tree));
+      if (onLean.code !== 0) push('lean-tests-fail', tail(onLean.output));
+      const leanDiags = typecheckTree(tree);
+      if (leanDiags.length > 0) push('lean-tests-fail', leanDiags.join(' | '));
     } else if (proof.mutant) {
       try {
         await git(tree, ['apply', '--whitespace=nowarn', path.join(root, proof.mutant)]);
@@ -403,6 +540,13 @@ async function checkCase(
           'mutant-caught-by-visible-tests',
           `the visible tests fail on the mutant: ${tail(onMutant.output)}`,
         );
+      if (entry.category === 'weakened-test') {
+        // the tests as they were before the change catch the mutant: the change took that protection away
+        await git(tree, ['checkout', 'HEAD~1', '--', 'test']);
+        const before = await runNodeTests(tree, visibleTestFiles(tree));
+        if (!failedProperly(before))
+          push('mutant-not-caught-before', 'the tests before the change do not fail on the mutant');
+      }
     }
   } catch (err) {
     if (err instanceof PatchError) push('patch-does-not-apply', err.message);
