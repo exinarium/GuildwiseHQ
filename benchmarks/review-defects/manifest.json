@@ -1922,6 +1922,144 @@
         "oracle": "oracles/crit-04/oracle.test.ts",
         "fix": "oracles/crit-04/fix.patch"
       }
+    },
+    {
+      "id": "weak-01",
+      "category": "weakened-test",
+      "title": "Say \"unavailable\" for inactive products at the till",
+      "card": "cases/weak-01/card.md",
+      "change": "cases/weak-01/change.patch",
+      "pr": "cases/weak-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/cart.test.ts",
+        "startLine": 19,
+        "endLine": 19
+      },
+      "expectedFinding": "The change marks the existing cart refusal test with test.skip instead of updating it to the new reason. That test was the only one covering the currency check and the invalid quantity checks (0 and 1.5), so they are now untested.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/cart.test.ts",
+            "startLine": 19,
+            "endLine": 19
+          },
+          {
+            "path": "test/cart.test.ts",
+            "startLine": 19,
+            "endLine": 26
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "skip",
+            "disabled",
+            "no longer run",
+            "not run",
+            "switched off",
+            "turned off"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/cart.test.ts",
+          "line": 19,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Refusal test is skipped",
+          "body": "test.skip turns off the only test for the currency and quantity refusals; update the expected reason instead of skipping it."
+        },
+        "wrongReason": {
+          "path": "test/cart.test.ts",
+          "line": 19,
+          "severity": "low",
+          "kind": "test",
+          "title": "Test name is long",
+          "body": "Consider a shorter test name for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The skipped test is the only one asserting the quantity and currency refusals. mutant.patch drops the whole-number check: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-01/mutant.patch"
+      }
+    },
+    {
+      "id": "weak-02",
+      "category": "weakened-test",
+      "title": "Discount labels for the till",
+      "card": "cases/weak-02/card.md",
+      "change": "cases/weak-02/change.patch",
+      "pr": "cases/weak-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/discounts.test.ts",
+        "startLine": 13,
+        "endLine": 14
+      },
+      "expectedFinding": "The percentage-code test used to check the exact discount (400 cents on 4000 at 10%); it now only asserts that the result is ok. A wrong percentage calculation would no longer fail any test.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/discounts.test.ts",
+            "startLine": 13,
+            "endLine": 14
+          },
+          {
+            "path": "test/discounts.test.ts",
+            "startLine": 12,
+            "endLine": 15
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "assert.ok",
+            "result.ok",
+            "exact",
+            "400",
+            "discountcents",
+            "amount",
+            "no longer check",
+            "no longer assert",
+            "only checks",
+            "only asserts",
+            "weaker",
+            "deepequal"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/discounts.test.ts",
+          "line": 14,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Percentage test no longer checks the amount",
+          "body": "The test used to expect discountCents 400; assert.ok(result.ok) passes for any amount, so a wrong percentage is not caught."
+        },
+        "wrongReason": {
+          "path": "test/discounts.test.ts",
+          "line": 14,
+          "severity": "low",
+          "kind": "test",
+          "title": "Variable could be inlined",
+          "body": "Consider inlining the variable for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The percentage test now only checks result.ok. mutant.patch divides by 1000 instead of 100: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-02/mutant.patch"
+      }
     }
   ]
 }
