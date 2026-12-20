@@ -34,6 +34,7 @@ import {
   type Seniority,
   type ServerToRunnerOf,
   type ShiftBrief,
+  type SuiteJobSummary,
   scrubRemoteUrl,
   streamId,
   unfinishedAcceptedNote,
@@ -59,6 +60,7 @@ import { grantedMcpServers } from '../commands/mcp-servers.ts';
 import { riskOf } from '../commands/review-risk.ts';
 import { runBriefFor } from '../commands/runs.ts';
 import { scanBriefFor } from '../commands/setup-proposals.ts';
+import { finalSuiteJobOf } from '../commands/suite-jobs.ts';
 import { shiftEnvironmentFor } from '../commands/test-environments.ts';
 import { projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
@@ -477,6 +479,7 @@ export async function buildBrief(
       agent,
       await runnerHasChecksPolicy(ctx.pool, shift.workstation_id ?? agent.workstation_id),
     ),
+    ...(await suiteJobBrief(ctx, card, agent)),
     ...(project.test_without_environment && agent.role_key === 'tester' && !agent.is_devops
       ? { testWithoutEnvironment: true }
       : {}),
@@ -524,6 +527,37 @@ async function testGapsOf(ctx: Ctx, card: Row, agent: Row): Promise<{ testGaps?:
           }
         : {}),
     })),
+  };
+}
+
+/**
+ * A suite card's tester gets the result of the runner's suite job (the suite has already run; the tester reads the
+ * results). No job, or a job whose verdict is `no_suite`, keeps the old flow (nothing is added for `no_suite`).
+ */
+export async function suiteJobBrief(ctx: Ctx, card: Row, agent: Row): Promise<Partial<ShiftBrief>> {
+  if (agent.role_key !== 'tester' || agent.is_devops || !isSuiteCard(card.card_type, card.origin)) return {};
+  const job = await finalSuiteJobOf(ctx.pool, card.id as string);
+  if (!job || job.verdict === 'no_suite') return {};
+  const summary = (job.summary ?? null) as SuiteJobSummary | null;
+  const verdict = job.verdict === 'passed' || job.verdict === 'failed' ? job.verdict : 'incomplete';
+  return {
+    suiteJob: {
+      jobId: job.id as string,
+      status: job.status as string,
+      verdict,
+      commit: (job.commit ?? null) as string | null,
+      counts: summary?.counts ?? { passed: 0, failed: 0, skipped: 0, notRun: 0, timedOut: 0, total: 0 },
+      batches: (summary?.batches ?? []).slice(0, 400).map((b) => ({
+        seq: b.seq,
+        targets: b.targets,
+        runsIn: b.runsIn,
+        status: b.status,
+        reason: b.reason,
+        counts: b.counts,
+      })),
+      notRun: (summary?.notRun ?? []).slice(0, 200),
+      resultsSha256: (job.results_sha256 ?? null) as string | null,
+    },
   };
 }
 

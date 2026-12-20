@@ -194,7 +194,14 @@ import {
   StorageWriteErrorSchema,
 } from '../storage/index.ts';
 import { FinalizeExecutePayloadSchema } from '../testing/index.ts';
-import { SuiteJobPayloadSchema, SuiteJobProgressPayloadSchema } from '../testing/suite-job.ts';
+import {
+  SuiteBatchStatusSchema,
+  SuiteCountsSchema,
+  SuiteJobPayloadSchema,
+  SuiteJobProgressPayloadSchema,
+  SuiteJobVerdictSchema,
+  SuiteNotRunSchema,
+} from '../testing/suite-job.ts';
 import {
   VaultConfigureCommandSchema,
   VaultIdSchema,
@@ -690,6 +697,33 @@ export const ShiftBriefSchema = z.object({
    * each whole, in the background, and reports the results itself (`test.suite` with `measured`). Absent: none.
    */
   regressionUnits: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+  /**
+   * A suite card's tester shift after the runner's suite job finished: the job's result. The suite has already run; the
+   * tester reads the results (`AOM_SUITE_RESULTS`) and does not rerun it. Absent: no job (the old flow).
+   */
+  suiteJob: z
+    .object({
+      jobId: z.uuid(),
+      status: z.string().max(30),
+      verdict: SuiteJobVerdictSchema,
+      commit: z.string().max(64).nullable(),
+      counts: SuiteCountsSchema,
+      batches: z
+        .array(
+          z.object({
+            seq: z.number().int().min(0),
+            targets: z.array(z.string().max(120)).max(200),
+            runsIn: z.enum(['sandbox', 'docker']),
+            status: SuiteBatchStatusSchema,
+            reason: z.string().max(500).nullable(),
+            counts: SuiteCountsSchema,
+          }),
+        )
+        .max(400),
+      notRun: z.array(SuiteNotRunSchema).max(200),
+      resultsSha256: z.string().max(64).nullable().optional(),
+    })
+    .optional(),
   /**
    * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
    * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).

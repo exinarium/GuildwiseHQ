@@ -17,7 +17,7 @@ import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
-import { projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
+import { cardMessage, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { integrationTestsOf } from './integration-tests.ts';
 import { projectWorkstations } from './workstation-setup.ts';
 
@@ -31,6 +31,9 @@ import { projectWorkstations } from './workstation-setup.ts';
 export const SUITE_JOB_DELIVERY_MS = 2 * 60 * 60_000;
 export const SUITE_JOB_QUEUE_MS = 6 * 60 * 60_000;
 export const SUITE_JOB_SLACK_MS = 15 * 60_000;
+
+const OLD_RUNNER_NOTE = 'is too old to run the suite as a job';
+const OLD_RUNNER_TEXT = `The Guildwise app on the computer of this project ${OLD_RUNNER_NOTE}; update it. A tester runs the suite itself meanwhile.`;
 
 const deliver = (ctx: Ctx, ws: string | null) => {
   if (ws) void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);
@@ -72,7 +75,17 @@ export async function suiteJobPass(ctx: Ctx): Promise<number> {
         return;
       if (await one(tx, 'SELECT 1 FROM suite_jobs WHERE card_id=$1', [card.id])) return;
       const target = await capableWorkstation(tx, card.project_id, card.home_workstation_id ?? null);
-      if (!target) return; // an older runner: the card runs the old way (a tester shift runs the suite)
+      if (!target) {
+        // an older runner: the card runs the old way (a tester shift runs the suite); one note on the card says why
+        const noted = await one(
+          tx,
+          `SELECT 1 FROM thread_messages WHERE thread_id=$1 AND author_kind='system' AND body LIKE $2 LIMIT 1`,
+          [card.id, `%${OLD_RUNNER_NOTE}%`],
+        );
+        if (!noted)
+          await ctx.store.append([cardMessage(card, { kind: 'system' }, 'system', OLD_RUNNER_TEXT)], { tx });
+        return;
+      }
       const repo = await one(tx, 'SELECT * FROM project_repos WHERE id=$1 AND removed_at IS NULL', [
         card.repo_id,
       ]);
@@ -138,6 +151,10 @@ export async function dispatchSuiteJob(
       kind: 'command' as const,
       cmd: s.cmd,
       timeoutMin: s.timeoutMin,
+      ...(s.prepareCmd?.length && s.prepareCmd.length <= 40 && s.prepareCmd.every((a) => a.length <= 400)
+        ? { prepareCmd: s.prepareCmd }
+        : {}),
+      ...(s.dockerProjects?.length ? { dockerProjects: s.dockerProjects } : {}),
     }));
   const targetUrl = (card?.fields as { targetUrl?: unknown } | null)?.targetUrl;
   const attempt = Number(job.attempt ?? 1);
@@ -410,8 +427,59 @@ export async function applySuiteJobResult(
   );
 }
 
+/**
+ * A job whose card was cancelled (or archived) while it waits or runs ends as `cancelled`; the workstation is told to stop
+ * (best effort: a runner that misses it ends the job on its own timeout).
+ */
+export async function cancelSuiteJobsOfClosedCards(ctx: Ctx): Promise<number> {
+  const open = await rows(
+    ctx.pool,
+    `SELECT j.id FROM suite_jobs j JOIN cards c ON c.id = j.card_id
+      WHERE j.status IN ('waiting','running') AND c.status = 'cancelled'`,
+  );
+  let n = 0;
+  for (const o of open) {
+    let ws: string | null = null;
+    let cancelled = false;
+    await withAppendTx(ctx.pool, async (tx) => {
+      const job = await one(
+        tx,
+        `SELECT * FROM suite_jobs WHERE id=$1 AND status IN ('waiting','running') FOR UPDATE`,
+        [o.id],
+      );
+      if (!job) return;
+      ws = (job.workstation_id ?? null) as string | null;
+      await appendFinished(ctx, tx, job, {
+        status: 'cancelled',
+        verdict: 'incomplete',
+        commit: job.commit ?? null,
+        reason: 'the card was cancelled',
+        reasonKind: 'cancelled',
+        summary: null,
+        failures: [],
+        resultsSha256: null,
+      });
+      if (ws)
+        await enqueueRunnerCommand(
+          tx,
+          ws,
+          'suite.cancel',
+          { jobId: job.id },
+          new Date(ctx.clock.now().getTime() + 60 * 60_000),
+        );
+      cancelled = true;
+    });
+    if (cancelled) {
+      n++;
+      deliver(ctx, ws);
+    }
+  }
+  return n;
+}
+
 /** A running job past its deadline, or whose command expired unclaimed: sent again (resume) or lost. */
 export async function sweepStaleSuiteJobs(ctx: Ctx): Promise<number> {
+  await cancelSuiteJobsOfClosedCards(ctx).catch((err) => ctx.log.warn({ err }, 'suite job cancel failed'));
   const now = ctx.clock.now();
   const stale = await rows(
     ctx.pool,

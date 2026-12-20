@@ -78,8 +78,9 @@ export function FullSuitePanel({
       {/* The lean team workflow (lean team) turns the automatic run off: the full suite is a manual regression run. */}
       <div className="mt-4 border-t border-line pt-3">
         <p className="mb-2 text-sm text-muted">
-          Run the whole suite now, for example after several cards are merged. It takes 10 to 20 minutes and
-          starts one "Full E2E suite" card for a tester.
+          Run the whole suite now, for example after several cards are merged. The runner runs the suite in
+          batches on a test copy of the commit, outside the agents' sandbox, and can take hours; a tester then
+          reads the results and files bug cards.
         </p>
         {repos.length > 1 && (
           <label className="mb-2 flex items-center gap-2 text-sm text-fg">

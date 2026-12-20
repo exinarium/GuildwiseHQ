@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { SUITE_JOB_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { suiteJobPass, suiteJobsOf, sweepStaleSuiteJobs } from '../src/commands/suite-jobs.ts';
+import {
+  cancelSuiteJobsOfClosedCards,
+  suiteJobPass,
+  suiteJobsOf,
+  sweepStaleSuiteJobs,
+} from '../src/commands/suite-jobs.ts';
+import { suiteJobBrief } from '../src/runner-gateway/brief.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { freshState } from './helpers/shifts.ts';
@@ -177,5 +183,48 @@ describe('regression suite job', () => {
     await q(`UPDATE suite_jobs SET deadline_at = now() - interval '1 minute'`);
     expect(await sweepStaleSuiteJobs(ctx())).toBe(1);
     await until(async () => (await jobs())[0].attempt === 2, 3000, 'requeued');
+  });
+
+  it('ends the job of a cancelled card and tells the workstation to stop', async () => {
+    const cardId = await suiteCard();
+    const from = r.received.length;
+    await suiteJobPass(ctx());
+    await r.waitFor('command', (f) => f.command === 'suite.run', 5000, from);
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [cardId]);
+    expect(await cancelSuiteJobsOfClosedCards(ctx())).toBe(1);
+    const [job] = await jobs();
+    expect(job).toMatchObject({ status: 'cancelled', verdict: 'incomplete' });
+    await r.waitFor('command', (f) => f.command === 'suite.cancel', 5000, from);
+  });
+
+  it('gives the tester the finished job in the brief, and nothing before it ends', async () => {
+    const cardId = await suiteCard();
+    const from = r.received.length;
+    await suiteJobPass(ctx());
+    const cmd = await r.waitFor('command', (f) => f.command === 'suite.run', 5000, from);
+    const jobId = cmd.payload.jobId as string;
+    const card = (await q('SELECT * FROM cards WHERE id=$1', [cardId]))[0];
+    const tester = { role_key: 'tester', is_devops: false };
+    expect(await suiteJobBrief(ctx(), card, tester)).toEqual({});
+    r.send('command.result', {
+      commandId: cmd.commandId,
+      ok: true,
+      result: {
+        jobId,
+        status: 'done',
+        commit: 'abc',
+        reason: null,
+        reasonKind: null,
+        summary: summary(jobId, 'done', counts({ passed: 4, failed: 1 }), 'failed'),
+        tests: [],
+        resultsSha256: null,
+      },
+    });
+    await until(async () => (await jobs())[0].status === 'done', 3000, 'job finished');
+    const brief = await suiteJobBrief(ctx(), card, tester);
+    expect(brief.suiteJob).toMatchObject({ jobId, verdict: 'failed', commit: 'abc' });
+    expect(brief.suiteJob?.counts.failed).toBe(1);
+    // only a tester gets it
+    expect(await suiteJobBrief(ctx(), card, { role_key: 'builder', is_devops: false })).toEqual({});
   });
 });
