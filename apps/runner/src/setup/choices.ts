@@ -29,6 +29,17 @@ export interface OrgItem {
   allow: boolean;
 }
 
+/** Item 12: the maintenance permission per offered organization (12a, 12b, ...). Never from a flag or a preset. */
+export interface MaintenanceItem {
+  key: string;
+  orgId: string;
+  orgName: string;
+  on: boolean;
+}
+
+/** Item 12's key prefix on the screen (after 11; existing items are never renumbered). */
+export const MAINTENANCE_KEY = '12';
+
 export interface RepoItem {
   key: string;
   /** The normalized form policy.json keys on (github.com/owner/repo). */
@@ -86,6 +97,12 @@ export interface Choices {
   e2eBrowserInstalled: boolean;
   /** What the typed Standard acceptance turned on in this run (absent: nothing). Never written to the policy. */
   standardPreset?: StandardPreset;
+  /**
+   * Item 12: the maintenance permission per offered organization, as the policy holds it (absent: off). Only an edit at
+   * this keyboard changes it: no flag, no preset, `--yes` keeps it. Not written by `applyChoices`; setup switches it
+   * through `switchMaintenance` (one log line per change).
+   */
+  maintenance?: MaintenanceItem[];
 }
 
 /**
@@ -282,8 +299,15 @@ export function initialChoices(input: ChoicesInput): Choices {
   const dockerOptions = dockerOptionsFor(input.platform, opts, current);
   const e2eBrowserSupported = input.e2eBrowser?.supported === true;
   const e2eBrowserInstalled = e2eBrowserSupported && input.e2eBrowser?.installed === true;
+  const maintenance: MaintenanceItem[] = input.orgs.map((o, i) => ({
+    key: `${MAINTENANCE_KEY}${letter(i)}`,
+    orgId: o.orgId,
+    orgName: o.orgName,
+    on: Object.hasOwn(current.devops.maintenance ?? {}, o.orgId.toLowerCase()),
+  }));
   return {
     orgs,
+    maintenance,
     devopsRequests: opts.devopsRequests ?? current.devopsRequests,
     docker: dockerDefault(input, dockerOptions),
     dockerOptions,
@@ -398,6 +422,7 @@ export function editableKeys(c: Choices): string[] {
     '10a',
     '10b',
     ...(c.e2eBrowserSupported && !c.e2eBrowserInstalled ? [E2E_BROWSER_KEY] : []),
+    ...(c.maintenance ?? []).map((m) => m.key),
   ];
 }
 
@@ -410,6 +435,12 @@ export function applyEdit(c: Choices, key: string, value: boolean | string): Cho
     org.allow = value === true;
     // set by hand: no longer the Standard preset
     if (next.standardPreset) next.standardPreset.orgs = next.standardPreset.orgs.filter((k) => k !== key);
+    return next;
+  }
+  const m = next.maintenance?.find((x) => x.key === key);
+  if (m) {
+    if (typeof value !== 'boolean') throw new SetupError(`not an item on this screen: ${key}`);
+    m.on = value;
     return next;
   }
   const repo = next.repos.find((r) => r.key === key);

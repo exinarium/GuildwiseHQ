@@ -1,8 +1,25 @@
+import { maintenanceOnFor } from '../policy/maintenance.ts';
+import type { Policy } from '../policy/schema.ts';
 import type { PolicyStore } from '../policy/store.ts';
 import { LocalPasskeyStore } from '../window/local-passkeys.ts';
 import { chooseFirst, type FirstChoiceDeps, firstChoiceOpen, presetOf } from './first-choice.ts';
+import { readAllOffers } from './offers.ts';
 import { hasOffers, type SafetyInputs } from './safety-apply.ts';
 import { presetPreview, safetyRows } from './safety-rows.ts';
+
+/** One organization's maintenance permission as the app shows it: read only, switched only in Settings. */
+export interface MaintenanceView {
+  orgId: string;
+  orgName: string;
+  on: boolean;
+}
+
+/** The maintenance permission per offered organization (at most 50), from the policy as it is now. */
+export function maintenanceView(policy: Policy, inp: Pick<SafetyInputs, 'pairingDirs'>): MaintenanceView[] {
+  return readAllOffers([...inp.pairingDirs])
+    .orgs.slice(0, 50)
+    .map((o) => ({ orgId: o.orgId, orgName: o.orgName, on: maintenanceOnFor(policy, o.orgId) }));
+}
 
 export interface SafetyServiceDeps {
   /** The runner's data root (where app-link.json and the ticket live). */
@@ -36,6 +53,8 @@ export function safetyService(d: SafetyServiceDeps) {
         // what a click on each preset would set (the same code that writes it); only while the choice is open
         ...(choiceOpen && paired ? { preview: presetPreview(policy, inp) } : {}),
         canChange: deps.localPasskeys() > 0 ? 'passkey' : 'terminal',
+        // read only, top level (never a 13th row: older apps read at most twelve and drop unknown fields)
+        maintenance: maintenanceView(policy, inp),
       };
     },
     safetyChoose: (body: unknown) => {

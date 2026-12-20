@@ -197,6 +197,10 @@ const EnvSchema = z.object({
    * machine; a missing or invalid value uses the default.
    */
   AOM_VIDEO_ENCODE_THREADS: z.string().optional().transform(parseEncodeThreads),
+  /** Overall running time of a regression suite job before it ends as timed out (partial results kept). */
+  AOM_SUITE_JOB_TIMEOUT_MINUTES: z.coerce.number().int().min(30).max(1440).default(240),
+  /** The planner's target running time of one batch of a regression suite job. */
+  AOM_SUITE_JOB_BATCH_MINUTES: z.coerce.number().int().min(5).max(120).default(20),
   /**
    * Simulation organizations: host their simulated workstation (a mock runner the server starts and supervises).
    * Unset: on, except under tests.
@@ -469,6 +473,9 @@ export interface Config {
   videoPushUrl: string | undefined;
   /** AOM_VIDEO_ENCODE_THREADS; undefined = the renderer's default (4). The renderer lowers it to the machine's cores. */
   videoEncodeThreads: number | undefined;
+  /** AOM_SUITE_JOB_TIMEOUT_MINUTES (default 240) and AOM_SUITE_JOB_BATCH_MINUTES (default 20). */
+  suiteJobTimeoutMinutes: number;
+  suiteJobBatchMinutes: number;
   /** `projectGraphs.enabled` (docs/design/project-graphs.md section 13). */
   projectGraphs: { enabled: boolean };
   logLevel: string;
@@ -753,6 +760,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     videoWorkerPort: e.AOM_VIDEO_WORKER_PORT,
     videoPushUrl: e.AOM_VIDEO_PUSH_URL,
     videoEncodeThreads: e.AOM_VIDEO_ENCODE_THREADS,
+    suiteJobTimeoutMinutes: e.AOM_SUITE_JOB_TIMEOUT_MINUTES,
+    suiteJobBatchMinutes: e.AOM_SUITE_JOB_BATCH_MINUTES,
     projectGraphs: { enabled: e.AOM_PROJECT_GRAPHS },
     logLevel: e.LOG_LEVEL,
     storage: {

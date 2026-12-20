@@ -6,6 +6,8 @@ import { PostAsPlanSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
 import { globToRegExp } from '../workflows/high-risk.ts';
 
+export * from './suite-batches.ts';
+export * from './suite-job.ts';
 export * from './suite-report.ts';
 
 /**

@@ -16,6 +16,7 @@ import {
   type RunnerToServerOf,
   type RunStartPayload,
   RunStopProblemSchema,
+  regressionUnitSuites,
   resolveOutcome,
   type ShiftEnvironment,
   stopProblemText,
@@ -43,6 +44,7 @@ import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { openItemForSubject, raiseOrCoalesce } from './desk-coalesce.ts';
 import { createDevOpsRequestIn } from './devops.ts';
 import { cardIntegrationTests, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
+import { effectiveScope } from './regression-scope.ts';
 import { branchKey, capsOf, findReplay, pastPurpose, requestStopIn, sweepPastPurposeIn } from './runs.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
 
@@ -887,6 +889,19 @@ export async function recordSuiteResult(
     const unit = unitSuites(settings, card.repo_id ?? null).find(
       (s) => s.name.toLowerCase() === parsed.data.name.toLowerCase(),
     );
+    // A unit suite that "What the regression runs" turns off is never run and never reported.
+    if (
+      unit &&
+      isSuiteCard(card.card_type, card.origin) &&
+      !regressionUnitSuites(settings, card.repo_id ?? null, effectiveScope(card, project)).some(
+        (u) => u.name === unit.name,
+      )
+    )
+      return [
+        false,
+        undefined,
+        `"${unit.name}" is off for this run (What the regression runs): it is not reported`,
+      ];
     // A unit suite is the runner's measurement on a suite card, never the agent's report.
     if (unit && !(parsed.data.kind === 'unit' && parsed.data.measured))
       return [
@@ -1028,24 +1043,34 @@ async function flakyNotice(ctx: Ctx, tx: Tx, card: Row, suite: string): Promise<
 
 /** The suites a `aom test pass` still waits for in this shift (empty: it may pass). */
 export async function openSuitesOf(db: Queryable, card: Row, shift: Row): Promise<string[]> {
-  const project = await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]);
+  const project = await one(db, 'SELECT integration_tests, regression_scope FROM projects WHERE id=$1', [
+    card.project_id,
+  ]);
   const settings = integrationTestsOf(project);
   const results = await rows(
     db,
     `SELECT suite, status FROM test_suite_results WHERE shift_id=$1 ORDER BY created_at, event_seq`,
     [shift.id],
   );
-  return [...openUnits(card, settings, results), ...(await openTesterSuites(db, card, settings, results))];
+  return [
+    ...openUnits(card, settings, results, project),
+    ...(await openTesterSuites(db, card, settings, results)),
+  ];
 }
 
 /**
  * A suite card (regression, full suite) does not pass while a confirmed unit suite of its repository has no passing result
  * measured by the runner in this shift (failed, timed out, still running or unreported). Empty for any other card.
  */
-function openUnits(card: Row, settings: ReturnType<typeof integrationTestsOf>, results: Row[]): string[] {
+function openUnits(
+  card: Row,
+  settings: ReturnType<typeof integrationTestsOf>,
+  results: Row[],
+  project: Row | null | undefined,
+): string[] {
   if (!isSuiteCard(card.card_type, card.origin)) return [];
   return suitesWithoutPass(
-    unitSuites(settings, card.repo_id ?? null),
+    regressionUnitSuites(settings, card.repo_id ?? null, effectiveScope(card, project)),
     results.map((r) => ({ suite: r.suite, status: r.status })),
   );
 }
@@ -1053,13 +1078,15 @@ function openUnits(card: Row, settings: ReturnType<typeof integrationTestsOf>, r
 /** The unit suites a suite card's `aom test pass` still waits for in this shift (empty: it may pass). */
 export async function openUnitSuitesOf(db: Queryable, card: Row, shift: Row): Promise<string[]> {
   if (!isSuiteCard(card.card_type, card.origin)) return [];
-  const project = await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]);
+  const project = await one(db, 'SELECT integration_tests, regression_scope FROM projects WHERE id=$1', [
+    card.project_id,
+  ]);
   const results = await rows(
     db,
     `SELECT suite, status FROM test_suite_results WHERE shift_id=$1 ORDER BY created_at, event_seq`,
     [shift.id],
   );
-  return openUnits(card, integrationTestsOf(project), results);
+  return openUnits(card, integrationTestsOf(project), results, project);
 }
 
 /**

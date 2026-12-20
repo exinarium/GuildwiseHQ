@@ -809,6 +809,7 @@ Heartbeats are not events.
 | --- | --- | --- |
 | `ShiftStarted` | `{shiftId, agentId, workstationId, cardId?, kind, stage?, runtime, model, overflow, runtimeSessionId?}` | shifts status running |
 | `ShiftEffortRecorded` | `{shiftId, effort}` | shifts.effort (the `agent.effort` of the shift.start the server sent; appended by `sendShiftStartMessage`) |
+| `ShiftModelRecorded` | `{shiftId, model}` | shifts.start_model (the `agent.model` of the shift.start the server sent, after every override; appended by `sendShiftStartMessage`) |
 | `ShiftSessionRecorded` | `{shiftId, runtimeSessionId?, contextTokens?, resumeState?}` | shifts.runtime_session_id, context_tokens, resume_state |
 | **`ShiftEnded`** | `{shiftId, agentId, cardId?, outcome, reportOutcome?, durationMs, usage, exitCode?, guardViolations[]}` | shifts ended, tokens, duration; agents.last_shift_ended_at |
 | **`AgentHired`** | `{agentId, orgId, projectId?, hiredByUserId, workstationId, name, roleKey, roleVersion, seniority, runtime, model, effort?, skills, permissions, capacity, isDevops}` | insert agents |

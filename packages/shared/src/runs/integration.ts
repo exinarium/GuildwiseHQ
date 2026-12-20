@@ -73,6 +73,22 @@ export const IntegrationSuiteSchema = z.object({
    * and AOM_TEST_RUN_ID).
    */
   exclusive: z.array(ExclusiveName).max(5).optional(),
+  /**
+   * An end-to-end suite only (kind `e2e`): the command the regression's suite job runs once, in the repository, before the
+   * batches (for example a build). Absent: the repository's `build` script, when it has one.
+   */
+  prepareCmd: Cmd.optional(),
+  /** A unit suite only: marks the suite as the desktop app's (part "Desktop app" of What the regression runs). */
+  regressionPart: z.literal('desktop').optional(),
+  /**
+   * An end-to-end suite only: the Playwright projects that need Docker. They run in the suite job only when the project
+   * allows Docker and the computer's ceiling does; otherwise they are listed as "not run: no Docker". Absent: the
+   * Playwright config's `metadata.dockerProjects`.
+   */
+  dockerProjects: z
+    .array(z.string().regex(/^[A-Za-z0-9._-]{1,80}$/))
+    .max(50)
+    .optional(),
   /** False: proposed by a tester (`aom env suites propose`), waiting for the owner to confirm it. */
   confirmed: z.boolean().default(true),
 });
@@ -187,6 +203,8 @@ export function validateIntegrationTests(s: IntegrationTests, repoIds: readonly 
     if (x.kind !== 'check' && x.fix) problems.push(`suite "${x.name}": only a check has a fix command`);
     if (x.kind !== 'unit' && x.handoffCmd)
       problems.push(`suite "${x.name}": only a unit suite has a handoff command`);
+    if (x.kind !== 'unit' && x.regressionPart)
+      problems.push(`suite "${x.name}": only a unit suite can be marked as the desktop app`);
     if (x.handoffCmd && !x.handoffCmd.includes(FILES_TOKEN))
       problems.push(`unit suite "${x.name}": the handoff command must contain ${FILES_TOKEN}`);
     if (x.handoffCmd?.some((a) => a !== FILES_TOKEN && a.includes(FILES_TOKEN)))

@@ -343,8 +343,18 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
 - **The profile:** `claude -p ... --setting-sources user,project,local --permission-mode auto --permission-prompt-tool
   mcp__aom_permission__ask --allowedTools "Bash(aom:*)" --append-system-prompt-file <turn>/ceo-brief.md --settings <turn>/floor.json`.
   Your real `~/.claude`, your home directory and no Guildwise sandbox. The working directory is fixed per conversation
-  (`ceo.settings.ownerTurn.cwd`, default your home) so `--resume` works. The turn directory `<data dir>/ceo-turns/<chat id>/` is
-  removed afterwards.
+  (`ceo.settings.ownerTurn.cwd`, default your home) so `--resume` works. The turn directory `<data dir>/ceo-turns/<chat id>/`
+  (brief, floor, guard files, `aom-permission.json` with the turn's token) is removed afterwards.
+- **Resume per conversation:** an owner turn keeps its Claude config dir and working folder per conversation in
+  `<data dir>/ceo-conversations/<agent id>/<thread id>/{config,work}` (0700). The next full-power turn of the same thread
+  resumes the earlier session there (log: `full-power turn resumes session <id> of conversation <thread>`), so the model sees the
+  earlier turns. Only the transcript is kept: every turn still gets a new token, floor, guard state and brief in its own turn
+  directory, full power is checked again, `config/` is reset to the one transcript and `work/` is emptied. The kept dir is removed
+  when the CEO's first full-power turn of another thread runs (New chat), when a CEO turn runs restricted (full power off), and by
+  a sweep at runner start and every hour (idle more than 24 hours, or not the CEO's newest conversation); at start the sweep also
+  removes leftover turn directories. A missing or broken dir, an unknown session or a resume that fails before any output starts
+  a fresh session with the conversation history (WARN in the log, `resumed: false` to the server). Order turns keep the
+  per-turn layout and do not resume.
 - **Permission mode (runner 0.1.65):** `ceo.ownerPermissions` in `config.json` is `auto` (default, for every install, also an
   existing opt-in: the Claude Code classifier plus the desk relay) or `bypass`. `guildwise-runner ceo full-power on --bypass` is the
   explicit opt-in to `--permission-mode bypassPermissions` for the Owner's own chat: nothing is judged or asked, like his terminal,
@@ -996,6 +1006,21 @@ There is no flag and no environment variable for Standard, and the server's offe
 
 Under Standard, an `env.ensure` runs the dependency installs of the listed repositories inside the same run as the tool downloads, but only when no tool was left for a local yes. A repository added later still asks, and its hold says so: `install the dependencies of api: this repository was added after the Standard profile was accepted, so its installs still ask`. Approvals on this computer lists the repositories under the trust profile, each with a **Remove** button (one click, narrowing). There is no add on the page. Switching to Strict drops the list.
 
+### Maintenance permission
+
+A per-computer, per-organization permission that lets DevOps do routine upkeep for one organization on this computer without asking each time. It is off by default on every computer, new or upgraded; an upgrade never switches it on. It is stored only in the local `policy.json` (`devops.maintenance`, one entry per organization that has it on; no entry means off), never set by a preset, the Standard sentence, `--yes`, a proposed safety change or the server.
+
+The check behind it allows an action only when the policy file reads cleanly, setup is done, the action is one of six kinds and the permission is on for that organization: writing vault documents, writing delivery files, cleaning up leftover test containers, re-running CI, running the review benchmark with the main sign-in and putting back a tool folder it changed. Anything else (off, another organization, no setting yet, an unreadable file, another kind) is refused. The check reads the policy on every call, so switching it off stops the next action at once, without a restart.
+
+Where to switch it:
+
+- `guildwise-runner setup`: one line per offered organization on the screen of choices (No by default; `--yes` keeps what it was).
+- Approvals on this computer, section "Maintenance permission": **Turn on** needs the approval passkey; **Turn off** never does and also works for an organization this computer no longer serves.
+- The terminal: `guildwise-runner maintenance list`, `guildwise-runner maintenance on <org-id>`, `guildwise-runner maintenance off <org-id>`.
+- The desktop app's setup window shows the state (Off by default) and points to Settings; it has no switch. The web app shows the state per computer in the organization's Settings, read-only, with a link to that computer's DevOps log.
+
+Each switch that changes the value writes one line to the approvals audit log beside the policy. The runner forwards it to the workstation's DevOps log and, when the computer serves that organization, to the organization's DevOps log, only to a server that announces `maintenance:1`. No secret is ever written to these lines.
+
 ### Installer flags
 
 | Flag | Meaning |
@@ -1281,6 +1306,18 @@ When a public form is submitted, the runner writes the answers as `.json`, `.htm
 - **Other admin verbs for the app.** `service start|stop|restart` starts, stops or restarts the runner's system service (`systemctl`, or `launchctl bootstrap`/`kickstart -k`/`bootout` on macOS); the app asks the system prompt once for each. `app-link --for-user <name> [--port <n>]` makes a new token (running it again rotates it): the runner keeps only its SHA-256 in `app-link.json`, the person gets `{version, port, token, instance}` in `~/.config/guildwise/app-link[-<instance>].json` (macOS `~/Library/Application Support/Guildwise/`), both 0600; the port is the first free one in 47700-47799 unless given, and the service is restarted so the API starts. `pair --server <url> --code <code>` runs the runner's own `pair` as the runner user and never prints the code. `--progress-file <name>` (16-40 of `a-z0-9`) on `fix` and `service start|stop|restart` appends `{step, status, detail}` lines to a new root-owned `/var/run/guildwise-app/<name>.jsonl`, so root never writes to a path the person chose.
 - **Installer app mode.** `GET /install/app/linux.sh|macos.sh|windows.ps1` serves the installer with no pairing code and no session token (no sign-in, 30 requests a minute). The desktop app runs it once as root behind the system prompt with `--app --for-user <name> [--progress-file <name>] [--pairing-code <code>] [--server <url>]`. App mode asks no questions (as `--yes`), always gives the runner its own account (`--runner-user current` is refused), writes progress to the file above instead of the Add a workstation page, skips the Claude sign-in and the approvals page (on macOS also Homebrew and its Node and git install: the runner uses the Node of the root-owned tools and git from the Xcode tools), pairs only with `--pairing-code`, and ends with `guildwise-admin app-link --for-user <name>` and `guildwise-admin fix --needed`. It exits 0 when the install finished even while checks still fail, because the app lists and fixes them. The four app flags are refused without `--app`; the terminal installer and the `/install/<token>/` links are unchanged.
 - **Windows.** The runner and `guildwise-admin` live in the `guildwise-runner` WSL distribution. The desktop app reads the service with `wsl.exe -d guildwise-runner -u root -- systemctl show guildwise-runner`, and runs `guildwise-admin` (fixes, Start/Stop/Restart, pairing) the same way, with no prompt. Only the install itself asks UAC. Its app link comes from `guildwise-admin app-link --stdout`: the token is printed on the app's pipe and kept in `%APPDATA%\Guildwise\app-link.json`, because the person has no account inside the distribution.
+
+## Regression suite jobs
+
+A full suite or regression card does not make a tester run the end-to-end suite. The server sends the workstation a `suite.run` command (capability `suite-job:1`) and the runner runs the suite itself, outside every agent sandbox and not bound by a shift time limit:
+
+- It checks out the commit under test in a detached copy under `<data>/suite-jobs/<job id>/checkout` (never a card's or your working tree), installs the dependencies offline, builds, and lists the Playwright tests with its own reporter.
+- The tests are split into batches by Playwright project with their dependencies (about 20 minutes each, `AOM_SUITE_JOB_BATCH_MINUTES` on the server). Batches run one at a time. A batch that fails, crashes or times out does not stop the next one. Every batch records passed, failed, skipped, not run or timed out.
+- Normal batches run in the run-step sandbox with the host network. Batches that need Docker run only when the project allows Docker and the computer's ceiling does; otherwise their tests are listed as "not run: no Docker" and the rest still runs.
+- The whole job is bounded by `AOM_SUITE_JOB_TIMEOUT_MINUTES` on the server (240 by default, 30 to 1440). A job past it ends as "timed out" with the partial results kept; it is never reported as passed. A job lost to a runner restart is sent again (it skips finished batches), at most three attempts, then it is "lost".
+- Results are written to `<data>/suite-jobs/<job id>/` as `tests.json` (one entry per test: project, file, title, status, duration, message or log tail with secrets masked, batch, commit) and `summary.json` (counts, per-batch status, wall time, what did not run and why).
+- When the job is final, a tester shift starts. It gets the results in `$AOM_SUITE_RESULTS`, does not rerun the suite, and files the bug cards. `aom test pass` is refused unless the job passed; `aom test fail` is refused while a failed test is named in neither a `Test: <file> > <title>` line nor a `Not filed: <file> > <title>: <reason>` line.
+- A project with no end-to-end suite, or without a runner that has `suite-job:1`, keeps the old flow (a tester runs the suite itself); a card note says when the runner is too old.
 
 ## Troubleshooting
 

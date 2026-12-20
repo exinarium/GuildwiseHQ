@@ -9,6 +9,7 @@ import {
   isDelegateServerRpc,
   LOCAL_VAULT_CAPABILITY,
   localStepText,
+  MAINTENANCE_FEATURE,
   type McpCall,
   normalizeRemoteUrl,
   PACK_AUTHORING_CAPABILITY,
@@ -136,6 +137,7 @@ import {
   applyStorageReport,
   sendStorageSync,
 } from '../commands/storage-connections.ts';
+import { applySuiteJobProgress, applySuiteJobResult } from '../commands/suite-jobs.ts';
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
@@ -614,6 +616,9 @@ export class RunnerHandlers {
       case 'postmerge.progress':
         await applyPostMergeRunProgress(this.ctx, conn.workstationId, msg);
         return;
+      case 'suite.progress':
+        await applySuiteJobProgress(this.ctx, conn.workstationId, msg);
+        return;
       case 'devops.install.local':
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
@@ -1046,6 +1051,17 @@ export class RunnerHandlers {
         msg.result,
         msg.error,
       );
+    } else if (cmd?.type === 'suite.run') {
+      // Terminal: the regression suite job ended (done, timed out, not run); an interrupted one is sent again.
+      await applySuiteJobResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
     } else if (cmd?.type === 'deploy.probe') {
       // Terminal: a probe is read-only and cheap, the wizard asks again with "Check again".
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
@@ -1444,6 +1460,7 @@ export class RunnerHandlers {
         CHAT_ACTIVITY_FEATURE,
         DEVOPS_PARK_FEATURE,
         SAFETY_STATE_FEATURE,
+        MAINTENANCE_FEATURE,
         RUN_USAGE_FEATURE,
         RUN_STATUS_ACK_FEATURE,
         DELEGATE_GRANTS_FEATURE,

@@ -77,13 +77,26 @@ After a card is finalized it goes to **QA** (when the project has it on, which i
 
 ## Full suite and regression {#full-suite}
 
-After finalization, a **full suite** card is created for testers to run the entire E2E suite once. A test-side failure (a flaky test, data or environment) is fixed by the tester; a genuine bug becomes a new bug card and you get a notice. These failures do not block merges.
+After finalization, a **full suite** card is created. The runner on your computer runs the entire E2E suite as a job, in batches, on a test copy of the commit outside the agents' sandbox. It has no shift time limit and can take hours; it ends as **timed out** after 240 minutes by default, with the partial results kept, and is never shown as passed. Batches that need Docker run only when the project and the computer allow Docker; otherwise they are listed as **not run: no Docker** and the rest still runs. A batch that fails does not stop the next one. The project's **Settings** show the batch in progress, the counts so far and, at the end, every batch and what did not run. When the job is final a tester reads the results, without rerunning anything: a test-side failure (a flaky test, data or environment) is reported as not filed; a genuine bug becomes a new bug card and you get a notice. These failures do not block merges.
 
 If you do not want these extra cards, open the project's **Settings**, find **Full test run after each card** and untick **Run the full end-to-end test suite after each finished card**. It is on by default. The project Owner and the organization's Owners and Admins can change it; everyone else sees it read-only. Turning it off only stops new suite cards; the normal testing of every card stays as it is.
 
 To run a regression suite, open the project's board and click **Run regression**, pick the **Platform** (Web, Mobile or Both) and click **Run**. One regression card per platform is queued for the testers. The button only appears on projects with a test stage.
 
-On a regression or full suite card the runner also runs every confirmed unit suite in full. Every failing test file becomes a bug card for a builder. The same failure is not filed again when you run the suite again.
+On a regression or full suite card the runner runs the confirmed unit suites in full only when **Unit suites** is on in **What the regression runs** (below; off by default). Every failing test file becomes a bug card for a builder. The same failure is not filed again when you run the suite again.
+
+### What the regression runs {#regression-scope}
+
+The project's **Settings**, **What the regression runs**, chooses the parts a regression or full-suite run executes:
+
+- **End-to-end projects**: on by default, with every area on. The areas are the Playwright projects the repository defines; they are listed after the first full-suite run, so nothing is hard-coded. Untick an area to leave it out; the tests of exactly that area are gone from the next run. A new area in the repository runs by default. An area that is off but needed by a selected area (it is its setup) still runs and is reported as **ran as setup**.
+- **Docker journeys**: on by default, because they are part of the full suite today. A repository names them with `metadata.dockerProjects` in its Playwright configuration (or in the suite's Docker projects).
+- **Hosted build**: off by default. A repository marks a project with `metadata: { regression: { part: 'hosted' } }`; it may also name the programs it needs (`requires`) and a loopback `healthUrl` that must answer first.
+- **Unit suites** and **Desktop app**: off by default, because CI runs them on every merge. A unit suite is the desktop app's suite when it is marked as such.
+
+Projects that never changed it get these defaults without any step, so their next regression runs no unit suites and no desktop app. Only the project Owner and the organization's Owners and Admins can change it; each change is recorded with who made it and when. A running card keeps the setting it started with.
+
+Every regression report has an **Excluded** section that names each part and area that did not run and why: **off in project setting**, **not available on this computer** (for example no Docker or no hosted build) or **covered by CI**. A part that is selected but cannot run here is reported as **not run** with its reason, never as passed. If the Guildwise app on the computer is too old to apply the setting, the report says that every end-to-end area ran.
 
 ## Unit suites after each merge {#post-merge-units}
 

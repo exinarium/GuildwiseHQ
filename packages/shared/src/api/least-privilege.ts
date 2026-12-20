@@ -49,7 +49,23 @@ export const DevopsCommandLogEntrySchema = z.object({
   decision: z.string(),
   rule: z.string().nullable(),
   command: z.string(),
+  /** A `maintenance` row: the organization it was for (absent on shift and chat rows). */
+  orgId: z.uuid().optional(),
 });
+/** `GET /api/org/maintenance`: the maintenance permission per computer serving the organization (read-only). */
+export const OrgMaintenanceResponseSchema = z.object({
+  computers: z.array(
+    z.object({
+      workstationId: z.uuid(),
+      name: z.string(),
+      /** null: that computer has not reported it yet. */
+      on: z.boolean().nullable(),
+      /** The viewer owns that computer (only then its DevOps log can be opened). */
+      ownedByMe: z.boolean(),
+    }),
+  ),
+});
+export type OrgMaintenanceResponse = z.infer<typeof OrgMaintenanceResponseSchema>;
 export type DevopsCommandLogEntry = z.infer<typeof DevopsCommandLogEntrySchema>;
 export const DevopsCommandLogQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),

@@ -4,8 +4,10 @@ import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
 import { daemonSocket, dockerAdminArgs, writeDockerChoice } from '../policy/docker-env.ts';
+import { maintenanceOff, maintenanceOn } from '../policy/grants.ts';
 import { sealMarkerFor } from '../policy/integrity.ts';
 import { localCli } from '../policy/local-command.ts';
+import { auditMaintenance, MAINTENANCE_WORDS, maintenanceOnFor } from '../policy/maintenance.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
@@ -271,6 +273,14 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     choices = await runScreen(choices, p, say);
   }
   applyChoices(choices, next);
+  // item 12: the maintenance permission, only as edited at this keyboard (never by a preset or --yes); logged below
+  const maintenanceChanges = (choices.maintenance ?? []).filter(
+    (m) => m.on !== maintenanceOnFor(current, m.orgId),
+  );
+  for (const m of maintenanceChanges) {
+    const changed = m.on ? maintenanceOn(next, m.orgId) : maintenanceOff(next, m.orgId);
+    next.devops = changed.devops;
+  }
   // UAT 1.10.0 finding 2: a grant for an agent the server no longer reports moves to the current helper (logged)
   for (const g of replacedGrants(choices))
     say(
@@ -467,6 +477,8 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   next.startupRefusal = true;
   next.setupDone = true;
   const written = writePolicy(policyFile, next);
+  for (const m of maintenanceChanges)
+    auditMaintenance(dirname(policyFile), m.orgId, m.on, { method: 'setup' }, null);
   try {
     writeDockerChoice(dirname(policyFile), written, 'setup');
   } catch {
@@ -487,6 +499,11 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     note(`  dependency installs ${n} ${n === 1 ? 'repository' : 'repositories'} without asking`);
   }
   note(`  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`);
+  // only a switch made in this run is named (an untouched permission leaves the summary as it was)
+  for (const m of maintenanceChanges)
+    note(
+      `  ${MAINTENANCE_WORDS.title} for ${m.orgName}: ${maintenanceOnFor(written, m.orgId) ? 'on' : 'off'}`,
+    );
   note(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
   note(
     `  tool downloads   ${written.toolInstall === true ? 'without asking (checksum-checked)' : 'ask me first'}`,

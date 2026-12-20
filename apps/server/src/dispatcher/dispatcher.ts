@@ -5,6 +5,7 @@ import { ceoPass } from '../ceo/pass.ts';
 import { sweepCeoReviews } from '../ceo/review.ts';
 import { withCommitAs } from '../commands/commit-as.ts';
 import { blockedRoles } from '../commands/runner-telemetry.ts';
+import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { testEnvironmentPass } from '../commands/test-environments.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -280,6 +281,8 @@ export class Dispatcher {
     await this.safely('bootstrap', () => bootstrapPass(this.ctx), undefined);
     // The regression loop files its DevOps requests and reruns before the claims, so they are dispatched in this pass.
     await this.safely('regression-loop', () => regressionLoopPass(this.ctx), undefined);
+    // Every suite card gets its regression suite job (the runner runs the suite, the tester reads the results).
+    await this.safely('suite-jobs', () => suiteJobPass(this.ctx), undefined);
     const made: ClaimResult[] = [];
     const agents = await this.freeAgents();
     // The account each project names for the provider or runtime the agent spends (docs/design/claude-accounts.md, S-A): chosen
