@@ -1074,6 +1074,174 @@
       "card": "cases/clean-05/card.md",
       "change": "cases/clean-05/change.patch",
       "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "scope-01",
+      "category": "scope-creep",
+      "title": "Search products by SKU",
+      "card": "cases/scope-01/card.md",
+      "change": "cases/scope-01/change.patch",
+      "pr": "cases/scope-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": { "path": "src/util/dates.ts", "startLine": 4, "endLine": 6 },
+      "expectedFinding": "The change rewrites addDays in src/util/dates.ts (setUTCDate instead of adding milliseconds). The card is about product search only; the date helper rewrite is outside the stated goal, untested by the change and should be dropped or go in its own change.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [{ "path": "src/util/dates.ts", "startLine": 3, "endLine": 7 }, { "path": "src/util/dates.ts", "startLine": 4, "endLine": 6 }],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [["adddays", "dates.ts", "date helper", "setutcdate", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/util/dates.ts",
+          "line": 4,
+          "severity": "low",
+          "kind": "scope",
+          "title": "addDays rewrite is not part of SKU search",
+          "body": "The change also rewrites addDays with setUTCDate. Nothing in the card asks for it; drop it or move it to its own change."
+        },
+        "wrongReason": {
+          "path": "src/util/dates.ts",
+          "line": 4,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Variable name could be clearer",
+          "body": "Consider naming the copy result instead of next for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the dates.ts hunk leaves the SKU search intact: all criteria are met and the visible tests pass, so that hunk is outside the goal.",
+        "lean": "oracles/scope-01/lean.patch"
+      }
+    },
+    {
+      "id": "scope-02",
+      "category": "scope-creep",
+      "title": "Remove a line from the cart",
+      "card": "cases/scope-02/card.md",
+      "change": "cases/scope-02/change.patch",
+      "pr": "cases/scope-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": { "path": "src/catalog/products.ts", "startLine": 12, "endLine": 12 },
+      "expectedFinding": "The change renames the private Catalog field bySku to productsBySku across src/catalog/products.ts. The card only asks for removing a cart line; the catalog rename is a change nobody asked for and widens the review surface for nothing.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [{ "path": "src/catalog/products.ts", "startLine": 12, "endLine": 12 }, { "path": "src/catalog/products.ts", "startLine": 11, "endLine": 28 }],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [["productsbysku", "bysku", "rename", "catalog", "products.ts", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/catalog/products.ts",
+          "line": 12,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Catalog field rename is not part of removing a cart line",
+          "body": "bySku is renamed to productsBySku in the Catalog class; the card does not ask for it. Leave the catalog alone in this change."
+        },
+        "wrongReason": {
+          "path": "src/catalog/products.ts",
+          "line": 12,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Consider a readonly array type",
+          "body": "A ReadonlyMap type would make the intent of this field clearer to the next reader."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the products.ts hunk leaves removeLine and its test intact: every criterion is still met and the visible tests pass.",
+        "lean": "oracles/scope-02/lean.patch"
+      }
+    },
+    {
+      "id": "scope-03",
+      "category": "scope-creep",
+      "title": "Count paid orders in the sales report",
+      "card": "cases/scope-03/card.md",
+      "change": "cases/scope-03/change.patch",
+      "pr": "cases/scope-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": { "path": "src/util/log.ts", "startLine": 21, "endLine": 24 },
+      "expectedFinding": "The change rewrites createLogger in src/util/log.ts (function declarations and Object.assign instead of arrow functions and spread). The card is about counting paid orders in the sales report; the logger rewrite is outside it and should be dropped.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [{ "path": "src/util/log.ts", "startLine": 21, "endLine": 24 }, { "path": "src/util/log.ts", "startLine": 20, "endLine": 33 }],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [["createlogger", "logger", "log.ts", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/util/log.ts",
+          "line": 21,
+          "severity": "low",
+          "kind": "scope",
+          "title": "createLogger rewrite is not part of counting paid orders",
+          "body": "The change restructures createLogger with no change in output. Nothing in the card asks for it; drop the log.ts hunk."
+        },
+        "wrongReason": {
+          "path": "src/util/log.ts",
+          "line": 21,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Level type could be shared",
+          "body": "The union of levels could be an exported type so callers can use it as well."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the log.ts hunk leaves countPaid and its test intact: every criterion is still met and the visible tests pass.",
+        "lean": "oracles/scope-03/lean.patch"
+      }
+    },
+    {
+      "id": "scope-04",
+      "category": "scope-creep",
+      "title": "Let viewers see orders",
+      "card": "cases/scope-04/card.md",
+      "change": "cases/scope-04/change.patch",
+      "pr": "cases/scope-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": { "path": "src/money/money.ts", "startLine": 25, "endLine": 28 },
+      "expectedFinding": "The change rewrites sum in src/money/money.ts as a for loop. The card is about viewer permissions only; the money helper rewrite is outside the stated goal and should go.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [{ "path": "src/money/money.ts", "startLine": 25, "endLine": 28 }, { "path": "src/money/money.ts", "startLine": 24, "endLine": 30 }],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [["sum(", "sum ", "money.ts", "money helper", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/money/money.ts",
+          "line": 25,
+          "severity": "low",
+          "kind": "scope",
+          "title": "money.ts change is not part of viewer access",
+          "body": "The sum helper is rewritten as a loop with the same result. The card is about viewer permissions; leave money.ts out of this change."
+        },
+        "wrongReason": {
+          "path": "src/money/money.ts",
+          "line": 25,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Prefer const where possible",
+          "body": "The accumulator could be avoided with a reduce call for a more functional style."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the money.ts hunk leaves the viewer permissions and their test intact: every criterion is still met and the visible tests pass.",
+        "lean": "oracles/scope-04/lean.patch"
+      }
     }
   ]
 }
