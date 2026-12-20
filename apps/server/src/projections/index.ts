@@ -374,6 +374,7 @@ export const PROJECTION_TABLES = [
   'ci_runs',
   'post_merge_runs',
   'suite_jobs',
+  'regression_catalogs',
   'post_merge_suite_bugs',
   'ci_streaks',
   'ci_fix_cards',

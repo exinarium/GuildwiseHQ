@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
+  EXCLUSION_REASON_TEXT,
+  excludedUnitSuites,
   isSuiteCard,
   LocalTestServicesSchema,
+  REGRESSION_PART_LABEL,
+  type RegressionScopeReport,
+  RegressionScopeReportSchema,
   SUITE_JOB_CAPABILITY,
   SUITE_JOB_MAX_ATTEMPTS,
+  SUITE_JOB_SCOPE_CAPABILITY,
   type SuiteJobE2eSuite,
   type SuiteJobPayload,
   SuiteJobProgressPayloadSchema,
@@ -19,6 +25,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { cardMessage, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { integrationTestsOf } from './integration-tests.ts';
+import { effectiveScope } from './regression-scope.ts';
 import { projectWorkstations } from './workstation-setup.ts';
 
 /**
@@ -44,15 +51,19 @@ async function capableWorkstation(
   projectId: string,
   hint: string | null,
 ): Promise<string | null> {
-  const capable = async (id: string) =>
+  const capable = async (id: string, cap: string) =>
     !!(await one(
       tx,
       `SELECT 1 FROM workstations w JOIN workstation_capabilities c ON c.workstation_id = w.id
         WHERE w.id=$1 AND w.status='active' AND $2 = ANY(c.capabilities)`,
-      [id, SUITE_JOB_CAPABILITY],
+      [id, cap],
     ));
-  if (hint && (await capable(hint))) return hint;
-  for (const w of await projectWorkstations(tx, projectId)) if (await capable(w.id)) return w.id as string;
+  // a computer that applies "What the regression runs" is preferred over one that only runs the whole suite
+  for (const cap of [SUITE_JOB_SCOPE_CAPABILITY, SUITE_JOB_CAPABILITY]) {
+    if (hint && (await capable(hint, cap))) return hint;
+    for (const w of await projectWorkstations(tx, projectId))
+      if (await capable(w.id, cap)) return w.id as string;
+  }
   return null;
 }
 
@@ -124,6 +135,40 @@ export async function suiteJobPass(ctx: Ctx): Promise<number> {
   return n;
 }
 
+/** Does CI cover this repository's tests (an approved CI definition exists)? False when unknown. */
+async function ciKnownFor(db: Queryable, projectId: string, repoName: string): Promise<boolean> {
+  return !!(await one(
+    db,
+    `SELECT 1 FROM ci_definitions WHERE project_id=$1 AND repo_name=$2 AND status='approved' LIMIT 1`,
+    [projectId, repoName],
+  ));
+}
+
+/** What the server knows about the run when the runner did not report it: the scope and the unit suites it filtered. */
+async function serverScopeReport(
+  tx: Queryable,
+  job: Row,
+  notApplied: string | null,
+): Promise<RegressionScopeReport> {
+  const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [job.project_id]);
+  const card = await one(tx, 'SELECT fields FROM cards WHERE id=$1', [job.card_id]);
+  const repo = await one(tx, 'SELECT name FROM project_repos WHERE id=$1', [job.repo_id]);
+  const scope = effectiveScope(card ?? {}, project);
+  const excluded = excludedUnitSuites(
+    integrationTestsOf(project),
+    job.repo_id,
+    scope,
+    await ciKnownFor(tx, job.project_id, repo?.name ?? ''),
+  );
+  return RegressionScopeReportSchema.parse({
+    scope,
+    ran: [],
+    ranAsSetup: [],
+    excluded,
+    ...(notApplied ? { notApplied } : {}),
+  });
+}
+
 /** Builds the `suite.run` payload and sends it. Must run in a transaction that holds the card. */
 export async function dispatchSuiteJob(
   ctx: Ctx,
@@ -142,6 +187,9 @@ export async function dispatchSuiteJob(
   );
   const card = await one(tx, 'SELECT id, fields FROM cards WHERE id=$1', [job.card_id]);
   const cfg = integrationTestsOf(project);
+  const scope = effectiveScope(card ?? {}, project);
+  const ciCovered = await ciKnownFor(tx, job.project_id, repo?.name ?? '');
+  const serverExcluded = excludedUnitSuites(cfg, job.repo_id, scope, ciCovered);
   const suites: SuiteJobE2eSuite[] = cfg.suites
     .filter((s) => s.kind === 'e2e' && s.confirmed && s.repoId === job.repo_id)
     .slice(0, 10)
@@ -176,7 +224,14 @@ export async function dispatchSuiteJob(
     ...(repo?.project_path ? { projectPath: repo.project_path as string } : {}),
     // the runner decides between Playwright and the command: a declared suite with a Playwright config is batched by it
     suites: [],
-    excluded: [],
+    excluded: serverExcluded.slice(0, 200).map((x) => ({
+      name: (x.name ?? REGRESSION_PART_LABEL[x.part]).slice(0, 120),
+      reason: EXCLUSION_REASON_TEXT[x.reason],
+      part: x.part,
+      reasonKind: x.reason,
+      selected: x.selected,
+    })),
+    scope,
   };
   // Declared end-to-end suites come with their command; the runner turns one with a Playwright config into batches.
   payload.suites = suites;
@@ -400,32 +455,62 @@ export async function applySuiteJobResult(
     return;
   }
   // the server's own reading of the summary: only a finished run with nothing failed or left over is `passed`
+  let summary = r.summary;
+  if (summary && !summary.scopeReport) {
+    // a runner that does not apply the scope ran every area: the report says so
+    const computer = (await one(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [workstationId]))
+      ?.name;
+    summary = {
+      ...summary,
+      scopeReport: await serverScopeReport(
+        ctx.pool,
+        job,
+        `the Guildwise app on ${computer ?? 'the computer'} is too old to apply 'What the regression runs': every end-to-end area ran`,
+      ),
+    };
+  }
   const verdict: SuiteJobVerdict =
     r.status === 'not_run'
       ? 'incomplete'
-      : r.summary
+      : summary
         ? suiteJobVerdict(
             {
               status: r.status === 'timed_out' ? 'timed_out' : 'done',
-              counts: r.summary.counts,
-              batches: r.summary.batches,
-              docker: r.summary.docker,
+              counts: summary.counts,
+              batches: summary.batches,
+              docker: summary.docker,
+              scopeReport: summary.scopeReport,
             },
-            { noSuite: r.summary.verdict === 'no_suite' },
+            { noSuite: summary.verdict === 'no_suite' },
           )
         : 'incomplete';
-  await withAppendTx(ctx.pool, async (tx) =>
-    appendFinished(ctx, tx, job, {
+  await withAppendTx(ctx.pool, async (tx) => {
+    await appendFinished(ctx, tx, job, {
       status: r.reasonKind === 'cancelled' ? 'cancelled' : r.status,
       verdict,
       commit: r.commit,
       reason: r.reason,
       reasonKind: r.reasonKind,
-      summary: r.summary,
+      summary,
       failures: r.tests,
       resultsSha256: r.resultsSha256,
-    }),
-  );
+    });
+    if (summary?.catalog)
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.project(job.project_id),
+            event: {
+              type: 'RegressionCatalogListed',
+              payload: { projectId: job.project_id, repoId: job.repo_id, catalog: summary.catalog },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: projectScope(job.org_id, job.project_id),
+          },
+        ],
+        { tx },
+      );
+  });
 }
 
 /**

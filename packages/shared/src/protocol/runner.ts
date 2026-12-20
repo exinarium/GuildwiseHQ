@@ -722,8 +722,12 @@ export const ShiftBriefSchema = z.object({
         .max(400),
       notRun: z.array(SuiteNotRunSchema).max(200),
       resultsSha256: z.string().max(64).nullable().optional(),
+      /** The "Excluded" section of the regression report (What the regression runs), one line per entry. */
+      excluded: z.array(z.string().max(500)).max(200).optional(),
     })
     .optional(),
+  /** A suite card without a job: the parts the setting leaves out (the server's rows), for the note. */
+  suiteScopeExcluded: z.array(z.string().max(500)).max(200).optional(),
   /**
    * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
    * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).

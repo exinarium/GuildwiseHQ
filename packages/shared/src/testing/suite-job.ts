@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import { LocalTestServicesSchema } from '../projects/test-services.ts';
+import {
+  RegressionCatalogSchema,
+  RegressionExclusionSchema,
+  RegressionScopeReportSchema,
+  RegressionScopeSchema,
+} from '../runs/regression-scope.ts';
 
 /**
  * The regression suite job: the runner runs a project's whole end-to-end suite in batches in a test copy of the commit,
@@ -8,6 +14,8 @@ import { LocalTestServicesSchema } from '../projects/test-services.ts';
  */
 
 export const SUITE_JOB_CAPABILITY = 'suite-job:1';
+/** The runner applies the project's "What the regression runs" scope (GWP-384). */
+export const SUITE_JOB_SCOPE_CAPABILITY = 'suite-job-scope:1';
 export const SUITE_TEST_STATUSES = ['passed', 'failed', 'skipped', 'not_run', 'timed_out'] as const;
 export const SUITE_BATCH_STATUSES = ['passed', 'failed', 'skipped', 'not_run', 'timed_out'] as const;
 export const SUITE_JOB_STATUSES = [
@@ -103,6 +111,10 @@ export const SuiteJobSummarySchema = z.object({
   batches: z.array(SuiteBatchResultSchema).max(400),
   notRun: z.array(SuiteNotRunSchema).max(200),
   excluded: z.array(z.object({ name: z.string().max(120), reason: z.string().max(300) })).max(200),
+  /** What the regression ran and left out (GWP-384); absent from an older runner. */
+  scopeReport: RegressionScopeReportSchema.optional(),
+  /** The areas the runner listed in this run's repository (GWP-384). */
+  catalog: RegressionCatalogSchema.optional(),
   docker: z.object({ available: z.boolean(), reason: z.string().max(300).nullable() }),
   prepare: z
     .array(
@@ -148,10 +160,21 @@ export const SuiteJobPayloadSchema = z.object({
   testServices: LocalTestServicesSchema.default([]),
   projectPath: z.string().max(300).optional(),
   suites: z.array(SuiteJobE2eSuiteSchema).max(10).default([]),
+  /** The server's exclusions (unit suites, ...): `name`/`reason` stay readable by an older runner. */
   excluded: z
-    .array(z.object({ name: z.string().max(120), reason: z.string().max(300) }))
+    .array(
+      z.object({
+        name: z.string().max(120),
+        reason: z.string().max(300),
+        part: RegressionExclusionSchema.shape.part.optional(),
+        reasonKind: RegressionExclusionSchema.shape.reason.optional(),
+        selected: z.boolean().optional(),
+      }),
+    )
     .max(200)
     .default([]),
+  /** What the regression runs (the card's snapshot); absent from an older server: every area runs. */
+  scope: RegressionScopeSchema.optional(),
 });
 export type SuiteJobPayload = z.infer<typeof SuiteJobPayloadSchema>;
 
@@ -221,7 +244,10 @@ export function countSuiteTests(tests: ReadonlyArray<{ status: SuiteTestStatus }
  */
 export function suiteJobVerdict(
   summary:
-    | (Pick<SuiteJobSummary, 'status' | 'counts' | 'batches'> & { docker?: { available: boolean } })
+    | (Pick<SuiteJobSummary, 'status' | 'counts' | 'batches'> & {
+        docker?: { available: boolean };
+        scopeReport?: SuiteJobSummary['scopeReport'];
+      })
     | null,
   opts?: { noSuite?: boolean },
 ): SuiteJobVerdict {
@@ -229,6 +255,14 @@ export function suiteJobVerdict(
   if (!summary || summary.status !== 'done') return 'incomplete';
   const c = summary.counts;
   if (c.failed > 0 || c.timedOut > 0) return 'failed';
+  // the scope selected no end-to-end area: nothing to run is not an incomplete run
+  if (
+    c.total === 0 &&
+    summary.scopeReport &&
+    summary.scopeReport.ran.length === 0 &&
+    summary.batches.length === 0
+  )
+    return 'passed';
   if (summary.batches.some((b) => b.status === 'failed' || b.status === 'timed_out')) return 'failed';
   const noDockerNotRun =
     summary.docker && !summary.docker.available

@@ -79,6 +79,23 @@ const RUNS = {
           },
         ],
         notRun: [{ what: 'deploy-setup', reason: 'not run: no Docker', tests: 4 }],
+        scopeReport: {
+          scope: {
+            e2e: true,
+            e2eAreasOff: ['billing'],
+            docker: true,
+            hosted: true,
+            units: false,
+            desktop: false,
+          },
+          ran: [],
+          ranAsSetup: [{ name: 'auth', neededBy: ['cards'] }],
+          excluded: [
+            { part: 'e2e', name: 'billing', reason: 'off_in_setting', selected: false },
+            { part: 'units', name: 'core', reason: 'covered_by_ci', selected: false },
+            { part: 'hosted', reason: 'not_available', selected: true, detail: 'curl not installed' },
+          ],
+        },
       },
       queuedAt: '2026-12-20T08:00:00.000Z',
       finishedAt: '2026-12-20T10:00:00.000Z',
@@ -121,6 +138,18 @@ describe('suite runs in the full suite panel', () => {
     expect(screen.getByTestId('suite-notrun-TOY-2')).toHaveTextContent(
       'deploy-setup: not run: no Docker (4 tests)',
     );
+  });
+
+  it('lists the excluded parts with their reasons and marks a selected part that did not run', async () => {
+    renderIt();
+    const box = await screen.findByTestId('suite-excluded-TOY-2');
+    expect(box).toHaveTextContent('End-to-end projects "billing": off in project setting');
+    expect(box).toHaveTextContent('Unit suites "core": covered by CI');
+    expect(box).toHaveTextContent(
+      'Hosted build: not run (not available on this computer: curl not installed)',
+    );
+    expect(box).toHaveTextContent('Ran as setup (off in project setting, needed by cards): auth');
+    expect(box).toHaveTextContent('1 selected, not run');
   });
 
   it('never calls a timed out, lost or unfinished job passed', () => {

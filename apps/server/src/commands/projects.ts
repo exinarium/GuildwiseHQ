@@ -14,16 +14,21 @@ import {
   knownFailuresOf,
   LocalTestServicesSchema,
   normalizeProjectPath,
+  normalizeRegressionScope,
   normalizeRemoteUrl,
   ORG_ACCOUNT,
   type OrgRole,
   type PatchProjectRequest,
   type ProjectImpact,
   ProviderAccountKeySchema,
+  type RegressionScope,
   type ReviewSettings,
+  regressionScopeOf,
   type StopLossSettings,
+  sameRegressionScope,
   sameRiskMap,
   streamId,
+  validateRegressionScope,
   workflowUsesRepos,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -38,6 +43,7 @@ import { badRequest, conflict, forbidden, notFound, unprocessable } from '../err
 import type { AppendInput } from '../eventstore/types.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { specifyStuckBugCards } from '../platform-team/intake.ts';
+import { regressionCatalogsOf } from '../queries/regression-catalogs.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { eligibleProjectRepos } from '../runner-gateway/read-repos.ts';
 import { type StoredWorkstationRepo, validateWorkstationRepos } from '../runner-gateway/workstation-repos.ts';
@@ -543,6 +549,42 @@ export async function setFullSuite(
         {
           streamId: streamId.project(projectId),
           event: { type: 'ProjectFullSuiteSet', payload: { projectId, enabled, by: user.id } },
+          actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+  });
+}
+
+/**
+ * "What the regression runs" (GWP-384): the project's Owner or an organization Owner/Admin chooses the parts (end-to-end
+ * areas, Docker journeys, hosted build, unit suites, desktop app) a regression or full-suite run executes. A newly
+ * switched-off area must be in the repository's listed areas. The change is recorded with who made it and when.
+ */
+export async function setRegressionScope(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  org: { id: string; role: OrgRole | null },
+  projectId: string,
+  scope: RegressionScope,
+) {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const p = await loadVisibleProject(tx, user.id, projectId);
+    const orgAdmin = isOrgManager({ orgRole: org.role }) && org.id === p.org_id;
+    if (p.my_role !== 'owner' && !orgAdmin)
+      throw forbidden('only the project Owner or an organization Owner or Admin can do this');
+    const next = normalizeRegressionScope(scope);
+    const stored = regressionScopeOf(p.regression_scope);
+    const problems = validateRegressionScope(next, stored, await regressionCatalogsOf(tx, projectId));
+    if (problems.length) throw unprocessable('unknown_area', problems.join('; '));
+    if (sameRegressionScope(next, stored)) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: { type: 'ProjectRegressionScopeSet', payload: { projectId, scope: next, by: user.id } },
           actor: userActor(user.id),
           scope: projectScope(p.org_id, projectId),
         },

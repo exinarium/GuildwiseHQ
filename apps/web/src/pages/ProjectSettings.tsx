@@ -28,6 +28,7 @@ import { ProjectWorkflows } from '../components/ProjectWorkflows.tsx';
 import { ProviderAccountPanel } from '../components/ProviderAccountPanel.tsx';
 import { PrReviewCapPanel } from '../components/PrReviewCapPanel.tsx';
 import { ReferenceReposPanel } from '../components/ReferenceReposPanel.tsx';
+import { RegressionScopePanel } from '../components/RegressionScopePanel.tsx';
 import { ReleaseDocsPrepPanel } from '../components/ReleaseDocsPrepPanel.tsx';
 import { RepoAccessControl } from '../components/RepoAccessControl.tsx';
 import { RepoComponentRulesControl } from '../components/RepoComponentRulesControl.tsx';
@@ -547,6 +548,16 @@ export function ProjectSettings() {
             repos={activeRepos}
           />
           <SuiteRunsPanel projectId={id} />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="regression-scope" className="scroll-mt-20">
+          <RegressionScopePanel
+            projectId={id}
+            project={project}
+            catalogs={q.data?.regressionCatalogs ?? []}
+            canChange={project.myRole === 'owner' || canConvert}
+          />
         </div>
       )}
       {project && repoUi && (

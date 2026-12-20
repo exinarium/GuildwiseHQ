@@ -431,6 +431,7 @@ import {
 } from './guard.ts';
 import {
   copySuiteResults,
+  excludedBlock,
   type SuiteResultsCopy,
   suiteFailProblem,
   suiteJobInstructions,
@@ -6551,6 +6552,16 @@ export class ShiftSupervisor {
         }
         toSend = { ...toSend, note: `${report.note.trimEnd()}\n\n${suiteJobNoteBlock(job)}`.slice(0, 20000) };
       }
+
+      // A suite card without a job: the report still names what "What the regression runs" leaves out.
+      if (!job && msg.brief.suiteScopeExcluded?.length && outcome.data === 'testEvidence')
+        toSend = {
+          ...toSend,
+          note: `${report.note.trimEnd()}\n\n${excludedBlock(msg.brief.suiteScopeExcluded).join('\n')}`.slice(
+            0,
+            20000,
+          ),
+        };
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
       // bug section per failing test file (the server files one bug card each, a rerun's same failure is seen again).

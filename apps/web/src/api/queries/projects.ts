@@ -17,6 +17,8 @@ import {
   ProjectsResponseSchema,
   type PublicationDto,
   PublicationsResponseSchema,
+  type RegressionScope,
+  type RegressionScopeReport,
   type SetArchitectSettingsRequest,
   type SetClaudeAccountRequest,
   type SetPostMergeKnownFailuresRequest,
@@ -207,6 +209,18 @@ export function useSetFullSuite(id: string) {
   });
 }
 
+/** "What the regression runs": the whole scope is sent at once. */
+export function useSetRegressionScope(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (scope: RegressionScope) => put(`/projects/${id}/regression-scope`, { scope }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
 /** "Run the full unit suites after each merge" switch. */
 export function useSetPostMergeUnits(id: string) {
   const qc = useQueryClient();
@@ -342,6 +356,8 @@ export interface SuiteRunView {
     }>;
     notRun: Array<{ what: string; reason: string; tests: number }>;
     excluded?: Array<{ name: string; reason: string }>;
+    /** What "What the regression runs" left out (absent from an older runner). */
+    scopeReport?: RegressionScopeReport;
   } | null;
   queuedAt: string;
   finishedAt: string | null;

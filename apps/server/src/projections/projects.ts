@@ -401,6 +401,33 @@ export const projectProjectors: Record<string, Projector> = {
       [p.projectId, p.decisionsProjectOnly ?? null, p.testWithoutEnvironment ?? null],
     );
   },
+  ProjectRegressionScopeSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectRegressionScopeSet'>).payload;
+    await exec(
+      tx,
+      `UPDATE projects SET regression_scope=$2::jsonb, regression_scope_changed_by=$3, regression_scope_changed_at=$4
+        WHERE id=$1`,
+      [p.projectId, JSON.stringify(p.scope), p.by, e.createdAt],
+    );
+  },
+  RegressionCatalogListed: async (tx, e) => {
+    const p = (e.event as EventOf<'RegressionCatalogListed'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO regression_catalogs (project_id, repo_id, commit, source, areas, listed_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+       ON CONFLICT (project_id, repo_id) DO UPDATE SET commit=EXCLUDED.commit, source=EXCLUDED.source,
+         areas=EXCLUDED.areas, listed_at=EXCLUDED.listed_at`,
+      [
+        p.projectId,
+        p.repoId,
+        p.catalog.commit,
+        p.catalog.source,
+        JSON.stringify({ areas: p.catalog.areas, warnings: p.catalog.warnings ?? [] }),
+        p.catalog.listedAt,
+      ],
+    );
+  },
   ProjectFullSuiteSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectFullSuiteSet'>).payload;
     await exec(tx, 'UPDATE projects SET full_suite_after_finalize=$2 WHERE id=$1', [p.projectId, p.enabled]);
