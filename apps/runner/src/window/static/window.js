@@ -237,11 +237,12 @@
     'ceiling.set',
     'repo.scripts',
     'deploy.mode',
+    'maintenance.on',
   ];
 
   /** Posts one change. On a passkey session everything but a refusal needs a fresh touch bound to this exact change. */
   async function postChange(change) {
-    const free = ['held.deny', 'held.denyGroup', 'localPasskey.remove'].includes(change.action);
+    const free = ['held.deny', 'held.denyGroup', 'localPasskey.remove', 'maintenance.off'].includes(change.action);
     // A6: the safety settings need the approval passkey of this computer; a paired browser signs in with it first
     if (!S.passkeySession && SAFETY_ACTIONS.includes(change.action)) {
       if (!(await signInPasskey()))
@@ -878,6 +879,56 @@
     );
   }
 
+  /**
+   * The maintenance permission per organization (`/#maintenance`). Turning on needs the approval passkey; turning off
+   * needs no confirmation and stops it at once. The words come from the runner (one place).
+   */
+  function maintenanceSection(list, words) {
+    if (!list || !words) return null;
+    return h(
+      'div',
+      { id: 'maintenance' },
+      h('h3', { text: words.title }),
+      list.length
+        ? list.map((o) => {
+            const box = h('input', { type: 'checkbox', checked: o.on, 'data-maintenance': o.orgId });
+            box.addEventListener('change', () => {
+              const want = box.checked;
+              box.checked = !want;
+              if (!want) {
+                // switching off: no question, it stops at once
+                void send({ action: 'maintenance.off', orgId: o.orgId }).then((err) => {
+                  if (err) ask(err, null, 'OK', async () => null);
+                  else void refresh();
+                });
+                return;
+              }
+              ask(`${words.turnOn}: ${words.title} for ${o.orgName}?`, o.bounds, words.turnOn, async () =>
+                send({ action: 'maintenance.on', orgId: o.orgId }),
+              );
+            });
+            return h(
+              'div',
+              { class: 'card' },
+              h(
+                'label',
+                { class: 'check' },
+                box,
+                h(
+                  'span',
+                  null,
+                  h('span', { text: `${o.orgName}: ${o.on ? o.value : words.valueOff}` }),
+                  h('small', { text: o.line }),
+                  h('small', { text: o.bounds }),
+                  h('small', { text: words.off }),
+                ),
+              ),
+            );
+          })
+        : h('p', { class: 'muted', text: 'No organization is offered to this computer yet.' }),
+    );
+  }
+
   function renderAllows(a) {
     const devops = a.devops.flatMap((o) => {
       const helper = o.agentName ? `DevOps helper "${o.agentName}"` : 'its DevOps helper';
@@ -986,6 +1037,7 @@
       ),
       ceilingSection(a.ceiling),
       writeFoldersSection(a.writeFolders, a.writeFoldersCommand),
+      maintenanceSection(a.maintenance, a.maintenanceWords),
       h('h3', { text: 'Install scripts' }),
       repos.length
         ? repos

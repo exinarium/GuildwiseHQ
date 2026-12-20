@@ -26,6 +26,26 @@ export const SAFETY_CHOICE_WORDS = {
   settingsButton: 'Safety settings',
 } as const;
 
+/** Words of the maintenance permission for the web and the desktop app (the runner keeps its own in one place too). */
+export const MAINTENANCE_WORDS = {
+  title: 'Maintenance permission',
+  off: 'Off',
+  on: 'On',
+  notReported: 'Not reported yet',
+  setupDefault:
+    'Maintenance permission: Off. You can turn it on later in Settings on this computer, with your approval passkey.',
+  turnOnInSettings: 'Turn it on in Settings',
+  line: 'Lets DevOps do routine upkeep for your organization on this computer without asking you each time: save documents to the vault and delivery files, clean up leftover test containers, re-run CI, run the review benchmark with your main sign-in, and put back a tool folder it changed.',
+  bounds:
+    'Only for this organization, only on this computer. It never removes your data, reads your secrets or changes your live sites. Every action is written to the DevOps log.',
+  webSection: 'Maintenance permission on computers',
+  webNote: 'Switched on or off only on the computer itself.',
+  webLog: 'DevOps log',
+  webNotOwner: "Only its owner can see this computer's log",
+  webNone: 'No computer serves this organization yet.',
+  logKind: 'Maintenance permission',
+} as const;
+
 /** The name of a preset as drawn. */
 export const presetName = (p: SafetyPreset): string =>
   p === 'balanced' ? SAFETY_CHOICE_WORDS.balanced.name : SAFETY_CHOICE_WORDS.strict.name;
@@ -113,6 +133,11 @@ export const SafetyStateSchema = z
         containerEgress: z.boolean(),
       })
       .strict(),
+    /**
+     * The maintenance permission per organization this runner serves for the server (display only). Sent only to a
+     * server that announces `MAINTENANCE_FEATURE`; it can never be changed from the server or the web.
+     */
+    maintenance: z.record(z.uuid(), z.boolean()).optional(),
   })
   .strict();
 export type SafetyState = z.infer<typeof SafetyStateSchema>;

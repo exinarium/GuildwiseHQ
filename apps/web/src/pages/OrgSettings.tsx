@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router';
 import { useMe } from '../api/queries/auth.ts';
-import { useOrgDevopsLog } from '../api/queries/leastPrivilege.ts';
+import { useOrgDevopsLog, useOrgMaintenance } from '../api/queries/leastPrivilege.ts';
 import { useOrg } from '../api/queries/orgs.ts';
 import { DevopsCommandLog } from '../components/DevopsCommandLog.tsx';
 import { AppsTab } from '../components/orgsettings/AppsTab.tsx';
@@ -8,6 +8,7 @@ import { AuditTab } from '../components/orgsettings/AuditTab.tsx';
 import { GeneralTab } from '../components/orgsettings/GeneralTab.tsx';
 import { GuestsTab } from '../components/orgsettings/GuestsTab.tsx';
 import { InvitationsTab } from '../components/orgsettings/InvitationsTab.tsx';
+import { MaintenanceComputers } from '../components/orgsettings/MaintenanceComputers.tsx';
 import { MailInboxTab } from '../components/orgsettings/MailInboxTab.tsx';
 import { MembersTab } from '../components/orgsettings/MembersTab.tsx';
 import { PlanTab } from '../components/orgsettings/PlanTab.tsx';
@@ -123,11 +124,15 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
 /** The Owner's DevOps command log: the commands of this organization's DevOps shifts on every workstation (R17-4). */
 function OrgDevopsLogTab() {
   const log = useOrgDevopsLog();
+  const maintenance = useOrgMaintenance();
   return (
-    <DevopsCommandLog
-      title="DevOps commands"
-      intro="Every shell command your DevOps engineers ran in this organization's shifts, and the ones the runner refused. Only you, the Owner, see this log; Guildwise support sees counts only."
-      query={log}
-    />
+    <>
+      <MaintenanceComputers query={maintenance} />
+      <DevopsCommandLog
+        title="DevOps commands"
+        intro="Every shell command your DevOps engineers ran in this organization's shifts, and the ones the runner refused. Only you, the Owner, see this log; Guildwise support sees counts only."
+        query={log}
+      />
+    </>
   );
 }

@@ -131,6 +131,7 @@ import {
   type RunnerUpdateState,
   type RuntimeInfo,
   SAFETY_STATE_FEATURE,
+  MAINTENANCE_FEATURE,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
   SESSION_VERBS_CAPABILITY,
@@ -435,6 +436,8 @@ import {
   safetyHash,
 } from './setup/safety-apply.ts';
 import { safetyState } from './setup/safety-rows.ts';
+import { readAllOffers } from './setup/offers.ts';
+import { MAINTENANCE_LOG_CURSOR, maintenanceState, pendingMaintenanceLog } from './policy/maintenance-log.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
@@ -979,6 +982,7 @@ export class Runner {
         this.reportInstallChoice();
         this.reportDevopsState();
         this.reportSafetyState();
+        this.reportMaintenanceLog();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -1748,6 +1752,7 @@ export class Runner {
       if (!this.office) this.reportDevopsState();
       this.sentSafetyState = undefined;
       this.reportSafetyState();
+      this.reportMaintenanceLog();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -5627,16 +5632,46 @@ export class Runner {
         },
         policy,
       );
-      const state = safetyState(policy, this.safetyInputs('this', store.file), {
+      const base = safetyState(policy, this.safetyInputs('this', store.file), {
         choiceOpen,
         canChange: local > 0 ? 'passkey' : 'terminal',
       });
+      // the maintenance permission only for a server that stores it (an older one drops a state it cannot parse)
+      const state = this.serverFeatures.has(MAINTENANCE_FEATURE)
+        ? { ...base, maintenance: maintenanceState(policy, this.offeredOrgIds()) }
+        : base;
       const text = JSON.stringify(state);
       if (text === this.sentSafetyState) return;
       this.sentSafetyState = text;
       this.client.send('safety.state', state);
     } catch (err) {
       this.log.warn(`could not report the safety settings: ${String(err).slice(0, 200)}`);
+    }
+  }
+
+  /** The organizations this pairing's server offers here (lowercase ids). */
+  private offeredOrgIds(): Set<string> {
+    try {
+      return new Set(readAllOffers([this.paths.root]).orgs.map((o) => o.orgId.toLowerCase()));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /**
+   * Sends the maintenance permission's switches (local `window/audit.log`) to this pairing's server as DevOps log entries,
+   * only for the organizations it offers, and only to a server that stores them.
+   */
+  private reportMaintenanceLog(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(MAINTENANCE_FEATURE)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const batch = pendingMaintenanceLog(dir, join(this.paths.root, MAINTENANCE_LOG_CURSOR), this.offeredOrgIds());
+      if (!batch) return;
+      this.client.send('devops.audit', { entries: batch.entries });
+      batch.commit();
+    } catch (err) {
+      this.log.warn(`could not report the maintenance permission log: ${String(err).slice(0, 200)}`);
     }
   }
 
