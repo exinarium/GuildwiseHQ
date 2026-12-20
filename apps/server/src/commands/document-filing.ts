@@ -263,7 +263,7 @@ export async function completeDocumentUpload(
   if ('staged' in out) return out;
   if ('result' in out) {
     // the maintenance permission: written to the vault through the usual publish, preferably by this computer
-    if (out.result === 'created')
+    if (out.result !== 'unchanged')
       await publishDocument(ctx, out.id, { preferWorkstationId: workstationId }).catch((err) =>
         ctx.log.warn({ err, docId: out.id }, 'document publish failed'),
       );

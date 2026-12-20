@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   attachmentExtension,
+  DOCUMENT_MAX_CHARS,
   DOCUMENT_TEXT_UPLOAD_EXTENSIONS,
+  type DocumentStatus,
   documentSlug,
   MAX_ATTACHMENT_BYTES,
   maintenanceDocTargetProblem,
@@ -9,13 +11,17 @@ import {
   projectVaultFolder,
   safeAttachmentName,
   scanReportForSecrets,
+  streamId,
+  stripFrontMatter,
 } from '@aom/shared';
 import { z } from 'zod';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row } from '../db/sql.ts';
 import { NO_PROJECT_VAULT } from '../delivery/recipes.ts';
-import { conflict } from '../errors.ts';
-import { storeDocumentIn } from './documents.ts';
+import { conflict, unprocessable } from '../errors.ts';
+import type { AppendInput } from '../eventstore/types.ts';
+import { projectScope } from './common.ts';
+import { storeDocumentIn, versionEvent } from './documents.ts';
 import type { RpcReply } from './intake.ts';
 import { workstationMaintenanceOn } from './runner-telemetry.ts';
 
@@ -165,7 +171,8 @@ type Tx = Parameters<typeof storeDocumentIn>[1];
 
 /**
  * The bytes of a maintenance upload: a new document is stored approved at its fixed path. The same bytes already at
- * that path change nothing. A different document already there is left to the owner.
+ * that path change nothing. An approved text document there gets a new approved version (history kept); a stored file,
+ * or a document waiting for approval, rejected, handed off or archived, is left to the owner.
  */
 export async function completeMaintenanceFile(
   ctx: Ctx,
@@ -173,29 +180,83 @@ export async function completeMaintenanceFile(
   up: Row,
   bytes: Buffer,
   checkBytes: (up: Row, bytes: Buffer) => string,
-): Promise<{ id: string; title: string; cardRef: string; result: 'created' | 'unchanged' }> {
+): Promise<{ id: string; title: string; cardRef: string; result: 'created' | 'updated' | 'unchanged' }> {
   const sha = checkBytes(up, bytes);
   const card = up.card_id ? await one(tx, 'SELECT id, ref FROM cards WHERE id=$1', [up.card_id]) : null;
   if (!(await workstationMaintenanceOn(tx, up.workstation_id, up.org_id)))
     throw conflict('maintenance_off', MAINTENANCE_NOT_ON);
   const existing = await one(
     tx,
-    `SELECT id, title, filed_sha256, file_sha256 FROM documents
-      WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)`,
+    `SELECT * FROM documents WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)`,
     [up.project_id, up.vault_path],
   );
-  if (existing) {
-    const same = existing.filed_sha256 === sha || existing.file_sha256 === sha;
-    if (!same)
-      throw conflict(
-        'maintenance_update',
-        `${up.vault_path} already holds a document: changing it needs the owner (nothing was stored)`,
-      );
-    await exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [up.id]);
-    return { id: existing.id, title: existing.title, cardRef: card?.ref ?? '', result: 'unchanged' };
-  }
   const text = DOCUMENT_TEXT_UPLOAD_EXTENSIONS.includes(attachmentExtension(up.name));
   const agent = await one(tx, 'SELECT name FROM agents WHERE id=$1', [up.agent_id]);
+  const note = `written by ${String(agent?.name ?? 'DevOps').slice(0, 200)} under the maintenance permission`;
+  const done = () => exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [up.id]);
+  if (existing) {
+    const answer = (result: 'updated' | 'unchanged') => ({
+      id: existing.id as string,
+      title: existing.title as string,
+      cardRef: card?.ref ?? '',
+      result,
+    });
+    if (existing.filed_sha256 === sha || existing.file_sha256 === sha) {
+      await done();
+      return answer('unchanged');
+    }
+    const held =
+      existing.approval === 'awaiting' || existing.approval === 'rejected'
+        ? `${existing.approval === 'awaiting' ? 'waiting for approval' : 'rejected'}`
+        : existing.status !== 'approved'
+          ? String(existing.status).replace('_', ' ')
+          : null;
+    if (held)
+      throw conflict(
+        'maintenance_update',
+        `${up.vault_path} is a document that is ${held}: the owner decides it (nothing was stored)`,
+      );
+    if (existing.file_name || !text)
+      throw conflict(
+        'maintenance_update',
+        `${up.vault_path} is a stored file: changing it needs the owner (nothing was stored)`,
+      );
+    const content = maintenanceText(up.name, bytes);
+    const cur = await one(tx, 'SELECT content FROM document_versions WHERE document_id=$1 AND version=$2', [
+      existing.id,
+      existing.current_version,
+    ]);
+    if (cur?.content === content) {
+      await done();
+      return answer('unchanged');
+    }
+    // A new approved version, history kept: approved -> draft, the version, draft -> in_review -> approved.
+    const scope = projectScope(existing.org_id, existing.project_id);
+    const actor = { kind: 'agent' as const, id: up.agent_id as string };
+    const version = (existing.current_version as number) + 1;
+    const status = (from: DocumentStatus, to: DocumentStatus, v: number): AppendInput => ({
+      streamId: streamId.document(existing.id),
+      event: {
+        type: 'DocumentStatusChanged',
+        payload: { docId: existing.id, from, to, version: v, by: null, note },
+      },
+      actor,
+      scope,
+    });
+    await ctx.store.append(
+      [
+        status('approved', 'draft', existing.current_version),
+        versionEvent(existing.id, version, content, { kind: 'agent', id: up.agent_id }, scope, actor, {
+          note,
+        }),
+        status('draft', 'in_review', version),
+        status('in_review', 'approved', version),
+      ],
+      { tx },
+    );
+    await done();
+    return answer('updated');
+  }
   const id = await storeDocumentIn(
     ctx,
     tx,
@@ -206,13 +267,31 @@ export async function completeMaintenanceFile(
       actor: { kind: 'agent', id: up.agent_id },
       savedBy: { kind: 'agent', id: up.agent_id },
       target: 'approved',
-      note: `written by ${String(agent?.name ?? 'DevOps').slice(0, 200)} under the maintenance permission`,
+      note,
       origin: 'maintenance',
       ...(card ? { card: { id: card.id, ref: card.ref } } : {}),
       stripFrontMatter: text,
       fixedPaths: text ? { path: up.vault_path } : { filePath: up.vault_path },
     },
   );
-  await exec(tx, `UPDATE document_uploads SET status='done' WHERE id=$1`, [up.id]);
+  await done();
   return { id, title: up.title, cardRef: card?.ref ?? '', result: 'created' };
+}
+
+/** The text of an uploaded text file as a version holds it (UTF-8, no byte-order mark, no front matter). */
+function maintenanceText(name: string, bytes: Buffer): string {
+  let content: string;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, '');
+  } catch {
+    throw unprocessable('document_rejected', `${name}: the text is not valid UTF-8`);
+  }
+  content = stripFrontMatter(content);
+  if (content.length > DOCUMENT_MAX_CHARS)
+    throw unprocessable(
+      'document_too_long',
+      `${name}: a text document holds at most ${DOCUMENT_MAX_CHARS} characters`,
+    );
+  if (!content.trim()) throw conflict('document_empty', 'an empty document cannot be approved');
+  return content;
 }

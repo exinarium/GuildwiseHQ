@@ -69,7 +69,7 @@ function setup(o: { on?: boolean; path?: string; folder?: string; vaultHere?: bo
 }
 
 describe('aom maintenance vault-file', () => {
-  it('with the grant on: asks the server, uploads and logs created with target, path, size and source', async () => {
+  it('with the grant on: asks the server, uploads and logs queued with target, path, size and source', async () => {
     const t = setup();
     const r = await maintenanceVaultFile(t.req, t.deps);
     expect(r.ok).toBe(true);
@@ -86,12 +86,44 @@ describe('aom maintenance vault-file', () => {
       action: 'vault.document.write',
       target: 'vault GuildwiseHQ (GWP)',
       path: 'projects/gwp/docs/GW2-07.md',
-      result: 'created',
+      result: 'queued',
       documentId: 'd1',
       source: { card: 'GWP-346', file: 'GW2-07.md', branch: 'guildwise/gwp-346', commit: '1a2b3c4d5e' },
     });
     expect(t.logged[0]?.m.size).toBeGreaterThan(0);
     expect(t.logged[0]?.command).toContain('projects/gwp/docs/GW2-07.md');
+    // the log does not claim the vault write itself: that follows on this computer
+    expect(t.logged[0]?.command).toContain('document created; the vault write is queued for this computer');
+    expect(t.logged[0]?.command).not.toMatch(/\bwrote\b/);
+    expect(r.ok && r.result).toContain('the vault write is queued for this computer');
+  });
+
+  it.each([
+    ['updated', 'document updated', 'Updated'],
+    ['unchanged', 'already holds this file', 'nothing changed'],
+  ] as const)('passes the server result %s on to the log and the answer', async (result, detail, said) => {
+    const t = setup();
+    t.deps.http = {
+      uploadDocument: async () => ({ id: 'd1', url: 'https://x/documents/d1', result }),
+    } as never;
+    const r = await maintenanceVaultFile(t.req, t.deps);
+    expect(r.ok && r.result).toContain(said);
+    expect(t.logged).toHaveLength(1);
+    expect(t.logged[0]?.m.result).toBe(result === 'updated' ? 'queued' : 'unchanged');
+    expect(t.logged[0]?.command).toContain(detail);
+  });
+
+  it('a failed upload is logged as failed with the path', async () => {
+    const t = setup();
+    t.deps.http = {
+      uploadDocument: async () => {
+        throw new Error('projects/gwp/docs/GW2-07.md is a stored file: changing it needs the owner');
+      },
+    } as never;
+    const r = await maintenanceVaultFile(t.req, t.deps);
+    expect(r.ok).toBe(false);
+    expect(t.logged[0]?.m).toMatchObject({ result: 'failed', path: 'projects/gwp/docs/GW2-07.md' });
+    expect(t.logged[0]?.command).toContain('could not store');
   });
 
   it('with the grant off: refused with the plain words, nothing sent, one refused entry', async () => {
@@ -123,7 +155,11 @@ describe('aom maintenance vault-file', () => {
     'projects/gwp/../../x.md',
     'projects/other/docs/x.md',
     'projects/gwp/docs/.claude/x.md',
+    'projects/gwp/.claude/settings.json',
+    '.claude/settings.json',
     'projects/gwp/.mcp.json',
+    'projects/gwp/docs/.mcp.json',
+    '.mcp.json',
     'projects/gwp/docs/.env',
     'projects/gwp/delivery/x.md',
   ])('refuses a server answer naming %s and logs it, nothing uploaded', async (path) => {
@@ -146,11 +182,24 @@ describe('aom maintenance vault-file', () => {
     expect(t.logged[0]?.m.result).toBe('refused');
   });
 
-  it('refuses a vault that is not on this computer', async () => {
+  it('refuses a symlinked file target inside docs/ in this computer’s clone', async () => {
+    const t = setup();
+    mkdirSync(join(t.vault, 'projects', 'gwp', 'docs'), { recursive: true });
+    const outside = tmp();
+    writeFileSync(join(outside, 'x.md'), 'x');
+    symlinkSync(join(outside, 'x.md'), join(t.vault, 'projects', 'gwp', 'docs', 'GW2-07.md'));
+    const r = await maintenanceVaultFile(t.req, t.deps);
+    expect(r.ok === false && r.error).toContain('symlink');
+    expect(t.uploads).toEqual([]);
+    expect(t.logged[0]?.m).toMatchObject({ result: 'refused', path: 'projects/gwp/docs/GW2-07.md' });
+  });
+
+  it('refuses a vault that is not on this computer (another organization’s vault id) and logs it', async () => {
     const t = setup({ vaultHere: false });
     const r = await maintenanceVaultFile(t.req, t.deps);
     expect(r.ok === false && r.error).toContain('not on this computer');
     expect(t.uploads).toEqual([]);
+    expect(t.logged[0]?.m.result).toBe('refused');
   });
 
   it('passes the server refusal on (another organization) and logs it', async () => {
@@ -166,6 +215,7 @@ describe('aom maintenance vault-file', () => {
     const r = await maintenanceVaultFile({ ...t.req, file: '/etc/hostname' }, t.deps);
     expect(r.ok).toBe(false);
     expect(t.calls).toEqual([]);
+    expect(t.logged[0]?.m.result).toBe('refused');
   });
 });
 
@@ -290,6 +340,17 @@ describe('aom recipe save under the maintenance permission', () => {
     const { s, logged } = scope({ value: true });
     const r = await t.svc.save('s1', { project: 'gwp', dir: scratch('.claude/settings.json') }, s);
     expect(r.ok === false && r.error).toContain('never written into a vault');
+    expect(t.saved).toEqual([]);
+    expect(logged[0]?.m.result).toBe('refused');
+  });
+
+  it('with the permission: a .mcp.json in the folder is refused and logged', async () => {
+    const t = service();
+    const { s, logged } = scope({ value: true });
+    const d = scratch();
+    writeFileSync(join(d, '.mcp.json'), '{}');
+    const r = await t.svc.save('s1', { project: 'gwp', dir: d }, s);
+    expect(r.ok).toBe(false);
     expect(t.saved).toEqual([]);
     expect(logged[0]?.m.result).toBe('refused');
   });

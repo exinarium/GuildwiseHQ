@@ -347,8 +347,8 @@ export const DocFiledDtoSchema = z.object({
   url: z.string(),
   cardRef: z.string(),
   existing: z.boolean().optional(),
-  /** A document written under the maintenance permission: created, or the same file already there. */
-  result: z.enum(['created', 'unchanged']).optional(),
+  /** A document written under the maintenance permission: created, updated (new version), or the same file already there. */
+  result: z.enum(['created', 'updated', 'unchanged']).optional(),
 });
 export type DocFiledDto = z.infer<typeof DocFiledDtoSchema>;
 

@@ -95,7 +95,9 @@ export async function maintenanceVaultFile(
     extra: Partial<MaintenanceAction> = {},
   ) =>
     scope.log(
-      `Maintenance permission: ${result === 'refused' ? 'refused to write' : 'wrote'} ${path}${
+      `Maintenance permission: ${
+        result === 'refused' ? 'refused to write' : result === 'failed' ? 'could not store' : 'stored'
+      } ${path}${
         size !== undefined ? ` (${fmtSize(size)})` : ''
       } into the ${target}${source.card ? ` from ${source.card}` : ''}${
         source.branch || source.commit
@@ -187,7 +189,7 @@ export async function maintenanceVaultFile(
   // 5. the grant again (switching off stops it here), then the bytes
   const offNow = scope.refusal();
   if (offNow) return refuse(MAINTENANCE_WORDS.refusedVault);
-  let r: { id: string; url: string; result?: 'created' | 'unchanged' };
+  let r: { id: string; url: string; result?: 'created' | 'updated' | 'unchanged' };
   try {
     r = (await deps.http.uploadDocument(t.uploadId, file.bytes)) as typeof r;
   } catch (err) {
@@ -195,13 +197,17 @@ export async function maintenanceVaultFile(
     log('failed', msg.slice(0, 300));
     return { ok: false, error: msg };
   }
-  const result = r.result === 'unchanged' ? 'unchanged' : 'created';
-  log(result, undefined, { documentId: String(r.id).slice(0, 64) });
+  const documentId = String(r.id).slice(0, 64);
+  if (r.result === 'unchanged') {
+    log('unchanged', 'the document already holds this file', { documentId });
+    return { ok: true, result: `${path} already holds this file: nothing changed. ${r.url}` };
+  }
+  // The document is stored; the vault copy is written afterwards by the usual publish (to this computer), so the
+  // log says it is queued, not written.
+  const what = r.result === 'updated' ? 'document updated' : 'document created';
+  log('queued', `${what}; the vault write is queued for this computer`, { documentId });
   return {
     ok: true,
-    result:
-      result === 'unchanged'
-        ? `${path} already holds this file: nothing changed. ${r.url}`
-        : `Saved ${path} as an approved document; it is written into the vault by this computer. ${r.url}`,
+    result: `${r.result === 'updated' ? 'Updated' : 'Saved'} ${path} as an approved document; the vault write is queued for this computer. ${r.url}`,
   };
 }
