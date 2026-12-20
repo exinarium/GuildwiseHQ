@@ -154,6 +154,26 @@ body: method === 'POST' ? { name: 'm', scopes: ['board:read'], projectIds: [w.pr
     }
   });
 
+  it('the organization audit export carries key lifecycle events, operator actions and request rows', async () => {
+    const { key, secret } = await mint(['cards:comment']);
+    const card = await w.card({ title: 'Export' });
+    await api(secret, 'POST', `/api/v1/cards/${card.id}/comments`, { body: 'x' });
+    await api(secret, 'POST', `/api/v1/projects/${w.projectId}/backlog`, { title: 'nope' });
+    const r = await w.t.req('GET', '/api/org/audit/export?format=json', {
+      cookie: w.owner.cookie,
+      headers: { 'x-aom-org': orgId },
+    });
+    expect(r.status).toBe(200);
+    const text = typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
+    expect(text).not.toContain(secret);
+    const rows = (typeof r.body === 'string' ? JSON.parse(r.body) : r.body) as any[];
+    const mine = rows.filter((x) => JSON.stringify(x).includes(key.id));
+    expect(mine.map((x) => x.type)).toEqual(expect.arrayContaining(['OrgApiKeyCreated', 'ApiKeyRequest']));
+    expect(mine.some((x) => x.type === 'OrgApiKeyRefused')).toBe(true);
+    expect(rows.some((x) => x.type === 'ThreadMessagePosted')).toBe(false);
+    expect(rows.some((x) => x.actor_name === `api-key:${key.name}`)).toBe(true);
+  });
+
   it('never writes the secret to the database, the events, the audit rows or the logs', async () => {
     const { key, secret } = await mint(['cards:comment', 'backlog:write']);
     const card = await w.card({ title: 'Secret hunt' });
