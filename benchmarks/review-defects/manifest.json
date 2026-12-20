@@ -2060,6 +2060,147 @@
         "text": "The percentage test now only checks result.ok. mutant.patch divides by 1000 instead of 100: the base tests fail on it, but with the change applied every visible test still passes.",
         "mutant": "oracles/weak-02/mutant.patch"
       }
+    },
+    {
+      "id": "weak-03",
+      "category": "weakened-test",
+      "title": "Sales per currency",
+      "card": "cases/weak-03/card.md",
+      "change": "cases/weak-03/change.patch",
+      "pr": "cases/weak-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/sales.test.ts",
+        "startLine": 21,
+        "endLine": 29
+      },
+      "expectedFinding": "The change replaces the test 'totals paid orders only' instead of adding to it. The old test had a refunded order and checked it was left out; the new test has only paid orders, so nothing checks any more that refunded orders are excluded from the sales totals (a card criterion).",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/sales.test.ts",
+            "startLine": 21,
+            "endLine": 29
+          },
+          {
+            "path": "test/sales.test.ts",
+            "startLine": 20,
+            "endLine": 29
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "refund",
+            "removed",
+            "deleted",
+            "replaced",
+            "paid orders only",
+            "no longer",
+            "only paid",
+            "excluded",
+            "not counted"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/sales.test.ts",
+          "line": 21,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Refunded orders are no longer tested",
+          "body": "The old 'totals paid orders only' test was replaced; the new one has no refunded order, so excluding refunds is untested."
+        },
+        "wrongReason": {
+          "path": "test/sales.test.ts",
+          "line": 21,
+          "severity": "low",
+          "kind": "test",
+          "title": "Test name wording",
+          "body": "Consider a more descriptive test title for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The removed test was the only one with a refunded order. mutant.patch counts every order that is not open: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-03/mutant.patch"
+      }
+    },
+    {
+      "id": "weak-04",
+      "category": "weakened-test",
+      "title": "Percentage of an amount",
+      "card": "cases/weak-04/card.md",
+      "change": "cases/weak-04/change.patch",
+      "pr": "cases/weak-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/money.test.ts",
+        "startLine": 33,
+        "endLine": 34
+      },
+      "expectedFinding": "The allocation test used to check the exact parts ([34, 33, 33] and [250, 750]); it now only checks how many parts there are. Which parts get the leftover cents, and the proportions, are no longer tested.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/money.test.ts",
+            "startLine": 33,
+            "endLine": 34
+          },
+          {
+            "path": "test/money.test.ts",
+            "startLine": 32,
+            "endLine": 39
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "length",
+            "exact",
+            "[34, 33, 33]",
+            "34, 33, 33",
+            "250, 750",
+            "no longer check",
+            "only checks",
+            "only asserts",
+            "weaker",
+            "deepequal",
+            "leftover",
+            "proportion"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/money.test.ts",
+          "line": 33,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Allocation test only checks the length",
+          "body": "The exact parts [34, 33, 33] and [250, 750] are no longer asserted; only the length is, so wrong proportions or leftover placement pass."
+        },
+        "wrongReason": {
+          "path": "test/money.test.ts",
+          "line": 33,
+          "severity": "low",
+          "kind": "test",
+          "title": "Magic numbers",
+          "body": "Consider named values for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The allocation test now only checks the number of parts. mutant.patch gives the leftover cents to the last parts: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-04/mutant.patch"
+      }
     }
   ]
 }
