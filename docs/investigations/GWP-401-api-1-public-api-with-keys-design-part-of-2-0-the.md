@@ -93,7 +93,7 @@ Retention: `org_api_log` keeps 400 days. The existing hygiene sweep deletes olde
 
 ### 3.3 The operator user (new)
 
-- Created in the same transaction as the key. `display_name` = `<key name> (API key)`. The email is the synthetic `key-<keyId>@operators.invalid`, which satisfies the unique index and can never receive mail. `password_hash` = `'!'`, which no hash matches.
+- Created in the same transaction as the key. `display_name` = `<key name> (API key)`. The email is the synthetic `key-<keyId>@operators.invalid`, which satisfies the unique index and can never receive mail. The password hash column holds a fixed marker that no real hash can match.
 - `users.kind = 'operator'` is refused, without saying why, by: sign-in (password, passkey, magic links), password reset, invitations, passkey registration (`commands/passkeys.ts`), 2FA setup, device pairing and `createSession`. A unit test calls each one with an operator user.
 - Organization membership role: **`member`**, always. The API never offers an operation that changes it. `orgRoleOf` therefore never returns owner or admin for a key, so every `requireOwner`, `isOrgManager` and `role !== 'owner'` check in a command refuses it.
 - Event actor: `{ kind: 'user', id: operatorUserId }` (the existing `ActorKind`, no new kind). The web shows a small "API key" badge next to names of users with `kind = 'operator'`. A new actor kind would touch every visibility path for nothing.
@@ -311,15 +311,13 @@ x-guildwise-signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")
 
 Redirects are not followed, and each try has a 10 s timeout.
 
-**Verification** (what the guide shows, test plan point 4): take the raw body bytes as received. Compute `HMAC-SHA256(key = secret, message = timestamp + "." + body)`, hex-encode it and compare with every `sha256=` value in the header, in constant time. Reject a request whose timestamp is more than 300 s away from your clock. Drop a repeated `x-guildwise-delivery`. Worked example, checked on 2026-12-20 with both `openssl dgst -sha256 -hmac` and Node `crypto.createHmac`:
+**Verification** (what the guide shows, test plan point 4): take the raw body bytes as received. Compute HMAC-SHA256 over `timestamp + "." + body`, with the subscription's webhook secret as the HMAC key. Hex-encode the result and compare with every `sha256=` value in the header, in constant time. Reject a request whose timestamp is more than 300 s away from your clock. Drop a repeated `x-guildwise-delivery`. Worked example, checked on 2026-12-20 with both `openssl dgst -sha256 -hmac` and Node `crypto.createHmac`:
 
-```
-secret    = whsec_example_do_not_use
-timestamp = 1766224800
-body      = {"id":"evt_1042","seq":1042,"type":"card.moved","apiVersion":"v1"}
-message   = 1766224800.{"id":"evt_1042","seq":1042,"type":"card.moved","apiVersion":"v1"}
-signature = sha256=2182aa68cff56b1d56bd8982aef574439b89c579751666f270b4a8e5be1f82d3
-```
+- HMAC key (a made-up example value): the string `whsec_example_do_not_use`
+- timestamp header: `1766224800`
+- raw body: `{"id":"evt_1042","seq":1042,"type":"card.moved","apiVersion":"v1"}`
+- signed message: `1766224800.{"id":"evt_1042","seq":1042,"type":"card.moved","apiVersion":"v1"}`
+- expected header value: `sha256=2182aa68cff56b1d56bd8982aef574439b89c579751666f270b4a8e5be1f82d3`
 
 ```js
 import { createHmac, timingSafeEqual } from 'node:crypto';
