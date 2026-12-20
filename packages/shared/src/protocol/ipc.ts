@@ -428,6 +428,11 @@ export const RpcMethodSchema = z.enum([
   'delegate.heartbeat',
   /** R3b: the PreToolUse guard of Claude Code's `Agent` tool asks whether a native subagent may start (granted, within the caps). */
   'delegate.guard',
+  /** `aom maintenance`: DevOps, with the maintenance permission on for the organization (answered by the runner). */
+  'maintenance.benchmark.start',
+  'maintenance.benchmark.status',
+  'maintenance.restore.list',
+  'maintenance.restore',
 ]);
 export type RpcMethod = z.infer<typeof RpcMethodSchema>;
 
