@@ -268,6 +268,7 @@ import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } 
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
+import { getRefJournal } from '../git/ref-journal.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
   addPrepTaskWorktree,
@@ -421,7 +422,9 @@ import {
   mayEdit,
   type OriginReadFailure,
   ownerOf,
+  pinnedBranchTip,
   RollbackError,
+  repoCompareOpts,
   resetReadOnlyWorktree,
   runGuard,
   snapshotBranches,
@@ -429,8 +432,41 @@ import {
   uncommittedOutOfScope,
   workRefGuardInput,
 } from './guard.ts';
+import { Quarantine } from './quarantine.ts';
+import {
+  PinError,
+  pinRepo,
+  pointerProblem,
+  type RepoSnapshot,
+  restoreRepo,
+  snapshotRepo,
+} from './repo-snapshot.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
+
+/** GWP-358: the card branches of worktrees where a committing shift ran (from, to; no `to` while it runs). */
+const committingWindows: { shiftId: string; branch: string; from: number; to?: number }[] = [];
+export const noteCommittingShift = (
+  shiftId: string,
+  branch: string,
+  ended = false,
+  now = Date.now(),
+): void => {
+  const w = committingWindows.find((x) => x.shiftId === shiftId);
+  if (w) {
+    if (ended) w.to = now;
+    return;
+  }
+  committingWindows.push({ shiftId, branch, from: now, ...(ended ? { to: now } : {}) });
+  if (committingWindows.length > 500) committingWindows.splice(0, 100);
+};
+/** Branches whose committing shift overlapped the time since `sinceMs` (not counting `except`). */
+export const committingBranchesSince = (sinceMs: number, except: string): Set<string> =>
+  new Set(
+    committingWindows
+      .filter((w) => w.shiftId !== except && (w.to === undefined || w.to >= sinceMs - 2000))
+      .map((w) => w.branch),
+  );
 /** GWP-159: the upper bound of a scratch clone's fetch (after the accept nothing else cuts off a hung clone). */
 export const SCRATCH_CLONE_TIMEOUT_MS = 20 * 60_000;
 type ReportResultMsg = ServerToRunnerOf<'shift.report.result'>;
@@ -798,6 +834,8 @@ interface ActiveShift {
   /** lean team: the paths changed since the reviewed and tested commits (reported on shift.started). */
   verdictDiffs?: Awaited<ReturnType<typeof approvalDiff>>[];
   branchesAtStart: BranchSnapshot;
+  /** GWP-358: the repository snapshot of a read-only shift (taken at the start, not kept across a runner restart). */
+  repoAtStart?: RepoSnapshot;
   /** The branches origin had at this shift's fetch (reported on shift.started so the server's branch list is fresh). */
   originBranches?: string[];
   stopReason?: StopReason | 'timeout' | 'idle';
@@ -1059,9 +1097,15 @@ export class ShiftSupervisor {
   /** The local test services each project declared at its latest shift start (doctor display only; never feeds settings). */
   private readonly testServicesSeen = new Map<string, TestServicesSeen>();
 
+  /** GWP-358: clones and worktrees whose restore after a read-only shift could not be proven. */
+  private readonly quarantine: Quarantine;
+  /** GWP-358: the snapshot each quarantined path failed to restore to (kept to retry at the next start). */
+  private readonly quarantinedSnapshots = new Map<string, { snap: RepoSnapshot; branch: string }>();
+
   constructor(private readonly deps: SupervisorDeps) {
     this.log = deps.log ?? nullLogger;
     this.ledger = BranchLedger.forRoot(deps.paths.root, (m) => this.log.warn(m));
+    this.quarantine = Quarantine.forRoot(deps.paths.root);
     this.delegates = new DelegateRunner({
       adapters: deps.adapters,
       paths: deps.paths,
@@ -2022,6 +2066,12 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'repo_missing', `no local clone for ${msg.worktree.remoteUrlNormalized}`);
         return;
       }
+      // GWP-358: a clone whose restore after a read-only shift could not be proven is not used until a retry verifies it
+      const blocked = await this.quarantineBlock(repo.localPath);
+      if (blocked) {
+        this.reject(msg.shiftId, 'worktree_failed', blocked);
+        return;
+      }
       // An app pushes over https only: an ssh origin is refused now, before any commit is made as the bot.
       const sshRefusal =
         this.deps.shiftCredentials?.(msg.postAs).originRefusal(repo.remoteUrl ?? null) ?? null;
@@ -2158,6 +2208,7 @@ export class ShiftSupervisor {
       }
       cwd = s.worktree.path;
       s.releaseWorktree = holdWorktree(cwd, msg.shiftId);
+      if (msg.agent.permissions.mayCommit) noteCommittingShift(msg.shiftId, s.worktree.branchName);
       if (s.worktree.recoveredFrom) {
         const note = `the worktree was left on ${s.worktree.recoveredFrom} (a conflict attempt that did not finish); it was clean and had nothing of its own, so it was switched back to ${s.worktree.branchName}`;
         this.addProgress(s, 'status', note);
@@ -2175,6 +2226,28 @@ export class ShiftSupervisor {
           'status',
           `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
         );
+      }
+      // GWP-358 gap 4: a read-only shift's repository is pinned from the clone the runner owns before anything is read
+      // through the worktree's `.git`
+      if (isReadOnlyWorktreeRole(msg.agent.permissions)) {
+        try {
+          const pin = await pinRepo(cwd, repo.localPath);
+          s.repoAtStart = await snapshotRepo(pin, s.worktree.branchName);
+          this.quarantine.lift('worktree', cwd);
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err);
+          if (err instanceof PinError)
+            this.quarantine.add({
+              scope: 'worktree',
+              path: cwd,
+              shiftId: msg.shiftId,
+              cardRef: msg.brief.card.ref,
+              reason: why,
+            });
+          s.releaseWorktree?.();
+          this.reject(msg.shiftId, 'worktree_failed', `the repository of ${cwd} could not be pinned: ${why}`);
+          return;
+        }
       }
       s.startSha = (await git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
       const approvedFrom = msg.prepare.approvalDiffFrom;
@@ -2992,7 +3065,24 @@ export class ShiftSupervisor {
           tip,
         ).catch(() => null));
       const target = accepted ? tip : s.startSha;
+      // GWP-358: the pointer, refs, config, hooks and info first (the worktree rollback below reads the real repository)
+      await this.restoreRepoAtEnd(s);
       const undone = await this.rollBack(s, target, 'read-only rollback');
+      if (s.repoAtStart) {
+        const pin = s.repoAtStart.pin;
+        const problem = pointerProblem(pin);
+        const now = await pinnedBranchTip({
+          repoAtStart: s.repoAtStart,
+          branchName: wt.branchName,
+        } as GuardInput);
+        if (problem)
+          await this.failRestore(s, `the worktree pointer is wrong after the rollback: ${problem}`);
+        else if (now !== undefined && now !== target)
+          await this.failRestore(
+            s,
+            `refs/heads/${wt.branchName} is at ${now.slice(0, 8) || 'nothing'} after the rollback, expected ${target.slice(0, 8)}`,
+          );
+      }
       if (undone)
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
     }
@@ -3017,6 +3107,8 @@ export class ShiftSupervisor {
     }
     // the branch is signed and recorded: the next shift of the card may start
     s.releaseCardBarrier?.();
+    if (s.worktree && msg.agent.permissions.mayCommit)
+      noteCommittingShift(msg.shiftId, s.worktree.branchName, true);
 
     // GWP-34: a re-check of a held request sends no `shift.ended`: the server keeps the held shift as it is
     if (s.recheckOnly) {
@@ -4190,6 +4282,131 @@ export class ShiftSupervisor {
     ];
   }
 
+  /** GWP-358: what the guard needs to compare a read-only shift's repository with its snapshot. */
+  private repoGuardInput(
+    s: ActiveShift,
+  ): Pick<GuardInput, 'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow'> {
+    const snap = s.repoAtStart;
+    if (!snap) return {};
+    return {
+      repoAtStart: snap,
+      refJournal: () => getRefJournal()?.since(snap.takenAtMs) ?? [],
+      committingBranches: () => committingBranchesSince(snap.takenAtMs, s.msg.shiftId),
+      originNow: () => this.originNow(s),
+    };
+  }
+
+  /**
+   * GWP-358: why a shift may not start on this clone, or undefined. A quarantined clone gets one compare-and-swap retry of
+   * its restore (when this runner still holds the snapshot); verified, the quarantine is lifted.
+   */
+  private async quarantineBlock(clonePath: string): Promise<string | undefined> {
+    const rec = this.quarantine.list().find((r) => r.scope === 'clone' && this.sameClone(r.path, clonePath));
+    if (!rec) return undefined;
+    const kept = this.quarantinedSnapshots.get(rec.path);
+    if (kept) {
+      try {
+        await restoreRepo(kept.snap, kept.branch, {});
+        this.quarantine.lift('clone', rec.path);
+        this.quarantinedSnapshots.delete(rec.path);
+        this.log.info(`quarantine of ${rec.path} lifted: the restore verified`);
+        return undefined;
+      } catch (err) {
+        return `the repository ${rec.path} is quarantined: ${rec.reason}; the retry failed: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+    return `the repository ${rec.path} is quarantined: ${rec.reason}; remove its record from quarantine.json after checking it`;
+  }
+
+  private sameClone(commonDir: string, clonePath: string): boolean {
+    return commonDir === clonePath || commonDir === join(clonePath, '.git');
+  }
+
+  /** A fresh read of origin's heads and tags (the owner's `git pull` is accepted when it lands exactly there). */
+  private async originNow(s: ActiveShift): Promise<Map<string, string> | null> {
+    const wt = s.worktree;
+    if (!wt || !(await hasRemote(wt.path))) return null;
+    try {
+      const clone = await cloneRootOf(wt.path);
+      if (!clone) return null;
+      const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
+      const a = auth ? await originAuth(wt.path, auth) : undefined;
+      return await withMergeRepo(clone, async (mr) => {
+        const heads = await originRefsIn(mr, 'all', a ?? undefined);
+        const out = new Map<string, string>();
+        for (const [b, sha] of heads.tips) if (sha) out.set(`refs/heads/${b}`, sha);
+        const tags = await gitIn(mr, [...(a?.args ?? []), 'ls-remote', '--tags', 'origin'], { env: a?.env });
+        if (tags.exitCode !== 0) return null;
+        for (const line of tags.stdout.split('\n')) {
+          const [sha, ref] = line.split('\t');
+          if (sha && ref && !ref.endsWith('^{}')) out.set(ref, sha);
+        }
+        return out;
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * GWP-358: puts the shared repository (refs, config, hooks, info) and the worktree pointer of a read-only shift back to
+   * its snapshot, pointer first. A restore that cannot be proven ends the shift with `readonly_rollback_failed` and
+   * quarantines the clone.
+   */
+  private async restoreRepoAtEnd(s: ActiveShift): Promise<void> {
+    const snap = s.repoAtStart;
+    const wt = s.worktree;
+    if (!snap || !wt) return;
+    const ref = s.msg.brief.card.ref;
+    try {
+      const undone = await restoreRepo(snap, wt.branchName, repoCompareOpts(this.repoGuardInput(s)));
+      if (undone.length === 0) return;
+      for (const c of undone) {
+        const v = { rule: c.rule, detail: c.detail };
+        if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
+          s.guardViolations.push(v);
+      }
+      const list = undone
+        .slice(0, 10)
+        .map((c) => c.detail)
+        .join('; ');
+      this.log.warn(
+        `${ref} shift ${s.msg.shiftId}: the runner put back what a read-only shift changed: ${list}`,
+      );
+      await this.submit(s, {
+        kind: 'comment',
+        note: `The runner put back what this ${s.msg.agent.roleKey} shift changed in the repository: ${list}. A read-only role may not change refs, git configuration, hooks or the worktree pointer. If a ref was moved by hand (for example a commit on main in the clone), run \`git update-ref <ref> <value>\` in ${snap.pin.commonDir} to put it back; the clone's index and files were not touched.`,
+      }).catch(() => undefined);
+    } catch (err) {
+      await this.failRestore(s, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** The shared failure path of a restore: `readonly_rollback_failed`, a card comment and a quarantine of the clone. */
+  private async failRestore(s: ActiveShift, why: string): Promise<void> {
+    const snap = s.repoAtStart;
+    const wt = s.worktree;
+    if (!snap || !wt) return;
+    const v = {
+      rule: 'readonly_rollback_failed',
+      detail: `the repository could not be restored after a read-only shift: ${why}`,
+    };
+    if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+    this.log.error(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}`);
+    this.quarantine.add({
+      scope: 'clone',
+      path: snap.pin.commonDir,
+      shiftId: s.msg.shiftId,
+      cardRef: s.msg.brief.card.ref,
+      reason: why,
+    });
+    this.quarantinedSnapshots.set(snap.pin.commonDir, { snap, branch: wt.branchName });
+    await this.submit(s, {
+      kind: 'comment',
+      note: `The runner could not put the repository ${snap.pin.commonDir} back after this shift: ${why}. It is quarantined: no shift starts on it until the restore is verified.`,
+    }).catch(() => undefined);
+  }
+
   /** The guard's view of this shift: the role's scope plus what the project and the main-branch merges add. */
   private async guardInput(s: ActiveShift, worktree: string, startSha: string): Promise<GuardInput> {
     const { msg } = s;
@@ -4223,6 +4440,7 @@ export class ShiftSupervisor {
       ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
       ...(originTips.length ? { originTips } : {}),
       ...(s.originReadError ? { originReadError: s.originReadError } : {}),
+      ...this.repoGuardInput(s),
       onWarn: (m: string) => {
         this.log.warn(`${msg.brief.card.ref}: ${m}`);
         // review 9-1: the owner sees it on the card's activity too, not only in the runner log

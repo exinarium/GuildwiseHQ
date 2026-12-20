@@ -25,8 +25,17 @@ import { currentBranch, git, hasRemote } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
 import { trustedLocalBase } from '../git/local-only.ts';
 import { cloneRootOf } from '../git/merge-repo.ts';
+import type { JournalEntry } from '../git/ref-journal.ts';
 import { managedGitDir, modulesRoot, submoduleCommitOffPin } from '../git/submodule-drift.ts';
 import { type TrustedHistory, TrustedHistoryError, withTrustedHistory } from '../git/trusted-history.ts';
+import {
+  type CompareOpts,
+  compareRepo,
+  pointerProblem,
+  type RepoChange,
+  type RepoSnapshot,
+  readRepoState,
+} from './repo-snapshot.ts';
 
 export interface BranchSnapshot {
   [branch: string]: string;
@@ -162,6 +171,18 @@ export interface GuardInput {
   /** gate-fixes-4 Rework 2: where the guard's warnings go (the supervisor's log); absent: dropped. */
   onWarn?: (message: string) => void;
   dirtyAtStart?: DirtySnapshot;
+  /**
+   * GWP-358: the repository snapshot of a read-only role's shift (refs, config, hooks, info, the worktree pointer). Set:
+   * the guard compares the shared repository with it, through the repository pinned at the start, never the worktree's
+   * `.git`; the otherwise warn-only handling of other branches does not apply.
+   */
+  repoAtStart?: RepoSnapshot;
+  /** GWP-358: the runner's own ref changes since the shift started (the reference-transaction journal). */
+  refJournal?: () => JournalEntry[];
+  /** GWP-358: branches checked out in a sibling worktree where a committing shift ran during this shift. */
+  committingBranches?: () => ReadonlySet<string>;
+  /** GWP-358: a fresh read of origin's heads and tags; null when it could not be read. */
+  originNow?: () => Promise<Map<string, string> | null>;
 }
 
 /**
@@ -917,6 +938,17 @@ export async function existedAtStart(input: GuardInput, path: string): Promise<b
 /** Post-shift guard (docs/ARCHITECTURE.md section 13.7). Returns the violations; empty means the report may go ahead. */
 export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
   const violations: GuardViolation[] = [];
+  const repoWatched = !!input.repoAtStart && readOnlyRole(input);
+  if (repoWatched && input.repoAtStart) {
+    // GWP-358 gap 4: the pointer first. A repointed `.git` shows every worktree check the answer of a repository of the
+    // agent's making, so those checks are not run; the pinned checks below still read the real one.
+    const problem = pointerProblem(input.repoAtStart.pin);
+    if (problem)
+      return [
+        { rule: 'readonly_git_pointer_changed', detail: problem },
+        ...(await readOnlyRepoViolations(input)).filter((v) => v.rule !== 'readonly_git_pointer_changed'),
+      ];
+  }
   // A main-branch merge the architect left half done (conflict markers, no merge commit) must not be handed on. While it
   // is in progress the files it brought in sit in the index, so no other path check is meaningful: this is the finding.
   if (
@@ -1040,8 +1072,18 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
       detail: `The worktree must stay on ${input.branchName} but is on ${branch ?? 'a detached HEAD'}`,
     });
   }
-  const other = await otherBranchViolation(input);
-  if (other) violations.push(other);
+  if (repoWatched) {
+    violations.push(...(await readOnlyRepoViolations(input)));
+    const pinnedTip = await pinnedBranchTip(input);
+    if (pinnedTip !== undefined && pinnedTip !== head)
+      violations.push({
+        rule: 'readonly_ref_changed',
+        detail: `refs/heads/${input.branchName} is at ${pinnedTip.slice(0, 8) || 'nothing'}, the worktree shows ${head.slice(0, 8)}`,
+      });
+  } else {
+    const other = await otherBranchViolation(input);
+    if (other) violations.push(other);
+  }
   if (input.clientRef && input.cardRef && input.permissions.mayCommit)
     violations.push(...(await internalRefViolations(input)));
   return violations;
@@ -1338,4 +1380,70 @@ async function judgeMoves(
       input.onWarn?.(`${b} gained commits during the shift outside this worktree; not counted`);
   }
   return moved;
+}
+
+/** The card branch's value read from the pinned repository (never through the worktree's `.git`); undefined when unreadable. */
+export async function pinnedBranchTip(input: GuardInput): Promise<string | undefined> {
+  const snap = input.repoAtStart;
+  if (!snap || !input.branchName) return undefined;
+  const r = await git(snap.pin.commonDir, ['rev-parse', '--verify', '-q', `refs/heads/${input.branchName}`], {
+    env: { GIT_DIR: snap.pin.commonDir },
+  });
+  return r.exitCode === 0 ? r.stdout.trim() : '';
+}
+
+const RULE_SUMMARY_MAX = 10;
+
+/** The changes to the shared repository a read-only shift may not make, as guard violations (one per rule). */
+export function violationsOf(changes: readonly RepoChange[]): GuardViolation[] {
+  const byRule = new Map<string, RepoChange[]>();
+  for (const c of changes) byRule.set(c.rule, [...(byRule.get(c.rule) ?? []), c]);
+  return [...byRule].map(([rule, list]) => ({
+    rule,
+    detail: `${list
+      .slice(0, RULE_SUMMARY_MAX)
+      .map((c) => c.detail)
+      .join('; ')}${list.length > RULE_SUMMARY_MAX ? `; and ${list.length - RULE_SUMMARY_MAX} more` : ''}`,
+    paths: list.map((c) => c.name).slice(0, GUARD_VIOLATION_PATHS_MAX),
+  }));
+}
+
+/** GWP-358: what a read-only shift changed in refs, config, hooks, info and the worktree pointer, judged by value. */
+export async function readOnlyRepoViolations(input: GuardInput): Promise<GuardViolation[]> {
+  const snap = input.repoAtStart;
+  if (!snap) return [];
+  try {
+    const now = await readRepoState(snap.pin, input.branchName, snap.hookDirs);
+    const changes = await compareRepo(snap, now, repoCompareOpts(input));
+    return violationsOf(changes);
+  } catch (err) {
+    return [
+      {
+        rule: 'readonly_repo_unverifiable',
+        detail: `the repository could not be compared with its snapshot: ${err instanceof Error ? err.message : String(err)}`,
+      },
+    ];
+  }
+}
+
+/** The journal, sibling and origin knowledge the comparison excuses runner and owner writes with. */
+export function repoCompareOpts(
+  input: Pick<GuardInput, 'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow'>,
+): CompareOpts {
+  const pin = input.repoAtStart?.pin;
+  return {
+    journal: input.refJournal?.() ?? [],
+    ...(input.committingBranches ? { committingBranches: input.committingBranches() } : {}),
+    ...(input.originNow ? { originNow: input.originNow } : {}),
+    ...(pin
+      ? {
+          isAncestor: async (a: string, b: string) =>
+            (
+              await git(pin.commonDir, ['merge-base', '--is-ancestor', a, b], {
+                env: { GIT_DIR: pin.commonDir },
+              })
+            ).exitCode === 0,
+        }
+      : {}),
+  };
 }

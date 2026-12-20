@@ -310,6 +310,7 @@ import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
 import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
 import { readReleaseFacts } from './git/release-facts.ts';
@@ -929,6 +930,8 @@ export class Runner {
     // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
     setBranchMoves(BranchMoves.forRoot(this.paths.root));
     setBranchMoveRecorder(recordBranchMove);
+    // GWP-358: the runner's own ref changes are journaled (git's reference-transaction hook, runner git only)
+    setRefJournal(RefJournal.forRoot(this.paths.root));
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??

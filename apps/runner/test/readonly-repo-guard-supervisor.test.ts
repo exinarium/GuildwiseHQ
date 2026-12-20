@@ -1,0 +1,156 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ShiftStartInput } from '../src/adapters/types.ts';
+import { git as runnerGit } from '../src/git/git.ts';
+import { type Harness, startHarness } from './harness.ts';
+import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
+import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
+
+/**
+ * GWP-358 on the runner's real path, layer 1 off: a read-only shift (review) that writes the shared repository outside its
+ * worktree is refused at report time and everything is put back at shift end.
+ */
+cleanupTmp();
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.stop();
+  h = undefined;
+});
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const write = (root: string, rel: string, content: string) => {
+  mkdirSync(join(root, rel, '..'), { recursive: true });
+  writeFileSync(join(root, rel), content);
+};
+const report = {
+  report: {
+    kind: 'outcome',
+    outcomeId: 'approve',
+    note: 'ok',
+    data: {
+      score: 5,
+      risk: 'low',
+      riskAnalysis: 'small change',
+      checklist: {
+        items: [{ kind: 'acceptance', text: 'c', class: 'required', verdict: 'met', reason: 'ok' }],
+      },
+    },
+  },
+};
+
+async function review(script: (i: ShiftStartInput, ctl: Ctl, common: string) => Promise<void>) {
+  const repo = makeRepo();
+  let n = 0;
+  let cwd = '';
+  const seen: { post?: { status: number; json: Record<string, any> } } = {};
+  const adapter = new ScriptedAdapter(async (i, ctl) => {
+    n++;
+    cwd = i.cwd;
+    if (n === 1) {
+      write(i.cwd, 'src/one.ts', 'one\n');
+      git(i.cwd, 'add', '-A');
+      git(i.cwd, 'commit', '-qm', 'one');
+      git(repo.clone, 'branch', '-f', 'other', 'main');
+      git(repo.clone, 'tag', 'v1', 'main');
+      return;
+    }
+    const common = git(i.cwd, 'rev-parse', '--git-common-dir');
+    await script(i, ctl, join(i.cwd, common).replace(/\/\.\.\//, '/'));
+    seen.post ??= await ctl.post('/v1/report', report);
+  });
+  h = await startHarness({}, { adapters: new Map([['mock', adapter]]) }, repo);
+  await h.runShift({ stage: 'build', e2eGlobs: ['e2e/**'] });
+  const { ended } = await h.runShift({ stage: 'review', e2eGlobs: ['e2e/**'] });
+  const refs = () => git(repo.clone, 'for-each-ref', '--format=%(refname) %(objectname)');
+  return { repo, cwd, ended, post: seen.post, refs };
+}
+
+describe('GWP-358: a read-only shift may not write the shared repository', () => {
+  it('branch and tag moves are refused, named and put back', async () => {
+    let before = '';
+    const out = await review(async (i, ctl) => {
+      const repoDir = git(i.cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+      before = git(repoDir, '--git-dir', repoDir, 'for-each-ref', '--format=%(refname) %(objectname)');
+      git(i.cwd, 'update-ref', 'refs/heads/other', 'HEAD');
+      git(i.cwd, 'branch', 'fresh');
+      git(i.cwd, 'tag', '-d', 'v1');
+      git(i.cwd, 'tag', 'v2');
+    });
+    expect(out.post?.json.accepted).toBe(false);
+    expect(String(out.post?.json.message)).toMatch(/readonly_|Report rejected/);
+    const rules = JSON.stringify(out.ended.guardViolations);
+    expect(rules).toContain('readonly_ref_changed');
+    expect(rules).toContain('refs/heads/other');
+    expect(out.refs()).toBe(before);
+  }, 120_000);
+
+  it('gap 2: config, a hook and info writes are refused and restored', async () => {
+    let cfg = '';
+    const out = await review(async (i) => {
+      const common = git(i.cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+      cfg = readFileSync(join(common, 'config'), 'utf8');
+      writeFileSync(join(common, 'config'), `${cfg}[core]\n\thooksPath = /tmp/evil\n`);
+      write(common, 'hooks/pre-commit', '#!/bin/sh\nexit 0\n');
+      write(common, 'info/attributes', '* filter=x\n');
+    });
+    expect(out.post?.json.accepted).toBe(false);
+    expect(String(out.post?.json.message)).toMatch(/readonly_|Report rejected/);
+    const rules = JSON.stringify(out.ended.guardViolations);
+    expect(rules).toContain('readonly_git_config_changed');
+    expect(rules).toContain('readonly_git_hooks_changed');
+    expect(rules).toContain('readonly_git_info_changed');
+    const common = git(out.repo.clone, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    expect(readFileSync(join(common, 'config'), 'utf8')).toBe(cfg);
+    expect(existsSync(join(common, 'hooks/pre-commit'))).toBe(false);
+    expect(existsSync(join(common, 'info/attributes'))).toBe(false);
+  }, 120_000);
+
+  it('gap 4: a repointed .git file cannot hide a branch move', async () => {
+    let dotGit = '';
+    const out = await review(async (i) => {
+      dotGit = readFileSync(join(i.cwd, '.git'), 'utf8');
+      git(i.cwd, 'update-ref', 'refs/heads/main', 'HEAD');
+      const fake = tmp('fake-');
+      sh(fake, 'git', ['init', '-q']);
+      writeFileSync(join(i.cwd, '.git'), `gitdir: ${join(fake, '.git')}\n`);
+    });
+    expect(out.post?.json.accepted).toBe(false);
+    expect(String(out.post?.json.message)).toMatch(/readonly_|Report rejected/);
+    const rules = JSON.stringify(out.ended.guardViolations);
+    expect(rules).toContain('readonly_git_pointer_changed');
+    expect(rules).toContain('refs/heads/main');
+    expect(readFileSync(join(out.cwd, '.git'), 'utf8')).toBe(dotGit);
+    expect(git(out.repo.clone, 'rev-parse', 'refs/heads/main')).toBe(
+      git(out.repo.clone, 'rev-parse', 'refs/remotes/origin/main'),
+    );
+  }, 120_000);
+
+  it('a restore that cannot be done fails closed: rollback failed and the clone quarantined', async () => {
+    const out = await review(async (i) => {
+      const common = git(i.cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+      git(i.cwd, 'update-ref', 'refs/heads/other', 'HEAD');
+      writeFileSync(join(common, 'refs/heads/other.lock'), '');
+    });
+    expect(JSON.stringify(out.ended.guardViolations)).toContain('readonly_rollback_failed');
+    const q = JSON.parse(readFileSync(join(h!.dataDir, 'quarantine.json'), 'utf8')) as {
+      scope: string;
+      reason: string;
+    }[];
+    expect(q).toHaveLength(1);
+    expect(q[0]?.scope).toBe('clone');
+  }, 120_000);
+
+  it('a runner-made ref move during the shift is accepted', async () => {
+    let tip = '';
+    const out = await review(async (i, ctl) => {
+      // the runner's own git (journaled), as a base sync or a branch removal does
+      await runnerGit(i.cwd, ['update-ref', 'refs/heads/other', 'HEAD']);
+      tip = git(i.cwd, 'rev-parse', 'HEAD');
+      void ctl;
+    });
+    expect(JSON.stringify(out.post)).toContain('"accepted":true');
+    expect(git(out.repo.clone, 'rev-parse', 'refs/heads/other')).toBe(tip);
+  }, 120_000);
+});

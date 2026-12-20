@@ -438,8 +438,9 @@ export function gitDenyForms(verbs: readonly string[]): string[] {
       `Bash(*/git -* ${v} *)`,
       `Bash(*git-${v}*)`,
     );
-    // `git symbolic-ref` has no bare constant: its read form is over-matched too (`git branch --show-current` reads it)
-    if (v === 'symbolic-ref') out.push('Bash(git symbolic-ref:*)');
+    // GWP-358: the plain prefix rule for every verb (`git update-ref`, `git pack-refs` had none). `git symbolic-ref` is
+    // over-matched in its read form too (`git branch --show-current` reads it)
+    out.push(`Bash(git ${v}:*)`);
   }
   out.push(
     'Bash(git -*alias.*)',
