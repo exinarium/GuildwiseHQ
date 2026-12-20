@@ -1,4 +1,12 @@
-import { type ActionClass, CLASS_LABEL, type RecommendationResponse, streamId } from '@aom/shared';
+import {
+  type ActionClass,
+  CLASS_LABEL,
+  choiceLabel,
+  type RecommendationResponse,
+  type RecommendedChoice,
+  recommendedChoiceOf,
+  streamId,
+} from '@aom/shared';
 import { orgScope, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
@@ -174,6 +182,27 @@ export async function onUndo(ctx: Ctx, orgId: string, userId: string, a: Row): P
     source: 'owner_undo',
     sourceRef: `action:${a.id}`,
     kind: 'correction',
+  });
+}
+
+/** A person decided an item Ada recommended on: accepted when it is her choice, otherwise answered differently. */
+export async function onOwnerDecided(
+  ctx: Ctx,
+  orgId: string,
+  userId: string,
+  item: Row,
+  choice: RecommendedChoice,
+): Promise<void> {
+  const rec = item.ceo_recommendation as {
+    actionId?: string;
+    option?: string | null;
+    text?: string | null;
+  } | null;
+  if (!rec?.actionId) return;
+  const recommended = recommendedChoiceOf(item.subkind, rec);
+  await recordResponse(ctx, orgId, userId, rec.actionId, recommended === choice ? 'accepted' : 'different', {
+    ownerChoice: choiceLabel(item.subkind, choice) ?? choice,
+    deskItemId: item.id,
   });
 }
 
