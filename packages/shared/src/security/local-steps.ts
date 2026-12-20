@@ -153,6 +153,8 @@ export const LOCAL_STEP_KINDS = [
   'devops.ceiling',
   // quiet-approvals Rework 1 (REVIEW S4): the safety box cannot start here (old bubblewrap, no model credential)
   'devops.box',
+  // a scratch folder holds a .git with real content (not a scrub stub): the runner left it alone
+  'scratch.git',
 ] as const;
 export type LocalStepKind = (typeof LOCAL_STEP_KINDS)[number];
 
@@ -181,6 +183,8 @@ export const LOCAL_STEP_TEXT: Readonly<Record<LocalStepKind | 'held', string>> =
     'DevOps asked for more than the limit you set on this computer (Docker, a folder, or internet for test containers). It runs without it. This needs a change on your computer: open Approvals on this computer, section “The most DevOps may get”, and raise the limit there. Only that page changes it.',
   'devops.box':
     'DevOps cannot work on this computer yet, because its safety box cannot start here. Nothing was run. The line above says why (often: bubblewrap is too old; Ubuntu 24.04 and newer have a recent enough one). Fix that on the computer, then run this there.',
+  'scratch.git':
+    'An agent’s scratch folder holds a .git with real content, so the runner did not remove it. It can stop that agent’s shifts. Check the folder named above on the computer, then move or delete it.',
   'devops.install':
     'This lets the DevOps helpers install the tools your projects need, in the runner’s own folder. It turns on “Install packages and tools” for this workstation.',
 };
@@ -196,7 +200,10 @@ export function ceilingPageUrl(port: number | null | undefined): string | null {
 }
 
 /** Local step kinds with no copy-paste command: they are done on a page, not in a terminal. */
-export const PAGE_ONLY_STEP_KINDS: ReadonlySet<string> = new Set<LocalStepKind>(['devops.ceiling']);
+export const PAGE_ONLY_STEP_KINDS: ReadonlySet<string> = new Set<LocalStepKind>([
+  'devops.ceiling',
+  'scratch.git',
+]);
 
 /** The sentence for a held item or a step kind (unknown kinds get the held sentence). */
 export function localStepText(kind: string): string {
