@@ -4194,18 +4194,18 @@ export class Runner {
         profileOf(policy) === 'standard' &&
         !setupPending(policy) &&
         outsidePaths(policy, payload, this.freshConfig().repoRoots).length > 0;
-      const repos = EnvEnsurePayloadSchema.safeParse(payload);
-      // With the organization's tool policy the tool manager decides every tool install first (installs the trusted
-      // ones on Balanced, asks on the Desk for the rest, one item per tool); only the rest of the plan is held.
-      if (standardSplit || (repos.success && repos.data.toolPolicy && repos.data.orgId)) {
+      if (standardSplit) {
+        const repos = EnvEnsurePayloadSchema.safeParse(payload);
         void this.ensureToolsOnly(
           commandId,
           payload,
           repos.success ? depsAllowedFor(policy, repos.data.repos) : [],
-          standardSplit ? d : undefined,
+          d,
         );
         return;
       }
+      // Strict (or setup pending): the gate's hold stands whatever the repositories need; with the organization's tool
+      // policy the tool installs are left out of the held actions (the tool manager decides them when a yes runs it).
       this.holdEnvPlanned(commandId, payload, d);
       return;
     }
