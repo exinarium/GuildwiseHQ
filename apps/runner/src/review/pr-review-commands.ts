@@ -222,6 +222,25 @@ export class PrReviewCommands {
             { requireToken: !payload.offline && !onApp },
           ),
         dispose: disposeReviewerRun,
+        // a follow-up reads the replies on its earlier findings (with the same identity that posted them)
+        ...(payload.previous && !payload.offline
+          ? {
+              thread: async (p: PrReviewRunPayload) => {
+                const ids = new Set(p.previous?.findings.flatMap((f) => (f.commentId ? [f.commentId] : [])));
+                if (ids.size === 0) return [];
+                const actor = scope?.actorFor(p.remoteUrlNormalized) ?? null;
+                const poster = new GitHubReviewPoster({ fetch: e.fetch, tokens: e.tokens, actor });
+                const list = await poster.listReviewComments({
+                  remoteUrlNormalized: p.remoteUrlNormalized,
+                  prNumber: p.prNumber,
+                });
+                return list
+                  .filter((c) => c.in_reply_to_id !== null && ids.has(c.in_reply_to_id))
+                  .slice(0, 50)
+                  .map((c) => ({ inReplyTo: c.in_reply_to_id as number, author: c.user, body: c.body }));
+              },
+            }
+          : {}),
       },
       payload,
     );

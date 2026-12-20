@@ -7,9 +7,11 @@ export const HEAD = 'a'.repeat(40);
 export const BASE = 'b'.repeat(40);
 
 /** A PR-only world with one ready reviewer workstation, plus seeding and request helpers for the by-hand trigger tests. */
-export async function manualWorld() {
+export async function manualWorld(opts: { capabilities?: string[] } = {}) {
   const w: World = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
-  const r: FakeRunner = await w.connectRunner({ capabilities: [PR_LIST_CAPABILITY, PR_REVIEW_CAPABILITY] });
+  const r: FakeRunner = await w.connectRunner({
+    capabilities: [PR_LIST_CAPABILITY, PR_REVIEW_CAPABILITY, ...(opts.capabilities ?? [])],
+  });
   const db = () => w.t.app.ctx.pool;
   const ctx = () => w.t.app.ctx;
   await db().query(

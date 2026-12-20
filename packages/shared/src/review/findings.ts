@@ -48,11 +48,13 @@ export function kindCap(kind: FindingKind, changedLines: number | null | undefin
 }
 
 /**
- * Most important first (severity, then the reviewer's own order), rank 1..n over the whole list. A finding is posted while
+ * Most important first (severity, then findings worth a second look, then the reviewer's own order), rank 1..n over the whole list. A finding is posted while
  * fewer than `kindCap(kind)` findings of its kind rank above it, so a defect never competes with another kind for a slot.
  * `cap` is the defect cap (`findingsCap`). A missing kind counts as `defect`. Pure.
  */
-export function applyFindingsCap<T extends { severity: FindingSeverity; kind?: FindingKind | undefined }>(
+export function applyFindingsCap<
+  T extends { severity: FindingSeverity; kind?: FindingKind | undefined; secondOpinion?: boolean },
+>(
   findings: readonly T[],
   changedLines: number | null | undefined,
 ): {
@@ -64,7 +66,12 @@ export function applyFindingsCap<T extends { severity: FindingSeverity; kind?: F
   const used = new Map<FindingKind, number>();
   const ordered = findings
     .map((f, i) => ({ f, i }))
-    .sort((a, b) => (WEIGHT[b.f.severity] ?? 0) - (WEIGHT[a.f.severity] ?? 0) || a.i - b.i)
+    .sort(
+      (a, b) =>
+        (WEIGHT[b.f.severity] ?? 0) - (WEIGHT[a.f.severity] ?? 0) ||
+        Number(b.f.secondOpinion === true) - Number(a.f.secondOpinion === true) ||
+        a.i - b.i,
+    )
     .map(({ f }, k) => {
       const kind = f.kind ?? 'defect';
       const n = used.get(kind) ?? 0;
@@ -104,6 +111,8 @@ export const HeldBackFindingDtoSchema = z.object({
   line: z.number().int().positive().nullable(),
   title: z.string(),
   body: z.string(),
+  secondOpinion: z.boolean().optional(),
+  secondOpinionReason: z.string().nullable().optional(),
 });
 export type HeldBackFindingDto = z.infer<typeof HeldBackFindingDtoSchema>;
 

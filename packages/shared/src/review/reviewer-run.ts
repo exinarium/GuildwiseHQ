@@ -30,6 +30,9 @@ export const ReviewFindingSchema = z
     side: z.enum(['LEFT', 'RIGHT']).optional(),
     title: z.string().min(1).max(200),
     body: z.string().min(1).max(10_000),
+    kind: z.enum(['defect', 'criteria', 'scope', 'bloat', 'test']).optional(),
+    secondOpinion: z.boolean().optional(),
+    secondOpinionReason: z.string().max(240).nullable().optional(),
   })
   .strict();
 export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;
