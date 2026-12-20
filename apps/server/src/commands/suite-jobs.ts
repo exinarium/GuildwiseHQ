@@ -409,6 +409,7 @@ export async function applySuiteJobResult(
               status: r.status === 'timed_out' ? 'timed_out' : 'done',
               counts: r.summary.counts,
               batches: r.summary.batches,
+              docker: r.summary.docker,
             },
             { noSuite: r.summary.verdict === 'no_suite' },
           )

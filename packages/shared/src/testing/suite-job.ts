@@ -215,11 +215,12 @@ export function countSuiteTests(tests: ReadonlyArray<{ status: SuiteTestStatus }
 
 /**
  * The one rule for "passed": the job ran to its end (`done`), no test failed or timed out, and every test that did not
- * run is accounted for by an explicit exclusion (`notRun` entries never count as passed: any not-run test makes the run
- * incomplete, except the ones listed in `allowedNotRun`). The server re-checks the runner's verdict with this.
+ * run is accounted for. The only not-run tests that do not block it are the ones of Docker batches that were not run
+ * because this computer (or the project) has no Docker (`docker.available` false); the summary lists them as
+ * 'not run: no Docker'. Any other not-run test makes the run incomplete. The server re-checks the runner's verdict with this.
  */
 export function suiteJobVerdict(
-  summary: Pick<SuiteJobSummary, 'status' | 'counts' | 'batches'> | null,
+  summary: (Pick<SuiteJobSummary, 'status' | 'counts' | 'batches'> & { docker?: { available: boolean } }) | null,
   opts?: { noSuite?: boolean },
 ): SuiteJobVerdict {
   if (opts?.noSuite) return 'no_suite';
@@ -227,7 +228,13 @@ export function suiteJobVerdict(
   const c = summary.counts;
   if (c.failed > 0 || c.timedOut > 0) return 'failed';
   if (summary.batches.some((b) => b.status === 'failed' || b.status === 'timed_out')) return 'failed';
-  if (c.notRun > 0 || c.total === 0) return 'incomplete';
+  const noDockerNotRun =
+    summary.docker && !summary.docker.available
+      ? summary.batches
+          .filter((b) => b.runsIn === 'docker' && b.status === 'not_run')
+          .reduce((n, b) => n + b.counts.notRun, 0)
+      : 0;
+  if (c.notRun > noDockerNotRun || c.total === 0) return 'incomplete';
   if (c.passed === 0) return 'incomplete';
   return 'passed';
 }

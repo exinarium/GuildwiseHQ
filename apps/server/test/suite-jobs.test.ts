@@ -122,6 +122,50 @@ describe('regression suite job', () => {
     expect((await jobs())[0].verdict).toBe('incomplete');
   });
 
+  it('a run whose only not-run tests are the no-Docker ones is passed; another not-run keeps it incomplete', async () => {
+    const dockerBatch = (notRun: number) => ({
+      seq: 1,
+      suite: 'e2e',
+      targets: ['dock'],
+      runProjects: ['dock'],
+      runsIn: 'docker' as const,
+      status: 'not_run' as const,
+      reason: 'not run: no Docker',
+      startedAt: null,
+      durationMs: 0,
+      counts: counts({ notRun, total: notRun }),
+      logTail: [],
+    });
+    for (const [extraNotRun, expected] of [
+      [0, 'passed'],
+      [1, 'incomplete'],
+    ] as const) {
+      await q('DELETE FROM suite_jobs');
+      await suiteCard();
+      const from = r.received.length;
+      await suiteJobPass(ctx());
+      const cmd = await r.waitFor('command', (f) => f.command === 'suite.run', 5000, from);
+      const jobId = cmd.payload.jobId as string;
+      const s = summary(jobId, 'done', counts({ passed: 5, notRun: 2 + extraNotRun }), 'passed');
+      r.send('command.result', {
+        commandId: cmd.commandId,
+        ok: true,
+        result: {
+          jobId,
+          status: 'done',
+          commit: 'abc',
+          reason: null,
+          reasonKind: null,
+          summary: { ...s, batches: [dockerBatch(2)], docker: { available: false, reason: 'not run: no Docker' } },
+          tests: [],
+          resultsSha256: null,
+        },
+      });
+      await until(async () => (await jobs())[0].status === 'done', 3000, 'job finished');
+      expect((await jobs())[0].verdict).toBe(expected);
+    }
+  });
+
   it('a timed out job keeps its partial results and is never passed', async () => {
     await suiteCard();
     const from = r.received.length;

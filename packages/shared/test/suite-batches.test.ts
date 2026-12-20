@@ -171,4 +171,44 @@ describe('suiteJobVerdict', () => {
     expect(suiteJobVerdict(null)).toBe('incomplete');
     expect(suiteJobVerdict(sum('done', {}), { noSuite: true })).toBe('no_suite');
   });
+  it('accepts the not-run tests of Docker batches skipped for lack of Docker, and nothing else', () => {
+    const z = { passed: 0, failed: 0, skipped: 0, notRun: 0, timedOut: 0, total: 0 };
+    const dock = {
+      seq: 1,
+      suite: 'e2e',
+      targets: ['d'],
+      runProjects: ['d'],
+      runsIn: 'docker' as const,
+      status: 'not_run' as const,
+      reason: 'not run: no Docker',
+      startedAt: null,
+      durationMs: 0,
+      counts: { ...z, notRun: 2, total: 2 },
+      logTail: [],
+    };
+    const base = { status: 'done' as const, batches: [dock] };
+    const noDocker = { available: false };
+    expect(
+      suiteJobVerdict({
+        ...base,
+        counts: { ...z, passed: 5, notRun: 2, total: 7 },
+        docker: noDocker,
+      }),
+    ).toBe('passed');
+    expect(
+      suiteJobVerdict({
+        ...base,
+        counts: { ...z, passed: 5, notRun: 3, total: 8 },
+        docker: noDocker,
+      }),
+    ).toBe('incomplete');
+    // Docker was available: a not-run Docker batch is not excused
+    expect(
+      suiteJobVerdict({
+        ...base,
+        counts: { ...z, passed: 5, notRun: 2, total: 7 },
+        docker: { available: true },
+      }),
+    ).toBe('incomplete');
+  });
 });

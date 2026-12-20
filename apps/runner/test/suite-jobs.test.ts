@@ -151,7 +151,7 @@ describe('SuiteJobs', () => {
     expect(r.summary?.notRun[0]).toMatchObject({ what: 'dock' });
     expect(r.summary?.notRun[0]?.reason).toMatch(/not run: no Docker/);
     expect(r.summary?.docker.available).toBe(false);
-    expect(r.summary?.verdict).toBe('incomplete');
+    expect(r.summary?.verdict).toBe('passed');
     expect(calls.some((c) => c.runsIn === 'docker')).toBe(false);
   });
 

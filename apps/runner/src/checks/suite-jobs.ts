@@ -423,6 +423,7 @@ export class SuiteJobs {
         status,
         counts,
         batches,
+        docker: { available: dockerReason === null },
       };
       let verdict = suiteJobVerdict(base, { noSuite });
       if (prepare.some((s) => s.status === 'failed') && verdict === 'passed') verdict = 'incomplete';
