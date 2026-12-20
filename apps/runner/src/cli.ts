@@ -2061,12 +2061,15 @@ export function buildProgram(): Command {
     .action(connectCommand);
   const benchmark = program
     .command('review-benchmark', { hidden: true })
-    .description('run the seeded-defect review benchmark through the PR-review path, or compare two runs');
+    .description(
+      'run the seeded-defect review benchmark through the PR-review path or the card Review stage, or compare two runs',
+    );
   benchmark
     .command('run')
     .description(
       'review every case of the set with the named models; prints the number of review calls first',
     )
+    .option('--target <name>', 'pr-review (default) or card-review')
     .option('--set <dir>', `the set folder holding manifest.json (default ${DEFAULT_BENCHMARK_SET})`)
     .option('--model <id>', 'a reviewer model (repeatable; required)', (v: string, all: string[] = []) => [
       ...all,

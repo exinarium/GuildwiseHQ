@@ -8,7 +8,25 @@ export const MEASURED_PATH = 'PR review (PrReviewCommands.run, offline replay); 
 export const REVIEWER_INPUTS =
   'title + diff + read-only checkout; card text (card.md) in the head commit message';
 
+export const MEASURED_PATH_CARD =
+  'board card Review shift (reviewer role, renderShiftPrompt, adapter.start, aom review via a local IPC handler); not the PR-review path';
+export const REVIEWER_INPUTS_CARD =
+  'card brief (title, description, acceptance criteria, builder handoff, measured unit-test evidence) + read-only card branch checkout; card text also in the head commit message';
+
+export type BenchmarkTarget = 'pr-review' | 'card-review';
+export const BENCHMARK_TARGETS: readonly BenchmarkTarget[] = ['pr-review', 'card-review'];
+
+/** What the card-review report adds per model: the expected finding of each miss (never shown to the reviewer). */
+export interface CardReportExtras {
+  scoringRule: string;
+  expectedFindings: Record<string, string>;
+}
+
 export interface ResultMeta {
+  /** Absent in older results: pr-review. */
+  target?: BenchmarkTarget;
+  /** Card-review target only. */
+  card?: CardReportExtras;
   set: {
     root: string;
     name: string;
@@ -75,6 +93,46 @@ export const pct = (r: number | null): string => (r === null ? 'n/a' : `${(r * 1
 const showRate = (r: Rate): string =>
   `${pct(r.rate)} (${r.hits}/${r.of}${r.ci95 ? `, 95 % CI ${pct(r.ci95[0])}–${pct(r.ci95[1])}` : ''})`;
 
+const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+
+/** The card-review sections of one model: decisions, each miss with its expected finding, each false alarm. */
+function cardSections(result: BenchmarkResult, s: ModelSummary): string[] {
+  const mine = result.samples.filter((x) => x.runtime === s.runtime && x.model === s.model);
+  const out: string[] = ['', '### Decisions', ''];
+  const d = s.decisions;
+  if (!d) out.push('No decisions recorded.');
+  else {
+    out.push('| Samples | approve | changes | no verdict |', '|---|---|---|---|');
+    out.push(`| Seeded | ${d.seeded.approve} | ${d.seeded.changes} | ${d.seeded.none} |`);
+    out.push(`| Clean | ${d.clean.approve} | ${d.clean.changes} | ${d.clean.none} |`);
+    out.push(
+      '',
+      `Stopped (caught and changes requested): ${showRate(d.stopped)}. Let through (seeded and approved): ${showRate(d.letThrough)}.`,
+    );
+  }
+  out.push('', '### Misses', '');
+  const misses = mine.filter((x) => x.verdict === 'missed' || x.verdict === 'caught-wrong-reason');
+  if (misses.length === 0) out.push('None.');
+  else {
+    out.push('| Case | Sample | Category | Verdict | Decision | Expected finding |', '|---|---|---|---|---|---|');
+    for (const x of misses)
+      out.push(
+        `| ${x.caseId} | ${x.sample} | ${x.category} | ${x.verdict} | ${x.decision ?? 'none'} | ${cell(result.meta.card?.expectedFindings[x.caseId] ?? '')} |`,
+      );
+  }
+  out.push('', '### False alarms', '');
+  const alarms = mine.flatMap((x) => (x.falseAlarmFindings ?? []).map((f) => ({ x, f })));
+  if (alarms.length === 0) out.push('None.');
+  else {
+    out.push('| Case | Sample | Severity | Location | Title |', '|---|---|---|---|---|');
+    for (const { x, f } of alarms)
+      out.push(
+        `| ${x.caseId} | ${x.sample} | ${f.severity} | ${f.path ? `${f.path}${f.line ? `:${f.line}` : ''}` : '(no file)'} | ${cell(f.title)} |`,
+      );
+  }
+  return out;
+}
+
 /** The human-readable report: header (what is measured), then one section per model, then the metadata. */
 export function renderReport(result: BenchmarkResult): string {
   const m = result.meta;
@@ -87,6 +145,14 @@ export function renderReport(result: BenchmarkResult): string {
     '- Errored samples (timeout, failure, contamination) are reported separately and never counted as missed; rates use completed samples.',
     '',
   ];
+  if (m.target === 'card-review') {
+    out.splice(
+      out.length - 1,
+      0,
+      `- Target: card-review, ${m.cases} cases × ${m.samples} samples = ${m.cases * m.samples} card Review shifts per model.`,
+      `- Scoring: ${m.card?.scoringRule ?? ''}`,
+    );
+  }
   if (m.dirty)
     out.push(
       `> WARNING: the measured source folders had local changes (${m.dirtyPaths.join(', ')}); this run may not measure the committed review stage.`,
@@ -136,6 +202,7 @@ export function renderReport(result: BenchmarkResult): string {
         out.push(
           `- ${e.caseId} #${e.sample}: ${e.error?.kind}${e.error?.code ? ` (${e.error.code})` : ''}${e.error?.phase ? ` in ${e.error.phase}` : ''}${e.error?.message ? `: ${e.error.message}` : ''} — ${e.dir}`,
         );
+    if (m.target === 'card-review') out.push(...cardSections(result, s));
     out.push(
       '',
       `Usage: ${s.usage.inputTokens} input, ${s.usage.outputTokens} output, ${s.usage.cacheReadTokens} cache read, ${s.usage.cacheWriteTokens} cache write tokens; cost ${s.usage.costUsd} USD (${s.usage.samplesWithUsage} samples reported usage).`,

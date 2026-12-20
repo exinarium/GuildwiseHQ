@@ -7,8 +7,10 @@ import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { compareResults, NotComparableError, renderComparison } from './compare.ts';
-import { promptFingerprint } from './fingerprint.ts';
+import { reviewStage } from './card-brief.ts';
+import { cardReviewFingerprint, promptFingerprint } from './fingerprint.ts';
 import { DEFAULT_SET, findDefaultSet, loadSet } from './manifest.ts';
+import { BENCHMARK_TARGETS, type BenchmarkTarget } from './report.ts';
 import { type ModelSpec, planLine, runBenchmark } from './run.ts';
 
 export { DEFAULT_SET };
@@ -41,6 +43,8 @@ export interface RunArgs {
   out?: string;
   dryRun?: boolean;
   yes?: boolean;
+  /** pr-review (default) or card-review. */
+  target?: string;
 }
 
 /** What the run command needs from the machine; production builds the real runner adapters. */
@@ -83,6 +87,9 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
   const samples = Number(args.samples ?? 3);
   if (!Number.isInteger(samples) || samples < 1 || samples > 20)
     throw new BenchmarkRefusal('--samples must be a whole number from 1 to 20');
+  const target = (args.target ?? 'pr-review').trim() as BenchmarkTarget;
+  if (!BENCHMARK_TARGETS.includes(target))
+    throw new BenchmarkRefusal('--target must be pr-review or card-review');
   const runtime = args.runtime ?? 'claude-code';
   const caseIds = args.cases
     ?.split(',')
@@ -99,9 +106,12 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     const w = unknownModelWarning(s.runtime, s.model);
     if (w) deps.print(`warning: ${w}`);
   }
-  const timeoutMs = deps.timeoutMs ?? PR_REVIEW_TIMEOUT_MS;
+  const card = target === 'card-review';
+  const timeoutMs =
+    deps.timeoutMs ?? (card ? reviewStage().maxShiftMinutes * 60_000 : PR_REVIEW_TIMEOUT_MS);
   deps.print(`Set ${set.manifest.name} ${set.manifest.version} (${set.checksum})`);
-  deps.print(`Prompt hash ${promptFingerprint().combinedHash}`);
+  if (card) deps.print(`Target: ${target}`);
+  deps.print(`Prompt hash ${(card ? cardReviewFingerprint() : promptFingerprint()).combinedHash}`);
   deps.print(`Models: ${specs.map((s) => `${s.runtime}/${s.model}`).join(', ')}`);
   deps.print(planLine(set.manifest.cases.length, specs.length, samples, timeoutMs));
   if (args.dryRun) return null;
@@ -134,6 +144,7 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     timeoutMs,
     partial: !!caseIds?.length,
     now,
+    ...(card ? { target } : {}),
   });
   deps.print(`Wrote ${join(out, 'result.json')} and ${join(out, 'report.md')}`);
   return out;
