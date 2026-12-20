@@ -49,7 +49,12 @@ import { affinityEvent } from './question-flow.ts';
 import { finalizeFailureText, isRealConflict, rebaseConflictEvents } from './rebase.ts';
 import { isHighRisk, riskOf } from './review-risk.ts';
 import { spawnCardEvent } from './spawn.ts';
-import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
+import {
+  classicBound,
+  landingCheck,
+  landingLapseEvents,
+  unboundLandingText,
+} from './verdict-binding.ts';
 
 /** A large-tier merge, the kind that waits for the manager unless the owner's project setting lets it through. */
 export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean =>
@@ -521,6 +526,7 @@ export async function finalizeTail(
   action: CompletionAction,
   who: { requestedBy: string; actor: AppendInput['actor']; by: string },
   text: (waiver: 'large' | 'high_risk' | null) => string,
+  opts: { expectedSha?: string | undefined } = {},
 ): Promise<{
   state: 'awaiting_approval' | 'running';
   deskItemId: string | null;
@@ -539,7 +545,7 @@ export async function finalizeTail(
     });
     return { state: 'awaiting_approval', deskItemId: approval.deskItemId, events: approval.events };
   }
-  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action);
+  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action, opts);
   return {
     state: 'running',
     deskItemId: null,
@@ -571,8 +577,9 @@ export interface FinalizeOutcome {
   action: CompletionAction;
   deskItemId: string | null;
   /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. `verdict_lapsed`: the
-   * review or test verdict is for another commit; nothing was queued and the card went back. */
-  gate?: 'requirement_gap' | 'verdict_lapsed';
+   * review or test verdict is for another commit; nothing was queued and the card went back. `verdict_unbound`: the
+   * review of a classic card recorded no commit at all; nothing was queued and the card stays where it is. */
+  gate?: 'requirement_gap' | 'verdict_lapsed' | 'verdict_unbound';
 }
 
 /**
@@ -596,9 +603,10 @@ export async function requestFinalize(
     // code kept on a computer has no pull requests: never queue one against the local origin
     if (action === 'pr') await assertNotLocalProject(tx, card.project_id);
     // The review and test verdicts are for one commit: a branch that moved since goes back, nothing is landed.
-    const verdict = verdictLapse(card);
-    if (verdict) {
-      await ctx.store.append(await verdictLapsedEvents(tx, card, verdict), { tx });
+    // Classic workflows also fail closed on a review with no commit and land only the bound commit.
+    const check = landingCheck(card, await classicBound(tx, card));
+    if (check.kind === 'lapsed') {
+      await ctx.store.append(await landingLapseEvents(tx, card, check), { tx });
       return {
         cardId: card.id,
         ref: card.ref,
@@ -606,6 +614,19 @@ export async function requestFinalize(
         action,
         deskItemId: null,
         gate: 'verdict_lapsed',
+      };
+    }
+    if (check.kind === 'unbound') {
+      await ctx.store.append([cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))], {
+        tx,
+      });
+      return {
+        cardId: card.id,
+        ref: card.ref,
+        state: 'awaiting_approval',
+        action,
+        deskItemId: null,
+        gate: 'verdict_unbound',
       };
     }
     const lapse = await ownerApprovalLapse(tx, card);
@@ -648,6 +669,7 @@ export async function requestFinalize(
       { requestedBy: user.id, actor: userActor(user.id), by: user.displayName },
       (waiver) =>
         `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
+      { expectedSha: check.expectedSha },
     );
     events.push(...tail.events);
     await ctx.store.append(events, { tx });
@@ -679,7 +701,23 @@ export async function resolveLargeMergeIn(
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const scope = projectScope(card.org_id, card.project_id);
   if (resolution === 'approved') {
-    const ws = await queueExecute(tx, card, action, opts);
+    // Classic workflows: the approval waited, so the verdicts are checked again and the landing is bound to their commit.
+    let expectedSha = opts.expectedSha;
+    if (!expectedSha && (await classicBound(tx, card))) {
+      const check = landingCheck(card, true);
+      if (check.kind === 'lapsed') {
+        await ctx.store.append(await landingLapseEvents(tx, card, check), { tx });
+        return null;
+      }
+      if (check.kind === 'unbound') {
+        await ctx.store.append([cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))], {
+          tx,
+        });
+        return null;
+      }
+      expectedSha = check.expectedSha;
+    }
+    const ws = await queueExecute(tx, card, action, { expectedSha });
     await ctx.store.append(
       [
         {
@@ -813,9 +851,16 @@ export async function resolveRequirementGapIn(
     ),
   ];
   const fresh = { ...card, finalize_state: null, finalize_desk_item_id: null };
-  const verdict = verdictLapse(fresh);
-  if (verdict) {
-    await ctx.store.append([...events, ...(await verdictLapsedEvents(tx, card, verdict))], { tx });
+  const check = landingCheck(fresh, await classicBound(tx, fresh));
+  if (check.kind === 'lapsed') {
+    await ctx.store.append([...events, ...(await landingLapseEvents(tx, card, check))], { tx });
+    return null;
+  }
+  if (check.kind === 'unbound') {
+    await ctx.store.append(
+      [...events, cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))],
+      { tx },
+    );
     return null;
   }
   const lapse = await ownerApprovalLapse(tx, fresh);
@@ -829,6 +874,7 @@ export async function resolveRequirementGapIn(
     action,
     { requestedBy: user.id, actor: userActor(user.id), by: who },
     (waiver) => `Finalize (${action}) requested by ${who}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
+    { expectedSha: check.expectedSha },
   );
   await ctx.store.append([...events, ...tail.events], { tx });
   return tail.workstationId ?? null;
@@ -1052,7 +1098,9 @@ export async function applyFinalizeResult(
     } else if (ok && result?.headMoved) {
       // lean team: the branch is not at the commit that was reviewed: nothing was landed.
       // The server never observed that commit and cannot judge it: back to Build, also for owner-approval cards.
-      const actualSha = result.headSha ?? (card.head_sha as string);
+      // A classic card with no recorded head landed on its reviewed commit (landingCheck).
+      const bound = (card.head_sha ?? card.reviewed_sha) as string;
+      const actualSha = result.headSha ?? bound;
       events.push(
         {
           streamId: streamId.card(card.id),
@@ -1061,7 +1109,7 @@ export async function applyFinalizeResult(
             payload: {
               cardId: card.id,
               stage: card.stage,
-              expectedSha: card.head_sha as string,
+              expectedSha: bound,
               actualSha,
             },
           },
@@ -1074,9 +1122,9 @@ export async function applyFinalizeResult(
           'system',
           // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
           // the runner's reason, not "at X but X was reviewed"
-          actualSha === card.head_sha && result.error
+          actualSha === bound && result.error
             ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
-            : `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
+            : `The card branch is at ${actualSha.slice(0, 10)} but ${String(bound).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
         ),
       );
     } else if (ok && result?.internalRef && !result.ok) {

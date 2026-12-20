@@ -1,8 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { cardBranchName, getStage, MAIN_ACCOUNT, MENTION_WORK_HOLD_MS, streamId } from '@aom/shared';
+import {
+  cardBranchName,
+  getStage,
+  isClassicVerdictWorkflow,
+  MAIN_ACCOUNT,
+  MENTION_WORK_HOLD_MS,
+  streamId,
+} from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { e2eRetestEvents } from '../commands/e2e-changes.ts';
+import { POST_REVIEW_STAGES } from '../commands/verdict-binding.ts';
 import {
   cardUsage,
   limitReached,
@@ -331,7 +339,16 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       stage: card.stage,
       overflow,
       worktree,
-      rebase: stage?.rebaseBefore ?? false,
+      // A classic card with a review verdict is not rebased before the stages after the review: the reviewed commit is
+      // the one that is tested and landed (the landing itself rebases), as in the lean team flow.
+      rebase:
+        (stage?.rebaseBefore ?? false) &&
+        !(
+          wf &&
+          isClassicVerdictWorkflow(wf.definition) &&
+          card.reviewed_sha &&
+          POST_REVIEW_STAGES.has(card.stage)
+        ),
       ...(syncMain ? { syncMain } : {}),
       maxShiftMinutes: stage?.maxShiftMinutes ?? 60,
       ...(accountKey ? { accountKey } : {}),

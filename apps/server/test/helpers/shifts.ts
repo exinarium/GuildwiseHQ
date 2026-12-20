@@ -50,7 +50,7 @@ export function shiftHelpers(w: World) {
     return (await r.waitFor('shift.start', (f) => f.agent.name === agentName, 5000, from)) as ShiftStart;
   }
 
-  async function startShift(r: FakeRunner, start: ShiftStart, headSha = 'abc123') {
+  async function startShift(r: FakeRunner, start: ShiftStart, headSha = 'abc1234') {
     r.accepted(start.shiftId);
     r.started(start.shiftId, {
       path: `/work/${start.brief.card.ref}`,
