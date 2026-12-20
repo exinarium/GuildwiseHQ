@@ -3,16 +3,18 @@ import {
   GitRefSchema,
   type OrgRole,
   PR_REVIEW_CAPABILITY,
+  PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
+  type PreviousRound,
   PrReviewRunPayloadSchema,
   type PrReviewRunState,
   REVIEWER_MODEL,
   streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
-import { one } from '../db/sql.ts';
+import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict } from '../errors.ts';
 import { latestRecordedReplay } from '../queries/pr-replays.ts';
@@ -120,6 +122,11 @@ export async function startPrReviewRound(
     enforceConcurrency: boolean;
     /** Manual only: the timed-out review the page showed. A different latest review means the page is out of date. */
     expectedPreviousRunId?: string;
+    /**
+     * A follow-up round on a reviewed pull request: reviews only the commits since the last posted round, with that
+     * round's open findings as context. Needs a `pr-review-followup:1` workstation.
+     */
+    followUp?: boolean;
   },
 ): Promise<StartResult> {
   const now = ctx.clock.now();
@@ -134,9 +141,21 @@ export async function startPrReviewRound(
   );
   if (!row) return { started: false, reason: 'gone' };
   if (row.closed_at) return { started: false, reason: 'closed' };
-  if (row.review_state !== 'not_reviewed' || !row.pr_only) return { started: false, reason: 'not_eligible' };
+  const followUp = input.followUp === true && row.review_state === 'reviewed';
+  if ((row.review_state !== 'not_reviewed' && !followUp) || !row.pr_only)
+    return { started: false, reason: 'not_eligible' };
   let rerunOfRunId: string | null = null;
-  if (input.trigger === 'auto') {
+  let previous: PreviousRound | undefined;
+  if (followUp) {
+    const running = await one(
+      tx,
+      `SELECT 1 AS x FROM pr_review_rounds WHERE pr_review_id=$1 AND state IN ('running','posting') LIMIT 1`,
+      [input.prReviewId],
+    );
+    if (running) return { started: false, reason: 'running' };
+    previous = await previousRound(tx, input.prReviewId);
+    if (!previous) return { started: false, reason: 'not_eligible' };
+  } else if (input.trigger === 'auto') {
     if (!(await mayStart(tx, input.prReviewId))) return { started: false, reason: 'not_eligible' };
   } else {
     const last = await one(
@@ -173,7 +192,11 @@ export async function startPrReviewRound(
   const pair = reviewers.length > 1;
   const pick = await pickReviewerWorkstation(tx, gate, {
     ignoreBusy: !input.enforceConcurrency,
-    capabilities: pair ? [PR_REVIEW_CAPABILITY, PR_REVIEW_PAIR_CAPABILITY] : [PR_REVIEW_CAPABILITY],
+    capabilities: [
+      PR_REVIEW_CAPABILITY,
+      ...(pair ? [PR_REVIEW_PAIR_CAPABILITY] : []),
+      ...(followUp ? [PR_REVIEW_FOLLOWUP_CAPABILITY] : []),
+    ],
     slots: reviewers.length,
   });
   if ('blocked' in pick) return { started: false, reason: 'not_ready', detail: pick.blocked };
@@ -224,6 +247,7 @@ export async function startPrReviewRound(
         trigger: input.trigger,
         requestedBy: input.requestedBy,
         workstationId: pick.id,
+        ...(previous ? { followUpOfRoundId: previous.roundId, sinceSha: previous.headSha } : {}),
         at,
       },
     },
@@ -265,6 +289,7 @@ export async function startPrReviewRound(
         runtime: model.runtime,
         model: model.model,
         timeoutMs: PR_REVIEW_TIMEOUT_MS,
+        ...(previous ? { previous } : {}),
         ...(workItem ? { workItem } : {}),
       }),
     };
@@ -288,4 +313,45 @@ export async function startPrReviewRound(
       new Date(now.getTime() + PR_REVIEW_TIMEOUT_MS + RUN_GRACE_MS),
     );
   return { started: true, target: pick.id, roundId, runIds: runs.map((r) => r.runId) };
+}
+
+/**
+ * The last posted round of a pull request, the head it reviewed and every posted finding of the pull request that is
+ * still open (all rounds, oldest first, at most 50), as E1..En. Undefined when nothing was posted yet.
+ */
+export async function previousRound(db: Queryable, prReviewId: string): Promise<PreviousRound | undefined> {
+  const last = await one(
+    db,
+    `SELECT x.id, COALESCE(x.head_sha, (SELECT r.head_sha FROM pr_review_runs r WHERE r.round_id = x.id
+                                          AND r.head_sha IS NOT NULL LIMIT 1)) AS head_sha
+       FROM pr_review_rounds x
+      WHERE x.pr_review_id=$1 AND x.state='posted'
+      ORDER BY x.posted_at DESC NULLS LAST, x.started_at DESC LIMIT 1`,
+    [prReviewId],
+  );
+  if (!last || typeof last.head_sha !== 'string' || !/^[0-9a-f]{40}$/.test(last.head_sha)) return undefined;
+  const open = await rows(
+    db,
+    `SELECT f.id, f.path, f.line, f.kind, f.severity, f.title, f.body, f.comment_id
+       FROM pr_review_findings f JOIN pr_review_runs r ON r.id = f.run_id
+      WHERE f.pr_review_id=$1 AND f.posted AND f.status='open' AND f.disposition='posted'
+      ORDER BY r.started_at, f.rank NULLS LAST, f.idx
+      LIMIT 50`,
+    [prReviewId],
+  );
+  return {
+    roundId: last.id as string,
+    headSha: last.head_sha,
+    findings: open.map((f, i) => ({
+      findingId: f.id as string,
+      ref: `E${i + 1}`,
+      path: String(f.path).slice(0, 500),
+      line: f.line === null ? null : Number(f.line),
+      kind: (f.kind ?? 'defect') as PreviousRound['findings'][number]['kind'],
+      severity: f.severity as 'high' | 'medium' | 'low',
+      title: String(f.title).slice(0, 200),
+      body: String(f.body).slice(0, 4000),
+      commentId: f.comment_id === null || f.comment_id === undefined ? null : Number(f.comment_id),
+    })),
+  };
 }

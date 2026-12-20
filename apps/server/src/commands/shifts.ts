@@ -120,6 +120,8 @@ import {
 } from './test-environments.ts';
 import { environmentNotReadyEvents, suiteOutcomeEvents, testFailedEvents } from './testing.ts';
 import {
+  classicBound,
+  POST_REVIEW_STAGES,
   reviewCarry,
   testCarry,
   testerCommitCarry,
@@ -1094,8 +1096,6 @@ export async function applyShiftReport(
 }
 
 const REVIEW_STAGES = new Set(['pre_review', 'review', 'merge_review']);
-/** The built-in stages after the review (code v6 to v8) where a lapsed review or test verdict sends the card back. */
-const POST_REVIEW_STAGES = new Set(['test', 'docs', 'finalize']);
 
 /** Why a review verdict cannot be taken: the evidence, the branch and the commit the reviewer read must be one commit. */
 export function reviewShaProblem(card: Row, shift: Row): string | null {
@@ -1133,7 +1133,7 @@ export function testedSha(card: Row, shift: Row): string | null {
 /**
  * lean team: a review verdict is refused when the runner measured another head at the report than the review read
  * (the branch moved during the review); a test pass is refused when the review it builds on is for another commit than
- * the tests started at. Cards of the older workflows (no head) and older runners (no reported head) are not checked.
+ * the tests started at. Cards with no recorded head yet and older runners (no reported head) are not checked.
  */
 export function verdictHeadProblem(card: Row, shift: Row, reported: string | undefined): string | null {
   if (!card.head_sha) return null;
@@ -1337,7 +1337,16 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
         scope: card ? projectScope(card.org_id, card.project_id) : orgScope(s.org_id),
       },
       ...(card && msg.worktree
-        ? await leanHeadEvents(tx, ws, card, s, msg.worktree, msg.approvalDiff, msg.verdictDiffs)
+        ? await leanHeadEvents(
+            tx,
+            ws,
+            card,
+            s,
+            msg.worktree,
+            msg.approvalDiff,
+            msg.verdictDiffs,
+            await classicBound(tx, card),
+          )
         : []),
     ],
     { tx },
@@ -1349,7 +1358,9 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
  * and a builder's own commits move the head and are recorded (the evidence and the approvals follow a rebase and a
  * documentation commit). A review shift that finds the branch at another commit than the build evidence is not for the
  * commit that will merge: the card goes back to Build for fresh evidence and the shift is released (the runner stops it).
- * Only a card that already has a recorded head is looked at, so cards of the older workflows are never touched.
+ * Lean team: only a card that already has a recorded head is looked at. Classic workflows with verdicts (code v1 to v5 and
+ * variants on them, `classic`): a card with no recorded head yet is observed for the first time (no `from`), and its
+ * review and test verdicts are carried or lapsed by the same rules.
  */
 async function leanHeadEvents(
   tx: Tx,
@@ -1359,9 +1370,12 @@ async function leanHeadEvents(
   wt: NonNullable<RunnerToServerOf<'shift.started'>['worktree']>,
   approvalDiff?: RunnerToServerOf<'shift.started'>['approvalDiff'],
   verdictDiffs?: RunnerToServerOf<'shift.started'>['verdictDiffs'],
+  classic = false,
 ): Promise<AppendInput[]> {
   const known = card.head_sha as string | null;
-  if (!known || known === wt.headSha) return [];
+  if (known === wt.headSha) return [];
+  // lean team: nothing before the first recorded head. Classic: the first observation, of a real commit only.
+  if (!known && (!classic || !SHA_RE.test(wt.headSha))) return [];
   const scope = projectScope(card.org_id, card.project_id);
   const e2eGlobs =
     ((await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]))?.e2e_globs as
@@ -1412,7 +1426,7 @@ async function leanHeadEvents(
           cardId: card.id,
           sha: wt.headSha,
           source,
-          from: known,
+          ...(known ? { from: known } : {}),
           ...(review ? { review: wire(review) } : {}),
           ...(test ? { test: wire(test) } : {}),
           ...(carry
@@ -1499,7 +1513,8 @@ async function leanHeadEvents(
   if (wt.rebased) return observed('rebase');
   // A merge review reads the commit DevOps resolved a conflict to: the branch moved on purpose, the approvals follow.
   if (card.stage === 'merge_review') return observed('conflict');
-  if (REVIEW_STAGES.has(card.stage) && card.build_evidence) {
+  // Never with no recorded head: only lean team cards have build evidence, and they always have a head by now.
+  if (REVIEW_STAGES.has(card.stage) && card.build_evidence && known) {
     const text = `The review of ${card.ref} found the card branch at ${wt.headSha.slice(0, 10)} but the build evidence is for ${known.slice(0, 10)}: the code changed after the builder's evidence. The card goes back to Build; the builder runs the build and the unit tests again and hands off.`;
     return [
       {

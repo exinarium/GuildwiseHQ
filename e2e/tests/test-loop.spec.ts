@@ -478,6 +478,11 @@ test('AC rebase conflict: changing the working branch so the card conflicts -> R
   // free the tester: the conflicted card is next in the queue
   const rel = await api.post(`/api/cards/${hanging}/release`, { data: { reason: 'e2e: free the tester' } });
   expect(rel.ok(), await rel.text()).toBeTruthy();
+  // A reviewed card is not rebased before Test or Finalize (the reviewed commit is the one that is tested and landed): the
+  // clash with the working branch shows when the merge itself rebases.
+  await atFinalize(ref);
+  const fin = await api.post(`/api/cards/${ref}/finalize`, { data: {} });
+  expect(fin.ok(), await fin.text()).toBeTruthy();
   const c = (await card(ref))!;
   const ev = await waitFor(
     'RebaseConflict event',
@@ -489,7 +494,7 @@ test('AC rebase conflict: changing the working branch so the card conflicts -> R
     (r) => r.length > 0,
     120_000,
   );
-  expect(ev[0]?.payload.stage).toBe('test');
+  expect(ev[0]?.payload.stage).toBe('finalize');
   expect(ev[0]?.payload.conflictedFiles).toEqual([`.guildwise-mock/${ref}.txt`]);
   const t = await q<{ to_stage: string; to_status: string }>(
     `SELECT to_stage, to_status FROM card_transitions WHERE card_id=$1 AND reason='RebaseConflict'`,
