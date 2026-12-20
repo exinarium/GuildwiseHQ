@@ -65,7 +65,11 @@ export function publicApiRoutes(ctx: Ctx) {
     });
 
     app.get('/api/v1/me', async (req, reply) => {
-      const key = await authenticateOrgKey(ctx, req, reply, { operation: 'me', scope: null, rateClass: 'read' });
+      const key = await authenticateOrgKey(ctx, req, reply, {
+        operation: 'me',
+        scope: null,
+        rateClass: 'read',
+      });
       return {
         key: {
           id: key.keyId,

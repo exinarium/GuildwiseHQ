@@ -21,7 +21,12 @@ afterAll(async () => {
 const create = (over: Record<string, unknown> = {}) =>
   w.t.req('POST', '/api/org/api-keys', {
     cookie: w.owner.cookie,
-    body: { name: `k-${Math.random().toString(36).slice(2, 8)}`, scopes: ['board:read'], projectIds: [w.projectId], ...over },
+    body: {
+      name: `k-${Math.random().toString(36).slice(2, 8)}`,
+      scopes: ['board:read'],
+      projectIds: [w.projectId],
+      ...over,
+    },
   });
 
 describe('organization API keys', () => {
@@ -88,12 +93,20 @@ describe('organization API keys', () => {
   it('a key cannot manage keys, and a member gets 403 on the management routes', async () => {
     const { secret } = (await create()).body;
     expect((await api(secret, 'GET', '/api/org/api-keys')).status).toBe(401);
-    expect((await api(secret, 'POST', '/api/org/api-keys', { name: 'x', scopes: ['board:read'], projectIds: [w.projectId] })).status).toBe(401);
+    expect(
+      (
+        await api(secret, 'POST', '/api/org/api-keys', {
+          name: 'x',
+          scopes: ['board:read'],
+          projectIds: [w.projectId],
+        })
+      ).status,
+    ).toBe(401);
     const m = await addMember(w, 'keymember');
-    await q(`INSERT INTO org_members (org_id, user_id, role, status, joined_at) VALUES ($1,$2,'member','active',now())`, [
-      orgId,
-      m.id,
-    ]);
+    await q(
+      `INSERT INTO org_members (org_id, user_id, role, status, joined_at) VALUES ($1,$2,'member','active',now())`,
+      [orgId, m.id],
+    );
     const r = await w.t.req('GET', '/api/org/api-keys', {
       cookie: m.cookie,
       headers: { 'x-aom-org': orgId },
@@ -103,8 +116,13 @@ describe('organization API keys', () => {
 
   it('the operator is an org member, never signs in and never owns', async () => {
     const { key } = (await create()).body;
-    const u = (await q(`SELECT u.kind, u.email, m.role FROM org_api_keys k JOIN users u ON u.id = k.operator_user_id
-       JOIN org_members m ON m.user_id = u.id AND m.org_id = k.org_id WHERE k.id=$1`, [key.id]))[0];
+    const u = (
+      await q(
+        `SELECT u.kind, u.email, m.role FROM org_api_keys k JOIN users u ON u.id = k.operator_user_id
+       JOIN org_members m ON m.user_id = u.id AND m.org_id = k.org_id WHERE k.id=$1`,
+        [key.id],
+      )
+    )[0];
     expect(u?.kind).toBe('operator');
     expect(u?.role).toBe('member');
     const login = await w.t.req('POST', '/api/auth/login', { body: { email: u?.email, password: 'x' } });

@@ -1,9 +1,9 @@
 import type { Projector, ProjectorMap } from '../eventstore/types.ts';
 import { agentUxProjectors } from './agent-ux.ts';
 import { agentProjectors } from './agents.ts';
+import { apiKeyProjectors } from './api-keys.ts';
 import { appIntegrationProjectors } from './app-integrations.ts';
 import { backlogProjectors } from './backlog.ts';
-import { apiKeyProjectors } from './api-keys.ts';
 import { blogProjectors } from './blog.ts';
 import { boardProjectors } from './board.ts';
 import { bootstrapProjectors } from './bootstrap.ts';

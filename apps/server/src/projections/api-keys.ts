@@ -16,7 +16,13 @@ export const apiKeyProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO users (id, email, display_name, password_hash, legacy_role, kind, status, created_at, email_verified_at)
        VALUES ($1,$2,$3,$4,NULL,'operator','active',$5,$5)`,
-      [p.operatorUserId, operatorEmail(p.keyId), `${p.name} (API key)`, OPERATOR_PASSWORD_MARKER, e.createdAt],
+      [
+        p.operatorUserId,
+        operatorEmail(p.keyId),
+        `${p.name} (API key)`,
+        OPERATOR_PASSWORD_MARKER,
+        e.createdAt,
+      ],
     );
     await exec(
       tx,

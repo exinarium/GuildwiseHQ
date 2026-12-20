@@ -1,5 +1,5 @@
-import { type DeskLevelFacts, deskLevelOf } from '../desk/levels.ts';
 import { reservedKeyOfDesk } from '../ceo/policy.ts';
+import { type DeskLevelFacts, deskLevelOf } from '../desk/levels.ts';
 import { DESK_SUBKIND } from '../testing/index.ts';
 import type { ApiScope } from './scopes.ts';
 
@@ -85,7 +85,8 @@ export function keyMayCloseDeskItem(f: KeyDeskFacts, scopes: ReadonlySet<ApiScop
     return lvl.reason === 'grant' || lvl.reason === 'secret_access' || lvl.reason === 'step_up'
       ? 'security_approval'
       : 'passkey_level';
-  if (reservedKeyOfDesk(String(f.kind), typeof f.subkind === 'string' ? f.subkind : null)) return 'owner_reserved';
+  if (reservedKeyOfDesk(String(f.kind), typeof f.subkind === 'string' ? f.subkind : null))
+    return 'owner_reserved';
   if (lvl.reason === 'plan') return 'plan_approval';
   if (lvl.reason === 'trusted_tool') return 'security_approval';
   const sub = typeof f.subkind === 'string' ? f.subkind : '';

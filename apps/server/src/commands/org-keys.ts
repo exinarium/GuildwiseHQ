@@ -8,8 +8,8 @@ import {
   type CreateOrgApiKeyRequest,
   effectiveScopes,
   isOrgOperational,
-  operatorName,
   type OrgApiKeyDto,
+  operatorName,
 } from '@aom/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -69,8 +69,12 @@ async function userNames(ctx: Ctx, ids: string[]): Promise<Map<string, string>> 
 }
 
 export async function listOrgApiKeys(ctx: Ctx, orgId: string): Promise<OrgApiKeyDto[]> {
-  const rs = await rows(ctx.pool, 'SELECT * FROM org_api_keys WHERE org_id=$1 ORDER BY created_at DESC', [orgId]);
-  const names = await userNames(ctx, [...new Set(rs.flatMap((r) => [r.created_by, r.revoked_by].filter(Boolean)))]);
+  const rs = await rows(ctx.pool, 'SELECT * FROM org_api_keys WHERE org_id=$1 ORDER BY created_at DESC', [
+    orgId,
+  ]);
+  const names = await userNames(ctx, [
+    ...new Set(rs.flatMap((r) => [r.created_by, r.revoked_by].filter(Boolean))),
+  ]);
   const now = ctx.clock.now();
   return rs.map((r) => orgKeyDto(r, now, names));
 }
@@ -96,7 +100,13 @@ export async function createOrgApiKey(
     projectIds,
   ]);
   if (found.length !== projectIds.length) throw notFound('project not found', 'project_not_found');
-  if (await one(ctx.pool, 'SELECT 1 FROM org_api_keys WHERE org_id=$1 AND lower(name)=lower($2) AND revoked_at IS NULL', [orgId, input.name]))
+  if (
+    await one(
+      ctx.pool,
+      'SELECT 1 FROM org_api_keys WHERE org_id=$1 AND lower(name)=lower($2) AND revoked_at IS NULL',
+      [orgId, input.name],
+    )
+  )
     throw new HttpError(409, 'name_taken', 'an active key with this name exists');
 
   const id = randomUUID();
@@ -161,11 +171,11 @@ export async function revokeOrgApiKey(
   if (!k) throw notFound('key not found', 'key_not_found');
   const now = ctx.clock.now();
   if (!k.revoked_at) {
-    await exec(ctx.pool, 'UPDATE org_api_keys SET revoked_at=$2, revoked_by=$3 WHERE id=$1 AND revoked_at IS NULL', [
-      id,
-      now,
-      by.id,
-    ]);
+    await exec(
+      ctx.pool,
+      'UPDATE org_api_keys SET revoked_at=$2, revoked_by=$3 WHERE id=$1 AND revoked_at IS NULL',
+      [id, now, by.id],
+    );
     await ctx.store.append([
       {
         streamId: keyStream(id),
@@ -338,10 +348,18 @@ export async function authenticateOrgKey(
     throw err;
   };
   try {
-    checkLife({ revokedAt: k.revoked_at ? new Date(k.revoked_at) : null, expiresAt: new Date(k.expires_at) }, now);
+    checkLife(
+      { revokedAt: k.revoked_at ? new Date(k.revoked_at) : null, expiresAt: new Date(k.expires_at) },
+      now,
+    );
   } catch (e) {
     if (e instanceof HttpError) {
-      if (e.code === 'key_expired' && !(await one(ctx.pool, `SELECT 1 FROM events WHERE stream_id=$1 AND type='OrgApiKeyExpired'`, [keyStream(k.id)])))
+      if (
+        e.code === 'key_expired' &&
+        !(await one(ctx.pool, `SELECT 1 FROM events WHERE stream_id=$1 AND type='OrgApiKeyExpired'`, [
+          keyStream(k.id),
+        ]))
+      )
         await ctx.store.append([
           {
             streamId: keyStream(k.id),
@@ -411,7 +429,11 @@ export async function authenticateOrgKey(
   );
   logMarks.set(req, { logId: String(log?.id) });
   if (lastUsedDue(k.last_used_at ? new Date(k.last_used_at) : null, now, API_KEY_LAST_USED_THROTTLE_MS))
-    await exec(ctx.pool, 'UPDATE org_api_keys SET last_used_at=$2, last_ip=$3 WHERE id=$1', [k.id, now, req.ip]);
+    await exec(ctx.pool, 'UPDATE org_api_keys SET last_used_at=$2, last_ip=$3 WHERE id=$1', [
+      k.id,
+      now,
+      req.ip,
+    ]);
   const eff = [...effectiveScopes(k.scopes)];
   return {
     keyId: k.id,

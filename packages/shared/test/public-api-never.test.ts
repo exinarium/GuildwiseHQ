@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  API_SCOPES,
+  type ApiScope,
   DESK_SUBKIND,
   DESK_SUBKIND_LEVEL,
   deskLevelOf,
   ENVIRONMENT_DESK_SUBKINDS,
-  keyMayCloseDeskItem,
   KEY_NEVER_SUBKINDS,
+  keyMayCloseDeskItem,
   reservedKeyOfDesk,
-  type ApiScope,
-  API_SCOPES,
 } from '../src/index.ts';
 
 const SCOPE_SETS: Array<[string, Set<ApiScope>]> = [
@@ -28,22 +28,25 @@ const facts = (subkind: string | null, kind = 'question') => ({
 describe('keyMayCloseDeskItem', () => {
   const subkinds = Object.keys(DESK_SUBKIND_LEVEL);
 
-  it.each(SCOPE_SETS)('refuses every passkey-level, reserved and never-listed sub-kind for %s', (_n, scopes) => {
-    for (const sub of subkinds) {
-      for (const kind of ['question', 'escalation', 'approval', 'alert']) {
-        const f = facts(sub, kind);
-        const r = keyMayCloseDeskItem(f, scopes);
-        if (deskLevelOf(f).level === 'passkey') expect(r, `${kind}:${sub}`).not.toBeNull();
-        if (reservedKeyOfDesk(kind, sub)) expect(r, `${kind}:${sub}`).not.toBeNull();
-        if (KEY_NEVER_SUBKINDS.has(sub)) expect(r, `${kind}:${sub}`).not.toBeNull();
+  it.each(SCOPE_SETS)(
+    'refuses every passkey-level, reserved and never-listed sub-kind for %s',
+    (_n, scopes) => {
+      for (const sub of subkinds) {
+        for (const kind of ['question', 'escalation', 'approval', 'alert']) {
+          const f = facts(sub, kind);
+          const r = keyMayCloseDeskItem(f, scopes);
+          if (deskLevelOf(f).level === 'passkey') expect(r, `${kind}:${sub}`).not.toBeNull();
+          if (reservedKeyOfDesk(kind, sub)) expect(r, `${kind}:${sub}`).not.toBeNull();
+          if (KEY_NEVER_SUBKINDS.has(sub)) expect(r, `${kind}:${sub}`).not.toBeNull();
+        }
       }
-    }
-  });
+    },
+  );
 
   it('refuses a recipe_approval item as a security approval (a passkey-level grant)', () => {
-    expect(keyMayCloseDeskItem(facts('recipe_approval', 'approval'), SCOPE_SETS[1]?.[1] as Set<ApiScope>)).toBe(
-      'security_approval',
-    );
+    expect(
+      keyMayCloseDeskItem(facts('recipe_approval', 'approval'), SCOPE_SETS[1]?.[1] as Set<ApiScope>),
+    ).toBe('security_approval');
   });
 
   it('lets desk:answer:environment close only environment items', () => {

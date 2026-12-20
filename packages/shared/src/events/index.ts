@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { agentEvents } from './agent.ts';
-import { apiKeyEvents } from './api-keys.ts';
 import { agentUxEvents } from './agent-ux.ts';
+import { apiKeyEvents } from './api-keys.ts';
 import { approvalEvents } from './approval.ts';
 import { appIntegrationEvents } from './apps.ts';
 import { backlogEvents } from './backlog.ts';
