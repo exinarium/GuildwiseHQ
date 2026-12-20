@@ -24,6 +24,7 @@ import {
   PR_TIMED_OUT_TWICE_SUBKIND,
   type ProjectRole,
   RELEASE_SIGNATURE_SUBKIND,
+  recommendedChoiceOf,
   SIZE_EXCEPTION_SUBKIND,
   SNOOZE_REFUSED_SUBKINDS,
   TOPICS_DESK_SUBKIND,
@@ -78,7 +79,13 @@ SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.stage AS card_stage, c.s
  * SQL for "a CEO decision the owner reviews": the legacy informational item, or a desk item the CEO resolved (its
  * decision is recorded on the item itself). Table alias `d`.
  */
-export const IS_CEO_DECISION_SQL = `(COALESCE(d.subkind, '') = '${CEO_DECISION_SUBKIND}' OR d.data->'ceoDecision' IS NOT NULL)`;
+export const IS_CEO_DECISION_SQL = `(COALESCE(d.subkind, '') = '${CEO_DECISION_SUBKIND}' OR (d.data->'ceoDecision' IS NOT NULL AND d.status <> 'open' AND d.answered_by IS NULL))`;
+/** The same rule on a row: an item still open, or resolved by a person, is not a CEO decision whatever its data says. */
+export function isCeoDecisionRow(r: Row): boolean {
+  return (
+    r.subkind === CEO_DECISION_SUBKIND || (!!r.data?.ceoDecision && r.status !== 'open' && !r.answered_by)
+  );
+}
 /** ...and the owner has not acknowledged or corrected it yet. Open legacy items count as unreviewed (alias `d`). */
 export const UNREVIEWED_CEO_DECISION_SQL = `(${IS_CEO_DECISION_SQL} AND (d.data->>'acknowledgedAt') IS NULL AND (d.data->'correction') IS NULL AND (COALESCE(d.subkind, '') <> '${CEO_DECISION_SUBKIND}' OR d.status = 'open'))`;
 
@@ -582,12 +589,13 @@ export function toDeskDto(
                   text: r.ceo_recommendation.text ?? null,
                   reason: r.ceo_recommendation.reason,
                   confidence: r.ceo_recommendation.confidence,
+                  choice: recommendedChoiceOf(r.subkind, r.ceo_recommendation),
                 }
               : null,
           },
         }
       : {}),
-    ...(r.data?.ceoDecision
+    ...(r.data?.ceoDecision && isCeoDecisionRow(r)
       ? {
           ceoDecision: {
             question: r.data.ceoDecision.question ?? '',

@@ -10,6 +10,7 @@ import {
   evaluatePolicy,
   involvementOf,
   type PolicyVerdict,
+  RECOMMENDABLE_CHOICES,
   streamId,
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
@@ -414,6 +415,11 @@ async function reviewEvents(
     cardId = it?.card_id ?? null;
     question = it?.title ?? question;
     questionItemId = it?.id;
+    // An action that left the item open (an annotation, a note) is not a decision on it: the owner still decides.
+    if (it?.id) {
+      const now = await one(ctx.pool, 'SELECT status FROM desk_items WHERE id=$1', [it.id]);
+      if (now?.status === 'open') return [];
+    }
   } else if (prepared.subjectKind === 'card') {
     const c = await one(ctx.pool, 'SELECT id, project_id FROM cards WHERE id=$1', [prepared.subjectId]);
     projectId = c?.project_id ?? null;
@@ -648,8 +654,16 @@ export async function recommendOnItem(
   ]);
   if (!item) return { status: 'refused', message: 'that desk item does not exist' };
   if (item.status !== 'open') return { status: 'refused', message: `this item is already ${item.status}` };
-  if (rpc.option && !(item.options as Array<{ id: string }>).some((o) => o.id === rpc.option))
-    return { status: 'refused', message: `option ${rpc.option} is not one of the item's options` };
+  const choiceIds = (RECOMMENDABLE_CHOICES[item.subkind ?? ''] ?? []).map((c) => c.id as string);
+  if (
+    rpc.option &&
+    !(item.options as Array<{ id: string }>).some((o) => o.id === rpc.option) &&
+    !choiceIds.includes(rpc.option)
+  )
+    return {
+      status: 'refused',
+      message: `option ${rpc.option} is not one of the item's options${choiceIds.length ? ` (choices: ${choiceIds.join(', ')})` : ''}`,
+    };
   if (!rpc.option && !rpc.text) return { status: 'refused', message: 'give --option or --text' };
   const key =
     rpc.key ??

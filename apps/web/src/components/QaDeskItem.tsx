@@ -2,6 +2,7 @@ import type { DeskItemDto } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQaPass, useQaSendBack, useQaSkip } from '../api/queries/qa.ts';
+import { GoWithAdaButton, goWithAdaChoice } from './ceo/GoWithAda.tsx';
 import { Button, ErrorBox, TextArea } from './ui.tsx';
 
 /**
@@ -16,6 +17,7 @@ export function QaDeskItem({ item }: { item: DeskItemDto }) {
   const [note, setNote] = useState('');
   const [failing, setFailing] = useState(false);
   const busy = pass.isPending || skip.isPending || sendBack.isPending;
+  const adaChoice = goWithAdaChoice(item);
   if (!item.card) return <p className="mt-2 text-sm text-subtle">This card is gone.</p>;
   return (
     <div className="mt-2 flex flex-col gap-3" data-testid="qa-desk-item">
@@ -60,6 +62,23 @@ export function QaDeskItem({ item }: { item: DeskItemDto }) {
             >
               Send back
             </Button>
+            {adaChoice && (
+              <GoWithAdaButton
+                loading={pass.isPending || skip.isPending || sendBack.isPending}
+                disabled={busy}
+                onGo={() =>
+                  adaChoice === 'pass'
+                    ? pass.mutate(note.trim() ? { note: note.trim() } : {})
+                    : adaChoice === 'skip'
+                      ? skip.mutate(note.trim() ? { reason: note.trim() } : {})
+                      : sendBack.mutate({
+                          comment:
+                            note.trim() ||
+                            `Ada recommended sending it back: ${item.ceo?.recommendation?.reason ?? ''}`.trim(),
+                        })
+                }
+              />
+            )}
           </>
         )}
         {failing && (
