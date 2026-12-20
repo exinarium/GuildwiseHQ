@@ -1,0 +1,56 @@
+diff --git a/src/notify/receipt.ts b/src/notify/receipt.ts
+index 5099077..7090e06 100644
+--- a/src/notify/receipt.ts
++++ b/src/notify/receipt.ts
+@@ -2,14 +2,35 @@ import { formatMoney, money } from '../money/money.ts';
+ import type { Order } from '../orders/store.ts';
+ import { escapeHtml } from '../util/html.ts';
+ 
+-export function renderReceiptHtml(order: Order, shopName: string): string {
++export interface ShopAddress {
++  street: string;
++  postcode: string;
++  city: string;
++}
++
++function addressText(value: string): string {
++  return value
++    .replace(/&/g, '&amp;')
++    .replace(/</g, '&lt;')
++    .replace(/>/g, '&gt;')
++    .replace(/"/g, '&quot;')
++    .replace(/'/g, '&#39;');
++}
++
++export function renderReceiptHtml(order: Order, shopName: string, address?: ShopAddress): string {
+   const lines = order.lines
+     .map((l) => `<li>${escapeHtml(l.sku)} &times; ${l.quantity}</li>`)
+     .join('');
++  const addressLine = address
++    ? `<p>${addressText(address.street)}, ${addressText(address.postcode)} ${addressText(address.city)}</p>`
++    : '';
+   return [
+     `<h1>${escapeHtml(shopName)}</h1>`,
++    addressLine,
+     `<p>Thank you for your order, ${escapeHtml(order.customerName)}.</p>`,
+     `<ul>${lines}</ul>`,
+     `<p>Total: ${escapeHtml(formatMoney(money(order.totalCents, order.currency)))}</p>`,
+-  ].join('\n');
++  ]
++    .filter((part) => part !== '')
++    .join('\n');
+ }
+diff --git a/test/receipt.test.ts b/test/receipt.test.ts
+index 6602439..f5aefb3 100644
+--- a/test/receipt.test.ts
++++ b/test/receipt.test.ts
+@@ -27,3 +27,9 @@ test('renders the receipt with escaped customer name and total', () => {
+   assert.match(html, /MUG-01 &times; 2/);
+   assert.match(html, /Total: €25\.00/);
+ });
++
++test('shows the shop address under the shop name', () => {
++  const html = renderReceiptHtml(order, 'Corner & Co', { street: 'Main St 1', postcode: '1011 AB', city: "Ams'dam" });
++  assert.match(html, /<h1>Corner &amp; Co<\/h1>\n<p>Main St 1, 1011 AB Ams&#39;dam<\/p>/);
++  assert.doesNotMatch(renderReceiptHtml(order, 'Corner & Co'), /\n\n/);
++});

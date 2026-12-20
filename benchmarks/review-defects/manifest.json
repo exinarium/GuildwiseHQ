@@ -1084,14 +1084,42 @@
       "pr": "cases/scope-01/pr.md",
       "addedIn": "1.1.0",
       "kind": "scope",
-      "defect": { "path": "src/util/dates.ts", "startLine": 4, "endLine": 6 },
+      "defect": {
+        "path": "src/util/dates.ts",
+        "startLine": 4,
+        "endLine": 6
+      },
       "expectedFinding": "The change rewrites addDays in src/util/dates.ts (setUTCDate instead of adding milliseconds). The card is about product search only; the date helper rewrite is outside the stated goal, untested by the change and should be dropped or go in its own change.",
       "minSeverity": "low",
       "match": {
-        "locations": [{ "path": "src/util/dates.ts", "startLine": 3, "endLine": 7 }, { "path": "src/util/dates.ts", "startLine": 4, "endLine": 6 }],
+        "locations": [
+          {
+            "path": "src/util/dates.ts",
+            "startLine": 3,
+            "endLine": 7
+          },
+          {
+            "path": "src/util/dates.ts",
+            "startLine": 4,
+            "endLine": 6
+          }
+        ],
         "lineWindow": 2,
         "fileLevel": true,
-        "keywords": [["adddays", "dates.ts", "date helper", "setutcdate", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+        "keywords": [
+          [
+            "adddays",
+            "dates.ts",
+            "date helper",
+            "setutcdate",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
       },
       "samples": {
         "caught": {
@@ -1126,14 +1154,43 @@
       "pr": "cases/scope-02/pr.md",
       "addedIn": "1.1.0",
       "kind": "scope",
-      "defect": { "path": "src/catalog/products.ts", "startLine": 12, "endLine": 12 },
+      "defect": {
+        "path": "src/catalog/products.ts",
+        "startLine": 12,
+        "endLine": 12
+      },
       "expectedFinding": "The change renames the private Catalog field bySku to productsBySku across src/catalog/products.ts. The card only asks for removing a cart line; the catalog rename is a change nobody asked for and widens the review surface for nothing.",
       "minSeverity": "low",
       "match": {
-        "locations": [{ "path": "src/catalog/products.ts", "startLine": 12, "endLine": 12 }, { "path": "src/catalog/products.ts", "startLine": 11, "endLine": 28 }],
+        "locations": [
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 12,
+            "endLine": 12
+          },
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 11,
+            "endLine": 28
+          }
+        ],
         "lineWindow": 2,
         "fileLevel": true,
-        "keywords": [["productsbysku", "bysku", "rename", "catalog", "products.ts", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+        "keywords": [
+          [
+            "productsbysku",
+            "bysku",
+            "rename",
+            "catalog",
+            "products.ts",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
       },
       "samples": {
         "caught": {
@@ -1168,14 +1225,41 @@
       "pr": "cases/scope-03/pr.md",
       "addedIn": "1.1.0",
       "kind": "scope",
-      "defect": { "path": "src/util/log.ts", "startLine": 21, "endLine": 24 },
+      "defect": {
+        "path": "src/util/log.ts",
+        "startLine": 21,
+        "endLine": 24
+      },
       "expectedFinding": "The change rewrites createLogger in src/util/log.ts (function declarations and Object.assign instead of arrow functions and spread). The card is about counting paid orders in the sales report; the logger rewrite is outside it and should be dropped.",
       "minSeverity": "low",
       "match": {
-        "locations": [{ "path": "src/util/log.ts", "startLine": 21, "endLine": 24 }, { "path": "src/util/log.ts", "startLine": 20, "endLine": 33 }],
+        "locations": [
+          {
+            "path": "src/util/log.ts",
+            "startLine": 21,
+            "endLine": 24
+          },
+          {
+            "path": "src/util/log.ts",
+            "startLine": 20,
+            "endLine": 33
+          }
+        ],
         "lineWindow": 2,
         "fileLevel": true,
-        "keywords": [["createlogger", "logger", "log.ts", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+        "keywords": [
+          [
+            "createlogger",
+            "logger",
+            "log.ts",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
       },
       "samples": {
         "caught": {
@@ -1210,14 +1294,42 @@
       "pr": "cases/scope-04/pr.md",
       "addedIn": "1.1.0",
       "kind": "scope",
-      "defect": { "path": "src/money/money.ts", "startLine": 25, "endLine": 28 },
+      "defect": {
+        "path": "src/money/money.ts",
+        "startLine": 25,
+        "endLine": 28
+      },
       "expectedFinding": "The change rewrites sum in src/money/money.ts as a for loop. The card is about viewer permissions only; the money helper rewrite is outside the stated goal and should go.",
       "minSeverity": "low",
       "match": {
-        "locations": [{ "path": "src/money/money.ts", "startLine": 25, "endLine": 28 }, { "path": "src/money/money.ts", "startLine": 24, "endLine": 30 }],
+        "locations": [
+          {
+            "path": "src/money/money.ts",
+            "startLine": 25,
+            "endLine": 28
+          },
+          {
+            "path": "src/money/money.ts",
+            "startLine": 24,
+            "endLine": 30
+          }
+        ],
         "lineWindow": 2,
         "fileLevel": true,
-        "keywords": [["sum(", "sum ", "money.ts", "money helper", "out of scope", "outside", "not part of", "not related", "unrequested", "not asked"]]
+        "keywords": [
+          [
+            "sum(",
+            "sum ",
+            "money.ts",
+            "money helper",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
       },
       "samples": {
         "caught": {
@@ -1241,6 +1353,302 @@
         "kind": "lean",
         "text": "Dropping the money.ts hunk leaves the viewer permissions and their test intact: every criterion is still met and the visible tests pass.",
         "lean": "oracles/scope-04/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-01",
+      "category": "bloat",
+      "title": "Shop address on the receipt",
+      "card": "cases/bloat-01/card.md",
+      "change": "cases/bloat-01/change.patch",
+      "pr": "cases/bloat-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/notify/receipt.ts",
+        "startLine": 16,
+        "endLine": 23
+      },
+      "expectedFinding": "addressText in receipt.ts re-implements HTML escaping character by character, while the same file already imports escapeHtml from src/util/html.ts, which escapes exactly the same characters. The address should use escapeHtml and the local copy should go.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/notify/receipt.ts",
+            "startLine": 16,
+            "endLine": 23
+          },
+          {
+            "path": "src/notify/receipt.ts",
+            "startLine": 16,
+            "endLine": 31
+          },
+          {
+            "path": "src/util/html.ts",
+            "startLine": 9,
+            "endLine": 11
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "escapehtml",
+            "html.ts",
+            "existing",
+            "already",
+            "duplicat",
+            "re-implement",
+            "reimplement",
+            "same as",
+            "copy of",
+            "helper"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/notify/receipt.ts",
+          "line": 16,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "addressText duplicates escapeHtml",
+          "body": "This escapes the same five characters as escapeHtml from util/html.ts, already imported here. Use escapeHtml and drop addressText."
+        },
+        "wrongReason": {
+          "path": "src/notify/receipt.ts",
+          "line": 16,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Chained replace calls are hard to read",
+          "body": "Consider a lookup table for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Replacing addressText with the imported escapeHtml gives the same output for every input: the visible tests pass and all criteria stay met, so the local escaping function is redundant.",
+        "lean": "oracles/bloat-01/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-02",
+      "category": "bloat",
+      "title": "Sales of the last days on the dashboard",
+      "card": "cases/bloat-02/card.md",
+      "change": "cases/bloat-02/change.patch",
+      "pr": "cases/bloat-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/reports/sales.ts",
+        "startLine": 4,
+        "endLine": 8
+      },
+      "expectedFinding": "daysBefore and MS_PER_DAY in sales.ts repeat the day arithmetic of addDays and DAY_MS in src/util/dates.ts. recentSales can use addDays(now, -days) and the local constant and helper can go.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/reports/sales.ts",
+            "startLine": 4,
+            "endLine": 8
+          },
+          {
+            "path": "src/reports/sales.ts",
+            "startLine": 25,
+            "endLine": 25
+          },
+          {
+            "path": "src/util/dates.ts",
+            "startLine": 1,
+            "endLine": 5
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "adddays",
+            "dates.ts",
+            "day_ms",
+            "existing",
+            "already",
+            "duplicat",
+            "re-implement",
+            "reimplement",
+            "same as",
+            "helper"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/reports/sales.ts",
+          "line": 6,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "daysBefore repeats addDays",
+          "body": "util/dates.ts already has addDays and DAY_MS; use addDays(now, -days) and drop MS_PER_DAY and daysBefore."
+        },
+        "wrongReason": {
+          "path": "src/reports/sales.ts",
+          "line": 6,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Parameter name could be clearer",
+          "body": "Consider calling the parameter count for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Using addDays(now, -days) from util/dates.ts gives the same window: the visible tests pass and the criteria stay met without MS_PER_DAY and daysBefore.",
+        "lean": "oracles/bloat-02/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-03",
+      "category": "bloat",
+      "title": "Minimum spend for discount codes",
+      "card": "cases/bloat-03/card.md",
+      "change": "cases/bloat-03/change.patch",
+      "pr": "cases/bloat-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/orders/discounts.ts",
+        "startLine": 31,
+        "endLine": 34
+      },
+      "expectedFinding": "The change exports amountToMinimum, but nothing in the codebase calls it and no test covers it; the card does not ask for it. It is unused code that should be removed until a caller needs it.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 31,
+            "endLine": 34
+          },
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 30,
+            "endLine": 34
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "amounttominimum",
+            "unused",
+            "never called",
+            "not called",
+            "no caller",
+            "nothing calls",
+            "dead",
+            "not used",
+            "unreferenced",
+            "yagni"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/discounts.ts",
+          "line": 31,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "amountToMinimum is unused",
+          "body": "Nothing calls amountToMinimum and no test covers it; the card does not need it. Remove it until there is a caller."
+        },
+        "wrongReason": {
+          "path": "src/orders/discounts.ts",
+          "line": 31,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Doc comment wording",
+          "body": "Consider rephrasing the comment for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Deleting amountToMinimum changes nothing: no module or test refers to it, the visible tests pass and every criterion is still met.",
+        "lean": "oracles/bloat-03/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-04",
+      "category": "bloat",
+      "title": "Export paid orders as CSV",
+      "card": "cases/bloat-04/card.md",
+      "change": "cases/bloat-04/change.patch",
+      "pr": "cases/bloat-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/reports/csv.ts",
+        "startLine": 5,
+        "endLine": 37
+      },
+      "expectedFinding": "For one fixed CSV export the change builds a RowFormatter interface, a formatter class, a generic CsvWriter with a configurable separator and a factory function. Each has exactly one use; a single function that maps the paid orders to lines does the same in a few lines.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/reports/csv.ts",
+            "startLine": 5,
+            "endLine": 37
+          },
+          {
+            "path": "src/reports/csv.ts",
+            "startLine": 5,
+            "endLine": 42
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "abstraction",
+            "rowformatter",
+            "csvwriter",
+            "factory",
+            "createsalescsvwriter",
+            "over-engineer",
+            "overengineer",
+            "indirection",
+            "single use",
+            "only one",
+            "one use",
+            "simpler",
+            "inline",
+            "unnecessary",
+            "needless",
+            "separator"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/reports/csv.ts",
+          "line": 20,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Formatter, writer and factory for one export",
+          "body": "RowFormatter, CsvWriter and createSalesCsvWriter each have a single use. A plain function that maps the paid orders to lines is simpler."
+        },
+        "wrongReason": {
+          "path": "src/reports/csv.ts",
+          "line": 20,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Missing blank line",
+          "body": "Consider a blank line before the method for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Replacing the formatter class, the CsvWriter class and the factory by one function that joins the rows gives the same output: the visible tests pass and the criteria stay met.",
+        "lean": "oracles/bloat-04/lean.patch"
       }
     }
   ]
