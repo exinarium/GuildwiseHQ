@@ -65,6 +65,8 @@ export const CiJobResultSchema = z.object({
   testFiles: z.array(CiTestFileSchema).max(CI_TEST_FILES_MAX).optional(),
   /** Every Vitest run in the log was read completely (its file lines add up to its summary). */
   testFilesComplete: z.boolean().optional(),
+  /** Set by the server in place of `testFiles` when a result goes to the browser. */
+  testFileCount: z.number().int().nonnegative().optional(),
 });
 export type CiJobResult = z.infer<typeof CiJobResultSchema>;
 

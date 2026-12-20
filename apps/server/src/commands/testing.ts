@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
   bugDescription,
+  type CiComparison,
+  ciCaseLine,
+  failureFromSection,
+  classifyFailures,
+  renderCiCounts,
+  renderSandboxOnlySection,
+  sandboxOnlyItems,
   DESK_SUBKIND,
   DevOpsAccessSchema,
   e2eOnlyFailure,
@@ -16,10 +23,12 @@ import {
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { ciEvidenceFor } from '../delivery/ci-compare.ts';
 import { devopsQueueSentence } from '../dispatcher/devops.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
+import { finalSuiteJobOf } from './suite-jobs.ts';
 import { createDevOpsRequestIn } from './devops.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from './env-questions.ts';
 import { bugJoinEvents } from './phases.ts';
@@ -86,7 +95,9 @@ export async function suiteOutcomeEvents(
   const loopOn =
     kind === 'regression' &&
     !!(await one(tx, 'SELECT regression_loop FROM projects WHERE id=$1', [card.project_id]))?.regression_loop;
-  const followed = !pass && loopOn ? await failedRunLoop(tx, card, ws.id, platform) : null;
+  // A mismatch run is followed at once; a failed run is followed only after filing, when a bug card exists to wait for.
+  let followed =
+    !pass && loopOn && target?.kind === 'mismatch' ? await failedRunLoop(tx, card, ws.id, platform) : null;
   if (pass) {
     events.push({
       streamId: streamId.card(card.id),
@@ -160,19 +171,29 @@ export async function suiteOutcomeEvents(
     const project = (await one(tx, 'SELECT workflow_key FROM projects WHERE id=$1', [
       card.project_id,
     ])) as Row;
+    // GWP-385: every failure is compared with CI on the exact commit it ran at, in code and not by the tester. Unit
+    // suites ran in the tester shift (at its start commit); end-to-end failures ran in the suite job's checkout.
+    const hostedCi = evidence.hostedCi;
+    const suiteJob = await finalSuiteJobOf(tx, card.id);
+    const e2eCommit = (suiteJob?.commit as string | null) ?? headSha;
+    const ciEvidence = await ciEvidenceFor(tx, card, headSha, hostedCi);
+    const compared = new Map<string, CiComparison>(
+      classifyFailures(
+        bugs.map((b) => failureFromSection(b, { e2eRoot: 'e2e' })),
+        ciEvidence,
+        headSha,
+      ).map((c) => [c.failure.key, c]),
+    );
+    const failedPayload = {
+      suiteCardId: card.id,
+      evidence,
+      testSideFixed: false,
+      kind,
+      platform,
+    } as Record<string, unknown>;
     events.push({
       streamId: streamId.card(card.id),
-      event: {
-        type: 'FullSuiteFailed',
-        payload: {
-          suiteCardId: card.id,
-          evidence,
-          testSideFixed: false,
-          kind,
-          platform,
-          ...(followed ? { loop: followed.loop } : {}),
-        },
-      },
+      event: { type: 'FullSuiteFailed', payload: failedPayload as never },
       actor,
       scope,
     });
@@ -180,7 +201,15 @@ export async function suiteOutcomeEvents(
     let offset = 0;
     const filed: string[] = [];
     const seen: string[] = [];
+    const sandboxOnly: CiComparison[] = [];
     for (const b of bugs) {
+      const cmp = compared.get(b.failureKey);
+      if (cmp?.kind === 'sandbox_only') {
+        // CI passed this test on the same commit: nothing to fix in the product, so no card, Desk item or bug event.
+        sandboxOnly.push(cmp);
+        continue;
+      }
+      const ciLine = cmp?.kind === 'file' ? ciCaseLine(cmp.failure.kind === 'e2e' ? e2eCommit : headSha, cmp) : '';
       const open = await openSuiteBug(tx, card.project_id, b.failureKey, b.titleKey);
       if (open) {
         events.push(
@@ -203,7 +232,7 @@ export async function suiteOutcomeEvents(
             open,
             { kind: 'system' },
             'system',
-            `${card.ref} hit this bug again (${evidence.summary.trim() || 'suite failed'}). No second bug card was filed.\n\n${b.body}`.trim(),
+            `${card.ref} hit this bug again (${evidence.summary.trim() || 'suite failed'}). No second bug card was filed.\n\n${b.body}${ciLine ? `\n\n${ciLine}` : ''}`.trim(),
           ),
         );
         seen.push(open.ref);
@@ -212,7 +241,10 @@ export async function suiteOutcomeEvents(
       // No target line counts as unknown (the report is refused only on regression-loop projects, P4).
       const caveat = target?.kind === 'match' ? '' : `${UNCONFIRMED_TARGET}\n\n`;
       const description = bugDescription({
-        note: caveat + (preamble ? `${b.body}\n\nRun notes:\n${preamble}` : b.body),
+        note:
+          caveat +
+          (preamble ? `${b.body}\n\nRun notes:\n${preamble}` : b.body) +
+          (ciLine ? `\n\n${ciLine}` : ''),
         evidence,
         parentRef: card.ref,
       });
@@ -246,6 +278,7 @@ export async function suiteOutcomeEvents(
               bugCardId: bug.cardId,
               deskItemId,
               failureKey: b.failureKey,
+              ...(cmp?.kind === 'file' ? { ciCase: cmp.ciCase } : {}),
             },
           },
           actor,
@@ -286,7 +319,29 @@ export async function suiteOutcomeEvents(
       );
       filed.push(bug.ref);
     }
-    const parts = [`Suite failed: ${evidence.summary}`];
+    const items = sandboxOnlyItems(sandboxOnly);
+    const counts = {
+      filed: filed.length,
+      sandboxOnly: items.length,
+      alreadyOpen: seen.length,
+      overLimit: overflow,
+    };
+    // Nothing left to fix: the regression loop would wait on no bug card, so it is not attached.
+    if (loopOn && filed.length + seen.length > 0) {
+      followed = await failedRunLoop(tx, card, ws.id, platform);
+      failedPayload.loop = followed.loop;
+    }
+    failedPayload.ciComparison = {
+      commit: headSha ?? '',
+      counts,
+      sandboxOnly: items.slice(0, 200),
+      sources: (ciEvidence?.sources ?? []).map((x) => ({ source: x.source, state: x.state, detail: x.detail })),
+    };
+    const parts = [
+      items.length && !filed.length && !seen.length
+        ? `Suite failed only in the sandbox: ${items.length} failure${items.length === 1 ? '' : 's'} passed in CI on ${(headSha ?? '').slice(0, 12)}. No bug card was filed.`
+        : `Suite failed: ${evidence.summary}`,
+    ];
     if (bugs.length > 1 || seen.length) {
       if (filed.length) parts.push(`Filed: ${filed.join(', ')}.`);
       if (seen.length) parts.push(`Already open: ${seen.join(', ')}.`);
@@ -295,7 +350,13 @@ export async function suiteOutcomeEvents(
       parts.push(
         `${overflow} more section(s) past the limit of ${SUITE_BUGS_MAX} were added to the last bug card.`,
       );
-    events.push(cardMessage(card, { kind: 'agent', agentId }, 'evidence', parts.join(' ')));
+    const lines = [parts.join(' ')];
+    if (items.length)
+      lines.push('', renderCiCounts(counts), '', 'Sandbox only:', ...renderSandboxOnlySection(items));
+    else if (ciEvidence) lines.push('', renderCiCounts(counts));
+    if (loopOn && !followed)
+      lines.push('', 'The regression loop stops: there is nothing to fix.');
+    events.push(cardMessage(card, { kind: 'agent', agentId }, 'evidence', lines.join('\n')));
   }
   // after FullSuiteFailed: its loop row must exist before a stop (cap) applies to it
   if (followed) events.push(...followed.events);
