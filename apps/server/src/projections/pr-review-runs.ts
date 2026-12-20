@@ -138,11 +138,11 @@ export const prReviewRunProjectors: Record<string, Projector> = {
       `UPDATE pr_review_runs SET state='unchanged', finished_at=$2, duration_ms=$3, head_sha=$4 WHERE id=$1`,
       [p.runId, p.at, p.durationMs, p.headSha],
     );
-    await exec(tx, `UPDATE pr_review_rounds SET state='unchanged', finished_at=$2, head_sha=$3 WHERE id=$1`, [
-      p.roundId,
-      p.at,
-      p.headSha,
-    ]);
+    await exec(
+      tx,
+      `UPDATE pr_review_rounds SET state='unchanged', finished_at=COALESCE(finished_at, $2), head_sha=$3 WHERE id=$1`,
+      [p.roundId, p.at, p.headSha],
+    );
   },
   PrReviewRunTimedOut: async (tx, e) => {
     const p = (e.event as EventOf<'PrReviewRunTimedOut'>).payload;

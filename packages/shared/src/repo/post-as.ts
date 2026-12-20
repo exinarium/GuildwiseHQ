@@ -57,7 +57,7 @@ export const PostAsAppIdentitySchema = PostAsAppRefSchema.extend({
   /** The bot's GitHub login (`<slug>[bot]`): what the host shows as the author of what the app posts. */
   botLogin: z.string().max(140).optional(),
 });
-export type PostAsAppIdentity =z.infer<typeof PostAsAppIdentitySchema>;
+export type PostAsAppIdentity = z.infer<typeof PostAsAppIdentitySchema>;
 
 /** The GitHub App a project posts to and reads GitHub issues as. Only its public identity, never a key or token. */
 export const TrackerAppSchema = PostAsAppIdentitySchema;

@@ -655,6 +655,16 @@ export async function applyPrReviewRunResult(
       await end('failed', r.code, 'partner_failed');
       return;
     }
+    // in a pair round the partner already found the head unchanged: this run ends unchanged too, nothing is posted
+    if (round.state === 'unchanged') {
+      await emit('PrReviewRunUnchanged', {
+        ...base,
+        roundId: round.id as string,
+        headSha: (round.head_sha as string | null) ?? r.headSha,
+        durationMs: r.durationMs,
+      });
+      return;
+    }
     if (round.state !== 'running') return;
     if (r.outcome === 'unchanged') {
       // nothing new to review: no post, and the pull request stays reviewed

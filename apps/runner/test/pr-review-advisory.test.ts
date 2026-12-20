@@ -232,7 +232,12 @@ describe('posting a round', () => {
             ? {
                 json: [
                   // a copied finding marker in someone else's comment is not mapped to the finding
-                  { id: 700, body: reviewFindingMarker(ID(1)), in_reply_to_id: null, user: { login: 'mallory' } },
+                  {
+                    id: 700,
+                    body: reviewFindingMarker(ID(1)),
+                    in_reply_to_id: null,
+                    user: { login: 'mallory' },
+                  },
                   {
                     id: 501,
                     body: `**A**\n\nx\n\n${reviewFindingMarker(ID(1))}`,
@@ -274,7 +279,9 @@ describe('posting a round', () => {
       user: { login },
     });
     const h = host((m, url) =>
-      m === 'GET' && url.includes('/reviews') ? { json: [review('mallory'), review('acme-app[bot]')] } : undefined,
+      m === 'GET' && url.includes('/reviews')
+        ? { json: [review('mallory'), review('acme-app[bot]')] }
+        : undefined,
     );
     const app = new GitHubReviewPoster({
       fetch: h.f,
@@ -282,7 +289,7 @@ describe('posting a round', () => {
       actor: {
         app: {
           integrationId: ROUND,
-          provider: 'github',
+          provider: 'github-app',
           label: 'Acme app',
           botName: 'Acme app',
           botEmail: 'x@users.noreply.github.com',
@@ -294,7 +301,9 @@ describe('posting a round', () => {
         token: async () => 'ghs_app',
       },
     });
-    expect(await app.findByMarker(spec, reviewHeadMarker(HEAD), { ownOnly: true })).toBe('https://x/acme-app[bot]');
+    expect(await app.findByMarker(spec, reviewHeadMarker(HEAD), { ownOnly: true })).toBe(
+      'https://x/acme-app[bot]',
+    );
     expect(h.calls.some((c) => c.url.endsWith('/user'))).toBe(false);
   });
 
@@ -363,7 +372,11 @@ describe('a commit range without a pull request', () => {
       m === 'GET' && url.endsWith('/user')
         ? { json: { login: 'acme-reviewer' } }
         : m === 'GET' && url.includes(`/commits/${HEAD}/comments`)
-          ? { json: [{ body: reviewHeadMarker(HEAD), html_url: 'https://x/forged', user: { login: 'mallory' } }] }
+          ? {
+              json: [
+                { body: reviewHeadMarker(HEAD), html_url: 'https://x/forged', user: { login: 'mallory' } },
+              ],
+            }
           : undefined,
     );
     expect(await postPrReview({ poster: poster(h.f) }, payload)).toMatchObject({

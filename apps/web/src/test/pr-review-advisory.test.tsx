@@ -240,7 +240,9 @@ describe('advisory review on the Pull requests tab', () => {
   it('a failed follow-up round is shown as an alert with its error', async () => {
     renderPage(followUp('failed', { error: 'the host answered 500', code: 'error' }));
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toMatch(/follow-up review of the new commits failed\. No comments were posted\./);
+    expect(alert.textContent).toMatch(
+      /follow-up review of the new commits failed\. No comments were posted\./,
+    );
     expect(alert.textContent).toMatch(/the host answered 500/);
     expect(screen.getByText('Needs attention')).toBeTruthy();
   });

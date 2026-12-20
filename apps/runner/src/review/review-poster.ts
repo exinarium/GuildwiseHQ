@@ -234,12 +234,17 @@ export class GitHubReviewPoster implements ReviewPoster {
    * command see that its review already exists. Same token, headers and redaction as `post`. Reads every page. Only a
    * review this poster wrote counts (`ownOnly`: also refused when the poster's login cannot be told).
    */
-  async findByMarker(spec: PostTarget, marker: string, opts: { ownOnly?: boolean } = {}): Promise<string | null> {
+  async findByMarker(
+    spec: PostTarget,
+    marker: string,
+    opts: { ownOnly?: boolean } = {},
+  ): Promise<string | null> {
     const { token, base } = await this.repo(spec);
-    const list = await this.getPaged<{ body?: string | null; html_url?: string; user?: { login?: string } | null }>(
-      `${base}/pulls/${spec.prNumber}/reviews?per_page=100`,
-      token,
-    );
+    const list = await this.getPaged<{
+      body?: string | null;
+      html_url?: string;
+      user?: { login?: string } | null;
+    }>(`${base}/pulls/${spec.prNumber}/reviews?per_page=100`, token);
     return this.firstOwn(spec, list, marker, opts.ownOnly === true);
   }
 
@@ -306,10 +311,11 @@ export class GitHubReviewPoster implements ReviewPoster {
     opts: { ownOnly?: boolean } = {},
   ): Promise<string | null> {
     const { token, base } = await this.repo(spec);
-    const list = await this.getPaged<{ body?: string | null; html_url?: string; user?: { login?: string } | null }>(
-      `${base}/commits/${sha}/comments?per_page=100`,
-      token,
-    );
+    const list = await this.getPaged<{
+      body?: string | null;
+      html_url?: string;
+      user?: { login?: string } | null;
+    }>(`${base}/commits/${sha}/comments?per_page=100`, token);
     return this.firstOwn(spec, list, marker, opts.ownOnly === true);
   }
 
