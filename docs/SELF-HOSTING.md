@@ -287,7 +287,7 @@ The bundled Caddy configuration (`deploy/Caddyfile`) does two things for the pub
 **Log redaction.** Caddy logs handler errors (a `502` while the app restarts, a `413`, a client abort) with the request address and headers, even without an access log. Every Caddy log line goes through one global filter that:
 
 - deletes the headers `X-Form-Link`, `X-Upload-Token`, `X-File-Name`, `X-Guildwise-Signature`, `X-Hub-Signature-256`, `X-Signature`, `X-Goog-Channel-Token`, `Idempotency-Key`, `X-Guildwise-Delivery`, `Cookie`, `Authorization`, `Proxy-Authorization` and the response `Set-Cookie`;
-- replaces with `[redacted]` the secret part of the address: everything after `/relay/in/` and `/hooks/in/` (query included), the hook secret in `/api/hooks/<id>/<secret>` (the id stays visible), the id after `/f/` and `/api/public/forms/`, the token after `/invite/` and `/api/invitations/`, the token in `/m/desk/<token>`, and the values of `token`, `code`, `invite` and `pairing_code` in a query string.
+- replaces with `[redacted]` the secret part of the address, the same parts the server's own request log hides: everything after `/relay/in/` and `/hooks/in/` (query included), the hook secret in `/api/hooks/<id>/<secret>` (the id stays visible), the id after `/f/` and `/api/public/forms/`, the token after `/invite/`, `/api/invitations/`, `/api/auth/password-reset/`, `/reset-password/` and `/verify-email/`, the installer token in `/install/<token>/` (the desktop app files under `/install/app/` stay readable), the token in `/m/desk/<token>`, and the values of `token`, `code`, `invite`, `pairing_code`, `sig` and `exp` in a query string.
 
 If a relay kind of yours sends a secret in another header, add a `request>headers>Name delete` line to the filter.
 
@@ -315,7 +315,7 @@ log {
 			request>headers>Cookie delete
 			request>headers>Authorization delete
 			resp_headers>Set-Cookie delete
-			request>uri regexp "(?i)(/(?:relay|hooks)/in/)[^#]*|(/(?:f|api/public/forms)/)[^/?#]+" "${1}${2}[redacted]"
+			request>uri regexp "(?i)(/(?:relay|hooks)/in/).*|(/(?:f|api/public/forms|api/invitations|invite|api/auth/password-reset|reset-password|verify-email)/)[^/?#]+|((?:/|%2F|%252F)m(?:/|%2F|%252F)desk(?:/|%2F|%252F))(?:[A-Za-z0-9_.~-]|%[0-9A-Fa-f][0-9A-Fa-f])+|([?&](?:token|code|invite|pairing[_-]?code|sig|exp)=)[^&#]*|(/api/hooks/[^/?#]+/)[^/?#]+|(/install/)(?:[^aA/?#][^/?#]*|a[^pP/?#][^/?#]*|ap[^pP/?#][^/?#]*|app[^/?#]+|ap?(?:[/?#].*)?$|app(?:[?#].*)?$)" "${1}${2}${3}${4}${5}${6}[redacted]"
 		}
 	}
 }
