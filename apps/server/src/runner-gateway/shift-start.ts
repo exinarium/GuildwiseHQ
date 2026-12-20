@@ -16,7 +16,10 @@ export async function sendShiftStartMessage(
   now: Date,
 ): Promise<boolean> {
   const sent = ctx.services.runners.send(workstationId, 'shift.start', payload, now);
-  if (sent) await recordShiftEffort(ctx, payload.shiftId, payload.agent.effort);
+  if (sent) {
+    await recordShiftEffort(ctx, payload.shiftId, payload.agent.effort);
+    await recordShiftModel(ctx, payload.shiftId, payload.agent.model);
+  }
   return sent;
 }
 
@@ -27,6 +30,28 @@ export async function recordShiftEffort(
   effort: string | undefined,
 ): Promise<void> {
   if (!effort) return;
+  await appendShiftRecord(
+    ctx,
+    shiftId,
+    { type: 'ShiftEffortRecorded', payload: { shiftId, effort } },
+    'effort',
+  );
+}
+
+/** Appends the model a shift was started with (after every override). No model in the payload: nothing recorded. */
+export async function recordShiftModel(ctx: Ctx, shiftId: string, model: string | undefined): Promise<void> {
+  if (!model) return;
+  await appendShiftRecord(ctx, shiftId, { type: 'ShiftModelRecorded', payload: { shiftId, model } }, 'model');
+}
+
+async function appendShiftRecord(
+  ctx: Ctx,
+  shiftId: string,
+  event:
+    | { type: 'ShiftEffortRecorded'; payload: { shiftId: string; effort: string } }
+    | { type: 'ShiftModelRecorded'; payload: { shiftId: string; model: string } },
+  what: string,
+): Promise<void> {
   try {
     const s = await one(
       ctx.pool,
@@ -38,12 +63,12 @@ export async function recordShiftEffort(
     await ctx.store.append([
       {
         streamId: streamId.shift(shiftId),
-        event: { type: 'ShiftEffortRecorded', payload: { shiftId, effort } },
+        event,
         actor: SYSTEM_ACTOR,
         scope: s.project_id ? projectScope(s.org_id, s.project_id) : orgScope(s.org_id),
       },
     ]);
   } catch (err) {
-    ctx.log.warn({ err, shiftId }, 'could not record the effort of a started shift');
+    ctx.log.warn({ err, shiftId }, `could not record the ${what} of a started shift`);
   }
 }
