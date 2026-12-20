@@ -3,9 +3,11 @@ import {
   CHANGED_PATHS_MAX,
   classifyChangedPaths,
   classifyForTest,
+  isClassicVerdictWorkflow,
   pathListText,
   streamId,
 } from '@aom/shared';
+import { loadWorkflowById } from '../catalogue/loader.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
@@ -95,13 +97,90 @@ export type VerdictLapse = { verdict: 'review' | 'test'; boundSha: string; actua
  */
 export function verdictLapse(card: Row): VerdictLapse | null {
   const head = card.head_sha as string | null;
-  if (!head) return null; // classic workflows track no head
+  if (!head) return null; // no head recorded yet (a classic card before its first shift since head tracking): see landingCheck
   const reviewed = card.reviewed_sha as string | null;
   if (reviewed && reviewed !== head) return { verdict: 'review', boundSha: reviewed, actualSha: head };
   const tested = card.tested_sha as string | null;
   if (tested && tested !== head) return { verdict: 'test', boundSha: tested, actualSha: head };
   return null;
 }
+
+/** The built-in stages after the review where a lapsed review or test verdict sends the card back. */
+export const POST_REVIEW_STAGES: ReadonlySet<string> = new Set(['test', 'docs', 'finalize']);
+
+/** Is the card on a classic workflow whose verdicts are bound to a commit (code v1 to v5 and variants on them)? */
+export async function classicBound(db: Queryable, card: Row): Promise<boolean> {
+  if (!card.workflow_version_id) return false;
+  const wf = await loadWorkflowById(db, card.workflow_version_id as string);
+  return !!wf && isClassicVerdictWorkflow(wf.definition);
+}
+
+/**
+ * Must the card branch stay at the reviewed commit before this stage's work (no rebase onto the base)? True for a
+ * classic card past its review that has a review verdict: a rebase would bring the base's code into the head and lapse
+ * the review at the next shift. The landing itself still rebases. Lean stages say so in their own definition.
+ */
+export async function keepsReviewedCommit(db: Queryable, card: Row): Promise<boolean> {
+  if (!card.reviewed_sha || !POST_REVIEW_STAGES.has(card.stage as string)) return false;
+  return classicBound(db, card);
+}
+
+/**
+ * What a landing gate may do with the card: land (`ok`, with the one commit the runner may land when it is set), send
+ * it back (`lapsed`), or refuse (`unbound`: there is no commit at all to bind the landing to).
+ */
+export type LandingCheck =
+  | { kind: 'ok'; expectedSha?: string }
+  | { kind: 'lapsed'; lapse: VerdictLapse; unbound?: true }
+  | { kind: 'unbound' };
+
+/**
+ * The landing gate. Lean team: `verdictLapse` as it is (the expected commit follows from the build evidence). Classic:
+ * the same, and it fails closed when the review recorded no commit; a card with no recorded head yet (no shift since
+ * head tracking) lands only the reviewed commit, and lapses when the tests ran at another commit than the review.
+ */
+export function landingCheck(card: Row, classic: boolean): LandingCheck {
+  const lapse = verdictLapse(card);
+  if (lapse) return { kind: 'lapsed', lapse };
+  if (!classic) return { kind: 'ok' };
+  const head = card.head_sha as string | null;
+  const reviewed = card.reviewed_sha as string | null;
+  const tested = card.tested_sha as string | null;
+  if (head) {
+    if (!reviewed)
+      return { kind: 'lapsed', lapse: { verdict: 'review', boundSha: head, actualSha: head }, unbound: true };
+    return { kind: 'ok', expectedSha: head };
+  }
+  if (!reviewed) {
+    if (!tested) return { kind: 'unbound' };
+    return {
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: tested, actualSha: tested },
+      unbound: true,
+    };
+  }
+  if (tested && tested !== reviewed)
+    return { kind: 'lapsed', lapse: { verdict: 'review', boundSha: reviewed, actualSha: tested } };
+  return { kind: 'ok', expectedSha: reviewed };
+}
+
+/** The events that send back a card whose landing check lapsed (`verdictLapsedEvents`, worded for an unbound review). */
+export function landingLapseEvents(
+  db: Queryable,
+  card: Row,
+  check: Extract<LandingCheck, { kind: 'lapsed' }>,
+): Promise<AppendInput[]> {
+  return verdictLapsedEvents(
+    db,
+    card,
+    check.lapse,
+    check.unbound ? { unbound: true, reason: 'the review recorded no commit' } : undefined,
+  );
+}
+
+/** The refusal when a classic card has no commit at all to bind its landing to (hand-moved, no verdict history). */
+export const unboundLandingText = (ref: string) =>
+  `The review of ${ref} recorded no commit, so nothing can be bound to the code that would merge and nothing was merged. Move the card back to Review so it is reviewed again.`;
 
 /** Where a lapsed test pass goes: the test deploy step when the workflow has it, else Test. */
 export async function testRetryStage(db: Queryable, card: Row): Promise<string> {
@@ -121,7 +200,7 @@ export async function verdictLapsedEvents(
   db: Queryable,
   card: Row,
   lapse: VerdictLapse,
-  cause?: { codePaths?: string[]; reason?: string },
+  cause?: { codePaths?: string[]; reason?: string; unbound?: boolean },
 ): Promise<AppendInput[]> {
   const scope = projectScope(card.org_id, card.project_id);
   const codePaths = cause?.codePaths?.slice(0, 50) ?? [];
@@ -155,7 +234,9 @@ export async function verdictLapsedEvents(
         card,
         { kind: 'system' },
         'system',
-        `The review approved ${lapse.boundSha.slice(0, 10)} but ${at} now: the code changed after the review, so the approval no longer counts and nothing was merged. The card goes back to Build for fresh evidence and a new review.${why}`,
+        cause?.unbound
+          ? `The review of ${card.ref} recorded no commit, so it cannot be bound to the code that would merge and nothing was merged. The card goes back to Build for fresh evidence and a new review.`
+          : `The review approved ${lapse.boundSha.slice(0, 10)} but ${at} now: the code changed after the review, so the approval no longer counts and nothing was merged. The card goes back to Build for fresh evidence and a new review.${why}`,
       ),
     ];
   const toStage = await testRetryStage(db, card);

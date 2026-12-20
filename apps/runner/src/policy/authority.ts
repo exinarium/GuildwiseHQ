@@ -1,6 +1,7 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertNotAgentSession, checkSeal, sealIfKeyed } from './integrity.ts';
+import { maintenanceAllowed } from './maintenance.ts';
 import type { Policy } from './schema.ts';
 import { PolicyStore, type PolicyStoreOptions, policyDir, writeFileAtomic } from './store.ts';
 
@@ -22,6 +23,11 @@ export interface LocalAuthority {
    * so on a workstation every held item waits for `guildwise-runner approve`.
    */
   autoApprove?(kind: string): boolean;
+  /**
+   * The maintenance permission check (`policy/maintenance.ts`): reads the policy on every call. Absent (test doubles):
+   * not allowed; callers use `authority.maintenanceAllowed?.(org, kind) === true`.
+   */
+  maintenanceAllowed?(orgId: string, kind: string): boolean;
 }
 
 /** `ceo-turn.json` beside the policy: one owner turn opened on this machine, valid until `until`. */
@@ -48,6 +54,10 @@ export class FileAuthority implements LocalAuthority {
   devopsGranted(orgId: string, agentId: string): boolean {
     // a DevOps shift without an organization cannot be checked against a grant: refused
     return !!orgId && !!agentId && this.policy().devops.agents[orgId] === agentId;
+  }
+
+  maintenanceAllowed(orgId: string, kind: string): boolean {
+    return maintenanceAllowed(this.store, orgId, kind);
   }
 
   takeOwnerTurn(): boolean {

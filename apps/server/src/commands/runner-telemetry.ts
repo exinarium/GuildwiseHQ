@@ -96,11 +96,21 @@ export async function applyDevopsAudit(
   msg: RunnerToServerOf<'devops.audit'>,
 ): Promise<void> {
   for (const e of msg.entries) {
+    // a maintenance row names its organization only when this workstation serves it: never in a foreign org's log
+    let orgId: string | null = null;
+    if (e.kind === 'maintenance' && e.orgId) {
+      const served = await rows(
+        tx,
+        `SELECT 1 FROM workstation_org_serving WHERE workstation_id=$1 AND org_id=$2 AND serving`,
+        [ws.id, e.orgId],
+      );
+      if (served.length > 0) orgId = e.orgId;
+    }
     await exec(
       tx,
-      `INSERT INTO devops_audit (workstation_id, at, session_ref, kind, shift_kind, decision, rule, command)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [ws.id, e.at, e.sessionRef, e.kind, e.shiftKind ?? null, e.decision, e.rule, e.command],
+      `INSERT INTO devops_audit (workstation_id, at, session_ref, kind, shift_kind, decision, rule, command, org_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [ws.id, e.at, e.sessionRef, e.kind, e.shiftKind ?? null, e.decision, e.rule, e.command, orgId],
     );
   }
 }
@@ -278,11 +288,13 @@ const auditEntry = (r: Row): DevopsCommandLogEntry => ({
   decision: r.decision,
   rule: r.rule ?? null,
   command: r.command,
+  ...(r.org_id ? { orgId: r.org_id } : {}),
 });
 
 /**
  * The full DevOps command log of one organization, for its Owner: the commands of DevOps shifts of that organization
- * (`session_ref` is the shift id). Chat sessions carry no organization and show only on the workstation's own log.
+ * (`session_ref` is the shift id) and the maintenance permission rows of computers serving it. Chat sessions carry no
+ * organization and show only on the workstation's own log.
  */
 export async function orgDevopsAudit(
   ctx: Ctx,
@@ -292,9 +304,10 @@ export async function orgDevopsAudit(
   const r = await rows(
     ctx.pool,
     `SELECT a.*, w.name AS workstation_name FROM devops_audit a
-       JOIN shifts s ON s.id::text = a.session_ref AND s.org_id = $1
+       LEFT JOIN shifts s ON a.kind = 'shift' AND s.id::text = a.session_ref
        LEFT JOIN workstations w ON w.id = a.workstation_id
-      WHERE a.kind = 'shift' AND (NOT $2 OR a.decision = 'refused')
+      WHERE ((a.kind = 'shift' AND s.org_id = $1) OR (a.kind = 'maintenance' AND a.org_id = $1))
+        AND (NOT $2 OR a.decision = 'refused')
       ORDER BY a.at DESC, a.id DESC LIMIT $3`,
     [orgId, opts.refusedOnly ?? false, Math.min(Math.max(1, opts.limit ?? 100), 500)],
   );
@@ -315,4 +328,29 @@ export async function workstationDevopsAudit(
     [workstationId, opts.refusedOnly ?? false, Math.min(Math.max(1, opts.limit ?? 100), 500)],
   );
   return r.map(auditEntry);
+}
+
+/**
+ * The maintenance permission per computer serving one organization, as each runner last reported it (display only; the
+ * permission is switched only on the computer). `on` is null until the runner reported it.
+ */
+export async function orgMaintenance(
+  ctx: Ctx,
+  orgId: string,
+  viewerId: string,
+): Promise<Array<{ workstationId: string; name: string; on: boolean | null; ownedByMe: boolean }>> {
+  const r = await rows(
+    ctx.pool,
+    `SELECT w.id, w.name, w.user_id, w.safety_state->'maintenance'->($1::uuid::text) AS on_value
+       FROM workstation_org_serving s JOIN workstations w ON w.id = s.workstation_id
+      WHERE s.org_id = $2 AND s.serving
+      ORDER BY w.name, w.id`,
+    [orgId, orgId],
+  );
+  return r.map((x) => ({
+    workstationId: x.id,
+    name: x.name,
+    on: typeof x.on_value === 'boolean' ? x.on_value : null,
+    ownedByMe: x.user_id === viewerId,
+  }));
 }

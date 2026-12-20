@@ -63,6 +63,12 @@ export function classifySample(
       verdict: 'errored',
       error: { kind: 'failed', code: result.code, message: result.error },
     };
+  if (result.outcome === 'unchanged')
+    return {
+      ...empty,
+      verdict: 'errored',
+      error: { kind: 'failed', code: 'error', message: 'nothing was reviewed' },
+    };
   const findings = result.findings.map(({ anchored: _a, ...f }) => f);
   const score = scoreCase(entry, findings, manifest.blockingSeverity);
   if (score.kind === 'clean')

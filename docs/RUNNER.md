@@ -1006,6 +1006,21 @@ There is no flag and no environment variable for Standard, and the server's offe
 
 Under Standard, an `env.ensure` runs the dependency installs of the listed repositories inside the same run as the tool downloads, but only when no tool was left for a local yes. A repository added later still asks, and its hold says so: `install the dependencies of api: this repository was added after the Standard profile was accepted, so its installs still ask`. Approvals on this computer lists the repositories under the trust profile, each with a **Remove** button (one click, narrowing). There is no add on the page. Switching to Strict drops the list.
 
+### Maintenance permission
+
+A per-computer, per-organization permission that lets DevOps do routine upkeep for one organization on this computer without asking each time. It is off by default on every computer, new or upgraded; an upgrade never switches it on. It is stored only in the local `policy.json` (`devops.maintenance`, one entry per organization that has it on; no entry means off), never set by a preset, the Standard sentence, `--yes`, a proposed safety change or the server.
+
+The check behind it allows an action only when the policy file reads cleanly, setup is done, the action is one of six kinds and the permission is on for that organization: writing vault documents, writing delivery files, cleaning up leftover test containers, re-running CI, running the review benchmark with the main sign-in and putting back a tool folder it changed. Anything else (off, another organization, no setting yet, an unreadable file, another kind) is refused. The check reads the policy on every call, so switching it off stops the next action at once, without a restart.
+
+Where to switch it:
+
+- `guildwise-runner setup`: one line per offered organization on the screen of choices (No by default; `--yes` keeps what it was).
+- Approvals on this computer, section "Maintenance permission": **Turn on** needs the approval passkey; **Turn off** never does and also works for an organization this computer no longer serves.
+- The terminal: `guildwise-runner maintenance list`, `guildwise-runner maintenance on <org-id>`, `guildwise-runner maintenance off <org-id>`.
+- The desktop app's setup window shows the state (Off by default) and points to Settings; it has no switch. The web app shows the state per computer in the organization's Settings, read-only, with a link to that computer's DevOps log.
+
+Each switch that changes the value writes one line to the approvals audit log beside the policy. The runner forwards it to the workstation's DevOps log and, when the computer serves that organization, to the organization's DevOps log, only to a server that announces `maintenance:1`. No secret is ever written to these lines.
+
 ### Installer flags
 
 | Flag | Meaning |

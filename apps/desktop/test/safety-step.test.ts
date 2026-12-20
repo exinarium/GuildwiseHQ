@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AppChecks, AppStatus, PreflightCheck } from '@aom/shared';
+import { type AppChecks, type AppStatus, MAINTENANCE_WORDS, type PreflightCheck } from '@aom/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AppApiClient, type Fetch } from '../src/core/app-api-client.ts';
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
-import { type AppSafety, safetyWords } from '../src/core/safety-step.ts';
+import { type AppSafety, AppSafetySchema, safetyViewOf, safetyWords } from '../src/core/safety-step.ts';
+import { MaintenanceNote } from '../src/renderer/MaintenanceNote.tsx';
 import { SafetyChoice } from '../src/renderer/SafetyChoice.tsx';
 
 const rec = (id: string, state: PreflightCheck['state']): PreflightCheck => ({
@@ -172,5 +173,47 @@ describe('A6: the choice block (fr-06)', () => {
       createElement(SafetyChoice, { view: { state: 'done', preset: 'strict' }, onChoose: () => {} }),
     );
     expect(html).toBe('');
+  });
+});
+
+describe('maintenance permission in the setup window', () => {
+  const ORG = { orgId: '11111111-1111-4111-8111-111111111111', orgName: 'Acme' };
+
+  it('an older runner without the field still parses and shows no block', () => {
+    expect(AppSafetySchema.parse(OPEN).maintenance).toBeUndefined();
+    const view = safetyViewOf({ ...OPEN, choiceOpen: false });
+    expect(view).toEqual({ state: 'done', preset: 'strict' });
+    expect(renderToStaticMarkup(createElement(MaintenanceNote, { view }))).toBe('');
+  });
+
+  it('shows the permission Off with the plain words and the pointer to Settings, and no switch', () => {
+    const s = AppSafetySchema.parse({ ...OPEN, choiceOpen: false, maintenance: [{ ...ORG, on: false }] });
+    const html = renderToStaticMarkup(createElement(MaintenanceNote, { view: safetyViewOf(s) }));
+    expect(html).toContain(MAINTENANCE_WORDS.title);
+    expect(html).toContain('Acme: Off');
+    expect(html).toContain('Every action is written to the DevOps log.');
+    expect(html).toContain(MAINTENANCE_WORDS.switchOff);
+    expect(html).toContain('Only for this organization, only on this computer.');
+    expect(html).toContain(MAINTENANCE_WORDS.setupDefault);
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('<input');
+  });
+
+  it('shows On when the runner reports it on, without the setup default line', () => {
+    const view = safetyViewOf(
+      AppSafetySchema.parse({ ...OPEN, choiceOpen: false, maintenance: [{ ...ORG, on: true }] }),
+    );
+    const html = renderToStaticMarkup(createElement(MaintenanceNote, { view }));
+    expect(html).toContain('Acme: On');
+    expect(html).not.toContain(MAINTENANCE_WORDS.setupDefault);
+  });
+
+  it('is not shown while the choice is still open', () => {
+    const view = safetyViewOf({ ...OPEN, maintenance: [{ ...ORG, on: false }] });
+    expect(renderToStaticMarkup(createElement(MaintenanceNote, { view }))).toBe('');
+  });
+
+  it('a 13th row is still refused: the permission is never a row', () => {
+    expect(AppSafetySchema.safeParse({ ...OPEN, rows: [...ROWS, ROWS[0]] }).success).toBe(false);
   });
 });
