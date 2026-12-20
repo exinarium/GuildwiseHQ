@@ -61,7 +61,8 @@ export async function spawnCardEvent(
   const cardId = randomUUID();
   const ref = cardRef(project.key, number);
   // A suite card keeps the "What the regression runs" setting as it was when the card was created (GWP-384).
-  const isSuite = input.cardType === 'regression' && (input.origin === 'full_suite' || input.origin === 'regression');
+  const isSuite =
+    input.cardType === 'regression' && (input.origin === 'full_suite' || input.origin === 'regression');
   const fields =
     isSuite && input.fields.regressionScope === undefined
       ? { ...input.fields, regressionScope: regressionScopeOf(project.regression_scope) }

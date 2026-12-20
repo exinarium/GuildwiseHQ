@@ -14,6 +14,7 @@ import {
   knownFailuresOf,
   LocalTestServicesSchema,
   normalizeProjectPath,
+  normalizeRegressionScope,
   normalizeRemoteUrl,
   ORG_ACCOUNT,
   type OrgRole,
@@ -21,14 +22,13 @@ import {
   type ProjectImpact,
   ProviderAccountKeySchema,
   type RegressionScope,
-  normalizeRegressionScope,
-  regressionScopeOf,
-  sameRegressionScope,
-  validateRegressionScope,
   type ReviewSettings,
+  regressionScopeOf,
   type StopLossSettings,
+  sameRegressionScope,
   sameRiskMap,
   streamId,
+  validateRegressionScope,
   workflowUsesRepos,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -42,8 +42,8 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
-import { regressionCatalogsOf } from '../queries/regression-catalogs.ts';
 import { specifyStuckBugCards } from '../platform-team/intake.ts';
+import { regressionCatalogsOf } from '../queries/regression-catalogs.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { eligibleProjectRepos } from '../runner-gateway/read-repos.ts';
 import { type StoredWorkstationRepo, validateWorkstationRepos } from '../runner-gateway/workstation-repos.ts';

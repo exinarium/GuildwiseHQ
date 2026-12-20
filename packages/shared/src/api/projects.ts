@@ -25,7 +25,6 @@ import {
   StoredRiskMapSchema,
 } from '../projects/review-settings.ts';
 import { LocalTestServicesSchema } from '../projects/test-services.ts';
-import { RegressionCatalogSchema, RegressionScopeSchema } from '../runs/regression-scope.ts';
 import { StopLossSettingsSchema } from '../questions/index.ts';
 import { ReleaseDocsPrepGateViewSchema } from '../release/docs-prep-dto.ts';
 import { CommitAsSchema } from '../repo/commit-identity.ts';
@@ -41,6 +40,7 @@ import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';
 import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
+import { RegressionCatalogSchema, RegressionScopeSchema } from '../runs/regression-scope.ts';
 import {
   BranchPrefixSchema,
   GitRefSchema,
@@ -519,9 +519,7 @@ export const ProjectDetailResponseSchema = z.object({
     )
     .default([]),
   /** The E2E areas of each repository as the runner last listed them (empty before the first full-suite run). */
-  regressionCatalogs: z
-    .array(RegressionCatalogSchema.extend({ repoName: z.string() }))
-    .default([]),
+  regressionCatalogs: z.array(RegressionCatalogSchema.extend({ repoName: z.string() })).default([]),
 });
 export type ProjectDetailResponse = z.infer<typeof ProjectDetailResponseSchema>;
 

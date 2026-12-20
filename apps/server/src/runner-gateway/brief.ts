@@ -15,6 +15,7 @@ import {
   type DevopsShift,
   devopsBriefOutcomes,
   effectiveFeatures,
+  excludedUnitSuites,
   getStage,
   highRiskSummary,
   type InvestigationLocation,
@@ -28,6 +29,9 @@ import {
   type PackPersonaRef,
   packAgentBriefOf,
   type ReadRepo,
+  RegressionScopeReportSchema,
+  regressionUnitSuites,
+  renderExcludedSection,
   renderOrgText,
   renderUntrusted,
   resolveReportTarget,
@@ -39,10 +43,6 @@ import {
   streamId,
   unfinishedAcceptedNote,
   unfinishedSuites,
-  excludedUnitSuites,
-  RegressionScopeReportSchema,
-  regressionUnitSuites,
-  renderExcludedSection,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
   type WorktreeSpec,
@@ -53,7 +53,6 @@ import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import { briefAttachments } from '../commands/card-attachments.ts';
 import { workflowView } from '../commands/cards.ts';
 import { SYSTEM_ACTOR } from '../commands/common.ts';
-import { effectiveScope } from '../commands/regression-scope.ts';
 import { effectiveCompletionAction } from '../commands/completion.ts';
 import { projectWaivesMergeApproval } from '../commands/devops-routing.ts';
 import { e2eChangesOf } from '../commands/e2e-changes.ts';
@@ -62,6 +61,7 @@ import { graphScopeFor } from '../commands/graph.ts';
 import { runnerHasChecksPolicy } from '../commands/handoff-checks.ts';
 import { integrationTestsOf } from '../commands/integration-tests.ts';
 import { grantedMcpServers } from '../commands/mcp-servers.ts';
+import { effectiveScope } from '../commands/regression-scope.ts';
 import { riskOf } from '../commands/review-risk.ts';
 import { runBriefFor } from '../commands/runs.ts';
 import { scanBriefFor } from '../commands/setup-proposals.ts';

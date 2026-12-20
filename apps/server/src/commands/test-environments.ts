@@ -16,6 +16,7 @@ import {
   type RunnerToServerOf,
   type RunStartPayload,
   RunStopProblemSchema,
+  regressionUnitSuites,
   resolveOutcome,
   type ShiftEnvironment,
   stopProblemText,
@@ -26,7 +27,6 @@ import {
   TestSuiteReportSchema,
   testerSuites,
   unfinishedSuites,
-  regressionUnitSuites,
   unitSuites,
   type WorkflowCardView,
   workflowHasIntegrationGuard,
@@ -1052,7 +1052,10 @@ export async function openSuitesOf(db: Queryable, card: Row, shift: Row): Promis
     `SELECT suite, status FROM test_suite_results WHERE shift_id=$1 ORDER BY created_at, event_seq`,
     [shift.id],
   );
-  return [...openUnits(card, settings, results, project), ...(await openTesterSuites(db, card, settings, results))];
+  return [
+    ...openUnits(card, settings, results, project),
+    ...(await openTesterSuites(db, card, settings, results)),
+  ];
 }
 
 /**

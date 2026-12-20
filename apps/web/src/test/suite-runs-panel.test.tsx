@@ -80,7 +80,14 @@ const RUNS = {
         ],
         notRun: [{ what: 'deploy-setup', reason: 'not run: no Docker', tests: 4 }],
         scopeReport: {
-          scope: { e2e: true, e2eAreasOff: ['billing'], docker: true, hosted: true, units: false, desktop: false },
+          scope: {
+            e2e: true,
+            e2eAreasOff: ['billing'],
+            docker: true,
+            hosted: true,
+            units: false,
+            desktop: false,
+          },
           ran: [],
           ranAsSetup: [{ name: 'auth', neededBy: ['cards'] }],
           excluded: [
@@ -138,7 +145,9 @@ describe('suite runs in the full suite panel', () => {
     const box = await screen.findByTestId('suite-excluded-TOY-2');
     expect(box).toHaveTextContent('End-to-end projects "billing": off in project setting');
     expect(box).toHaveTextContent('Unit suites "core": covered by CI');
-    expect(box).toHaveTextContent('Hosted build: not run (not available on this computer: curl not installed)');
+    expect(box).toHaveTextContent(
+      'Hosted build: not run (not available on this computer: curl not installed)',
+    );
     expect(box).toHaveTextContent('Ran as setup (off in project setting, needed by cards): auth');
     expect(box).toHaveTextContent('1 selected, not run');
   });

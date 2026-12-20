@@ -92,4 +92,15 @@ describe('suite job results for the tester', () => {
     expect(text).toContain('not run: no Docker');
     expect(suiteJobNoteBlock(job())).toContain('batch 1');
   });
+
+  it('puts the Excluded section on the note and in the instructions', () => {
+    const excluded = [
+      '- Unit suites "core": covered by CI',
+      '- Hosted build: not run (not available on this computer: no build)',
+    ];
+    const note = suiteJobNoteBlock(job({ excluded }));
+    expect(note).toMatch(/Excluded:\n- Unit suites "core": covered by CI/);
+    expect(suiteJobInstructions(job({ excluded }), null)).toMatch(/Excluded \(What the regression runs/);
+    expect(suiteJobNoteBlock(job())).not.toMatch(/Excluded/);
+  });
 });

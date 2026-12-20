@@ -79,8 +79,8 @@ export function RegressionScopePanel({
     <Panel>
       <h2 className="mb-3 text-lg font-semibold text-fg">What the regression runs</h2>
       <p className="mb-2 text-sm text-muted">
-        Choose what a regression or full-suite run executes. The report names every part and area it left out, and
-        why.
+        Choose what a regression or full-suite run executes. The report names every part and area it left out,
+        and why.
       </p>
       <label className="flex items-center gap-2 text-sm text-fg">
         <input
@@ -108,7 +108,9 @@ export function RegressionScopePanel({
                     onChange={(e) => toggleArea(a.name, e.target.checked)}
                   />
                   {a.name}
-                  {typeof a.tests === 'number' && <span className="text-xs text-subtle">{a.tests} tests</span>}
+                  {typeof a.tests === 'number' && (
+                    <span className="text-xs text-subtle">{a.tests} tests</span>
+                  )}
                 </label>
                 {off && needed && (
                   <span className="ml-6 text-xs text-warning" data-testid={`scope-setup-${a.name}`}>
@@ -121,12 +123,7 @@ export function RegressionScopePanel({
           {gone.map((n) => (
             <li key={n} className="text-sm text-muted" data-testid={`scope-gone-${n}`}>
               {n}: no longer in the repository{' '}
-              <button
-                type="button"
-                className="underline"
-                disabled={dis}
-                onClick={() => toggleArea(n, true)}
-              >
+              <button type="button" className="underline" disabled={dis} onClick={() => toggleArea(n, true)}>
                 remove
               </button>
             </li>

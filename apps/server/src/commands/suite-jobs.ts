@@ -3,13 +3,13 @@ import {
   EXCLUSION_REASON_TEXT,
   excludedUnitSuites,
   isSuiteCard,
+  LocalTestServicesSchema,
   REGRESSION_PART_LABEL,
   type RegressionScopeReport,
   RegressionScopeReportSchema,
-  LocalTestServicesSchema,
   SUITE_JOB_CAPABILITY,
-  SUITE_JOB_SCOPE_CAPABILITY,
   SUITE_JOB_MAX_ATTEMPTS,
+  SUITE_JOB_SCOPE_CAPABILITY,
   type SuiteJobE2eSuite,
   type SuiteJobPayload,
   SuiteJobProgressPayloadSchema,
@@ -61,7 +61,8 @@ async function capableWorkstation(
   // a computer that applies "What the regression runs" is preferred over one that only runs the whole suite
   for (const cap of [SUITE_JOB_SCOPE_CAPABILITY, SUITE_JOB_CAPABILITY]) {
     if (hint && (await capable(hint, cap))) return hint;
-    for (const w of await projectWorkstations(tx, projectId)) if (await capable(w.id, cap)) return w.id as string;
+    for (const w of await projectWorkstations(tx, projectId))
+      if (await capable(w.id, cap)) return w.id as string;
   }
   return null;
 }
@@ -457,7 +458,8 @@ export async function applySuiteJobResult(
   let summary = r.summary;
   if (summary && !summary.scopeReport) {
     // a runner that does not apply the scope ran every area: the report says so
-    const computer = (await one(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [workstationId]))?.name;
+    const computer = (await one(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [workstationId]))
+      ?.name;
     summary = {
       ...summary,
       scopeReport: await serverScopeReport(

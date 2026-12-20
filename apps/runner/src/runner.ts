@@ -3082,7 +3082,9 @@ export class Runner {
         // Runs the full unit suites of a repository after a merge (`postmerge.run`) in the check sandbox
         POST_MERGE_UNITS_CAPABILITY,
         // Runs a regression's whole end-to-end suite in batches (`suite.run`) in a test copy, Linux and macOS (run-step sandbox)
-        ...(platform() === 'linux' || platform() === 'darwin' ? [SUITE_JOB_CAPABILITY, SUITE_JOB_SCOPE_CAPABILITY] : []),
+        ...(platform() === 'linux' || platform() === 'darwin'
+          ? [SUITE_JOB_CAPABILITY, SUITE_JOB_SCOPE_CAPABILITY]
+          : []),
         // ...and builds the images a merge touched (no push, no tag) on the runner's own Docker daemon
         POST_MERGE_IMAGES_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request

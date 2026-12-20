@@ -72,9 +72,9 @@ describe('regression scope', () => {
     const prev = sc({ e2eAreasOff: ['gone'] });
     expect(validateRegressionScope(sc({ e2eAreasOff: ['gone'] }), prev, [catalog])).toEqual([]);
     expect(validateRegressionScope(sc({ e2eAreasOff: ['gone', 'Cards'] }), prev, [catalog])).toEqual([]);
-    expect(validateRegressionScope(sc({ e2eAreasOff: ['nope'] }), REGRESSION_SCOPE_DEFAULT, [catalog])).toEqual([
-      'unknown area "nope"',
-    ]);
+    expect(
+      validateRegressionScope(sc({ e2eAreasOff: ['nope'] }), REGRESSION_SCOPE_DEFAULT, [catalog]),
+    ).toEqual(['unknown area "nope"']);
     expect(validateRegressionScope(sc({ e2eAreasOff: ['cards'] }), REGRESSION_SCOPE_DEFAULT, [])[0]).toMatch(
       /no E2E areas listed yet/,
     );
@@ -156,7 +156,14 @@ describe('regression scope', () => {
       mode: 'local',
       suites: [
         { name: 'core', repoId, cmd: ['pnpm', 'test'], kind: 'unit', confirmed: true },
-        { name: 'app', repoId, cmd: ['pnpm', 'test'], kind: 'unit', confirmed: true, regressionPart: 'desktop' },
+        {
+          name: 'app',
+          repoId,
+          cmd: ['pnpm', 'test'],
+          kind: 'unit',
+          confirmed: true,
+          regressionPart: 'desktop',
+        },
       ],
     });
     const names = (s: RegressionScope) => regressionUnitSuites(tests, repoId, s).map((x) => x.name);

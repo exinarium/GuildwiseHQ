@@ -431,10 +431,10 @@ import {
 } from './guard.ts';
 import {
   copySuiteResults,
+  excludedBlock,
   type SuiteResultsCopy,
   suiteFailProblem,
   suiteJobInstructions,
-  excludedBlock,
   suiteJobNoteBlock,
   suitePassProblem,
 } from './suite-results.ts';
@@ -6557,7 +6557,10 @@ export class ShiftSupervisor {
       if (!job && msg.brief.suiteScopeExcluded?.length && outcome.data === 'testEvidence')
         toSend = {
           ...toSend,
-          note: `${report.note.trimEnd()}\n\n${excludedBlock(msg.brief.suiteScopeExcluded).join('\n')}`.slice(0, 20000),
+          note: `${report.note.trimEnd()}\n\n${excludedBlock(msg.brief.suiteScopeExcluded).join('\n')}`.slice(
+            0,
+            20000,
+          ),
         };
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a

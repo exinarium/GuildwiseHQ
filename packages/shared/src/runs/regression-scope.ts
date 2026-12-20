@@ -145,9 +145,7 @@ export function validateRegressionScope(
   if (!added.length) return [];
   const known = catalogs.flatMap((c) => c.areas.filter((a) => a.part === 'e2e' && !a.teardownOf));
   if (!known.length) return ['no E2E areas listed yet: run the full suite once'];
-  return added
-    .filter((n) => !known.some((a) => eqi(a.name, n)))
-    .map((n) => `unknown area "${n}"`);
+  return added.filter((n) => !known.some((a) => eqi(a.name, n))).map((n) => `unknown area "${n}"`);
 }
 
 /** Removes duplicates (case-insensitive) and sorts the off-areas. */
@@ -236,7 +234,12 @@ export function planRegression(
   const ran: RegressionScopeReport['ran'] = [];
   for (const a of areas) {
     if (!partOn(a)) continue;
-    const av = a.part === 'e2e' ? { ok: true } : a.part === 'docker' ? availability.docker : availability.areas[a.name];
+    const av =
+      a.part === 'e2e'
+        ? { ok: true }
+        : a.part === 'docker'
+          ? availability.docker
+          : availability.areas[a.name];
     if (a.part !== 'docker' && av && !av.ok) {
       excluded.push({
         part: a.part,
@@ -288,7 +291,11 @@ export function planRegression(
         part,
         reason: 'off_in_setting',
         selected: false,
-        ...(names.length ? { detail: `${names.length} areas: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', ...' : ''}` } : {}),
+        ...(names.length
+          ? {
+              detail: `${names.length} areas: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', ...' : ''}`,
+            }
+          : {}),
       });
     }
   }

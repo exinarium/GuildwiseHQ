@@ -16,6 +16,7 @@ import {
   type RoleCatalogueEntrySchema,
   RUNNER_UPDATE_CHECK_CAPABILITY,
   RunnerUpdateCheckResultSchema,
+  regressionScopeOf,
   repoTagUrl,
   reviewSettingsStatus,
   SHIFT_LIMIT_CAPABILITY,
@@ -25,7 +26,6 @@ import {
   tagVersion,
   UNLIMITED_SHIFTS,
   type WorkstationDto,
-  regressionScopeOf,
 } from '@aom/shared';
 import type { z } from 'zod';
 import { orgRoleOf, orgSuspended } from '../auth/org-context.ts';
@@ -40,7 +40,6 @@ import { RUNNER_NOT_STARTED } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { budgetDto, canEditBudget, monthSpendByProject, orgCostCtx, seesAmounts } from '../costs/index.ts';
 import { iso, one, type Row, rows } from '../db/sql.ts';
-import { regressionCatalogsOf } from './regression-catalogs.ts';
 import { conflict, notFound } from '../errors.ts';
 import { type EffectivePin, effectivePin } from '../platform-team/pins.ts';
 import { releaseDocsPrepViewFor } from '../release/docs-prep.ts';
@@ -61,6 +60,7 @@ import {
   workstationRepoCandidates,
 } from '../runner-gateway/workstation-repos.ts';
 import { latestRecordedReplay } from './pr-replays.ts';
+import { regressionCatalogsOf } from './regression-catalogs.ts';
 import { usageLimitsFor } from './usage-limit.ts';
 
 /** The department of a project's workflow (its type): the owner's own workflow first, else the built-in. */

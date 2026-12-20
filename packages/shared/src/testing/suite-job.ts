@@ -256,7 +256,12 @@ export function suiteJobVerdict(
   const c = summary.counts;
   if (c.failed > 0 || c.timedOut > 0) return 'failed';
   // the scope selected no end-to-end area: nothing to run is not an incomplete run
-  if (c.total === 0 && summary.scopeReport && summary.scopeReport.ran.length === 0 && summary.batches.length === 0)
+  if (
+    c.total === 0 &&
+    summary.scopeReport &&
+    summary.scopeReport.ran.length === 0 &&
+    summary.batches.length === 0
+  )
     return 'passed';
   if (summary.batches.some((b) => b.status === 'failed' || b.status === 'timed_out')) return 'failed';
   const noDockerNotRun =

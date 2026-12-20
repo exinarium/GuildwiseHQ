@@ -23,8 +23,8 @@ import {
   type RegressionExclusion,
   type RegressionScopeReport,
   RegressionScopeReportSchema,
-  renderExcludedSection,
   type RunDockerOff,
+  renderExcludedSection,
   SUITE_JOB_FAILURES_MAX,
   SUITE_JOB_LOG_TAIL_LINES,
   SUITE_JOB_MESSAGE_MAX,
@@ -571,7 +571,8 @@ export class SuiteJobs {
       }
       if (p.scope && suite.kind === 'command') {
         // a non-Playwright suite is one area: it runs whole, or not at all
-        const off = !p.scope.e2e || p.scope.e2eAreasOff.some((x) => x.toLowerCase() === suite.name.toLowerCase());
+        const off =
+          !p.scope.e2e || p.scope.e2eAreasOff.some((x) => x.toLowerCase() === suite.name.toLowerCase());
         if (off) {
           commandAreas.off.push(suite.name);
           continue;
@@ -584,7 +585,8 @@ export class SuiteJobs {
           : await this.runPlaywrightSuite(p, suite, cwd, co.path, commit, seqBase, c, logDir, dockerReason);
       tests.push(...res.tests);
       batches.push(...res.batches);
-      const resScope = (res as { scope?: { report: RegressionScopeReport; catalog: RegressionCatalog } }).scope;
+      const resScope = (res as { scope?: { report: RegressionScopeReport; catalog: RegressionCatalog } })
+        .scope;
       if (resScope) scoped.push(resScope);
       seqBase += Math.max(1, res.batches.length);
       if (c.signal.aborted) break;

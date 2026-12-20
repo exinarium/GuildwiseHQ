@@ -688,10 +688,7 @@ export const projectEvents = [
     z.object({ projectId: Id, entries: KnownEnvFailuresSchema, by: Id }),
   ),
   /** "What the regression runs" changed: the whole scope, by whom (GWP-384). */
-  defineEvent(
-    'ProjectRegressionScopeSet',
-    z.object({ projectId: Id, scope: RegressionScopeSchema, by: Id }),
-  ),
+  defineEvent('ProjectRegressionScopeSet', z.object({ projectId: Id, scope: RegressionScopeSchema, by: Id })),
   /** The runner listed the E2E areas of a repository in a suite job (GWP-384). */
   defineEvent(
     'RegressionCatalogListed',
