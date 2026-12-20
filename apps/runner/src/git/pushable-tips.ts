@@ -34,6 +34,8 @@ export type TipHow =
   | 'rebased'
   | 'merged'
   | 'shift-end'
+  /** a tester's guard-checked commit, recorded at its verdict report (the head that report is bound to). */
+  | 'verdict'
   | 'docs-prep'
   | 'release'
   | 'tag'
@@ -47,6 +49,7 @@ const HOWS: readonly TipHow[] = [
   'rebased',
   'merged',
   'shift-end',
+  'verdict',
   'docs-prep',
   'release',
   'tag',
