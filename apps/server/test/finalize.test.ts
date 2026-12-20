@@ -173,6 +173,22 @@ describe('finalize', () => {
     expect(c.finalize_error).toContain('not yet');
   });
 
+  it('an approved large merge with no verdict commit lands nothing and does not leave the card waiting', async () => {
+    const card = await cardAtFinalize({ title: 'Large unbound' }, true);
+    const out = await finalize(card.id);
+    await q('UPDATE cards SET head_sha=NULL, reviewed_sha=NULL, tested_sha=NULL WHERE id=$1', [card.id]);
+    await ok(
+      w.t.req('POST', `/api/desk/${out.deskItemId}/resolve`, {
+        cookie: w.owner.cookie,
+        body: { resolution: 'approved', ...(await passkeyFor(w, out.deskItemId)) },
+      }),
+    );
+    expect(await q(`SELECT 1 FROM runner_commands WHERE type='finalize.execute'`)).toHaveLength(0);
+    const c = await cardRow(card.id);
+    expect(c).toMatchObject({ stage: 'finalize', status: 'queued', finalize_state: 'failed' });
+    expect(c.finalize_error).toContain('recorded no commit');
+  });
+
   it('a refused large merge keeps the owner answer on its Desk item, with no system close in its trail', async () => {
     const card = await cardAtFinalize({ title: 'Large refused trail' }, true);
     const out = await finalize(card.id);

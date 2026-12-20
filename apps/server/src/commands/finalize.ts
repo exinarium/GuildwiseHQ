@@ -708,11 +708,27 @@ export async function resolveLargeMergeIn(
         return null;
       }
       if (check.kind === 'unbound') {
+        // nothing to bind the landing to: the approval cannot be used, the card leaves the waiting state as on a rejection
         await ctx.store.append(
-          [cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))],
-          {
-            tx,
-          },
+          [
+            {
+              streamId: streamId.card(card.id),
+              event: {
+                type: 'FinalizeFailed',
+                payload: {
+                  cardId: card.id,
+                  action,
+                  error: unboundLandingText(card.ref),
+                  conflictedFiles: [],
+                  deskItemId: item.id,
+                },
+              },
+              actor: userActor(user.id),
+              scope,
+            },
+            cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref)),
+          ],
+          { tx },
         );
         return null;
       }
