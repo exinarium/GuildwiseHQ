@@ -277,6 +277,136 @@ describe('approve-devops', () => {
   });
 });
 
+describe('approve-devops happy path', () => {
+  it('Ada approves a plain request on Hands-off: the request moves on and the decision is recorded', async () => {
+    const inv = involvementPreset('hands_off');
+    inv.kinds.devops_outside = 'ada';
+    inv.handSet = ['devops_outside' as InvolvementKind];
+    await set(inv);
+    const created = await ok<any>(
+      w.t.req('POST', '/api/devops/requests', {
+        cookie: w.owner.cookie,
+        body: { workstationId: w.workstationId, summary: 'install docker', origin: 'app', context: {} },
+      }),
+      201,
+    );
+    const reqId = created.request.id as string;
+    const item = await raise('devops', { kind: 'approval', data: { devopsRequestId: reqId } });
+    expect(item.triage).toBe('pending');
+    await q(
+      `UPDATE devops_requests SET status='needs_approval',
+         approval = jsonb_build_object('deskItemId', $2::text, 'action', 'install docker', 'reason', 'tests',
+                                       'commands', '[]'::jsonb, 'resolution', null)
+       WHERE id=$1`,
+      [reqId, item.id],
+    );
+    const res = await act(r, shiftId, 'approve-devops', { item: item.id, decision: 'approve', note: 'fine' });
+    expect(res.ok, JSON.stringify(res)).toBe(true);
+    expect(res.result.status, JSON.stringify(res)).not.toBe('refused');
+    expect((await q(`SELECT status FROM devops_requests WHERE id=$1`, [reqId]))[0]!.status).toBe('queued');
+    expect((await q(`SELECT status FROM desk_items WHERE id=$1`, [item.id]))[0]!.status).not.toBe('open');
+    const rec = await q(
+      `SELECT matter, basis, level, what, why FROM involvement_decisions WHERE org_id=$1 AND matter='devops_outside'`,
+      [org],
+    );
+    expect(rec.length).toBeGreaterThan(0);
+    expect(rec[0]).toMatchObject({ basis: 'switch', level: 'hands_off' });
+    expect(String(rec[0]!.what).length).toBeGreaterThan(0);
+  });
+});
+
+describe('InvolvementDecisionTaken: what, why, basis and change', () => {
+  it('a level decision (approval step) writes the event and the row with what, why and the change', async () => {
+    await set(involvementPreset('hands_off'));
+    const id = await cardAtApproval('inv-owner');
+    await act(r, shiftId, 'approve-step', { card: id, decision: 'approve', note: 'fine' });
+    const ev = (await q(
+      `SELECT payload FROM events WHERE type='InvolvementDecisionTaken' AND payload->>'cardId'=$1`,
+      [id],
+    )) as any[];
+    expect(ev.length).toBe(1);
+    expect(ev[0].payload).toMatchObject({
+      section: 'decided',
+      basis: 'level',
+      level: 'hands_off',
+      change: { kind: 'card_diff', cardId: id },
+    });
+    expect(ev[0].payload.what.length).toBeGreaterThan(0);
+    expect(ev[0].payload.why.length).toBeGreaterThan(0);
+    const row1 = (await q(`SELECT * FROM involvement_decisions WHERE card_id=$1`, [id]))[0] as any;
+    expect(row1).toMatchObject({ section: 'decided', basis: 'level', level: 'hands_off' });
+  });
+
+  it('a Hands-on decision leaves no record (nothing was decided for the owner)', async () => {
+    await set(involvementPreset('hands_on'));
+    const before = (await q(`SELECT 1 FROM involvement_decisions WHERE org_id=$1`, [org])).length;
+    const id = await cardAtApproval('inv-owner');
+    await act(r, shiftId, 'approve-step', { card: id, decision: 'approve', note: 'fine' });
+    expect((await q(`SELECT 1 FROM involvement_decisions WHERE org_id=$1`, [org])).length).toBe(before);
+    await ok<any>(
+      w.t.req('POST', `/api/cards/${id}/cancel`, { cookie: w.owner.cookie, body: { reason: 'tidy' } }),
+    );
+  });
+});
+
+describe('the merge gate by level and switch', () => {
+  const HIGH = { level: 'high', analysis: 'touches the login', qaFocus: [] };
+  const gate = async (kind: { high?: boolean; large?: boolean }) => {
+    const { mergeGate } = await import('../src/commands/finalize.ts');
+    await q(
+      'UPDATE projects SET owner_approval_high_risk=true, merge_large_without_approval=false WHERE id=$1',
+      [w.projectId],
+    );
+    return mergeGate(
+      w.t.app.ctx.pool,
+      {
+        org_id: org,
+        project_id: w.projectId,
+        workflow_version_id: null,
+        risk_tier: kind.large ? 'large' : 'small',
+        review_risk: kind.high ? HIGH : null,
+      },
+      'merge',
+    );
+  };
+
+  it('a large merge: the owner at Hands-on, waived_involvement at Check-ins and Hands-off', async () => {
+    await set(involvementPreset('hands_on'));
+    expect(await gate({ large: true })).toBe('approval');
+    await set(involvementPreset('check_ins'));
+    expect(await gate({ large: true })).toBe('waived_involvement');
+    await set(involvementPreset('hands_off'));
+    expect(await gate({ large: true })).toBe('waived_involvement');
+  });
+
+  it('a high-risk merge follows the sensitive_code switch', async () => {
+    for (const level of ['check_ins', 'hands_off'] as const) {
+      const inv = involvementPreset(level);
+      inv.kinds.sensitive_code = 'owner';
+      inv.handSet = ['sensitive_code' as InvolvementKind];
+      await set(inv);
+      expect(await gate({ high: true }), `${level} owner`).toBe('approval');
+      inv.kinds.sensitive_code = 'ada';
+      await set(inv);
+      expect(await gate({ high: true }), `${level} ada`).toBe('waived_involvement');
+    }
+  });
+
+  it('a card without a large or high-risk merge needs no gate at any level', async () => {
+    await set(involvementPreset('hands_off'));
+    expect(await gate({})).toBe('none');
+  });
+
+  it('stays with the owner while the CEO is paused', async () => {
+    await set(involvementPreset('hands_off'));
+    expect(await gate({ large: true })).toBe('waived_involvement');
+    await ok<any>(w.t.req('POST', '/api/ceo/pause', { cookie: w.owner.cookie, body: {} }));
+    expect(await gate({ large: true })).toBe('approval');
+    expect(await gate({ high: true })).toBe('approval');
+    await ok<any>(w.t.req('POST', '/api/ceo/resume', { cookie: w.owner.cookie, body: {} }));
+  });
+});
+
 describe('DevOps approvals by level and switch (routing)', () => {
   it('Hands-on reaches the owner; Hands-off and Check-ins hold a plain one for Ada', async () => {
     await set(involvementPreset('hands_on'));
