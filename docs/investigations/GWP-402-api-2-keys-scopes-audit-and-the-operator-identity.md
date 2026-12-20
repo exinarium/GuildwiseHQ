@@ -5,6 +5,23 @@ and no API-1 note was in either vault. This design covers everything the existin
 decides are listed in section 9 and marked **[API-1]** in the text. Where API-1 differs on route names, header format,
 storage or audit granularity, API-1 wins. The builder updates this file before writing code (section 9).
 
+## 0. Reconciliation with the API-1 design (done before building)
+
+The API-1 design (`GWP-401-…md`, merged) is binding and replaces this file where they differ. The differences:
+
+| Point | This file said | API-1 decides (built to this) |
+|---|---|---|
+| Identity | New actor kind `api_key`, no user row (option A/C rejected) | An **operator user**: `users.kind = 'operator'` (widened CHECK `users_kind_check`, shared type widened), org Member, project membership per `card_access`. Commands run unchanged with that user. No new actor kind |
+| Tables | `org_api_keys`, `org_api_key_requests` | `org_api_keys` (with `project_ids`, `card_access`, `ip_allow_list`, `operator_user_id`, mandatory expiry), `org_api_log`, `api_idempotency` (migration `3058`; `3057` was taken) |
+| Secret | `gwo_<lookup>_<random>`, lookup by prefix | `gwo_` + 43 base64url characters, lookup **by hash**, 12-character display prefix, constant-time compare |
+| Create | Admin + step-up | **Owner only** + step-up. List, audit and revoke: Owner and Admin |
+| Scopes | 8 | 16 (API-1 4.1), with implications in `effectiveScopes` |
+| Expiry | Optional, max 1 year | Every key has one: default 90 days, max 365 |
+| Shared code | New `auth/api-keys.ts` | `api-keys/core.ts`; the blog key code moves into it later with unchanged behaviour |
+| Audit | `org_api_key_requests` | `org_api_log` (400 days) |
+
+Nothing here weakens security, so no owner question is needed.
+
 ## 1. Question
 
 Add organisation-scoped API keys for the 2.0 public API. Each key has a name, is shown once, is stored hashed, can be
