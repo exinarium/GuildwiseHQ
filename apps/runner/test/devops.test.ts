@@ -233,7 +233,8 @@ describe('mock builder asking DevOps', () => {
       expect(s.ended.outcome).toBe('reported');
       expect(h.server.of('shift.report').filter((r) => r.shiftId === s.shiftId)).toHaveLength(1);
     }
-  });
+    // two full shifts, each starting several TypeScript processes: the default 30 s is too tight on a slow host
+  }, 120_000);
 });
 
 describe('a card shift sees only the vault of its domain', () => {
