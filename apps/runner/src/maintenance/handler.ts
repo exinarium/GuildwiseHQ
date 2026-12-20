@@ -131,7 +131,7 @@ export class MaintenanceService {
         folder,
         'a tool install is writing the tool folders now; try again when it ends',
       );
-    const head = `Tool folder put back under the maintenance permission: ${point.folder}, from ${h12(done.after ?? '') || '(unknown)'} to ${h12(point.hash)} (recorded ${point.at})`;
+    const head = `Tool folder put back under the maintenance permission: ${point.folder}, tree hash before ${h12(done.before ?? '') || '(unknown)'}, after ${h12(done.after ?? '') || '(unknown)'}, recorded ${h12(point.hash)} (${point.at})`;
     if (!done.ok) {
       this.d.log({
         shiftId: s.shiftId,
@@ -159,6 +159,7 @@ export class MaintenanceService {
       result: {
         folder: point.folder,
         hash: point.hash,
+        before: done.before,
         after: done.after,
         replaced: done.replaced,
         recorded: point.at,

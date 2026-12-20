@@ -53,8 +53,8 @@ export type RecordResult =
   | { kind: 'not_recorded'; reason: string; overCap?: boolean };
 
 export type RestoreResult =
-  | { ok: true; point: RestorePoint; after: string; replaced: string }
-  | { ok: false; reason: string; point?: RestorePoint; after?: string };
+  | { ok: true; point: RestorePoint; before: string; after: string; replaced: string }
+  | { ok: false; reason: string; point?: RestorePoint; before?: string; after?: string };
 
 export interface RestorePointsOptions {
   policyDir: string;
@@ -248,23 +248,27 @@ export class RestorePoints {
    */
   restore(point: RestorePoint, keep: readonly string[] = []): RestoreResult {
     const folder = point.folder;
+    const exclude = keep.map((k) => join(folder, basename(k)));
+    // the folder's hash as it is now (its changed state), with the same exclude as the recorded and the after hash
+    const now = this.hash(folder, exclude, false);
+    const before = now.kind === 'ok' ? now.hash : '';
     let manifest: Manifest;
     try {
       const text = readFileSync(this.manifestFile(point.id), 'utf8');
       if (sha(text) !== point.manifestSha)
-        return { ok: false, point, reason: 'the recorded state was changed outside the runner' };
+        return { ok: false, point, before, reason: 'the recorded state was changed outside the runner' };
       manifest = JSON.parse(text) as Manifest;
     } catch {
-      return { ok: false, point, reason: 'the recorded state is missing' };
+      return { ok: false, point, before, reason: 'the recorded state is missing' };
     }
     for (const v of Object.values(manifest)) {
       if (!v.startsWith('f ')) continue;
       const digest = v.slice(v.lastIndexOf(' ') + 1);
       try {
         if (sha(readFileSync(this.objectFile(digest))) !== digest)
-          return { ok: false, point, reason: 'a stored copy does not match its recorded content' };
+          return { ok: false, point, before, reason: 'a stored copy does not match its recorded content' };
       } catch {
-        return { ok: false, point, reason: 'a stored copy is missing' };
+        return { ok: false, point, before, reason: 'a stored copy is missing' };
       }
     }
     const id = randomUUID().slice(0, 8);
@@ -306,6 +310,7 @@ export class RestorePoints {
       return {
         ok: false,
         point,
+        before,
         reason: `the recorded tree could not be built: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
@@ -313,11 +318,7 @@ export class RestorePoints {
     renameSync(staging, folder);
     for (const k of keepNames) if (existsSync(join(aside, k))) renameSync(join(aside, k), join(folder, k));
     chmodSync(folder, Number.parseInt(point.rootMode, 8));
-    const after = this.hash(
-      folder,
-      keep.map((k) => join(folder, basename(k))),
-      false,
-    );
+    const after = this.hash(folder, exclude, false);
     const afterHash = after.kind === 'ok' ? after.hash : '';
     if (afterHash !== point.hash) {
       for (const k of keepNames) if (existsSync(join(folder, k))) renameSync(join(folder, k), join(aside, k));
@@ -327,6 +328,7 @@ export class RestorePoints {
       return {
         ok: false,
         point,
+        before,
         after: afterHash,
         reason: 'the folder did not match its recorded state after the restore',
       };
@@ -343,6 +345,6 @@ export class RestorePoints {
     } catch {
       replaced = aside;
     }
-    return { ok: true, point, after: afterHash, replaced };
+    return { ok: true, point, before, after: afterHash, replaced };
   }
 }

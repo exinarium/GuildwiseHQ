@@ -80,7 +80,8 @@ describe('tool-folder restore under the maintenance permission', () => {
     t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     expect(t.logs.at(-1)?.text).toContain('Tool folder state recorded under the maintenance permission');
     change(t.tool);
-    expect(hashOf(t.tool)).not.toBe(before);
+    const changed = hashOf(t.tool);
+    expect(changed).not.toBe(before);
     t.svc.endOutsideRun(SHIFT);
     const list = await t.svc.handle(t.shift, 'maintenance.restore.list', {});
     expect(list).toMatchObject({ ok: true });
@@ -95,6 +96,15 @@ describe('tool-folder restore under the maintenance permission', () => {
     expect(last?.text).toContain('Tool folder put back under the maintenance permission');
     expect(last?.text).toContain('result done');
     expect(last?.text).toContain(replaced);
+    // the log names the changed folder's hash before the restore and an after hash equal to the recorded one
+    expect(last?.text).toContain(
+      `tree hash before ${changed.slice(0, 12)}, after ${before.slice(0, 12)}, recorded ${before.slice(0, 12)}`,
+    );
+    expect((r as { result: { before: string; after: string; hash: string } }).result).toMatchObject({
+      before: changed,
+      after: before,
+      hash: before,
+    });
   });
 
   it('keeps an excluded folder (the live devops/ of the tool folder) as it is', async () => {
@@ -107,10 +117,14 @@ describe('tool-folder restore under the maintenance permission', () => {
     t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     change(t.tool);
     writeFileSync(join(devops, 'x', '1', 'tool'), 'live, newer');
+    const changed = hashOf(t.tool, [devops]);
     t.svc.endOutsideRun(SHIFT);
     const r = await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool });
     expect(r.ok).toBe(true);
     expect(hashOf(t.tool, [devops])).toBe(before);
+    expect(t.logs.at(-1)?.text).toContain(
+      `tree hash before ${changed.slice(0, 12)}, after ${before.slice(0, 12)}, recorded ${before.slice(0, 12)}`,
+    );
     expect(readFileSync(join(devops, 'x', '1', 'tool'), 'utf8')).toBe('live, newer');
   });
 
@@ -181,6 +195,7 @@ describe('tool-folder restore under the maintenance permission', () => {
     expect(r.ok).toBe(false);
     expect(hashOf(t.tool)).toBe(changed);
     expect(t.logs.at(-1)?.text).toContain('result failed');
+    expect(t.logs.at(-1)?.text).toContain(`tree hash before ${changed.slice(0, 12)}`);
   });
 
   it('refuses while a DevOps run or a tool install is writing', async () => {
