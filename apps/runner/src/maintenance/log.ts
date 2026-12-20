@@ -26,7 +26,10 @@ export interface MaintenanceLogEvent {
   text: string;
 }
 
-export function maintenanceEntry(e: MaintenanceLogEvent, now: () => number = Date.now): DevopsAuditEntry | null {
+export function maintenanceEntry(
+  e: MaintenanceLogEvent,
+  now: () => number = Date.now,
+): DevopsAuditEntry | null {
   const parsed = DevopsAuditEntrySchema.safeParse({
     at: new Date(now()).toISOString(),
     sessionRef: (e.shiftId || 'maintenance').slice(0, 100),

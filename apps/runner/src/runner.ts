@@ -55,6 +55,7 @@ import {
   DeployExecPayloadSchema,
   type DeployExecResult,
   DevopsApprovalDataSchema,
+  type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
   defaultHost,
   type EnvEnsurePayload,
@@ -157,7 +158,6 @@ import {
   VAULT_REMOVE_CAPABILITY,
   type VaultWriteCommand,
   type WorktreeSweepResult,
-  type DevopsAuditEntry,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
 import { ClaudeAccountRegistry } from './adapters/claude-accounts.ts';
@@ -193,13 +193,8 @@ import {
   grantFolders,
   inGrantFolder,
 } from './box/grant-record.ts';
-import { RestorePoints } from './box/restore-points.ts';
-import { BenchmarkService } from './maintenance/benchmark.ts';
-import { MaintenanceService, type OutsideRunWrites } from './maintenance/handler.ts';
-import { logMaintenance, type MaintenanceLogEvent } from './maintenance/log.ts';
-import { maintenanceNoteSection } from './maintenance/words.ts';
-import type { MaintenanceKind } from './policy/maintenance.ts';
 import { recipeSha256 } from './box/recipe-approval.ts';
+import { RestorePoints } from './box/restore-points.ts';
 import {
   dockerApi,
   downTestServices,
@@ -217,13 +212,13 @@ import {
   depsBoxPlan,
   type GuardRoots,
   guardRoots,
+  liveToolchainWriters,
   type RootStatus,
   recipeBoxPlan,
   refusedCode,
   runnerPinnable,
   TreePins,
   toolBoxExecutor,
-  liveToolchainWriters,
   toolchainWriteDir,
   withNoToolchainWriter,
 } from './box/tool-box.ts';
@@ -362,6 +357,10 @@ import { type InstallResult, installRuntime } from './integrations/runtime-insta
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
+import { BenchmarkService } from './maintenance/benchmark.ts';
+import { MaintenanceService, type OutsideRunWrites } from './maintenance/handler.ts';
+import { logMaintenance, type MaintenanceLogEvent } from './maintenance/log.ts';
+import { maintenanceNoteSection } from './maintenance/words.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,
@@ -399,6 +398,7 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import type { MaintenanceKind } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
   pendingMaintenanceLog,
@@ -2709,8 +2709,12 @@ export class Runner {
     const log = (e: MaintenanceLogEvent) => void logMaintenance(logDeps, e);
     const git = (cwd: string, args: string[]) =>
       new Promise<{ code: number; stdout: string }>((res) => {
-        execFile('git', ['-C', cwd, ...args], { timeout: 5 * 60_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
-          res({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout) }),
+        execFile(
+          'git',
+          ['-C', cwd, ...args],
+          { timeout: 5 * 60_000, maxBuffer: 4 * 1024 * 1024 },
+          (err, stdout) =>
+            res({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout) }),
         );
       });
     const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
@@ -2733,14 +2737,22 @@ export class Runner {
         if (!r) return 'this repository is not served by this computer';
         if (devopsWrittenFolderOf(r.localPath))
           return 'this clone is in a folder DevOps writes, so it cannot run next to the main sign-in';
-        return { localPath: r.localPath, name: r.remoteUrl.replace(/^.*[/:]([^/:]+\/[^/]+?)(\.git)?$/, '$1') };
+        return {
+          localPath: r.localPath,
+          name: r.remoteUrl.replace(/^.*[/:]([^/:]+\/[^/]+?)(\.git)?$/, '$1'),
+        };
       },
       git,
       prepare: async (worktree) => {
         const r = await prepareWorktree({
           worktree,
           launch: (argv, key) =>
-            this.runs.checkLaunch({ key: `maintenance-prep-${key}`, worktree, argv, network: 'none' }) as never,
+            this.runs.checkLaunch({
+              key: `maintenance-prep-${key}`,
+              worktree,
+              argv,
+              network: 'none',
+            }) as never,
           platform: process.platform as Platform,
           trustLockfile: this.opts.config.prepTrustLockfile !== false,
         });
@@ -2755,7 +2767,10 @@ export class Runner {
         }),
       kill: (pid, sig) => process.kill(-pid, sig),
       verifiedBins: bins,
-      pnpm: () => bins().map((d) => join(d, 'pnpm')).find((p) => existsSync(p)) ?? 'pnpm',
+      pnpm: () =>
+        bins()
+          .map((d) => join(d, 'pnpm'))
+          .find((p) => existsSync(p)) ?? 'pnpm',
       secretValues: () => {
         const c = resolveClaudeCredential(this.claudeStore, this.opts.config.runtimes['claude-code']);
         return [c.oauthToken, c.apiKey].filter((v): v is string => !!v);

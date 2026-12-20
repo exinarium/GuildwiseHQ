@@ -12,8 +12,7 @@ export const MAINTENANCE_DEVOPS_WORDS = {
     '`aom maintenance restore-points` and `aom maintenance restore --folder <path>`: only folders with a state recorded before a DevOps run. Nothing is downloaded or installed.',
   notOnBranch:
     'This commit is not on the working branch. The benchmark runs only merged code under the maintenance permission; merge the fix first, or ask the owner to run it in their own session.',
-  noPoint:
-    'This folder has no state the runner recorded before a DevOps change, so it cannot be put back.',
+  noPoint: 'This folder has no state the runner recorded before a DevOps change, so it cannot be put back.',
   overCap: (cap: string) =>
     `This folder was larger than the ${cap} the runner copies before a DevOps change, so no copy was kept and it cannot be put back.`,
   busy: (id: string) => `A review benchmark is already running: ${id}.`,

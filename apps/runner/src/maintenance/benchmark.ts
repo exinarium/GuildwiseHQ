@@ -225,7 +225,11 @@ export class BenchmarkService {
   }
 
   private refuse(i: { shiftId: string; orgId: string }, reason: string): Answer {
-    this.d.log({ ...this.who(i), decision: 'refused', text: `Review benchmark refused under the maintenance permission: ${reason}` });
+    this.d.log({
+      ...this.who(i),
+      decision: 'refused',
+      text: `Review benchmark refused under the maintenance permission: ${reason}`,
+    });
     return no(reason);
   }
 
@@ -304,7 +308,10 @@ export class BenchmarkService {
     try {
       child = this.d.spawn(argv, { cwd: worktree, env });
     } catch (err) {
-      return this.refuse(i, `the benchmark could not start: ${err instanceof Error ? err.message : String(err)}`);
+      return this.refuse(
+        i,
+        `the benchmark could not start: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
     job.pid = child.pid ?? null;
     let resolveDone: () => void = () => {};
@@ -337,9 +344,12 @@ export class BenchmarkService {
     child.stdout?.on('data', take);
     child.stderr?.on('data', take);
     const calls = v.models.length * v.samples * (v.cases ? v.cases.split(',').length : 21);
-    const timer = (this.d.setTimer ?? setTimeout)(() => {
-      if (this.live === live) this.stop('timed_out', 'timed out');
-    }, calls * CALL_MS + EXTRA_MS);
+    const timer = (this.d.setTimer ?? setTimeout)(
+      () => {
+        if (this.live === live) this.stop('timed_out', 'timed out');
+      },
+      calls * CALL_MS + EXTRA_MS,
+    );
     timer.unref?.();
     child.on('exit', (code) => {
       void this.finish(live, code).finally(resolveDone);
@@ -414,7 +424,9 @@ export class BenchmarkService {
   /** The staged index of the run's set, next to the output (the staged folders stay unreadable to agents). */
   private copyStaged(out: string): void {
     try {
-      const r = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8')) as { meta?: { setChecksum?: unknown } };
+      const r = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8')) as {
+        meta?: { setChecksum?: unknown };
+      };
       const sum = typeof r.meta?.setChecksum === 'string' ? r.meta.setChecksum : '';
       const id = /^[0-9a-f]{16,64}$/.test(sum) ? sum.slice(0, 16) : '';
       if (!id) return;
@@ -443,7 +455,8 @@ export class BenchmarkService {
     if (live && wait > 0)
       await Promise.race([live.done, new Promise((r) => setTimeout(r, wait * 60_000).unref?.())]);
     const job = this.live?.job.runId === runId ? this.live.job : this.jobs().find((j) => j.runId === runId);
-    if (!job || job.orgId !== org) return no(`no review benchmark run ${runId || '(no id)'} for this organization`);
+    if (!job || job.orgId !== org)
+      return no(`no review benchmark run ${runId || '(no id)'} for this organization`);
     const tail = this.live?.job.runId === runId ? this.live.tail.slice(-50) : [];
     return ok({
       runId: job.runId,

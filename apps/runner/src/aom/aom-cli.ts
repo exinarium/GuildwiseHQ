@@ -2807,6 +2807,40 @@ const VERBS: Record<string, Verb> = {
     else ctx.io.out(renderFetchPinned(r));
     return r.exitCode;
   },
+  /**
+   * `aom maintenance ...`: DevOps, with the maintenance permission on for the organization on this computer. The runner
+   * runs the review benchmark with the main sign-in, or puts back a tool folder a DevOps run changed.
+   */
+  maintenance: async (ctx, p) => {
+    const sub = p.positionals[0];
+    const usage =
+      'usage: aom maintenance benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes>] | restore-points | restore --folder <full path> [--point <id>]';
+    let r: unknown;
+    if (sub === 'benchmark') {
+      const samples = one(p, 'samples');
+      r = await rpc(ctx, 'maintenance.benchmark.start', {
+        model: p.flags.get('model') ?? [],
+        ...(samples !== undefined ? { samples: Number(samples) } : {}),
+        ...(one(p, 'cases') ? { cases: one(p, 'cases') } : {}),
+        ...(one(p, 'commit') ? { commit: one(p, 'commit') } : {}),
+        ...(has(p, 'dry-run') ? { dryRun: true } : {}),
+      });
+    } else if (sub === 'benchmark-status' && p.positionals[1]) {
+      const wait = one(p, 'wait');
+      r = await rpc(ctx, 'maintenance.benchmark.status', {
+        runId: p.positionals[1],
+        ...(wait !== undefined ? { wait: Number(wait) } : {}),
+      });
+    } else if (sub === 'restore-points') r = await rpc(ctx, 'maintenance.restore.list');
+    else if (sub === 'restore' && one(p, 'folder'))
+      r = await rpc(ctx, 'maintenance.restore', {
+        folder: one(p, 'folder'),
+        ...(one(p, 'point') ? { point: one(p, 'point') } : {}),
+      });
+    else throw new UsageError(usage);
+    ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+    return 0;
+  },
   /** `aom toolchain list|add|remove`: tools sandboxed agents may use (the DevOps engineer registers what it installed). */
   toolchain: async (ctx, p) => {
     const sub = p.positionals[0] ?? 'list';

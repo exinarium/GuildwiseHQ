@@ -200,8 +200,6 @@ import {
   writeTargetsOf,
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
-import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
-import { isMaintenanceRpc } from '../maintenance/rpc.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
@@ -323,6 +321,8 @@ import type { GraphService } from '../graph/service.ts';
 import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
+import { isMaintenanceRpc } from '../maintenance/rpc.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
@@ -3589,7 +3589,7 @@ export class ShiftSupervisor {
           isMaintenanceRpc(req.method) &&
           s.msg.kind === 'devops' &&
           s.msg.agent.isDevops === true &&
-          !!s.msg.orgId &&
+          s.msg.orgId &&
           this.deps.maintenance?.allowed(s.msg.orgId, req.method) === true
         )
           return this.deps.maintenance.handle(

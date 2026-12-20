@@ -68,7 +68,8 @@ export class MaintenanceService {
       case MAINTENANCE_RPC.benchmarkStatus:
         return this.d.benchmark.status({ orgId: s.orgId, shiftId: s.shiftId, params });
       case MAINTENANCE_RPC.restoreList:
-        if (!this.d.allowed(s.orgId, RESTORE)) return no('the maintenance permission is off for this organization on this computer');
+        if (!this.d.allowed(s.orgId, RESTORE))
+          return no('the maintenance permission is off for this organization on this computer');
         return {
           ok: true,
           result: {
@@ -102,20 +103,40 @@ export class MaintenanceService {
   private restore(s: MaintenanceShift, params: Record<string, unknown>): Answer {
     const folder = typeof params.folder === 'string' ? params.folder : '';
     const pointId = typeof params.point === 'string' ? params.point : undefined;
-    if (!folder.startsWith('/') || folder.length > 4000) return this.refuseRestore(s, folder, 'name the folder by its full path with --folder');
+    if (!folder.startsWith('/') || folder.length > 4000)
+      return this.refuseRestore(s, folder, 'name the folder by its full path with --folder');
     if (!this.d.allowed(s.orgId, RESTORE))
-      return this.refuseRestore(s, folder, 'the maintenance permission is off for this organization on this computer');
+      return this.refuseRestore(
+        s,
+        folder,
+        'the maintenance permission is off for this organization on this computer',
+      );
     const found = this.d.points.find(folder, s.orgId, pointId);
     if ('refusal' in found)
-      return this.refuseRestore(s, folder, found.refusal === 'over_cap' ? W.overCap(bytesText(this.d.points.maxBytes)) : W.noPoint);
+      return this.refuseRestore(
+        s,
+        folder,
+        found.refusal === 'over_cap' ? W.overCap(bytesText(this.d.points.maxBytes)) : W.noPoint,
+      );
     const busy = this.d.busy();
     if (busy) return this.refuseRestore(s, folder, busy);
     const point: RestorePoint = found;
     const done = this.d.withNoWriter(() => this.d.points.restore(point, this.d.excludeOf(point.folder)));
-    if (!done) return this.refuseRestore(s, folder, 'a tool install is writing the tool folders now; try again when it ends');
+    if (!done)
+      return this.refuseRestore(
+        s,
+        folder,
+        'a tool install is writing the tool folders now; try again when it ends',
+      );
     const head = `Tool folder put back under the maintenance permission: ${point.folder}, from ${h12(done.after ?? '') || '(unknown)'} to ${h12(point.hash)} (recorded ${point.at})`;
     if (!done.ok) {
-      this.d.log({ shiftId: s.shiftId, orgId: s.orgId, kind: RESTORE, decision: 'allowed', text: `${head}, result failed: ${done.reason}` });
+      this.d.log({
+        shiftId: s.shiftId,
+        orgId: s.orgId,
+        kind: RESTORE,
+        decision: 'allowed',
+        text: `${head}, result failed: ${done.reason}`,
+      });
       return no(`The folder was not put back: ${done.reason}. It is as it was before.`);
     }
     try {
@@ -132,7 +153,13 @@ export class MaintenanceService {
     });
     return {
       ok: true,
-      result: { folder: point.folder, hash: point.hash, after: done.after, replaced: done.replaced, recorded: point.at },
+      result: {
+        folder: point.folder,
+        hash: point.hash,
+        after: done.after,
+        replaced: done.replaced,
+        recorded: point.at,
+      },
     };
   }
 

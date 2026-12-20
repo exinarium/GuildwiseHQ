@@ -113,7 +113,13 @@ export class RestorePoints {
   }
 
   private hash(folder: string, exclude: readonly string[], manifest: boolean) {
-    return rootTreeHash(folder, { cache: this.cache, budgetBytes: Number.POSITIVE_INFINITY, manifest, exclude, racyMs: 0 });
+    return rootTreeHash(folder, {
+      cache: this.cache,
+      budgetBytes: Number.POSITIVE_INFINITY,
+      manifest,
+      exclude,
+      racyMs: 0,
+    });
   }
 
   /** Records the folder's state before a DevOps run (copying the content not yet kept). */
@@ -245,7 +251,8 @@ export class RestorePoints {
     let manifest: Manifest;
     try {
       const text = readFileSync(this.manifestFile(point.id), 'utf8');
-      if (sha(text) !== point.manifestSha) return { ok: false, point, reason: 'the recorded state was changed outside the runner' };
+      if (sha(text) !== point.manifestSha)
+        return { ok: false, point, reason: 'the recorded state was changed outside the runner' };
       manifest = JSON.parse(text) as Manifest;
     } catch {
       return { ok: false, point, reason: 'the recorded state is missing' };
@@ -268,7 +275,9 @@ export class RestorePoints {
     const keepNames = keep.map((k) => basename(k));
     try {
       mkdirSync(staging, { mode: 0o700 });
-      const entries = Object.entries(manifest).sort(([a], [b]) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+      const entries = Object.entries(manifest).sort(
+        ([a], [b]) => a.split('/').length - b.split('/').length || a.localeCompare(b),
+      );
       for (const [rel, v] of entries) {
         if (keepNames.includes(rel.split('/')[0] as string)) continue;
         const p = join(staging, rel);
@@ -294,20 +303,33 @@ export class RestorePoints {
       }
     } catch (err) {
       rmSync(staging, { recursive: true, force: true });
-      return { ok: false, point, reason: `the recorded tree could not be built: ${err instanceof Error ? err.message : String(err)}` };
+      return {
+        ok: false,
+        point,
+        reason: `the recorded tree could not be built: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
     renameSync(folder, aside);
     renameSync(staging, folder);
     for (const k of keepNames) if (existsSync(join(aside, k))) renameSync(join(aside, k), join(folder, k));
     chmodSync(folder, Number.parseInt(point.rootMode, 8));
-    const after = this.hash(folder, keep.map((k) => join(folder, basename(k))), false);
+    const after = this.hash(
+      folder,
+      keep.map((k) => join(folder, basename(k))),
+      false,
+    );
     const afterHash = after.kind === 'ok' ? after.hash : '';
     if (afterHash !== point.hash) {
       for (const k of keepNames) if (existsSync(join(folder, k))) renameSync(join(folder, k), join(aside, k));
       renameSync(folder, staging);
       renameSync(aside, folder);
       rmSync(staging, { recursive: true, force: true });
-      return { ok: false, point, after: afterHash, reason: 'the folder did not match its recorded state after the restore' };
+      return {
+        ok: false,
+        point,
+        after: afterHash,
+        reason: 'the folder did not match its recorded state after the restore',
+      };
     }
     // the replaced content is kept (in the data dir when on the same filesystem, else beside the folder)
     let replaced = aside;
