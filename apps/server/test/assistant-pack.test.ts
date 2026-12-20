@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ASSISTANT_ONLY_MARK,
   applyOpenSource,
   buildIndexPack,
   buildTopicFiles,
   INDEX_FILE,
   packDrift,
   parseArticle,
+  readArticles,
   TOPICS_DIR,
 } from '../src/assistant/pack-builder.ts';
 import { COST_ANSWER, publicSystemText, SYSTEM_RULES } from '../src/assistant/prompt.ts';
@@ -41,6 +43,24 @@ describe('the assistant knowledge, split by topic', () => {
     expect(all).toMatch(/customization and setup support/i);
     expect(all).not.toMatch(/unlimited plan/i);
     expect(all).not.toContain('from $5');
+  });
+
+  it('sends visitors only to help articles that exist: the facts name in-app articles, assistant-only topics are marked', () => {
+    const index = buildIndexPack();
+    const facts = index.slice(0, index.indexOf('<help_topics>'));
+    const topics = readArticles();
+    const inApp = new Set(topics.filter((t) => t.inApp).map((t) => t.title));
+    const quoted = [...facts.matchAll(/"([^"]+)" help (?:article|topic)/g)].map((m) => m[1]);
+    expect(quoted.length).toBeGreaterThan(0);
+    for (const title of quoted) expect(inApp).toContain(title);
+    const assistantOnly = topics.filter((t) => !t.inApp);
+    expect(assistantOnly.map((t) => t.title)).toContain('Security and safety settings');
+    for (const t of assistantOnly) {
+      expect(facts).not.toContain(`"${t.title}"`);
+      expect(index).toContain(`- ${t.title} ${ASSISTANT_ONLY_MARK}`);
+    }
+    for (const t of topics.filter((x) => x.inApp))
+      expect(index).not.toContain(`- ${t.title} ${ASSISTANT_ONLY_MARK}`);
   });
 
   it('keeps the repository address out of the facts until the source is public', () => {
