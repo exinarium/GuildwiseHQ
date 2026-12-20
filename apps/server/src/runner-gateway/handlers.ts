@@ -91,6 +91,7 @@ import { applyPasskeyCommandResult } from '../commands/passkeys.ts';
 import { applyBranchCheckResult } from '../commands/phases.ts';
 import { applyAppAccessCheckResult } from '../commands/post-as.ts';
 import { applyPostMergeRunProgress, applyPostMergeRunResult } from '../commands/post-merge-suites.ts';
+import { applySuiteJobProgress, applySuiteJobResult } from '../commands/suite-jobs.ts';
 import { applyPrListResult } from '../commands/pr-only.ts';
 import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
@@ -614,6 +615,9 @@ export class RunnerHandlers {
       case 'postmerge.progress':
         await applyPostMergeRunProgress(this.ctx, conn.workstationId, msg);
         return;
+      case 'suite.progress':
+        await applySuiteJobProgress(this.ctx, conn.workstationId, msg);
+        return;
       case 'devops.install.local':
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
@@ -1038,6 +1042,17 @@ export class RunnerHandlers {
     } else if (cmd?.type === 'postmerge.run') {
       // Terminal: the suites of the post-merge unit run are recorded and the waiting run (if any) goes next.
       await applyPostMergeRunResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'suite.run') {
+      // Terminal: the regression suite job ended (done, timed out, not run); an interrupted one is sent again.
+      await applySuiteJobResult(
         this.ctx,
         conn.workstationId,
         msg.commandId,

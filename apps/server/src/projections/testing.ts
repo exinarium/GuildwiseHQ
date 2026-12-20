@@ -329,4 +329,66 @@ export const testingProjectors: Record<string, Projector> = {
       [p.cardId, p.action, JSON.stringify(p.resultRef)],
     );
   },
+
+  SuiteJobQueued: async (tx, e) => {
+    const p = ev<'SuiteJobQueued'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO suite_jobs (id, card_id, project_id, org_id, repo_id, branch, job_timeout_ms, queued_at, event_seq)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
+      [p.jobId, p.cardId, p.projectId, p.orgId, p.repoId, p.branch, p.jobTimeoutMs, p.queuedAt, e.seq.toString()],
+    );
+  },
+  SuiteJobDispatched: async (tx, e) => {
+    const p = ev<'SuiteJobDispatched'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET status='running', workstation_id=$2, command_id=$3, attempt=$4, deadline_at=$5, event_seq=$6
+        WHERE id=$1`,
+      [p.jobId, p.workstationId, p.commandId, p.attempt, p.deadlineAt, e.seq.toString()],
+    );
+    // the tester shift lands where the results are
+    await exec(tx, `UPDATE cards SET home_workstation_id=$2 WHERE id=$1`, [p.cardId, p.workstationId]);
+  },
+  SuiteJobProgress: async (tx, e) => {
+    const p = ev<'SuiteJobProgress'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET progress=$2::jsonb, deadline_at=COALESCE($3, deadline_at),
+          started_at=CASE WHEN $4 = 'started' THEN COALESCE(started_at, $5::timestamptz) ELSE started_at END,
+          event_seq=$6
+        WHERE id=$1 AND status='running'`,
+      [p.jobId, JSON.stringify({ ...p.progress, phase: p.phase, at: p.at }), p.deadlineAt, p.phase, p.at, e.seq.toString()],
+    );
+  },
+  SuiteJobRequeued: async (tx, e) => {
+    const p = ev<'SuiteJobRequeued'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET status='waiting', attempt=$2, reason=$3, command_id=NULL, event_seq=$4 WHERE id=$1`,
+      [p.jobId, p.attempt, p.reason, e.seq.toString()],
+    );
+  },
+  SuiteJobFinished: async (tx, e) => {
+    const p = ev<'SuiteJobFinished'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE suite_jobs SET status=$2, verdict=$3, commit=COALESCE($4, commit), reason=$5, reason_kind=$6,
+          summary=$7::jsonb, failures=$8::jsonb, results_sha256=$9, finished_at=$10, event_seq=$11
+        WHERE id=$1`,
+      [
+        p.jobId,
+        p.status,
+        p.verdict,
+        p.commit,
+        p.reason,
+        p.reasonKind,
+        JSON.stringify(p.summary),
+        JSON.stringify(p.failures),
+        p.resultsSha256,
+        p.at,
+        e.seq.toString(),
+      ],
+    );
+  },
 };

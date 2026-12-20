@@ -34,6 +34,7 @@ import { type ClaimResult, claim } from './claim.ts';
 import { devopsPass } from './devops.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
+import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { regressionLoopPass } from './regression-loop.ts';
 
 /** Events that make a dispatch pass worthwhile (docs/ARCHITECTURE.md section 9.1). */
@@ -280,6 +281,8 @@ export class Dispatcher {
     await this.safely('bootstrap', () => bootstrapPass(this.ctx), undefined);
     // The regression loop files its DevOps requests and reruns before the claims, so they are dispatched in this pass.
     await this.safely('regression-loop', () => regressionLoopPass(this.ctx), undefined);
+    // Every suite card gets its regression suite job (the runner runs the suite, the tester reads the results).
+    await this.safely('suite-jobs', () => suiteJobPass(this.ctx), undefined);
     const made: ClaimResult[] = [];
     const agents = await this.freeAgents();
     // The account each project names for the provider or runtime the agent spends (docs/design/claude-accounts.md, S-A): chosen

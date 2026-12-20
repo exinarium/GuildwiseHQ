@@ -45,6 +45,7 @@ const KEEP_JOBS = 10;
 const DEFAULT_BATCH_TIMEOUT_MIN = 15;
 const BUILD_TIMEOUT_MIN = 30;
 const LIST_TIMEOUT_MIN = 5;
+const PLAYWRIGHT_CONFIGS = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'];
 
 export interface SuiteExecInput {
   key: string;
@@ -459,7 +460,13 @@ export class SuiteJobs {
       reason: prep.ok ? null : mask(prep.problem ?? 'unknown').slice(0, 500),
     });
 
-    const suites = p.suites.length ? p.suites : await this.detectSuites(co.path);
+    // a declared end-to-end suite whose folder holds a Playwright config is batched by project, the rest runs whole
+    const declared = p.suites.map((s): SuiteJobE2eSuite => {
+      if (s.kind !== 'command' || !isSafeRelativeDir(s.cwd)) return s;
+      const f = PLAYWRIGHT_CONFIGS.find((n) => existsSync(join(co.path, s.cwd, n)));
+      return f ? { ...s, kind: 'playwright', playwrightConfig: f } : s;
+    });
+    const suites = declared.length ? declared : await this.detectSuites(co.path);
     if (suites.length === 0) {
       noSuite = true;
       return finish('done', { reason: 'the repository has no end-to-end suite' });
@@ -531,9 +538,8 @@ export class SuiteJobs {
   }
 
   private async detectSuites(checkout: string): Promise<SuiteJobE2eSuite[]> {
-    const cfg = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'];
     for (const dir of ['e2e', 'tests/e2e', '.']) {
-      for (const f of cfg)
+      for (const f of PLAYWRIGHT_CONFIGS)
         if (existsSync(join(checkout, dir, f)))
           return [{ name: 'e2e', cwd: dir, kind: 'playwright', playwrightConfig: f }];
     }
