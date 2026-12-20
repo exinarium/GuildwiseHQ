@@ -165,6 +165,26 @@ describe('Desk attention: classification', () => {
     expect(i.holds).toMatchObject({ action: 'approve_deploy', subject: { kind: 'deploy', id: 'd-1' } });
   });
 
+  it('a CI-blocked item ("<Env> is blocked: CI fails in …") is waiting while open, not FYI', async () => {
+    const id = await createItem({
+      kind: 'alert',
+      subkind: 'ci_blocked',
+      title: 'CIG: UAT is blocked: CI fails in core on 3189bd8',
+      pinned: true,
+      data: { projectId: w.projectId, env: 'uat', runId: 'r-1', repos: [] },
+    });
+    const list = await desk();
+    const i = list.items.find((x: any) => x.id === id);
+    expect(i.attention).toBe('waiting');
+    expect(i.holds).toMatchObject({ action: 'other', label: 'fix CI' });
+    expect(i.markReadable).toBeUndefined();
+    expect(list.counts).toMatchObject({ waiting: 1, fyi: 0 });
+    // the backfill never releases it: it stays waiting until CI passes again and the item is closed
+    await withTx(w.t.app.ctx.pool, (tx) => releaseStaleHolds(tx, { eventSeq: null, source: 'backfill' }));
+    expect((await row(id)).released_at).toBeNull();
+    expect((await item(id)).attention).toBe('waiting');
+  });
+
   it('another approval stays open and waiting after the card it came from is done', async () => {
     const card = await w.card();
     const id = await createItem({ kind: 'approval', subkind: 'taste_rule', cardId: card.id });
