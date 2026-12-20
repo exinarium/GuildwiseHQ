@@ -213,7 +213,6 @@ WHERE c.status = 'queued'
   AND ${E.vault}
   AND ${E.worktree}
   AND ${E.envReady}
-  -- A suite card is held while the runner runs its regression suite job: the tester reads the results after it ended.
   AND NOT EXISTS (SELECT 1 FROM suite_jobs sj WHERE sj.card_id = c.id AND sj.status IN ('waiting','running'))
   AND (p.max_concurrent_shifts IS NULL OR (SELECT count(*) FROM cards pc
         WHERE pc.project_id = c.project_id AND pc.claim_id IS NOT NULL) < p.max_concurrent_shifts)
