@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CiTestFileSchema, CI_TEST_FILES_MAX } from '../testing/test-file-results.ts';
 import { CI_FILE_PATH } from './ci.ts';
 import { DeployVaultRefSchema } from './protocol.ts';
 import { SECRET_NAME } from './recipe.ts';
@@ -60,6 +61,10 @@ export const CiJobResultSchema = z.object({
   secrets: z
     .array(z.object({ name: z.string(), supplied: z.boolean(), reason: z.string().max(200).optional() }))
     .max(20),
+  /** Per-test-file results parsed from the job's step logs (absent on an older runner). Never sent to the browser. */
+  testFiles: z.array(CiTestFileSchema).max(CI_TEST_FILES_MAX).optional(),
+  /** Every Vitest run in the log was read completely (its file lines add up to its summary). */
+  testFilesComplete: z.boolean().optional(),
 });
 export type CiJobResult = z.infer<typeof CiJobResultSchema>;
 

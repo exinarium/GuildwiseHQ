@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ChecklistItemSchema } from '../cards/requirement-checklist.ts';
 import { StoredCompletionAction, TestEvidence } from '../cards/types.ts';
+import { CiComparisonReportSchema } from '../runs/ci-compare.ts';
 import { defineEvent, Id } from './define.ts';
 
 /** Platforms a regression run can target; `both` creates one card per platform. */
@@ -93,6 +94,8 @@ export const testingEvents = [
           line: z.string().max(500),
         })
         .optional(),
+      /** What the failures were compared with in CI (GWP-385): counts, the sandbox-only list and the CI sources. */
+      ciComparison: CiComparisonReportSchema.optional(),
       /** The project runs the regression loop: this failed run is followed (`iteration` 1 = the run a person started). */
       loop: z
         .object({ iteration: z.number().int().positive(), rootCardId: Id, workstationId: Id.optional() })
@@ -112,6 +115,8 @@ export const testingEvents = [
       deskItemId: Id,
       /** The dedupe key of the bug (`test:...` or `title:...`, see `parseSuiteBugs`). Absent on older events. */
       failureKey: z.string().max(300).optional(),
+      /** Which CI case applied when this bug was filed (GWP-385). */
+      ciCase: z.enum(['ci_failed', 'ci_not_run', 'no_ci_result']).optional(),
     }),
   ),
   /**
