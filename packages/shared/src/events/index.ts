@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { agentEvents } from './agent.ts';
+import { apiKeyEvents } from './api-keys.ts';
 import { agentUxEvents } from './agent-ux.ts';
 import { approvalEvents } from './approval.ts';
 import { appIntegrationEvents } from './apps.ts';
@@ -116,6 +117,7 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...costEvents,
   ...providerKeyEvents,
   ...blogEvents,
+  ...apiKeyEvents,
   ...videoEvents,
   ...runEvents,
   ...qaEvents,

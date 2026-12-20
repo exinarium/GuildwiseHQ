@@ -3,6 +3,7 @@ import { agentUxProjectors } from './agent-ux.ts';
 import { agentProjectors } from './agents.ts';
 import { appIntegrationProjectors } from './app-integrations.ts';
 import { backlogProjectors } from './backlog.ts';
+import { apiKeyProjectors } from './api-keys.ts';
 import { blogProjectors } from './blog.ts';
 import { boardProjectors } from './board.ts';
 import { bootstrapProjectors } from './bootstrap.ts';
@@ -89,6 +90,7 @@ const domains: Array<Record<string, Projector>> = [
   platformAuditProjectors,
   platformProjectors,
   blogProjectors,
+  apiKeyProjectors,
   socialPostProjectors,
   videoPostProjectors,
   catalogueProjectors,

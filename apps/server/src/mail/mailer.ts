@@ -148,6 +148,9 @@ export function createMailer(smtpUrl: string, from: string | undefined, opts: Ma
     async send(msg) {
       const kind = msg.kind?.trim() || 'unspecified';
       const recipients = recipientCount(msg.to);
+      // An API key's operator user has no mailbox: nothing is ever sent to its synthetic address.
+      if (recipients > 0 && (msg.to ?? '').split(',').every((a) => a.trim().toLowerCase().endsWith('@operators.invalid')))
+        return;
       if (!base) {
         log.error({ mailKind: kind, recipients }, 'mail not sent: AOM_MAIL_FROM is empty or has no address');
         throw new MailNotSentError('mail not sent: AOM_MAIL_FROM is empty or has no address');
