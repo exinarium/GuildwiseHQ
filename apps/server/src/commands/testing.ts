@@ -3,19 +3,19 @@ import {
   bugDescription,
   type CiComparison,
   ciCaseLine,
-  failureFromSection,
   classifyFailures,
-  renderCiCounts,
-  renderSandboxOnlySection,
-  sandboxOnlyItems,
   DESK_SUBKIND,
   DevOpsAccessSchema,
   e2eOnlyFailure,
   emptyFields,
+  failureFromSection,
   parseSuiteBugs,
   parseTargetLine,
   type RunnerToServerOf,
+  renderCiCounts,
+  renderSandboxOnlySection,
   SUITE_BUGS_MAX,
+  sandboxOnlyItems,
   streamId,
   type TestEnvProblem,
   type TestEvidence,
@@ -28,12 +28,12 @@ import { devopsQueueSentence } from '../dispatcher/devops.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
-import { finalSuiteJobOf } from './suite-jobs.ts';
 import { createDevOpsRequestIn } from './devops.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from './env-questions.ts';
 import { bugJoinEvents } from './phases.ts';
 import { failedRunLoop, greenRunEvents } from './regression-loop.ts';
 import { spawnCardEvent } from './spawn.ts';
+import { finalSuiteJobOf } from './suite-jobs.ts';
 import { testReworkEvents } from './test-rework.ts';
 import { reworkOrEscalateEvents } from './tester-loop.ts';
 
@@ -209,7 +209,8 @@ export async function suiteOutcomeEvents(
         sandboxOnly.push(cmp);
         continue;
       }
-      const ciLine = cmp?.kind === 'file' ? ciCaseLine(cmp.failure.kind === 'e2e' ? e2eCommit : headSha, cmp) : '';
+      const ciLine =
+        cmp?.kind === 'file' ? ciCaseLine(cmp.failure.kind === 'e2e' ? e2eCommit : headSha, cmp) : '';
       const open = await openSuiteBug(tx, card.project_id, b.failureKey, b.titleKey);
       if (open) {
         events.push(
@@ -335,7 +336,11 @@ export async function suiteOutcomeEvents(
       commit: headSha ?? '',
       counts,
       sandboxOnly: items.slice(0, 200),
-      sources: (ciEvidence?.sources ?? []).map((x) => ({ source: x.source, state: x.state, detail: x.detail })),
+      sources: (ciEvidence?.sources ?? []).map((x) => ({
+        source: x.source,
+        state: x.state,
+        detail: x.detail,
+      })),
     };
     const parts = [
       items.length && !filed.length && !seen.length
@@ -354,8 +359,7 @@ export async function suiteOutcomeEvents(
     if (items.length)
       lines.push('', renderCiCounts(counts), '', 'Sandbox only:', ...renderSandboxOnlySection(items));
     else if (ciEvidence) lines.push('', renderCiCounts(counts));
-    if (loopOn && !followed)
-      lines.push('', 'The regression loop stops: there is nothing to fix.');
+    if (loopOn && !followed) lines.push('', 'The regression loop stops: there is nothing to fix.');
     events.push(cardMessage(card, { kind: 'agent', agentId }, 'evidence', lines.join('\n')));
   }
   // after FullSuiteFailed: its loop row must exist before a stop (cap) applies to it

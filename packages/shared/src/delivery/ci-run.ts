@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CiTestFileSchema, CI_TEST_FILES_MAX } from '../testing/test-file-results.ts';
+import { CI_TEST_FILES_MAX, CiTestFileSchema } from '../testing/test-file-results.ts';
 import { CI_FILE_PATH } from './ci.ts';
 import { DeployVaultRefSchema } from './protocol.ts';
 import { SECRET_NAME } from './recipe.ts';

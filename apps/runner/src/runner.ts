@@ -1,4 +1,3 @@
-import { collectHostedForShift } from './ci/hosted-collect.ts';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -224,6 +223,7 @@ import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.t
 import { capture } from './checks/run.ts';
 import { SuiteJobs } from './checks/suite-jobs.ts';
 import { CiExecutor } from './ci/executor.ts';
+import { collectHostedForShift } from './ci/hosted-collect.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
 import {

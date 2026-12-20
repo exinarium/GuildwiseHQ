@@ -16,6 +16,7 @@ import {
 import { rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import type { HostedCiEvidence } from '@aom/shared';
 import {
   type AgentRuntimeSpec,
   ASSISTANT_PACK_GENERATOR_PATH,
@@ -123,7 +124,6 @@ import {
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
-import type { HostedCiEvidence } from '@aom/shared';
 import { RegressionUnits } from '../checks/regression-units.ts';
 import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
 import { handoffConcurrency } from '../checks/schedule.ts';
@@ -6464,7 +6464,10 @@ export class ShiftSupervisor {
         source: 'hosted',
         state: 'unavailable',
         commit: s.startSha!,
-        detail: `GitHub Actions could not be read: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300),
+        detail: `GitHub Actions could not be read: ${err instanceof Error ? err.message : String(err)}`.slice(
+          0,
+          300,
+        ),
         jobs: [],
       }),
     );

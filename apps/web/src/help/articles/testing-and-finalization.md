@@ -98,6 +98,18 @@ Projects that never changed it get these defaults without any step, so their nex
 
 Every regression report has an **Excluded** section that names each part and area that did not run and why: **off in project setting**, **not available on this computer** (for example no Docker or no hosted build) or **covered by CI**. A part that is selected but cannot run here is reported as **not run** with its reason, never as passed. If the Guildwise app on the computer is too old to apply the setting, the report says that every end-to-end area ran.
 
+### Compared with CI {#regression-ci-compare}
+
+Before a regression files a bug card for a failing **unit test file**, the server compares the failure with CI on the **exact same commit** (the commit the unit suites ran at, never a nearby one and never "latest CI"):
+
+- **Two sources.** Guildwise CI results for that commit, and GitHub Actions runs for it (a push or a manual `ci.yml` run, or a pull request run whose base is an ancestor of the commit). The GitHub connection needs the `actions:read` permission; without it, or on another git host, the result is "no CI result" and cards are filed.
+- **Per test file.** CI logs are read for each test file's result. A job that passed without showing that file never suppresses a card.
+- **Sandbox only.** When CI ran the same file on the same commit, it passed and skipped nothing, no card is filed. The failure is listed under **Sandbox only** with a link to the CI run, with counts of filed, sandbox-only and not-filed failures, below the **Excluded** list.
+- **Filed cards say why.** A filed card carries one line: *CI also failed*, *CI does not run this test* (also when CI skipped part of the file) or *no CI result for this commit* (CI still running, never run, or not readable).
+- **Always filed.** End-to-end failures, unit suites that gave no result, and any failure with a missing or ambiguous CI result are filed.
+- **The run stays failed** when only sandbox-only failures remain, and the regression loop does not wait on bug cards that do not exist.
+- Only unit-suite failures can be sandbox only, so this matters only when **Unit suites** is on in What the regression runs. If CI never ran on the commit, start `ci.yml` by hand on it and run the regression again.
+
 ## Unit suites after each merge {#post-merge-units}
 
 A builder's handoff runs only the unit tests related to the card's changes, so a test that breaks somewhere else can slip through. To catch it, every merge into a working branch runs all confirmed unit suites of that repository in full, on the merged commit, on a computer of the project. Each suite runs with its own full command and time limit and its own test database.

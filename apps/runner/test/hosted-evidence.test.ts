@@ -21,7 +21,8 @@ function api(over: {
     async json(path) {
       calls.push(path);
       if (path.includes('/actions/runs?')) return { workflow_runs: over.runs ?? [] };
-      if (path.includes('/jobs')) return { jobs: [{ id: 9, name: 'Server', conclusion: 'success', html_url: 'https://gh/job/9' }] };
+      if (path.includes('/jobs'))
+        return { jobs: [{ id: 9, name: 'Server', conclusion: 'success', html_url: 'https://gh/job/9' }] };
       throw new Error(`unexpected ${path}`);
     },
     async text() {
@@ -65,13 +66,18 @@ describe('collectHostedCiEvidence', () => {
   });
   it('accepts a pull request run only when its base is an ancestor of the commit', async () => {
     const pr = run({ event: 'pull_request', pull_requests: [{ base: { sha: 'b'.repeat(40) } }] });
-    expect((await collectHostedCiEvidence(input(api({ runs: [pr], ancestors: { ['b'.repeat(40)]: true } })))).state).toBe('result');
+    expect(
+      (await collectHostedCiEvidence(input(api({ runs: [pr], ancestors: { ['b'.repeat(40)]: true } }))))
+        .state,
+    ).toBe('result');
     const rejected = await collectHostedCiEvidence(input(api({ runs: [pr] })));
     expect(rejected.state).toBe('none');
     expect(rejected.detail).toContain('tested a merge with');
   });
   it('rejects a pull request run from a fork (no pull_requests)', async () => {
-    const r = await collectHostedCiEvidence(input(api({ runs: [run({ event: 'pull_request', pull_requests: [] })] })));
+    const r = await collectHostedCiEvidence(
+      input(api({ runs: [run({ event: 'pull_request', pull_requests: [] })] })),
+    );
     expect(r.state).toBe('none');
   });
   it('an unreadable log gives an incomplete job, never per-file evidence', async () => {
@@ -79,7 +85,13 @@ describe('collectHostedCiEvidence', () => {
     expect(r.jobs[0]).toMatchObject({ filesComplete: false, files: [] });
   });
   it('an API error is unavailable; a short commit is refused', async () => {
-    const bad: HostedApi = { json: async () => { throw new Error('403'); }, text: async () => '', isAncestor: async () => false };
+    const bad: HostedApi = {
+      json: async () => {
+        throw new Error('403');
+      },
+      text: async () => '',
+      isAncestor: async () => false,
+    };
     expect((await collectHostedCiEvidence(input(bad))).state).toBe('unavailable');
     expect((await collectHostedCiEvidence({ ...input(bad), commit: 'abc1234' })).state).toBe('unavailable');
   });

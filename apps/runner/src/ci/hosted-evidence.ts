@@ -1,9 +1,4 @@
-import {
-  type CiTestFile,
-  FULL_COMMIT_SHA,
-  type HostedCiEvidence,
-  parseTestFileResults,
-} from '@aom/shared';
+import { type CiTestFile, FULL_COMMIT_SHA, type HostedCiEvidence, parseTestFileResults } from '@aom/shared';
 
 /**
  * What GitHub Actions ran on one exact commit (GWP-385), read through the forge by the runner: the workflow runs whose
@@ -66,13 +61,23 @@ export async function collectHostedCiEvidence(i: {
     )) as { workflow_runs?: RunRow[] };
     const exact = (list.workflow_runs ?? []).filter((r) => r.head_sha?.toLowerCase() === commit);
     if (!exact.length)
-      return { source: 'hosted', state: 'none', commit, detail: 'GitHub has no workflow run for this commit', jobs: [] };
+      return {
+        source: 'hosted',
+        state: 'none',
+        commit,
+        detail: 'GitHub has no workflow run for this commit',
+        jobs: [],
+      };
     // the newest run of each workflow
     const newest = new Map<string, RunRow>();
     for (const r of exact) {
       const key = String(r.workflow_id ?? r.name ?? r.id);
       const cur = newest.get(key);
-      if (!cur || (r.created_at ?? '') > (cur.created_at ?? '') || ((r.created_at ?? '') === (cur.created_at ?? '') && r.id > cur.id))
+      if (
+        !cur ||
+        (r.created_at ?? '') > (cur.created_at ?? '') ||
+        ((r.created_at ?? '') === (cur.created_at ?? '') && r.id > cur.id)
+      )
         newest.set(key, r);
     }
     const rejected: string[] = [];
@@ -136,6 +141,9 @@ export async function collectHostedCiEvidence(i: {
     jobs.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { source: 'hosted', state: 'result', commit, jobs: jobs.slice(0, 60) };
   } catch (err) {
-    return unavailable(commit, `GitHub Actions could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    return unavailable(
+      commit,
+      `GitHub Actions could not be read: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 }

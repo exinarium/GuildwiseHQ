@@ -60,7 +60,12 @@ export async function ciEvidenceFor(
       jobs: [],
     });
   else if (guildwise.state === 'none')
-    sources.push({ source: 'guildwise', state: 'none', detail: 'Guildwise CI has not run this commit', jobs: [] });
+    sources.push({
+      source: 'guildwise',
+      state: 'none',
+      detail: 'Guildwise CI has not run this commit',
+      jobs: [],
+    });
   else if (guildwise.state === 'running')
     sources.push({ source: 'guildwise', state: 'pending', detail: 'CI was still running', jobs: [] });
   else {

@@ -122,7 +122,12 @@ export interface SandboxOnlyItem {
   url: string;
 }
 
-const firstLine = (t: string) => t.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 200) ?? '';
+const firstLine = (t: string) =>
+  t
+    .split(/\r?\n/)
+    .find((l) => l.trim())
+    ?.trim()
+    .slice(0, 200) ?? '';
 
 export function sandboxOnlyItems(compared: readonly CiComparison[]): SandboxOnlyItem[] {
   return compared.flatMap((c) =>

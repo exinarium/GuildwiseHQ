@@ -27,7 +27,13 @@ const hosted = (files: unknown[], commit = SHA) => ({
   commit,
   jobs: [{ name: 'Server tests', status: 'passed', url, filesComplete: true, files }],
 });
-const file = (path: string, status = 'passed', failed = 0) => ({ path, status, tests: 4, failed, skipped: 0 });
+const file = (path: string, status = 'passed', failed = 0) => ({
+  path,
+  status,
+  tests: 4,
+  failed,
+  skipped: 0,
+});
 
 /** Runs a regression whose tester fails with `note` at the full commit SHA, and returns the run card. */
 async function failedRun(note: string, hostedCi: unknown) {

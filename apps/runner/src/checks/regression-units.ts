@@ -1,12 +1,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import {
-  type IntegrationSuite,
-  isSafeRelativeDir,
-  parseTestFileResults,
-  resolveTestFile,
-} from '@aom/shared';
+import { type IntegrationSuite, isSafeRelativeDir, parseTestFileResults, resolveTestFile } from '@aom/shared';
 import { workspacePackages } from '../ci/workspace-packages.ts';
 import { readJunit } from '../testing/junit.ts';
 import { stripAnsi } from './attribute.ts';
@@ -155,11 +150,16 @@ export class RegressionUnits {
       // repository-relative paths, by the same rule CI evidence uses (`resolveTestFile`), so they compare by equality
       const out = stripAnsi(c.output);
       const folder = suite.cwd && suite.cwd !== '.' ? suite.cwd.replace(/\/+$/, '') : '';
-      const seen = parseTestFileResults(out, { cwd: folder, packages: workspacePackages(this.i.worktree) }).files;
+      const seen = parseTestFileResults(out, {
+        cwd: folder,
+        packages: workspacePackages(this.i.worktree),
+      }).files;
       run.failing = failingTestFiles(out).map((f) => {
         const resolved = resolveTestFile(f, folder);
         const hit = seen.find(
-          (x) => x.status === 'failed' && (x.path === resolved || x.path.endsWith(`/${f.replace(/^(?:\.\/)+/, '')}`)),
+          (x) =>
+            x.status === 'failed' &&
+            (x.path === resolved || x.path.endsWith(`/${f.replace(/^(?:\.\/)+/, '')}`)),
         );
         return hit?.path ?? resolved ?? f;
       });

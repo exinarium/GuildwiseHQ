@@ -21,7 +21,10 @@ const file = (path: string, status: 'passed' | 'failed' | 'skipped' = 'passed', 
   failed,
   skipped,
 });
-const evidence = (files: ReturnType<typeof file>[], over: Partial<CiEvidence['sources'][0]> = {}): CiEvidence => ({
+const evidence = (
+  files: ReturnType<typeof file>[],
+  over: Partial<CiEvidence['sources'][0]> = {},
+): CiEvidence => ({
   repoId: 'r',
   commit: SHA,
   sources: [
@@ -62,23 +65,36 @@ describe('parseTestFileResults', () => {
     ]);
   });
   it('maps the pnpm recursive prefix to the package folder and strips ANSI', () => {
-    const log = ['packages/shared test:  \u001b[32m✓\u001b[39m test/x.test.ts (2 tests) 3ms', 'Test Files  1 passed (1)'].join('\n');
+    const log = [
+      'packages/shared test:  \u001b[32m✓\u001b[39m test/x.test.ts (2 tests) 3ms',
+      'Test Files  1 passed (1)',
+    ].join('\n');
     expect(parseTestFileResults(log, ctx).files[0]!.path).toBe('packages/shared/test/x.test.ts');
   });
   it('is incomplete when the summary count differs, there is no summary, or the output is unknown', () => {
-    expect(parseTestFileResults(' ✓ a.test.ts (1 test)\n Test Files  2 passed (2)', ctx).complete).toBe(false);
+    expect(parseTestFileResults(' ✓ a.test.ts (1 test)\n Test Files  2 passed (2)', ctx).complete).toBe(
+      false,
+    );
     expect(parseTestFileResults(' ✓ a.test.ts (1 test)', ctx).complete).toBe(false);
     expect(parseTestFileResults('nothing here', ctx)).toEqual({ files: [], complete: false });
   });
   it('rejects paths that leave the repository', () => {
-    const r = parseTestFileResults(' ✓ ../../../x.test.ts (1 test)\n Test Files  1 passed (1)', { ...ctx, cwd: 'a' });
+    const r = parseTestFileResults(' ✓ ../../../x.test.ts (1 test)\n Test Files  1 passed (1)', {
+      ...ctx,
+      cwd: 'a',
+    });
     expect(r.files).toEqual([]);
     expect(r.complete).toBe(false);
     expect(resolveTestFile('/abs/x.test.ts', '')).toBeNull();
     expect(resolveTestFile('./test/x.test.ts', 'apps/server')).toBe('apps/server/test/x.test.ts');
   });
   it('merges one path: failed beats skipped beats passed, sorted by path', () => {
-    const m = mergeTestFiles([file('b.ts'), file('a.ts', 'skipped', 5), file('a.ts', 'failed', 0, 1), file('a.ts')]);
+    const m = mergeTestFiles([
+      file('b.ts'),
+      file('a.ts', 'skipped', 5),
+      file('a.ts', 'failed', 0, 1),
+      file('a.ts'),
+    ]);
     expect(m.map((f) => [f.path, f.status])).toEqual([
       ['a.ts', 'failed'],
       ['b.ts', 'passed'],
@@ -122,7 +138,9 @@ describe('classifyFailures', () => {
   it('evidence for another commit, or a 7 character prefix of the same commit, is never used', () => {
     const ev = evidence([file('x.test.ts')]);
     expect(one(unit('x.test.ts'), { ...ev, commit: OTHER })).toMatchObject({ ciCase: 'no_ci_result' });
-    expect(one(unit('x.test.ts'), { ...ev, commit: SHA.slice(0, 7) }, SHA)).toMatchObject({ ciCase: 'no_ci_result' });
+    expect(one(unit('x.test.ts'), { ...ev, commit: SHA.slice(0, 7) }, SHA)).toMatchObject({
+      ciCase: 'no_ci_result',
+    });
     expect(one(unit('x.test.ts'), ev, SHA.slice(0, 7))).toMatchObject({ ciCase: 'no_ci_result' });
     expect(one(unit('x.test.ts'), ev, null)).toMatchObject({ ciCase: 'no_ci_result' });
   });

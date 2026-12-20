@@ -127,8 +127,7 @@ export function parseTestFileResults(
       continue;
     }
     const tests = Number(m[3]);
-    const count = (name: string) =>
-      Number(new RegExp(`(\\d+) ${name}`).exec(m[4] ?? '')?.[1] ?? 0);
+    const count = (name: string) => Number(new RegExp(`(\\d+) ${name}`).exec(m[4] ?? '')?.[1] ?? 0);
     const failed = count('failed');
     const skipped = count('skipped');
     const sym = m[1]!;
