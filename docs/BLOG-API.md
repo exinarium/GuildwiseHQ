@@ -579,7 +579,10 @@ usual 1, 5 and 30 minutes inside the 6-hour window, and gives up after 4 attempt
 rate-limit and 5xx handling are unchanged and any other refusal (invalid media included) is final. Publishing is still reached only
 after the container is `FINISHED`, so nothing is posted twice. When Meta could not fetch the video from the signed address (subcodes
 2207052, 2207003 or 2207020, or "could not be fetched" / a download that failed or timed out, on the upload answer or as a container
-`ERROR`) the code is `ig_fetch_failed`: it is retried the same way, with a new container and a new address, up to 4 attempts. Any
+`ERROR`) the code is `ig_fetch_failed`: it is retried the same way, with a new container and a new address, up to 4 attempts. When that
+happens after the signed address has expired (about 15 minutes) the code is `ig_link_expired` (diagnosis `errorType` `link_expired`), retried
+the same way and never marked as published. A container `ERROR` also stores the subcode found in Meta's status text (for example 2207026)
+as the diagnosis `errorCode`. A container left by the earlier resumable route is dropped and never polled. Any
 other container `ERROR` is Meta refusing the file and is handled like `ProcessingFailedError` below (code `ig_container_error`);
 `EXPIRED` (not published within 24 hours) stays final.
 
@@ -628,19 +631,16 @@ revokes its token. Links typed into an X or TikTok caption are removed. A video 
   is available at Standard Access for a Page you own without app review.
 - *Instagram (Reels)*: the id of the Instagram professional account linked to your Page and that **Page's** access token with
   `instagram_basic`, `instagram_content_publish` and `pages_read_engagement` (re-issue the token if it was made without them). It
-  is checked with the Graph API when you connect. Flow: `POST /{ig-user}/media` `media_type=REELS&upload_type=resumable`, then
-  Meta's hosted-file upload: **one** `POST rupload.facebook.com/ig-api-upload/{version}/{container}` with the headers
-  `Authorization: OAuth <token>` and `file_url: <signed address>`, no body and no offset, so Meta fetches the MP4 itself (Instagram
-  does not take the file in chunks: it treats the first chunk as the whole file). Then poll `status_code` until `FINISHED` (about
-  every 10 seconds, then again later), `POST /{ig-user}/media_publish`. The signed address is
+  is checked with the Graph API when you connect. Flow: `POST /{ig-user}/media` with `media_type=REELS` and `video_url=<signed address>` (the standard route: no
+  `upload_type=resumable` and no call to `rupload.facebook.com/ig-api-upload`), so Meta fetches the MP4 itself. Then poll `status_code` until `FINISHED` (about
+  every 10 seconds, then again later; `IN_PROGRESS` is never final, Meta needed about 5 minutes for a 53 s file), then `POST /{ig-user}/media_publish`. The signed address is
   `https://<public origin>/api/public/video-media/s/<postId>/<grant>/<exp>/<sig>/video.mp4`: it serves only that share's file (the
   render, or the strict Reels copy), is valid for about 15 minutes, carries an HMAC signature over the post, the network, a random
   per-issue grant and the expiry (the same `AOM_SECRET_KEY`-derived key as TikTok's link), and answers 403 when the signature is
-  wrong, expired or revoked. The grant is stored on the share (`detail.dest.igMedia`), a new one is issued for every new upload, and
+  wrong, expired or revoked. The grant is stored on the share (`detail.dest.igMedia`), a new one is issued for every new container (and kept while Meta fetches and processes it), and
   it is revoked when the share is sent or fails; a share that is no longer pending serves nothing. Facebook keeps its chunked
-  resumable upload (4 MiB). The choice is recorded in `docs/investigations/GWP-205-instagram-reels-let-meta-fetch-the-video-from-a-si.md`. 100 API-published posts per 24 hours (an earlier figure of 50 is not what the
-  documentation says now). Unverified: Meta documents `upload_type=resumable` under "Facebook Login for Business"; it is used with
-  a Page token here and the first real post will show whether the app type allows it.
+  resumable upload (4 MiB). The choice (and its reversal from `file_url` on `ig-api-upload` to `video_url`, after the resumable route hung in production) is recorded in `docs/investigations/GWP-205-instagram-reels-let-meta-fetch-the-video-from-a-si.md` and `docs/investigations/GWP-395-instagram-reels-publish-through-the-standard-video.md`. 100 API-published posts per 24 hours (an earlier figure of 50 is not what the
+  documentation says now).
 - *X*: the existing OAuth 1.0a keys. Flow: `POST /2/media/upload/initialize` (`media_type video/mp4`, `media_category tweet_video`),
   `/append` in 4 MB multipart segments, `/finalize`, wait for `processing_info`, then `POST /2/tweets` with `media.media_ids`.
   The API reference of the v2 media endpoints (`/2/media/upload` and `/initialize`) lists both an OAuth 2.0 user token with
