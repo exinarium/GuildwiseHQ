@@ -28,9 +28,11 @@ export async function completeDraft(
   owner: AuthSession['user'],
   cardId: string,
   missing: string[],
+  opts: { actor?: Parameters<typeof queueSpecCardTask>[3] } = {},
 ): Promise<{ queued: boolean; text: string; existing?: boolean }> {
+  const actor = opts.actor ?? userActor(owner.id);
   const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [cardId])) as Row;
-  return queueCompletion(ctx, tx, orgId, card, missing, userActor(owner.id));
+  return queueCompletion(ctx, tx, orgId, card, missing, actor);
 }
 
 type Actor = Parameters<typeof queueSpecCardTask>[3];

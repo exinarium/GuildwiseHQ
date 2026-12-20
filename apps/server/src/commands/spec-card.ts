@@ -40,6 +40,7 @@ import { graphsEnabled } from './graph.ts';
 import { needsSplitBaFailedIn, needsSplitRecord } from './needs-split.ts';
 import { boardPriorityScale } from './priority-scale.ts';
 import type { ReportResult } from './shifts.ts';
+import { specReturnCount } from './spec-return.ts';
 import { vaultForProject } from './vaults.ts';
 
 /**
@@ -277,15 +278,19 @@ const completed = (task: Row, status: 'done' | 'failed' | 'fallback' | 'cancelle
  * the CEO's: the alert is not pinned, so the CEO (when it is active and reachable) triages it and the owner sees it only
  * if the CEO cannot decide. Any other card pins the alert for the owner. Appends in `tx`.
  */
-async function needsSpecifyingItem(
+export async function needsSpecifyingItem(
   ctx: Ctx,
   tx: Tx,
   task: Row,
   card: Row,
   why: string,
   scoping = false,
+  returned = false,
 ): Promise<void> {
   const deskItemId = randomUUID();
+  const returnNote = returned
+    ? '\n\nIt came back from planning because it lacked fields the planner needs, and it already went to the BA once.'
+    : '';
   await ctx.store.append(
     [
       {
@@ -299,10 +304,10 @@ async function needsSpecifyingItem(
             title: `${card.ref} ${scoping ? 'needs a repository' : 'needs specifying'}: ${why}`.slice(0, 280),
             body: scoping
               ? `${card.ref} "${card.title}" is still a draft. Nobody could tell which of the project's repositories it touches: ${why}\n\nAdd what is missing to the card and send it to the BA again, set the repository by hand, or cancel it.`
-              : `${card.ref} "${card.title}" is still a draft. ${why}\n\nSpecify it by hand (add the missing text, then Specify), or cancel it.`,
+              : `${card.ref} "${card.title}" is still a draft. ${why}\n\nSpecify it by hand (add the missing text, then Specify), or cancel it.${returnNote}`,
             options: [],
             blocking: false,
-            pinned: !scoping,
+            pinned: !scoping && !returned,
             cardId: card.id,
             projectId: card.project_id,
             affectedCardIds: [card.id],
@@ -675,7 +680,7 @@ export async function applySpecCardReport(
       (scoping
         ? 'the repository could not be worked out from what the card says'
         : 'the BA could not specify the card from what it says');
-    await needsSpecifyingItem(ctx, tx, task, card, why, scoping);
+    await needsSpecifyingItem(ctx, tx, task, card, why, scoping, (await specReturnCount(tx, card.id)) > 0);
     await ctx.store.append([completed(task, 'done', why)], { tx });
     return { accepted: true };
   }
@@ -783,6 +788,7 @@ export async function runSpecCardFallback(ctx: Ctx, tx: Tx, task: Row): Promise<
         ? 'no BA or architect was available to find its repository'
         : 'no BA was available to complete it',
       scoping,
+      (await specReturnCount(tx, card.id)) > 0,
     );
   }
   await ctx.store.append([completed(task, 'fallback', 'no BA was available to complete the card')], { tx });
