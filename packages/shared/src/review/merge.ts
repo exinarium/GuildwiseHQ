@@ -1,4 +1,4 @@
-import type { FindingSeverity } from './findings.ts';
+import type { FindingKind, FindingSeverity } from './findings.ts';
 import type { PrReviewer } from './pr-review.ts';
 
 /**
@@ -25,6 +25,8 @@ export interface MergeInput {
   anchored: boolean;
   title: string;
   body: string;
+  /** What the finding is about; missing means `defect`. */
+  kind?: FindingKind | undefined;
 }
 
 export interface MergedFinding<T extends MergeInput> {
@@ -36,6 +38,20 @@ export interface MergedFinding<T extends MergeInput> {
   reviewers: PrReviewer[];
   /** The highest severity of the canonical row and its duplicates. */
   severity: FindingSeverity;
+  /** The highest-priority kind of the canonical row and its duplicates (defect first; missing means defect). */
+  kind: FindingKind;
+}
+
+const KIND_PRIORITY: Record<FindingKind, number> = { defect: 0, criteria: 1, test: 2, scope: 3, bloat: 4 };
+
+/** The kind a merged group carries: the most important of its rows (a defect stays a defect). */
+export function groupKind(rows: ReadonlyArray<{ kind?: FindingKind | undefined }>): FindingKind {
+  let best: FindingKind = rows[0]?.kind ?? 'defect';
+  for (const r of rows) {
+    const k = r.kind ?? 'defect';
+    if (KIND_PRIORITY[k] < KIND_PRIORITY[best]) best = k;
+  }
+  return best;
 }
 
 const STOP = new Set([
@@ -167,11 +183,18 @@ export function mergeFindings<T extends MergeInput>(
         (x, y) => reviewerRank(x) - reviewerRank(y),
       ),
       severity: WEIGHT[canonical.severity] >= WEIGHT[other.severity] ? canonical.severity : other.severity,
+      kind: groupKind([canonical, other]),
     });
   }
   for (const f of all)
     if (!used.has(f))
-      groups.push({ canonical: f, duplicates: [], reviewers: [f.reviewer], severity: f.severity });
+      groups.push({
+        canonical: f,
+        duplicates: [],
+        reviewers: [f.reviewer],
+        severity: f.severity,
+        kind: f.kind ?? 'defect',
+      });
 
   const position = (g: MergedFinding<T>) => g.canonical.idx / (lengths.get(g.canonical) ?? 1);
   return groups.sort(

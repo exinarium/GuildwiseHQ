@@ -196,6 +196,17 @@ export class PrReviewCommands {
             throw err;
           }
         },
+        intent: async (p) => {
+          // same scope and credentials as `heads`; the benchmark's empty forge env reads as not available
+          const repo = await e.findRepo(p.remoteUrlNormalized);
+          const hit = repo ? forgeForUrl(e.forgeEnv, repo.remoteUrl) : undefined;
+          if (!hit?.forge.changeIntent) return { prBody: { state: 'unavailable' }, issue: null };
+          const got = await hit.forge.changeIntent(hit.repo, String(p.prNumber));
+          return {
+            prBody: got.body.trim() ? { state: 'present', text: got.body } : { state: 'empty' },
+            issue: got.issue,
+          };
+        },
         prepare: (spec, ctx) =>
           prepareReviewerRun(
             {

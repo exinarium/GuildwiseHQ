@@ -463,6 +463,7 @@ export async function applyReplayRunResult(
         line: f.line,
         anchored: f.anchored,
         severity: f.severity,
+        kind: f.kind ?? 'defect',
         title: f.title,
         body: f.body,
         disposition: f.disposition,

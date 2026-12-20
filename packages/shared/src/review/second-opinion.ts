@@ -1,9 +1,5 @@
-import {
-  type FindingKind,
-  REVIEW_FINDING_KINDS,
-  SECOND_OPINION_AREAS,
-  type SecondOpinionArea,
-} from './pr-review.ts';
+import type { FindingKind } from './findings.ts';
+import { REVIEW_FINDING_KINDS, SECOND_OPINION_AREAS, type SecondOpinionArea } from './pr-review.ts';
 import { oneSentence, SECOND_OPINION_REASON } from './summary.ts';
 
 /**

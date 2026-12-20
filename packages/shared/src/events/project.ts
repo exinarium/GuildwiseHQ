@@ -8,7 +8,8 @@ import { LocalTestServicesSchema } from '../projects/test-services.ts';
 import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { ComponentRulesSchema } from '../repo/component-rules.ts';
 import { PostAsAppRefSchema } from '../repo/post-as.ts';
-import { FindingDispositionSchema } from '../review/findings.ts';
+import { ReviewAssessmentSchema } from '../review/assessment.ts';
+import { FindingDispositionSchema, FindingKindSchema } from '../review/findings.ts';
 import { FindingMarkSchema } from '../review/marks.ts';
 import {
   PR_REVIEW_FAILURE_CODES,
@@ -286,6 +287,8 @@ export const projectEvents = [
         .optional(),
       /** Follow-up only: the head reviewed before; `rewritten`: the whole change was reviewed again. */
       followUp: z.object({ sinceSha: z.string(), rewritten: z.boolean() }).optional(),
+      /** Criteria, file roles, leaner note and tests (absent from older runners and older events). */
+      assessment: ReviewAssessmentSchema.optional(),
       at: IsoDate,
     }),
   ),
@@ -471,6 +474,8 @@ export const projectEvents = [
             rank: z.number().int().positive().nullable(),
             mergedInto: Id.nullable(),
             severity: z.enum(['high', 'medium', 'low']),
+            /** The merged group's kind (absent in older events: the finding keeps its own). */
+            kind: FindingKindSchema.optional(),
           }),
         )
         .max(100),

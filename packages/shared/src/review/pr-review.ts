@@ -4,6 +4,8 @@ import { Usage } from '../events/define.ts';
 import { PostAsPlanSchema } from '../repo/post-as.ts';
 import { localParts } from '../reporter/index.ts';
 import { GitRefSchema } from '../safe.ts';
+import { INTENT_LIMITS, ReviewAssessmentSchema, ReviewWorkItemSchema } from './assessment.ts';
+import { FINDING_KINDS, FindingKindSchema } from './findings.ts';
 import { ReviewerRunSpecSchema, ReviewFindingSchema } from './reviewer-run.ts';
 
 /**
@@ -163,9 +165,7 @@ export const ReplayRunBlockSchema = z
 export type ReplayRunBlock = z.infer<typeof ReplayRunBlockSchema>;
 
 /** The kinds of a finding, in the order the summary lists them. */
-export const REVIEW_FINDING_KINDS = ['defect', 'criteria', 'scope', 'bloat', 'test'] as const;
-export const FindingKindSchema = z.enum(REVIEW_FINDING_KINDS);
-export type FindingKind = z.infer<typeof FindingKindSchema>;
+export const REVIEW_FINDING_KINDS = FINDING_KINDS;
 
 /** Why a finding needs a second opinion: a high-risk area, or the reviewer is unsure. */
 export const SECOND_OPINION_AREAS = [
@@ -202,6 +202,27 @@ export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
 /** A reference to an earlier open finding in a follow-up round's prompt. */
 export const EarlierFindingRefSchema = z.string().regex(/^E\d{1,2}$/);
 
+/** The reviewer's answer per acceptance criterion (`C1`, `C2`, … as the prompt numbered them). */
+export const ReviewerCriterionSchema = z.object({
+  id: z.string().min(1).max(8),
+  status: z.enum(['met', 'not_met', 'unclear']),
+  evidence: z.string().max(500).default(''),
+});
+export const ReviewerFileSchema = z.object({
+  path: z.string().min(1).max(500),
+  role: z.enum(['needed', 'supporting', 'unrelated']),
+  reason: z.string().max(200).default(''),
+});
+export const ReviewerLeanerSchema = z.object({
+  note: z.string().max(1000),
+  linesSaved: z.number().int().nonnegative().nullable().default(null),
+});
+export const ReviewerTestSchema = z.object({
+  behaviour: z.string().min(1).max(300),
+  covered: z.boolean(),
+  test: z.string().max(300).default(''),
+});
+
 export const ReviewerOutputSchema = z.object({
   summary: z.string().max(2000),
   findings: z.array(ReviewerFindingSchema).max(50),
@@ -210,6 +231,10 @@ export const ReviewerOutputSchema = z.object({
     .array(z.object({ ref: EarlierFindingRefSchema, note: z.string().max(300) }))
     .max(50)
     .optional(),
+  criteria: z.array(ReviewerCriterionSchema).max(30).optional(),
+  files: z.array(ReviewerFileSchema).max(300).optional(),
+  leaner: ReviewerLeanerSchema.nullable().optional(),
+  tests: z.array(ReviewerTestSchema).max(20).optional(),
 });
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 
@@ -265,10 +290,17 @@ export const PrReviewRunPayloadSchema = z
     postAs: PostAsPlanSchema.optional(),
     /** Follow-up round: only for `pr-review-followup:1` runners. */
     previous: PreviousRoundSchema.optional(),
+    /** The card the pull request was made for; sent only to `pr-review-intent:1` runners (an older runner refuses it). */
+    workItem: ReviewWorkItemSchema.optional(),
+    /** The pull request description, used instead of fetching it (benchmark and offline use only). */
+    prBody: z.string().max(INTENT_LIMITS.prBody).optional(),
   })
   .strict()
   .refine((p) => !p.replay || p.offline === true, { message: 'replay requires offline' });
 export type PrReviewRunPayload = z.infer<typeof PrReviewRunPayloadSchema>;
+
+/** A runner that announces this takes `workItem` and `prBody` in `pr_review.run` and answers with kinds and an assessment. */
+export const PR_REVIEW_INTENT_CAPABILITY = 'pr-review-intent:1';
 
 export const PR_REVIEW_FAILURE_CODES = [
   'model_error',
@@ -296,6 +328,8 @@ export const PrReviewRunResultSchema = z.discriminatedUnion('outcome', [
     /** Added + removed lines of the change; absent when the runner could not count them (the cap is then 5). */
     changedLines: z.number().int().nonnegative().optional(),
     usage: Usage.optional(),
+    /** Criteria, file roles, leaner note and tests; absent from an older runner. */
+    assessment: ReviewAssessmentSchema.optional(),
     /** Follow-up only: earlier findings the new commits fix (mapped from the prompt refs). */
     resolved: z
       .array(z.object({ findingId: z.uuid(), note: z.string().max(300) }))

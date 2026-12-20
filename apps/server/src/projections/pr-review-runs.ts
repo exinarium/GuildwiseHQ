@@ -74,7 +74,7 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE pr_review_runs SET state='completed', finished_at=$2, duration_ms=$3, head_sha=$4, base_sha=$5, summary=$6,
-              changed_lines=$7, findings_cap=$8, held_back_count=$9, resolved=$10::jsonb, follow_up_rewritten=$11
+              changed_lines=$7, findings_cap=$8, held_back_count=$9, assessment=$10::jsonb, resolved=$11::jsonb, follow_up_rewritten=$12
         WHERE id=$1`,
       [
         p.runId,
@@ -86,6 +86,7 @@ export const prReviewRunProjectors: Record<string, Projector> = {
         p.changedLines ?? null,
         p.findingsCap ?? null,
         p.findings.filter((f) => f.disposition === 'held_back').length,
+        p.assessment ? JSON.stringify(p.assessment) : null,
         p.resolved ? JSON.stringify(p.resolved) : null,
         p.followUp ? p.followUp.rewritten : null,
       ],
@@ -202,8 +203,8 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     for (const f of p.findings)
       await exec(
         tx,
-        `UPDATE pr_review_findings SET disposition=$2, rank=$3, merged_into=$4, severity=$5 WHERE id=$1`,
-        [f.findingId, f.disposition, f.rank, f.mergedInto, f.severity],
+        `UPDATE pr_review_findings SET disposition=$2, rank=$3, merged_into=$4, severity=$5, kind=COALESCE($6, kind) WHERE id=$1`,
+        [f.findingId, f.disposition, f.rank, f.mergedInto, f.severity, f.kind ?? null],
       );
     await exec(
       tx,
