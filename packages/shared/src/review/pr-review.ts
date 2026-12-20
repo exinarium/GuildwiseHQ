@@ -534,6 +534,12 @@ export const PrReviewDtoSchema = z.object({
           }),
         )
         .optional(),
+      /** Posted findings of the round that are worth a second look. */
+      secondOpinionCount: z.number().optional(),
+      /** A follow-up round: earlier findings it closed (null before it is posted). */
+      closedCount: z.number().nullable().optional(),
+      /** A follow-up round: the head reviewed before. */
+      followUp: z.object({ sinceSha: z.string() }).nullable().optional(),
     })
     .nullable(),
 });

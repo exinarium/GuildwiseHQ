@@ -74,7 +74,7 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE pr_review_runs SET state='completed', finished_at=$2, duration_ms=$3, head_sha=$4, base_sha=$5, summary=$6,
-              changed_lines=$7, findings_cap=$8, held_back_count=$9
+              changed_lines=$7, findings_cap=$8, held_back_count=$9, resolved=$10::jsonb, follow_up_rewritten=$11
         WHERE id=$1`,
       [
         p.runId,
@@ -86,6 +86,8 @@ export const prReviewRunProjectors: Record<string, Projector> = {
         p.changedLines ?? null,
         p.findingsCap ?? null,
         p.findings.filter((f) => f.disposition === 'held_back').length,
+        p.resolved ? JSON.stringify(p.resolved) : null,
+        p.followUp ? p.followUp.rewritten : null,
       ],
     );
     // a round of one is posted as soon as its run is done (a round of two waits for its merge)
@@ -104,8 +106,9 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     for (const [idx, f] of p.findings.entries()) {
       await exec(
         tx,
-        `INSERT INTO pr_review_findings (id, run_id, pr_review_id, idx, path, line, anchored, severity, title, body, rank, disposition)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        `INSERT INTO pr_review_findings (id, run_id, pr_review_id, idx, path, line, anchored, severity, title, body, rank, disposition,
+                                         kind, second_opinion, second_opinion_area, second_opinion_reason)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          ON CONFLICT (id) DO NOTHING`,
         [
           f.findingId,
@@ -120,9 +123,26 @@ export const prReviewRunProjectors: Record<string, Projector> = {
           f.body,
           f.rank ?? null,
           f.disposition ?? 'posted',
+          f.kind ?? 'defect',
+          f.secondOpinion === true,
+          f.secondOpinion ? (f.secondOpinionArea ?? null) : null,
+          f.secondOpinion ? (f.secondOpinionReason ?? null) : null,
         ],
       );
     }
+  },
+  PrReviewRunUnchanged: async (tx, e) => {
+    const p = (e.event as EventOf<'PrReviewRunUnchanged'>).payload;
+    await exec(
+      tx,
+      `UPDATE pr_review_runs SET state='unchanged', finished_at=$2, duration_ms=$3, head_sha=$4 WHERE id=$1`,
+      [p.runId, p.at, p.durationMs, p.headSha],
+    );
+    await exec(tx, `UPDATE pr_review_rounds SET state='unchanged', finished_at=$2, head_sha=$3 WHERE id=$1`, [
+      p.roundId,
+      p.at,
+      p.headSha,
+    ]);
   },
   PrReviewRunTimedOut: async (tx, e) => {
     const p = (e.event as EventOf<'PrReviewRunTimedOut'>).payload;
@@ -159,10 +179,22 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'PrReviewRoundStarted'>).payload;
     await exec(
       tx,
-      `INSERT INTO pr_review_rounds (id, pr_review_id, project_id, reviewers, trigger, requested_by, workstation_id, state, started_at)
-       VALUES ($1,$2,$3,$4::text[],$5,$6,$7,'running',$8)
+      `INSERT INTO pr_review_rounds (id, pr_review_id, project_id, reviewers, trigger, requested_by, workstation_id, state, started_at,
+                                     follow_up_of_round_id, since_sha)
+       VALUES ($1,$2,$3,$4::text[],$5,$6,$7,'running',$8,$9,$10)
        ON CONFLICT (id) DO NOTHING`,
-      [p.roundId, p.prReviewId, p.projectId, p.reviewers, p.trigger, p.requestedBy, p.workstationId, p.at],
+      [
+        p.roundId,
+        p.prReviewId,
+        p.projectId,
+        p.reviewers,
+        p.trigger,
+        p.requestedBy,
+        p.workstationId,
+        p.at,
+        p.followUpOfRoundId ?? null,
+        p.sinceSha ?? null,
+      ],
     );
   },
   PrReviewRoundMerged: async (tx, e) => {
@@ -215,10 +247,25 @@ export const prReviewRunProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE pr_review_rounds SET state='posted', review_url=$2, posted_at=$3, finished_at=COALESCE(finished_at, $3),
-              end_code=NULL, cause_run_id=NULL
+              end_code=NULL, cause_run_id=NULL, head_sha=COALESCE($4, head_sha),
+              closed_count=CASE WHEN follow_up_of_round_id IS NULL THEN closed_count ELSE $5 END
         WHERE id=$1`,
-      [roundId, p.reviewUrl, p.at],
+      [roundId, p.reviewUrl, p.at, p.headSha ?? null, (p.fixed ?? []).length],
     );
+    for (const c of p.comments ?? [])
+      await exec(tx, `UPDATE pr_review_findings SET comment_id=$2 WHERE id=$1 AND pr_review_id=$3`, [
+        c.findingId,
+        c.commentId,
+        p.prReviewId,
+      ]);
+    // fixed is recorded when the review is posted, even if the mark on the old comment failed: the review lists it
+    for (const f of p.fixed ?? [])
+      await exec(
+        tx,
+        `UPDATE pr_review_findings SET status='fixed', fixed_round_id=$2, fixed_at=$3, fixed_note=$4
+          WHERE id=$1 AND pr_review_id=$5 AND status='open'`,
+        [f.findingId, roundId, p.at, f.note, p.prReviewId],
+      );
     await exec(
       tx,
       `UPDATE pr_reviews SET review_state='reviewed', reviewed_by=$2, reviewed_by_all=$3::text[], reviewed_at=$4, last_run_id=$5 WHERE id=$1`,

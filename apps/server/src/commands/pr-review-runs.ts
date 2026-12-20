@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   applyFindingsCap,
+  type FindingKind,
+  PR_REVIEW_FOLLOWUP_CAPABILITY,
   type FindingDisposition,
   type HeldBackFindingsResponse,
   type MergeInput,
@@ -25,6 +27,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
+import { type AdvisoryFinding, buildAdvisoryPost, repeatsOfEarlier } from '../review/advisory-post.ts';
 import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
 import { reviewerTokenStates } from '../review/reviewer-gate.ts';
@@ -131,6 +134,8 @@ export async function triggerPrReview(
       requestedBy: user.id,
       enforceConcurrency: false,
       expectedPreviousRunId: req.previousRunId,
+      // a reviewed pull request is reviewed again on its new commits only
+      followUp: true,
     });
     if (r.started) {
       target = r.target;
@@ -317,6 +322,9 @@ async function endRound(
 
 interface RoundFinding extends MergeInput {
   runId: string;
+  kind: FindingKind;
+  secondOpinion: boolean;
+  secondOpinionReason: string | null;
 }
 
 /**
@@ -358,7 +366,8 @@ async function mergeAndPostRound(
   for (const run of runs) {
     const list = await rows(
       tx,
-      `SELECT id, idx, path, line, anchored, severity, title, body FROM pr_review_findings WHERE run_id=$1 ORDER BY idx`,
+      `SELECT id, idx, path, line, anchored, severity, title, body, kind, second_opinion, second_opinion_reason
+         FROM pr_review_findings WHERE run_id=$1 ORDER BY idx`,
       [run.id],
     );
     perRun.push(
@@ -373,10 +382,43 @@ async function mergeAndPostRound(
         severity: f.severity as 'high' | 'medium' | 'low',
         title: f.title as string,
         body: f.body as string,
+        kind: ((f.kind as FindingKind | null) ?? 'defect') as FindingKind,
+        secondOpinion: Boolean(f.second_opinion),
+        secondOpinionReason: (f.second_opinion_reason as string | null) ?? null,
       })),
     );
   }
-  const merged = mergeFindings(perRun);
+  // a follow-up round: the earlier open findings of the pull request (other rounds) and what the runs found fixed
+  const followUpOf = (round.follow_up_of_round_id as string | null) ?? null;
+  const earlier = followUpOf
+    ? await rows(
+        tx,
+        `SELECT f.id, f.path, f.line, f.title, f.comment_id FROM pr_review_findings f
+           JOIN pr_review_runs r ON r.id = f.run_id
+          WHERE f.pr_review_id=$1 AND f.posted AND f.status='open' AND f.disposition='posted' AND r.round_id <> $2
+          ORDER BY r.started_at, f.rank NULLS LAST, f.idx`,
+        [prReviewId, roundId],
+      )
+    : [];
+  const earlierList = earlier.map((e) => ({
+    findingId: e.id as string,
+    path: e.path as string,
+    line: e.line === null ? null : Number(e.line),
+    title: e.title as string,
+    commentId: e.comment_id === null || e.comment_id === undefined ? null : Number(e.comment_id),
+  }));
+  const notes = new Map<string, string>();
+  for (const run of runs)
+    for (const r of (run.resolved as Array<{ findingId: string; note: string }> | null) ?? [])
+      if (!notes.has(r.findingId)) notes.set(r.findingId, r.note);
+  const closed = earlierList.filter((e) => notes.has(e.findingId));
+  const stillOpen = earlierList.filter((e) => !notes.has(e.findingId));
+  // a new finding that repeats an earlier open one is never posted again (it is merged into the earlier one)
+  const repeats = repeatsOfEarlier(
+    perRun.flat().map((f) => ({ findingId: f.id, path: f.path, line: f.line, title: f.title })),
+    stillOpen,
+  );
+  const merged = mergeFindings(perRun.map((list) => list.filter((f) => !repeats.has(f.id))));
   const known = runs.map((r) => r.changed_lines).find((v) => v !== null && v !== undefined);
   let changedLines: number | null = known === undefined ? null : Number(known);
   if (changedLines === null && runs.length > 1) {
@@ -411,6 +453,12 @@ async function mergeAndPostRound(
           severity: d.severity,
         })),
       ),
+      ...perRun.flat().flatMap((f) => {
+        const into = repeats.get(f.id);
+        return into
+          ? [{ findingId: f.id, disposition: 'merged' as const, rank: null, mergedInto: into, severity: f.severity }]
+          : [];
+      }),
     ],
     at,
   });
@@ -429,6 +477,54 @@ async function mergeAndPostRound(
     [prReviewId],
   );
   if (!spec) return undefined;
+  const postTo = round.workstation_id as string;
+  const advisory = await one(
+    tx,
+    'SELECT 1 AS x FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY (capabilities)',
+    [postTo, PR_REVIEW_FOLLOWUP_CAPABILITY],
+  );
+  if (advisory) {
+    const post = buildAdvisoryPost(
+      {
+        roundId,
+        summary: first.summary as string,
+        headSha: first.head_sha as string,
+        baseSha: first.base_sha as string,
+      },
+      {
+        projectId,
+        projectRepoId: spec.repo_id as string,
+        remoteUrlNormalized: spec.remote_url_normalized as string,
+        prNumber: Number(spec.change_id),
+        baseRef: spec.base_branch as string,
+      },
+      ordered.map(
+        (o): AdvisoryFinding => ({
+          findingId: o.id,
+          path: o.path,
+          line: o.line,
+          anchored: o.anchored,
+          severity: o.severity,
+          title: o.title,
+          body: o.body,
+          kind: o.kind,
+          secondOpinion: o.secondOpinion,
+          secondOpinionReason: o.secondOpinionReason,
+          disposition: o.disposition,
+        }),
+      ),
+      followUpOf
+        ? {
+            sinceSha: (round.since_sha as string | null) ?? (first.head_sha as string),
+            rewritten: runs.some((r) => r.follow_up_rewritten === true),
+            stillOpen: stillOpen.length,
+            closed: closed.map((c) => ({ ...c, note: notes.get(c.findingId) ?? '' })),
+          }
+        : undefined,
+    );
+    await enqueueReviewPost(tx, first, postTo, post, new Date(now.getTime() + POST_WAIT_MS));
+    return postTo;
+  }
   const post = buildReviewPost(
     {
       runId: roundId,
@@ -455,7 +551,6 @@ async function mergeAndPostRound(
       disposition: o.disposition,
     })),
   );
-  const postTo = round.workstation_id as string;
   await enqueueReviewPost(tx, first, postTo, post, new Date(now.getTime() + POST_WAIT_MS));
   return postTo;
 }
@@ -553,6 +648,16 @@ export async function applyPrReviewRunResult(
       return;
     }
     if (round.state !== 'running') return;
+    if (r.outcome === 'unchanged') {
+      // nothing new to review: no post, and the pull request stays reviewed
+      await emit('PrReviewRunUnchanged', {
+        ...base,
+        roundId: round.id as string,
+        headSha: r.headSha,
+        durationMs: r.durationMs,
+      });
+      return;
+    }
     // the cap is decided here, from the runner's line count (the round decides it again over the merged findings)
     const { cap, ordered } = applyFindingsCap(r.findings, r.changedLines);
     if (r.changedLines === undefined)
@@ -567,6 +672,8 @@ export async function applyPrReviewRunResult(
       durationMs: r.durationMs,
       summary: r.summary,
       findings,
+      ...(r.resolved?.length ? { resolved: r.resolved } : {}),
+      ...(r.followUp ? { followUp: r.followUp } : {}),
     });
     const waiting = await one(
       tx,
@@ -633,6 +740,9 @@ export async function applyPrReviewPostResult(
         reviewer: reviewers[0] ?? first.reviewer,
         reviewUrl: r.reviewUrl,
         postedFindingIds: ids,
+        ...(typeof first.head_sha === 'string' ? { headSha: first.head_sha } : {}),
+        ...(r.comments?.length ? { comments: r.comments.filter((c) => ids.includes(c.findingId)) } : {}),
+        ...(round.follow_up_of_round_id ? { fixed: await fixedOfRound(tx, roundId, prReviewId) } : {}),
         at,
       });
       return;
@@ -664,6 +774,29 @@ export async function applyPrReviewPostResult(
         at,
       });
   });
+}
+
+/** The earlier open findings of the pull request the round's runs found fixed, with the reviewer's note. */
+async function fixedOfRound(
+  tx: Queryable,
+  roundId: string,
+  prReviewId: string,
+): Promise<Array<{ findingId: string; note: string }>> {
+  const runs = await rows(tx, `SELECT resolved FROM pr_review_runs WHERE round_id=$1 ORDER BY reviewer, id`, [
+    roundId,
+  ]);
+  const notes = new Map<string, string>();
+  for (const run of runs)
+    for (const r of (run.resolved as Array<{ findingId: string; note: string }> | null) ?? [])
+      if (!notes.has(r.findingId)) notes.set(r.findingId, r.note.slice(0, 300));
+  if (notes.size === 0) return [];
+  const open = await rows(
+    tx,
+    `SELECT f.id FROM pr_review_findings f JOIN pr_review_runs r ON r.id = f.run_id
+      WHERE f.pr_review_id=$1 AND f.id = ANY($2::uuid[]) AND f.status='open' AND f.posted AND r.round_id <> $3`,
+    [prReviewId, [...notes.keys()], roundId],
+  );
+  return open.slice(0, 50).map((f) => ({ findingId: f.id as string, note: notes.get(f.id as string) ?? '' }));
 }
 
 // ---- backstop --------------------------------------------------------------------------------------------------
@@ -831,7 +964,8 @@ function manualActionOf(l: Record<string, unknown>): PrReviewManualAction {
   return 'refused' in a ? null : a;
 }
 
-const ROUND_STATE: Record<string, 'running' | 'completed' | 'posted' | 'timed_out' | 'failed'> = {
+const ROUND_STATE: Record<string, PrReviewRunState> = {
+  unchanged: 'unchanged',
   running: 'running',
   posting: 'completed',
   posted: 'posted',
@@ -856,6 +990,9 @@ export async function listPrReviews(
             nt.state AS notice_state, nt.posted_at AS notice_posted_at, nt.review_url AS notice_url, nt.error AS notice_error,
             rd.id AS round_id, rd.state AS round_state, rd.started_at, rd.finished_at, rd.end_code, rd.review_url,
             rd.trigger, rd.rerun_of_round_id, prev.started_at AS rerun_of_started_at, rd.held_back_count, rd.findings_cap, rd.changed_lines, rd.merged_count, rd.reviewers,
+            rd.follow_up_of_round_id, rd.since_sha, rd.closed_count,
+            (SELECT count(*)::int FROM pr_review_findings f JOIN pr_review_runs x ON x.id = f.run_id
+              WHERE x.round_id = rd.id AND f.posted AND f.second_opinion) AS second_opinion_count,
             (SELECT max(x.duration_ms) FROM pr_review_runs x WHERE x.round_id = rd.id) AS duration_ms,
             (SELECT max(x.timeout_ms) FROM pr_review_runs x WHERE x.round_id = rd.id) AS timeout_ms,
             (SELECT x.error FROM pr_review_runs x WHERE x.round_id = rd.id AND x.error IS NOT NULL
@@ -1012,6 +1149,9 @@ export async function listPrReviews(
             runCount: ((l.reviewers as string[] | null) ?? []).length || runs.length,
             mergedCount: hide ? null : Number(l.merged_count ?? 0),
             runs,
+            secondOpinionCount: Number(l.second_opinion_count ?? 0),
+            closedCount: l.closed_count === null || l.closed_count === undefined ? null : Number(l.closed_count),
+            followUp: l.follow_up_of_round_id ? { sinceSha: (l.since_sha as string | null) ?? '' } : null,
           }
         : null,
     };
@@ -1041,7 +1181,7 @@ export async function heldBackFindings(
     : [{ id: latest.id }];
   const list = await rows(
     db,
-    `SELECT id, rank, severity, path, line, title, body FROM pr_review_findings
+    `SELECT id, rank, severity, path, line, title, body, kind, second_opinion, second_opinion_reason FROM pr_review_findings
       WHERE run_id = ANY($1::uuid[]) AND disposition='held_back' ORDER BY rank NULLS LAST, idx`,
     [runs.map((r) => r.id as string)],
   );
@@ -1055,6 +1195,9 @@ export async function heldBackFindings(
       line: f.line === null ? null : Number(f.line),
       title: f.title as string,
       body: f.body as string,
+      kind: ((f.kind as FindingKind | null) ?? 'defect') as FindingKind,
+      secondOpinion: Boolean(f.second_opinion),
+      secondOpinionReason: (f.second_opinion_reason as string | null) ?? null,
     })),
   };
 }

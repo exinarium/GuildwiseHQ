@@ -77,7 +77,19 @@ export function titleSimilarity(a: string, b: string): number {
 }
 
 export function isDuplicate(a: MergeInput, b: MergeInput): boolean {
-  if (a.reviewer === b.reviewer || normPath(a.path) !== normPath(b.path)) return false;
+  if (a.reviewer === b.reviewer) return false;
+  return sameFinding(a, b);
+}
+
+/**
+ * The same file and the same point: the same line, a near line with a similar title, or both about the file with a
+ * similar title. Reviewer-agnostic: also tells a new finding that repeats an earlier open one.
+ */
+export function sameFinding(
+  a: Pick<MergeInput, 'path' | 'line' | 'title'>,
+  b: Pick<MergeInput, 'path' | 'line' | 'title'>,
+): boolean {
+  if (normPath(a.path) !== normPath(b.path)) return false;
   if (a.line !== null && b.line !== null) {
     if (a.line === b.line) return true;
     return (
