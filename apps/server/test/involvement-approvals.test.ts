@@ -490,3 +490,130 @@ describe('the owner-reserved items reach the owner at every level and switch com
     }
   }
 });
+
+describe('a held item that waits for an answer is not closed by triage', () => {
+  const status = async (id: string) =>
+    (await q(`SELECT status, triage FROM desk_items WHERE id=$1`, [id]))[0] as {
+      status: string;
+      triage: string;
+    };
+  const plain = async (subkind: string, kind: string, blocking: boolean) => {
+    const id = randomUUID();
+    const owner = (await q('SELECT owner_user_id FROM organizations WHERE id=$1', [org]))[0]!
+      .owner_user_id as string;
+    await w.t.app.ctx.store.append([
+      {
+        streamId: streamId.desk(id),
+        event: {
+          type: 'DeskItemCreated',
+          payload: {
+            deskItemId: id,
+            kind: kind as 'alert',
+            subkind,
+            title: `Item ${subkind}`,
+            body: '',
+            options: [],
+            blocking,
+            pinned: false,
+            affectedCardIds: [],
+            askedBy: { kind: 'system' },
+            addresseeUserId: owner,
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(org),
+      },
+    ]);
+    return { id, ...(await status(id)) };
+  };
+  const question = async (subkind: string, blocking: boolean) => {
+    const id = randomUUID();
+    const owner = (await q('SELECT owner_user_id FROM organizations WHERE id=$1', [org]))[0]!
+      .owner_user_id as string;
+    await w.t.app.ctx.store.append([
+      {
+        streamId: streamId.desk(id),
+        event: {
+          type: 'QuestionRaised',
+          payload: {
+            deskItemId: id,
+            projectId: w.projectId,
+            askedBy: { kind: 'system' },
+            doing: 'A card is waiting for approval.',
+            question: 'Approve the card',
+            options: [],
+            blocking,
+            routedTo: 'manager',
+            dedupLedgerIds: [],
+            affectedCardIds: [],
+            pinned: false,
+            subkind,
+            addresseeUserId: owner,
+            ...(subkind === 'approval_step' ? { data: { stageId: 'approval' } } : {}),
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: { orgId: org, projectId: w.projectId, audience: 'project' },
+      },
+    ]);
+    return { id, ...(await status(id)) };
+  };
+
+  for (const level of ['check_ins', 'hands_off'] as const) {
+    it(`${level}: a held blocking stop-loss question is not dismissed or merged`, async () => {
+      await set(involvementPreset(level));
+      const item = await question('stop_loss', true);
+      const other = await plain('ci_blocked', 'alert', false);
+      expect(item.triage).toBe('pending');
+      const dismissed = await act(r, shiftId, 'triage', { item: item.id, do: 'dismiss' });
+      expect(JSON.stringify(dismissed)).toMatch(/answer it/);
+      const merged = await act(r, shiftId, 'triage', { item: item.id, do: 'merge', into: other.id });
+      expect(JSON.stringify(merged)).toMatch(/answer it/);
+      expect(await status(item.id)).toMatchObject({ status: 'open', triage: 'pending' });
+    });
+
+    it(`${level}: a held DevOps approval is not dismissed; approve-devops decides it`, async () => {
+      await set(involvementPreset(level));
+      const item = await raise('devops', {
+        kind: 'approval',
+        data: { devopsRequestId: randomUUID(), destructive: false },
+      });
+      expect(item.triage).toBe('pending');
+      const res = await act(r, shiftId, 'triage', { item: item.id, do: 'dismiss' });
+      expect(JSON.stringify(res)).toMatch(/approve-devops/);
+      expect(await status(item.id)).toMatchObject({ status: 'open', triage: 'pending' });
+    });
+
+    it(`${level}: a held approval step is neither dismissed nor answered; approve-step decides it`, async () => {
+      await set(involvementPreset(level));
+      const item = await question('approval_step', false);
+      expect(item.triage).toBe('pending');
+      const dismissed = await act(r, shiftId, 'triage', { item: item.id, do: 'dismiss' });
+      expect(JSON.stringify(dismissed)).toMatch(/approve-step/);
+      const answered = await act(r, shiftId, 'answer', { item: item.id, text: 'approved' });
+      expect(JSON.stringify(answered)).toMatch(/approve-step/);
+      expect(await status(item.id)).toMatchObject({ status: 'open', triage: 'pending' });
+    });
+  }
+
+  it('a held alert that blocks a card is acknowledged with resolve-notice, which releases it', async () => {
+    await set(involvementPreset('hands_off'));
+    const item = await plain('ci_blocked', 'alert', true);
+    expect(item.triage).toBe('pending');
+    const dismissed = await act(r, shiftId, 'triage', { item: item.id, do: 'dismiss' });
+    expect(JSON.stringify(dismissed)).toMatch(/resolve-notice/);
+    expect((await status(item.id)).status).toBe('open');
+    const res = await act(r, shiftId, 'resolve-notice', { item: item.id, note: 'fixed on main' });
+    expect(res.ok, JSON.stringify(res)).toBe(true);
+    expect((await status(item.id)).status).toBe('answered');
+  });
+
+  it('a held alert that blocks nothing is still dismissed by triage', async () => {
+    await set(involvementPreset('hands_off'));
+    const item = await plain('flaky_suite', 'alert', false);
+    expect(item.triage).toBe('pending');
+    const res = await act(r, shiftId, 'triage', { item: item.id, do: 'dismiss', note: 'known flake' });
+    expect(res.ok, JSON.stringify(res)).toBe(true);
+    expect((await status(item.id)).status).toBe('dismissed');
+  });
+});

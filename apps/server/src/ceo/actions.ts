@@ -132,6 +132,12 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.kind !== 'question' && item.kind !== 'escalation')
       return { ...base, refuse: 'approvals and alerts are resolved, not answered' };
+    // An approval step is decided with the step's own action, which also closes the step on the card.
+    if (item.subkind === DESK_SUBKIND.approvalStep)
+      return {
+        ...base,
+        refuse: 'an approval step is not answered: decide it with approve-step (approve or send back)',
+      };
     if (p.option && !(item.options as Array<{ id: string }>).some((o) => o.id === p.option))
       return { ...base, refuse: `option ${p.option} is not one of the item's options` };
     // An environment problem is the owner's: only they say it is fixed or send it to DevOps.
@@ -325,6 +331,26 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
 
 // ------------------------------------------------------------------------------------- triage and notices
 
+/**
+ * Why a held item may not be dismissed or merged by the CEO, or undefined when it may. Only an alert that blocks no card
+ * is closed by triage; anything else is closed by the action that performs it, else the card stays blocked, the approval
+ * step stays open or the computer keeps waiting while the item is gone from every desk.
+ */
+export async function heldTriageRefusal(tx: Queryable, item: Row): Promise<string | undefined> {
+  if (item.kind === 'approval')
+    return item.subkind === 'devops'
+      ? 'a DevOps approval is not dismissed: decide it with approve-devops (approve or deny)'
+      : 'an approval is not dismissed: it needs a decision, not triage';
+  if (item.subkind === DESK_SUBKIND.approvalStep)
+    return 'an approval step is not dismissed: decide it with approve-step (approve or send back)';
+  if (item.kind !== 'alert')
+    return `a ${item.kind} is not dismissed: answer it (answer, with an option or a text) so the work it holds goes on`;
+  const blocksCard = await one(tx, 'SELECT 1 FROM card_blockers WHERE desk_item_id=$1 LIMIT 1', [item.id]);
+  if (item.blocking || blocksCard)
+    return 'this alert blocks a card: acknowledge it with resolve-notice, which releases the card, instead of dismissing it';
+  return undefined;
+}
+
 const TriageP = z.object({
   item: z.uuid(),
   do: z.enum(['dismiss', 'annotate', 'merge']),
@@ -348,9 +374,14 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
-    // An item held for the involvement level may be a blocking or pinned alert (a CI block, a conflict): Ada decides it.
     const heldForAda = !!item.held_for && item.triage === 'pending';
-    if (p.do !== 'annotate' && !heldForAda && (item.kind !== 'alert' || item.blocking || item.pinned))
+    if (p.do !== 'annotate' && heldForAda) {
+      // A held item that waits for an answer is closed by the action that performs it (it unblocks the card, closes the
+      // approval step or answers the computer): dismissing or merging it would leave the card or the request waiting with
+      // nobody to answer it.
+      const why = await heldTriageRefusal(tx, item);
+      if (why) return { ...base, refuse: why };
+    } else if (p.do !== 'annotate' && (item.kind !== 'alert' || item.blocking || item.pinned))
       return { ...base, refuse: 'only plain alerts can be dismissed or merged; this one needs the owner' };
     if (p.do === 'merge') {
       if (item.triage !== 'pending') return { ...base, refuse: 'only held items can be merged' };
