@@ -172,6 +172,8 @@ import {
 import {
   type HygieneContainers,
   type KeptContainer,
+  type MaintenanceSweep,
+  maintenanceContainerSweep,
   type RunEnvStates,
   requestContainers,
   scanContainers,
@@ -201,6 +203,15 @@ import {
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
+import {
+  ciRerunTarget,
+  ciRerunTargetText,
+  MAINTENANCE_CI_OFF,
+  MAINTENANCE_CONTAINERS_OFF,
+  MAINTENANCE_DEVOPS_ONLY,
+  maintenanceRemovalText,
+  maintenanceSweepLine,
+} from '../devops/maintenance-actions.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -323,6 +334,8 @@ import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import type { MaintenanceKind } from '../policy/maintenance.ts';
+import { maintenanceActionEntry } from '../policy/maintenance-log.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import { preparePublication } from '../research/publish.ts';
@@ -536,6 +549,12 @@ export interface SupervisorDeps {
   dockerGate?: () => { upstream: string; instance: string; containerEgress: boolean } | null;
   /** GWP-183: DevOps requests held for a local yes here (hygiene leaves their containers alone). */
   heldRequestIds?: () => string[];
+  /** The maintenance permission check (re-reads the policy on every call). Absent: never allowed. */
+  maintenanceAllowed?: (orgId: string, kind: string) => boolean;
+  /** Why a maintenance action is refused (null: allowed). Absent: treated as refused. */
+  maintenanceRefusal?: (orgId: string, kind: string) => string | null;
+  /** Whether this pairing's server stores maintenance log entries (MAINTENANCE_FEATURE). */
+  serverTakesMaintenance?: () => boolean;
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
   dockerUnavailable?: () => string | null;
   /** Rework 1 (REVIEW S3): the deploy target hosts this computer deployed to (the outer box may reach them). */
@@ -1096,6 +1115,18 @@ export class ShiftSupervisor {
     const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
     for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
     return active;
+  }
+
+  /** DevOps requests worked by a shift running here right now (NOT the held ones): the maintenance sweep never touches them. */
+  inUseRequestIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const a of this.active.values()) if (a.msg.devops?.requestId) ids.add(a.msg.devops.requestId);
+    return ids;
+  }
+
+  /** The shifts running here right now. */
+  runningShiftIds(): Set<string> {
+    return new Set([...this.active.values()].map((a) => a.msg.shiftId));
   }
 
   activeShifts(): Array<{ shiftId: string; cardId?: string; agentId: string; startedAt: string }> {
@@ -3492,6 +3523,12 @@ export class ShiftSupervisor {
             ok: false,
             error: `\`${req.method}\` is not available in a read-only scan`,
           } as IpcRpcResponse;
+        // The maintenance permission's verbs are answered by the runner, which checks the permission first (also in the
+        // box: the runner, not the session, decides what is removed or run). The scope query is the runner's own.
+        if (req.method === 'maintenance.containers') return this.maintenanceContainersRpc(s, req.params);
+        if (req.method === 'maintenance.ci_rerun') return this.maintenanceCiRerunRpc(s, req.params);
+        if (req.method === 'maintenance.container_scope')
+          return { ok: false, error: 'only the runner asks this' } as IpcRpcResponse;
         // quiet-approvals [B1]: inside the box only builder-equivalent verbs, beside T3's scan allowlist (fail closed)
         if (s.devopsMode === 'box') {
           if (!insideBoxRpc(req.method))
@@ -4408,10 +4445,24 @@ export class ShiftSupervisor {
         signOff: (url: string) => signOffFor(msg.postAs, url),
         ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
       });
-      const containers = await this.hygieneContainers(msg.shiftId);
+      const routine = await this.hygieneContainers(msg.shiftId);
+      // the maintenance permission (grant on for this shift's organization): the leftover test containers too
+      let containers = routine;
+      let maintenanceLine = '';
+      const org = msg.orgId;
+      if (routine && !routine.skipped && org && this.maintenanceOn(org, 'test.container.cleanup')) {
+        const swept = await this.maintenanceSweep(msg.shiftId, org, false);
+        if (swept) {
+          containers = {
+            ...routine,
+            maintenance: { removed: swept.removed, ...(swept.refused ? { refused: swept.refused } : {}) },
+          };
+          maintenanceLine = `\n${maintenanceSweepLine(swept)}`;
+        }
+      }
       const withContainers = containers ? { ...run.report, containers } : run.report;
       summary = containers
-        ? `${run.summary}\nContainers: removed ${containers.removed.length}, ${containers.findings.length} listed on the Desk${containers.skipped ? ` (${containers.skipped})` : ''}.`
+        ? `${run.summary}\nContainers: removed ${containers.removed.length}, ${containers.findings.length} listed on the Desk${containers.skipped ? ` (${containers.skipped})` : ''}.${maintenanceLine}`
         : run.summary;
       report = {
         kind: 'outcome',
@@ -4490,6 +4541,169 @@ export class ShiftSupervisor {
         findings: [],
       };
     }
+  }
+
+  /** The maintenance permission for this organization and action, read again on every call (absent deps: off). */
+  private maintenanceOn(orgId: string, kind: MaintenanceKind): boolean {
+    try {
+      return this.deps.maintenanceAllowed?.(orgId, kind) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * One action done (or refused) under the maintenance permission: the workstation's local DevOps log, and the server's
+   * (workstation and organization view) when it stores maintenance entries. Never through `recordDevopsAudit`, which drops
+   * maintenance entries on purpose.
+   */
+  recordMaintenance(a: {
+    orgId: string;
+    kind: MaintenanceKind;
+    sessionRef: string;
+    decision: 'allowed' | 'refused';
+    command: string;
+  }): void {
+    const entry = maintenanceActionEntry({ ...a, command: redactCommand(a.command) });
+    try {
+      const file = join(this.deps.paths.logs, 'devops-audit.jsonl');
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    } catch {
+      // the server copy below is still sent
+    }
+    if (this.deps.serverTakesMaintenance?.() === true)
+      void this.deps.transport.send('devops.audit', { entries: [entry] });
+  }
+
+  /**
+   * The leftover test containers of one organization under the maintenance permission (`test.container.cleanup`). The
+   * caller checked the permission; the sweep asks again before each removal. Each removal goes into the DevOps log.
+   */
+  private async maintenanceSweep(shiftId: string, orgId: string, dryRun: boolean): Promise<MaintenanceSweep> {
+    const gate = this.deps.dockerGate?.();
+    if (!gate)
+      return {
+        removed: [],
+        kept: [],
+        refused: this.deps.dockerUnavailable?.() ?? 'Docker is not available on this computer',
+      };
+    const runEnvs = this.deps.runs?.hygieneRunEnvs(gate.instance);
+    const swept = await maintenanceContainerSweep(dockerApi(gate.upstream), {
+      instance: gate.instance,
+      now: Date.now,
+      log: this.log,
+      orgId,
+      inUseRequestIds: this.inUseRequestIds(),
+      runningShiftIds: this.runningShiftIds(),
+      runOwnedPorts: new Set(this.deps.runs?.ownedPorts() ?? []),
+      ...(runEnvs ? { runEnvs: { envOf: runEnvs.envOf, liveEnvIds: runEnvs.liveEnvIds } } : {}),
+      scope: async (requestIds, envIds) => {
+        const r = await this.deps.rpc(shiftId, 'maintenance.container_scope', { requestIds, envIds });
+        if (!r.ok) throw new Error(r.error ?? 'maintenance.container_scope failed');
+        const res = (r.result ?? {}) as { requests?: unknown; envs?: unknown };
+        const ids = (v: unknown) =>
+          Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+        return { requests: ids(res.requests), envs: ids(res.envs) };
+      },
+      allowed: () => this.maintenanceOn(orgId, 'test.container.cleanup'),
+      ...(dryRun ? { dryRun: true } : {}),
+    });
+    if (!dryRun)
+      for (const r of swept.removed)
+        this.recordMaintenance({
+          orgId,
+          kind: 'test.container.cleanup',
+          sessionRef: shiftId,
+          decision: 'allowed',
+          command: maintenanceRemovalText(r),
+        });
+    return swept;
+  }
+
+  /** `aom maintenance containers [--dry-run]` from a DevOps request shift. */
+  private async maintenanceContainersRpc(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
+    const org = s.msg.orgId;
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true || !org)
+      return { ok: false, error: MAINTENANCE_DEVOPS_ONLY };
+    const dryRun = params.dryRun === true;
+    if (!this.maintenanceOn(org, 'test.container.cleanup')) {
+      if (!dryRun)
+        this.recordMaintenance({
+          orgId: org,
+          kind: 'test.container.cleanup',
+          sessionRef: s.msg.shiftId,
+          decision: 'refused',
+          command: `remove leftover test containers: ${this.deps.maintenanceRefusal?.(org, 'test.container.cleanup') ?? 'the maintenance permission is off'}`,
+        });
+      return { ok: false, error: MAINTENANCE_CONTAINERS_OFF };
+    }
+    const swept = await this.maintenanceSweep(s.msg.shiftId, org, dryRun);
+    return {
+      ok: true,
+      result: {
+        message: maintenanceSweepLine(swept, dryRun),
+        removed: swept.removed.map((r) => ({
+          name: r.name,
+          image: r.image,
+          ageDays: r.ageDays,
+          ok: r.ok,
+          ...(r.error ? { error: r.error } : {}),
+        })),
+        kept: swept.kept.slice(0, 50),
+        ...(swept.refused ? { refused: swept.refused } : {}),
+        ...(dryRun ? { dryRun: true } : {}),
+      },
+    };
+  }
+
+  /**
+   * `aom maintenance ci-rerun` from a DevOps request shift: the permission first (off: refused, nothing sent), then the
+   * server re-runs the CI checks through its normal CI path. The server writes the request and the result to the DevOps
+   * log; the runner keeps its local line.
+   */
+  private async maintenanceCiRerunRpc(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
+    const org = s.msg.orgId;
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true || !org)
+      return { ok: false, error: MAINTENANCE_DEVOPS_ONLY };
+    const target = ciRerunTarget(params);
+    if ('error' in target) return { ok: false, error: target.error };
+    const what = `CI re-run of ${ciRerunTargetText(target)}`;
+    if (!this.maintenanceOn(org, 'ci.rerun')) {
+      this.recordMaintenance({
+        orgId: org,
+        kind: 'ci.rerun',
+        sessionRef: s.msg.shiftId,
+        decision: 'refused',
+        command: `${what}: ${this.deps.maintenanceRefusal?.(org, 'ci.rerun') ?? 'the maintenance permission is off'}`,
+      });
+      return { ok: false, error: MAINTENANCE_CI_OFF };
+    }
+    const { kind: _kind, ...rest } = target;
+    const r = await this.deps.rpc(s.msg.shiftId, 'maintenance.ci_rerun', { target: target.kind, ...rest });
+    const message = r.ok
+      ? String((r.result as { message?: unknown } | undefined)?.message ?? `${what}: requested`)
+      : `${what}: ${r.error ?? 'refused'}`;
+    // local line only: the server writes its own entry of the request (one record there)
+    const entry = maintenanceActionEntry({
+      orgId: org,
+      kind: 'ci.rerun',
+      sessionRef: s.msg.shiftId,
+      decision: r.ok ? 'allowed' : 'refused',
+      command: redactCommand(message),
+    });
+    try {
+      const file = join(this.deps.paths.logs, 'devops-audit.jsonl');
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    } catch {}
+    return r;
   }
 
   /**

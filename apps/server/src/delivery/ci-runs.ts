@@ -356,6 +356,13 @@ async function finishRun(
       scope: projectScope(run.org_id, run.project_id),
     },
   ]);
+  if (run.requested_via) {
+    // imported here: the maintenance re-run builds on this module
+    const { logMaintenanceCiFinish } = await import('./ci-maintenance.ts');
+    await logMaintenanceCiFinish(ctx.pool, run, f).catch((err) =>
+      ctx.log.warn({ err }, 'writing the maintenance CI result to the DevOps log failed'),
+    );
+  }
   await onCiRunFinished(ctx, run.project_id).catch((err) =>
     ctx.log.warn({ err }, 'CI run finished hook failed'),
   );

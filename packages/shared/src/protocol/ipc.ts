@@ -329,6 +329,13 @@ export const RpcMethodSchema = z.enum([
   'hygiene.request_states',
   /** Hygiene (GWP-277): the state and card of run environments (by id, or by their DevOps request) of this workstation. */
   'hygiene.run_envs',
+  /**
+   * The maintenance permission: `aom maintenance containers` and `aom maintenance ci-rerun` (answered by the runner, which
+   * checks the permission first), and the server's answer which test containers belong to the shift's organization.
+   */
+  'maintenance.containers',
+  'maintenance.ci_rerun',
+  'maintenance.container_scope',
   /** The BA's finalize shift on an investigation-only card: record the result in the ledger and PROJECT.md. */
   'investigation.record',
   /** Attachments: Jira files downloaded by the runner (`source.*`, answered by the runner), a card's files copied next to the shift, a file the BA attaches to a card of its intake. */

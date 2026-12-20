@@ -8,7 +8,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
-import { exec, one, type Row, rows } from '../db/sql.ts';
+import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { orgScope, SYSTEM_ACTOR } from './common.ts';
@@ -113,6 +113,44 @@ export async function applyDevopsAudit(
       [ws.id, e.at, e.sessionRef, e.kind, e.shiftKind ?? null, e.decision, e.rule, e.command, orgId],
     );
   }
+}
+
+/**
+ * One action done (or refused) on the server under the maintenance permission (a CI re-run and its result): a
+ * `maintenance` row in the DevOps log, shown in the workstation's and the organization's view. The organization is
+ * stored only when the workstation serves it, as for the runner's own entries.
+ */
+export async function insertMaintenanceAudit(
+  db: Queryable,
+  e: {
+    workstationId: string;
+    orgId: string;
+    sessionRef: string;
+    decision: 'allowed' | 'refused';
+    rule: string;
+    command: string;
+    at?: Date;
+  },
+): Promise<void> {
+  const served = await rows(
+    db,
+    `SELECT 1 FROM workstation_org_serving WHERE workstation_id=$1 AND org_id=$2 AND serving`,
+    [e.workstationId, e.orgId],
+  );
+  await exec(
+    db,
+    `INSERT INTO devops_audit (workstation_id, at, session_ref, kind, shift_kind, decision, rule, command, org_id)
+     VALUES ($1,$2,$3,'maintenance',NULL,$4,$5,$6,$7)`,
+    [
+      e.workstationId,
+      e.at ?? new Date(),
+      e.sessionRef.slice(0, 100),
+      e.decision,
+      e.rule.slice(0, 80),
+      e.command.slice(0, 2000),
+      served.length > 0 ? e.orgId : null,
+    ],
+  );
 }
 
 /** Every DevOps command row, unscoped: internal use and tests only. No route returns it (R17-4: see below). */

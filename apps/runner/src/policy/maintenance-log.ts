@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname } from 'node:path';
 import { type DevopsAuditEntry, MAINTENANCE_FEATURE } from '@aom/shared';
 import { auditFile } from '../window/audit.ts';
-import { maintenanceLogText, maintenanceOnFor } from './maintenance.ts';
+import { type MaintenanceKind, maintenanceLogText, maintenanceOnFor } from './maintenance.ts';
 import type { Policy } from './schema.ts';
 
 /**
@@ -112,6 +112,29 @@ export function pendingMaintenanceLog(
     return null;
   }
   return { entries, commit };
+}
+
+/**
+ * One action done (or refused) under the maintenance permission, as the DevOps log entry (the local log line and the
+ * server's `devops.audit` entry). Built by the runner only, from names, ids and results: never a secret.
+ */
+export function maintenanceActionEntry(a: {
+  orgId: string;
+  kind: MaintenanceKind;
+  sessionRef: string;
+  decision: 'allowed' | 'refused';
+  command: string;
+  at?: string;
+}): DevopsAuditEntry {
+  return {
+    at: a.at ?? new Date().toISOString(),
+    sessionRef: a.sessionRef.slice(0, 80),
+    kind: 'maintenance',
+    orgId: a.orgId.toLowerCase(),
+    decision: a.decision,
+    rule: `maintenance:${a.kind}`,
+    command: a.command.slice(0, 2000),
+  };
 }
 
 /** The `safety.state` field: the permission per organization this pairing offers (display only). */
