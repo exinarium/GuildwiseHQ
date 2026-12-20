@@ -4,35 +4,45 @@
  * maps only the current user), every root-owned file shows the kernel's overflow uid instead. For tests only, that
  * overflow owner is read as root again, which is what it is on the host; nothing changes when root is mapped.
  *
+ * Whether root is mapped is decided by what the kernel shows, not by /proc/self/uid_map: in a nested namespace the
+ * map's "outside" column is relative to the parent namespace and does not say how host root looks from here.
+ *
  * Use it from a test file:
  *   vi.mock('node:fs', async (importOriginal) =>
  *     (await import('./userns-root.ts')).overflowOwnerAsRoot(await importOriginal<typeof import('node:fs')>()));
  */
 
-/** Does this uid_map leave host root (uid 0 outside) unmapped? */
-export function rootUnmapped(uidMap: string): boolean {
-  const rows = uidMap
-    .split('\n')
-    .map((l) => l.trim().split(/\s+/).map(Number))
-    .filter((r) => r.length === 3 && r.every(Number.isFinite));
-  if (!rows.length) return false;
-  return !rows.some(([, outside = 0, count = 0]) => outside <= 0 && 0 < outside + count);
+/**
+ * Does root show as the overflow uid here? True when `/` is owned by the overflow uid while this process itself is
+ * not running as that uid (so its own files do not carry the same owner).
+ */
+export function rootShownAsOverflow(
+  rootOwner: number,
+  overflow: number,
+  ownUid: number | undefined,
+): boolean {
+  if (!Number.isFinite(overflow) || !Number.isFinite(rootOwner)) return false;
+  if (ownUid !== undefined && ownUid === overflow) return false;
+  return rootOwner === overflow;
 }
 
 type Fs = typeof import('node:fs');
 
-/** `fs` with statSync/lstatSync reporting the overflow uid as 0 when root is unmapped; `fs` itself otherwise. */
+/** `fs` with statSync/lstatSync reporting the overflow uid as 0 when root shows as the overflow uid; `fs` otherwise. */
 export function overflowOwnerAsRoot(fs: Fs): Fs {
-  const read = (p: string): string | null => {
-    try {
-      return fs.readFileSync(p, 'utf8');
-    } catch {
-      return null;
-    }
-  };
-  const map = read('/proc/self/uid_map');
-  const overflow = Number(read('/proc/sys/kernel/overflowuid') ?? '65534');
-  if (map === null || !rootUnmapped(map) || !Number.isFinite(overflow)) return fs;
+  let overflow = 65534;
+  try {
+    overflow = Number(fs.readFileSync('/proc/sys/kernel/overflowuid', 'utf8').trim());
+  } catch {
+    // keep the kernel default
+  }
+  let rootOwner: number;
+  try {
+    rootOwner = fs.statSync('/').uid;
+  } catch {
+    return fs;
+  }
+  if (!rootShownAsOverflow(rootOwner, overflow, process.geteuid?.())) return fs;
   const asRoot = <F extends (...a: never[]) => unknown>(f: F): F =>
     ((...a: Parameters<F>) => {
       const s = f(...a) as { uid?: unknown } | undefined;
