@@ -151,7 +151,8 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
         const isReview = REVIEW_ROUND_STAGES.includes(row.stage);
         const granted = (isBuild || isReview) && (await personGrantSinceLastBuild(tx, row.id, row.stage));
         const limit = limitReached(usage, budget, {
-          buildPass: isBuild && !granted,
+          // A pass caused only by a real rebase conflict does not use a build pass, so the cap does not hold it back.
+          buildPass: isBuild && !granted && !usage.pendingBuildPassFree,
           reviewStart: isReview && !granted,
         });
         if (limit) {

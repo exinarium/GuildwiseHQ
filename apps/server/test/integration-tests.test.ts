@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { expireRuns } from '../src/commands/runs.ts';
+import { cardUsage } from '../src/commands/stop-loss.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import {
@@ -411,6 +412,25 @@ describe('provisioning a test environment (local mode)', () => {
       .map((m: any) => m.body)
       .join('\n');
     expect(msg).toMatch(/src\/a\.ts/);
+  });
+
+  it('the build pass that resolves a test environment conflict is not counted', async () => {
+    await setSettings();
+    await hireTeam(w);
+    const card = await cardAtTest('Conflicting env');
+    expect((await cardUsage(w.t.app.ctx.pool, card.id)).buildPasses).toBe(1);
+    await dispatcher().run();
+    const env = await envOf(card.id);
+    await status(env.id, 'failed', {
+      error: 'the card branch conflicts with main: src/a.ts',
+      endReason: 'failed',
+      rebaseConflictFiles: ['src/a.ts'],
+    });
+    expect((await cardRow(card.id)).stage).toBe('build');
+    expect(await cardUsage(w.t.app.ctx.pool, card.id)).toMatchObject({
+      buildPasses: 1,
+      pendingBuildPassFree: true,
+    });
   });
 
   it('tries again after the DevOps request ended without a running environment, and needs a person the third time', async () => {
