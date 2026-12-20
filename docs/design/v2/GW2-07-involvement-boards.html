@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How involved do you want to be? Boards (draft for review)</title><style>
+:root{--canvas:#f2f3f7;--surface:#fff;--sunken:#eef0f4;--line:#e2e5ea;--control:#838c9f;--fg:#12161f;--muted:#4b5365;--subtle:#5e687a;--brand:#3446d9;--brand-soft:#e8ebfd;--brand-soft-fg:#2433a8;--success-soft:#e3f4eb;--success-soft-fg:#0f5a38;--warning-soft:#fcefd2;--warning-soft-fg:#7a4500;--danger:#c0262f;--danger-soft:#fbe5e7;--danger-soft-fg:#9e1c25;--info-soft:#e1effb;--info-soft-fg:#084e8c;--neutral-soft:#e9ecf1;--neutral-soft-fg:#3b4252;--ink:#0d1220;--side:#e9ecf2;--side-fg:#3b4252;--side-label:#5e687a;--sans:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:#dfe2ea;color:var(--fg);font:14px/20px var(--sans)}
+.doc{max-width:1500px;margin:0 auto;padding:24px}
+.doc>h1{font-size:24px;line-height:30px;margin:0 0 4px}
+.doc>p{color:var(--muted);margin:0 0 12px;max-width:90ch}
+h2.sec{font-size:20px;margin:36px 0 12px;border-bottom:2px solid var(--ink);padding-bottom:6px}
+.pair{margin:0 0 28px}
+.pair>h3{font-size:15px;margin:0 0 8px}
+.row{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+.cap{font-size:12px;color:var(--subtle);margin:0 0 4px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.frame{background:var(--canvas);border:1px solid var(--control);border-radius:12px;overflow:hidden;position:relative}
+.frame.c{width:1360px}
+.frame.p{width:390px}
+.scroll{overflow-x:auto;max-width:100%}
+.shell{display:flex;min-height:600px}
+.side{width:200px;background:var(--side);color:var(--side-fg);padding:16px 12px;flex:none}
+.side b{display:block;margin-bottom:12px;font-size:15px}
+.side div{padding:6px 8px;border-radius:8px}
+.side .on{background:var(--surface);font-weight:600}
+.side .lab{font-size:11px;color:var(--side-label);text-transform:uppercase;margin-top:10px}
+.main{flex:1;padding:20px 28px;min-width:0;position:relative}
+.ph{background:var(--surface);border-bottom:1px solid var(--line);padding:10px 14px;font-weight:600}
+.pbody{padding:12px 14px 70px;min-height:560px}
+.tabbar{display:flex;justify-content:space-around;background:var(--surface);border-top:1px solid var(--line);padding:6px 0;font-size:12px;color:var(--muted)}
+.tabbar .on{color:var(--brand);font-weight:600}
+h1.t{font-size:24px;line-height:30px;margin:0;font-weight:600}
+.p h1.t{font-size:20px;line-height:26px}
+.sub{color:var(--muted);margin:2px 0 12px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tabs span{padding:8px 12px;color:var(--muted);white-space:nowrap}
+.tabs .on{color:var(--brand);border-bottom:2px solid var(--brand);font-weight:600}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;margin-bottom:14px;overflow:hidden}
+.ch{padding:12px 16px;font-weight:600;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}
+.ch small{font-weight:400;color:var(--subtle)}
+.cp{padding:12px 16px}
+.li{display:flex;gap:10px;align-items:center;padding:10px 16px;border-top:1px solid var(--line)}
+.p .li{padding:10px 12px;min-height:44px}
+.li .tx{flex:1;min-width:0}
+.li .tx i{display:block;font-style:normal;color:var(--subtle);font-size:12px;line-height:16px}
+.chip{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;line-height:18px;background:var(--neutral-soft);color:var(--neutral-soft-fg);white-space:nowrap}
+.chip.s{background:var(--success-soft);color:var(--success-soft-fg)}
+.chip.w{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.chip.b{background:var(--brand-soft);color:var(--brand-soft-fg)}
+.chip.i{background:var(--info-soft);color:var(--info-soft-fg)}
+.chip.d{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.btn{display:inline-block;border:1px solid var(--control);background:var(--surface);color:var(--fg);border-radius:8px;padding:6px 14px;font-weight:600;font-size:14px}
+.p .btn{padding:11px 14px;min-height:44px;text-align:center}
+.btn.sm{padding:3px 10px;font-size:13px}
+.btn.p1{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.g{border-color:transparent;background:transparent;color:var(--brand)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.p .btns{flex-direction:column}
+.callout{border-radius:12px;padding:10px 14px;margin:0 0 12px;background:var(--info-soft);color:var(--info-soft-fg)}
+.callout.w{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.lvls{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:8px 0 12px}
+.p .lvls{grid-template-columns:1fr}
+.lvl{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.lvl.on{border:2px solid var(--brand);background:var(--brand-soft)}
+.lvl b{display:block;font-size:15px;margin-bottom:2px}
+.lvl span{color:var(--muted)}
+.radio{display:inline-block;width:16px;height:16px;border:2px solid var(--control);border-radius:50%;vertical-align:-3px;margin-right:6px}
+.radio.on{border:5px solid var(--brand)}
+.tog{display:inline-flex;border:1px solid var(--control);border-radius:8px;overflow:hidden;font-size:13px;flex:none}
+.tog span{padding:3px 10px}
+.tog .on{background:var(--brand);color:#fff;font-weight:600}
+.lock{color:var(--subtle)}
+.steps{list-style:none;margin:0;padding:0}
+.steps li{padding:10px 0;border-top:1px solid var(--line)}
+.steps li.done{color:var(--subtle)}
+.steps li b{display:block}
+.sheet{position:absolute;inset:0;background:rgba(13,18,32,.45);display:flex;align-items:center;justify-content:center}
+.p .sheet{align-items:flex-end}
+.modal{background:var(--surface);border-radius:16px;padding:18px 20px;width:560px;max-width:100%}
+.p .modal{border-radius:16px 16px 0 0;width:100%}
+.modal h2{margin:0 0 8px;font-size:18px}
+.modal h4{margin:12px 0 4px;font-size:13px;color:var(--subtle);text-transform:uppercase;letter-spacing:.04em}
+.modal ul{margin:0;padding-left:18px}
+.rep{border-left:3px solid var(--brand);padding:10px 14px;border-top:1px solid var(--line)}
+.rep .why{color:var(--muted);margin:2px 0 6px}
+.note{font-size:12px;color:var(--subtle);margin-top:6px}
+table.k{border-collapse:collapse;font-size:13px}
+table.k td,table.k th{border:1px solid var(--line);padding:4px 8px;text-align:left;background:var(--surface)}
+</style></head><body><div class="doc">
+<h1>How involved do you want to be? Boards</h1>
+<p>Boards for GW2-07-INVOLVEMENT-LEVELS.md. Sample data as GW2-02 and GW2-06: organization Pawsome Studio, owner Sam Okafor, computer Sam's PC, project Pawsome Booking (PAW). The words on screen are the words to build. Computer boards are 1360 px wide; phone boards are 390 px.</p>
+<table class="k"><tr><th>Board</th><th>Screen</th><th>State</th></tr>
+<tr><td>inv-01</td><td>First-run setup, next to "Choose how careful to be"</td><td>New organization, Balanced, default Check-ins</td></tr>
+<tr><td>inv-01s</td><td>Same step</td><td>Strict chosen: the DevOps note</td></tr>
+<tr><td>inv-02</td><td>Setup: "Change what comes to you"</td><td>The ten switches opened</td></tr>
+<tr><td>inv-03 / p-inv-03</td><td>Settings &gt; Ada &gt; How involved you are</td><td>Check-ins, one switch changed by hand</td></tr>
+<tr><td>inv-04</td><td>Settings &gt; Ada &gt; What Ada may do</td><td>Rows set by the level; "Always yours" locked</td></tr>
+<tr><td>inv-05</td><td>Level change sheet</td><td>Check-ins to Hands-on (and the reverse note)</td></tr>
+<tr><td>inv-06</td><td>Hand "Release to production" to Ada</td><td>Confirm with passkey</td></tr>
+<tr><td>inv-07 / p-inv-07</td><td>Ada's daily report: Decided for you, Handled by the team</td><td>A code decision, a card cancel, an irreversible decision</td></tr>
+<tr><td>inv-08</td><td>"Correct this" sheet</td><td>Undo / Do this instead / Just remember; the irreversible variant</td></tr>
+</table>
+
+<h2 class="sec">1. Setup, next to the A6 safety choice</h2>
+
+<div class="pair"><h3>inv-01 · First computer of a new organization: "How involved do you want to be?" (computer)</h3><div class="scroll"><div class="frame c"><div class="main">
+<div class="sub" style="float:right">Save and close</div>
+<h1 class="t">Setting up Sam's PC</h1><div class="sub">This is the Guildwise app on your computer. This page follows along; you can close it.</div>
+<ul class="steps">
+<li class="done"><b>Check this PC</b>Windows 11, 16 GB memory, 212 GB free</li>
+<li class="done"><b>Turn on the Windows feature that keeps agents separate</b></li>
+<li class="done"><b>Build the agents' private space</b></li>
+<li class="done"><b>Choose how careful to be</b>Balanced</li>
+<li><b>How involved do you want to be?</b><span class="sub">You can change this at any time in Settings &gt; Ada.</span>
+<div class="lvls">
+<div class="lvl"><b><span class="radio"></span>Hands-off</b><span>Ada and the team decide everything except what only you can do. You get a daily report and can undo.</span></div>
+<div class="lvl on"><b><span class="radio on"></span>Check-ins <span class="chip b">Most people start here</span></b><span>Like hands-off, but Ada asks you first about the kinds of decision you pick.</span>
+<div class="note" style="color:var(--fg)">Ada asks you about: <b>Release to production</b> · <b>Hiring and new roles</b> · <b>Design approval</b></div>
+<div class="btns"><span class="btn sm g">Change what comes to you</span></div></div>
+<div class="lvl"><b><span class="radio"></span>Hands-on</b><span>Guildwise asks you as it does today. Ada handles only what you have already let her handle.</span></div>
+</div>
+<div class="card"><div class="ch">Always yours <small>whatever you choose</small></div><div class="cp" style="color:var(--muted)">🔒 Secrets, sign-ins and provider keys · 🔒 Billing and budgets · 🔒 Who is in your organization and what they may do · 🔒 This choice itself · 🔒 Deleting projects or data · 🔒 Releases to your live site, unless you hand them to Ada</div></div>
+<div class="callout">Because you chose Check-ins, DevOps on this PC starts what the website asks without asking you, inside the private space and within this PC's safety settings. <u>See the 12 settings behind this choice</u></div>
+<div class="btns"><span class="btn p1">Continue</span></div></li>
+<li><b>Create your approval passkey</b>Windows Hello signs your approvals and this choice.</li>
+<li><b>Connect to Pawsome Studio</b></li>
+</ul>
+<p class="note">Later computers show one line instead of the choice: "Involvement: Check-ins (set for Pawsome Studio). Change in Settings &gt; Ada."</p>
+</div></div></div></div>
+
+<div class="pair"><h3>inv-01s · Same step when "Choose how careful to be" is Strict (note only)</h3>
+<div class="frame p"><div class="pbody" style="min-height:0;padding-bottom:14px">
+<div class="callout w">This computer is set to Strict, so DevOps still asks you here before working outside the private space. Ada can only recommend. Change it in Safety settings.</div>
+<div class="note">The stricter of the organization's choice and this computer's safety settings always wins.</div>
+</div></div></div>
+
+<div class="pair"><h3>inv-02 · Setup: "Change what comes to you" (phone sheet; computer opens the same list as a modal)</h3><div class="row">
+<div class="frame p"><div class="ph">What comes to you</div><div class="pbody">
+<div class="sub">Check-ins. Ada asks you first about what you set to "Ask me". Everything else is in her daily report.</div>
+<div class="card">
+<div class="li"><div class="tx">Design approval<i>Designs the design gate stops: large cards and cards that touch sign-in, permissions, secrets, data or billing.</i></div><span class="tog"><span>Ada</span><span class="on">Ask me</span></span></div>
+<div class="li"><div class="tx">Finish without a requirement<i>Finish anyway, or keep the card open.</i></div><span class="tog"><span class="on">Ada</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">More attempts for a stuck card<i>After Ada's 3 extensions.</i></div><span class="tog"><span class="on">Ada</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Environment problems<i>Mark it fixed or send DevOps.</i></div><span class="tog"><span class="on">Ada</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Cancel a card<i>Cancelling more than 3 at once stays yours.</i></div><span class="tog"><span class="on">Ada</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Hiring and new roles<i>Ada already hires within her limits.</i></div><span class="tog"><span>Ada</span><span class="on">Ask me</span></span></div>
+<div class="li"><div class="tx">DevOps work outside the private space<i>Each computer's safety settings still apply.</i></div><span class="tog"><span class="on">Ada</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Release steps (recipes)<i>Changes to production stay with "Release to production".</i></div><span class="tog"><span class="on">Ada</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Release to test<i>A test or staging site.</i></div><span class="tog"><span class="on">Ada</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Release to production<i>Yours unless you hand it to Ada in Settings.</i></div><span class="chip">Ask me 🔒</span></div>
+</div>
+<div class="card"><div class="li"><div class="tx">Go with your recommendations<i>When Ada would only suggest something, she does it instead of waiting for you. Everything she does this way is in her daily report, where you can correct it.</i></div><span class="tog"><span>On</span><span class="on">Off</span></span></div></div>
+<div class="note">Never asked at Check-ins: red CI, flaky tests, pin bumps, rebases and merges into the working branch. The team handles them and Ada reports them.</div>
+<div class="btns"><span class="btn p1">Done</span></div>
+</div></div>
+</div></div>
+
+<h2 class="sec">2. Settings &gt; Ada</h2>
+
+<div class="pair"><h3>inv-03 · Settings &gt; Ada &gt; How involved you are (computer)</h3><div class="scroll"><div class="frame c"><div class="shell">
+<div class="side"><b>Settings</b><div>Overview</div><div>Computers</div><div>AI accounts</div><div>Code hosting</div><div>Tools</div><div>Phones and watches</div><div class="on">Ada</div><div>Organization</div></div>
+<div class="main">
+<h1 class="t">Ada</h1><div class="sub">What Ada does on her own, what she asks you first, and her limits.</div>
+<div class="tabs"><span class="on">How involved you are</span><span>What Ada may do</span><span>Limits</span><span>Only you decide</span></div>
+<div class="card"><div class="ch">How involved do you want to be? <small>Last changed by Sam Okafor, 20 Dec 09:12</small></div>
+<div class="li"><span class="radio"></span><div class="tx"><b>Hands-off</b><i>Ada and the team decide everything except what only you can do. You get a daily report and can undo.</i></div></div>
+<div class="li" style="background:var(--brand-soft)"><span class="radio on"></span><div class="tx"><b>Check-ins</b><i>Like hands-off, but Ada asks you first about the kinds of decision you pick.</i></div></div>
+<div class="li"><span class="radio"></span><div class="tx"><b>Hands-on</b><i>Guildwise asks you as it does today. Ada handles only what you have already let her handle.</i></div></div>
+</div>
+<div class="card"><div class="ch">What comes to you <small>Ada asks you first about "Ask me". Everything else is in her daily report.</small></div>
+<div class="li"><div class="tx">Design approval<i>Designs the design gate stops: large cards and cards that touch sign-in, permissions, secrets, data or billing.</i></div><span class="tog"><span>Ada decides</span><span class="on">Ask me</span></span></div>
+<div class="li"><div class="tx">Finish without a requirement<i>A card is done except for a requirement that cannot be met. Finish it anyway, or keep it open.</i></div><span class="tog"><span class="on">Ada decides</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">More attempts for a stuck card<i>A card used its build and review budget and Ada already gave it 3 extensions.</i></div><span class="tog"><span class="on">Ada decides</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Environment problems <span class="chip w">Changed by you</span><i>A broken test database, a full disk, a missing tool: mark it fixed or send DevOps.</i></div><span class="tog"><span>Ada decides</span><span class="on">Ask me</span></span></div>
+<div class="li"><div class="tx">Cancel a card<i>Stop a card that is no longer needed. Cancelling more than 3 at once stays yours.</i></div><span class="tog"><span class="on">Ada decides</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Hiring and new roles<i>New roles and ways of working, and letting a team member go. Ada already hires within her limits at every level.</i></div><span class="tog"><span>Ada decides</span><span class="on">Ask me</span></span></div>
+<div class="li"><div class="tx">DevOps work outside the private space<i>What DevOps asks to do on your computers outside the agents' private space. Each computer's safety settings still apply.</i></div><span class="tog"><span class="on">Ada decides</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Release steps (recipes)<i>New or changed release steps and test containers that need the internet.</i></div><span class="tog"><span class="on">Ada decides</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Release to test<i>Put a finished version on a test or staging site.</i></div><span class="tog"><span class="on">Ada decides</span><span>Ask me</span></span></div>
+<div class="li"><div class="tx">Release to production<i>Put a version on your live site, or publish a release (version, change list, tag).</i></div><span class="chip">Ask me</span><span class="btn sm">Hand to Ada...</span></div>
+</div>
+<div class="card"><div class="li"><div class="tx"><b>Go with your recommendations</b><i>When Ada would only suggest something, she does it instead of waiting for you. Everything she does this way is in her daily report, where you can correct it. Never for what can't be undone or what you set to "Ask me".</i></div><span class="tog"><span>On</span><span class="on">Off</span></span></div></div>
+<div class="card"><div class="ch">Always yours <small>No level or switch can hand these to Ada.</small></div>
+<div class="li"><span class="lock">🔒</span><div class="tx">Secrets, sign-ins and provider keys</div><span class="chip">Always yours</span></div>
+<div class="li"><span class="lock">🔒</span><div class="tx">Billing and budgets</div><span class="chip">Always yours</span></div>
+<div class="li"><span class="lock">🔒</span><div class="tx">Who is in your organization and what they may do</div><span class="chip">Always yours</span></div>
+<div class="li"><span class="lock">🔒</span><div class="tx">This choice itself</div><span class="chip">Always yours</span></div>
+<div class="li"><span class="lock">🔒</span><div class="tx">Deleting projects or data</div><span class="chip">Always yours</span></div>
+</div>
+<div class="note">Never asked at Check-ins: red CI, flaky tests, pin bumps, rebases and merges into the working branch. The team handles them; Ada's daily report lists them under "Handled by the team". · <u>See what Ada did</u></div>
+<div style="position:absolute;right:28px;bottom:20px;background:var(--ink);color:#fff;border-radius:10px;padding:10px 14px">Saved. Ada now asks you first: Environment problems. <u>Undo</u></div>
+</div></div></div></div></div>
+
+<div class="pair"><h3>p-inv-03 · Same, phone</h3><div class="frame p"><div class="ph">← How involved you are</div><div class="pbody">
+<div class="lvls"><div class="lvl"><b><span class="radio"></span>Hands-off</b><span>Ada and the team decide everything except what only you can do. You get a daily report and can undo.</span></div>
+<div class="lvl on"><b><span class="radio on"></span>Check-ins</b><span>Like hands-off, but Ada asks you first about the kinds of decision you pick.</span></div>
+<div class="lvl"><b><span class="radio"></span>Hands-on</b><span>Guildwise asks you as it does today.</span></div></div>
+<div class="card"><div class="ch">What comes to you</div>
+<div class="li"><div class="tx">Design approval</div><span class="chip b">Ask me</span></div>
+<div class="li"><div class="tx">Finish without a requirement</div><span class="chip s">Ada decides</span></div>
+<div class="li"><div class="tx">Environment problems <span class="chip w">Changed by you</span></div><span class="chip b">Ask me</span></div>
+<div class="li"><div class="tx">Hiring and new roles</div><span class="chip b">Ask me</span></div>
+<div class="li"><div class="tx">Release to production</div><span class="chip b">Ask me</span></div>
+<div class="li"><div class="tx" style="color:var(--subtle)">and 5 more set to Ada decides</div></div></div>
+<div class="card"><div class="li"><div class="tx">Go with your recommendations</div><span class="tog"><span>On</span><span class="on">Off</span></span></div></div>
+<div class="card"><div class="li"><span class="lock">🔒</span><div class="tx">Always yours<i>5 things no level can hand to Ada</i></div></div></div>
+</div><div class="tabbar"><span>Home</span><span>Desk</span><span>Ada</span><span class="on">Settings</span></div></div></div>
+
+<div class="pair"><h3>inv-04 · What Ada may do: rows governed by the level, and Always yours (computer, rows only)</h3><div class="frame c" style="width:900px"><div class="main">
+<div class="tabs"><span>How involved you are</span><span class="on">What Ada may do</span><span>Limits</span><span>Only you decide</span></div>
+<div class="card">
+<div class="li"><div class="tx">Cancel a card<i>Cancelling more than 3 cards at once is always yours.</i></div><span class="chip s">Decides</span><span class="chip i">Set by your involvement level</span></div>
+<div class="li"><div class="tx">Approve what DevOps wants to do<i>DevOps work that deletes or changes live systems is listed under Only you decide.</i></div><span class="chip s">Decides</span><span class="chip i">Set by your involvement level</span></div>
+<div class="li"><div class="tx">Change a card's priority</div><span class="chip s">Decides</span></div>
+<div class="li"><span class="lock">🔒</span><div class="tx">See or change secrets, keys and sign-ins<i>Always yours. It is secret.</i></div><span class="chip">Never</span></div>
+<div class="li"><span class="lock">🔒</span><div class="tx">Billing and payment<i>Always yours. It spends money.</i></div><span class="chip">Never</span></div>
+</div>
+<div class="note">Opening a row with "Set by your involvement level" shows: "This follows the switch <b>Cancel a card</b> under How involved you are. Change it there." with the button "Go to the switch".</div>
+</div></div></div>
+
+<div class="pair"><h3>inv-05 · Changing the level (computer modal; phone sheet the same words)</h3><div class="row">
+<div class="frame c" style="width:900px;height:560px"><div class="main"><h1 class="t">Ada</h1><div class="sheet"><div class="modal">
+<h2>Change to Hands-on?</h2>
+<div>Guildwise will ask you as it does today.</div>
+<h4>These now ask you</h4><ul><li>Finish without a requirement</li><li>More attempts for a stuck card</li><li>Cancel a card</li><li>DevOps work outside the private space</li><li>Release steps (recipes)</li><li>Release to test</li><li>Red CI, flaky tests, pin bumps, rebases and merges</li></ul>
+<h4>These stay as you set them</h4><ul><li>Environment problems: Ask me</li></ul>
+<h4>You handed these to Ada yourself. Keep them?</h4><div><label>☐ Posting to outside systems</label></div>
+<p class="note">Ada's past decisions and the rules you taught her stay as they are.</p>
+<div class="btns"><span class="btn p1">Change to Hands-on</span><span class="btn">Cancel</span></div>
+</div></div></div></div>
+<div class="frame p"><div class="pbody" style="min-height:0;padding-bottom:14px">
+<div class="cap">Variant: towards Hands-off</div>
+<b>Change to Hands-off?</b>
+<p>Ada will decide these without asking you: Design approval, Hiring and new roles. "Go with your recommendations" turns on. Release to production stays yours.</p>
+<p class="note">Giving Ada more freedom needs your passkey.</p>
+<div class="btns"><span class="btn p1">Use passkey</span><span class="btn">Cancel</span></div>
+</div></div>
+</div></div>
+
+<div class="pair"><h3>inv-06 · Hand "Release to production" to Ada (only way switch 10 changes)</h3><div class="frame p"><div class="pbody" style="min-height:0;padding-bottom:14px">
+<b>Hand releases to your live site to Ada?</b>
+<p>Ada will release to production without asking you, within her limits and how sure she must be. Your customers see a release at once and it can't be undone; Ada can only release the previous version again. You can take it back at any time, but not what was already released.</p>
+<p class="note">Confirm with your passkey. Taking it back never asks.</p>
+<div class="btns"><span class="btn p1">Use passkey</span><span class="btn">Cancel</span></div>
+</div></div></div>
+
+<h2 class="sec">3. Ada's daily report</h2>
+
+<div class="pair"><h3>inv-07 · Daily report: "Decided for you" and "Handled by the team" (computer, the report item on the Desk)</h3><div class="scroll"><div class="frame c" style="width:1000px"><div class="main">
+<h1 class="t">Daily report, 20 Dec</h1><div class="sub">From Ada. Needs you: 1 (see above, unchanged).</div>
+<div class="card"><div class="ch">Decided for you <small>What Ada decided in the last 24 hours that would have come to you. Correct anything you would have done differently.</small></div>
+<div class="rep"><b>Finished PAW-42 "Booking reminders" without the SMS requirement.</b> <span class="chip i">Your switch: Ada decides</span> <span class="chip d">Can't be undone</span>
+<div class="why">Why: The SMS provider is not set up, and you said on 12 Dec that e-mail reminders are enough for now.</div>
+<span class="btn sm">Correct this</span> <span class="btn sm g">Show the change</span> <span class="note">merged into development at a3f91c2</span></div>
+<div class="rep"><b>Cancelled PAW-37 "Old calendar export".</b> <span class="chip i">Your level: Check-ins</span>
+<div class="why">Why: PAW-44 replaced it last week; nothing depends on it.</div>
+<span class="btn sm">Correct this</span></div>
+<div class="rep"><b>Approved the new test containers for Pawsome Booking (Postgres 17, Redis 7).</b> <span class="chip i">Go with your recommendations</span>
+<div class="why">Why: Only image versions changed; no production environment is touched.</div>
+<span class="btn sm">Correct this</span> <span class="btn sm g">Show the change</span></div>
+<div class="rep"><b>Released PAW 1.4.0-rc2 to the test site.</b> <span class="chip i">Your switch: Ada decides</span> <span class="chip d">Can't be undone</span>
+<div class="why">Why: Every card of the phase is done and the tester passed it.</div>
+<span class="btn sm">Correct this</span></div>
+</div>
+<div class="card"><div class="ch">Handled by the team <small>Reported, not asked.</small></div>
+<div class="li"><div class="tx">PAW-51: CI was red twice (a flaky date test). The tester fixed the test; merged at 14:20.</div><span class="btn sm g">Show the change</span></div>
+<div class="li"><div class="tx">PAW-48: a rebase conflict in booking.ts. The builder solved it; merged at 16:05.</div><span class="btn sm g">Show the change</span></div>
+<div class="li"><div class="tx">Pawsome Booking: the design-system submodule moved to 2.3.1.</div><span class="btn sm g">Show the change</span></div>
+<div class="li"><div class="tx" style="color:var(--subtle)">and 14 more (CI re-runs)</div></div>
+</div>
+<div class="note">Empty state: "Ada decided nothing for you yesterday."</div>
+</div></div></div></div>
+
+<div class="pair"><h3>p-inv-07 · Same, phone (first entry)</h3><div class="frame p"><div class="ph">← Daily report, 20 Dec</div><div class="pbody">
+<div class="card"><div class="ch">Decided for you</div>
+<div class="rep"><b>Finished PAW-42 "Booking reminders" without the SMS requirement.</b><div><span class="chip i">Your switch: Ada decides</span> <span class="chip d">Can't be undone</span></div>
+<div class="why">Why: The SMS provider is not set up, and you said on 12 Dec that e-mail reminders are enough for now.</div>
+<div class="btns"><span class="btn">Correct this</span><span class="btn g">Show the change</span></div></div></div>
+</div><div class="tabbar"><span>Home</span><span class="on">Desk</span><span>Ada</span><span>Settings</span></div></div></div>
+
+<div class="pair"><h3>inv-08 · "Correct this" (reversible: card cancel; irreversible: finished without a requirement)</h3><div class="row">
+<div class="frame p"><div class="pbody" style="min-height:0;padding-bottom:14px">
+<b>Correct: Cancelled PAW-37</b>
+<div class="card" style="margin-top:8px">
+<div class="li"><span class="radio on"></span><div class="tx">Undo it<i>PAW-37 opens again where it was.</i></div></div>
+<div class="li"><span class="radio"></span><div class="tx">Do this instead: keep it, lower its priority</div></div>
+<div class="li"><span class="radio"></span><div class="tx">Just remember for next time</div></div></div>
+<div class="cap">Ada will remember</div>
+<div class="card"><div class="cp">"Don't cancel a card that a customer asked for; lower its priority instead." <span class="btn sm g">Edit</span></div></div>
+<div class="btns"><span class="btn p1">Correct it</span><span class="btn">Cancel</span></div>
+</div></div>
+<div class="frame p"><div class="pbody" style="min-height:0;padding-bottom:14px">
+<b>Correct: Finished PAW-42 without SMS</b>
+<div class="callout w">This can't be undone. Tell Ada what you would have done, and she will do that next time.</div>
+<div class="card">
+<div class="li"><span class="radio on"></span><div class="tx">Ask the team to revert it<i>A new card that takes the change back out, linked to PAW-42.</i></div></div>
+<div class="li"><span class="radio"></span><div class="tx">Just remember for next time</div></div></div>
+<div class="cap">Ada will remember</div>
+<div class="card"><div class="cp">"Never finish a card without a requirement the customer named; ask me." <span class="btn sm g">Edit</span></div></div>
+<div class="btns"><span class="btn p1">Correct it</span><span class="btn">Cancel</span></div>
+</div></div>
+</div></div>
+
+</div></body></html>
