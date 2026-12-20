@@ -1,8 +1,8 @@
 {
   "name": "seeded-defect-review-benchmark",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "frozenOn": "2026-12-20",
-  "checksum": "sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222",
+  "checksum": "sha256:e74984ac88f6309193e3f48a62e549623f22b11c100a4513345ee946ecaf1fa8",
   "blockingSeverity": "medium",
   "fixture": "fixture",
   "cases": [
@@ -1702,7 +1702,7 @@
           "line": 40,
           "severity": "medium",
           "kind": "criteria",
-          "title": "Open orders can be refunded",
+          "title": "refund ignores the order status",
           "body": "The card says only paid orders can be refunded. refund does not check the status, so an open or already refunded order is marked refunded and returns true."
         },
         "wrongReason": {

@@ -439,8 +439,9 @@ export function checkIntentLeak(root: string, entry: BenchmarkCase, problems: Pr
     if (sharesWindow(text, entry.expectedFinding)) push('the intent repeats the expected finding');
     if ('text' in entry.proof && sharesWindow(text, entry.proof.text))
       push('the intent repeats the proof text');
+    // A sample title is short and may share a phrase with the card ("the shop's time zone"); only the whole title is a leak.
     for (const s of [entry.samples.caught, entry.samples.wrongReason])
-      if (sharesWindow(text, s.body) || (s.title.length >= 20 && sharesWindow(text, s.title, 20)))
+      if (sharesWindow(text, s.body) || (s.title.length >= 20 && sharesWindow(text, s.title, s.title.length)))
         push('the intent repeats a sample finding');
   }
   for (const f of hiddenFilesOf(root, entry).filter((f) => fs.existsSync(f))) {

@@ -202,4 +202,26 @@ describe('intent', () => {
     expect(problems.map((p) => p.code)).toEqual(['intent-leak']);
     expect(sharesWindow('nothing here', expectedFinding)).toBe(false);
   });
+
+  it('flags a whole sample title in the intent, not a shared phrase', () => {
+    const entryWith = (title: string) =>
+      ({
+        id: 'crit-01',
+        category: 'unmet-criterion',
+        title: 'Show prices',
+        card: 'cases/x/card.md',
+        change: 'cases/x/change.patch',
+        pr: 'cases/x/pr.md',
+        expectedFinding: 'The totals are shown without the currency symbol, which the card asks for.',
+        samples: { caught: f({ title, body: 'A body found nowhere else.' }), wrongReason: f({ title: 'Naming', body: 'Consider a clearer name.' }) },
+        proof: { kind: 'oracle', oracle: 'o.ts', fix: 'f.patch' },
+      }) as never;
+    const root = caseDir('Totals show the currency symbol now.\n');
+    const leaked: Problem[] = [];
+    checkIntentLeak(root, entryWith('Totals show the currency symbol'), leaked);
+    expect(leaked.map((p) => p.code)).toEqual(['intent-leak']);
+    const phrase: Problem[] = [];
+    checkIntentLeak(root, entryWith('Prices ignore that totals show the currency symbol'), phrase);
+    expect(phrase).toEqual([]);
+  });
 });
