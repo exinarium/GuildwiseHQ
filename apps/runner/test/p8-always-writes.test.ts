@@ -3,7 +3,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { BUILTIN_ROLES, uuidv7 } from '@aom/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { probeDevopsBox, probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import type { ShiftStartInput } from '../src/adapters/types.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
@@ -25,10 +25,28 @@ import { makeDevopsStart } from './vault-fixtures.ts';
  * next shift's first write failed with "No such file or directory" and asked again.
  */
 
+/**
+ * These tests play the workstation owner: the local approval settings refuse writes from an agent session, so a run started
+ * from inside one (its AOM_SHIFT_TOKEN / AOM_SHIFT_ID inherited) must not leak them in. Restored after each test.
+ */
+const SHIFT_VARS = ['AOM_SHIFT_TOKEN', 'AOM_SHIFT_ID'] as const;
+const savedShiftEnv = new Map<string, string | undefined>();
+beforeEach(() => {
+  for (const k of SHIFT_VARS) {
+    savedShiftEnv.set(k, process.env[k]);
+    delete process.env[k];
+  }
+});
+
 let h: Harness | undefined;
 afterEach(async () => {
   await h?.stop();
   h = undefined;
+  for (const k of SHIFT_VARS) {
+    const v = savedShiftEnv.get(k);
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
 });
 
 const ORG = '0190a000-0000-7000-8000-000000000001';
