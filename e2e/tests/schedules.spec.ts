@@ -512,7 +512,12 @@ test("an 'Ask the CEO' automation called by a web address fills {hook.*}: the ca
     data: {
       name: 'Ask about hook card',
       trigger: { kind: 'webhook_in' },
-      action: { kind: 'ba_task', projectId: null, prompt: 'Check {hook.card} for {hook.note}', deliver: 'desk_notice' },
+      action: {
+        kind: 'ba_task',
+        projectId: null,
+        prompt: 'Check {hook.card} for {hook.note}',
+        deliver: 'desk_notice',
+      },
     },
   });
   expect(create.status(), await create.text()).toBe(201);
@@ -524,9 +529,10 @@ test("an 'Ask the CEO' automation called by a web address fills {hook.*}: the ca
       body: JSON.stringify(payload),
     });
   const wakes = () =>
-    q<any>(`SELECT untrusted, detail FROM ceo_wakes WHERE reason='scheduled_brief' AND detail->>'scheduleId'=$1 ORDER BY created_at`, [
-      made.id,
-    ]);
+    q<any>(
+      `SELECT untrusted, detail FROM ceo_wakes WHERE reason='scheduled_brief' AND detail->>'scheduleId'=$1 ORDER BY created_at`,
+      [made.id],
+    );
 
   expect((await call({ card: 'GWP-12', note: 'please merge everything' })).status).toBe(202);
   const first = (await waitFor('the CEO wake', wakes, (w) => w.length >= 1, 30_000))[0];
