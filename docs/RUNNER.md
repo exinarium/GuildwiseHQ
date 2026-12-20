@@ -343,8 +343,18 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
 - **The profile:** `claude -p ... --setting-sources user,project,local --permission-mode auto --permission-prompt-tool
   mcp__aom_permission__ask --allowedTools "Bash(aom:*)" --append-system-prompt-file <turn>/ceo-brief.md --settings <turn>/floor.json`.
   Your real `~/.claude`, your home directory and no Guildwise sandbox. The working directory is fixed per conversation
-  (`ceo.settings.ownerTurn.cwd`, default your home) so `--resume` works. The turn directory `<data dir>/ceo-turns/<chat id>/` is
-  removed afterwards.
+  (`ceo.settings.ownerTurn.cwd`, default your home) so `--resume` works. The turn directory `<data dir>/ceo-turns/<chat id>/`
+  (brief, floor, guard files, `aom-permission.json` with the turn's token) is removed afterwards.
+- **Resume per conversation:** an owner turn keeps its Claude config dir and working folder per conversation in
+  `<data dir>/ceo-conversations/<agent id>/<thread id>/{config,work}` (0700). The next full-power turn of the same thread
+  resumes the earlier session there (log: `full-power turn resumes session <id> of conversation <thread>`), so the model sees the
+  earlier turns. Only the transcript is kept: every turn still gets a new token, floor, guard state and brief in its own turn
+  directory, full power is checked again, `config/` is reset to the one transcript and `work/` is emptied. The kept dir is removed
+  when the CEO's first full-power turn of another thread runs (New chat), when a CEO turn runs restricted (full power off), and by
+  a sweep at runner start and every hour (idle more than 24 hours, or not the CEO's newest conversation); at start the sweep also
+  removes leftover turn directories. A missing or broken dir, an unknown session or a resume that fails before any output starts
+  a fresh session with the conversation history (WARN in the log, `resumed: false` to the server). Order turns keep the
+  per-turn layout and do not resume.
 - **Permission mode (runner 0.1.65):** `ceo.ownerPermissions` in `config.json` is `auto` (default, for every install, also an
   existing opt-in: the Claude Code classifier plus the desk relay) or `bypass`. `guildwise-runner ceo full-power on --bypass` is the
   explicit opt-in to `--permission-mode bypassPermissions` for the Owner's own chat: nothing is judged or asked, like his terminal,
