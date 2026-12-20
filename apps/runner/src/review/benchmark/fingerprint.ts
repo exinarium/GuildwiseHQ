@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { renderReviewerInstructions, renderReviewerPrompt } from '../instructions.ts';
+import type { ReviewerRenderers } from '../run.ts';
 
 export const sha256 = (data: string | Buffer): string =>
   `sha256:${createHash('sha256').update(data).digest('hex')}`;
@@ -22,10 +23,15 @@ export const PROMPT_HASH_INPUT = {
   guide: { file: 'CLAUDE.md', text: '<GUIDE>' },
 } as const;
 
-/** Hashes of what the production review stage renders, computed by calling the production render functions. */
-export function promptFingerprint(): PromptFingerprint {
-  const instructions = renderReviewerInstructions();
-  const prompt = renderReviewerPrompt(PROMPT_HASH_INPUT);
+/**
+ * Hashes of what the review stage renders, computed by calling the render functions: the production ones unless a
+ * pinned set is given (an earlier renderer ignores the input keys it does not know).
+ */
+export function promptFingerprint(
+  renderers: ReviewerRenderers = { instructions: renderReviewerInstructions, prompt: renderReviewerPrompt },
+): PromptFingerprint {
+  const instructions = renderers.instructions();
+  const prompt = renderers.prompt(PROMPT_HASH_INPUT);
   return {
     promptHash: sha256(prompt),
     instructionsHash: sha256(instructions),

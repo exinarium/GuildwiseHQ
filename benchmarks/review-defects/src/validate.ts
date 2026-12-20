@@ -302,7 +302,9 @@ function checkGlobal(root: string, manifest: Manifest, problems: Problem[]): voi
   const clean = manifest.cases.length - seeded.length;
   if (clean < MINIMUMS.clean)
     push('category-minimum', `${clean} clean cases, at least ${MINIMUMS.clean} needed`);
-  const clean11 = manifest.cases.filter((c) => c.category === 'clean' && addedInOf(c) === SET_VERSION_1_1).length;
+  const clean11 = manifest.cases.filter(
+    (c) => c.category === 'clean' && addedInOf(c) === SET_VERSION_1_1,
+  ).length;
   if (clean11 < MINIMUMS.clean11)
     push('category-minimum', `${clean11} clean cases added in 1.1.0, at least ${MINIMUMS.clean11} needed`);
 
@@ -409,7 +411,10 @@ function checkSamplesAndLocations(entry: SeededCase, tree: string, patch: string
   if (entry.kind !== undefined && entry.kind !== 'defect') {
     const asDefect = { ...caught, kind: 'defect' as const };
     if (classifyFinding(entry, asDefect) !== 'right-place-wrong-kind')
-      push('sample-mismatch', 'samples.caught as a defect-kind finding is not classified right-place-wrong-kind');
+      push(
+        'sample-mismatch',
+        'samples.caught as a defect-kind finding is not classified right-place-wrong-kind',
+      );
   }
 }
 
@@ -427,11 +432,13 @@ function hiddenFilesOf(root: string, entry: BenchmarkCase): string[] {
 /** The intent the reviewer gets (card and PR body) holds nothing the scoring keeps hidden. */
 export function checkIntentLeak(root: string, entry: BenchmarkCase, problems: Problem[]): void {
   const push = (message: string) => problems.push({ code: 'intent-leak', caseId: entry.id, message });
-  if (!fs.existsSync(path.join(root, entry.card)) || (entry.pr && !fs.existsSync(path.join(root, entry.pr)))) return;
+  if (!fs.existsSync(path.join(root, entry.card)) || (entry.pr && !fs.existsSync(path.join(root, entry.pr))))
+    return;
   const text = intentText(intentOf(root, entry));
   if (isSeeded(entry)) {
     if (sharesWindow(text, entry.expectedFinding)) push('the intent repeats the expected finding');
-    if ('text' in entry.proof && sharesWindow(text, entry.proof.text)) push('the intent repeats the proof text');
+    if ('text' in entry.proof && sharesWindow(text, entry.proof.text))
+      push('the intent repeats the proof text');
     for (const s of [entry.samples.caught, entry.samples.wrongReason])
       if (sharesWindow(text, s.body) || (s.title.length >= 20 && sharesWindow(text, s.title, 20)))
         push('the intent repeats a sample finding');

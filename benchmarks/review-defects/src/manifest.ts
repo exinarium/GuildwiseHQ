@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { type FindingKind, FindingKindSchema, type FindingSeverity, ReviewerFindingSchema } from '@aom/shared';
+import {
+  type FindingKind,
+  FindingKindSchema,
+  type FindingSeverity,
+  ReviewerFindingSchema,
+} from '@aom/shared';
 import { z } from 'zod';
 
 export type { FindingKind };

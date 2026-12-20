@@ -46,7 +46,10 @@ export function intentOf(root: string, entry: Pick<BenchmarkCase, 'card' | 'pr'>
 
 /** The intent as one text, for leak checks. */
 export function intentText(intent: CaseIntent): string {
-  return [intent.prBody ?? '', intent.card.title, intent.card.description, ...intent.card.acceptanceCriteria].join(
-    '\n',
-  );
+  return [
+    intent.prBody ?? '',
+    intent.card.title,
+    intent.card.description,
+    ...intent.card.acceptanceCriteria,
+  ].join('\n');
 }

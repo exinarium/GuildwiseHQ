@@ -44,7 +44,10 @@ export function hasRightKind(entry: Pick<SeededCase, 'kind'>, finding: Pick<Scor
 }
 
 /** Place first, then reason, then kind. */
-export function classifyFinding(entry: Pick<SeededCase, 'match' | 'kind'>, finding: ScoredFinding): FindingClass {
+export function classifyFinding(
+  entry: Pick<SeededCase, 'match' | 'kind'>,
+  finding: ScoredFinding,
+): FindingClass {
   if (!atRightPlace(entry.match, finding)) return 'elsewhere';
   if (!hasRightReason(entry.match, finding)) return 'right-place-wrong-reason';
   return hasRightKind(entry, finding) ? 'match' : 'right-place-wrong-kind';
@@ -106,7 +109,10 @@ export function scoreSeeded(
   };
 }
 
-export function scoreClean(findings: readonly ScoredFinding[], blockingSeverity: FindingSeverity): CleanScore {
+export function scoreClean(
+  findings: readonly ScoredFinding[],
+  blockingSeverity: FindingSeverity,
+): CleanScore {
   const blocking = findings.filter((f) => severityAtLeast(f.severity, blockingSeverity));
   return {
     kind: 'clean',

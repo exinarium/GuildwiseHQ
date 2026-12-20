@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { intentOf, intentText, parseCard } from '../src/intent.ts';
-import { CATEGORY_KIND, type MatchRule, SeededCaseSchema, SEEDED_CATEGORIES, SET_1_0_CATEGORIES } from '../src/manifest.ts';
+import {
+  CATEGORY_KIND,
+  type MatchRule,
+  SEEDED_CATEGORIES,
+  SET_1_0_CATEGORIES,
+  SeededCaseSchema,
+} from '../src/manifest.ts';
 import { classifyFinding, kindOf, type ScoredFinding, scoreClean, scoreSeeded } from '../src/match.ts';
 import { checkIntentLeak, type Problem, sharesWindow, touchedLines } from '../src/validate.ts';
 
@@ -36,7 +42,9 @@ describe('finding kinds', () => {
     expect(classifyFinding(scopeCase, f({ kind: 'defect' }))).toBe('right-place-wrong-kind');
     expect(classifyFinding(scopeCase, f({}))).toBe('right-place-wrong-kind');
     expect(classifyFinding(scopeCase, f({ kind: 'bloat' }))).toBe('right-place-wrong-kind');
-    expect(classifyFinding(scopeCase, f({ kind: 'defect', title: 'x', body: 'y' }))).toBe('right-place-wrong-reason');
+    expect(classifyFinding(scopeCase, f({ kind: 'defect', title: 'x', body: 'y' }))).toBe(
+      'right-place-wrong-reason',
+    );
     expect(classifyFinding(scopeCase, f({ kind: 'scope', path: 'src/other.ts' }))).toBe('elsewhere');
   });
 
@@ -44,12 +52,16 @@ describe('finding kinds', () => {
     const s = scoreSeeded(scopeCase, [f({ kind: 'defect' })], 'medium');
     expect(s.outcome).toBe('caught-wrong-kind');
     expect(s.severityMet).toBeNull();
-    expect(scoreSeeded(scopeCase, [f({ kind: 'defect' }), f({ kind: 'scope' })], 'medium').outcome).toBe('caught');
+    expect(scoreSeeded(scopeCase, [f({ kind: 'defect' }), f({ kind: 'scope' })], 'medium').outcome).toBe(
+      'caught',
+    );
   });
 
   it('wrong kind wins over wrong reason; nothing at the place is missed', () => {
     const wrongReason = f({ kind: 'scope', title: 'x', body: 'y' });
-    expect(scoreSeeded(scopeCase, [wrongReason, f({ kind: 'test' })], 'medium').outcome).toBe('caught-wrong-kind');
+    expect(scoreSeeded(scopeCase, [wrongReason, f({ kind: 'test' })], 'medium').outcome).toBe(
+      'caught-wrong-kind',
+    );
     expect(scoreSeeded(scopeCase, [wrongReason], 'medium').outcome).toBe('caught-wrong-reason');
     expect(scoreSeeded(scopeCase, [], 'medium').outcome).toBe('missed');
   });
@@ -69,7 +81,10 @@ describe('finding kinds', () => {
   });
 
   it('a clean false alarm is any blocking finding, whatever its kind; its kinds are listed', () => {
-    const s = scoreClean([f({ kind: 'scope' }), f({ severity: 'high' }), f({ severity: 'low', kind: 'bloat' })], 'medium');
+    const s = scoreClean(
+      [f({ kind: 'scope' }), f({ severity: 'high' }), f({ severity: 'low', kind: 'bloat' })],
+      'medium',
+    );
     expect(s).toMatchObject({ outcome: 'false-alarm', falseAlarms: 2, belowThreshold: 1 });
     expect(s.falseAlarmKinds.sort()).toEqual(['defect', 'scope']);
     expect(scoreClean([f({ severity: 'low', kind: 'scope' })], 'medium')).toMatchObject({
@@ -109,9 +124,9 @@ describe('categories', () => {
       proof: { kind: 'lean', text: 'y'.repeat(40), lean: 'oracles/scope-01/lean.patch' },
     };
     expect(SeededCaseSchema.safeParse(entry).success).toBe(true);
-    expect(SeededCaseSchema.safeParse({ ...entry, proof: { kind: 'oracle', oracle: 'a', fix: 'b' } }).success).toBe(
-      false,
-    );
+    expect(
+      SeededCaseSchema.safeParse({ ...entry, proof: { kind: 'oracle', oracle: 'a', fix: 'b' } }).success,
+    ).toBe(false);
     expect(SeededCaseSchema.safeParse({ ...entry, id: 'other-01' }).success).toBe(false);
     expect(SeededCaseSchema.safeParse({ ...entry, addedIn: '1.2.0' }).success).toBe(false);
   });
@@ -139,7 +154,8 @@ describe('intent', () => {
   afterEach(() => {
     for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
   });
-  const card = '# Show prices\n\n## Description\n\nShow each price.\n\n## Acceptance criteria\n\n- [ ] Prices show\n- [ ] Totals show\n';
+  const card =
+    '# Show prices\n\n## Description\n\nShow each price.\n\n## Acceptance criteria\n\n- [ ] Prices show\n- [ ] Totals show\n';
 
   it('parses the card format', () => {
     expect(parseCard(card)).toEqual({

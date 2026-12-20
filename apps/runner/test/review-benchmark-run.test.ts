@@ -7,7 +7,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { PROMPT_HASH_INPUT, promptFingerprint, sha256 } from '../src/review/benchmark/fingerprint.ts';
 import { type BenchSet, loadSet } from '../src/review/benchmark/manifest.ts';
 import type { BenchmarkResult } from '../src/review/benchmark/report.ts';
-import { runBenchmark } from '../src/review/benchmark/run.ts';
+import { intentPayload, runBenchmark } from '../src/review/benchmark/run.ts';
 import { isSeeded, type SeededCase } from '../src/review/benchmark/set.ts';
 import { stageRoot } from '../src/review/benchmark/stage.ts';
 import { renderReviewerInstructions, renderReviewerPrompt } from '../src/review/instructions.ts';
@@ -170,7 +170,8 @@ describe('the benchmark over the full set with a scripted reviewer', () => {
     expect(result.meta.path).toContain('not the board Review shift');
     expect(result.meta.guildwiseCommit).toMatch(/^[0-9a-f]{40}$/);
     const saved = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8'));
-    expect(saved.schema).toBe('review-benchmark-result/1');
+    expect(saved.schema).toBe('review-benchmark-result/2');
+    expect(saved.meta.promptSource).toEqual({ label: 'current' });
     expect(saved.models[0].catchRate.hits).toBe(15);
   });
 
@@ -272,8 +273,17 @@ describe('prompt identity', () => {
       const diffPath = /The full change is in `([^`]+)`/.exec(s.input.message)?.[1] ?? '';
       const changed = Number(/\((\d+) changed file/.exec(s.input.message)?.[1]);
       const entry = set.manifest.cases.find((c) => s.input.message.includes(c.title));
+      // the current prompt carries the case's intent: its PR body (empty without pr.md) and its card
+      const intent = intentPayload(SET_ROOT, entry as SeededCase, 'current');
       expect(s.input.message).toBe(
-        renderReviewerPrompt({ diffPath, title: entry?.title ?? '', changedFiles: changed }),
+        renderReviewerPrompt({
+          diffPath,
+          title: entry?.title ?? '',
+          changedFiles: changed,
+          prBody: intent.prBody ? { state: 'present', text: intent.prBody } : { state: 'empty' },
+          workItem: intent.workItem ?? null,
+          guide: { file: null, reason: 'missing' },
+        }),
       );
       expect(s.input.instructionsMarkdown).toBe(renderReviewerInstructions());
     }
