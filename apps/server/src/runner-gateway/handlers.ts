@@ -91,7 +91,6 @@ import { applyPasskeyCommandResult } from '../commands/passkeys.ts';
 import { applyBranchCheckResult } from '../commands/phases.ts';
 import { applyAppAccessCheckResult } from '../commands/post-as.ts';
 import { applyPostMergeRunProgress, applyPostMergeRunResult } from '../commands/post-merge-suites.ts';
-import { applySuiteJobProgress, applySuiteJobResult } from '../commands/suite-jobs.ts';
 import { applyPrListResult } from '../commands/pr-only.ts';
 import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
@@ -137,6 +136,7 @@ import {
   applyStorageReport,
   sendStorageSync,
 } from '../commands/storage-connections.ts';
+import { applySuiteJobProgress, applySuiteJobResult } from '../commands/suite-jobs.ts';
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';

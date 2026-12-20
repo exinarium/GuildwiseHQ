@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyPlaywrightReport,
-  planSuiteBatches,
   type PlaywrightReportTest,
+  planSuiteBatches,
   type SuiteListing,
 } from '../src/testing/suite-batches.ts';
-import { countSuiteTests, suiteJobVerdict } from '../src/testing/suite-job.ts';
+import { type countSuiteTests, suiteJobVerdict } from '../src/testing/suite-job.ts';
 
 const tests = (project: string, n: number) =>
   Array.from({ length: n }, (_, i) => ({ project, file: `${project}.spec.ts`, title: `t${i}` }));
@@ -79,7 +79,13 @@ describe('planSuiteBatches', () => {
     expect(bad.batches[0]?.targets).toEqual(['x', 'y']);
     expect(bad.notes[0]).toMatch(/unknown project/);
     const cyc = planSuiteBatches(
-      { projects: [{ name: 'x', dependencies: ['y'] }, { name: 'y', dependencies: ['x'] }], tests: [] },
+      {
+        projects: [
+          { name: 'x', dependencies: ['y'] },
+          { name: 'y', dependencies: ['x'] },
+        ],
+        tests: [],
+      },
       { batchTargetMin: 5 },
     );
     expect(cyc.batches).toHaveLength(1);
@@ -148,7 +154,11 @@ describe('classifyPlaywrightReport', () => {
 });
 
 describe('suiteJobVerdict', () => {
-  const sum = (status: 'done' | 'timed_out', c: Partial<ReturnType<typeof countSuiteTests>>, batches = []) => ({
+  const sum = (
+    status: 'done' | 'timed_out',
+    c: Partial<ReturnType<typeof countSuiteTests>>,
+    batches = [],
+  ) => ({
     status,
     counts: { passed: 0, failed: 0, skipped: 0, notRun: 0, timedOut: 0, total: 0, ...c },
     batches,

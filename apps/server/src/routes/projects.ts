@@ -59,7 +59,6 @@ import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../comman
 import { moveRepoToHost } from '../commands/local-repo.ts';
 import { mcpServerCandidates, setProjectMcpServers } from '../commands/mcp-servers.ts';
 import { postMergeRunsOf } from '../commands/post-merge-suites.ts';
-import { suiteJobsOf } from '../commands/suite-jobs.ts';
 import { setRepoPrOnly } from '../commands/pr-only.ts';
 import { isSpendOwner, prReviewQueue, setPrReviewDailyCap } from '../commands/pr-review-cap.ts';
 import {
@@ -103,6 +102,7 @@ import {
 import { requestReleasePr } from '../commands/release-pr.ts';
 import { setRepoAccessMethod } from '../commands/repo-access.ts';
 import { listSizeExceptions } from '../commands/size-exception.ts';
+import { suiteJobsOf } from '../commands/suite-jobs.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { gone, notFound } from '../errors.ts';

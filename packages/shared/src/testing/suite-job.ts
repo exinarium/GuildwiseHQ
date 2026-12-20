@@ -148,7 +148,10 @@ export const SuiteJobPayloadSchema = z.object({
   testServices: LocalTestServicesSchema.default([]),
   projectPath: z.string().max(300).optional(),
   suites: z.array(SuiteJobE2eSuiteSchema).max(10).default([]),
-  excluded: z.array(z.object({ name: z.string().max(120), reason: z.string().max(300) })).max(200).default([]),
+  excluded: z
+    .array(z.object({ name: z.string().max(120), reason: z.string().max(300) }))
+    .max(200)
+    .default([]),
 });
 export type SuiteJobPayload = z.infer<typeof SuiteJobPayloadSchema>;
 

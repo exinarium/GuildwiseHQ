@@ -1,9 +1,26 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+  classifyPlaywrightReport,
+  countSuiteTests,
+  emptySuiteCounts,
+  isSafeRelativeDir,
   type PlaywrightReportTest,
+  planSuiteBatches,
   type RunDockerOff,
+  SUITE_JOB_FAILURES_MAX,
+  SUITE_JOB_LOG_TAIL_LINES,
+  SUITE_JOB_MESSAGE_MAX,
   type SuiteBatchResult,
   type SuiteBatchStatus,
   type SuiteCounts,
@@ -16,14 +33,6 @@ import {
   type SuiteListing,
   type SuiteNotRun,
   type SuiteTestResult,
-  SUITE_JOB_FAILURES_MAX,
-  SUITE_JOB_LOG_TAIL_LINES,
-  SUITE_JOB_MESSAGE_MAX,
-  classifyPlaywrightReport,
-  countSuiteTests,
-  emptySuiteCounts,
-  isSafeRelativeDir,
-  planSuiteBatches,
   suiteJobVerdict,
 } from '@aom/shared';
 import type { DetachedCheckout, detachedCheckout } from '../delivery/checkout.ts';
@@ -181,7 +190,9 @@ export function parsePlaywrightJson(raw: unknown): PlaywrightReportTest[] {
           status,
           durationMs: (t.results ?? []).reduce((a, r) => a + (r.duration ?? 0), 0),
         };
-        if (err) row.message = `${err.message ?? ''}\n${(err.stack ?? '').split('\n').slice(0, 6).join('\n')}`.trim();
+        if (err)
+          row.message =
+            `${err.message ?? ''}\n${(err.stack ?? '').split('\n').slice(0, 6).join('\n')}`.trim();
         if (logs) row.logTail = tailLines(logs);
         out.push(row);
       }
@@ -363,7 +374,14 @@ export class SuiteJobs {
           : `the workstation has no clone of ${p.repo.name} to check the commit out from`,
       );
     try {
-      return await this.runInCheckout(p, co, { started, now, deadline, timedOutNow, idle, signal: ctl.signal });
+      return await this.runInCheckout(p, co, {
+        started,
+        now,
+        deadline,
+        timedOutNow,
+        idle,
+        signal: ctl.signal,
+      });
     } finally {
       this.deps.signal?.removeEventListener('abort', onAbort);
       await co.cleanup().catch(() => undefined);
@@ -427,7 +445,9 @@ export class SuiteJobs {
       };
       writeJson(join(dir, 'tests.json'), tests);
       writeJson(join(dir, 'summary.json'), summary);
-      const sha = createHash('sha256').update(readFileSync(join(dir, 'tests.json'))).digest('hex');
+      const sha = createHash('sha256')
+        .update(readFileSync(join(dir, 'tests.json')))
+        .digest('hex');
       const order = { failed: 0, timed_out: 1, not_run: 2, skipped: 3, passed: 4 } as const;
       const bad = tests
         .filter((t) => t.status !== 'passed' && t.status !== 'skipped')
@@ -472,7 +492,9 @@ export class SuiteJobs {
       return finish('done', { reason: 'the repository has no end-to-end suite' });
     }
 
-    let buildFailed: string | null = prep.ok ? null : `dependencies were not installed: ${prep.problem ?? 'unknown'}`;
+    let buildFailed: string | null = prep.ok
+      ? null
+      : `dependencies were not installed: ${prep.problem ?? 'unknown'}`;
     if (prep.ok) {
       const first = suites[0] as SuiteJobE2eSuite;
       const buildArgv = first.prepareCmd?.length
@@ -497,7 +519,12 @@ export class SuiteJobs {
           step: buildArgv.join(' '),
           status: ok ? 'ok' : 'failed',
           durationMs: Math.max(0, c.now() - bt),
-          reason: ok ? null : `exit ${r.exitCode ?? 'none'}${r.timedOut ? ' (timed out)' : ''}: ${tailLines(r.output, 3).join(' | ')}`.slice(0, 500),
+          reason: ok
+            ? null
+            : `exit ${r.exitCode ?? 'none'}${r.timedOut ? ' (timed out)' : ''}: ${tailLines(r.output, 3).join(' | ')}`.slice(
+                0,
+                500,
+              ),
         });
         if (!ok) buildFailed = `the build failed: ${prepare[prepare.length - 1]?.reason}`;
       } else prepare.push({ step: 'build', status: 'skipped', durationMs: 0, reason: null });
@@ -507,7 +534,9 @@ export class SuiteJobs {
 
     for (const suite of suites) {
       if (!isSafeRelativeDir(suite.cwd)) {
-        tests.push(this.syntheticTest(suite, commit, seqBase, 'not_run', 'the folder must stay inside the repository'));
+        tests.push(
+          this.syntheticTest(suite, commit, seqBase, 'not_run', 'the folder must stay inside the repository'),
+        );
         seqBase++;
         continue;
       }
@@ -573,7 +602,12 @@ export class SuiteJobs {
       ...(status === 'not_run' ? { notRunReason: mask(reason).slice(0, 200) } : {}),
     };
   }
-  private syntheticBatch(seq: number, suite: string, status: SuiteBatchStatus, reason: string): SuiteBatchResult {
+  private syntheticBatch(
+    seq: number,
+    suite: string,
+    status: SuiteBatchStatus,
+    reason: string,
+  ): SuiteBatchResult {
     return {
       seq,
       suite,
@@ -608,7 +642,13 @@ export class SuiteJobs {
     cwd: string,
     commit: string,
     seq: number,
-    c: { now: () => number; timedOutNow: () => boolean; deadline: () => number; idle: () => Promise<void>; signal: AbortSignal },
+    c: {
+      now: () => number;
+      timedOutNow: () => boolean;
+      deadline: () => number;
+      idle: () => Promise<void>;
+      signal: AbortSignal;
+    },
     logDir: string,
   ): Promise<{ tests: SuiteTestResult[]; batches: SuiteBatchResult[] }> {
     if (!suite.cmd?.length) {
@@ -644,7 +684,12 @@ export class SuiteJobs {
       ...this.syntheticTest(suite, commit, seq, ok ? 'passed' : 'failed', ''),
       status: ok ? 'passed' : r.timedOut ? 'timed_out' : 'failed',
       durationMs: Math.max(0, c.now() - t0),
-      ...(ok ? {} : { message: tailLines(r.output, 10).join('\n').slice(0, SUITE_JOB_MESSAGE_MAX), logTail: tailLines(r.output) }),
+      ...(ok
+        ? {}
+        : {
+            message: tailLines(r.output, 10).join('\n').slice(0, SUITE_JOB_MESSAGE_MAX),
+            logTail: tailLines(r.output),
+          }),
     };
     return {
       tests: [test],
@@ -668,7 +713,13 @@ export class SuiteJobs {
     checkout: string,
     commit: string,
     seq0: number,
-    c: { now: () => number; timedOutNow: () => boolean; deadline: () => number; idle: () => Promise<void>; signal: AbortSignal },
+    c: {
+      now: () => number;
+      timedOutNow: () => boolean;
+      deadline: () => number;
+      idle: () => Promise<void>;
+      signal: AbortSignal;
+    },
     logDir: string,
     dockerReason: string | null,
   ): Promise<{ tests: SuiteTestResult[]; batches: SuiteBatchResult[] }> {
@@ -690,9 +741,17 @@ export class SuiteJobs {
       signal: c.signal,
     });
     this.writeLog(logDir, 'list', list.output);
-    const raw = readJson<{ metadata?: { dockerProjects?: unknown }; projects?: SuiteListing['projects']; tests?: SuiteListing['tests'] }>(listOut);
+    const raw = readJson<{
+      metadata?: { dockerProjects?: unknown };
+      projects?: SuiteListing['projects'];
+      tests?: SuiteListing['tests'];
+    }>(listOut);
     if (!raw?.projects || !raw.tests) {
-      const why = `the tests could not be listed: exit ${list.exitCode ?? 'none'}: ${tailLines(list.output, 3).join(' | ')}`.slice(0, 480);
+      const why =
+        `the tests could not be listed: exit ${list.exitCode ?? 'none'}: ${tailLines(list.output, 3).join(' | ')}`.slice(
+          0,
+          480,
+        );
       return {
         tests: [this.syntheticTest(suite, commit, seq0, 'not_run', why)],
         batches: [this.syntheticBatch(seq0, suite.name, 'not_run', why)],
@@ -808,7 +867,8 @@ export class SuiteJobs {
         1000,
         Math.min(c.deadline() - t0, Math.max(suite.timeoutMin ?? DEFAULT_BATCH_TIMEOUT_MIN, estMin) * 60_000),
       );
-      const jobBound = c.deadline() - t0 <= Math.max(suite.timeoutMin ?? DEFAULT_BATCH_TIMEOUT_MIN, estMin) * 60_000;
+      const jobBound =
+        c.deadline() - t0 <= Math.max(suite.timeoutMin ?? DEFAULT_BATCH_TIMEOUT_MIN, estMin) * 60_000;
       const r = await this.deps.exec({
         key: `${p.jobId.slice(0, 8)}-b${seq}`,
         cwd,

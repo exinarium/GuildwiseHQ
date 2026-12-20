@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SuiteJobPayload } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SuiteJobs, type SuiteExecInput, type SuiteExecResult } from '../src/checks/suite-jobs.ts';
+import { type SuiteExecInput, type SuiteExecResult, SuiteJobs } from '../src/checks/suite-jobs.ts';
 
 const JOB = '11111111-1111-4111-8111-111111111111';
 const ids = {
@@ -116,7 +116,9 @@ describe('SuiteJobs', () => {
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   it('runs every batch, accounts for every test and passes only when all passed', async () => {
-    const r = await make().run(payload({ suites: [{ name: 'e2e', cwd: 'e2e', kind: 'playwright', dockerProjects: ['dock'] }] }));
+    const r = await make().run(
+      payload({ suites: [{ name: 'e2e', cwd: 'e2e', kind: 'playwright', dockerProjects: ['dock'] }] }),
+    );
     expect(r.status).toBe('done');
     expect(r.summary?.counts).toMatchObject({ passed: 4, total: 4, failed: 0, notRun: 0 });
     expect(r.summary?.verdict).toBe('passed');
@@ -130,9 +132,7 @@ describe('SuiteJobs', () => {
 
   it('a crashed batch does not stop the later ones', async () => {
     batchBehaviour = (project) =>
-      project.includes('one')
-        ? { output: 'boom', exitCode: 1, timedOut: false, aborted: false }
-        : undefined;
+      project.includes('one') ? { output: 'boom', exitCode: 1, timedOut: false, aborted: false } : undefined;
     const r = await make().run(payload({ batchTargetMin: 1 }));
     const b = r.summary?.batches ?? [];
     expect(b.length).toBeGreaterThan(1);
@@ -156,11 +156,18 @@ describe('SuiteJobs', () => {
   });
 
   it('uses the docker launch path only when Docker is allowed', async () => {
-    await make().run(payload({ suites: [{ name: 'e2e', cwd: 'e2e', kind: 'playwright', dockerProjects: ['dock'] }] }));
+    await make().run(
+      payload({ suites: [{ name: 'e2e', cwd: 'e2e', kind: 'playwright', dockerProjects: ['dock'] }] }),
+    );
     expect(calls.some((c) => c.runsIn === 'docker')).toBe(true);
     calls = [];
     rmSync(join(root, 'suite-jobs'), { recursive: true, force: true });
-    await make().run(payload({ allowDocker: false, suites: [{ name: 'e2e', cwd: 'e2e', kind: 'playwright', dockerProjects: ['dock'] }] }));
+    await make().run(
+      payload({
+        allowDocker: false,
+        suites: [{ name: 'e2e', cwd: 'e2e', kind: 'playwright', dockerProjects: ['dock'] }],
+      }),
+    );
     expect(calls.some((c) => c.runsIn === 'docker')).toBe(false);
   });
 
@@ -244,7 +251,9 @@ describe('SuiteJobs', () => {
   });
 
   it('answers not_run when the commit cannot be checked out', async () => {
-    const r = await make({ checkout: async () => ({ refused: 'commit_unavailable' }) as never }).run(payload());
+    const r = await make({ checkout: async () => ({ refused: 'commit_unavailable' }) as never }).run(
+      payload(),
+    );
     expect(r).toMatchObject({ status: 'not_run', reasonKind: 'checkout' });
   });
 });

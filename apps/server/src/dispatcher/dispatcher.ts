@@ -5,6 +5,7 @@ import { ceoPass } from '../ceo/pass.ts';
 import { sweepCeoReviews } from '../ceo/review.ts';
 import { withCommitAs } from '../commands/commit-as.ts';
 import { blockedRoles } from '../commands/runner-telemetry.ts';
+import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { testEnvironmentPass } from '../commands/test-environments.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -34,7 +35,6 @@ import { type ClaimResult, claim } from './claim.ts';
 import { devopsPass } from './devops.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
-import { suiteJobPass } from '../commands/suite-jobs.ts';
 import { regressionLoopPass } from './regression-loop.ts';
 
 /** Events that make a dispatch pass worthwhile (docs/ARCHITECTURE.md section 9.1). */

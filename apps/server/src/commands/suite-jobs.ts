@@ -68,11 +68,14 @@ export async function suiteJobPass(ctx: Ctx): Promise<number> {
     let ws: string | null = null;
     await withAppendTx(ctx.pool, async (tx) => {
       const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [c.id]);
-      if (!card || !isSuiteCard(card.card_type, card.origin) || card.status !== 'queued' || card.claim_id) return;
+      if (!card || !isSuiteCard(card.card_type, card.origin) || card.status !== 'queued' || card.claim_id)
+        return;
       if (await one(tx, 'SELECT 1 FROM suite_jobs WHERE card_id=$1', [card.id])) return;
       const target = await capableWorkstation(tx, card.project_id, card.home_workstation_id ?? null);
       if (!target) return; // an older runner: the card runs the old way (a tester shift runs the suite)
-      const repo = await one(tx, 'SELECT * FROM project_repos WHERE id=$1 AND removed_at IS NULL', [card.repo_id]);
+      const repo = await one(tx, 'SELECT * FROM project_repos WHERE id=$1 AND removed_at IS NULL', [
+        card.repo_id,
+      ]);
       const project = await one(tx, 'SELECT working_branch FROM projects WHERE id=$1', [card.project_id]);
       if (!repo) return;
       const jobId = randomUUID();
@@ -198,11 +201,7 @@ export async function dispatchSuiteJob(
 }
 
 /** `suite.progress`: stored on the job; `waiting`/`resumed` move the deadline. Ignored for another workstation's job. */
-export async function applySuiteJobProgress(
-  ctx: Ctx,
-  workstationId: string,
-  msg: unknown,
-): Promise<void> {
+export async function applySuiteJobProgress(ctx: Ctx, workstationId: string, msg: unknown): Promise<void> {
   const parsed = SuiteJobProgressPayloadSchema.safeParse(msg);
   if (!parsed.success) return;
   const m = parsed.data;
@@ -288,10 +287,17 @@ async function appendFinished(
 }
 
 /** A job that lost its runner: sent again with `resume` while attempts remain, else `lost` (never passed). */
-async function loseOrRequeue(ctx: Ctx, jobId: string, reason: string, workstationId: string | null): Promise<void> {
+async function loseOrRequeue(
+  ctx: Ctx,
+  jobId: string,
+  reason: string,
+  workstationId: string | null,
+): Promise<void> {
   let ws: string | null = null;
   await withAppendTx(ctx.pool, async (tx) => {
-    const job = await one(tx, `SELECT * FROM suite_jobs WHERE id=$1 AND status='running' FOR UPDATE`, [jobId]);
+    const job = await one(tx, `SELECT * FROM suite_jobs WHERE id=$1 AND status='running' FOR UPDATE`, [
+      jobId,
+    ]);
     if (!job) return;
     const attempt = Number(job.attempt ?? 1);
     const target =
@@ -382,7 +388,11 @@ export async function applySuiteJobResult(
       ? 'incomplete'
       : r.summary
         ? suiteJobVerdict(
-            { status: r.status === 'timed_out' ? 'timed_out' : 'done', counts: r.summary.counts, batches: r.summary.batches },
+            {
+              status: r.status === 'timed_out' ? 'timed_out' : 'done',
+              counts: r.summary.counts,
+              batches: r.summary.batches,
+            },
             { noSuite: r.summary.verdict === 'no_suite' },
           )
         : 'incomplete';

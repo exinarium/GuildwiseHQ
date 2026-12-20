@@ -1,3 +1,4 @@
+import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -84,7 +85,6 @@ import {
   POST_MERGE_IMAGES_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
   POST_MERGE_UNITS_CAPABILITY,
-  SUITE_JOB_CAPABILITY,
   type PostAsPlan,
   PostAsPlanSchema,
   PR_LIST_CAPABILITY,
@@ -145,6 +145,7 @@ import {
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
   type Starter,
+  SUITE_JOB_CAPABILITY,
   shiftLimitSourceOf,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
@@ -216,10 +217,9 @@ import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
-import { spawn as nodeSpawn } from 'node:child_process';
+import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
 import { capture } from './checks/run.ts';
 import { SuiteJobs } from './checks/suite-jobs.ts';
-import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
 import { CiExecutor } from './ci/executor.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
@@ -5077,7 +5077,12 @@ export class Runner {
           worktree: o.worktree,
           ...(o.projectPath ? { projectPath: o.projectPath } : {}),
           launch: (argv, key) =>
-            this.runs.checkLaunch({ key: `suite-prep-${key}`, worktree: o.worktree, argv, network: 'none' }) as never,
+            this.runs.checkLaunch({
+              key: `suite-prep-${key}`,
+              worktree: o.worktree,
+              argv,
+              network: 'none',
+            }) as never,
           platform: process.platform as Platform,
           trustLockfile: cfg.prepTrustLockfile !== false,
         });

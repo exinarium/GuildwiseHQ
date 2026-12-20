@@ -163,7 +163,6 @@ import {
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
 import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
-import { SuiteJobPayloadSchema, SuiteJobProgressPayloadSchema } from '../testing/suite-job.ts';
 import {
   RunExtendPayloadSchema,
   RunLogLinesSchema,
@@ -195,6 +194,7 @@ import {
   StorageWriteErrorSchema,
 } from '../storage/index.ts';
 import { FinalizeExecutePayloadSchema } from '../testing/index.ts';
+import { SuiteJobPayloadSchema, SuiteJobProgressPayloadSchema } from '../testing/suite-job.ts';
 import {
   VaultConfigureCommandSchema,
   VaultIdSchema,

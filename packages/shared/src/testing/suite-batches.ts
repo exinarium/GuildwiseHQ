@@ -66,7 +66,8 @@ export function planSuiteBatches(listing: SuiteListing, opts: PlanOptions): Suit
   );
   // a teardown project is part of the closure of the project naming it and is never a target of its own
   const targetNames = targetsAll.filter((n) => !teardowns.has(n));
-  const sortByConfig = (xs: Iterable<string>) => [...xs].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  const sortByConfig = (xs: Iterable<string>) =>
+    [...xs].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
 
   const single = (why: string): SuitePlan => {
     notes.push(why);
@@ -163,7 +164,10 @@ export function planSuiteBatches(listing: SuiteListing, opts: PlanOptions): Suit
   }
   for (const k of ['sandbox', 'docker'] as const) if (open[k]) done.push(open[k] as Open);
   // sandbox batches first, then Docker ones, each in walk order (done is in creation order, which is stable)
-  const ordered = [...done.filter((b) => b.runsIn === 'sandbox'), ...done.filter((b) => b.runsIn === 'docker')];
+  const ordered = [
+    ...done.filter((b) => b.runsIn === 'sandbox'),
+    ...done.filter((b) => b.runsIn === 'docker'),
+  ];
   return {
     notes,
     batches: ordered.map((b, seq) => ({
@@ -262,7 +266,11 @@ export function classifyPlaywrightReport(i: ClassifyInput): SuiteTestResult[] {
               : i.batchTimedOut
                 ? 'timed_out'
                 : 'not_run';
-    const row: SuiteTestResult = { ...base(p, f, t), status, durationMs: Math.max(0, Math.round(r.durationMs)) };
+    const row: SuiteTestResult = {
+      ...base(p, f, t),
+      status,
+      durationMs: Math.max(0, Math.round(r.durationMs)),
+    };
     if (status === 'not_run') row.notRunReason = 'interrupted';
     if (r.message && (status === 'failed' || status === 'timed_out'))
       row.message = i.mask(r.message).slice(0, SUITE_JOB_MESSAGE_MAX);
@@ -271,6 +279,7 @@ export function classifyPlaywrightReport(i: ClassifyInput): SuiteTestResult[] {
     rows.push(row);
   };
   for (const t of i.listed) if (targets.has(t.project)) add(t.project, t.file, t.title);
-  for (const r of rep.values()) if (!seen.has(key(r.project, r.file, r.title))) add(r.project, r.file, r.title);
+  for (const r of rep.values())
+    if (!seen.has(key(r.project, r.file, r.title))) add(r.project, r.file, r.title);
   return rows;
 }

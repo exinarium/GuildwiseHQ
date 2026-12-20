@@ -77,9 +77,9 @@ describe('regression suite job', () => {
     expect(cmd.payload).toMatchObject({ jobId: job.id, resume: false, jobTimeoutMin: 240 });
     // one job per card
     expect(await suiteJobPass(ctx())).toBe(0);
-    expect((await q('SELECT home_workstation_id FROM cards WHERE id=$1', [cardId]))[0].home_workstation_id).toBe(
-      w.workstationId,
-    );
+    expect(
+      (await q('SELECT home_workstation_id FROM cards WHERE id=$1', [cardId]))[0].home_workstation_id,
+    ).toBe(w.workstationId);
     // progress is stored for the owner
     r.send('suite.progress', {
       jobId: job.id,

@@ -327,7 +327,13 @@ export const testingEvents = [
   /** The job lost its runner (a restart or no answer): it is sent again with `resume`. */
   defineEvent(
     'SuiteJobRequeued',
-    z.object({ jobId: Id, projectId: Id, attempt: z.number().int().min(1), reason: z.string().max(500), at: z.string() }),
+    z.object({
+      jobId: Id,
+      projectId: Id,
+      attempt: z.number().int().min(1),
+      reason: z.string().max(500),
+      at: z.string(),
+    }),
   ),
   /** The job ended. `verdict` is the server's own reading of the summary, never a bare claim of the runner. */
   defineEvent(

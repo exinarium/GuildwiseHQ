@@ -336,7 +336,17 @@ export const testingProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO suite_jobs (id, card_id, project_id, org_id, repo_id, branch, job_timeout_ms, queued_at, event_seq)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
-      [p.jobId, p.cardId, p.projectId, p.orgId, p.repoId, p.branch, p.jobTimeoutMs, p.queuedAt, e.seq.toString()],
+      [
+        p.jobId,
+        p.cardId,
+        p.projectId,
+        p.orgId,
+        p.repoId,
+        p.branch,
+        p.jobTimeoutMs,
+        p.queuedAt,
+        e.seq.toString(),
+      ],
     );
   },
   SuiteJobDispatched: async (tx, e) => {
@@ -358,7 +368,14 @@ export const testingProjectors: Record<string, Projector> = {
           started_at=CASE WHEN $4 = 'started' THEN COALESCE(started_at, $5::timestamptz) ELSE started_at END,
           event_seq=$6
         WHERE id=$1 AND status='running'`,
-      [p.jobId, JSON.stringify({ ...p.progress, phase: p.phase, at: p.at }), p.deadlineAt, p.phase, p.at, e.seq.toString()],
+      [
+        p.jobId,
+        JSON.stringify({ ...p.progress, phase: p.phase, at: p.at }),
+        p.deadlineAt,
+        p.phase,
+        p.at,
+        e.seq.toString(),
+      ],
     );
   },
   SuiteJobRequeued: async (tx, e) => {
