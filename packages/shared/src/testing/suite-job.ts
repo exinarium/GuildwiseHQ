@@ -220,7 +220,9 @@ export function countSuiteTests(tests: ReadonlyArray<{ status: SuiteTestStatus }
  * 'not run: no Docker'. Any other not-run test makes the run incomplete. The server re-checks the runner's verdict with this.
  */
 export function suiteJobVerdict(
-  summary: (Pick<SuiteJobSummary, 'status' | 'counts' | 'batches'> & { docker?: { available: boolean } }) | null,
+  summary:
+    | (Pick<SuiteJobSummary, 'status' | 'counts' | 'batches'> & { docker?: { available: boolean } })
+    | null,
   opts?: { noSuite?: boolean },
 ): SuiteJobVerdict {
   if (opts?.noSuite) return 'no_suite';

@@ -133,7 +133,7 @@ describe('regression suite job', () => {
       reason: 'not run: no Docker',
       startedAt: null,
       durationMs: 0,
-      counts: counts({ notRun, total: notRun }),
+      counts: counts({ notRun }),
       logTail: [],
     });
     for (const [extraNotRun, expected] of [
@@ -156,7 +156,11 @@ describe('regression suite job', () => {
           commit: 'abc',
           reason: null,
           reasonKind: null,
-          summary: { ...s, batches: [dockerBatch(2)], docker: { available: false, reason: 'not run: no Docker' } },
+          summary: {
+            ...s,
+            batches: [dockerBatch(2)],
+            docker: { available: false, reason: 'not run: no Docker' },
+          },
           tests: [],
           resultsSha256: null,
         },
