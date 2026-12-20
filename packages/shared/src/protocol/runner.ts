@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ProviderAccountPromotePayloadSchema } from '../accounts/provider-accounts.ts';
+import { MaintenanceActionSchema } from '../api/least-privilege.ts';
 import {
   AppAdoptPayloadSchema,
   AppConnectPayloadSchema,
@@ -7,7 +8,6 @@ import {
   AppSyncPayloadSchema,
   AppTestPayloadSchema,
 } from '../apps/index.ts';
-import { MaintenanceActionSchema } from '../api/least-privilege.ts';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
 import { BootstrapStepPayloadSchema } from '../bootstrap/protocol.ts';
 import { PackAgentBriefSchema } from '../capabilities/pack-team.ts';

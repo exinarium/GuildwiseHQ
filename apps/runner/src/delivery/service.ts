@@ -525,7 +525,9 @@ export class DeliveryService {
     const project = String(params.project ?? '')
       .trim()
       .toUpperCase();
-    const facts: { path: string; size?: number; files?: number; vaultCommit?: string } = { path: 'delivery/' };
+    const facts: { path: string; size?: number; files?: number; vaultCommit?: string } = {
+      path: 'delivery/',
+    };
     const r = await this.saveRecipe(shiftId, params, maintenance, facts);
     const result: MaintenanceResult = !r.ok
       ? facts.size === undefined

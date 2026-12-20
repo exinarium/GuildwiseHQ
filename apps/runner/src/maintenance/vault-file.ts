@@ -54,7 +54,11 @@ const fmtSize = (n: number) => (n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n}
 /** The branch and commit of the worktree a file lies in (read-only git; a failure leaves them out). */
 export function worktreeFacts(dir: string): { branch?: string; commit?: string } {
   const git = (args: string[]) =>
-    execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    execFileSync('git', ['-C', dir, ...args], {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
   const out: { branch?: string; commit?: string } = {};
   try {
     out.commit = git(['rev-parse', 'HEAD']).slice(0, 40);
@@ -70,18 +74,26 @@ export function worktreeFacts(dir: string): { branch?: string; commit?: string }
   return out;
 }
 
-export async function maintenanceVaultFile(req: VaultFileRequest, deps: VaultFileDeps): Promise<IpcRpcResponse> {
+export async function maintenanceVaultFile(
+  req: VaultFileRequest,
+  deps: VaultFileDeps,
+): Promise<IpcRpcResponse> {
   const { scope } = deps;
   if (!req.file || !req.project || !req.to)
     return {
       ok: false,
-      error: 'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<t>"] [--card REF]',
+      error:
+        'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<t>"] [--card REF]',
     };
   const source: NonNullable<MaintenanceAction['source']> = { ...(req.card ? { card: req.card } : {}) };
   let target = `vault of ${req.project}`;
   let path = req.to;
   let size: number | undefined;
-  const log = (result: MaintenanceAction['result'], detail?: string, extra: Partial<MaintenanceAction> = {}) =>
+  const log = (
+    result: MaintenanceAction['result'],
+    detail?: string,
+    extra: Partial<MaintenanceAction> = {},
+  ) =>
     scope.log(
       `Maintenance permission: ${result === 'refused' ? 'refused to write' : 'wrote'} ${path}${
         size !== undefined ? ` (${fmtSize(size)})` : ''
@@ -111,7 +123,12 @@ export async function maintenanceVaultFile(req: VaultFileRequest, deps: VaultFil
 
   // 2. the source file (confined to the shift's folders, type, size, secrets: refused, never redacted)
   let file: { name: string; bytes: Buffer };
-  const title = req.title ?? req.to.split('/').pop()!.replace(/\.[^.]+$/, '');
+  const title =
+    req.title ??
+    req.to
+      .split('/')
+      .pop()!
+      .replace(/\.[^.]+$/, '');
   try {
     file = readFiledFile(req.file, deps.roots, title, req.tags);
   } catch (err) {
@@ -139,7 +156,13 @@ export async function maintenanceVaultFile(req: VaultFileRequest, deps: VaultFil
     ...(req.card ? { card: req.card } : {}),
   });
   if (!begin.ok) return refuse(begin.error ?? 'the server refused the document');
-  const t = begin.result as { uploadId: string; vaultId: string; vaultName?: string; folder: string; path: string };
+  const t = begin.result as {
+    uploadId: string;
+    vaultId: string;
+    vaultName?: string;
+    folder: string;
+    path: string;
+  };
   path = String(t.path ?? '');
   target = `vault ${t.vaultName ?? t.vaultId} (${req.project})`;
 
@@ -156,7 +179,10 @@ export async function maintenanceVaultFile(req: VaultFileRequest, deps: VaultFil
   } catch (err) {
     return refuse(err instanceof Error ? err.message : String(err));
   }
-  if (!local) return refuse(`the vault of ${req.project} is not on this computer: the maintenance permission only writes here`);
+  if (!local)
+    return refuse(
+      `the vault of ${req.project} is not on this computer: the maintenance permission only writes here`,
+    );
 
   // 5. the grant again (switching off stops it here), then the bytes
   const offNow = scope.refusal();

@@ -6,10 +6,10 @@ import {
 } from '@aom/shared';
 import { runAction } from '../ceo/engine.ts';
 import { ceoCallContext } from '../ceo/gateway.ts';
+import { workstationMaintenanceOn } from '../commands/runner-telemetry.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { gateAction } from '../governance/gates.ts';
-import { workstationMaintenanceOn } from '../commands/runner-telemetry.ts';
 import { ciGuardReason } from './ci-checks.ts';
 import { applyProbeResult } from './probes.ts';
 import { loadRecipeRow, NO_PROJECT_VAULT, observeRecipe, projectVault } from './recipes.ts';

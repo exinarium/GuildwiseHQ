@@ -57,7 +57,6 @@ import {
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { docFileBeginRpc, failDocumentUpload } from '../commands/document-filing.ts';
-import { maintenanceVaultFileBegin } from '../commands/maintenance-documents.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
 import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
@@ -74,6 +73,7 @@ import {
 } from '../commands/integrations.ts';
 import { investigationRecordRpc } from '../commands/investigation.ts';
 import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
+import { maintenanceVaultFileBegin } from '../commands/maintenance-documents.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';

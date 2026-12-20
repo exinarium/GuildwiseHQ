@@ -617,10 +617,11 @@ export async function vaultWriteTarget(
   if (preferWorkstationId) {
     // the preferred workstation, when it is active and in the vault's audience
     const audience = await vaultAudience(db, vault as never);
-    const ok = await one(db, `SELECT 1 AS x FROM workstations WHERE id=$1 AND user_id = ANY($2::uuid[]) AND status='active'`, [
-      preferWorkstationId,
-      audience,
-    ]);
+    const ok = await one(
+      db,
+      `SELECT 1 AS x FROM workstations WHERE id=$1 AND user_id = ANY($2::uuid[]) AND status='active'`,
+      [preferWorkstationId, audience],
+    );
     if (ok) return { workstationId: preferWorkstationId, push: true };
   }
   const workstationId = await chooseVaultWriteTarget(db, vault as never);

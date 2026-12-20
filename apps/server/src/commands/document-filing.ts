@@ -244,7 +244,8 @@ export async function completeDocumentUpload(
       await exec(tx, 'DELETE FROM document_uploads WHERE id=$1', [uploadId]);
       throw conflict('upload_expired', 'the upload ticket expired: run the command again');
     }
-    if (up.purpose === 'maintenance_file') return completeMaintenanceFile(ctx, tx, up, bytes, checkFiledBytes);
+    if (up.purpose === 'maintenance_file')
+      return completeMaintenanceFile(ctx, tx, up, bytes, checkFiledBytes);
     if (up.purpose === 'ceo_file') {
       // Ada's file: checked now, stored only when her file-doc action runs (now, or when the owner accepts it).
       checkFiledBytes(up, bytes);

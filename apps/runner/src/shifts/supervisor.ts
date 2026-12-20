@@ -321,12 +321,12 @@ import type { GraphService } from '../graph/service.ts';
 import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
-import type { RunnerPaths } from '../paths.ts';
-import { playbookNote } from '../playbooks/note.ts';
-import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
+import type { RunnerPaths } from '../paths.ts';
+import { playbookNote } from '../playbooks/note.ts';
 import { MAINTENANCE_WORDS } from '../policy/maintenance.ts';
+import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
@@ -3858,7 +3858,10 @@ export class ShiftSupervisor {
   }
 
   /** `aom maintenance vault-file`: a document at a fixed path of this organization's project vault, under the grant. */
-  private async maintenanceVaultFile(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+  private async maintenanceVaultFile(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
     if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true)
       return { ok: false, error: 'only the DevOps engineer uses the maintenance permission' };
     const m = this.deps.maintenance;
@@ -3866,8 +3869,7 @@ export class ShiftSupervisor {
     const orgId = s.msg.orgId;
     const roots = [s.worktree?.path, s.sandbox?.scratch].filter((x): x is string => !!x);
     // no permission wiring, no organization: off, with the same words
-    if (!m || !orgId || !http || !m.withVault)
-      return { ok: false, error: MAINTENANCE_WORDS.refusedVault };
+    if (!m || !orgId || !http || !m.withVault) return { ok: false, error: MAINTENANCE_WORDS.refusedVault };
     const withVault = m.withVault;
     try {
       return await maintenanceVaultFile(vaultFileRequest(params), {

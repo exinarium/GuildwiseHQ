@@ -13,8 +13,8 @@ import {
 import { z } from 'zod';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row } from '../db/sql.ts';
-import { conflict } from '../errors.ts';
 import { NO_PROJECT_VAULT } from '../delivery/recipes.ts';
+import { conflict } from '../errors.ts';
 import { storeDocumentIn } from './documents.ts';
 import type { RpcReply } from './intake.ts';
 import { workstationMaintenanceOn } from './runner-telemetry.ts';
@@ -38,7 +38,8 @@ const BeginSchema = z.object({
   card: z.string().max(40).optional(),
 });
 
-export const MAINTENANCE_NOT_ON = 'the maintenance permission is not on for this organization on this computer';
+export const MAINTENANCE_NOT_ON =
+  'the maintenance permission is not on for this organization on this computer';
 
 /** The full vault path of `--to` (relative to the project folder, or already starting with `projects/`). */
 export const maintenanceTargetPath = (folder: string, to: string): string =>
@@ -48,7 +49,8 @@ export async function maintenanceVaultFileBegin(ctx: Ctx, shift: Row, params: un
   if (shift.kind !== 'devops' || shift.status !== 'running' || !shift.org_id)
     return [false, undefined, 'only the DevOps engineer uses the maintenance permission'];
   const agent = await one(ctx.pool, 'SELECT is_devops FROM agents WHERE id=$1', [shift.agent_id]);
-  if (agent?.is_devops !== true) return [false, undefined, 'only the DevOps engineer uses the maintenance permission'];
+  if (agent?.is_devops !== true)
+    return [false, undefined, 'only the DevOps engineer uses the maintenance permission'];
   const p = BeginSchema.safeParse(params);
   if (!p.success) return [false, undefined, 'invalid maintenance.vault_file.begin params'];
   const orgId = shift.org_id as string;
@@ -67,15 +69,24 @@ export async function maintenanceVaultFileBegin(ctx: Ctx, shift: Row, params: un
   if (!vault) return [false, undefined, NO_PROJECT_VAULT];
   let card: Row | undefined;
   if (p.data.card) {
-    card = await one(ctx.pool, 'SELECT id, ref, project_id FROM cards WHERE org_id=$1 AND upper(ref)=upper($2)', [
-      orgId,
-      p.data.card,
-    ]);
+    card = await one(
+      ctx.pool,
+      'SELECT id, ref, project_id FROM cards WHERE org_id=$1 AND upper(ref)=upper($2)',
+      [orgId, p.data.card],
+    );
     if (!card) return [false, undefined, `card ${p.data.card} not found`];
     if (card.project_id !== project.id)
-      return [false, undefined, `${card.ref} is in another project: a document can only be linked to a card of ${project.key}`];
+      return [
+        false,
+        undefined,
+        `${card.ref} is in another project: a document can only be linked to a card of ${project.key}`,
+      ];
   }
-  const folder = projectVaultFolder({ key: project.key, vaultFolder: project.vault_folder, vaultDir: project.vault_dir });
+  const folder = projectVaultFolder({
+    key: project.key,
+    vaultFolder: project.vault_folder,
+    vaultDir: project.vault_dir,
+  });
   const path = maintenanceTargetPath(folder, p.data.to);
   const problem = maintenanceDocTargetProblem(path, folder);
   if (problem) return [false, undefined, problem];
@@ -86,19 +97,24 @@ export async function maintenanceVaultFileBegin(ctx: Ctx, shift: Row, params: un
     return [false, undefined, `${name}: the file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB`];
   const labels = scanReportForSecrets([p.data.title, ...p.data.tags].join('\n'));
   if (labels.length)
-    return [false, undefined, `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`];
+    return [
+      false,
+      undefined,
+      `the title or tags seem to contain ${labels.join(', ')}: remove it (nothing was stored)`,
+    ];
   const existing = await one(
     ctx.pool,
     'SELECT id FROM documents WHERE project_id=$1 AND (vault_path_fixed=$2 OR file_vault_path_fixed=$2)',
     [project.id, path],
   );
   if (!existing) {
-    const taken = await one(ctx.pool, 'SELECT 1 AS x FROM documents WHERE org_id=$1 AND project_id=$2 AND slug=$3', [
-      orgId,
-      project.id,
-      documentSlug(p.data.title),
-    ]);
-    if (taken) return [false, undefined, `a document already uses the name "${p.data.title}": give another --title`];
+    const taken = await one(
+      ctx.pool,
+      'SELECT 1 AS x FROM documents WHERE org_id=$1 AND project_id=$2 AND slug=$3',
+      [orgId, project.id, documentSlug(p.data.title)],
+    );
+    if (taken)
+      return [false, undefined, `a document already uses the name "${p.data.title}": give another --title`];
   }
   const uploadId = randomUUID();
   const now = ctx.clock.now();

@@ -7,7 +7,9 @@ const ORG = '11111111-1111-4111-8111-111111111111';
 
 describe('maintenanceDocTargetProblem', () => {
   it('allows a document inside the project docs folder', () => {
-    expect(maintenanceDocTargetProblem('projects/gwp/docs/GW2-07-INVOLVEMENT-LEVELS.md', 'projects/gwp')).toBeNull();
+    expect(
+      maintenanceDocTargetProblem('projects/gwp/docs/GW2-07-INVOLVEMENT-LEVELS.md', 'projects/gwp'),
+    ).toBeNull();
     expect(maintenanceDocTargetProblem('projects/gwp/docs/design/boards.html', 'projects/gwp')).toBeNull();
   });
 
@@ -55,10 +57,13 @@ describe('maintenance entries in the DevOps log', () => {
   };
 
   it('accepts the maintenance object and still requires the organization', () => {
-    expect(DevopsAuditEntrySchema.safeParse({ ...base, kind: 'maintenance', orgId: ORG, maintenance: action }).success).toBe(
-      true,
-    );
-    expect(DevopsAuditEntrySchema.safeParse({ ...base, kind: 'maintenance', maintenance: action }).success).toBe(false);
+    expect(
+      DevopsAuditEntrySchema.safeParse({ ...base, kind: 'maintenance', orgId: ORG, maintenance: action })
+        .success,
+    ).toBe(true);
+    expect(
+      DevopsAuditEntrySchema.safeParse({ ...base, kind: 'maintenance', maintenance: action }).success,
+    ).toBe(false);
     expect(
       DevopsAuditEntrySchema.safeParse({
         ...base,

@@ -245,13 +245,13 @@ import { DeployPreparer } from './delivery/prepare.ts';
 import { runDeployProbe } from './delivery/probe.ts';
 import { DeliveryService } from './delivery/service.ts';
 import { expireKeptContainers, teardownRequest } from './devops/containers.ts';
-import { redactCommand } from './devops/guard.ts';
 import {
   installCacheRoot,
   runDependencyChange,
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
+import { redactCommand } from './devops/guard.ts';
 import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
@@ -349,6 +349,7 @@ import { type InstallResult, installRuntime } from './integrations/runtime-insta
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
+import type { MaintenanceDeps } from './maintenance/deps.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,
@@ -386,7 +387,6 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
-import type { MaintenanceDeps } from './maintenance/deps.ts';
 import { maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
@@ -5676,7 +5676,8 @@ export class Runner {
    */
   private maintenanceDeps(): MaintenanceDeps {
     return {
-      refusal: (orgId, kind) => maintenanceRefusal(new PolicyStore(this.opts.policyDir ?? policyDir()), orgId, kind),
+      refusal: (orgId, kind) =>
+        maintenanceRefusal(new PolicyStore(this.opts.policyDir ?? policyDir()), orgId, kind),
       log: (entry) => {
         recordMaintenanceAction(entry, {
           logFile: join(this.paths.logs, 'devops-audit.jsonl'),
