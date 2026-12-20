@@ -26,7 +26,11 @@ function readCursor(file: string): Cursor | null {
   try {
     const c = JSON.parse(readFileSync(file, 'utf8')) as Partial<Cursor>;
     if (typeof c.ino !== 'number' || typeof c.offset !== 'number' || c.offset < 0) return null;
-    return { ino: c.ino, offset: c.offset, ...(typeof c.lastTime === 'string' ? { lastTime: c.lastTime } : {}) };
+    return {
+      ino: c.ino,
+      offset: c.offset,
+      ...(typeof c.lastTime === 'string' ? { lastTime: c.lastTime } : {}),
+    };
   } catch {
     return null;
   }

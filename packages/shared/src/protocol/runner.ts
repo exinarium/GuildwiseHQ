@@ -2385,25 +2385,27 @@ export const RunnerErrorSchema = msg('runner.error', {
 /** One DevOps shell command seen by the guard hook (allowed or refused); batched. */
 export const DevopsAuditEntrySchema = z
   .object({
-  at: z.iso.datetime(),
-  /** The DevOps shift or chat the command ran in (`maintenance` for a switch of the maintenance permission). */
-  sessionRef: z.string().max(100),
-  /** `maintenance`: done under, or a switch of, the maintenance permission (only to a server with MAINTENANCE_FEATURE). */
-  kind: z.enum(['shift', 'chat', 'maintenance']),
-  /** The organization of a `maintenance` entry (required there). */
-  orgId: z.uuid().optional(),
-  /** For a shift: which kind (a DevOps request or a release prep task). Absent for chats and older runners. */
-  shiftKind: z.enum(['devops', 'release_prep']).optional(),
-  decision: z.enum(['allowed', 'refused']),
-  /** The rule that refused it, or the class an allowed command fell in. */
-  rule: z.string().max(80),
-  command: z.string().max(2000),
-  /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
-  target: z.string().max(4000).optional(),
-  /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
-  targetIsDir: z.boolean().optional(),
-})
-  .refine((e) => e.kind !== 'maintenance' || !!e.orgId, { message: 'a maintenance entry names its organization' });
+    at: z.iso.datetime(),
+    /** The DevOps shift or chat the command ran in (`maintenance` for a switch of the maintenance permission). */
+    sessionRef: z.string().max(100),
+    /** `maintenance`: done under, or a switch of, the maintenance permission (only to a server with MAINTENANCE_FEATURE). */
+    kind: z.enum(['shift', 'chat', 'maintenance']),
+    /** The organization of a `maintenance` entry (required there). */
+    orgId: z.uuid().optional(),
+    /** For a shift: which kind (a DevOps request or a release prep task). Absent for chats and older runners. */
+    shiftKind: z.enum(['devops', 'release_prep']).optional(),
+    decision: z.enum(['allowed', 'refused']),
+    /** The rule that refused it, or the class an allowed command fell in. */
+    rule: z.string().max(80),
+    command: z.string().max(2000),
+    /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
+    target: z.string().max(4000).optional(),
+    /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
+    targetIsDir: z.boolean().optional(),
+  })
+  .refine((e) => e.kind !== 'maintenance' || !!e.orgId, {
+    message: 'a maintenance entry names its organization',
+  });
 export type DevopsAuditEntry = z.infer<typeof DevopsAuditEntrySchema>;
 export const DevopsAuditSchema = msg('devops.audit', { entries: z.array(DevopsAuditEntrySchema).max(200) });
 /**

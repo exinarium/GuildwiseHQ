@@ -71,7 +71,8 @@ export const maintenanceSince = (p: Policy, orgId: string): string | null =>
 function refusalOf(read: PolicyRead | null, orgId: string, kind: string): string | null {
   if (!isMaintenanceKind(kind)) return `"${kind}" is not an action the maintenance permission covers`;
   if (!orgId || !UUID_RE.test(orgId)) return 'no organization was named';
-  if (!read || read.error) return 'the policy on this computer cannot be read, so the maintenance permission counts as off';
+  if (!read || read.error)
+    return 'the policy on this computer cannot be read, so the maintenance permission counts as off';
   if (read.missing || !read.policy.setupDone) return 'setup is not finished on this computer';
   if (!maintenanceOnFor(read.policy, orgId))
     return 'the maintenance permission is off for this organization on this computer';
@@ -102,11 +103,7 @@ export function maintenanceRefusal(
  * the kind is one of `MAINTENANCE_KINDS` and the permission is on for exactly this organization. Every other case
  * (off, another organization, no setting, unreadable setting) is not allowed.
  */
-export function maintenanceAllowed(
-  store: Pick<PolicyStore, 'read'>,
-  orgId: string,
-  kind: string,
-): boolean {
+export function maintenanceAllowed(store: Pick<PolicyStore, 'read'>, orgId: string, kind: string): boolean {
   return maintenanceRefusal(store, orgId, kind) === null;
 }
 
@@ -114,7 +111,8 @@ export type MaintenanceMethod = 'setup' | 'setup-passkey' | 'paired-browser' | '
 
 /** The log line's text for a switch. No device key, no path, no secret. */
 export function maintenanceLogText(on: boolean, method: string | undefined): string {
-  const how = method && method in MAINTENANCE_WORDS.how ? MAINTENANCE_WORDS.how[method as MaintenanceMethod] : '';
+  const how =
+    method && method in MAINTENANCE_WORDS.how ? MAINTENANCE_WORDS.how[method as MaintenanceMethod] : '';
   return `${on ? MAINTENANCE_WORDS.logOn : MAINTENANCE_WORDS.logOff}${how}`;
 }
 

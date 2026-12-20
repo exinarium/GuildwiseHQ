@@ -16,9 +16,9 @@ import {
 import { maintenanceState, pendingMaintenanceLog } from '../src/policy/maintenance-log.ts';
 import { DEFAULT_POLICY, PolicySchema } from '../src/policy/schema.ts';
 import { PolicyStore } from '../src/policy/store.ts';
-import { initialChoices, applyEdit, editableKeys, presetChoices } from '../src/setup/choices.ts';
-import { renderScreen } from '../src/setup/screen.ts';
+import { applyEdit, editableKeys, initialChoices, presetChoices } from '../src/setup/choices.ts';
 import { safetyHash } from '../src/setup/safety-apply.ts';
+import { renderScreen } from '../src/setup/screen.ts';
 import { readAudit } from '../src/window/audit.ts';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -175,7 +175,13 @@ describe('maintenance permission: the log', () => {
   });
 
   it('a maintenance entry must name its organization; older kinds are unchanged', () => {
-    const base = { at: '2026-12-20T10:00:00.000Z', sessionRef: 'x', decision: 'allowed', rule: 'r', command: 'c' };
+    const base = {
+      at: '2026-12-20T10:00:00.000Z',
+      sessionRef: 'x',
+      decision: 'allowed',
+      rule: 'r',
+      command: 'c',
+    };
     expect(DevopsAuditEntrySchema.safeParse({ ...base, kind: 'maintenance' }).success).toBe(false);
     expect(DevopsAuditEntrySchema.safeParse({ ...base, kind: 'shift' }).success).toBe(true);
   });

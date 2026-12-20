@@ -404,7 +404,9 @@ export function maintenanceList(d: PolicyCliDeps): void {
 /** `guildwise-runner maintenance on|off <organization-id>`: the terminal is the runner user at this keyboard. */
 export function maintenanceSwitch(d: PolicyCliDeps, value: string, orgId: string): boolean {
   if ((value !== 'on' && value !== 'off') || !UUID.test(orgId))
-    throw new Error('use: maintenance <on|off> <organization-id> (`guildwise-runner maintenance list` shows the ids)');
+    throw new Error(
+      'use: maintenance <on|off> <organization-id> (`guildwise-runner maintenance list` shows the ids)',
+    );
   const on = value === 'on';
   const { changed } = switchMaintenance(d.store, orgId, on, { method: 'cli' }, null, d.now ?? Date.now);
   const org = d.offers?.().find((o) => o.orgId.toLowerCase() === orgId.toLowerCase())?.orgName ?? orgId;

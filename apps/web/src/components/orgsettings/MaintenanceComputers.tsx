@@ -18,7 +18,9 @@ export function MaintenanceComputers({
       <p className="mb-3 text-sm text-muted">{MAINTENANCE_WORDS.webNote}</p>
       {query.isPending && <ListSkeleton label="Loading computers" rows={2} />}
       {query.error ? <ErrorBox error={query.error} onRetry={() => query.refetch()} /> : null}
-      {query.data && query.data.length === 0 && <p className="text-sm text-subtle">{MAINTENANCE_WORDS.webNone}</p>}
+      {query.data && query.data.length === 0 && (
+        <p className="text-sm text-subtle">{MAINTENANCE_WORDS.webNone}</p>
+      )}
       {query.data && query.data.length > 0 && (
         <ul className="divide-y divide-line text-sm" data-testid="maintenance-computers">
           {query.data.map((c) => (
@@ -29,7 +31,11 @@ export function MaintenanceComputers({
             >
               <span className="font-medium text-fg">{c.name}</span>
               <Badge tone={c.on ? 'success' : 'neutral'}>
-                {c.on === null ? MAINTENANCE_WORDS.notReported : c.on ? MAINTENANCE_WORDS.on : MAINTENANCE_WORDS.off}
+                {c.on === null
+                  ? MAINTENANCE_WORDS.notReported
+                  : c.on
+                    ? MAINTENANCE_WORDS.on
+                    : MAINTENANCE_WORDS.off}
               </Badge>
               {c.ownedByMe ? (
                 <Link

@@ -109,7 +109,9 @@ export function renderScreen(c: Choices): string[] {
     );
   // item 12: the maintenance permission per offered organization (off by default; only an edit here turns it on)
   if (c.maintenance?.length) {
-    out.push(` ${MAINTENANCE_KEY}  ${MAINTENANCE_WORDS.title} (routine upkeep by DevOps, every action logged)`);
+    out.push(
+      ` ${MAINTENANCE_KEY}  ${MAINTENANCE_WORDS.title} (routine upkeep by DevOps, every action logged)`,
+    );
     for (const m of c.maintenance)
       out.push(row('      ', m.key, m.orgName, m.on ? 'Yes' : MAINTENANCE_WORDS.terminalNo));
   }

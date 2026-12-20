@@ -4,13 +4,13 @@ import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
 import { daemonSocket, dockerAdminArgs, writeDockerChoice } from '../policy/docker-env.ts';
+import { maintenanceOff, maintenanceOn } from '../policy/grants.ts';
 import { sealMarkerFor } from '../policy/integrity.ts';
 import { localCli } from '../policy/local-command.ts';
+import { auditMaintenance, MAINTENANCE_WORDS, maintenanceOnFor } from '../policy/maintenance.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
-import { maintenanceOff, maintenanceOn } from '../policy/grants.ts';
-import { auditMaintenance, MAINTENANCE_WORDS, maintenanceOnFor } from '../policy/maintenance.ts';
 import { applyChoices, initialChoices, presetChoices, replacedGrants } from './choices.ts';
 import { readAllOffers } from './offers.ts';
 import {
@@ -501,7 +501,9 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   note(`  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`);
   // only a switch made in this run is named (an untouched permission leaves the summary as it was)
   for (const m of maintenanceChanges)
-    note(`  ${MAINTENANCE_WORDS.title} for ${m.orgName}: ${maintenanceOnFor(written, m.orgId) ? 'on' : 'off'}`);
+    note(
+      `  ${MAINTENANCE_WORDS.title} for ${m.orgName}: ${maintenanceOnFor(written, m.orgId) ? 'on' : 'off'}`,
+    );
   note(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
   note(
     `  tool downloads   ${written.toolInstall === true ? 'without asking (checksum-checked)' : 'ask me first'}`,

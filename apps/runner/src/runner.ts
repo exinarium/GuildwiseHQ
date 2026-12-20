@@ -67,6 +67,7 @@ import {
   isKeyScope,
   LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
+  MAINTENANCE_FEATURE,
   MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
@@ -131,7 +132,6 @@ import {
   type RunnerUpdateState,
   type RuntimeInfo,
   SAFETY_STATE_FEATURE,
-  MAINTENANCE_FEATURE,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
   SESSION_VERBS_CAPABILITY,
@@ -385,6 +385,7 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import { MAINTENANCE_LOG_CURSOR, maintenanceState, pendingMaintenanceLog } from './policy/maintenance-log.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
@@ -428,6 +429,7 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
   SafetyChangeRefused,
@@ -436,8 +438,6 @@ import {
   safetyHash,
 } from './setup/safety-apply.ts';
 import { safetyState } from './setup/safety-rows.ts';
-import { readAllOffers } from './setup/offers.ts';
-import { MAINTENANCE_LOG_CURSOR, maintenanceState, pendingMaintenanceLog } from './policy/maintenance-log.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
@@ -5666,7 +5666,11 @@ export class Runner {
     if (!this.client.isReady || !this.serverFeatures.has(MAINTENANCE_FEATURE)) return;
     try {
       const dir = this.opts.policyDir ?? policyDir();
-      const batch = pendingMaintenanceLog(dir, join(this.paths.root, MAINTENANCE_LOG_CURSOR), this.offeredOrgIds());
+      const batch = pendingMaintenanceLog(
+        dir,
+        join(this.paths.root, MAINTENANCE_LOG_CURSOR),
+        this.offeredOrgIds(),
+      );
       if (!batch) return;
       this.client.send('devops.audit', { entries: batch.entries });
       batch.commit();

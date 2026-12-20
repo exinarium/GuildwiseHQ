@@ -242,7 +242,9 @@
 
   /** Posts one change. On a passkey session everything but a refusal needs a fresh touch bound to this exact change. */
   async function postChange(change) {
-    const free = ['held.deny', 'held.denyGroup', 'localPasskey.remove', 'maintenance.off'].includes(change.action);
+    const free = ['held.deny', 'held.denyGroup', 'localPasskey.remove', 'maintenance.off'].includes(
+      change.action,
+    );
     // A6: the safety settings need the approval passkey of this computer; a paired browser signs in with it first
     if (!S.passkeySession && SAFETY_ACTIONS.includes(change.action)) {
       if (!(await signInPasskey()))
