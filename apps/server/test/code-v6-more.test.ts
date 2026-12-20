@@ -61,8 +61,8 @@ describe('code v6 follows automatically, like v3 to v5: new cards take it, cards
     const card = await w.card({ title: 'Legacy flow' });
     expect(card).toMatchObject({ workflowKey: 'code', workflowVersion: 5, stage: 'build' });
     await p.run('Bea', handoff(), DIFF_SMALL);
-    // no evidence needed, no head SHA recorded, straight to the Opus review
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'review', head_sha: null, build_evidence: null });
+    // no evidence needed, straight to the Opus review; the head is recorded (classic verdicts are bound to a commit)
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'review', head_sha: SHA1, build_evidence: null });
     await p.run('Rex', { kind: 'outcome', outcomeId: 'approve', note: 'ok', data: { score: 4 } });
     expect((await cardRow(card.id)).stage).toBe('test');
     await p.run('Tess', testPass());

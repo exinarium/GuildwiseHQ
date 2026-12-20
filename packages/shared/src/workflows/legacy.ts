@@ -22,3 +22,18 @@ export const canonicalWorkflowKey = (key: string): string => (key === LEGACY_COD
  */
 export const isLeanTeamWorkflow = (def: Pick<WorkflowDefinition, 'key' | 'leanTeam'>): boolean =>
   def.leanTeam === true || def.key === LEGACY_CODE_V6_KEY;
+
+const VERDICT_EVENTS: ReadonlySet<string> = new Set(['ReviewApproved', 'TestPassed']);
+
+/** A workflow whose cards get review or test verdicts (the code family, including project variants of it). */
+export const hasVerdictStages = (def: Pick<WorkflowDefinition, 'stages'>): boolean =>
+  def.stages.some((s) => s.outcomes.some((o) => VERDICT_EVENTS.has(o.event)));
+
+/**
+ * A classic workflow whose verdicts are bound to a commit: it has review or test verdicts and is not the lean team flow
+ * (built-in `code` v1 to v5 and project variants on them). Its cards record the head at each shift start and land only
+ * the commit the verdicts are for, with the lean carry rules.
+ */
+export const isClassicVerdictWorkflow = (
+  def: Pick<WorkflowDefinition, 'key' | 'leanTeam' | 'stages'>,
+): boolean => !isLeanTeamWorkflow(def) && hasVerdictStages(def);
