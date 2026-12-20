@@ -47,6 +47,7 @@ import { cardIntegrationTests, integrationTestsOf, testDeploySkipReason } from '
 import { effectiveScope } from './regression-scope.ts';
 import { branchKey, capsOf, findReplay, pastPurpose, requestStopIn, sweepPastPurposeIn } from './runs.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
+import { keepsReviewedCommit } from './verdict-binding.ts';
 
 export { testDeploySkipReason };
 
@@ -188,9 +189,12 @@ export async function startTestRunIn(
   if (!ws?.connected) return { skip: 'its workstation is offline' };
   const caps = await capsOf(tx, ws.id);
   if (!caps.testEnv) return { skip: 'the runner on its workstation cannot start test environments' };
+  // A reviewed classic card is tested at its reviewed commit: rebasing here would lapse the review (as lean, which
+  // marks the stage strict).
+  const noRebase = opts.noRebase === true || (await keepsReviewedCommit(tx, card));
   const { commitAs, postAs: appPlan } = await loadIdentityPlan(tx, project.id);
   // The card branch is rebased as the project's app: a runner that does not know post-as would rebase as the owner.
-  if (appPlan && !opts.noRebase && !(await canPostAs(tx, ws.id)))
+  if (appPlan && !noRebase && !(await canPostAs(tx, ws.id)))
     return { skip: POST_AS_RUNNER_TOO_OLD_MESSAGE };
   // A post-as:2 runner gets the empty plan when no app is selected.
   const postAs = await explicitPostAs(tx, appPlan, ws.id);
@@ -374,8 +378,8 @@ export async function startTestRunIn(
     ttlAt: expiresAt.toISOString(),
     allowDocker: runSettings.allowDocker === true,
     ...(runSettings.buildGuides?.length ? { buildGuides: runSettings.buildGuides } : {}),
-    // lean team: the commit under test is the reviewed commit, so the card branch is not rebased here.
-    ...(opts.noRebase
+    // lean team, and a reviewed classic card: the commit under test is the reviewed commit, so no rebase here.
+    ...(noRebase
       ? {}
       : {
           rebaseCard: {

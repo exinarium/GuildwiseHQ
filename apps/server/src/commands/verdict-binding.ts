@@ -116,6 +116,16 @@ export async function classicBound(db: Queryable, card: Row): Promise<boolean> {
 }
 
 /**
+ * Must the card branch stay at the reviewed commit before this stage's work (no rebase onto the base)? True for a
+ * classic card past its review that has a review verdict: a rebase would bring the base's code into the head and lapse
+ * the review at the next shift. The landing itself still rebases. Lean stages say so in their own definition.
+ */
+export async function keepsReviewedCommit(db: Queryable, card: Row): Promise<boolean> {
+  if (!card.reviewed_sha || !POST_REVIEW_STAGES.has(card.stage as string)) return false;
+  return classicBound(db, card);
+}
+
+/**
  * What a landing gate may do with the card: land (`ok`, with the one commit the runner may land when it is set), send
  * it back (`lapsed`), or refuse (`unbound`: there is no commit at all to bind the landing to).
  */
