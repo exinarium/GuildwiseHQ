@@ -999,6 +999,9 @@ export async function listPrReviews(
             rd.id AS round_id, rd.state AS round_state, rd.started_at, rd.finished_at, rd.end_code, rd.review_url,
             rd.trigger, rd.rerun_of_round_id, prev.started_at AS rerun_of_started_at, rd.held_back_count, rd.findings_cap, rd.changed_lines, rd.merged_count, rd.reviewers,
             rd.follow_up_of_round_id, rd.since_sha, rd.closed_count,
+            (SELECT y.review_url FROM pr_review_rounds y WHERE y.pr_review_id = pr.id AND y.state = 'posted'
+              AND y.review_url IS NOT NULL ORDER BY y.posted_at DESC NULLS LAST LIMIT 1) AS last_posted_review_url,
+            (SELECT count(*)::int FROM pr_review_findings f WHERE f.pr_review_id = pr.id AND f.posted) AS all_posted_count,
             (SELECT count(*)::int FROM pr_review_findings f JOIN pr_review_runs x ON x.id = f.run_id
               WHERE x.round_id = rd.id AND f.posted AND f.second_opinion) AS second_opinion_count,
             (SELECT max(x.duration_ms) FROM pr_review_runs x WHERE x.round_id = rd.id) AS duration_ms,
@@ -1161,6 +1164,8 @@ export async function listPrReviews(
             closedCount:
               l.closed_count === null || l.closed_count === undefined ? null : Number(l.closed_count),
             followUp: l.follow_up_of_round_id ? { sinceSha: (l.since_sha as string | null) ?? '' } : null,
+            lastPostedReviewUrl: (l.last_posted_review_url as string | null) ?? null,
+            allPostedCount: Number(l.all_posted_count ?? 0),
           }
         : null,
     };

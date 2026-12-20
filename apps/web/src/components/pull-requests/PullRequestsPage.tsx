@@ -41,6 +41,9 @@ const labelOf = (who: string | null | undefined): string =>
 /** What happened to the review of one pull request, in words. Never colour alone: every state has its own text. */
 function Detail({ pr }: { pr: PrReviewDto }) {
   const run = pr.lastRun;
+  // a reviewed pull request whose latest round did not post (a follow-up running, failed, timed out or with nothing new)
+  if (pr.state === 'reviewed' && pr.reviewedAt && run && run.state !== 'posted')
+    return <FollowUpDetail pr={pr} run={run} reviewedAt={pr.reviewedAt} />;
   if (pr.state === 'reviewed' && pr.reviewedAt) {
     return (
       <p data-testid={`pr-review-detail-${pr.changeId}`}>
@@ -134,8 +137,77 @@ function Detail({ pr }: { pr: PrReviewDto }) {
   return <p data-testid={`pr-review-detail-${pr.changeId}`}>Waiting for a review</p>;
 }
 
+/**
+ * The latest round of a reviewed pull request when it has not posted: says what happened to it, and keeps the link to
+ * the last review that was posted.
+ */
+function FollowUpDetail({
+  pr,
+  run,
+  reviewedAt,
+}: {
+  pr: PrReviewDto;
+  run: NonNullable<PrReviewDto['lastRun']>;
+  reviewedAt: string;
+}) {
+  const minutes = Math.round(run.timeoutMs / 60_000);
+  const what = run.followUp ? 'The follow-up review of the new commits' : 'The latest review';
+  const status =
+    run.state === 'unchanged' ? (
+      <p data-testid={`pr-review-follow-up-${pr.changeId}`}>No new commits since the last review.</p>
+    ) : run.state === 'running' ? (
+      <p data-testid={`pr-review-follow-up-${pr.changeId}`}>
+        {what} is running, started {when(run.startedAt)} (stops after {minutes} min).
+      </p>
+    ) : run.state === 'completed' ? (
+      <p data-testid={`pr-review-follow-up-${pr.changeId}`}>{what} finished, posting the comments.</p>
+    ) : run.state === 'timed_out' ? (
+      <Callout tone="warning" role="status" data-testid={`pr-review-follow-up-${pr.changeId}`}>
+        {what} was not posted: the run timed out after {minutes} minutes.
+      </Callout>
+    ) : (
+      <Callout tone="danger" role="alert" data-testid={`pr-review-follow-up-${pr.changeId}`}>
+        <p>
+          {what}{' '}
+          {run.code && ['forbidden', 'not_found', 'stale_head', 'unreachable'].includes(run.code)
+            ? 'could not be posted'
+            : 'failed'}
+          . No comments were posted.
+        </p>
+        {run.error && <p className="break-words">{run.error}</p>}
+      </Callout>
+    );
+  return (
+    <div data-testid={`pr-review-detail-${pr.changeId}`}>
+      {status}
+      <p>
+        Last reviewed {when(reviewedAt)}
+        {run.lastPostedReviewUrl && (
+          <>
+            {' · '}
+            <a
+              href={run.lastPostedReviewUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-11 items-center text-brand-text underline"
+            >
+              View the last review on GitHub
+            </a>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
 function Row({ pr, projectId }: { pr: PrReviewDto; projectId: string }) {
   const attention = pr.lastRun?.state === 'timed_out' || pr.lastRun?.state === 'failed';
+  // every round's posted findings are listed (a follow-up round that has not posted yet still shows the earlier ones)
+  const postedCount = Math.max(
+    pr.lastRun?.postedCount ?? 0,
+    pr.lastRun?.allPostedCount ?? 0,
+    pr.unmarkedCount ?? 0,
+  );
   return (
     <li
       className="space-y-2 rounded-control border border-border p-3 text-sm"
@@ -187,12 +259,12 @@ function Row({ pr, projectId }: { pr: PrReviewDto; projectId: string }) {
         )}
       </div>
       <PrReviewTriggerButton pr={pr} projectId={projectId} />
-      {((pr.lastRun?.postedCount ?? 0) > 0 || (pr.unmarkedCount ?? 0) > 0) && (
+      {postedCount > 0 && (
         <div className="text-xs">
           <PostedFindings
             prReviewId={pr.id}
             projectId={projectId}
-            count={Math.max(pr.lastRun?.postedCount ?? 0, pr.unmarkedCount ?? 0)}
+            count={postedCount}
             unmarked={pr.unmarkedCount ?? 0}
           />
         </div>

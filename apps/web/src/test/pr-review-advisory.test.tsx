@@ -204,6 +204,47 @@ describe('advisory review on the Pull requests tab', () => {
     expect(detail.textContent).toMatch(/follow-up on new commits since abcdef1: 2 earlier findings closed/);
   });
 
+  const followUp = (state: string, extra: Record<string, unknown> = {}) =>
+    pr(
+      {},
+      {
+        state,
+        postedCount: 0,
+        allPostedCount: 3,
+        reviewUrl: null,
+        followUp: { sinceSha: 'abcdef1234567890' },
+        closedCount: null,
+        lastPostedReviewUrl: 'https://github.com/acme/toy/pull/1#pullrequestreview-9',
+        ...extra,
+      },
+    );
+
+  it.each([
+    ['running', /follow-up review of the new commits is running/],
+    ['completed', /follow-up review of the new commits finished, posting the comments/],
+    ['unchanged', /No new commits since the last review/],
+    ['timed_out', /follow-up review of the new commits was not posted: the run timed out after 10 minutes/],
+  ])('a %s follow-up round says so and keeps the link to the last review', async (state, text) => {
+    renderPage(followUp(state));
+    const detail = await screen.findByTestId('pr-review-detail-1');
+    expect(screen.getByTestId('pr-review-follow-up-1').textContent).toMatch(text);
+    expect(detail.textContent).not.toMatch(/0 comments/);
+    expect(within(detail).getByRole('link', { name: 'View the last review on GitHub' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/toy/pull/1#pullrequestreview-9',
+    );
+    // the earlier rounds' findings stay listed
+    expect(screen.getByRole('button', { name: /Show 3 posted findings/ })).toBeTruthy();
+  });
+
+  it('a failed follow-up round is shown as an alert with its error', async () => {
+    renderPage(followUp('failed', { error: 'the host answered 500', code: 'error' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/follow-up review of the new commits failed\. No comments were posted\./);
+    expect(alert.textContent).toMatch(/the host answered 500/);
+    expect(screen.getByText('Needs attention')).toBeTruthy();
+  });
+
   it('a reviewed pull request offers Review new commits', async () => {
     renderPage(pr({ manualAction: { kind: 'review_again', previousRunId: null } }));
     const btn = await screen.findByTestId('pr-review-trigger-1');

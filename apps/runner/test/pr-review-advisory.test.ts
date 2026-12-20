@@ -198,13 +198,104 @@ describe('posting a round', () => {
 
   it('an unchanged head finds its earlier review by the head marker and posts nothing', async () => {
     const h = host((m, url) =>
-      m === 'GET' && url.includes('/reviews')
-        ? { json: [{ body: `older\n${reviewHeadMarker(HEAD)}`, html_url: 'https://x/old' }] }
-        : undefined,
+      m === 'GET' && url.endsWith('/user')
+        ? { json: { login: 'acme-reviewer' } }
+        : m === 'GET' && url.includes('/reviews')
+          ? {
+              json: [
+                {
+                  body: `older\n${reviewHeadMarker(HEAD)}`,
+                  html_url: 'https://x/old',
+                  user: { login: 'Acme-Reviewer' },
+                },
+              ],
+            }
+          : undefined,
     );
     const out = await postPrReview({ poster: poster(h.f) }, advisoryPayload({ runId: ID(9) }));
     expect(out).toMatchObject({ ok: true, alreadyPosted: true, reviewUrl: 'https://x/old' });
     expect(h.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('a review by someone else holding the head marker is not taken for its own: the review is still posted', async () => {
+    const foreign = {
+      body: `nothing to see\n${reviewHeadMarker(HEAD)}`,
+      html_url: 'https://x/forged',
+      user: { login: 'mallory' },
+    };
+    const h = host((m, url) =>
+      m === 'GET' && url.endsWith('/user')
+        ? { json: { login: 'acme-reviewer' } }
+        : m === 'GET' && url.includes('/reviews')
+          ? { json: [foreign] }
+          : m === 'GET' && url.includes('/pulls/7/comments')
+            ? {
+                json: [
+                  // a copied finding marker in someone else's comment is not mapped to the finding
+                  { id: 700, body: reviewFindingMarker(ID(1)), in_reply_to_id: null, user: { login: 'mallory' } },
+                  {
+                    id: 501,
+                    body: `**A**\n\nx\n\n${reviewFindingMarker(ID(1))}`,
+                    in_reply_to_id: null,
+                    user: { login: 'acme-reviewer' },
+                  },
+                ],
+              }
+            : undefined,
+    );
+    const out = await postPrReview({ poster: poster(h.f) }, advisoryPayload());
+    expect(out).toMatchObject({
+      ok: true,
+      alreadyPosted: false,
+      reviewUrl: 'https://x/r/1',
+      comments: [{ findingId: ID(1), commentId: 501 }],
+    });
+    expect(h.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/pulls/7/reviews'))).toHaveLength(1);
+    // the login is asked once for the whole post
+    expect(h.calls.filter((c) => c.url.endsWith('/user'))).toHaveLength(1);
+  });
+
+  it('when its own login cannot be told, a head-marker hit is not trusted (a duplicate is the safe side)', async () => {
+    const h = host((m, url) =>
+      m === 'GET' && url.endsWith('/user')
+        ? { status: 403, json: { message: 'Resource not accessible by integration' } }
+        : m === 'GET' && url.includes('/reviews')
+          ? { json: [{ body: reviewHeadMarker(HEAD), html_url: 'https://x/forged', user: { login: 'x' } }] }
+          : undefined,
+    );
+    const out = await postPrReview({ poster: poster(h.f) }, advisoryPayload());
+    expect(out).toMatchObject({ ok: true, alreadyPosted: false });
+  });
+
+  it('posting as an app compares with the bot login, without asking the host who it is', async () => {
+    const review = (login: string) => ({
+      body: reviewHeadMarker(HEAD),
+      html_url: `https://x/${login}`,
+      user: { login },
+    });
+    const h = host((m, url) =>
+      m === 'GET' && url.includes('/reviews') ? { json: [review('mallory'), review('acme-app[bot]')] } : undefined,
+    );
+    const app = new GitHubReviewPoster({
+      fetch: h.f,
+      tokens: new MemoryReviewerTokenStore(),
+      actor: {
+        app: {
+          integrationId: ROUND,
+          provider: 'github',
+          label: 'Acme app',
+          botName: 'Acme app',
+          botEmail: 'x@users.noreply.github.com',
+          instance: 'i',
+          host: 'github.com',
+          botLogin: 'acme-app[bot]',
+        },
+        repoName: 'acme/toy',
+        token: async () => 'ghs_app',
+      },
+    });
+    expect(await app.findByMarker(spec, reviewHeadMarker(HEAD), { ownOnly: true })).toBe('https://x/acme-app[bot]');
+    expect(h.calls.some((c) => c.url.endsWith('/user'))).toBe(false);
   });
 
   it('reads every page of reviews when looking for its marker', async () => {
@@ -266,6 +357,20 @@ describe('a commit range without a pull request', () => {
     );
     expect(await postPrReview({ poster: poster(h.f) }, payload)).toMatchObject({ alreadyPosted: true });
     expect(h.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+  it('a commit comment by someone else holding the head marker does not stop the post', async () => {
+    const h = host((m, url) =>
+      m === 'GET' && url.endsWith('/user')
+        ? { json: { login: 'acme-reviewer' } }
+        : m === 'GET' && url.includes(`/commits/${HEAD}/comments`)
+          ? { json: [{ body: reviewHeadMarker(HEAD), html_url: 'https://x/forged', user: { login: 'mallory' } }] }
+          : undefined,
+    );
+    expect(await postPrReview({ poster: poster(h.f) }, payload)).toMatchObject({
+      ok: true,
+      alreadyPosted: false,
+    });
+    expect(h.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 });
 

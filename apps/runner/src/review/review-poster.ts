@@ -140,15 +140,74 @@ export class GitHubReviewPoster implements ReviewPoster {
   /** The REST path of the repository, after the token is resolved (no request is made without a token). */
   private async repo(
     spec: Pick<PostTarget, 'remoteUrlNormalized'>,
-  ): Promise<{ token: string; base: string }> {
+  ): Promise<{ token: string; base: string; api: string }> {
     const token = await this.tokenFor(spec);
     const remote = parseRemote(spec.remoteUrlNormalized);
     if (!remote || remote.kind !== 'github')
       throw new ReviewPostError('unsupported_host', 'reviews can only be posted to GitHub');
+    const api = githubApiBase(remote.host);
     return {
       token,
-      base: `${githubApiBase(remote.host)}/repos/${remote.namespace.join('/')}/${remote.name.replace(/\.git$/i, '')}`,
+      api,
+      base: `${api}/repos/${remote.namespace.join('/')}/${remote.name.replace(/\.git$/i, '')}`,
     };
+  }
+
+  private readonly logins = new Map<string, Promise<string | null>>();
+
+  /**
+   * The login this poster posts as, or null when it cannot be told: the app's bot login when the repository posts as
+   * an app, else the reviewer token's user (`GET /user`). Asked once per repository and kept for this poster.
+   */
+  async ownLogin(spec: Pick<PostTarget, 'remoteUrlNormalized'>): Promise<string | null> {
+    const bot = this.env.actor?.app.botLogin;
+    if (bot) return bot;
+    const key = spec.remoteUrlNormalized;
+    let hit = this.logins.get(key);
+    if (!hit) {
+      hit = (async () => {
+        try {
+          const { token, api } = await this.repo(spec);
+          const res = await this.request(`${api}/user`, token, 'GET');
+          if (!res.ok) return null;
+          const me = (await res.json().catch(() => ({}))) as { login?: unknown };
+          return typeof me.login === 'string' && me.login ? me.login : null;
+        } catch {
+          return null;
+        }
+      })();
+      this.logins.set(key, hit);
+    }
+    return hit;
+  }
+
+  /**
+   * Whether an item found by its marker was written by this poster. A marker alone proves nothing: anyone who can
+   * comment can copy it (the head marker is predictable from the head SHA). When this poster's login is known the
+   * author must be it; when it is not known the hit counts only if `ownOnly` is not asked.
+   */
+  private async isOwn(
+    spec: Pick<PostTarget, 'remoteUrlNormalized'>,
+    author: string | null,
+    ownOnly: boolean,
+  ): Promise<boolean> {
+    const me = await this.ownLogin(spec);
+    if (me === null) return !ownOnly;
+    return author !== null && author.toLowerCase() === me.toLowerCase();
+  }
+
+  /** The first item holding `marker` that this poster wrote (see `isOwn`). The login is asked only on a hit. */
+  private async firstOwn(
+    spec: Pick<PostTarget, 'remoteUrlNormalized'>,
+    list: Array<{ body?: string | null; html_url?: string; user?: { login?: string } | null }>,
+    marker: string,
+    ownOnly: boolean,
+  ): Promise<string | null> {
+    for (const r of list) {
+      if (typeof r.body !== 'string' || !r.body.includes(marker)) continue;
+      if (await this.isOwn(spec, r.user?.login ?? null, ownOnly)) return r.html_url ?? '';
+    }
+    return null;
   }
 
   async post(run: { spec: PostTarget }, findings: ReviewFinding[], summary: string, opts: PostOptions = {}) {
@@ -172,16 +231,16 @@ export class GitHubReviewPoster implements ReviewPoster {
 
   /**
    * The `html_url` of the first review on the pull request whose body holds `marker`, or null. Lets a repeated post
-   * command see that its review already exists. Same token, headers and redaction as `post`. Reads every page.
+   * command see that its review already exists. Same token, headers and redaction as `post`. Reads every page. Only a
+   * review this poster wrote counts (`ownOnly`: also refused when the poster's login cannot be told).
    */
-  async findByMarker(spec: PostTarget, marker: string): Promise<string | null> {
+  async findByMarker(spec: PostTarget, marker: string, opts: { ownOnly?: boolean } = {}): Promise<string | null> {
     const { token, base } = await this.repo(spec);
-    const list = await this.getPaged<{ body?: string | null; html_url?: string }>(
+    const list = await this.getPaged<{ body?: string | null; html_url?: string; user?: { login?: string } | null }>(
       `${base}/pulls/${spec.prNumber}/reviews?per_page=100`,
       token,
     );
-    const hit = list.find((r) => typeof r.body === 'string' && r.body.includes(marker));
-    return hit ? (hit.html_url ?? '') : null;
+    return this.firstOwn(spec, list, marker, opts.ownOnly === true);
   }
 
   /** Every review comment on the pull request (inline findings and the replies to them). */
@@ -239,19 +298,19 @@ export class GitHubReviewPoster implements ReviewPoster {
     return { url: out.html_url ?? '' };
   }
 
-  /** The `html_url` of the comment on commit `sha` whose body holds `marker`, or null. */
+  /** The `html_url` of this poster's comment on commit `sha` whose body holds `marker`, or null (as `findByMarker`). */
   async findCommitCommentByMarker(
     spec: Pick<PostTarget, 'remoteUrlNormalized'>,
     sha: string,
     marker: string,
+    opts: { ownOnly?: boolean } = {},
   ): Promise<string | null> {
     const { token, base } = await this.repo(spec);
-    const list = await this.getPaged<{ body?: string | null; html_url?: string }>(
+    const list = await this.getPaged<{ body?: string | null; html_url?: string; user?: { login?: string } | null }>(
       `${base}/commits/${sha}/comments?per_page=100`,
       token,
     );
-    const hit = list.find((r) => typeof r.body === 'string' && r.body.includes(marker));
-    return hit ? (hit.html_url ?? '') : null;
+    return this.firstOwn(spec, list, marker, opts.ownOnly === true);
   }
 
   private async getPaged<T>(first: string, token: string): Promise<T[]> {

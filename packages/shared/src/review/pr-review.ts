@@ -552,6 +552,10 @@ export const PrReviewDtoSchema = z.object({
       closedCount: z.number().nullable().optional(),
       /** A follow-up round: the head reviewed before. */
       followUp: z.object({ sinceSha: z.string() }).nullable().optional(),
+      /** The newest review posted on the pull request by any round (a later round may not have posted yet). */
+      lastPostedReviewUrl: z.string().nullable().optional(),
+      /** Findings posted on the pull request by every round, open and fixed. */
+      allPostedCount: z.number().optional(),
     })
     .nullable(),
 });

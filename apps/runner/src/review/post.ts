@@ -11,7 +11,7 @@ export interface PrReviewPostDeps {
     Partial<
       Pick<
         GitHubReviewPoster,
-        'listReviewComments' | 'markFixed' | 'postCommitComment' | 'findCommitCommentByMarker'
+        'listReviewComments' | 'markFixed' | 'postCommitComment' | 'findCommitCommentByMarker' | 'ownLogin'
       >
     >;
   log?: { warn: (obj: Record<string, unknown>, msg: string) => void };
@@ -33,9 +33,12 @@ export async function postPrReview(
   try {
     const roundMarker = prReviewMarker(payload.runId);
     if (payload.target?.kind === 'commit') return await postOnCommit(deps, payload, payload.target.sha);
+    // the head marker is predictable from the head SHA: only a review this poster wrote counts
     const existing =
       (await deps.poster.findByMarker(payload.spec, roundMarker)) ??
-      (payload.headMarker ? await deps.poster.findByMarker(payload.spec, payload.headMarker) : null);
+      (payload.headMarker
+        ? await deps.poster.findByMarker(payload.spec, payload.headMarker, { ownOnly: true })
+        : null);
     let reviewUrl: string;
     let alreadyPosted: boolean;
     if (existing !== null) {
@@ -69,7 +72,9 @@ async function postOnCommit(
   const spec = payload.spec;
   const markers = [prReviewMarker(payload.runId), payload.headMarker].filter((m): m is string => !!m);
   for (const marker of markers) {
-    const hit = await findCommitCommentByMarker.call(deps.poster, spec, sha, marker);
+    const hit = await findCommitCommentByMarker.call(deps.poster, spec, sha, marker, {
+      ownOnly: marker === payload.headMarker,
+    });
     if (hit !== null) return { ok: true, reviewUrl: hit.slice(0, 500), alreadyPosted: true };
   }
   // the summary lists every finding; there is no inline comment on a commit comment
@@ -89,9 +94,12 @@ async function afterPost(
       const wanted = new Set(payload.findings.map((f) => f.findingId));
       const seen = new Set<string>();
       const comments: Array<{ findingId: string; commentId: number }> = [];
+      const me = deps.poster.ownLogin ? await deps.poster.ownLogin(payload.spec) : null;
       for (const c of await listReviewComments.call(deps.poster, payload.spec)) {
         const id = findingIdOfComment(c.body);
         if (!id || !wanted.has(id) || seen.has(id) || c.in_reply_to_id) continue;
+        // a copied finding marker in someone else's comment is never taken for the reviewer's own comment
+        if (me !== null && (c.user ?? '').toLowerCase() !== me.toLowerCase()) continue;
         seen.add(id);
         comments.push({ findingId: id, commentId: c.id });
       }
