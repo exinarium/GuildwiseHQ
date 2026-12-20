@@ -1,8 +1,10 @@
 import { type CeoPolicy, DEFAULT_CEO_POLICY, involvementPreset } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ORIGIN, uniqueEmail } from './helpers/app.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
+import { latestInviteToken } from './helpers/mailpit.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
 let w: World;
@@ -114,5 +116,31 @@ describe('involvement storage through the CEO policy API', () => {
         })
       ).status,
     ).toBe(403);
+  });
+
+  it('a new organization (accepted invitation) starts at Check-ins; the inviting organization keeps its own level', async () => {
+    const root = await w.t.superAdminSession();
+    const email = uniqueEmail('inv-level');
+    await ok(
+      w.t.req('POST', '/api/platform/invitations', {
+        cookie: root.cookie,
+        body: { email, proposedOrgName: 'Levels', plan: 'founding', status: 'active' },
+      }),
+      201,
+    );
+    const token = await latestInviteToken(email, ORIGIN);
+    const accept = await w.t.req('POST', `/api/invitations/${token}/accept`, {
+      body: { displayName: 'New Owner', password: 'a-long-enough-password', orgName: 'Levels Inc' },
+    });
+    expect(accept.status).toBe(201);
+    const orgId = accept.body.activeOrg.id as string;
+    const row = (await q('SELECT policy FROM ceo_settings WHERE org_id=$1', [orgId]))[0]!;
+    expect((row.policy as CeoPolicy).involvement).toMatchObject({ level: 'check_ins' });
+    const read = await ok<any>(
+      w.t.req('GET', '/api/ceo/policy', { cookie: accept.cookie as string, headers: { 'x-aom-org': orgId } }),
+    );
+    expect(read.involvement.level).toBe('check_ins');
+    // the world's organization is not touched by another organization's creation
+    expect((await get()).involvement.level).toBe('check_ins');
   });
 });

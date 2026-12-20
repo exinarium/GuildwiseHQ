@@ -10,6 +10,7 @@ import {
   streamId,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
+import { orgOwnerId } from '../auth/org-context.ts';
 import { projectScope } from '../commands/common.ts';
 import { actorOf, systemBy } from '../commands/phase-events.ts';
 import type { Ctx } from '../context.ts';
@@ -44,21 +45,26 @@ export function createRoutingInterceptor(ctx: Ctx) {
     const involvementDeadline = () =>
       new Date(now.getTime() + INVOLVEMENT_HOLD_MINUTES * 60_000).toISOString();
     const policyOf = new Map<string, Awaited<ReturnType<typeof ceoActive>>>();
+    const ownerOf = new Map<string, string>();
     const routeOf = async (
       orgId: string,
       kind: string,
       subkind: string | undefined,
       data: Record<string, unknown> | undefined,
+      addresseeUserId: string | undefined,
     ) => {
       if (!(await ceoHolds(orgId))) return null;
       if (!policyOf.has(orgId)) policyOf.set(orgId, await ceoActive(tx, orgId));
       const ceo = policyOf.get(orgId);
       if (!ceo) return null;
+      if (!ownerOf.has(orgId)) ownerOf.set(orgId, await orgOwnerId(tx, orgId));
       const route = involvementRoute(ceo.policy, kind, subkind, {
         approvalStage: data?.design ? 'design_gate' : undefined,
         highRisk: data?.highRisk === true,
         devopsSwitchItem: !!(data?.devopsSwitch || data?.blockedBy),
         destructive: data?.destructive === true,
+        // A starter's or a member's step, or another person's computer, is theirs: the level does not hand it to Ada.
+        addresseeIsOwner: !!addresseeUserId && addresseeUserId === ownerOf.get(orgId),
         data,
       });
       return { route, level: involvementOf(ceo.policy).level };
@@ -80,7 +86,7 @@ export function createRoutingInterceptor(ctx: Ctx) {
           out.push(input);
           continue;
         }
-        const inv = await routeOf(orgId, p.kind, p.subkind, p.data);
+        const inv = await routeOf(orgId, p.kind, p.subkind, p.data, p.addresseeUserId);
         if (inv?.route === 'ada') {
           out.push(heldForAda(input, ev, p.subkind ?? p.kind, involvementDeadline()));
           continue;
@@ -101,7 +107,7 @@ export function createRoutingInterceptor(ctx: Ctx) {
       }
       if (ev.type === 'QuestionRaised') {
         const p = ev.payload;
-        const inv = await routeOf(orgId, 'question', p.subkind, p.data);
+        const inv = await routeOf(orgId, 'question', p.subkind, p.data, p.addresseeUserId);
         if (inv?.route === 'ada') {
           out.push(heldForAda(input, ev, p.subkind ?? 'question', involvementDeadline()));
           continue;

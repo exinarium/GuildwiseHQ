@@ -211,6 +211,21 @@ describe('involvementRoute', () => {
     expect(involvementRoute(p, 'question', 'environment_problem')).toBe('ada');
     expect(involvementRoute(p, 'alert', 'ci_blocked')).toBe('ada');
   });
+
+  it('keeps an approval step or a DevOps approval addressed to someone else with that person', () => {
+    for (const l of ['hands_off', 'check_ins'] as const) {
+      const p = levelPolicy(l);
+      expect(involvementRoute(p, 'question', 'approval_step', { addresseeIsOwner: true })).toBe('ada');
+      expect(involvementRoute(p, 'question', 'approval_step', { addresseeIsOwner: false })).toBe('owner');
+      expect(involvementRoute(p, 'approval', 'devops', { addresseeIsOwner: true })).toBe('ada');
+      expect(involvementRoute(p, 'approval', 'devops', { addresseeIsOwner: false })).toBe('owner');
+      expect(involvementReservedKey(p, 'approval', 'devops', { addresseeIsOwner: false })).toBe(
+        'devops_destructive',
+      );
+      // the addressee does not change the other kinds
+      expect(involvementRoute(p, 'alert', 'ci_blocked', { addresseeIsOwner: false })).toBe('ada');
+    }
+  });
 });
 
 describe('changeLevel and loosening', () => {

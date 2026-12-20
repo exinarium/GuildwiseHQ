@@ -123,6 +123,11 @@ const approveDevops: ActionDef<ApproveDevopsParams> = {
     const data = (item.data ?? {}) as Record<string, unknown>;
     if (data.devopsSwitch || data.blockedBy)
       return { ...base, refuse: "each computer's safety settings stay the owner's" };
+    if (item.addressee_user_id && item.addressee_user_id !== (await orgOwnerId(env.ctx.pool, env.orgId)))
+      return {
+        ...base,
+        refuse: "this request runs on another person's computer: that person decides it",
+      };
     const stored = env.ceo.storedPolicy ?? env.ceo.policy;
     const facts = { destructive: data.destructive === true };
     const route = involvementRoute(stored, 'approval', 'devops', facts);

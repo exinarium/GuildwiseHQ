@@ -146,6 +146,12 @@ export interface RouteFacts {
   devopsSwitchItem?: boolean | undefined;
   /** A DevOps request that destroys or changes production. */
   destructive?: boolean | undefined;
+  /**
+   * Whether the item is addressed to the organization Owner. `false` (a starter's or a member's approval step, a DevOps
+   * approval for another person's computer) keeps an approval step or a DevOps approval with its addressee: the level
+   * only hands over what is the owner's to hand over. `undefined` when the caller has already checked it.
+   */
+  addresseeIsOwner?: boolean | undefined;
   data?: unknown;
 }
 
@@ -171,7 +177,9 @@ export function involvementRoute(
   if (lowLevel && REPORT_ONLY_SUBKINDS.includes(sub)) return 'report';
   if (lowLevel && SECTION3_SUBKINDS.includes(sub)) return 'ada';
   const by = (k: InvolvementKind): InvolvementRoute => (effectiveSwitch(p, k) === 'ada' ? 'ada' : 'owner');
+  const notTheOwners = facts.addresseeIsOwner === false;
   if (sub === 'approval_step' || (kind === 'approval' && sub === 'approval_step')) {
+    if (notTheOwners) return 'owner';
     if (facts.approvalStage === 'design_gate') return by('design_approval');
     if (facts.highRisk) return by('sensitive_code');
     return lowLevel ? 'ada' : 'owner';
@@ -182,7 +190,7 @@ export function involvementRoute(
   if (sub === 'recipe_approval') return by('recipe_approval');
   if (sub === 'deploy_release') return by('release_test');
   if (kind === 'approval' && sub === 'devops') {
-    if (facts.devopsSwitchItem || facts.destructive) return 'owner';
+    if (notTheOwners || facts.devopsSwitchItem || facts.destructive) return 'owner';
     return by('devops_outside');
   }
   return 'owner';
@@ -202,7 +210,12 @@ export function involvementReservedKey(
   if (!key) return null;
   const inv = involvementOf(p);
   if (isDefaultHandsOn(inv)) return key;
-  if (key === 'devops_destructive' && !facts.destructive && !facts.devopsSwitchItem)
+  if (
+    key === 'devops_destructive' &&
+    !facts.destructive &&
+    !facts.devopsSwitchItem &&
+    facts.addresseeIsOwner !== false
+  )
     return effectiveSwitch(p, 'devops_outside') === 'ada' ? null : key;
   if (key === 'finalize_merge' && inv.level !== 'hands_on' && subkind && SECTION3_SUBKINDS.includes(subkind))
     return null;

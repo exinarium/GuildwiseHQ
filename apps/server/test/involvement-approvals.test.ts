@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, type InvolvementKind, involvementPreset, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
+import { uniqueEmail } from './helpers/app.ts';
 import { act, appoint, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { designer, roleInput } from './helpers/designer.ts';
@@ -135,9 +136,12 @@ const set = async (inv: ReturnType<typeof involvementPreset>) => {
 
 const raise = async (
   subkind: string,
-  over: { kind?: string; data?: Record<string, unknown> } = {},
+  over: { kind?: string; data?: Record<string, unknown>; addressee?: string } = {},
 ): Promise<{ id: string; status: string; triage: string }> => {
   const id = randomUUID();
+  const addressee =
+    over.addressee ??
+    ((await q('SELECT owner_user_id FROM organizations WHERE id=$1', [org]))[0]!.owner_user_id as string);
   await w.t.app.ctx.store.append([
     {
       streamId: streamId.desk(id),
@@ -154,6 +158,7 @@ const raise = async (
           pinned: true,
           affectedCardIds: [],
           askedBy: { kind: 'system' },
+          addresseeUserId: addressee,
           ...(over.data ? { data: over.data } : {}),
         },
       },
@@ -265,6 +270,26 @@ describe('approve-devops', () => {
     const after = (await q(`SELECT status, triage FROM desk_items WHERE id=$1`, [item.id]))[0]!;
     expect(after.status).toBe('open');
     expect(after.triage).toBe('none');
+  });
+
+  it("refuses a request on another person's computer at every level", async () => {
+    const other = await w.t.userSession(uniqueEmail('inv-other'));
+    for (const level of ['check_ins', 'hands_off'] as const) {
+      await set(involvementPreset(level));
+      const item = await raise('devops', {
+        kind: 'approval',
+        data: { devopsRequestId: randomUUID(), destructive: false },
+        addressee: other.id,
+      });
+      expect(item.triage, level).toBe('none');
+      const res = await act(r, shiftId, 'approve-devops', {
+        item: item.id,
+        decision: 'approve',
+        note: 'fine',
+      });
+      expect(JSON.stringify(res), level).toMatch(/another person's computer/);
+      expect((await q(`SELECT status FROM desk_items WHERE id=$1`, [item.id]))[0]!.status).toBe('open');
+    }
   });
 
   it('refuses an unknown item', async () => {

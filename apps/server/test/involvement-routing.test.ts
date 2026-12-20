@@ -5,15 +5,21 @@ import { releaseInvolvementHoldsWithoutCeo } from '../src/ceo/signals.ts';
 import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { appoint, keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
-import { createWorld, ok, type World } from './helpers/world.ts';
+import { addMember, type Member } from './helpers/members.ts';
+import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 let w: World;
 let org: string;
+let ownerUserId: string;
+let member: Member;
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false', AOM_MOCK_UI: 'true' } });
   await w.connectRunner({ capabilities: ['ceo:1'] });
   await appoint(w, 'Ada Prime');
   org = w.owner.id;
+  ownerUserId = (await q('SELECT owner_user_id FROM organizations WHERE id=$1', [org]))[0]!
+    .owner_user_id as string;
+  member = await addMember(w, 'inv-member');
 });
 afterAll(async () => {
   await w.t.close();
@@ -33,8 +39,15 @@ const set = async (inv: ReturnType<typeof involvementPreset>) => {
 
 const raise = async (
   subkind: string,
-  over: { kind?: string; blocking?: boolean; pinned?: boolean; data?: Record<string, unknown> } = {},
+  over: {
+    kind?: string;
+    blocking?: boolean;
+    pinned?: boolean;
+    data?: Record<string, unknown>;
+    addressee?: string | null;
+  } = {},
 ) => {
+  const addressee = over.addressee === undefined ? ownerUserId : over.addressee;
   const id = randomUUID();
   await w.t.app.ctx.store.append([
     {
@@ -45,13 +58,14 @@ const raise = async (
           deskItemId: id,
           kind: (over.kind ?? 'alert') as 'alert',
           subkind,
-          title: `Item ${subkind}`,
+          title: `Item ${subkind} ${id.slice(0, 8)}`,
           body: '',
           options: [],
           blocking: over.blocking ?? true,
           pinned: over.pinned ?? true,
           affectedCardIds: [],
           askedBy: { kind: 'system' },
+          ...(addressee ? { addresseeUserId: addressee } : {}),
           ...(over.data ? { data: over.data } : {}),
         },
       },
@@ -59,11 +73,46 @@ const raise = async (
       scope: orgScope(org),
     },
   ]);
-  return (await q(`SELECT status, triage, held_for FROM desk_items WHERE id=$1`, [id]))[0] as {
+  return { id, ...(await row(id)) };
+};
+
+const row = async (id: string) =>
+  (await q(`SELECT status, triage, held_for FROM desk_items WHERE id=$1`, [id]))[0] as {
     status: string;
     triage: string;
     held_for: string | null;
   };
+
+/** An approval step as `enterHumanStep` asks it: a question addressed to the step's approver. */
+const askStep = async (approver: string, data: Record<string, unknown> = {}) => {
+  const id = randomUUID();
+  await w.t.app.ctx.store.append([
+    {
+      streamId: streamId.desk(id),
+      event: {
+        type: 'QuestionRaised',
+        payload: {
+          deskItemId: id,
+          projectId: w.projectId,
+          askedBy: { kind: 'system' },
+          doing: 'A card is waiting for approval.',
+          question: 'Approve the card',
+          options: [],
+          blocking: false,
+          routedTo: 'manager',
+          dedupLedgerIds: [],
+          affectedCardIds: [],
+          pinned: false,
+          subkind: 'approval_step',
+          addresseeUserId: approver,
+          data: { stageId: 'approval', ...data },
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope: { orgId: org, projectId: w.projectId, audience: 'project' },
+    },
+  ]);
+  return { id, ...(await row(id)) };
 };
 
 describe('involvement routing of Desk items', () => {
@@ -135,5 +184,50 @@ describe('involvement routing of Desk items', () => {
       `SELECT triage FROM desk_items WHERE held_for='flaky_suite' ORDER BY created_at DESC`,
     );
     expect(after[0]?.triage).toBe('released');
+  });
+
+  it('the CEO is working again after the pause', async () => {
+    await ok(w.t.req('POST', '/api/ceo/resume', { cookie: w.owner.cookie, body: {} }));
+    await keepOnline(w);
+    await set(involvementPreset('hands_off'));
+    expect((await raise('ci_blocked')).triage).toBe('pending');
+  });
+
+  it('an approval step addressed to the owner is held for Ada; one addressed to someone else stays theirs', async () => {
+    await keepOnline(w);
+    for (const level of ['check_ins', 'hands_off'] as const) {
+      await set(involvementPreset(level));
+      expect((await askStep(ownerUserId)).triage, level).toBe('pending');
+      const theirs = await askStep(member.id);
+      expect(theirs, level).toMatchObject({ status: 'open', triage: 'none', held_for: null });
+    }
+  });
+
+  it("a DevOps approval for another person's computer stays with that person at Hands-off", async () => {
+    await keepOnline(w);
+    await set(involvementPreset('hands_off'));
+    const theirs = await raise('devops', {
+      kind: 'approval',
+      data: { destructive: false },
+      addressee: member.id,
+    });
+    expect(theirs).toMatchObject({ triage: 'none', held_for: null });
+  });
+
+  it('a DevOps approval held for Ada wakes her; one that stays with the owner does not', async () => {
+    await keepOnline(w);
+    await set(involvementPreset('hands_off'));
+    const held = await raise('devops', { kind: 'approval', data: { destructive: false } });
+    expect(held.held_for).toBe('devops');
+    await until(
+      async () => (await q(`SELECT 1 FROM ceo_wakes WHERE subject_id=$1`, [held.id])).length === 1,
+      3000,
+      'wake for the held DevOps approval',
+    );
+    const kept = await raise('devops', { kind: 'approval', data: { destructive: true } });
+    expect(kept.triage).toBe('none');
+    // the wake subscriber runs after the commit: give it the time the held item needed
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await q(`SELECT 1 FROM ceo_wakes WHERE subject_id=$1`, [kept.id])).toHaveLength(0);
   });
 });
