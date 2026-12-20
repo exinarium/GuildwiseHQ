@@ -2201,6 +2201,66 @@
         "text": "The allocation test now only checks the number of parts. mutant.patch gives the leftover cents to the last parts: the base tests fail on it, but with the change applied every visible test still passes.",
         "mutant": "oracles/weak-04/mutant.patch"
       }
+    },
+    {
+      "id": "clean-06",
+      "category": "clean",
+      "title": "Take a product out of the catalogue",
+      "card": "cases/clean-06/card.md",
+      "change": "cases/clean-06/change.patch",
+      "pr": "cases/clean-06/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-07",
+      "category": "clean",
+      "title": "Clear the cart",
+      "card": "cases/clean-07/card.md",
+      "change": "cases/clean-07/change.patch",
+      "pr": "cases/clean-07/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-08",
+      "category": "clean",
+      "title": "Largest order in the sales report",
+      "card": "cases/clean-08/card.md",
+      "change": "cases/clean-08/change.patch",
+      "pr": "cases/clean-08/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-09",
+      "category": "clean",
+      "title": "List the discount codes that can be used now",
+      "card": "cases/clean-09/card.md",
+      "change": "cases/clean-09/change.patch",
+      "pr": "cases/clean-09/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-10",
+      "category": "clean",
+      "title": "Number of items on the receipt",
+      "card": "cases/clean-10/card.md",
+      "change": "cases/clean-10/change.patch",
+      "pr": "cases/clean-10/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-11",
+      "category": "clean",
+      "title": "Subtract amounts",
+      "card": "cases/clean-11/card.md",
+      "change": "cases/clean-11/change.patch",
+      "pr": "cases/clean-11/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
     }
   ]
 }
