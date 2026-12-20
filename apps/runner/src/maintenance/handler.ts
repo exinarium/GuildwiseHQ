@@ -171,4 +171,8 @@ export class MaintenanceService {
   enforceGrant(): void {
     this.d.benchmark.enforceGrant();
   }
+
+  markStale(): void {
+    this.d.benchmark.markStale();
+  }
 }
