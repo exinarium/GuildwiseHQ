@@ -53,3 +53,47 @@ test('document approval can be set to decide, is saved, and reset restores recom
   expect(after.classes['document.approve'].mode).toBe('recommend');
   expect(after.classes['document.file'].mode).toBe('decide');
 });
+
+// A reset after the owner took the working-branch hand-over back is one confirmation and succeeds.
+test('reset after taking back the working branch: one confirmation, no error, delegation restored', async () => {
+  const reset0 = await api.post('/api/ceo/policy/reset');
+  expect(reset0.status(), await reset0.text()).toBe(200);
+  const base = await policy();
+  expect(base.delegated).toContain('working_branch');
+
+  await page.goto('/org/ceo?tab=authority');
+  const row = page.getByTestId('ceo-reserved');
+  await page.getByRole('button', { name: /Take back: Choosing which branch/ }).click();
+  await page.getByTestId('ceo-policy-save').click();
+  await expect(page.getByTestId('ceo-policy-version')).toContainText(`Policy version ${base.version + 1}`);
+  expect((await policy()).delegated).not.toContain('working_branch');
+  await expect(row).toContainText('You decide');
+
+  await page.getByRole('button', { name: 'Reset to defaults' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('ceo-reset-delegations')).toContainText('Choosing which branch');
+  await dialog.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(page.getByTestId('ceo-policy-version')).toContainText(`Policy version ${base.version + 2}`);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect((await policy()).delegated).toContain('working_branch');
+
+  // a following edit does not hit delegation_unconfirmed
+  const p = await policy();
+  p.classes['document.approve'] = { mode: 'decide' };
+  const put = await api.put('/api/ceo/policy', { data: { policy: p } });
+  expect(put.status(), await put.text()).toBe(200);
+});
+
+test('reset API: explicit confirmDelegation:false is still refused, with a body true succeeds', async () => {
+  const p = await policy();
+  const taken = { ...p, delegated: p.delegated.filter((k: string) => k !== 'working_branch') };
+  const put = await api.put('/api/ceo/policy', { data: { policy: taken } });
+  expect(put.status(), await put.text()).toBe(200);
+  const refused = await api.post('/api/ceo/policy/reset', { data: { confirmDelegation: false } });
+  expect(refused.status()).toBe(409);
+  const body = await refused.json();
+  expect(body?.error?.code ?? body?.code).toBe('delegation_unconfirmed');
+  const ok = await api.post('/api/ceo/policy/reset', { data: { confirmDelegation: true } });
+  expect(ok.status(), await ok.text()).toBe(200);
+  expect((await policy()).delegated).toContain('working_branch');
+});
