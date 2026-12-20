@@ -137,12 +137,17 @@ export function landingCheck(card: Row, classic: boolean): LandingCheck {
   const reviewed = card.reviewed_sha as string | null;
   const tested = card.tested_sha as string | null;
   if (head) {
-    if (!reviewed) return { kind: 'lapsed', lapse: { verdict: 'review', boundSha: head, actualSha: head }, unbound: true };
+    if (!reviewed)
+      return { kind: 'lapsed', lapse: { verdict: 'review', boundSha: head, actualSha: head }, unbound: true };
     return { kind: 'ok', expectedSha: head };
   }
   if (!reviewed) {
     if (!tested) return { kind: 'unbound' };
-    return { kind: 'lapsed', lapse: { verdict: 'review', boundSha: tested, actualSha: tested }, unbound: true };
+    return {
+      kind: 'lapsed',
+      lapse: { verdict: 'review', boundSha: tested, actualSha: tested },
+      unbound: true,
+    };
   }
   if (tested && tested !== reviewed)
     return { kind: 'lapsed', lapse: { verdict: 'review', boundSha: reviewed, actualSha: tested } };

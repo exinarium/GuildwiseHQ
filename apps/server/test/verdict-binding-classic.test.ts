@@ -2,7 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { leanPipeline, SHA1, SHA2 } from './helpers/lean.ts';
-import { approve, cardRow, DIFF_SMALL, eventsOfType, handoff, hireTeam, testPass } from './helpers/pipeline.ts';
+import {
+  approve,
+  cardRow,
+  DIFF_SMALL,
+  eventsOfType,
+  handoff,
+  hireTeam,
+  testPass,
+} from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
@@ -34,8 +42,9 @@ const thread = async (cardId: string) =>
     .join('\n');
 const diff = (paths: string[], from = SHA1, to = SHA2) => ({ from, to, paths, truncated: false });
 const versionId = async (version: number) =>
-  (await q(`SELECT id FROM workflow_versions WHERE org_id IS NULL AND key='code' AND version=$1`, [version]))[0]!
-    .id as string;
+  (
+    await q(`SELECT id FROM workflow_versions WHERE org_id IS NULL AND key='code' AND version=$1`, [version])
+  )[0]!.id as string;
 
 /** A classic card built and reviewed at SHA1: it waits in Test. */
 async function reviewedAtSha1(over: Record<string, unknown> = {}) {

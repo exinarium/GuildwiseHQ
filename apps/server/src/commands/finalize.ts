@@ -49,12 +49,7 @@ import { affinityEvent } from './question-flow.ts';
 import { finalizeFailureText, isRealConflict, rebaseConflictEvents } from './rebase.ts';
 import { isHighRisk, riskOf } from './review-risk.ts';
 import { spawnCardEvent } from './spawn.ts';
-import {
-  classicBound,
-  landingCheck,
-  landingLapseEvents,
-  unboundLandingText,
-} from './verdict-binding.ts';
+import { classicBound, landingCheck, landingLapseEvents, unboundLandingText } from './verdict-binding.ts';
 
 /** A large-tier merge, the kind that waits for the manager unless the owner's project setting lets it through. */
 export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean =>
@@ -617,9 +612,12 @@ export async function requestFinalize(
       };
     }
     if (check.kind === 'unbound') {
-      await ctx.store.append([cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))], {
-        tx,
-      });
+      await ctx.store.append(
+        [cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))],
+        {
+          tx,
+        },
+      );
       return {
         cardId: card.id,
         ref: card.ref,
@@ -710,9 +708,12 @@ export async function resolveLargeMergeIn(
         return null;
       }
       if (check.kind === 'unbound') {
-        await ctx.store.append([cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))], {
-          tx,
-        });
+        await ctx.store.append(
+          [cardMessage(card, { kind: 'system' }, 'system', unboundLandingText(card.ref))],
+          {
+            tx,
+          },
+        );
         return null;
       }
       expectedSha = check.expectedSha;

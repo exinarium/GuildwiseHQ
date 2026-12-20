@@ -10,7 +10,6 @@ import {
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { e2eRetestEvents } from '../commands/e2e-changes.ts';
-import { POST_REVIEW_STAGES } from '../commands/verdict-binding.ts';
 import {
   cardUsage,
   limitReached,
@@ -19,6 +18,7 @@ import {
   stopLossBudget,
   stopLossEvents,
 } from '../commands/stop-loss.ts';
+import { POST_REVIEW_STAGES } from '../commands/verdict-binding.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';

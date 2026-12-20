@@ -49,7 +49,12 @@ describe('isClassicVerdictWorkflow', () => {
       insertions: [
         {
           after: 'build',
-          stage: { id: 'security_check', label: 'Security check', claimRole: 'reviewer', doneCriteria: 'done' },
+          stage: {
+            id: 'security_check',
+            label: 'Security check',
+            claimRole: 'reviewer',
+            doneCriteria: 'done',
+          },
         },
       ],
     });
