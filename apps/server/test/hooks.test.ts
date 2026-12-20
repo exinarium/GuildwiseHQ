@@ -357,11 +357,10 @@ describe('payload text in agent briefs', () => {
     await w.t.app.ctx.services.dispatcher.run();
     const start = await r.waitFor('shift.start', (x: any) => x.brief.card.id === card?.id, 8000);
     const brief = (start as any).brief;
-    expect(brief.card.untrusted).toMatchObject({
-      kind: 'webhook',
-      fields: ['context', 'requirements', 'acceptanceCriteria', 'affectedAreas', 'constraints', 'testPlan'],
-      title: true,
-    });
+    expect(brief.card.untrusted).toMatchObject({ kind: 'webhook', title: true });
+    expect([...brief.card.untrusted.fields].sort()).toEqual(
+      ['context', 'requirements', 'acceptanceCriteria', 'affectedAreas', 'constraints', 'testPlan'].sort(),
+    );
     const prompt = renderShiftPrompt(brief);
     expect(hasUntrustedBlock(prompt)).toBe(true);
     expect(prompt.split('\n')[0]).toBe(`# ${card?.ref}`);
