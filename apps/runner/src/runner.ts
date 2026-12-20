@@ -2333,6 +2333,9 @@ export class Runner {
     // session env files of a crashed runner: no token of an earlier process is live (the IPC registry is in memory)
     this.sweepSessionEnv('start');
     this.sweepSessionSettingsDirs('start');
+    // kept CEO owner conversations nobody resumes any more, and per-turn dirs of a stopped runner (never at stop: a kept
+    // conversation survives a restart)
+    this.sweepCeoConversations('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
     // Office work only: no run environments, Docker, post-merge checkouts, vault clones, CI services, repository rescans
@@ -2482,6 +2485,15 @@ export class Runner {
       if (n) this.log.info(`session settings sweep (${when}): removed ${n} leftover session settings dir(s)`);
     } catch (err) {
       this.log.warn(`session settings sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
+    }
+  }
+
+  private sweepCeoConversations(when: 'start' | 'hourly'): void {
+    try {
+      const n = this.chat.sweepConversations(when);
+      if (n) this.log.info(`ceo conversation sweep (${when}): removed ${n} dir(s)`);
+    } catch (err) {
+      this.log.warn(`ceo conversation sweep failed: ${(err as NodeJS.ErrnoException).code ?? String(err)}`);
     }
   }
 
@@ -3284,7 +3296,10 @@ export class Runner {
     // GWP-158: the DevOps request folders and scratch clones, now (before the resume) and every hour
     void this.sweepDevops();
     const d = setInterval(
-      () => void this.sweepDevops(),
+      () => {
+        void this.sweepDevops();
+        this.sweepCeoConversations('hourly');
+      },
       Math.max(1000, this.opts.devopsSweepMs ?? DEVOPS_SWEEP_INTERVAL_MS),
     );
     d.unref();

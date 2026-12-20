@@ -67,6 +67,11 @@ member's workstation therefore starts every rotated session with **no** earlier 
 
 ### R4: a full-power turn can never resume its session
 
+> **Fixed by GWP-407.** Full-power owner turns now resume per conversation: the config dir and working folder are kept in
+> `ceo-conversations/<agentId>/<threadId>/` (not the stash/restore store sketched below), `resetBoxConfigDir` keeps the resumed
+> transcript, and a resume that fails falls back to a fresh session with the history. See
+> `docs/investigations/GWP-407-resume-full-power-ceo-sessions-across-turns-keep-t.md`.
+
 `ClaudeCodeAdapter.startOwnerTurn` (claude-code.ts line 2749) uses `configDir = <turnDir>/config` and `cwd = <turnDir>/work`,
 with `turnDir = ceo-turns/<chatId>`. The chat id is new for every turn, `resetBoxConfigDir` is called without `keepSession`,
 and `ChatManager` deletes the turn dir when the turn ends (`removeTurnDir`, chat.ts line 403). The next turn's `--resume <sid>`
@@ -215,7 +220,7 @@ uses the same rule (first user message kept, newest kept, marker prepended to th
     CEO turn (`msg.agent.roleKey === 'ceo'`), not only when `ceoMode` is set. Other agents get `message` plus history. When a
     resume was asked for and not possible, log a WARN ("session … is not on this workstation: starting a new one with the
     conversation history") and send `resumed: false` in `chat.done`.
-  - `runOwnerTurn()` **(R4)**: before `startOwnerTurn`, when `resumeSessionId` is set, call
+  - `runOwnerTurn()` **(R4; built differently by GWP-407: a kept per-conversation dir instead of this stash/restore)**: before `startOwnerTurn`, when `resumeSessionId` is set, call
     `restoreOwnerTranscript(root, agentId, sid, turnDir)`. It copies `ceo-sessions/<agentId>/<sid>.jsonl` to
     `transcriptFile(<turnDir>/config, <turnDir>/work, sid)`. When the transcript is missing, fall back exactly as above. In the
     `finally` that calls `removeTurnDir`, first call `stashOwnerTranscript(root, agentId, <turnDir>/config, chat.runtimeSessionId)`

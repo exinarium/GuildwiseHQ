@@ -2752,15 +2752,28 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       throw new Error(`the safety box for a full-power turn cannot start on this computer: ${missing}`);
     const cred = this.modelCredential();
     if (!cred) throw new Error(NEEDS_API_KEY);
-    const configDir = join(input.turnDir, 'config');
-    resetBoxConfigDir(configDir, { settings: {}, mcp: { mcpServers: {} } });
+    // An owner conversation keeps its config dir (the transcript) and the PATH of its working folder between turns; the
+    // secrets (token, floor, guard, brief) stay in the per-turn dir.
+    const keep = input.conversationDir ?? input.turnDir;
+    const configDir = join(keep, 'config');
+    // only the transcript being resumed survives the reset: settings, hooks, agents and instructions are rebuilt each turn
+    resetBoxConfigDir(configDir, {
+      settings: {},
+      mcp: { mcpServers: {} },
+      ...(input.resumeSessionId ? { keepSession: input.resumeSessionId } : {}),
+    });
     const home = join(configDir, 'home');
     mkdirSync(home, { recursive: true, mode: 0o700 });
     // Rework 1 (REVIEW B2): the turn works in its own empty folder; never the real home. A folder the server names (its
-    // cwd, its added folders) is mounted read-only, by its real location, only when not on the never-list
-    const work = join(input.turnDir, 'work');
+    // cwd, its added folders) is mounted read-only, by its real location, only when not on the never-list.
+    // The folder's path is stable (the transcript key) but its content is not: an earlier turn's .claude/, .mcp.json or
+    // CLAUDE.md would load as project configuration, so it is emptied every turn.
+    const work = join(keep, 'work');
     const tmp = join(input.turnDir, 'tmp');
-    for (const d of [work, tmp]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    for (const d of [work, tmp]) {
+      rmSync(d, { recursive: true, force: true });
+      mkdirSync(d, { recursive: true, mode: 0o700 });
+    }
     const root = this.paths?.root ?? dirname(dirname(input.turnDir));
     const nl = {
       home: this.realHome(),
