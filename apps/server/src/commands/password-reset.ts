@@ -7,6 +7,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { hasTwoFactor, verifySecondFactor } from '../auth/two-factor.ts';
 import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import type { Ctx } from '../context.ts';
+import { assertNotOperator } from '../auth/operator.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { afterCommit, withAppendTx } from '../db/tx.ts';
@@ -67,7 +68,7 @@ export async function requestPasswordReset(ctx: Ctx, email: string, ip: string |
     `SELECT id, display_name, email, status, kind FROM users WHERE lower(email)=lower($1)`,
     [email.trim()],
   );
-  if (!u || u.status !== 'active') return;
+  if (!u || u.status !== 'active' || u.kind === 'operator') return;
   // R1: a blocked address or IP gets the same silent answer and no mail.
   if (await screenAddress(ctx, { email: u.email, ip, purpose: 'password_reset' })) return;
   // R3: at most five links per account in 24 h, counted in the database.
@@ -117,6 +118,7 @@ export async function sendPasswordResetAsAdmin(
     userId,
   ]);
   if (!u) throw notFound('user not found');
+  assertNotOperator(u);
   if (u.status !== 'active') throw conflict('user_deactivated', 'this account is deactivated');
   const { token, expiresAt, id } = await issue(ctx, u.id, admin.user.id, meta.ip ?? null);
   try {

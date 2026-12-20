@@ -17,6 +17,7 @@ import { hashPassword } from '../auth/password.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { ceoProvisionEvents } from '../ceo/provision.ts';
 import type { Ctx } from '../context.ts';
+import { assertNotOperator } from '../auth/operator.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
 import { iso, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -536,6 +537,7 @@ export async function acceptInvitationExisting(
     serveWorkstationIds?: string[] | undefined;
   },
 ): Promise<string> {
+  assertNotOperator(session.user);
   const r = await withAppendTx(ctx.pool, async (tx) => {
     const inv = await lockPending(tx, ctx, token);
     if (!inv) throw notFound('invitation is invalid or expired');

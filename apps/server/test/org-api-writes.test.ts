@@ -174,6 +174,35 @@ body: method === 'POST' ? { name: 'm', scopes: ['board:read'], projectIds: [w.pr
     expect(rows.some((x) => x.actor_name === `api-key:${key.name}`)).toBe(true);
   });
 
+  it('the operator user is refused by every sign-in, device, factor and invitation entry point', async () => {
+    const { key } = await mint(['board:read']);
+    const ctx = w.t.app.ctx;
+    const opId = (await q('SELECT operator_user_id FROM org_api_keys WHERE id=$1', [key.id]))[0]
+      ?.operator_user_id as string;
+    const { sessionOfUser, createSession } = await import('../src/auth/sessions.ts');
+    const s = await sessionOfUser(ctx, opId);
+    expect(s.user.kind).toBe('operator');
+    const { registrationOptions, addPasskey } = await import('../src/commands/passkeys.ts');
+    const { beginEnrollment } = await import('../src/auth/two-factor.ts');
+    const { createPairing } = await import('../src/commands/device-pairing.ts');
+    const { acceptInvitationExisting } = await import('../src/commands/invitations.ts');
+    const { addSubscription } = await import('../src/push/sender.ts');
+    const { requestPasswordReset } = await import('../src/commands/password-reset.ts');
+    const calls: Array<() => Promise<unknown>> = [
+      () => registrationOptions(ctx, s.user, randomUUID()),
+      () => addPasskey(ctx, s.user, randomUUID(), {} as never),
+      () => beginEnrollment(ctx, s.user),
+      () => createPairing(ctx, s),
+      () => acceptInvitationExisting(ctx, s, 'x', {}),
+      () => addSubscription(ctx, opId, { endpoint: 'https://push.invalid/x', p256dh: 'a', auth: 'b', label: 'x' }),
+      () => createSession(ctx, opId, { ip: '127.0.0.1', userAgent: 'test' }, 'password'),
+    ];
+    for (const c of calls) await expect(c()).rejects.toMatchObject({ status: expect.toSatisfy((n: number) => n === 401 || n === 403) });
+    const before = (await q('SELECT count(*)::int AS n FROM password_resets WHERE user_id=$1', [opId]))[0]?.n;
+    await requestPasswordReset(ctx, s.user.email, '127.0.0.1');
+    expect((await q('SELECT count(*)::int AS n FROM password_resets WHERE user_id=$1', [opId]))[0]?.n).toBe(before);
+  });
+
   it('never writes the secret to the database, the events, the audit rows or the logs', async () => {
     const { key, secret } = await mint(['cards:comment', 'backlog:write']);
     const card = await w.card({ title: 'Secret hunt' });

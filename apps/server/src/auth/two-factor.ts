@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { streamId } from '@aom/shared';
 import type { Ctx } from '../context.ts';
+import { assertNotOperatorId } from './operator.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -53,6 +54,7 @@ export async function beginEnrollment(
   ctx: Ctx,
   user: { id: string; email: string },
 ): Promise<{ secret: string; otpauthUri: string }> {
+  await assertNotOperatorId(ctx.pool, user.id);
   if (await hasTwoFactor(ctx.pool, user.id))
     throw conflict('two_factor_enabled', 'two-factor login is already on');
   const secret = generateTotpSecret();
