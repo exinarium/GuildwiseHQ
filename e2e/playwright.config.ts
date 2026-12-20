@@ -223,6 +223,7 @@ const config = defineConfig({
     { name: 'safety-choice', testMatch: 'safety-choice.spec.ts', dependencies: ['auth'] },
     // fr-06 in the desktop app's window: the one safety choice against the runner's app API (the runner's answers played)
     { name: 'desktop-safety', testMatch: 'desktop-safety.spec.ts' },
+    { name: 'maintenance-permission', testMatch: 'maintenance-permission.spec.ts', dependencies: ['auth'] },
     // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
     { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
     // signed desktop releases and the app's own update: a second server with a release signed by the test-only key

@@ -1,4 +1,5 @@
-import { applyEdit, type Choices, E2E_BROWSER_KEY, editableKeys } from './choices.ts';
+import { MAINTENANCE_WORDS } from '../policy/maintenance.ts';
+import { applyEdit, type Choices, E2E_BROWSER_KEY, editableKeys, MAINTENANCE_KEY } from './choices.ts';
 import type { DockerMode } from './options.ts';
 import type { Prompter } from './prompt.ts';
 import { editTrustProfile } from './trust.ts';
@@ -106,6 +107,14 @@ export function renderScreen(c: Choices): string[] {
         c.e2eBrowserInstalled ? 'Installed' : c.e2eBrowser ? 'Yes' : 'No',
       ),
     );
+  // item 12: the maintenance permission per offered organization (off by default; only an edit here turns it on)
+  if (c.maintenance?.length) {
+    out.push(
+      ` ${MAINTENANCE_KEY}  ${MAINTENANCE_WORDS.title} (routine upkeep by DevOps, every action logged)`,
+    );
+    for (const m of c.maintenance)
+      out.push(row('      ', m.key, m.orgName, m.on ? 'Yes' : MAINTENANCE_WORDS.terminalNo));
+  }
   out.push('');
   return out;
 }
@@ -139,6 +148,14 @@ export async function editItem(
     const yes = await p.confirm(
       `May ${org.orgName}'s DevOps helper${helper} install tools and run commands on this computer outside the safety box? Each task still asks you first unless you change item 2.`,
       org.allow,
+    );
+    return applyEdit(c, key, yes);
+  }
+  const m = c.maintenance?.find((x) => x.key === key);
+  if (m) {
+    const yes = await p.confirm(
+      `${MAINTENANCE_WORDS.title}: ${MAINTENANCE_WORDS.line(m.orgName)} ${MAINTENANCE_WORDS.bounds(m.orgName)} ${MAINTENANCE_WORDS.off}`,
+      m.on,
     );
     return applyEdit(c, key, yes);
   }

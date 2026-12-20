@@ -384,6 +384,12 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import {
+  MAINTENANCE_LOG_CURSOR,
+  pendingMaintenanceLog,
+  serverTakesMaintenance,
+  withMaintenanceState,
+} from './policy/maintenance-log.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
@@ -427,6 +433,7 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
   SafetyChangeRefused,
@@ -979,6 +986,7 @@ export class Runner {
         this.reportInstallChoice();
         this.reportDevopsState();
         this.reportSafetyState();
+        this.reportMaintenanceLog();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -1748,6 +1756,7 @@ export class Runner {
       if (!this.office) this.reportDevopsState();
       this.sentSafetyState = undefined;
       this.reportSafetyState();
+      this.reportMaintenanceLog();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -5627,16 +5636,48 @@ export class Runner {
         },
         policy,
       );
-      const state = safetyState(policy, this.safetyInputs('this', store.file), {
+      const base = safetyState(policy, this.safetyInputs('this', store.file), {
         choiceOpen,
         canChange: local > 0 ? 'passkey' : 'terminal',
       });
+      // the maintenance permission only for a server that stores it (an older one drops a state it cannot parse)
+      const state = withMaintenanceState(base, this.serverFeatures, policy, this.offeredOrgIds());
       const text = JSON.stringify(state);
       if (text === this.sentSafetyState) return;
       this.sentSafetyState = text;
       this.client.send('safety.state', state);
     } catch (err) {
       this.log.warn(`could not report the safety settings: ${String(err).slice(0, 200)}`);
+    }
+  }
+
+  /** The organizations this pairing's server offers here (lowercase ids). */
+  private offeredOrgIds(): Set<string> {
+    try {
+      return new Set(readAllOffers([this.paths.root]).orgs.map((o) => o.orgId.toLowerCase()));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /**
+   * Sends the maintenance permission's switches (local `window/audit.log`) to this pairing's server as DevOps log entries,
+   * only for the organizations it offers, and only to a server that stores them.
+   */
+  private reportMaintenanceLog(): void {
+    if (!this.client.isReady || !serverTakesMaintenance(this.serverFeatures)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const batch = pendingMaintenanceLog(
+        dir,
+        join(this.paths.root, MAINTENANCE_LOG_CURSOR),
+        this.offeredOrgIds(),
+      );
+      if (!batch) return;
+      this.client.send('devops.audit', { entries: batch.entries });
+      batch.commit();
+    } catch (err) {
+      this.log.warn(`could not report the maintenance permission log: ${String(err).slice(0, 200)}`);
     }
   }
 

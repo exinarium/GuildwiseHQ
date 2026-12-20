@@ -29,6 +29,29 @@ export function devopsRevoke(p: Policy, orgId: string): Policy {
 }
 
 /**
+ * Maintenance permission on for one organization on this computer. Already on: unchanged (keeps the original `at`), so
+ * a repeat changes nothing. Organization ids are kept in lowercase.
+ */
+export function maintenanceOn(p: Policy, orgId: string, now: number = Date.now()): Policy {
+  if (!UUID_RE.test(orgId)) throw new Error('an organization id is a UUID');
+  const id = orgId.toLowerCase();
+  if (p.devops.maintenance?.[id]) return p;
+  const maintenance = { ...(p.devops.maintenance ?? {}), [id]: { at: new Date(now).toISOString() } };
+  return { ...p, devops: { ...p.devops, maintenance } };
+}
+
+/** Maintenance permission off for one organization: the entry goes, and an empty record goes too. */
+export function maintenanceOff(p: Policy, orgId: string): Policy {
+  const id = orgId.toLowerCase();
+  if (!p.devops.maintenance || !Object.hasOwn(p.devops.maintenance, id)) return p;
+  const maintenance = { ...p.devops.maintenance };
+  delete maintenance[id];
+  const { maintenance: _old, ...devops } = p.devops;
+  if (Object.keys(maintenance).length === 0) return { ...p, devops };
+  return { ...p, devops: { ...devops, maintenance } };
+}
+
+/**
  * p8: adds checked write folders for (organization, DevOps engineer). The caller has re-checked each one (ceiling, deny
  * lists) after the compare-and-set of a LOCAL yes. Only for the engineer granted the organization now (else
  * `NotGrantedEngineer`); a leftover entry of an earlier engineer (unused) is replaced. Refuses, changing nothing, when the list would pass

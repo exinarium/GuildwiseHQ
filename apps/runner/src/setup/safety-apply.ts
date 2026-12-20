@@ -110,9 +110,11 @@ export function applySafetyChange(current: Policy, ch: SafetyChange, inp: Safety
 
 /** sha256 of the twelve settings' fields: the compare-and-set base of a held change. */
 export function safetyHash(p: Policy): string {
+  // the maintenance permission is never part of a server-proposed change: left out, so existing hashes stay the same
+  const { maintenance: _maintenance, ...devops } = p.devops;
   const view = {
     trustProfile: p.trustProfile ?? null,
-    devops: p.devops,
+    devops,
     devopsRequests: p.devopsRequests ?? null,
     deploy: p.deploy ?? null,
     devopsInstall: p.devopsInstall ?? null,
