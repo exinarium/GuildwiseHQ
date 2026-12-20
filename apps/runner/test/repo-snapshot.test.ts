@@ -155,12 +155,33 @@ describe('config, hooks and info (gap 2, G5)', () => {
     expect(await rules(t)).toEqual([]);
   });
 
-  it("keys of a removed branch section are the runner's own doing", async () => {
+  it("keys of a branch section the runner's journal shows deleted are the runner's own doing", async () => {
     const t = await setup();
-    sh(t.repo.clone, 'git', ['config', 'branch.card.remote', 'origin']);
+    sh(t.repo.clone, 'git', ['config', 'branch.other.remote', 'origin']);
     const snap = await snapshotRepo(t.pin, BRANCH);
-    sh(t.repo.clone, 'git', ['config', '--remove-section', 'branch.card']);
-    expect(await compareRepo(snap, await readRepoState(t.pin, BRANCH, snap.hookDirs))).toEqual([]);
+    const entry = { ref: 'refs/heads/other', old: t.mainSha, new: '0'.repeat(40), at: Date.now() };
+    sh(t.repo.clone, 'git', ['branch', '-D', 'other']);
+    const now = await readRepoState(t.pin, BRANCH, snap.hookDirs);
+    expect(await compareRepo(snap, now, { journal: [entry] })).toEqual([]);
+  });
+
+  it('a branch config key edited by hand is refused and put back', async () => {
+    const t = await setup();
+    sh(t.repo.clone, 'git', ['config', 'branch.main.remote', 'origin']);
+    const snap = await snapshotRepo(t.pin, BRANCH);
+    sh(t.repo.clone, 'git', ['config', 'branch.main.remote', 'evil']);
+    sh(t.repo.clone, 'git', ['config', 'branch.x.pushRemote', 'evil']);
+    const found = (await compareRepo(snap, await readRepoState(t.pin, BRANCH, snap.hookDirs))).map(
+      (c) => `${c.rule}:${c.detail}`,
+    );
+    expect(found.join('\n')).toContain('readonly_git_config_changed');
+    expect(found.join('\n')).toContain('branch.main.remote');
+    // removing a section by hand, with no journal entry, is refused too
+    sh(t.repo.clone, 'git', ['config', '--remove-section', 'branch.main']);
+    const again = await compareRepo(snap, await readRepoState(t.pin, BRANCH, snap.hookDirs));
+    expect(again.length).toBe(1);
+    await restoreRepo(snap, BRANCH);
+    expect(sh(t.repo.clone, 'git', ['config', 'branch.main.remote'])).toBe('origin');
   });
 });
 

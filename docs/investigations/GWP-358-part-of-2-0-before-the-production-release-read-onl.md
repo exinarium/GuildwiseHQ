@@ -463,3 +463,8 @@ All with real temporary repositories and linked worktrees, layer 1 off (no sandb
 | Fourth gap named with source; exploit refused and rolled back | 2.1, 2.5, 9.1; pin (4.2), `readonly_git_pointer_changed` (4.3), restore step 0 and step 4 (4.4), start quarantine (4.5) | Gap 4 (a)-(e); G5 info |
 | Committing roles unaffected; suites pass apart from listed warn-only tests | 3.2, 4.7, section 8 | full `apps/runner` suite |
 | Real-sandbox E2E still passes | no sandbox change | tester |
+
+## Build notes (rework 1)
+
+- Config keys: only a removed `branch.<name>.<var>` key whose branch the runner journal shows deleted is excused; any other `branch.*` edit is a `readonly_git_config_changed` and is restored.
+- The quarantine record (`quarantine.json`) is persisted, but the snapshot kept for the one CAS retry (`quarantinedSnapshots` in the supervisor) is in memory only. After a runner restart a quarantined clone stays blocked and needs its record removed by hand after checking it. This is intended: a restore nobody can prove should not be lifted by a fresh process.

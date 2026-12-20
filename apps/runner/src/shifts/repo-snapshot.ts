@@ -372,7 +372,15 @@ export interface CompareOpts {
 }
 
 const short = (v: string | undefined): string => (v ? v.slice(0, 8) : 'nothing');
-const BRANCH_KEY = /^branch\./;
+
+/** A removed `branch.<name>.<var>=...` key whose branch the runner's own journal shows deleted (a `branch -D` drops the section). */
+function runnerDeletedBranchKey(key: string, last: Map<string, JournalEntry>, now: RepoState): boolean {
+  const m = /^branch\.(.+)\.[^.=]+=/.exec(key);
+  if (!m) return false;
+  const ref = `refs/heads/${m[1]}`;
+  const j = last.get(ref);
+  return !!j && journalValue(j) === undefined && now.refs.refs[ref] === undefined;
+}
 
 /** What differs between the snapshot and `now`, by value, minus what the runner itself did. */
 export async function compareRepo(
@@ -449,7 +457,9 @@ export async function compareRepo(
         const sa = new Set(ka);
         const sb = new Set(kb);
         const keys = [...ka.filter((k) => !sb.has(k)), ...kb.filter((k) => !sa.has(k))];
-        if (keys.length > 0 && keys.every((k) => BRANCH_KEY.test(k))) continue;
+        const removedOnly = keys.every((k) => sa.has(k) && !sb.has(k));
+        if (keys.length > 0 && removedOnly && keys.every((k) => runnerDeletedBranchKey(k, last, now)))
+          continue;
         const names2 = [...new Set(keys.map((k) => k.split('=')[0]))].slice(0, 6).join(', ');
         out.push({
           rule: 'readonly_git_config_changed',
