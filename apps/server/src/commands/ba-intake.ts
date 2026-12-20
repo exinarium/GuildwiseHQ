@@ -28,7 +28,9 @@ export async function completeDraft(
   owner: AuthSession['user'],
   cardId: string,
   missing: string[],
+  opts: { actor?: Parameters<typeof queueSpecCardTask>[3] } = {},
 ): Promise<{ queued: boolean; text: string; existing?: boolean }> {
+  const actor = opts.actor ?? userActor(owner.id);
   const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [cardId])) as Row;
   const { other, scoping } = await splitMissing(tx, card, missing);
   if (other.length)
@@ -43,7 +45,7 @@ export async function completeDraft(
         queued: false,
         text: `it stays a draft: it has no repository, the project has several, and there is no BA or architect to find it. Recommend hiring a BA`,
       };
-    const q = await queueSpecCardTask(ctx, tx, card, userActor(owner.id));
+    const q = await queueSpecCardTask(ctx, tx, card, actor);
     return {
       queued: true,
       existing: q.existing,
@@ -55,7 +57,7 @@ export async function completeDraft(
       queued: false,
       text: `it stays a draft: missing ${missingText(missing)} and there is no BA to write it. Recommend hiring a BA`,
     };
-  const q = await queueSpecCardTask(ctx, tx, card, userActor(owner.id));
+  const q = await queueSpecCardTask(ctx, tx, card, actor);
   return { queued: true, existing: q.existing, text: `sent to the BA to complete: ${missingText(missing)}` };
 }
 

@@ -3,11 +3,13 @@ import {
   DESK_SUBKIND,
   type DeskOption,
   formatLedgerMatches,
+  getStage,
   type LedgerMatch,
   optionId,
   type ShiftReport,
   streamId,
 } from '@aom/shared';
+import { loadWorkflowById } from '../catalogue/loader.ts';
 import { reportingOf } from '../ceo/prefs.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
@@ -27,6 +29,8 @@ import {
 import { questionLoopEvents } from './loop-breaker.ts';
 import { convertWaitingQuestion, devopsTopicQuestion, repeatGuard } from './question-flow.ts';
 import { releaseClaimEvents } from './shifts.ts';
+import { cardMissing, missingText } from './spec-card.ts';
+import { returnToSpecIn } from './spec-return.ts';
 
 type QuestionReport = Extract<ShiftReport, { kind: 'question' }>;
 
@@ -76,6 +80,28 @@ async function affectedCards(tx: Tx, card: Row): Promise<string[]> {
  * M7: the question starts in the escalation chain (a senior of the same role or the previous holder, then the BA)
  * and reaches the manager's desk only when nobody up the chain can answer (`commands/escalation.ts`).
  */
+async function plannerMissingFields(
+  ctx: Ctx,
+  tx: Tx,
+  card: Row,
+  agent: Row,
+  report: QuestionReport,
+): Promise<QuestionResult | null> {
+  if (card.claimed_by_agent_id !== agent.id) return null;
+  const wf = await loadWorkflowById(tx, card.workflow_version_id);
+  const stage = wf ? getStage(wf.definition, card.stage) : undefined;
+  if (stage?.claimRole !== 'planner') return null;
+  const missing = await cardMissing(tx, card);
+  if (!missing.length) return null;
+  if (!report.blocking)
+    return {
+      accepted: false,
+      error: `${card.ref} lacks ${missingText(missing)}: do not ask. Hand in your planning note with \`aom plan --note "..."\`; the server sends the card to the BA to write the fields.`,
+    };
+  const r = await returnToSpecIn(ctx, tx, card, agent, { missing, question: report.text });
+  return { accepted: true, message: r.message };
+}
+
 export async function raiseQuestion(
   ctx: Ctx,
   tx: Tx,
@@ -90,6 +116,9 @@ export async function raiseQuestion(
       reason: report.convertReason,
       waitedMinutes: report.waitedMinutes,
     });
+  // The planner asks about missing card fields: only the BA's specify step can write them, so no question shift.
+  const planner = await plannerMissingFields(ctx, tx, card, agent, report);
+  if (planner) return planner;
   const matches = await dedupMatches(tx, card.org_id, card.project_id, report.text);
   // Every question gets the ledger duplicate check. A non-blocking one is refused on any match (--force overrides); a
   // blocking or waiting one only when an entry is practically the same question, so a stuck agent is not sent round.
