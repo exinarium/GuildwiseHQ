@@ -206,3 +206,27 @@ describe('REVIEW S2 and S3', () => {
     expect(items[0]?.detail).toContain('\n');
   });
 });
+
+describe('an environment check with installs under the Strict profile', () => {
+  it('is held for a local yes even with the organization tool policy and a repository with no stack', async () => {
+    const a = granted();
+    h = await startHarness({}, { authority: a.authority, policyDir: a.dir, approvalsPollMs: 50 });
+    const commandId = uuidv7();
+    h.server.send('command', {
+      commandId,
+      command: 'env.ensure',
+      payload: {
+        requestId: uuidv7(),
+        projectId: uuidv7(),
+        repos: [{ repoId: uuidv7(), name: 'toy', remoteUrlNormalized: h.repo.remoteNormalized }],
+        access: { allowInstall: true, allowDocker: false, allowedPaths: [], sudo: false },
+        toolPolicy: 'trusted',
+        orgId: ORG,
+      },
+    });
+    const held = await h.server.waitFor('approvals.held', (m) =>
+      m.items.some((i) => i.kind === 'env.ensure'),
+    );
+    expect(held.items.filter((i) => i.kind === 'env.ensure')).toHaveLength(1);
+  });
+});

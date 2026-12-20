@@ -1,3 +1,4 @@
+import { fieldCatalogue } from '../cards/fields.ts';
 import type {
   CardTemplate,
   ScheduleAction,
@@ -6,6 +7,7 @@ import type {
   ScheduleTrigger,
   WebhookFormat,
 } from '../events/schedule.ts';
+import { isPlainTicketKey } from '../prompt/work-ref.ts';
 
 /** The internal events a schedule can wait for, with the event-log type each one is read from. */
 export const SCHEDULE_EVENT_TRIGGERS: ReadonlyArray<{
@@ -361,6 +363,112 @@ export function unknownMappingTokens(mapping: Record<string, string> | undefined
  */
 export function expandMapping(text: string, values: Readonly<Record<string, string | undefined>>): string {
   return text.replace(TOKEN, (whole, name: string) => (isMappingToken(name) ? (values[name] ?? '') : whole));
+}
+
+/** The mapping target that names the card's repository (matched by name against the project's repositories; never a field). */
+export const MAPPING_REPO_TARGET = 'repo';
+
+/** Card targets the editor offers for a webhook automation (any field key still works). */
+export const HOOK_CARD_TARGETS = [
+  'title',
+  'context',
+  'repo',
+  'requirements',
+  'acceptanceCriteria',
+  'affectedAreas',
+  'constraints',
+  'testPlan',
+] as const;
+
+const LIST_ITEM_MAX = 2000;
+const LIST_MAX_ITEMS = 50;
+
+/**
+ * Mapped text for a list field: a JSON array gives one item per entry (strings trimmed, numbers and booleans as text,
+ * objects as JSON); any other text (or malformed JSON) gives one item per non-empty line, with a leading "- ", "* ",
+ * "1." or "[ ]" marker removed. At most 50 items of at most 2000 characters each. Never throws.
+ */
+export function mappedListValue(text: string): string[] {
+  const clean = (s: string) => s.trim().slice(0, LIST_ITEM_MAX);
+  let items: string[] | undefined;
+  const t = text.trim();
+  if (t.startsWith('[')) {
+    try {
+      const v: unknown = JSON.parse(t);
+      if (Array.isArray(v))
+        items = v
+          .map((x) =>
+            typeof x === 'string'
+              ? x
+              : typeof x === 'number' || typeof x === 'boolean'
+                ? String(x)
+                : x === null || x === undefined
+                  ? ''
+                  : JSON.stringify(x),
+          )
+          .map(clean);
+    } catch {
+      items = undefined;
+    }
+  }
+  items ??= t.split(/\r?\n/).map((l) => clean(l.replace(/^\s*(?:[-*]\s+|\d+[.)]\s+|\[[ xX]?\]\s*)/, '')));
+  return items.filter(Boolean).slice(0, LIST_MAX_ITEMS);
+}
+
+/**
+ * Mapped values for the list fields of a field set: a string becomes its items (`mappedListValue`), and the key is left
+ * out when there are none. Other keys, and the uuid lists (`linkedLedgerIds`, `linkedDocIds`), are left as they are.
+ */
+export function coerceMappedFields(
+  fieldSet: string,
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
+  const catalogue = fieldCatalogue(fieldSet);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    if (
+      typeof v === 'string' &&
+      catalogue[k]?.kind === 'list' &&
+      k !== 'linkedLedgerIds' &&
+      k !== 'linkedDocIds'
+    ) {
+      const items = mappedListValue(v);
+      if (items.length) out[k] = items;
+    } else out[k] = v;
+  }
+  return out;
+}
+
+/** One word of at most 64 characters: no spaces, braces or backticks (a number, a status, an id). */
+const PLAIN_WORD = /^[A-Za-z0-9][A-Za-z0-9._:#/@+-]{0,63}$/;
+/** A webhook value that may be printed inline in instructions; anything else is only shown in an untrusted block. */
+export const isPlainHookValue = (v: string): boolean => isPlainTicketKey(v) || PLAIN_WORD.test(v);
+
+/**
+ * The instructions of an action started by an incoming webhook: each `{hook.*}` token is filled from the call's tokens
+ * with `expandMapping` (a missing key renders empty, as in card mappings). A plain value (a ticket key, one short word)
+ * is written in as backticked text; any other value is written as a pointer. Every used value is returned in `values`
+ * so the caller can show it in an untrusted block. Values are never re-expanded.
+ */
+export function fillHookInstructions(
+  text: string,
+  tokens: Readonly<Record<string, string | undefined>>,
+): { text: string; values: Array<{ token: string; value: string }> } {
+  const used = [...new Set(mappingTokens(text).filter(isHookToken))];
+  const shown: Record<string, string> = {};
+  const values: Array<{ token: string; value: string }> = [];
+  for (const token of used) {
+    const value = tokens[token] ?? '';
+    if (!value) {
+      shown[token] = '';
+      continue;
+    }
+    values.push({ token, value });
+    shown[token] = isPlainHookValue(value)
+      ? `\`${value}\``
+      : `[value "${token}" from the web request, shown below]`;
+  }
+  return { text: expandMapping(text, shown), values };
 }
 
 /** The two triggers that read inbound e-mail. */

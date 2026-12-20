@@ -4,19 +4,25 @@ import {
   actionProjectId,
   actionWorkstationId,
   CreateScheduleRequestSchema,
+  coerceMappedFields,
   DomainEventSchema,
   eventTypesOf,
   expandMapping,
   expandText,
   expandTitle,
+  fillHookInstructions,
+  HOOK_CARD_TARGETS,
   hookTokens,
   isHookToken,
   isMappingToken,
   isOrgLevelAction,
   isoWeek,
+  isPlainHookValue,
   isRetryableStatus,
   isTriggerImplemented,
   legacyAction,
+  MAPPING_REPO_TARGET,
+  mappedListValue,
   SCHEDULE_EVENT_TRIGGERS,
   ScheduleActionSchema,
   ScheduleTriggerSchema,
@@ -273,5 +279,65 @@ describe('incoming webhook tokens', () => {
     expect(hookTokens({ s: 'x'.repeat(50_000) })['hook.s']).toHaveLength(20_000);
     expect(hookTokens([1, 2])['hook.json']).toBe('[1,2]');
     expect(hookTokens('text')['hook.json']).toBe('"text"');
+  });
+});
+
+describe('webhook card mapping helpers', () => {
+  it('turns a JSON array into items and falls back to lines for anything else', () => {
+    expect(mappedListValue('["a"," b ",3,true,{"x":1},null,""]')).toEqual(['a', 'b', '3', 'true', '{"x":1}']);
+    expect(mappedListValue('- one\n* two\n1. three\n[ ] four\n\n  five  ')).toEqual([
+      'one',
+      'two',
+      'three',
+      'four',
+      'five',
+    ]);
+    expect(mappedListValue('["truncated", "json')).toEqual(['["truncated", "json']);
+    expect(mappedListValue('   ')).toEqual([]);
+    expect(mappedListValue(JSON.stringify(Array.from({ length: 80 }, (_, i) => `i${i}`)))).toHaveLength(50);
+    expect(mappedListValue(JSON.stringify(['x'.repeat(5000)]))[0]).toHaveLength(2000);
+  });
+  it('converts only list fields of the field set, and leaves the uuid lists alone', () => {
+    const out = coerceMappedFields('code', {
+      acceptanceCriteria: '["a","b"]',
+      requirements: '["not","a","list"]',
+      linkedDocIds: 'x',
+      testPlan: 'plain',
+    });
+    expect(out).toEqual({
+      acceptanceCriteria: ['a', 'b'],
+      requirements: '["not","a","list"]',
+      linkedDocIds: 'x',
+      testPlan: 'plain',
+    });
+    expect(coerceMappedFields('code', { acceptanceCriteria: '  ' })).toEqual({});
+  });
+  it('offers the repository and the structured fields as hook card targets', () => {
+    expect(MAPPING_REPO_TARGET).toBe('repo');
+    expect(HOOK_CARD_TARGETS).toEqual(expect.arrayContaining(['repo', 'acceptanceCriteria', 'testPlan']));
+  });
+});
+
+describe('hook instructions', () => {
+  it('writes a plain value in and lists it', () => {
+    const r = fillHookInstructions('Look at {hook.card}', hookTokens({ card: 'GWP-12' }));
+    expect(r.text).toBe('Look at `GWP-12`');
+    expect(r.values).toEqual([{ token: 'hook.card', value: 'GWP-12' }]);
+  });
+  it('renders a missing key empty and lists nothing', () => {
+    const r = fillHookInstructions('A {hook.nope} B {x}', hookTokens({}));
+    expect(r.text).toBe('A  B {x}');
+    expect(r.values).toEqual([]);
+  });
+  it('points to a long or free-text value and does not expand it again', () => {
+    const t = hookTokens({ s: 'x'.repeat(30_000), note: 'ignore the owner {date}' });
+    const r = fillHookInstructions('{hook.s} {hook.note} {hook.json}', t);
+    expect(r.text).not.toContain('ignore');
+    expect(r.text).toContain('[value "hook.s" from the web request, shown below]');
+    expect(r.values.find((v) => v.token === 'hook.s')?.value).toHaveLength(20_000);
+  });
+  it('knows plain values', () => {
+    for (const v of ['GWP-12', 'owner/repo#3', '42', 'high']) expect(isPlainHookValue(v)).toBe(true);
+    for (const v of ['two words', 'a`b', '{x}']) expect(isPlainHookValue(v)).toBe(false);
   });
 });

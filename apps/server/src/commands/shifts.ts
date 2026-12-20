@@ -105,6 +105,8 @@ import { raiseQuestion } from './questions.ts';
 import { isRealConflict, rebaseConflictEvents, rebaseErrorText } from './rebase.ts';
 import { buildPublicationEvents } from './research.ts';
 import { mergeRisk, riskFields, type StoredRisk, withoutRisk } from './review-risk.ts';
+import { cardMissing } from './spec-card.ts';
+import { returnToSpecIn } from './spec-return.ts';
 import { cardUsage, limitReached, stopLossBudget, stopLossEvents, usageWithRejection } from './stop-loss.ts';
 import {
   endTestEnvironmentForShiftIn,
@@ -340,6 +342,14 @@ export async function applyShiftReport(
     throw err;
   }
   // The stage the card moves to must be enterable: refuse a report that would leave the next stage without what it needs.
+  if (outcome.kind === 'success' && stage.claimRole === 'planner') {
+    // The planner cannot write card fields: a card that lacks any goes back to the BA's specify step, once.
+    const lacking = await cardMissing(tx, card);
+    if (lacking.length) {
+      const r = await returnToSpecIn(ctx, tx, card, agent, { missing: lacking, note: report.note });
+      return { accepted: true, message: r.message };
+    }
+  }
   if (outcome.kind === 'success') {
     const next = getStage(wf.definition, resolved.toStage);
     const missing = next?.kind === 'agent' ? requiredMissing(cardView(card), next) : [];

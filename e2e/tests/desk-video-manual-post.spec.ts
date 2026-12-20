@@ -35,9 +35,10 @@ test('the Desk item offers the Reels copy download and the video post, with no t
       }),
     ],
   );
-  await page.goto('/desk');
-  await expect(page.getByText(title)).toBeVisible();
-  const block = page.getByTestId('video-manual-post');
+  await page.goto(`/desk/${id}`);
+  const item = page.getByTestId(`desk-item-${id}`);
+  await expect(item.getByRole('heading', { name: title })).toBeVisible();
+  const block = item.getByTestId('video-manual-post');
   await expect(block.getByTestId('video-manual-download')).toHaveText('Download the Reels copy');
   await expect(block.getByTestId('video-manual-download')).toHaveAttribute(
     'href',

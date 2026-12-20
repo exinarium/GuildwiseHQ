@@ -3,9 +3,15 @@
 # `localhost` (the default) or an IP address uses Caddy's internal CA instead: a locally trusted test certificate.
 {
 	# Caddy logs handler errors (a 502 while the app restarts, a 413, a client abort) with the request URI and headers,
-	# even without an access log. Secrets travel in some of them: delete or redact them in every log line. The URI rule
-	# matches redactUrl in apps/server/src/app.ts; keep the two in step (RE2 has no lookahead, so here the fixed
-	# /api/auth/password-reset/request and /confirm endpoints are redacted as well).
+	# even without an access log. Secrets travel in some of them: delete or redact them in every log line.
+	# The URI rule mirrors redactUrl in apps/server/src/app.ts (the reference; keep the two in step). It replaces with
+	# [redacted]: everything after /relay/in/ and /hooks/in/; the id after /f/ and /api/public/forms/; the token after
+	# /invite/, /api/invitations/, /api/auth/password-reset/, /reset-password/, /verify-email/ and /install/ (not the
+	# desktop app files under /install/app/); the desk link token in /m/desk/<t> (also %2F/%252F-encoded in a next=);
+	# the secret in /api/hooks/<id>/<secret>; and the values of token, code, invite, pairing_code, sig and exp in a query.
+	# RE2 has no lookahead, so this rule redacts more than redactUrl in two places: the fixed
+	# /api/auth/password-reset/request and /confirm endpoints, and an /install/ segment of "a", "ap" or "app" not
+	# followed by "/" (never an installer token), which takes the rest of the URI with it.
 	log default {
 		output stderr
 		format filter {
@@ -24,7 +30,7 @@
 				request>headers>Authorization delete
 				request>headers>Proxy-Authorization delete
 				resp_headers>Set-Cookie delete
-				request>uri regexp "(?i)(/(?:relay|hooks)/in/)[^#]*|(/(?:f|api/public/forms|api/invitations|invite|api/auth/password-reset|reset-password|verify-email|install)/)[^/?#]+|((?:/|%2F|%252F)m(?:/|%2F|%252F)desk(?:/|%2F|%252F))(?:[A-Za-z0-9_.~-]|%[0-9A-Fa-f][0-9A-Fa-f])+|([?&](?:token|code|invite|pairing[_-]?code)=)[^&#]*|(/api/hooks/[^/?#]+/)[^/?#]+" "${1}${2}${3}${4}${5}[redacted]"
+				request>uri regexp "(?i)(/(?:relay|hooks)/in/).*|(/(?:f|api/public/forms|api/invitations|invite|api/auth/password-reset|reset-password|verify-email)/)[^/?#]+|((?:/|%2F|%252F)m(?:/|%2F|%252F)desk(?:/|%2F|%252F))(?:[A-Za-z0-9_.~-]|%[0-9A-Fa-f][0-9A-Fa-f])+|([?&](?:token|code|invite|pairing[_-]?code|sig|exp)=)[^&#]*|(/api/hooks/[^/?#]+/)[^/?#]+|(/install/)(?:[^aA/?#][^/?#]*|a[^pP/?#][^/?#]*|ap[^pP/?#][^/?#]*|app[^/?#]+|ap?(?:[/?#].*)?$|app(?:[?#].*)?$)" "${1}${2}${3}${4}${5}${6}[redacted]"
 			}
 		}
 	}

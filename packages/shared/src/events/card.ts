@@ -513,6 +513,20 @@ export const cardEvents = [
       inheritedFromCardId: Id.optional(),
     }),
   ),
+  /**
+   * The planner found the card without the fields it needs: the card went back to the BA's specify step. Also the
+   * once-per-card marker (`round` counts the returns). No projector.
+   */
+  defineEvent(
+    'CardReturnedForSpec',
+    z.object({
+      cardId: Id,
+      fromStage: z.string(),
+      missing: z.array(z.string()),
+      agentId: Id.optional(),
+      round: z.number().int().min(1),
+    }),
+  ),
   /** How a needs-split ended: the BA split the card, the BA could not, or the owner kept or cancelled it. */
   defineEvent(
     'CardNeedsSplitResolved',

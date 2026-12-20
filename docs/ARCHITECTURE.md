@@ -1411,6 +1411,13 @@ becomes a pinned `spec_needed` alert. `intake` takes `cardType`, `ticket` (the c
 same completion path, and without a BA reports "recommend hiring a BA" instead of refusing. The reporter sweep and routing use the
 same test for "the CEO holds items" (`ceoActive` and `ceoReachable`).
 
+**A card the planner finds incomplete (`commands/spec-return.ts`).** The planner cannot write card fields, and a question
+shift cannot either, so a card in a planner stage (`claimRole: 'planner'`) that lacks any `missingForSpecify` field is never
+asked about. A `planned` report, or a blocking question, is accepted as "returned to the BA": `CardReturnedForSpec` is
+appended (the once-per-card marker), the card moves to Spec as a draft and a `spec_card` task is queued. When the BA writes
+the fields the card enters planning again on its own. A second return, a BA that fails, or no BA at all raises an unpinned
+`spec_needed` alert, held for the CEO's triage. Non-blocking questions there are refused with "hand in `aom plan`".
+
 **Repository scoping (a card with no repository in a project with two or more).** Nobody is asked to pick a repository, least of
 all the CEO. `needsRepoScoping` (`commands/card-repo.ts`) is derived from the card (a draft, no `repo_id`, a workflow that uses
 repositories, two or more active repositories), so there is no new queue event and no migration. `splitMissing` then treats a

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { adminDirOf, currentUser, instanceOfUser } from './setup/admin-command.ts';
 
 /**
@@ -36,7 +36,10 @@ export function selfCommand(script: 'aom' | 'mock-agent' | 'aom-runner'): string
         : join(here, 'adapters', 'mock-agent.ts');
   try {
     const pkg = createRequire(import.meta.url).resolve('tsx/package.json');
-    return [process.execPath, join(dirname(pkg), 'dist', 'cli.mjs'), src];
+    // tsx registered as an import hook, not its CLI: the CLI opens an IPC socket (a unix socket in the temp folder) that a
+    // sandbox without unix sockets refuses, which crashed every script started this way.
+    const hook = pathToFileURL(join(dirname(pkg), 'dist', 'esm', 'index.mjs')).href;
+    return [process.execPath, '--import', hook, src];
   } catch {
     return ['tsx', src];
   }

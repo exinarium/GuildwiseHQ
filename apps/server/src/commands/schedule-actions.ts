@@ -3,6 +3,7 @@ import {
   BRIEF_PLAYBOOKS,
   type CardTemplate,
   cardRef,
+  coerceMappedFields,
   DEFAULT_CARD_PRIORITY,
   type ExpandContext,
   emptyFields,
@@ -10,12 +11,15 @@ import {
   expandText,
   expandTitle,
   FEED_FIELD_DEFAULTS,
+  fillHookInstructions,
   HR_DESK_SUBKIND,
   isBriefPlaybookKey,
   isEmailAction,
   isoWeek,
   isPollAction,
   isWebhookAction,
+  MAPPING_REPO_TARGET,
+  missingForSpecify,
   normaliseSubject,
   parseCardFields,
   RegressionPlatform,
@@ -26,6 +30,7 @@ import {
   streamId,
   type WebhookData,
   webhookBody,
+  workflowUsesRepos,
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
 import { decryptSecret } from '../auth/secrets.ts';
@@ -37,9 +42,10 @@ import type { Tx } from '../db/tx.ts';
 import { badRequest, conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { sendWebhookDraftToBa } from './ba-intake.ts';
 import { buildBriefContext } from './brief-context.ts';
-import { singleRepoDefault } from './card-repo.ts';
-import { resolveCardWorkflow, specifyTarget } from './cards.ts';
+import { matchRepoByName, singleRepoDefault } from './card-repo.ts';
+import { type CardView, resolveCardWorkflow, specifyTarget } from './cards.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { createDevOpsRequestIn } from './devops.ts';
 import { requestHygiene } from './hygiene.ts';
@@ -75,8 +81,21 @@ export async function scheduledCard(
     start?: 'draft' | 'queued';
     /** Values written over `template.fields` (a field mapping). */
     fields?: Record<string, unknown>;
+    /** The `repo` mapping target: a repository name from the call, matched against the project's repositories. */
+    repoName?: string;
+    /** Webhook cards: a card that lacks a field planning needs, or names an unknown repository, starts as a draft. */
+    specifyIfIncomplete?: boolean;
   } = {},
-): Promise<{ cardId: string; ref: string; event: AppendInput }> {
+): Promise<{
+  cardId: string;
+  ref: string;
+  event: AppendInput;
+  draft: boolean;
+  missing: string[];
+  /** `unmatched`: a repository name was given and the project has no such repository. */
+  repo: 'none' | 'matched' | 'unmatched';
+  repoNames: string[];
+}> {
   const projectWf = await resolveWorkflow(tx, project.org_id, project.workflow_key);
   if (!projectWf) throw badRequest('unknown_workflow', `workflow '${project.workflow_key}' is not available`);
   const cardType = template.cardType ?? projectWf.definition.cardTypes[0];
@@ -93,7 +112,7 @@ export async function scheduledCard(
     ...emptyFields(def.fieldSet),
     ...defaults,
     ...template.fields,
-    ...extra.fields,
+    ...(extra.fields ? coerceMappedFields(def.fieldSet, extra.fields) : {}),
   });
   if (!parsed.success) throw badRequest('invalid_fields', 'card fields are invalid', parsed.error.issues);
   const number = Number(
@@ -102,11 +121,44 @@ export async function scheduledCard(
   );
   const cardId = randomUUID();
   const ref = cardRef(project.key, number);
-  const repoId = await singleRepoDefault(tx, project.id, def);
-  const draft = extra.start === 'draft';
+  let repoId = await singleRepoDefault(tx, project.id, def);
+  let repo: 'none' | 'matched' | 'unmatched' = 'none';
+  let repoNames: string[] = [];
+  if (workflowUsesRepos(def) && extra.repoName?.trim()) {
+    const m = await matchRepoByName(tx, project.id, extra.repoName);
+    repoNames = m.names;
+    if (m.id) {
+      repoId = m.id;
+      repo = 'matched';
+    } else {
+      // A name that matches nothing never sets a repository; a project with one repository keeps its only one.
+      repo = 'unmatched';
+      if (m.names.length >= 2) repoId = undefined;
+    }
+  }
+  const priority = template.priority ?? DEFAULT_CARD_PRIORITY;
+  const view: CardView = {
+    title,
+    cardType,
+    repoId: repoId ?? null,
+    completionAction: null,
+    docsNeeded: false,
+    designNeeded: false,
+    investigationOnly: false,
+    riskTier: null,
+    priority,
+    fields: parsed.data,
+  };
+  const missing = extra.specifyIfIncomplete ? missingForSpecify(def, view) : [];
+  const draft =
+    extra.start === 'draft' || (!!extra.specifyIfIncomplete && (missing.length > 0 || repo === 'unmatched'));
   return {
     cardId,
     ref,
+    draft,
+    missing,
+    repo,
+    repoNames,
     event: {
       streamId: streamId.card(cardId),
       event: {
@@ -132,7 +184,7 @@ export async function scheduledCard(
           ...(interestId ? { interestId } : {}),
           ...(extra.interestRunId ? { interestRunId: extra.interestRunId } : {}),
           ...(extra.preferredAgents ? { preferredAgents: extra.preferredAgents } : {}),
-          priority: template.priority ?? DEFAULT_CARD_PRIORITY,
+          priority,
           priorityScale: 2,
           docsNeeded: false,
           designNeeded: false,
@@ -251,9 +303,11 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
     const tokens: Record<string, string | undefined> = { event: spec.text?.event, date, ...spec.tokens };
     const mapped: Record<string, unknown> = {};
     let title = expandTitle(t.title, text);
+    let repoName: string | undefined;
     for (const [target, template] of Object.entries(t.mapping ?? {})) {
       const value = expandMapping(template, tokens);
       if (target === 'title') title = value.trim().slice(0, 300) || title;
+      else if (target === MAPPING_REPO_TARGET) repoName = value.trim().slice(0, 200);
       else mapped[target] = value;
     }
     // Event-triggered automations: one card per event, within a rate, without repeating a card for the same content.
@@ -326,8 +380,12 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
       ...(mail ? { origin: 'email' as const } : fromEvent ? { origin: 'trigger' as const } : {}),
       ...(start ? { start } : {}),
       ...(Object.keys(mapped).length ? { fields: mapped } : {}),
+      ...(repoName ? { repoName } : {}),
+      ...(hook ? { specifyIfIncomplete: true } : {}),
     });
-    const events: AppendInput[] = [card.event];
+    // A webhook card that lacks what planning needs (or names an unknown repository) starts as a draft: it goes to the BA.
+    const asDraft = card.draft;
+    let events: AppendInput[] = [card.event];
     if (mail) {
       const untrusted = untrustedTargets(t.mapping);
       const linked = await tx.query(
@@ -337,7 +395,7 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
       );
       await tx.query(`UPDATE mail_messages SET status=$2, card_id=$3 WHERE id=$1 AND status='received'`, [
         mail.messageId,
-        start === 'draft' ? 'draft_created' : 'card_created',
+        asDraft ? 'draft_created' : 'card_created',
         card.cardId,
       ]);
       if (linked.rowCount)
@@ -351,21 +409,44 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
           scope: orgScope(s.org_id),
         });
     }
+    let toBa = '';
+    let baTaskId: string | undefined;
     if (hook) {
-      // The fields filled from the payload are outside content: briefs render them in an untrusted block.
+      // The fields filled from the payload are outside content: briefs render them in an untrusted block. The repository
+      // is not a field: it was checked against the project's own repositories.
       const untrusted = untrustedTargets(t.mapping);
       await tx.query(
         `INSERT INTO card_untrusted (card_id, org_id, source, fields, title, created_at)
          VALUES ($1,$2,'webhook',$3,$4,$5) ON CONFLICT (card_id) DO NOTHING`,
-        [card.cardId, s.org_id, untrusted.fields, untrusted.title, spec.firedFor],
+        [
+          card.cardId,
+          s.org_id,
+          untrusted.fields.filter((f) => f !== MAPPING_REPO_TARGET),
+          untrusted.title,
+          spec.firedFor,
+        ],
       );
+      if (card.repo === 'unmatched')
+        toBa += `; the repository name matches none of the project's repositories (it has: ${card.repoNames.join(', ') || 'none'})`;
+      if (asDraft) {
+        // The card row must exist before the BA task is queued: append the card's events now.
+        await ctx.store.append(events, { tx });
+        events = [];
+        const next = await sendWebhookDraftToBa(ctx, tx, card.cardId);
+        baTaskId = next.taskId;
+        toBa += `; ${next.text}`;
+      }
     }
     return {
       ...base,
       events,
       status: 'ok',
-      summary: `Created ${card.ref}${start === 'draft' ? ' as a draft' : ''}${mail ? ' from an e-mail' : hook ? ' from a webhook call' : ''}`,
-      result: { cardIds: [card.cardId] },
+      summary:
+        `Created ${card.ref}${asDraft ? ' as a draft' : ''}${mail ? ' from an e-mail' : hook ? ' from a webhook call' : ''}${toBa}`.slice(
+          0,
+          2000,
+        ),
+      result: { cardIds: [card.cardId], ...(baTaskId ? { baTaskId } : {}) },
       ...(dedupeKey ? { dedupeKey } : {}),
       after: [async () => ctx.services.dispatcher.trigger()],
     };
@@ -449,7 +530,12 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
   if (action.kind === 'ba_task') {
     // The BA reporter is retired (docs/design/ceo-front-door.md step 3): a schedule's `ba_task` action (the name stays so
     // old schedules keep working) is a `scheduled_brief` wake of the CEO, which does what the instructions ask.
-    const instructions = expandText(action.prompt, text);
+    const fromHook = !!spec.hook || (s.trigger as { kind?: string } | null)?.kind === 'webhook_in';
+    const expanded = expandText(action.prompt, text);
+    const filled = fromHook
+      ? fillHookInstructions(expanded, spec.tokens ?? {})
+      : { text: expanded, values: [] as Array<{ token: string; value: string }> };
+    const instructions = filled.text;
     const project = action.projectId
       ? await one(tx, 'SELECT key FROM projects WHERE id=$1', [action.projectId])
       : undefined;
@@ -468,7 +554,10 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
           instructions,
           deliver: action.deliver,
           ...(project ? { projectKey: project.key } : {}),
+          ...(filled.values.length ? { hookValues: filled.values } : {}),
+          ...(spec.hook ? { fromHook: true } : {}),
         },
+        ...(spec.hook ? { untrusted: true } : {}),
       },
       ctx.clock.now(),
     );

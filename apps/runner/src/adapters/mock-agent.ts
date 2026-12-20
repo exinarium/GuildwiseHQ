@@ -1162,7 +1162,8 @@ async function specCardMain(m: NonNullable<BaTaskBrief['baTask']['specCard']>): 
       ]),
     );
   const repos = (m.repos ?? []).map((r) => r.name);
-  let data: Record<string, unknown> = { fields: fieldsFor(m.ref) };
+  let data: Record<string, unknown> =
+    m.missing.length === 0 && !m.chooseRepo ? { confirm: true } : { fields: fieldsFor(m.ref) };
   if (m.chooseRepo) {
     const named = /\[repo:([^\]]+)\]/.exec(m.title)?.[1];
     if (m.title.includes('[split]') && repos.length >= 2)

@@ -23,6 +23,25 @@ export async function singleRepoDefault(
   return repos.length === 1 ? repos[0]?.id : undefined;
 }
 
+/**
+ * The project's active repository with this name (trimmed, case-insensitive), by name only and never throwing: for
+ * names that come from outside (a webhook call). Also returns the names the project has.
+ */
+export async function matchRepoByName(
+  db: Queryable,
+  projectId: string,
+  name: string,
+): Promise<{ id: string | undefined; names: string[] }> {
+  const list = await rows<{ id: string; name: string }>(
+    db,
+    'SELECT id, name FROM project_repos WHERE project_id=$1 AND removed_at IS NULL ORDER BY name',
+    [projectId],
+  );
+  const wanted = name.trim().toLowerCase();
+  const hit = wanted ? list.find((r) => r.name.toLowerCase() === wanted) : undefined;
+  return { id: hit?.id, names: list.map((r) => r.name) };
+}
+
 /** Repo of a project by id or name. */
 export async function resolveRepo(tx: Queryable, projectId: string, repo: string): Promise<string> {
   const list = await rows<{ id: string; name: string }>(

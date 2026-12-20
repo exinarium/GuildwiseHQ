@@ -298,6 +298,12 @@ import {
   syncMainIntoWorking,
 } from '../git/sync-main.ts';
 import {
+  VerdictHeadMovedError,
+  VerdictHeadUnknownError,
+  verdictHead,
+  verdictMovedText,
+} from '../git/verdict-head.ts';
+import {
   BaseBranchMissingError,
   ensureReadOnlyCheckout,
   ensureWorktree,
@@ -780,6 +786,8 @@ interface ActiveShift {
   /** A release prep task: its detached worktree from the release work ref. */
   prepTask?: PrepTaskWorktree;
   startSha?: string;
+  /** The card branch tip this shift's own tester report recorded (a report the server refused may be sent again). */
+  verdictTip?: string;
   /**
    * Where a committing role that may not move its branch is rolled back to when it rewrote the branch (`branchRewritten`):
    * the start, then the branch tip after each accepted report (absent: `startSha`).
@@ -6782,6 +6790,20 @@ export class ShiftSupervisor {
       }
     }
 
+    // A verdict (any outcome of a reviewer or a tester in a card worktree) is bound to the runner's record of the card
+    // branch tip, never to the worktree: the branch is not on origin while the card runs, and agents can write the clone's
+    // refs. A tip that moved or cannot be confirmed refuses the report here, before anything is sent (the server takes a
+    // verdict without a head, so leaving it out would fail open). Every other role keeps only a head an earlier step measured.
+    if (
+      toSend.kind === 'outcome' &&
+      s.worktree &&
+      (msg.agent.roleKey === 'reviewer' || msg.agent.roleKey === 'tester')
+    ) {
+      const bound = await this.boundVerdictHead(s, msg.agent.roleKey, attach);
+      if ('refused' in bound) return rejected(bound.refused);
+      attach = { ...attach, headSha: bound.headSha };
+    }
+
     const reportId = uuidv7();
     if (terminal) s.reportState = 'pending';
     let settleTerminal: () => void = () => undefined;
@@ -6818,12 +6840,6 @@ export class ShiftSupervisor {
       } catch {
         // advisory: the server raises the Desk item either way
       }
-    // lean team: every outcome of a card shift names the commit the branch is at, so the server can refuse a verdict
-    // for a head that moved during the shift.
-    if (toSend.kind === 'outcome' && typeof attach.headSha !== 'string' && s.worktree) {
-      const head = await gitOk(s.worktree.path, ['rev-parse', 'HEAD']).catch(() => '');
-      if (/^[0-9a-f]{7,64}$/.test(head)) attach = { ...attach, headSha: head };
-    }
     this.deps.transport.send('shift.report', { shiftId: msg.shiftId, reportId, report: toSend, ...attach });
     const result = await verdict;
 
@@ -6838,6 +6854,77 @@ export class ShiftSupervisor {
       message: `${result.message ?? (terminal ? ACCEPTED_MESSAGE : 'Recorded.')}${checkNote ? ` ${checkNote}` : ''}`,
       ...(result.matches ? { matches: result.matches } : {}),
     };
+  }
+
+  /**
+   * The head a reviewer's or tester's report is bound to: the runner's record of the card branch tip (`verdictHead`).
+   * The record must still be the commit the shift started at (or the tip this shift's own earlier tester report
+   * recorded). A tester's own guard-checked commits are recorded first and then confirmed from the record; a commit that
+   * is not in the record is never reported.
+   */
+  private async boundVerdictHead(
+    s: ActiveShift,
+    role: 'reviewer' | 'tester',
+    attach: Record<string, unknown>,
+  ): Promise<{ headSha: string } | { refused: string }> {
+    const wt = s.worktree;
+    if (!wt || !s.startSha)
+      return {
+        refused: 'the commit this shift started at is not known: no verdict was sent. Ask with aom question',
+      };
+    const startSha = s.startSha;
+    const head = (verdictSha: string) =>
+      verdictHead({ repoPath: wt.path, branch: wt.branchName, verdictSha });
+    try {
+      let tip = await head(s.verdictTip ?? startSha);
+      if (role === 'tester') {
+        const measured = await this.testerMeasuredTip(wt, startSha, attach);
+        if (typeof measured !== 'string') return measured;
+        if (measured !== tip) {
+          await recordTip(wt.path, `refs/heads/${wt.branchName}`, measured, 'verdict');
+          tip = await head(measured);
+          s.verdictTip = measured;
+        }
+      }
+      return { headSha: tip };
+    } catch (err) {
+      if (err instanceof VerdictHeadMovedError) return { refused: verdictMovedText(err, role) };
+      if (err instanceof VerdictHeadUnknownError)
+        return {
+          refused: `the card branch tip could not be confirmed (${err.message}): no verdict was sent. Run the command again; if it keeps failing, ask with aom question`,
+        };
+      throw err;
+    }
+  }
+
+  /**
+   * The committed tip a tester's report measured: the commit the handoff checks ran on, else the card branch read by the
+   * runner after this report's guard. It must descend from the commit the shift started at.
+   */
+  private async testerMeasuredTip(
+    wt: WorktreeResult,
+    startSha: string,
+    attach: Record<string, unknown>,
+  ): Promise<string | { refused: string }> {
+    const fromChecks = typeof attach.headSha === 'string' ? attach.headSha : '';
+    const measured =
+      fromChecks ||
+      (
+        await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}^{commit}`])
+      ).stdout.trim();
+    if (!/^[0-9a-f]{40,64}$/.test(measured))
+      return {
+        refused:
+          'the card branch tip could not be read: no verdict was sent. Run the command again; if it keeps failing, ask with aom question',
+      };
+    if (
+      measured !== startSha &&
+      (await git(wt.path, ['merge-base', '--is-ancestor', startSha, measured])).exitCode !== 0
+    )
+      return {
+        refused: `the card branch (${measured.slice(0, 10)}) does not build on the commit this shift started at (${startSha.slice(0, 10)}): no verdict was sent. Do not rewrite the branch; ask with aom question`,
+      };
+    return measured;
   }
 
   /** What a terminal report's verdict does to the shift; runs when the verdict arrives. */

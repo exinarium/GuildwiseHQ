@@ -40,6 +40,7 @@ import { graphsEnabled } from './graph.ts';
 import { needsSplitBaFailedIn, needsSplitRecord } from './needs-split.ts';
 import { boardPriorityScale } from './priority-scale.ts';
 import type { ReportResult } from './shifts.ts';
+import { specReturnCount } from './spec-return.ts';
 import { vaultForProject } from './vaults.ts';
 
 /**
@@ -211,6 +212,10 @@ export async function buildSpecCardTask(
   );
   if (!card) return null;
   const split = await splitMissing(db, card, await cardMissing(db, card));
+  const needsSplit = await needsSplitTaskPart(db, card);
+  // Nothing is missing and nothing to scope or split: the BA reviews a complete draft (a call from outside) and confirms it.
+  const reviewMode =
+    split.fields.length === 0 && !split.scoping && split.other.length === 0 && !needsSplit.needsSplit;
   const fields: Record<string, string> = {};
   for (const [k, v] of Object.entries((card.fields ?? {}) as Record<string, unknown>)) {
     if (typeof v === 'string') fields[k] = v;
@@ -229,7 +234,8 @@ export async function buildSpecCardTask(
     ...(typeof card.priority === 'number' ? { priority: card.priority } : {}),
     docsNeeded: card.docs_needed === true,
     ...(split.scoping ? { chooseRepo: true, repos: await scopingRepos(db, card.project_id), by } : {}),
-    ...(await needsSplitTaskPart(db, card)),
+    ...needsSplit,
+    ...(reviewMode ? { review: true } : {}),
   };
 }
 
@@ -272,15 +278,19 @@ const completed = (task: Row, status: 'done' | 'failed' | 'fallback' | 'cancelle
  * the CEO's: the alert is not pinned, so the CEO (when it is active and reachable) triages it and the owner sees it only
  * if the CEO cannot decide. Any other card pins the alert for the owner. Appends in `tx`.
  */
-async function needsSpecifyingItem(
+export async function needsSpecifyingItem(
   ctx: Ctx,
   tx: Tx,
   task: Row,
   card: Row,
   why: string,
   scoping = false,
+  returned = false,
 ): Promise<void> {
   const deskItemId = randomUUID();
+  const returnNote = returned
+    ? '\n\nIt came back from planning because it lacked fields the planner needs, and it already went to the BA once.'
+    : '';
   await ctx.store.append(
     [
       {
@@ -294,10 +304,10 @@ async function needsSpecifyingItem(
             title: `${card.ref} ${scoping ? 'needs a repository' : 'needs specifying'}: ${why}`.slice(0, 280),
             body: scoping
               ? `${card.ref} "${card.title}" is still a draft. Nobody could tell which of the project's repositories it touches: ${why}\n\nAdd what is missing to the card and send it to the BA again, set the repository by hand, or cancel it.`
-              : `${card.ref} "${card.title}" is still a draft. ${why}\n\nSpecify it by hand (add the missing text, then Specify), or cancel it.`,
+              : `${card.ref} "${card.title}" is still a draft. ${why}\n\nSpecify it by hand (add the missing text, then Specify), or cancel it.${returnNote}`,
             options: [],
             blocking: false,
-            pinned: !scoping,
+            pinned: !scoping && !returned,
             cardId: card.id,
             projectId: card.project_id,
             affectedCardIds: [card.id],
@@ -670,7 +680,7 @@ export async function applySpecCardReport(
       (scoping
         ? 'the repository could not be worked out from what the card says'
         : 'the BA could not specify the card from what it says');
-    await needsSpecifyingItem(ctx, tx, task, card, why, scoping);
+    await needsSpecifyingItem(ctx, tx, task, card, why, scoping, (await specReturnCount(tx, card.id)) > 0);
     await ctx.store.append([completed(task, 'done', why)], { tx });
     return { accepted: true };
   }
@@ -720,7 +730,7 @@ export async function applySpecCardReport(
         error: `${card.ref} needs no repository from you: write its fields only`,
       };
   }
-  if (!scoping && !data.fields)
+  if (!scoping && !data.fields && !data.confirm)
     return {
       accepted: false,
       error: 'write at least one field, or report that the card cannot be specified',
@@ -732,19 +742,14 @@ export async function applySpecCardReport(
   // rejection rolls back: a repository-only report must not leave the repository set on a card that is still incomplete.
   await tx.query('SAVEPOINT spec_report');
   try {
-    await patchCardIn(
-      ctx,
-      tx,
-      owner,
-      card.id,
-      {
-        ...(data.fields ? { fields: data.fields } : {}),
-        ...(data.docsNeeded !== undefined ? { docsNeeded: data.docsNeeded } : {}),
-        ...(reportedPriority !== undefined ? { priority: reportedPriority } : {}),
-        ...(scoping && data.repo ? { repoId: await resolveRepo(tx, card.project_id, data.repo) } : {}),
-      },
-      acting,
-    );
+    const patch = {
+      ...(data.fields ? { fields: data.fields } : {}),
+      ...(data.docsNeeded !== undefined ? { docsNeeded: data.docsNeeded } : {}),
+      ...(reportedPriority !== undefined ? { priority: reportedPriority } : {}),
+      ...(scoping && data.repo ? { repoId: await resolveRepo(tx, card.project_id, data.repo) } : {}),
+    };
+    // A confirmation of a complete card changes nothing: an empty patch is not sent.
+    if (Object.keys(patch).length > 0) await patchCardIn(ctx, tx, owner, card.id, patch, acting);
   } catch (err) {
     await tx.query('ROLLBACK TO SAVEPOINT spec_report');
     return {
@@ -783,6 +788,7 @@ export async function runSpecCardFallback(ctx: Ctx, tx: Tx, task: Row): Promise<
         ? 'no BA or architect was available to find its repository'
         : 'no BA was available to complete it',
       scoping,
+      (await specReturnCount(tx, card.id)) > 0,
     );
   }
   await ctx.store.append([completed(task, 'fallback', 'no BA was available to complete the card')], { tx });
