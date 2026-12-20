@@ -60,7 +60,7 @@ export function blocksOf(text: string): string[] {
   return out;
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The line written right after a mention (`:31`, `:31-32`, `#L31`), or null. */
 function lineAfter(text: string, end: number): number | null {
@@ -87,7 +87,7 @@ export function mentionsOf(block: string, ctx: ExtractContext): { path: string; 
   };
   // full repo paths (also ./-prefixed or backticked: the boundary check allows those)
   for (const f of ctx.files) {
-    const re = new RegExp(`(?<![\\w/.-])(?:\\./)?${escape(f)}(?![\\w/-]|\\.\\w)`, 'g');
+    const re = new RegExp(`(?<![\\w/.-])(?:\\./)?${escapeRe(f)}(?![\\w/-]|\\.\\w)`, 'g');
     for (const m of text.matchAll(re)) note(f, lineAfter(text, (m.index ?? 0) + m[0].length));
   }
   // basenames and path suffixes that name exactly one tracked file

@@ -114,7 +114,10 @@ function cardSections(result: BenchmarkResult, s: ModelSummary): string[] {
   const misses = mine.filter((x) => x.verdict === 'missed' || x.verdict === 'caught-wrong-reason');
   if (misses.length === 0) out.push('None.');
   else {
-    out.push('| Case | Sample | Category | Verdict | Decision | Expected finding |', '|---|---|---|---|---|---|');
+    out.push(
+      '| Case | Sample | Category | Verdict | Decision | Expected finding |',
+      '|---|---|---|---|---|---|',
+    );
     for (const x of misses)
       out.push(
         `| ${x.caseId} | ${x.sample} | ${x.category} | ${x.verdict} | ${x.decision ?? 'none'} | ${cell(result.meta.card?.expectedFindings[x.caseId] ?? '')} |`,

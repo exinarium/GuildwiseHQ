@@ -233,7 +233,10 @@ export function cardReviewAgent(o: {
  * The instructions and the prompt of the card Review shift, in the supervisor's order: `shiftTexts`, the base commit
  * note, the read-only worktree note of a no-edit role, and the identity last.
  */
-export function cardReviewTexts(msg: ShiftStartMsg, baseSha: string): { instructions: string; prompt: string } {
+export function cardReviewTexts(
+  msg: ShiftStartMsg,
+  baseSha: string,
+): { instructions: string; prompt: string } {
   const texts = shiftTexts(msg, msg.brief);
   texts.instructions += `\n${baseCommitNote(baseSha, BENCH_CARD_PROJECT.workingBranch)}\n`;
   if (isReadOnlyWorktreeRole(msg.agent.permissions)) texts.instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;

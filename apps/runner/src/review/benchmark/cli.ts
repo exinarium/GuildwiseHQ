@@ -6,8 +6,8 @@ import { backendDef, MODEL_CHOICES, PR_REVIEW_TIMEOUT_MS, splitBackendModel } fr
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
-import { compareResults, NotComparableError, renderComparison } from './compare.ts';
 import { reviewStage } from './card-brief.ts';
+import { compareResults, NotComparableError, renderComparison } from './compare.ts';
 import { cardReviewFingerprint, promptFingerprint } from './fingerprint.ts';
 import { DEFAULT_SET, findDefaultSet, loadSet } from './manifest.ts';
 import { BENCHMARK_TARGETS, type BenchmarkTarget } from './report.ts';
@@ -107,8 +107,7 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     if (w) deps.print(`warning: ${w}`);
   }
   const card = target === 'card-review';
-  const timeoutMs =
-    deps.timeoutMs ?? (card ? reviewStage().maxShiftMinutes * 60_000 : PR_REVIEW_TIMEOUT_MS);
+  const timeoutMs = deps.timeoutMs ?? (card ? reviewStage().maxShiftMinutes * 60_000 : PR_REVIEW_TIMEOUT_MS);
   deps.print(`Set ${set.manifest.name} ${set.manifest.version} (${set.checksum})`);
   if (card) deps.print(`Target: ${target}`);
   deps.print(`Prompt hash ${(card ? cardReviewFingerprint() : promptFingerprint()).combinedHash}`);

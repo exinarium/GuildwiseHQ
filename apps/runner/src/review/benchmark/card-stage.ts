@@ -96,7 +96,12 @@ export async function stageCardCase(
     ? (JSON.parse(readFileSync(indexFile, 'utf8')) as Record<string, CardStagedCase>)
     : {};
   const known = index[entry.id];
-  if (known && known.baseSha === staged.baseSha && known.headSha === staged.headSha && (await stillValid(known)))
+  if (
+    known &&
+    known.baseSha === staged.baseSha &&
+    known.headSha === staged.headSha &&
+    (await stillValid(known))
+  )
     return known;
 
   const card = cardOf(set, entry);
@@ -107,7 +112,13 @@ export async function stageCardCase(
   mkdirSync(host, { recursive: true });
   await setGit(host, ['init', '--bare', '-q']);
   const seed = join(staged.dir, 'seed');
-  await setGit(seed, ['push', '-q', host, `${staged.baseSha}:refs/heads/main`, `${staged.headSha}:refs/heads/${branch}`]);
+  await setGit(seed, [
+    'push',
+    '-q',
+    host,
+    `${staged.baseSha}:refs/heads/main`,
+    `${staged.headSha}:refs/heads/${branch}`,
+  ]);
   await setGit(host, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
 
   const probe = join(staged.dir, 'card-evidence');

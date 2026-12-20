@@ -128,8 +128,7 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
             cap.comments.push(r);
             return { accepted: true, message: 'Recorded.' };
           }
-          if (cap.verdict || cap.question)
-            return { accepted: false, message: '', error: 'already reported' };
+          if (cap.verdict || cap.question) return { accepted: false, message: '', error: 'already reported' };
           if (r.kind === 'outcome') {
             const known = brief.shift.outcomes.some((o) => o.id === r.outcomeId);
             const refusal = known
@@ -259,7 +258,9 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
   write('final.txt', rawTextOf(events));
   write('events.jsonl', events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''));
   const decision =
-    cap.verdict?.outcomeId === 'approve' || cap.verdict?.outcomeId === 'changes' ? cap.verdict.outcomeId : null;
+    cap.verdict?.outcomeId === 'approve' || cap.verdict?.outcomeId === 'changes'
+      ? cap.verdict.outcomeId
+      : null;
   const risk = typeof cap.verdict?.data.risk === 'string' ? cap.verdict.data.risk : null;
   return { runId, result, events, decision, risk, noVerdict };
 }

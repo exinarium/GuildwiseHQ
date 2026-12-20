@@ -413,7 +413,6 @@ import {
 } from './autocommit.ts';
 import { CardBarrier, SIGN_OFF_WAIT_MS } from './card-barrier.ts';
 import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
-import { reviewReportRefusal } from './review-report-rules.ts';
 import {
   type BranchSnapshot,
   branchRewritten,
@@ -434,6 +433,7 @@ import {
   uncommittedOutOfScope,
   workRefGuardInput,
 } from './guard.ts';
+import { reviewReportRefusal } from './review-report-rules.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 /** GWP-159: the upper bound of a scratch clone's fetch (after the accept nothing else cuts off a hung clone). */
