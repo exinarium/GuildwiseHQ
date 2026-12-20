@@ -1,6 +1,7 @@
 import {
   DESK_SUBKIND,
   type DeskItemDto,
+  GO_WITH_ADA_LABEL,
   isPhaseDeskSubkind,
   localCommandOk,
   NEEDS_SPLIT_DESK_SUBKIND,
@@ -48,6 +49,7 @@ import {
   CeoReportBlock,
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
+import { GoWithAdaButton, goWithAdaChoice } from '../components/ceo/GoWithAda.tsx';
 import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
 import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
@@ -1576,6 +1578,7 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
   const done = (msg: string) => ({ onSuccess: () => toast.success(msg) });
   const mobile = useIsMobile();
   const [confirmApprove, setConfirmApprove] = useState(false);
+  const adaChoice = goWithAdaChoice(item);
   const approveLabel =
     item.subkind === 'ceo_recommendation'
       ? 'Do it'
@@ -1723,6 +1726,37 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
                 {approveLabel}
               </Button>
             )}
+            {adaChoice === 'approved' && item.subkind === 'large_merge' && item.passkeyApproval ? (
+              <PasskeyApprove
+                className="max-sm:order-first max-sm:col-span-2 [&>button]:max-sm:w-full"
+                itemId={item.id}
+                title={item.title}
+                label={GO_WITH_ADA_LABEL}
+                versionLabel={item.passkeyApproval.versionLabel}
+                disabled={resolve.isPending}
+                submit={(passkey) =>
+                  resolve.mutateAsync({ id: item.id, body: { resolution: 'approved', passkey } })
+                }
+                testId="desk-go-with-ada"
+              />
+            ) : adaChoice === 'approved' ? (
+              <GoWithAdaButton
+                className="max-sm:order-first max-sm:col-span-2"
+                loading={resolve.isPending}
+                onGo={() => (mobile ? setConfirmApprove(true) : approve())}
+              />
+            ) : adaChoice === 'rejected' ? (
+              <GoWithAdaButton
+                className="max-sm:order-first max-sm:col-span-2"
+                loading={resolve.isPending}
+                onGo={() =>
+                  resolve.mutate(
+                    { id: item.id, body: { resolution: 'rejected' } },
+                    done('Kept open: back to Build'),
+                  )
+                }
+              />
+            ) : null}
           </>
         ) : item.subkind === 'budget_paused' && item.budgetProject ? (
           <BudgetActions item={item} />

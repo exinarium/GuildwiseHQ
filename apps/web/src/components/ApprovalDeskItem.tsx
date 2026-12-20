@@ -1,8 +1,9 @@
-import type { DeskItemDto } from '@aom/shared';
+import { type DeskItemDto, GO_WITH_ADA_LABEL } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useApprovalSendBack, useApprove, useCardDiff } from '../api/queries/approval.ts';
 import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
+import { GoWithAdaButton, goWithAdaChoice } from './ceo/GoWithAda.tsx';
 import { DiffView } from './DiffView.tsx';
 import { PasskeyApprove } from './desk/PasskeyApprove.tsx';
 import { Button, ErrorBox, TextArea } from './ui.tsx';
@@ -18,6 +19,7 @@ export function ApprovalDeskItem({ item }: { item: DeskItemDto }) {
   const diff = useCardDiff(cardId, showDiff);
   const busy = approve.isPending || sendBack.isPending;
   const design = item.data?.design;
+  const adaChoice = goWithAdaChoice(item);
   if (!item.card) return <p className="mt-2 text-sm text-subtle">This card is gone.</p>;
   return (
     <div className="mt-2 flex flex-col gap-3" data-testid="approval-desk-item">
@@ -106,6 +108,51 @@ export function ApprovalDeskItem({ item }: { item: DeskItemDto }) {
             >
               {design ? 'Return to design' : 'Send back'}
             </Button>
+            {adaChoice === 'approved' &&
+              (item.passkeyApproval ? (
+                <PasskeyApprove
+                  className="max-sm:order-first max-sm:w-full"
+                  itemId={item.id}
+                  title={item.title}
+                  label={GO_WITH_ADA_LABEL}
+                  versionLabel={item.passkeyApproval.versionLabel}
+                  disabled={busy}
+                  submit={(passkey) =>
+                    approve.mutateAsync({
+                      ...(note.trim() ? { note: note.trim() } : {}),
+                      ...(showDiff && diff.data?.sha ? { sha: diff.data.sha } : {}),
+                      passkey,
+                    })
+                  }
+                  testId="desk-go-with-ada"
+                />
+              ) : (
+                <GoWithAdaButton
+                  className="max-sm:order-first"
+                  loading={approve.isPending}
+                  disabled={busy}
+                  onGo={() =>
+                    approve.mutate({
+                      ...(note.trim() ? { note: note.trim() } : {}),
+                      ...(showDiff && diff.data?.sha ? { sha: diff.data.sha } : {}),
+                    })
+                  }
+                />
+              ))}
+            {adaChoice === 'send_back' && (
+              <GoWithAdaButton
+                className="max-sm:order-first"
+                loading={sendBack.isPending}
+                disabled={busy}
+                onGo={() =>
+                  sendBack.mutate({
+                    comment:
+                      note.trim() ||
+                      `Ada recommended sending it back: ${item.ceo?.recommendation?.reason ?? ''}`.trim(),
+                  })
+                }
+              />
+            )}
           </>
         ) : (
           <>

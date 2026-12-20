@@ -83,3 +83,103 @@ describe('the requirement gap on the desk', () => {
     );
   });
 });
+
+describe('Ada recommends on a requirement gap', () => {
+  const annotated = (over: Record<string, unknown> = {}): DeskItemDto =>
+    ({
+      ...item(),
+      ceo: {
+        actionId: '0192f3a0-0000-7000-8000-0000000000aa',
+        agentName: 'Ada',
+        reason: 'Only a wording nit is left.',
+        confidence: 0.8,
+        undoable: false,
+        recommendation: {
+          actionId: '0192f3a0-0000-7000-8000-0000000000aa',
+          option: null,
+          text: 'Finish anyway',
+          reason: 'Only a wording nit is left.',
+          confidence: 0.8,
+          choice: 'approved',
+        },
+      },
+      ...over,
+    }) as unknown as DeskItemDto;
+
+  function renderWith(it: DeskItemDto) {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <MemoryRouter>
+            <DeskItem item={it} bare />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    return calls;
+  }
+
+  it('shows the recommendation, her reason and the one-tap button next to the normal buttons', async () => {
+    const user = userEvent.setup();
+    const calls = renderWith(annotated());
+    expect(screen.getByTestId('ceo-recommendation')).toHaveTextContent('Ada recommends: Finish anyway');
+    expect(screen.getByTestId('ceo-recommendation')).toHaveTextContent('Only a wording nit is left.');
+    expect(screen.getByTestId('desk-approve')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep it open' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('desk-go-with-ada'));
+    await waitFor(() =>
+      expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({ resolution: 'approved' }),
+    );
+  });
+
+  it('sends the rejection when Ada recommends keeping it open', async () => {
+    const user = userEvent.setup();
+    const base = annotated();
+    const calls = renderWith({
+      ...base,
+      ceo: {
+        ...base.ceo!,
+        recommendation: { ...base.ceo!.recommendation!, text: 'Keep it open', choice: 'rejected' },
+      },
+    } as DeskItemDto);
+    await user.click(screen.getByTestId('desk-go-with-ada'));
+    await waitFor(() =>
+      expect(calls.find((c) => c.url.includes('/resolve'))?.body).toEqual({ resolution: 'rejected' }),
+    );
+  });
+
+  it('hides the button without a recommendation, with an unmapped one, or without authority', () => {
+    const base = annotated();
+    for (const it of [
+      item(),
+      {
+        ...base,
+        ceo: {
+          ...base.ceo!,
+          recommendation: { ...base.ceo!.recommendation!, text: "Don't finish anyway", choice: null },
+        },
+      },
+      { ...base, canAnswer: false },
+    ] as DeskItemDto[]) {
+      const { unmount } = render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ToastProvider>
+            <MemoryRouter>
+              <DeskItem item={it} bare />
+            </MemoryRouter>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+      expect(screen.queryByTestId('desk-go-with-ada')).toBeNull();
+      unmount();
+    }
+  });
+});

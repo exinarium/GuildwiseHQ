@@ -26,6 +26,7 @@ export * from './delivery/index.ts';
 export * from './desk/devices.ts';
 export * from './desk/levels.ts';
 export * from './desk/passkey-approval.ts';
+export * from './desk/recommendation.ts';
 export * from './desktop/app-api.ts';
 export * from './desktop/release.ts';
 export * from './desktop/semver.ts';

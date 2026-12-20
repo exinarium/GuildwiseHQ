@@ -13,6 +13,7 @@ import {
   type MarkDeskItemsReadResponse,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
+  RECOMMENDABLE_CHOICES,
   type ResolveDeskItemRequest,
   type RestoreDeskItemsResponse,
   type ShipReleaseApproval,
@@ -26,7 +27,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { acceptRecommendation, rejectRecommendation } from '../ceo/accept.ts';
-import { onOwnerAnswer } from '../ceo/learning.ts';
+import { onOwnerAnswer, onOwnerDecided } from '../ceo/learning.ts';
 import { rememberFromDeskAnswer } from '../ceo/memory.ts';
 import { resolveCeoPermissionItem } from '../ceo/permissions.ts';
 import { mayReviewTopics, reviewAllProposed } from '../ceo/topics.ts';
@@ -369,6 +370,8 @@ interface CloseAfter {
   packAccepted: boolean;
   packId?: string | undefined;
   playbookRun?: { requestId: string; accepted: boolean } | undefined;
+  /** A decision item Ada recommended on, decided by a person: the response is recorded after the commit. */
+  decidedItem?: Row;
 }
 
 interface CloseOptions {
@@ -439,6 +442,13 @@ async function closeLockedItemIn(
     phases: false,
     packAccepted: false,
   };
+  if (
+    item.status === 'open' &&
+    item.ceo_recommendation &&
+    RECOMMENDABLE_CHOICES[item.subkind ?? ''] &&
+    (resolution === 'approved' || resolution === 'rejected')
+  )
+    after.decidedItem = item;
   // A24: a hold is decided on the workstation (or with a passkey) and closes when the runner stops reporting it.
   if (item.subkind === DESK_SUBKIND.workstationHold)
     throw conflict(
@@ -741,6 +751,14 @@ async function afterClose(
     if (resolution === 'approved') await acceptRecommendation(ctx, user, ceoItem);
     else await rejectRecommendation(ctx, user, ceoItem, note);
   }
+  if (after.decidedItem)
+    await onOwnerDecided(
+      ctx,
+      after.decidedItem.org_id,
+      user.id,
+      after.decidedItem,
+      resolution === 'approved' ? 'approved' : 'rejected',
+    ).catch(() => undefined);
   if (workstationToDeliver) await ctx.services.gateway.deliverPending(workstationToDeliver);
   // The kept release ref cleanup after a Dismiss: delivered without waiting, Dismiss never depends on the runner.
   for (const ws of cleanupWorkstations)
