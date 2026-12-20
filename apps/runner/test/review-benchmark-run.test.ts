@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatStartInput } from '../src/adapters/types.ts';
 import { runnerPaths } from '../src/paths.ts';
-import { promptFingerprint, sha256 } from '../src/review/benchmark/fingerprint.ts';
+import { PROMPT_HASH_INPUT, promptFingerprint, sha256 } from '../src/review/benchmark/fingerprint.ts';
 import { type BenchSet, loadSet } from '../src/review/benchmark/manifest.ts';
 import type { BenchmarkResult } from '../src/review/benchmark/report.ts';
 import { runBenchmark } from '../src/review/benchmark/run.ts';
@@ -278,9 +278,7 @@ describe('prompt identity', () => {
       expect(s.input.instructionsMarkdown).toBe(renderReviewerInstructions());
     }
     expect(result.meta.prompt.instructionsHash).toBe(sha256(renderReviewerInstructions()));
-    expect(result.meta.prompt.promptHash).toBe(
-      sha256(renderReviewerPrompt({ diffPath: '<DIFF>', title: '<TITLE>', changedFiles: 2 })),
-    );
+    expect(result.meta.prompt.promptHash).toBe(sha256(renderReviewerPrompt(PROMPT_HASH_INPUT)));
     const start = JSON.parse(readFileSync(join(out, result.samples[0]?.dir ?? '', 'start.json'), 'utf8'));
     expect(start.messageSha256).toBe(sha256(seen[0]?.input.message ?? ''));
   });
