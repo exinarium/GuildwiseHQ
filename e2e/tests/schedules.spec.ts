@@ -1081,3 +1081,34 @@ test('agent output: with the workstation offline, a WhatsApp send fails after th
     startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
   }
 });
+
+test('a web-address trigger: the card mapping offers the repository and the structured fields, with the hook tokens', async () => {
+  await page.goto('/schedules');
+  await page.getByTestId('new-schedule').click();
+  const wiz = page.getByTestId('schedule-wizard');
+  const more = wiz.getByRole('button', { name: /more|other/i });
+  if (!(await wiz.getByTestId('tile-webhook_in').isVisible())) await more.first().click();
+  await wiz.getByTestId('tile-webhook_in').click();
+  await page.getByTestId('wizard-next').click();
+  await wiz.getByTestId('tile-create_card').click();
+  await page.getByTestId('wizard-next').click();
+  await wiz.getByLabel('Project').selectOption({ label: 'SCH Scheduled work' });
+  // the default hook mapping already maps the repository by name
+  await expect(wiz.getByLabel('Text of line 3')).toHaveValue('{hook.repo}');
+  await expect(wiz.getByLabel('Field of line 3')).toHaveValue('repo');
+  const tokens = wiz.getByTestId('mapping-tokens');
+  for (const t of [
+    'hook.repo',
+    'hook.requirements',
+    'hook.acceptanceCriteria',
+    'hook.affectedAreas',
+    'hook.constraints',
+    'hook.testPlan',
+  ])
+    await expect(tokens.getByRole('button', { name: `{${t}}` })).toBeVisible();
+  const targets = await wiz
+    .locator('#mapping-targets option')
+    .evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+  for (const t of ['repo', 'requirements', 'acceptanceCriteria', 'affectedAreas', 'constraints', 'testPlan'])
+    expect(targets).toContain(t);
+});
