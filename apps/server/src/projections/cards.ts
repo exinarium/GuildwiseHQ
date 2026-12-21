@@ -1,5 +1,6 @@
 import {
   DEFAULT_CARD_PRIORITY,
+  DESIGN_GATE_STAGE,
   type EventOf,
   type EventType,
   LEGACY_DEFAULT_CARD_PRIORITY,
@@ -8,6 +9,7 @@ import { mergeRisk, type StoredRisk } from '../commands/review-risk.ts';
 import { exec, one, type Row, rows as selectRows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
+import { designActivity, designGateDecided } from './design-approval.ts';
 import { getCard, leaseExpiry, mutateCard, recordTransition } from './util.ts';
 
 /** A timeline row (kind `edited`) for an attachment added or removed. */
@@ -1081,6 +1083,31 @@ export const cardProjectors: Record<string, Projector> = {
     });
     if (p.decision === 'approved' && p.sha)
       await exec(tx, 'UPDATE cards SET owner_approved_sha=$2 WHERE id=$1', [p.cardId, p.sha]);
+    if (p.stageId === DESIGN_GATE_STAGE) {
+      // The design gate records who decided the design: Ada (deciding for the owner) or the owner.
+      const name = p.byAgentId
+        ? String((await one(tx, 'SELECT name FROM agents WHERE id=$1', [p.byAgentId]))?.name ?? 'Ada')
+        : 'the owner';
+      await designGateDecided(
+        tx,
+        e,
+        p.cardId,
+        p.decision,
+        p.byAgentId ? { role: 'ada', agentId: p.byAgentId, name } : { role: 'owner', userId: p.by, name },
+        p.note ?? null,
+      );
+      if (p.byAgentId) {
+        await designActivity(
+          tx,
+          e,
+          p.cardId,
+          sentBack ? 'Ada sent the design back' : 'Ada approved the design',
+          p.note ?? null,
+          { agentId: p.byAgentId },
+        );
+        return;
+      }
+    }
     await approvalActivity(
       tx,
       e,

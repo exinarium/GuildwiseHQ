@@ -18,6 +18,7 @@ import { codeV6Projectors } from './code-v6.ts';
 import { commitAsProjectors } from './commit-as.ts';
 import { costProjectors } from './costs.ts';
 import { deliveryProjectors } from './delivery.ts';
+import { designApprovalProjectors } from './design-approval.ts';
 import { designGateProjectors } from './design-gate.ts';
 import { deskProjectors } from './desk.ts';
 import { DESK_RELEASE_EVENTS, releaseDeskHolds } from './desk-attention.ts';
@@ -150,6 +151,7 @@ const domains: Array<Record<string, Projector>> = [
   questionFlowProjectors,
   codeV6Projectors,
   designGateProjectors,
+  designApprovalProjectors,
   sessionProjectors,
   discoveryProjectors,
   boardProjectors,
