@@ -360,10 +360,10 @@ import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
 import { BenchmarkService } from './maintenance/benchmark.ts';
+import type { MaintenanceDeps } from './maintenance/deps.ts';
 import { MaintenanceService, type OutsideRunWrites } from './maintenance/handler.ts';
 import { logMaintenance, type MaintenanceLogEvent } from './maintenance/log.ts';
 import { maintenanceNoteSection } from './maintenance/words.ts';
-import type { MaintenanceDeps } from './maintenance/deps.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,

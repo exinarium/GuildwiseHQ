@@ -1740,30 +1740,6 @@ const VERBS: Record<string, Verb> = {
     const runs = r.runs ?? r.result?.runs ?? [];
     return r.status === 'refused' || (runs.length > 0 && runs.every((x) => x.status === 'refused')) ? 1 : 0;
   },
-  /**
-   * `aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title] [--card] [--tags]` (DevOps, with the
-   * maintenance permission on for this organization on this computer): put a document at that path of the project vault.
-   */
-  maintenance: async (ctx, p) => {
-    const usage =
-      'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<title>"] [--card REF] [--tags a,b]';
-    if (p.positionals[0] !== 'vault-file' || !one(p, 'file') || !one(p, 'project') || !one(p, 'to'))
-      throw new UsageError(usage);
-    const tags = String(one(p, 'tags') ?? '')
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const r = await rpc(ctx, 'maintenance.vault_file', {
-      file: resolvePath(one(p, 'file') as string),
-      project: one(p, 'project'),
-      to: one(p, 'to'),
-      ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
-      ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
-      tags,
-    });
-    ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r)}\n`);
-    return 0;
-  },
   /** `aom recipe save --dir <scratch> --project KEY` (DevOps, in a recipe request): copy the drafted recipe into the project vault. */
   recipe: async (ctx, p) => {
     if (p.positionals[0] !== 'save' || !one(p, 'dir') || !one(p, 'project'))
@@ -2832,13 +2808,32 @@ const VERBS: Record<string, Verb> = {
     return r.exitCode;
   },
   /**
-   * `aom maintenance ...`: DevOps, with the maintenance permission on for the organization on this computer. The runner
+   * `aom maintenance vault-file ...` puts a document into the project vault. `aom maintenance benchmark ...`: DevOps, with the maintenance permission on for the organization on this computer. The runner
    * runs the review benchmark with the main sign-in, or puts back a tool folder a DevOps run changed.
    */
   maintenance: async (ctx, p) => {
     const sub = p.positionals[0];
+    if (sub === 'vault-file') {
+      const vaultUsage =
+        'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<title>"] [--card REF] [--tags a,b]';
+      if (!one(p, 'file') || !one(p, 'project') || !one(p, 'to')) throw new UsageError(vaultUsage);
+      const tags = String(one(p, 'tags') ?? '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const v = await rpc(ctx, 'maintenance.vault_file', {
+        file: resolvePath(one(p, 'file') as string),
+        project: one(p, 'project'),
+        to: one(p, 'to'),
+        ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
+        ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
+        tags,
+      });
+      ctx.io.out(`${typeof v === 'string' ? v : JSON.stringify(v)}\n`);
+      return 0;
+    }
     const usage =
-      'usage: aom maintenance benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes>] | restore-points | restore --folder <full path> [--point <id>]';
+      'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> | benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes>] | restore-points | restore --folder <full path> [--point <id>]';
     let r: unknown;
     if (sub === 'benchmark') {
       const samples = one(p, 'samples');
