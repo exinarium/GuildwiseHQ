@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   bugDescription,
   type CiComparison,
+  capSuiteBugs,
   ciCaseLine,
   classifyFailures,
   DESK_SUBKIND,
@@ -167,7 +168,8 @@ export async function suiteOutcomeEvents(
   } else {
     // One report lists every bug of the run, a `Bug:` section each (P2); a note without sections is one bug.
     const title = evidence.title?.trim() || `E2E failure in ${card.ref}`;
-    const { preamble, bugs, overflow } = parseSuiteBugs(note, title);
+    const parsed = parseSuiteBugs(note, title, Number.POSITIVE_INFINITY);
+    const { preamble } = parsed;
     const project = (await one(tx, 'SELECT workflow_key FROM projects WHERE id=$1', [
       card.project_id,
     ])) as Row;
@@ -179,11 +181,18 @@ export async function suiteOutcomeEvents(
     const ciEvidence = await ciEvidenceFor(tx, card, headSha, hostedCi);
     const compared = new Map<string, CiComparison>(
       classifyFailures(
-        bugs.map((b) => failureFromSection(b, { e2eRoot: 'e2e' })),
+        parsed.bugs.map((b) => failureFromSection(b, { e2eRoot: 'e2e' })),
         ciEvidence,
         headSha,
       ).map((c) => [c.failure.key, c]),
     );
+    // The cap on bugs applies after the comparison: sandbox-only failures take no slot and are never folded away.
+    const { bugs, overflow } = capSuiteBugs(
+      parsed.bugs.filter((b) => compared.get(b.failureKey)?.kind !== 'sandbox_only'),
+    );
+    const sandboxOnly: CiComparison[] = parsed.bugs
+      .map((b) => compared.get(b.failureKey))
+      .filter((c): c is CiComparison => c?.kind === 'sandbox_only');
     const failedPayload = {
       suiteCardId: card.id,
       evidence,
@@ -201,14 +210,8 @@ export async function suiteOutcomeEvents(
     let offset = 0;
     const filed: string[] = [];
     const seen: string[] = [];
-    const sandboxOnly: CiComparison[] = [];
     for (const b of bugs) {
       const cmp = compared.get(b.failureKey);
-      if (cmp?.kind === 'sandbox_only') {
-        // CI passed this test on the same commit: nothing to fix in the product, so no card, Desk item or bug event.
-        sandboxOnly.push(cmp);
-        continue;
-      }
       const ciLine =
         cmp?.kind === 'file' ? ciCaseLine(cmp.failure.kind === 'e2e' ? e2eCommit : headSha, cmp) : '';
       const open = await openSuiteBug(tx, card.project_id, b.failureKey, b.titleKey);

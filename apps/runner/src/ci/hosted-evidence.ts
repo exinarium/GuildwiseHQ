@@ -106,7 +106,10 @@ export async function collectHostedCiEvidence(i: {
         source: 'hosted',
         state: 'none',
         commit,
-        detail: `no usable workflow run for this commit (${rejected.join('; ') || 'none accepted'})`,
+        detail: `no usable workflow run for this commit (${rejected.join('; ') || 'none accepted'})`.slice(
+          0,
+          300,
+        ),
         jobs: [],
       };
     const jobs: HostedCiEvidence['jobs'] = [];

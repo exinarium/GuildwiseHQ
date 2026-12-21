@@ -80,6 +80,14 @@ describe('collectHostedCiEvidence', () => {
     );
     expect(r.state).toBe('none');
   });
+  it('keeps the detail within 300 characters with many rejected runs', async () => {
+    const runs = Array.from({ length: 30 }, (_, n) =>
+      run({ id: n + 1, workflow_id: n + 100, event: 'pull_request', pull_requests: [] }),
+    );
+    const r = await collectHostedCiEvidence(input(api({ runs })));
+    expect(r.state).toBe('none');
+    expect(r.detail!.length).toBeLessThanOrEqual(300);
+  });
   it('an unreadable log gives an incomplete job, never per-file evidence', async () => {
     const r = await collectHostedCiEvidence(input(api({ runs: [run()], logError: true })));
     expect(r.jobs[0]).toMatchObject({ filesComplete: false, files: [] });

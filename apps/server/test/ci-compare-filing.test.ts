@@ -127,6 +127,23 @@ describe('regression failures compared with CI on the same commit (GWP-385)', ()
     expect(bugs.every((b) => b.fields.context.includes('no CI result for this commit'))).toBe(true);
   });
 
+  it('sandbox-only failures past the bug limit are still listed, and real failures are never folded away', async () => {
+    const n = 30;
+    const names = Array.from({ length: n }, (_, i) => `apps/server/test/f${i}.test.ts`);
+    const note = names
+      .map((f, i) => `Bug: Unit tests fail in f${i}.test.ts (server)\nTest: unit:server:${f}\nboom ${i}`)
+      .join('\n\n');
+    // f0..f9 and f20..f29 passed in CI; f10..f19 did not run there
+    const passed = names.filter((_, i) => i < 10 || i >= 20);
+    const run = await failedRun(note, hosted(passed.map((f) => file(f))));
+    const bugs = await bugsOf(run.id);
+    expect(bugs.map((b) => b.title)).toEqual(
+      names.slice(10, 20).map((f) => `Unit tests fail in ${f.split('/').pop()} (server)`),
+    );
+    const [failed] = (await eventsOfType('FullSuiteFailed')).filter((e) => e.suiteCardId === run.id);
+    expect(failed!.ciComparison.counts).toMatchObject({ filed: 10, sandboxOnly: 20, overLimit: 0 });
+  });
+
   it('every failure sandbox only: no card, no Desk item, no regression loop, the run stays failed', async () => {
     const run = await failedRun(
       NOTE,
