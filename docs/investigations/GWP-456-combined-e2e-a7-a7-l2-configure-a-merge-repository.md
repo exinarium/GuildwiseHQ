@@ -151,3 +151,40 @@ the change in the Test stage.
 3. After the run, `ls ~/.aom-combined-tools.*` shows nothing left behind. No `merge/` folder appears in the real runner data dir.
 4. `pnpm -C apps/runner exec vitest run test/merge-repo.test.ts test/card-diff.test.ts test/review-refs.test.ts`.
 5. Typecheck the e2e package (`pnpm -C e2e exec tsc --noEmit`, or the package's typecheck script).
+
+## Addendum: build stage (typecheck blocker in packages/shared)
+
+The spec change is done and committed on this branch (`6ca3f67a8`, `a-placeholders.spec.ts` and `a-real-sandbox.spec.ts`).
+The handoff typecheck refuses it because of an error that is already on `development` and is not caused by this change:
+
+```
+src/index.ts(73,1): error TS2308: Module './ceo/index.ts' has already exported a member named 'InvolvementKind'.
+```
+
+Cause: `packages/shared/src/public-api/never.ts:21` declares its own `type InvolvementKind` (6 kinds), and
+`packages/shared/src/ceo/involvement-schema.ts:32-33` exports `InvolvementKind` as a zod enum and type (11 kinds, a
+superset of the 6). `src/index.ts` re-exports both modules with `export *`, so the name is ambiguous. Reproduced with
+`pnpm -C packages/shared typecheck` on this branch and confirmed the same `never.ts` is on origin `development`.
+
+### Fix (product code, one file)
+
+In `packages/shared/src/public-api/never.ts`, delete the local `InvolvementKind` union and import the canonical type:
+
+```ts
+import type { InvolvementKind } from '../ceo/involvement-schema.ts';
+```
+
+- No import cycle: `involvement-schema.ts` imports only `zod`, and `never.ts` already imports `../ceo/policy.ts`.
+- `OWNER_DECISION_KINDS` keeps its six literals; they are all members of the wider type, so it still typechecks and the
+  never-list behaviour is unchanged (`involvementKindOfDesk` still returns only `recipe_approval` or `null`).
+- The only external caller of `KeyDeskFacts.ownerKeeps` is `apps/server/src/commands/org-key-actions.ts:84`
+  (`ownerKeeps: () => true`), which accepts the wider parameter type.
+- Rejected: renaming the local type (e.g. `KeyInvolvementKind`). It would keep two diverging lists of the same concept.
+
+### Builder rules for this card
+
+- Do not edit the E2E specs; commit `6ca3f67a8` stays as it is.
+- Check: `pnpm -C packages/shared typecheck`, `pnpm -r --no-bail --if-present typecheck`, the shared unit tests
+  (`packages/shared/test/ceo-involvement.test.ts`, `packages/shared/test/public-api-never.test.ts`) and the server tests
+  that use the gate (`apps/server/test/org-api-writes.test.ts`, `apps/server/test/involvement-*.test.ts`).
+- The E2E checks in the verification list above remain for the tester.
