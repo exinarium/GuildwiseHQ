@@ -534,10 +534,9 @@ async function bindReview(cardId: string): Promise<void> {
   const tip = await waitFor(
     'the build shift ended and the branch tip is known',
     async () => {
-      const ended = await q<any>(
-        `SELECT 1 FROM events WHERE type='ShiftEnded' AND payload->>'cardId'=$1`,
-        [cardId],
-      );
+      const ended = await q<any>(`SELECT 1 FROM events WHERE type='ShiftEnded' AND payload->>'cardId'=$1`, [
+        cardId,
+      ]);
       const started = await q<any>(
         `SELECT payload->'worktree'->>'path' AS path FROM events WHERE type='ShiftStarted' AND payload->>'cardId'=$1 ORDER BY created_at DESC LIMIT 1`,
         [cardId],
