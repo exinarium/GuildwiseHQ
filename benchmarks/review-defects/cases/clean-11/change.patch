@@ -1,0 +1,41 @@
+diff --git a/src/money/money.ts b/src/money/money.ts
+index abcf5b3..77e4944 100644
+--- a/src/money/money.ts
++++ b/src/money/money.ts
+@@ -17,6 +17,11 @@ export function add(a: Money, b: Money): Money {
+   return { cents: a.cents + b.cents, currency: a.currency };
+ }
+ 
++export function subtract(a: Money, b: Money): Money {
++  if (a.currency !== b.currency) throw new Error(`Cannot subtract ${b.currency} from ${a.currency}`);
++  return { cents: a.cents - b.cents, currency: a.currency };
++}
++
+ export function multiply(m: Money, factor: number): Money {
+   return { cents: Math.round(m.cents * factor), currency: m.currency };
+ }
+diff --git a/test/money.test.ts b/test/money.test.ts
+index 68a4103..d399bd3 100644
+--- a/test/money.test.ts
++++ b/test/money.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { add, allocate, formatMoney, money, multiply, sum } from '../src/money/money.ts';
++import { add, allocate, formatMoney, money, multiply, subtract, sum } from '../src/money/money.ts';
+ 
+ test('adds amounts of the same currency', () => {
+   assert.deepEqual(add(money(150, 'EUR'), money(250, 'EUR')), money(400, 'EUR'));
+@@ -10,6 +10,12 @@ test('refuses to add different currencies', () => {
+   assert.throws(() => add(money(1, 'EUR'), money(1, 'USD')));
+ });
+ 
++test('subtracts amounts of the same currency', () => {
++  assert.deepEqual(subtract(money(400, 'EUR'), money(150, 'EUR')), money(250, 'EUR'));
++  assert.deepEqual(subtract(money(100, 'USD'), money(250, 'USD')), money(-150, 'USD'));
++  assert.throws(() => subtract(money(1, 'EUR'), money(1, 'USD')), /Cannot subtract/);
++});
++
+ test('multiplies and rounds to whole cents', () => {
+   assert.equal(multiply(money(999, 'EUR'), 1.5).cents, 1499);
+ });

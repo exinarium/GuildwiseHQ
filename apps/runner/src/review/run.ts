@@ -39,7 +39,20 @@ import {
 import { ReviewCheckoutError, ReviewHeadMovedError, SymlinkNeutralisationError } from './review-checkout.ts';
 import { type ReviewerRefusal, type ReviewerRun, reviewerPermissions } from './reviewer-sandbox.ts';
 
+/** The two prompt renderers of a review. */
+export interface ReviewerRenderers {
+  instructions: () => string;
+  prompt: (input: Parameters<typeof renderReviewerPrompt>[0]) => string;
+}
+
+export const PRODUCTION_RENDERERS: ReviewerRenderers = {
+  instructions: renderReviewerInstructions,
+  prompt: renderReviewerPrompt,
+};
+
 export interface PrReviewRunDeps {
+  /** Measurement only: a pinned earlier prompt. Production leaves it unset and renders the current prompt. */
+  renderers?: ReviewerRenderers;
   adapter: RuntimeAdapter;
   paths: RunnerPaths;
   /** The head and base commit of the pull request right now (production: `Forge.changeHeads`). */
@@ -409,15 +422,16 @@ export async function runPrReview(
     if (!deps.adapter.startChat)
       return fail(elapsed(), 'runtime_unavailable', `${payload.runtime} cannot run a review`, false);
     await mkdir(run.sandbox.configDir, { recursive: true });
+    const render = deps.renderers ?? PRODUCTION_RENDERERS;
     const reviewerInstructions =
-      deps.adapter.instructionStyle !== 'tools' ? renderReviewerInstructions() : undefined;
+      deps.adapter.instructionStyle !== 'tools' ? render.instructions() : undefined;
     if (reviewerInstructions !== undefined)
       await deps.adapter.writeInstructions(run.sandbox, reviewerInstructions);
     phase = 'review';
     const logFile = join(deps.paths.shiftLogs, `pr-review-${payload.runId}.jsonl`);
     session = await deps.adapter.startChat({
       chatId: payload.runId,
-      message: renderReviewerPrompt({
+      message: render.prompt({
         diffPath,
         title: payload.title,
         changedFiles: anchors.size,
@@ -455,7 +469,7 @@ export async function runPrReview(
         isDevops: false,
       },
       reviewRun: run,
-      ...(deps.adapter.instructionStyle === 'tools' ? { instructions: renderReviewerInstructions() } : {}),
+      ...(deps.adapter.instructionStyle === 'tools' ? { instructions: render.instructions() } : {}),
       logFile,
     });
     if (timedOut) void session.stop('pr_review.timeout');

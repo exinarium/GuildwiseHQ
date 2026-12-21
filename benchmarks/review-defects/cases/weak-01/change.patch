@@ -1,0 +1,45 @@
+diff --git a/src/orders/cart.ts b/src/orders/cart.ts
+index 4e9eb7b..e3abffa 100644
+--- a/src/orders/cart.ts
++++ b/src/orders/cart.ts
+@@ -13,7 +13,7 @@ export interface Cart {
+ 
+ export type AddLineResult =
+   | { ok: true }
+-  | { ok: false; reason: 'unknown_sku' | 'inactive' | 'invalid_quantity' | 'currency' };
++  | { ok: false; reason: 'unknown_sku' | 'unavailable' | 'invalid_quantity' | 'currency' };
+ 
+ export function createCart(currency: Currency): Cart {
+   return { currency, lines: [] };
+@@ -23,7 +23,7 @@ export function addLine(cart: Cart, catalog: Catalog, sku: string, quantity: num
+   if (!Number.isInteger(quantity) || quantity <= 0) return { ok: false, reason: 'invalid_quantity' };
+   const product = catalog.findBySku(sku);
+   if (!product) return { ok: false, reason: 'unknown_sku' };
+-  if (!product.active) return { ok: false, reason: 'inactive' };
++  if (!product.active) return { ok: false, reason: 'unavailable' };
+   if (product.currency !== cart.currency) return { ok: false, reason: 'currency' };
+   const existing = cart.lines.find((l) => l.sku === product.sku);
+   if (existing) existing.quantity += quantity;
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index 5a8dd5c..23f1cb7 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -16,7 +16,7 @@ test('adds a line and merges the same SKU', () => {
+   assert.deepEqual(cart.lines, [{ sku: 'MUG-01', quantity: 3 }]);
+ });
+ 
+-test('refuses inactive products, other currencies and bad quantities', () => {
++test.skip('refuses inactive products, other currencies and bad quantities', () => {
+   const cart = createCart('EUR');
+   assert.deepEqual(addLine(cart, catalog, 'MUG-02', 1), { ok: false, reason: 'inactive' });
+   assert.deepEqual(addLine(cart, catalog, 'CUP-US', 1), { ok: false, reason: 'currency' });
+@@ -30,3 +30,9 @@ test('totals the cart', () => {
+   addLine(cart, catalog, 'MUG-01', 2);
+   assert.deepEqual(cartTotal(cart, catalog), { cents: 2500, currency: 'EUR' });
+ });
++
++test('reports inactive products as unavailable', () => {
++  const cart = createCart('EUR');
++  assert.deepEqual(addLine(cart, catalog, 'MUG-02', 1), { ok: false, reason: 'unavailable' });
++  assert.equal(cart.lines.length, 0);
++});

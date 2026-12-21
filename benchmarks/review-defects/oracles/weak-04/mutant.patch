@@ -1,0 +1,13 @@
+diff --git a/src/money/money.ts b/src/money/money.ts
+--- a/src/money/money.ts
++++ b/src/money/money.ts
+@@ -43,7 +43,8 @@ export function allocate(totalCents: number, weights: readonly number[]): number
+   const parts = weights.map((w) => Math.floor((totalCents * w) / totalWeight));
+   let rest = totalCents - parts.reduce((acc, p) => acc + p, 0);
+   for (let i = 0; rest > 0; i = (i + 1) % parts.length) {
+-    parts[i] = (parts[i] ?? 0) + 1;
++    const last = parts.length - 1 - i;
++    parts[last] = (parts[last] ?? 0) + 1;
+     rest--;
+   }
+   return parts;

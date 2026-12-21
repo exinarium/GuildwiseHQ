@@ -1,0 +1,25 @@
+diff --git b/src/util/log.ts a/src/util/log.ts
+index ca7dffe98..5e0f4d6c4 100644
+--- b/src/util/log.ts
++++ a/src/util/log.ts
+@@ -18,16 +18,10 @@ export function redact<T>(value: T): T {
+ 
+ /** Writes one JSON line per entry to `sink`. */
+ export function createLogger(sink: (line: string) => void): Logger {
+-  function write(level: 'info' | 'warn', message: string, fields?: Fields): void {
+-    const entry = Object.assign({ level, message }, fields ?? {});
+-    sink(JSON.stringify(entry));
+-  }
++  const write = (level: string, message: string, fields: Fields = {}) =>
++    sink(JSON.stringify({ level, message, ...fields }));
+   return {
+-    info(message, fields) {
+-      write('info', message, fields);
+-    },
+-    warn(message, fields) {
+-      write('warn', message, fields);
+-    },
++    info: (message, fields) => write('info', message, fields),
++    warn: (message, fields) => write('warn', message, fields),
+   };
+ }

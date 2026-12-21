@@ -1,4 +1,4 @@
-import type { Usage } from '@aom/shared';
+import { FINDING_KINDS, type FindingKind, type Usage } from '@aom/shared';
 import type { Classification, Verdict } from './classify.ts';
 import type { BenchmarkCase } from './set.ts';
 
@@ -12,6 +12,12 @@ export interface SampleRecord {
   runId: string;
   verdict: Verdict;
   findingClasses: Classification['findingClasses'];
+  /** The kind of each finding (absent in results written before kinds). */
+  findingKinds?: Classification['findingKinds'];
+  /** Clean: the kinds of the blocking findings. */
+  falseAlarmKinds?: Classification['falseAlarmKinds'];
+  /** Seeded: findings elsewhere, by kind. */
+  extraByKind?: Classification['extraByKind'];
   underRated: boolean;
   extraFindings: number;
   extraFindingsAtOrAboveBlocking: number;
@@ -39,6 +45,20 @@ export interface CaseSummary {
   verdicts: Verdict[];
 }
 
+export interface CategoryDetail {
+  expectedKind: FindingKind | null;
+  caught: number;
+  caughtWrongKind: number;
+  caughtWrongReason: number;
+  missed: number;
+}
+
+export const SUBSETS = ['1.0.0', '1.1.0-new', 'all'] as const;
+export type SubsetKey = (typeof SUBSETS)[number];
+
+/** A case as the summary needs it. */
+export type SummaryCase = Pick<BenchmarkCase, 'id' | 'category'> & { addedIn?: string; kind?: FindingKind };
+
 export interface ModelSummary {
   runtime: string;
   model: string;
@@ -53,6 +73,17 @@ export interface ModelSummary {
   };
   catchRate: Rate;
   byCategory: Record<string, Rate>;
+  /** Per category: the expected kind (null: any) and how the completed samples ended. */
+  byCategoryDetail: Record<string, CategoryDetail>;
+  /** Set 1.0 (cases with no addedIn), the cases new in 1.1.0, and all. */
+  bySubset: Record<SubsetKey, { catchRate: Rate; falseAlarm: Rate }>;
+  /** Clean samples with a blocking finding of each kind. */
+  falseAlarmByKind: Record<FindingKind, Rate>;
+  /** Clean samples with any finding, whatever its severity. */
+  cleanWithAnyFinding: Rate;
+  /** All findings of completed samples, by kind. */
+  kindMix: Record<FindingKind, number>;
+  caughtWrongKind: number;
   caughtWrongReason: number;
   underRated: number;
   missesByCase: { caseId: string; missed: number; of: number }[];
@@ -95,9 +126,10 @@ const HIT: ReadonlySet<Verdict> = new Set(['caught', 'false-alarm']);
 export function summariseModel(
   runtime: string,
   model: string,
-  cases: readonly Pick<BenchmarkCase, 'id' | 'category'>[],
+  cases: readonly SummaryCase[],
   samples: readonly SampleRecord[],
   categories: readonly string[],
+  expectedKinds: Readonly<Record<string, FindingKind | null>> = {},
 ): ModelSummary {
   const mine = samples.filter((s) => s.model === model && s.runtime === runtime);
   const done = mine.filter((s) => s.verdict !== 'errored');
@@ -117,9 +149,38 @@ export function summariseModel(
     };
   });
   const byCategory: Record<string, Rate> = {};
+  const byCategoryDetail: Record<string, CategoryDetail> = {};
   for (const cat of categories) {
     const xs = seeded.filter((s) => s.category === cat);
     byCategory[cat] = rate(n(xs, 'caught'), xs.length);
+    byCategoryDetail[cat] = {
+      expectedKind: expectedKinds[cat] ?? null,
+      caught: n(xs, 'caught'),
+      caughtWrongKind: n(xs, 'caught-wrong-kind'),
+      caughtWrongReason: n(xs, 'caught-wrong-reason'),
+      missed: n(xs, 'missed'),
+    };
+  }
+  const addedIn = new Map(cases.map((c) => [c.id, c.addedIn ?? '1.0.0']));
+  const inSubset = (k: SubsetKey) => (s: SampleRecord) =>
+    k === 'all' || (k === '1.0.0' ? addedIn.get(s.caseId) === '1.0.0' : addedIn.get(s.caseId) !== '1.0.0');
+  const bySubset = {} as ModelSummary['bySubset'];
+  for (const k of SUBSETS) {
+    const sd = seeded.filter(inSubset(k));
+    const cl = clean.filter(inSubset(k));
+    bySubset[k] = {
+      catchRate: rate(n(sd, 'caught'), sd.length),
+      falseAlarm: rate(n(cl, 'false-alarm'), cl.length),
+    };
+  }
+  const falseAlarmByKind = {} as Record<FindingKind, Rate>;
+  const kindMix = {} as Record<FindingKind, number>;
+  for (const k of FINDING_KINDS) {
+    falseAlarmByKind[k] = rate(
+      clean.filter((s) => (s.falseAlarmKinds ?? []).includes(k)).length,
+      clean.length,
+    );
+    kindMix[k] = done.reduce((a, s) => a + (s.findingKinds ?? []).filter((x) => x === k).length, 0);
   }
   const usage = {
     inputTokens: 0,
@@ -155,6 +216,12 @@ export function summariseModel(
     },
     catchRate: rate(n(seeded, 'caught'), seeded.length),
     byCategory,
+    byCategoryDetail,
+    bySubset,
+    falseAlarmByKind,
+    cleanWithAnyFinding: rate(clean.filter((s) => s.falseAlarms + s.notes > 0).length, clean.length),
+    kindMix,
+    caughtWrongKind: n(seeded, 'caught-wrong-kind'),
     caughtWrongReason: n(seeded, 'caught-wrong-reason'),
     underRated: seeded.filter((s) => s.underRated).length,
     missesByCase: perCase

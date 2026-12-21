@@ -1,0 +1,10 @@
+diff --git a/src/orders/cart.ts b/src/orders/cart.ts
+--- a/src/orders/cart.ts
++++ b/src/orders/cart.ts
+@@ -21,5 +21,5 @@ export function createCart(currency: Currency): Cart {
+ 
+ export function addLine(cart: Cart, catalog: Catalog, sku: string, quantity: number): AddLineResult {
+-  if (!Number.isInteger(quantity) || quantity <= 0) return { ok: false, reason: 'invalid_quantity' };
++  if (quantity <= 0) return { ok: false, reason: 'invalid_quantity' };
+   const product = catalog.findBySku(sku);
+   if (!product) return { ok: false, reason: 'unknown_sku' };

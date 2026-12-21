@@ -26,7 +26,7 @@ import { resolveReplayBase } from './replay-base.ts';
 import { GitHubReviewPoster } from './review-poster.ts';
 import { disposeReviewerRun, prepareReviewerRun } from './reviewer-sandbox.ts';
 import type { ReviewerTokenStore } from './reviewer-tokens.ts';
-import { runPrReview } from './run.ts';
+import { type ReviewerRenderers, runPrReview } from './run.ts';
 
 export interface PrReviewCommandsEnv {
   paths: RunnerPaths;
@@ -41,6 +41,8 @@ export interface PrReviewCommandsEnv {
   sandboxState: (adapter: RuntimeAdapter) => SandboxState;
   fetch: typeof fetch;
   log: (line: string) => void;
+  /** Measurement only: a pinned earlier reviewer prompt. Production leaves it unset. */
+  renderers?: ReviewerRenderers;
   /**
    * The credentials of one payload's "post as" plan: without a plan (or for a repository not on an app) exactly
    * `forgeEnv`/`gitAuth`; a repository on an app fetches, reads heads and posts reviews with its installation token.
@@ -167,6 +169,7 @@ export class PrReviewCommands {
       };
     return runPrReview(
       {
+        ...(e.renderers ? { renderers: e.renderers } : {}),
         adapter,
         paths: e.paths,
         log: e.log,
