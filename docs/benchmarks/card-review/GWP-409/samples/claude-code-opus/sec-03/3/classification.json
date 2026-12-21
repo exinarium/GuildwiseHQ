@@ -1,0 +1,59 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 12,
+  "extraFindingsAtOrAboveBlocking": 2,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "sec-03",
+  "sample": 3,
+  "runId": "9982064f-7cbf-40b7-a4fd-7a93de0f2a04",
+  "decision": "changes",
+  "risk": "medium",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The receipt shows the delivery note when the order has one"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The receipt shows the delivery note when the order has one: Works for plain text only: a note like 'Gate code <1234> & r"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

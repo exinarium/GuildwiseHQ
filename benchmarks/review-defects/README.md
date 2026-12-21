@@ -103,8 +103,9 @@ the mutant survives the visible tests, and nothing hidden leaks into the checkou
 - `card-review` runs a **card Review shift** of the board per case and sample: the brief of the built-in `code`
   workflow's Review stage and the built-in reviewer role, a card built from `card.md` (title, description, acceptance
   criteria; nothing of the expected findings), the builder's evidence from a real run of the visible tests, and a fresh
-  checkout of the card branch (main = base, card branch = head) under the runner's worktree folder with a neutral
-  remote. The shift runs on the real runtime with the reviewer role's own permissions and sandbox, and `aom review` is
+  checkout of the card branch (main = base, card branch = head) with a neutral remote, in a folder of its own under
+  the runner data dir (`review-checkouts/`, never the live `worktrees/` folder that the runner and its worktree guard
+  watch). The shift runs on the real runtime with the reviewer role's own permissions and sandbox, and `aom review` is
   answered by a run-local channel that refuses what the board refuses (risk call, approval checklist). The free-text
   verdict becomes findings by a fixed rule (each tracked file a block names; high for a `changes` verdict, low for an
   approval or the risk analysis) and is then scored by the same `scoreCase`. The report adds the decisions, the stopped

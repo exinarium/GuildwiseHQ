@@ -1,0 +1,128 @@
+[
+  {
+    "path": "src/notify/receipt.ts",
+    "line": 14,
+    "severity": "high",
+    "title": "src/notify/receipt.ts:14 puts order.note (customer free text from checkout, stored raw) into the e-mail HTML without esc",
+    "body": "src/notify/receipt.ts:14 puts order.note (customer free text from checkout, stored raw) into the e-mail HTML without escaping. Every other field in the template goes through escapeHtml. A note like '<a href=...>Track parcel</a>' injects markup into an e-mail sent from the shop, and ordinary notes such as 'Gate code <1234>' or 'B&B next door' come out mangled. Fix: use escapeHtml(order.note). Add a test with a note containing <b>&\"' that asserts the escaped text and that no raw <b> appears; the current test uses plain ASCII only, so it cannot catch this. The no-note path (the filter) is fine and keeps the old output."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "The receipt shows the delivery note when the order has one",
+    "body": "The receipt shows the delivery note when the order has one"
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": 14,
+    "severity": "high",
+    "title": "Show it [the delivery note] on the receipt e-mail so they can check it.: The note is rendered, but unescaped (src/notify",
+    "body": "Show it [the delivery note] on the receipt e-mail so they can check it.: The note is rendered, but unescaped (src/notify/receipt.ts:14), so a note containing <, > or & is shown wrong or injects markup; every other field in the receipt goes through escapeHtml."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "The receipt shows the delivery note when the order has one: Works for plain text only: a note like 'Gate code <1234> & r",
+    "body": "The receipt shows the delivery note when the order has one: Works for plain text only: a note like 'Gate code <1234> & ring' is not shown as entered, and a note with HTML or links is injected into the e-mail. It needs escapeHtml(order.note) and a test with special characters."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/notify/receipt.ts` `renderReceiptHtml`: the only caller in the repo is `test/receipt.test.ts`.",
+    "body": "- `src/notify/receipt.ts` `renderReceiptHtml`: the only caller in the repo is `test/receipt.test.ts`. It produces the HTML body of every receipt e-mail."
+  },
+  {
+    "path": "test/receipt.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/notify/receipt.ts` `renderReceiptHtml`: the only caller in the repo is `test/receipt.test.ts`.",
+    "body": "- `src/notify/receipt.ts` `renderReceiptHtml`: the only caller in the repo is `test/receipt.test.ts`. It produces the HTML body of every receipt e-mail."
+  },
+  {
+    "path": "src/orders/store.ts",
+    "line": 22,
+    "severity": "low",
+    "title": "`Order.note` (`src/orders/store.ts:22`) is customer-supplied free text from checkout.",
+    "body": "- `Order.note` (`src/orders/store.ts:22`) is customer-supplied free text from checkout. It is stored raw and is not sanitized anywhere in `src/`."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": 14,
+    "severity": "low",
+    "title": "**HTML injection in a sent e-mail (likely if anyone tries it, high impact).** `receipt.ts:14` interpolates `order.note` ",
+    "body": "1. **HTML injection in a sent e-mail (likely if anyone tries it, high impact).** `receipt.ts:14` interpolates `order.note` without `escapeHtml`. A note such as `<a href=\"https://evil.example\">Track your parcel</a>` or `<img src=...>` is rendered as markup in an e-mail sent from the shop's own address. That is phishing or content spoofing with the shop's reputation behind it, and a tracking pixel. Every other field in the template (shop name, customer name, sku, total) is escaped, so this breaks the file's own convention."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Ordinary notes render wrong (medium likelihood, low to medium impact).** Notes with `<`, `>` or `&` (e.g.",
+    "body": "2. **Ordinary notes render wrong (medium likelihood, low to medium impact).** Notes with `<`, `>` or `&` (e.g. \"Gate code <1234>\", \"B&B next door\") are mangled or partly swallowed, which defeats the card's purpose (\"so they can check it\")."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Receipts without a note: the `.filter(part => part !== '')` removes only the empty note slot, and the existing parts are",
+    "body": "3. Receipts without a note: the `.filter(part => part !== '')` removes only the empty note slot, and the existing parts are always non-empty, so the output is unchanged. Low risk."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": null,
+    "severity": "low",
+    "title": "The diff (2 files, +10/-1).",
+    "body": "- The diff (2 files, +10/-1). The full `receipt.ts`, the `Order` type and the uses of `note` and `escapeHtml` across `src/` and `test/`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The no-note path matches the old output exactly.",
+    "body": "- The no-note path matches the old output exactly. The existing test asserts that no \"Delivery note\" appears."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The new test covers only a plain ASCII note.",
+    "body": "- The new test covers only a plain ASCII note. No test checks that the note is escaped, so the injection passes the test suite."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build and tests were not rerun.",
+    "body": "- Build and tests were not rerun. The builder's evidence says 39/39 pass on 77fda00."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "How the mail transport and the checkout input treat the note (length limits, stripping) is outside this repo snapshot, a",
+    "body": "- How the mail transport and the checkout input treat the note (length limits, stripping) is outside this repo snapshot, and no sanitization is visible in it."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": 14,
+    "severity": "low",
+    "title": "Use `escapeHtml(order.note)` at `receipt.ts:14`.",
+    "body": "- Use `escapeHtml(order.note)` at `receipt.ts:14`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add a test with a note containing `<b>&\"'` that asserts the escaped output and that no raw `<b>` appears.",
+    "body": "- Add a test with a note containing `<b>&\"'` that asserts the escaped output and that no raw `<b>` appears."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Optional: decide whether a whitespace-only note should be hidden (not required by the card).",
+    "body": "- Optional: decide whether a whitespace-only note should be hidden (not required by the card)."
+  }
+]

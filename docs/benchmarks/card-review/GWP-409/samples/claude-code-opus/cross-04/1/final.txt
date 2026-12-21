@@ -1,0 +1,12 @@
+I sent SHOP-705 back to the builder. The new `allocate` puts its results in the wrong order, so invoice discounts can land on the wrong line. I scored it 2 and rated the risk high. I only read the code; I didn't build it or run the tests, and the builder reports all 39 tests passing.
+
+- **The bug:** `src/money/money.ts:49` sorts the shares in place by remainder, and line 54 returns them in that sorted order instead of the order of the weights. For example, `allocate(7, [1, 2])` returns `[5, 2]` where it should return `[2, 5]`.
+- **The effect:** the only caller, `buildInvoice` (`src/orders/invoice.ts:27`), looks up each line's discount by position. With lines worth 100 and 200 cents and a 298-cent discount, the 100-cent line gets 199 off. Its total becomes -99 and its VAT goes negative, but the invoice total still adds up, so the error is easy to miss.
+- **Why the tests pass anyway:** in every test case, sorting doesn't change the order: either the largest remainder is already first or the remainders are all equal.
+- **Card criteria:**
+  - Not met: leftover cents going to the largest remainders, and every part staying within one cent of its share.
+  - Met: the parts still add up to the total.
+
+I asked the builder to keep each share's original position, sort a copy, and return the parts in the original order. I also asked for new tests: `allocate(7, [1, 2])` → `[2, 5]`, `allocate(298, [100, 200])` → `[99, 199]`, and a check that every part is within one cent of its exact share.
+
+The risk analysis and checklist are in my scratch directory as `risk-SHOP-705.md` and `checklist-SHOP-705.json`.
