@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
-import { BENCH_CARD_PROJECT, type ParsedCard } from '../src/review/benchmark/card-brief.ts';
+import type { ParsedCard } from '../src/review/benchmark/card-brief.ts';
 import { runCardReviewSample } from '../src/review/benchmark/card-run.ts';
-import { type CardStagedCase, cardRemoteOf } from '../src/review/benchmark/card-stage.ts';
+import { type CardStagedCase, cardCheckoutPath, cardRemoteOf } from '../src/review/benchmark/card-stage.ts';
 import { CHECKLIST_REQUIRED } from '../src/shifts/review-report-rules.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
@@ -124,7 +124,11 @@ describe('runCardReviewSample with a scripted reviewer', () => {
     expect(input?.prompt).toContain(CARD.title);
     expect(input?.prompt).toContain(CARD.criteria[0]);
     expect(adapter.instructions[0]).toBe(input?.instructionsMarkdown);
-    expect(seen.cwd).toBe(paths.worktreePath(BENCH_CARD_PROJECT.key, staged.ref, BENCH_CARD_PROJECT.id));
+    // a folder of the benchmark's own, never the runner's live worktrees folder (its guard watches that one)
+    expect(seen.cwd).toBe(cardCheckoutPath(paths.root, staged.ref));
+    expect(seen.cwd?.startsWith(paths.worktrees)).toBe(false);
+    expect(relative(paths.root, seen.cwd as string)).not.toMatch(/bench|defect|seed/i);
+    expect(existsSync(paths.worktrees)).toBe(false);
     expect(seen.head).toBe(staged.headSha);
     expect(seen.remote).toBe(cardRemoteOf(OPAQUE));
     expect(JSON.stringify(seen.rpc)).toContain(CARD.title);

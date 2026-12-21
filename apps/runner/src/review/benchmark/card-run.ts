@@ -20,7 +20,6 @@ import { issueShiftCredential } from '../../session/shift-credential.ts';
 import { reviewReportRefusal } from '../../shifts/review-report-rules.ts';
 import {
   BENCH_CARD_AGENT,
-  BENCH_CARD_PROJECT,
   buildCardReviewBrief,
   cardReviewAgent,
   cardReviewTexts,
@@ -28,7 +27,7 @@ import {
   type ParsedCard,
 } from './card-brief.ts';
 import { asRunResult, type CardVerdict, findingsFromCardReview } from './card-findings.ts';
-import { type CardStagedCase, checkoutCard } from './card-stage.ts';
+import { type CardStagedCase, cardCheckoutPath, checkoutCard } from './card-stage.ts';
 import { sha256 } from './fingerprint.ts';
 import { rawTextOf } from './tee.ts';
 
@@ -112,7 +111,7 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
   const cap: Captured = { verdict: null, refused: [], comments: [], question: null, rpcs: [] };
   const events: RuntimeEvent[] = [];
   const started = Date.now();
-  const checkoutPath = i.paths.worktreePath(BENCH_CARD_PROJECT.key, i.staged.ref, BENCH_CARD_PROJECT.id);
+  const checkoutPath = cardCheckoutPath(i.paths.root, i.staged.ref);
   let session: RuntimeSession | undefined;
   let timedOut = false;
   let failure: string | null = null;

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { type CardEvidence, cardBranchOf, cardRefOf, type ParsedCard, parseCard } from './card-brief.ts';
+import { BENCH_CARD_PROJECT, type CardEvidence, cardBranchOf, cardRefOf, type ParsedCard, parseCard } from './card-brief.ts';
 import type { BenchSet } from './manifest.ts';
 import { type BenchmarkCase, setGit } from './set.ts';
 import type { StagedCase } from './stage.ts';
@@ -20,6 +20,14 @@ export interface CardStagedCase {
 
 /** The remote URL a per-sample checkout shows: a neutral host, nothing of the runner data dir. */
 export const cardRemoteOf = (opaque: string): string => `https://git.example.com/shop/${opaque}.git`;
+
+/**
+ * Where a sample's card checkout lives: a folder of the benchmark's own under the runner data dir, never the live
+ * `worktrees` folder (the runner and its DevOps worktree guard watch that one and would take a sample for a real card).
+ * The name stays neutral, as the reviewer sees it as its working folder.
+ */
+export const cardCheckoutPath = (dataRoot: string, ref: string): string =>
+  join(dataRoot, 'review-checkouts', `${BENCH_CARD_PROJECT.key}-${BENCH_CARD_PROJECT.id.slice(0, 8)}`, ref);
 
 /** The command recorded as the builder's test evidence (the fixture's `npm test`). */
 export const VISIBLE_TEST_COMMAND = 'node --test test/*.test.ts';
@@ -145,7 +153,7 @@ export async function stageCardCase(
 }
 
 /**
- * A fresh checkout of the card branch for one sample, at `dest` (where real card worktrees live). origin/main = B, and
+ * A fresh checkout of the card branch for one sample, at `dest` (`cardCheckoutPath`). origin/main = B, and
  * the remote URL is rewritten to a neutral host so no runner path shows in `git remote -v`.
  */
 export async function checkoutCard(c: CardStagedCase, opaque: string, dest: string): Promise<string> {
