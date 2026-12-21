@@ -345,6 +345,8 @@ export const RUNNER_PRIVATE = [
   'approved-requests.json',
   // D1: the runner's private merge repositories (one bare repository per clone)
   'merge',
+  // the build stamps of card worktrees built for E2E (a tester must not forge one)
+  'worktree-builds',
 ];
 
 /**
