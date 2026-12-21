@@ -93,6 +93,12 @@ describe('key-authenticated writes', () => {
       ])
     )[0];
     expect(ev?.actor_id).toBe(operator);
+    const listed = await ok(
+      w.t.req('GET', `/api/projects/${w.projectId}/backlog`, { cookie: w.owner.cookie }),
+    );
+    const added = (listed.items ?? listed).find((i: any) => i.id === r.body.id);
+    expect(added.source.kind).toBe('owner');
+    expect(added.source.operatorName).toBe(`${key.name} (API key)`);
     const other = await api(secret, 'POST', `/api/v1/projects/${randomUUID()}/backlog`, { title: 'x' });
     expect(other.status).toBe(404);
   });

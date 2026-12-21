@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PASSWORD } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { addMember } from './helpers/members.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -141,9 +142,9 @@ describe('organization API keys', () => {
     expect(promote.status).toBe(403);
     const transfer = await w.t.req('POST', '/api/org/transfer-ownership', {
       cookie: w.owner.cookie,
-      body: { userId: op, password: 'x' },
+      body: { userId: op, password: PASSWORD },
     });
-    expect([400, 403]).toContain(transfer.status);
+    expect(transfer.status).toBe(403);
     const members = await ok(w.t.req('GET', '/api/org/members', { cookie: w.owner.cookie }));
     expect(members.members.some((m: any) => m.userId === op)).toBe(false);
     const { orgUsage } = await import('../src/orgs/limits.ts');
