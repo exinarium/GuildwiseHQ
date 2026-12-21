@@ -2,14 +2,13 @@ import {
   PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_REPO_SETTINGS_DEFAULT,
   PR_REVIEW_SETTINGS_CAPABILITY,
+  type PrReviewFinding,
+  PrReviewPostPayloadSchema,
   REVIEWER_MODEL,
-  type ReviewerFinding,
 } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { applyPrReviewRunResult } from '../src/commands/pr-review-runs.ts';
 import { closeAdminPool } from './helpers/db.ts';
 import { BASE, HEAD, manualWorld } from './helpers/pr-review-manual.ts';
-import { until } from './helpers/world.ts';
 
 /**
  * Per-repository PR review settings at run time: the round starts with the repository's model, sends the effort only
@@ -75,7 +74,7 @@ async function startByHand() {
   return { prId, payload: cmd.payload, run };
 }
 
-const finding = (i: number, kind: ReviewerFinding['kind']): ReviewerFinding => ({
+const finding = (i: number, kind: PrReviewFinding['kind']): PrReviewFinding => ({
   path: `src/f${i}.ts`,
   line: 3,
   severity: 'medium',
@@ -117,12 +116,16 @@ describe('the run result with repository settings', () => {
       postedKinds: ['defect', 'criteria', 'scope', 'test'],
       capPerKind: { test: 1 },
     });
-    const { payload, run } = await startByHand();
-    await applyPrReviewRunResult(
-      m.ctx(),
-      payload,
-      true,
-      {
+    const prId = await m.addPr();
+    let from = m.r.received.length;
+    expect((await m.trigger(prId)).status).toBeLessThan(300);
+    const runCmd: any = await m.r.waitFor('command', (f: any) => f.command === 'pr_review.run', 5000, from);
+    await m.r.barrier();
+    from = m.r.received.length;
+    m.r.send('command.result', {
+      commandId: runCmd.commandId,
+      ok: true,
+      result: {
         outcome: 'completed',
         headSha: HEAD,
         baseSha: BASE,
@@ -138,19 +141,16 @@ describe('the run result with repository settings', () => {
         ],
         houseRules: { source: 'head', bytes: 120, truncated: false, changed: false },
       },
-      undefined,
-    );
-    const post = await until(
-      async () =>
-        (await m.db().query(`SELECT payload FROM runner_commands WHERE type='pr_review.post'`)).rows[0]
-          ?.payload,
-      3000,
-      'post queued',
-    );
+    });
+    await m.r.barrier();
+    await m.ctx().notifier.flush();
+    const postCmd: any = await m.r.waitFor('command', (f: any) => f.command === 'pr_review.post', 5000, from);
+    const post = PrReviewPostPayloadSchema.parse(postCmd.payload);
+    const run = (await m.db().query('SELECT id FROM pr_review_runs WHERE pr_review_id=$1', [prId])).rows[0];
     const text = JSON.stringify(post);
     expect(text).not.toContain('bloat-finding');
     expect(text).toContain('defect-finding-1');
-    const titles = (post.findings as Array<{ finding: { title: string } }>).map((f) => f.finding.title);
+    const titles = post.findings.map((f) => f.finding.title);
     expect(titles.filter((t) => t.includes('test-finding'))).toHaveLength(1);
     expect(titles.filter((t) => t.includes('defect-finding'))).toHaveLength(1);
     expect(text).toContain('house rules from REVIEW.md');
