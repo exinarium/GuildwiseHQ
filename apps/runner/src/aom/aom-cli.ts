@@ -139,7 +139,7 @@ const takesInlineJson = (verb: string | undefined, argv: string[]): boolean =>
 
 /** Flags that are switches for other verbs but take a value for this one (`aom doc file --tags a,b`; `aom git push --tags` stays a switch). */
 const takesValue = (verb: string | undefined, key: string): boolean =>
-  (verb === 'doc' || verb === 'ceo') && key === 'tags';
+  (verb === 'doc' || verb === 'ceo' || verb === 'maintenance') && key === 'tags';
 
 /** What `aom sudo` answers since 1.10.0. */
 export const SUDO_REMOVED =
@@ -1741,7 +1741,7 @@ const VERBS: Record<string, Verb> = {
     return r.status === 'refused' || (runs.length > 0 && runs.every((x) => x.status === 'refused')) ? 1 : 0;
   },
   /**
-   * `aom maintenance containers [--dry-run]` and `aom maintenance ci-rerun ...` (DevOps): routine upkeep under the
+   * `aom maintenance containers [--dry-run]`, `aom maintenance ci-rerun ...` and `aom maintenance vault-file ...` (DevOps): routine upkeep under the
    * maintenance permission of this computer. The runner checks the permission first and decides what is removed.
    */
   maintenance: async (ctx, p) => {
@@ -1770,8 +1770,27 @@ const VERBS: Record<string, Verb> = {
       ctx.io.out(`${r.message ?? 'CI re-run requested.'}\n`);
       return 0;
     }
+    if (sub === 'vault-file') {
+      const usage =
+        'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<title>"] [--card REF] [--tags a,b]';
+      if (!one(p, 'file') || !one(p, 'project') || !one(p, 'to')) throw new UsageError(usage);
+      const tags = String(one(p, 'tags') ?? '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const r = await rpc(ctx, 'maintenance.vault_file', {
+        file: resolvePath(one(p, 'file') as string),
+        project: one(p, 'project'),
+        to: one(p, 'to'),
+        ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
+        ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
+        tags,
+      });
+      ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r)}\n`);
+      return 0;
+    }
     throw new UsageError(
-      'usage: aom maintenance containers [--dry-run] | aom maintenance ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>])',
+      'usage: aom maintenance containers [--dry-run] | aom maintenance vault-file --file <path> --project KEY --to docs/<name> | aom maintenance ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>])',
     );
   },
   /** `aom recipe save --dir <scratch> --project KEY` (DevOps, in a recipe request): copy the drafted recipe into the project vault. */
@@ -3309,6 +3328,7 @@ export const USAGE = `usage: aom <verb> [options]
   report spec-card --file <json> | report spec-card-fail --note "<why>"   BA card task: write the missing fields of a draft card so it can be specified (terminal)
   deploy run <env> [--project KEY] [--commit SHA] [--target NAME] | deploy status [--project KEY]   ask for a deploy through the project's approved delivery recipe (the server decides who releases it; nothing runs here)
   deploy trial --env <env> [--project KEY] | recipe save --dir <scratch> --project KEY   DevOps, in a recipe request: trial a drafted recipe, save it into the project vault
+  maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<t>"] [--card REF]   DevOps, with the maintenance permission on: put a document into the project vault
   devops "<request>"                         ask this workstation's DevOps engineer (does not end your shift)
   devops-approval --action "<a>" --reason "<r>" [--command "<c>"]...   DevOps engineer: ask the manager
   devops-question --text "<q>" --reason "<r>"   DevOps engineer: ask a question (goes through the normal chain; you resume with the answer)

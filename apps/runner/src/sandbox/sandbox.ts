@@ -340,12 +340,16 @@ export async function ensureSandbox(
   /** The Claude account of the shift (absent: main). */
   account?: string,
   /** Where a pnpm lock folder that cannot be granted is reported (default: stderr). */
-  opts: { log?: Logger } = {},
+  opts: {
+    log?: Logger;
+    /** The caller deals with a `.git` in scratch itself (the shift start's stub check): it is left as it is here. */
+    keepScratchGit?: boolean;
+  } = {},
 ): Promise<Sandbox> {
   const sb = sandboxFor(paths, agentId, account);
   await Promise.all([sb.home, sb.configDir, sb.scratch].map((d) => mkdir(d, { recursive: true })));
   await mkdir(sb.tmp, { recursive: true, mode: 0o700 });
-  await repairBrokenGit([sb.home, sb.scratch, sb.tmp], opts.log);
+  await repairBrokenGit(opts.keepScratchGit ? [sb.home, sb.tmp] : [sb.home, sb.scratch, sb.tmp], opts.log);
   if (process.platform !== 'win32') await writeTmpOwner(sb.tmp, paths, agentId);
   if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot);
   await ensureDotnetShm();

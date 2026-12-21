@@ -108,9 +108,20 @@ export async function applyDevopsAudit(
     }
     await exec(
       tx,
-      `INSERT INTO devops_audit (workstation_id, at, session_ref, kind, shift_kind, decision, rule, command, org_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [ws.id, e.at, e.sessionRef, e.kind, e.shiftKind ?? null, e.decision, e.rule, e.command, orgId],
+      `INSERT INTO devops_audit (workstation_id, at, session_ref, kind, shift_kind, decision, rule, command, org_id, maintenance)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        ws.id,
+        e.at,
+        e.sessionRef,
+        e.kind,
+        e.shiftKind ?? null,
+        e.decision,
+        e.rule,
+        e.command,
+        orgId,
+        e.kind === 'maintenance' && e.maintenance ? JSON.stringify(e.maintenance) : null,
+      ],
     );
   }
 }
@@ -327,6 +338,7 @@ const auditEntry = (r: Row): DevopsCommandLogEntry => ({
   rule: r.rule ?? null,
   command: r.command,
   ...(r.org_id ? { orgId: r.org_id } : {}),
+  ...(r.maintenance ? { maintenance: r.maintenance } : {}),
 });
 
 /**
@@ -372,6 +384,23 @@ export async function workstationDevopsAudit(
  * The maintenance permission per computer serving one organization, as each runner last reported it (display only; the
  * permission is switched only on the computer). `on` is null until the runner reported it.
  */
+/**
+ * Whether this computer last reported the maintenance permission on for this organization. Absent (an older runner, no
+ * report yet) counts as off. The runner's own check decides; this is the server's second look.
+ */
+export async function workstationMaintenanceOn(
+  db: Queryable,
+  workstationId: string,
+  orgId: string,
+): Promise<boolean> {
+  const r = await one<{ on: boolean | null }>(
+    db,
+    `SELECT (safety_state->'maintenance'->($2::uuid::text)) = 'true'::jsonb AS on FROM workstations WHERE id = $1`,
+    [workstationId, orgId],
+  );
+  return r?.on === true;
+}
+
 export async function orgMaintenance(
   ctx: Ctx,
   orgId: string,

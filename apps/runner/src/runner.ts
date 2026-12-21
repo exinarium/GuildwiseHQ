@@ -251,6 +251,7 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
+import { redactCommand } from './devops/guard.ts';
 import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
@@ -348,6 +349,7 @@ import { type InstallResult, installRuntime } from './integrations/runtime-insta
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
+import type { MaintenanceDeps } from './maintenance/deps.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,
@@ -385,9 +387,11 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import { maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
   pendingMaintenanceLog,
+  recordMaintenanceAction,
   serverTakesMaintenance,
   withMaintenanceState,
 } from './policy/maintenance-log.ts';
@@ -1379,6 +1383,8 @@ export class Runner {
           match: ['folder', folder],
           shiftId,
         }),
+      onScratchGitContent: (agentId, path, summary) =>
+        this.approvals.needStep({ key: `scratch.git:${agentId}:${path}`, kind: 'scratch.git', summary }),
       toolchainWrite: () => this.toolchainWrite(),
       dockerGate: () => {
         const p = this.authority.policy();
@@ -1434,7 +1440,8 @@ export class Runner {
       findRepo: (norm) => this.findRepo(norm),
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
-      recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
+      recipeSave: (shiftId, params, maintenance) => this.delivery.save(shiftId, params, maintenance),
+      maintenance: this.maintenanceDeps(),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
       // the pinned-key list (trust/) is never written by a shift: only the owner changes it
       writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
@@ -5667,6 +5674,28 @@ export class Runner {
     } catch {
       return new Set();
     }
+  }
+
+  /**
+   * The maintenance permission for actions taken under it: the check reads the policy afresh on every call (switching
+   * off stops the very next step), and each action is logged in the workstation's DevOps log and, for a server that
+   * stores maintenance entries, sent to it.
+   */
+  private maintenanceDeps(): MaintenanceDeps {
+    return {
+      refusal: (orgId, kind) =>
+        maintenanceRefusal(new PolicyStore(this.opts.policyDir ?? policyDir()), orgId, kind),
+      log: (entry) => {
+        recordMaintenanceAction(entry, {
+          logFile: join(this.paths.logs, 'devops-audit.jsonl'),
+          send: serverTakesMaintenance(this.serverFeatures)
+            ? (entries) => this.client.send('devops.audit', { entries })
+            : null,
+          redact: redactCommand,
+        });
+      },
+      withVault: (vaultId, fn) => (this.vaults.vault(vaultId) ? this.vaults.exclusive(vaultId, fn) : null),
+    };
   }
 
   /**

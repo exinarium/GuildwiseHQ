@@ -17,8 +17,9 @@ import { Badge, Button, Callout, Dialog, ErrorBox, TextArea, useToast } from '..
  * A CEO decision for the owner's review: the legacy informational item, or a desk item the CEO resolved (a question or a
  * stop-loss it answered), whose decision is recorded on the item itself. One item, not a question plus a second card.
  */
-export const isCeoDecision = (i: Pick<DeskItemDto, 'subkind' | 'ceoDecision'>): boolean =>
-  i.subkind === 'ceo_decision' || !!i.ceoDecision;
+export const isCeoDecision = (
+  i: Pick<DeskItemDto, 'subkind' | 'ceoDecision' | 'status' | 'answeredByUserId'>,
+): boolean => i.subkind === 'ceo_decision' || (!!i.ceoDecision && i.status !== 'open' && !i.answeredByUserId);
 
 /** Owner or Admin: the same people who may answer an organization-level item. */
 const useMayReview = (): boolean => {

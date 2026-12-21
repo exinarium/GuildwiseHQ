@@ -332,9 +332,11 @@ import type { GraphService } from '../graph/service.ts';
 import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
+import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
-import type { MaintenanceKind } from '../policy/maintenance.ts';
+import { MAINTENANCE_WORDS, type MaintenanceKind } from '../policy/maintenance.ts';
 import { maintenanceActionEntry } from '../policy/maintenance-log.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
@@ -350,8 +352,10 @@ import {
   holdAgentTmp,
   type Sandbox,
   sandboxEnv,
+  sandboxFor,
 } from '../sandbox/sandbox.ts';
 import { DEFAULT_SCRATCH_POLICY, describePrune, pruneScratch } from '../sandbox/scratch.ts';
+import { cleanScratchGit, type ScratchGitEntry } from '../sandbox/scratch-git.ts';
 import {
   allowedServices,
   decideCheckServices,
@@ -507,6 +511,8 @@ export interface ShiftTransport {
 }
 
 export interface SupervisorDeps {
+  /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
+  onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
   /**
    * UAT 1.10.0 finding 3: a DevOps shift asks for approval (`aom devops-approval`); the runner checks whether a switch of
    * this workstation that is off explains it, to show that on Approvals on this computer.
@@ -598,7 +604,13 @@ export interface SupervisorDeps {
   /** The project graph (docs/design/project-graphs.md): `aom graph ...` and the "Graph context" section. Absent: none. */
   graph?: () => GraphService | undefined;
   /** `aom recipe save`: write a drafted delivery recipe into the project vault (docs/design/ceo-front-door.md 10). */
-  recipeSave?: (shiftId: string, params: Record<string, unknown>) => Promise<IpcRpcResponse>;
+  recipeSave?: (
+    shiftId: string,
+    params: Record<string, unknown>,
+    maintenance?: MaintenanceScope,
+  ) => Promise<IpcRpcResponse>;
+  /** The maintenance permission of this computer (grant check, DevOps log). Absent: counts as off. */
+  maintenance?: MaintenanceDeps;
   /** `aom deploy probe` (DevOps in a scan): the fixed read-only probe, answered on this workstation. */
   deployProbe?: (
     shiftId: string,
@@ -1429,6 +1441,58 @@ export class ShiftSupervisor {
     }
   }
 
+  private readonly scratchGitAlerts = new Map<string, string>();
+
+  /** Another shift of `agentId` runs, or is persisted and about to be resumed (not counting `shiftId`). */
+  private otherShiftOfAgent(agentId: string, shiftId: string): boolean {
+    for (const a of this.active.values())
+      if (a.msg.agent.agentId === agentId && a.msg.shiftId !== shiftId) return true;
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.deps.paths.activeShifts).filter((f) => f.endsWith('.json'));
+    } catch {
+      return false;
+    }
+    for (const f of files) {
+      try {
+        const rec = JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift;
+        if (rec.msg.agent.agentId === agentId && rec.msg.shiftId !== shiftId) return true;
+      } catch {
+        // unreadable: resumePersisted discards it
+      }
+    }
+    return false;
+  }
+
+  private cleanScratchGitAtStart(msg: ShiftStartMsg, scratch: string): void {
+    const agentId = msg.agent.agentId;
+    cleanScratchGit({
+      agentId,
+      shiftId: msg.shiftId,
+      scratch,
+      otherShiftOfAgent: () => this.otherShiftOfAgent(agentId, msg.shiftId),
+      log: this.log,
+      onRealContent: (agent, path, entries: ScratchGitEntry[]) => {
+        const list = entries.map((e) => `${e.path} (${e.size} bytes)`).join(', ');
+        const key = `${agent}\0${path}`;
+        if (this.scratchGitAlerts.get(key) === list) return;
+        this.scratchGitAlerts.set(key, list);
+        this.log.warn(
+          `scratch .git of agent ${agent} holds real content and was left alone: ${path}: ${list}`,
+        );
+        try {
+          this.deps.onScratchGitContent?.(
+            agent,
+            path,
+            `Agent ${agent}: ${path} holds real content (${list}); left alone, it may stop the agent's shifts. Move or delete it.`,
+          );
+        } catch (err) {
+          this.log.warn(`could not raise the scratch .git alert: ${String(err)}`);
+        }
+      },
+    });
+  }
+
   /** GWP-158: agent ids of every shift in progress (preparing included): the devops/ sweep leaves them alone. */
   activeAgentIds(): Set<string> {
     return new Set([...this.active.values()].map((s) => s.msg.agent.agentId));
@@ -1947,14 +2011,14 @@ export class ShiftSupervisor {
       if (appIdentity) identity = appIdentity;
     }
     s.identity = identity;
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      identity,
-      accountKey === 'main' ? undefined : accountKey,
-      { log: this.log },
-    );
+    const acct = accountKey === 'main' ? undefined : accountKey;
+    // a leftover scrub stub `.git` in scratch would stop every Bash call of the shift: removed before the box is built
+    // (and before ensureSandbox, which would otherwise move it aside without asking whether another shift uses it)
+    this.cleanScratchGitAtStart(msg, sandboxFor(paths, msg.agent.agentId, acct).scratch);
+    const sandbox = await ensureSandbox(paths, msg.agent.agentId, msg.agent.name, identity, acct, {
+      log: this.log,
+      keepScratchGit: true,
+    });
     s.sandbox = sandbox;
     // The DevOps engineer's directory carries a marker, so an unpair can clear it (see unpaired.ts).
     if (msg.agent.isDevops)
@@ -3643,10 +3707,12 @@ export class ShiftSupervisor {
             );
           return r;
         }
+        // `aom maintenance vault-file` (DevOps, under the maintenance permission of this computer)
+        if (req.method === 'maintenance.vault_file') return this.maintenanceVaultFile(s, req.params);
         // `aom recipe save` (DevOps): the workstation writes the drafted recipe into the project vault and reports its hash.
         if (req.method === 'recipe.save')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.recipeSave
-            ? this.deps.recipeSave(s.msg.shiftId, req.params)
+            ? this.recipeSave(s, req.params)
             : ({ ok: false, error: 'only the DevOps engineer saves a recipe' } as IpcRpcResponse);
         if (req.method === 'deploy.probe')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.deployProbe
@@ -3808,6 +3874,47 @@ export class ShiftSupervisor {
           http,
         }),
       };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * `aom recipe save`: a `maintenance` the caller sent is dropped (an agent can talk to the socket itself); the delivery
+   * service gets the maintenance permission only when this computer has it on for the shift's organization.
+   */
+  private recipeSave(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const { maintenance: _ignored, ...clean } = params;
+    const orgId = s.msg.orgId;
+    const m = this.deps.maintenance;
+    const save = this.deps.recipeSave!;
+    if (orgId && m && m.refusal(orgId, 'delivery.file.write') === null)
+      return save(s.msg.shiftId, clean, maintenanceScope(m, orgId, 'delivery.file.write', s.msg.shiftId));
+    return save(s.msg.shiftId, clean);
+  }
+
+  /** `aom maintenance vault-file`: a document at a fixed path of this organization's project vault, under the grant. */
+  private async maintenanceVaultFile(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true)
+      return { ok: false, error: 'only the DevOps engineer uses the maintenance permission' };
+    const m = this.deps.maintenance;
+    const http = this.deps.http;
+    const orgId = s.msg.orgId;
+    const roots = [s.worktree?.path, s.sandbox?.scratch].filter((x): x is string => !!x);
+    // no permission wiring, no organization: off, with the same words
+    if (!m || !orgId || !http || !m.withVault) return { ok: false, error: MAINTENANCE_WORDS.refusedVault };
+    const withVault = m.withVault;
+    try {
+      return await maintenanceVaultFile(vaultFileRequest(params), {
+        scope: maintenanceScope(m, orgId, 'vault.document.write', s.msg.shiftId),
+        roots,
+        rpc: (method, p) => this.deps.rpc(s.msg.shiftId, method, p),
+        http,
+        withVault,
+      });
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
