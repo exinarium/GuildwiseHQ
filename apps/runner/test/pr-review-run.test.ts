@@ -245,6 +245,38 @@ describe('AC1: a completed run hands its findings back (and never posts)', () =>
     expect(s.message).toContain('<untrusted>');
   });
 
+  it('passes the configured effort to the session; none without it', async () => {
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000, model: 'opus', effort: 'high' }));
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(fx.starts[0]?.agent).toMatchObject({ model: 'opus', effort: 'high' });
+    expect(fx.starts[1]?.agent.effort).toBeUndefined();
+  });
+
+  it('gives the reviewer REVIEW.md and reports what it read, never the text', async () => {
+    fx.deps.houseRules = async () => ({
+      text: 'Never flag generated files.',
+      source: 'base',
+      bytes: 27,
+      truncated: false,
+      changed: false,
+    });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(fx.starts[0]?.message).toContain('<house-rules>\nNever flag generated files.\n</house-rules>');
+    expect(out).toMatchObject({
+      outcome: 'completed',
+      houseRules: { source: 'base', bytes: 27, truncated: false, changed: false },
+    });
+    expect(JSON.stringify(out)).not.toContain('Never flag generated files.');
+  });
+
+  it('runs normally without REVIEW.md', async () => {
+    fx.deps.houseRules = async () => null;
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(out.outcome).toBe('completed');
+    expect(out).not.toHaveProperty('houseRules');
+    expect(fx.starts[0]?.message).not.toContain('<house-rules>');
+  });
+
   it('builds a spec that passes the run spec schema from the looked-up commits', async () => {
     let seen: unknown;
     fx.setPrepare(async (spec) => {
