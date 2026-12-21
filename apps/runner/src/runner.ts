@@ -1408,6 +1408,13 @@ export class Runner {
           .filter((r) => r.kind === 'devops.task')
           .map((r) => (r.replay.body as { devops?: { requestId?: string } } | undefined)?.devops?.requestId)
           .filter((x): x is string => typeof x === 'string'),
+      // the maintenance permission: read from the policy on every call (switching off is seen by the next check)
+      maintenanceAllowed: (orgId, kind) => this.authority.maintenanceAllowed?.(orgId, kind) === true,
+      maintenanceRefusal: (orgId, kind) =>
+        this.authority.maintenanceRefusal
+          ? this.authority.maintenanceRefusal(orgId, kind)
+          : 'the maintenance permission is off for this organization on this computer',
+      serverTakesMaintenance: () => serverTakesMaintenance(this.serverFeatures),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {

@@ -956,6 +956,45 @@ export async function runEnvStates(
 }
 
 /**
+ * The maintenance permission (`maintenance.container_scope`): which of these DevOps requests and run environments belong
+ * to `orgId` on this workstation. Ids of another organization or another workstation, and unknown ids, are left out
+ * (the runner never removes their containers).
+ */
+export async function maintenanceContainerScope(
+  db: Queryable,
+  workstationId: string,
+  orgId: string,
+  params: unknown,
+): Promise<{ requests: string[]; envs: string[] }> {
+  const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
+  const ids = (v: unknown): string[] =>
+    [
+      ...new Set(
+        (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)),
+      ),
+    ]
+      .map((x) => x.toLowerCase())
+      .slice(0, 200);
+  const requestIds = ids(p.requestIds);
+  const envIds = ids(p.envIds);
+  const requests = requestIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM devops_requests WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [requestIds, workstationId, orgId],
+      )
+    : [];
+  const envs = envIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM run_environments WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [envIds, workstationId, orgId],
+      )
+    : [];
+  return { requests: requests.map((r) => String(r.id)), envs: envs.map((r) => String(r.id)) };
+}
+
+/**
  * GWP-277: containers hygiene removed because their test environment ended: one line on each card's thread, with the
  * container names and the ports they freed (names, images and ports only).
  */
