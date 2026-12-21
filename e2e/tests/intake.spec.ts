@@ -376,6 +376,7 @@ test('AC finalize: the BA claims Finalize and finalizes a small card without the
   // A small card, built, then moved to Finalize (the reviewer/tester pools are not part of this spec).
   const small = await makeCard('INT', 'Small and ready', { build: ['ok'] });
   await cardWhen(small.ref, 'in review', (x) => x.stage === 'review', 120_000);
+  await bindReview(small.id);
   const move = await api.post(`/api/cards/${small.id}/move`, {
     data: { toStage: 'finalize', reason: 'review and test done elsewhere' },
   });
@@ -409,6 +410,7 @@ test('AC finalize: the BA claims Finalize and finalizes a small card without the
     data: { riskTier: 'large', reason: 'e2e: a large change' },
   });
   expect(patched.ok(), await patched.text()).toBeTruthy();
+  await bindReview(large.id);
   const move2 = await api.post(`/api/cards/${large.id}/move`, {
     data: { toStage: 'finalize', reason: 'skip review in this spec' },
   });
@@ -524,3 +526,9 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   expect(made).toHaveLength(1);
   expect(made[0].repo).toBe('e2e-new');
 });
+
+// A classic card moved to Finalize by hand has no review verdict, so the landing gate would send it back.
+// Record the review at the current head, as a real review would.
+async function bindReview(cardId: string): Promise<void> {
+  await q(`UPDATE cards SET reviewed_sha=head_sha WHERE id=$1 AND head_sha IS NOT NULL`, [cardId]);
+}
