@@ -25,6 +25,12 @@ import {
 } from '../commands/org-keys.ts';
 import type { Ctx } from '../context.ts';
 import { eventRoutes } from './public-api-events.ts';
+import { readAdaRoutes } from './public-api/read-ada.ts';
+import { readBacklogRoutes } from './public-api/read-backlog.ts';
+import { readCardRoutes } from './public-api/read-cards.ts';
+import { readDeliveryRoutes } from './public-api/read-delivery.ts';
+import { readDeskRoutes } from './public-api/read-desk.ts';
+import { readProjectRoutes } from './public-api/read-projects.ts';
 import { typed } from './util.ts';
 
 const IdParams = z.object({ id: z.string().uuid() });
@@ -77,6 +83,13 @@ export function publicApiRoutes(ctx: Ctx) {
     });
 
     eventRoutes(ctx, fastify);
+    // The read operations are registered inside this plugin so the audit hook above covers them.
+    await fastify.register(readProjectRoutes(ctx));
+    await fastify.register(readCardRoutes(ctx));
+    await fastify.register(readDeskRoutes(ctx));
+    await fastify.register(readBacklogRoutes(ctx));
+    await fastify.register(readDeliveryRoutes(ctx));
+    await fastify.register(readAdaRoutes(ctx));
 
     app.get('/api/v1/me', async (req, reply) => {
       const key = await authenticateOrgKey(ctx, req, reply, {
