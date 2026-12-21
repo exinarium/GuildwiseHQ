@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { type DevopsAuditEntry, MAINTENANCE_FEATURE } from '@aom/shared';
+import { type DevopsAuditEntry, MAINTENANCE_FEATURE, type MaintenanceAction } from '@aom/shared';
 import { auditFile } from '../window/audit.ts';
 import { maintenanceLogText, maintenanceOnFor } from './maintenance.ts';
 import type { Policy } from './schema.ts';
@@ -138,4 +138,51 @@ export function withMaintenanceState<T extends object>(
   return serverTakesMaintenance(features)
     ? { ...base, maintenance: maintenanceState(policy, offeredOrgs) }
     : base;
+}
+
+/** What a maintenance action logs (the runner fills in time, kind and decision). */
+export interface MaintenanceActionInput {
+  orgId: string;
+  sessionRef: string;
+  shiftKind?: 'devops' | 'release_prep';
+  /** `maintenance:<kind>`. */
+  rule: string;
+  /** One readable line: what was done, where, and its result. */
+  command: string;
+  maintenance: MaintenanceAction;
+}
+
+/**
+ * Logs one action done (or refused) under the maintenance permission: a line in the workstation's DevOps audit log and,
+ * for a server that takes maintenance entries (`send` given), the same entry to the server. Runner code only: the guard
+ * hook's entries of kind `maintenance` are dropped by `recordDevopsAudit`.
+ */
+export function recordMaintenanceAction(
+  input: MaintenanceActionInput,
+  opts: {
+    logFile: string;
+    send: ((entries: DevopsAuditEntry[]) => void) | null;
+    redact: (command: string) => string;
+    now?: () => Date;
+  },
+): DevopsAuditEntry {
+  const entry: DevopsAuditEntry = {
+    at: (opts.now?.() ?? new Date()).toISOString(),
+    sessionRef: input.sessionRef.slice(0, 100),
+    kind: 'maintenance',
+    orgId: input.orgId.toLowerCase(),
+    ...(input.shiftKind ? { shiftKind: input.shiftKind } : {}),
+    decision: input.maintenance.result === 'refused' ? 'refused' : 'allowed',
+    rule: input.rule.slice(0, 80),
+    command: opts.redact(input.command).slice(0, 2000),
+    maintenance: input.maintenance,
+  };
+  try {
+    mkdirSync(dirname(opts.logFile), { recursive: true });
+    appendFileSync(opts.logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  } catch {
+    // the server copy below is still sent
+  }
+  opts.send?.([entry]);
+  return entry;
 }

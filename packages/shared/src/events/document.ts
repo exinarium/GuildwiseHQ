@@ -31,7 +31,7 @@ export const documentEvents = [
         })
         .optional(),
       /** Absent: authored or uploaded by a person (as always). `agent`: filed by a shift; `adopted`: found in the vault. */
-      origin: z.enum(['agent', 'adopted']).optional(),
+      origin: z.enum(['agent', 'adopted', 'maintenance']).optional(),
       filedBy: z
         .object({
           kind: z.literal('agent'),

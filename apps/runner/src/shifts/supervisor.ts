@@ -321,8 +321,11 @@ import type { GraphService } from '../graph/service.ts';
 import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
+import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import { MAINTENANCE_WORDS } from '../policy/maintenance.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import { preparePublication } from '../research/publish.ts';
@@ -583,7 +586,13 @@ export interface SupervisorDeps {
   /** The project graph (docs/design/project-graphs.md): `aom graph ...` and the "Graph context" section. Absent: none. */
   graph?: () => GraphService | undefined;
   /** `aom recipe save`: write a drafted delivery recipe into the project vault (docs/design/ceo-front-door.md 10). */
-  recipeSave?: (shiftId: string, params: Record<string, unknown>) => Promise<IpcRpcResponse>;
+  recipeSave?: (
+    shiftId: string,
+    params: Record<string, unknown>,
+    maintenance?: MaintenanceScope,
+  ) => Promise<IpcRpcResponse>;
+  /** The maintenance permission of this computer (grant check, DevOps log). Absent: counts as off. */
+  maintenance?: MaintenanceDeps;
   /** `aom deploy probe` (DevOps in a scan): the fixed read-only probe, answered on this workstation. */
   deployProbe?: (
     shiftId: string,
@@ -3662,10 +3671,12 @@ export class ShiftSupervisor {
             );
           return r;
         }
+        // `aom maintenance vault-file` (DevOps, under the maintenance permission of this computer)
+        if (req.method === 'maintenance.vault_file') return this.maintenanceVaultFile(s, req.params);
         // `aom recipe save` (DevOps): the workstation writes the drafted recipe into the project vault and reports its hash.
         if (req.method === 'recipe.save')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.recipeSave
-            ? this.deps.recipeSave(s.msg.shiftId, req.params)
+            ? this.recipeSave(s, req.params)
             : ({ ok: false, error: 'only the DevOps engineer saves a recipe' } as IpcRpcResponse);
         if (req.method === 'deploy.probe')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.deployProbe
@@ -3827,6 +3838,47 @@ export class ShiftSupervisor {
           http,
         }),
       };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * `aom recipe save`: a `maintenance` the caller sent is dropped (an agent can talk to the socket itself); the delivery
+   * service gets the maintenance permission only when this computer has it on for the shift's organization.
+   */
+  private recipeSave(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const { maintenance: _ignored, ...clean } = params;
+    const orgId = s.msg.orgId;
+    const m = this.deps.maintenance;
+    const save = this.deps.recipeSave!;
+    if (orgId && m && m.refusal(orgId, 'delivery.file.write') === null)
+      return save(s.msg.shiftId, clean, maintenanceScope(m, orgId, 'delivery.file.write', s.msg.shiftId));
+    return save(s.msg.shiftId, clean);
+  }
+
+  /** `aom maintenance vault-file`: a document at a fixed path of this organization's project vault, under the grant. */
+  private async maintenanceVaultFile(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true)
+      return { ok: false, error: 'only the DevOps engineer uses the maintenance permission' };
+    const m = this.deps.maintenance;
+    const http = this.deps.http;
+    const orgId = s.msg.orgId;
+    const roots = [s.worktree?.path, s.sandbox?.scratch].filter((x): x is string => !!x);
+    // no permission wiring, no organization: off, with the same words
+    if (!m || !orgId || !http || !m.withVault) return { ok: false, error: MAINTENANCE_WORDS.refusedVault };
+    const withVault = m.withVault;
+    try {
+      return await maintenanceVaultFile(vaultFileRequest(params), {
+        scope: maintenanceScope(m, orgId, 'vault.document.write', s.msg.shiftId),
+        roots,
+        rpc: (method, p) => this.deps.rpc(s.msg.shiftId, method, p),
+        http,
+        withVault,
+      });
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

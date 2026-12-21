@@ -73,6 +73,7 @@ import {
 } from '../commands/integrations.ts';
 import { investigationRecordRpc } from '../commands/investigation.ts';
 import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
+import { maintenanceVaultFileBegin } from '../commands/maintenance-documents.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';
@@ -2096,6 +2097,9 @@ export class RunnerHandlers {
         return reply(...(await platformTriageRpc(ctx, shift, msg.params)));
       // `aom doc file`: a shift that works a card files a document (any stage); it waits for approval.
       if (msg.method === 'doc.file.begin') return reply(...(await docFileBeginRpc(ctx, shift, msg.params)));
+      // `aom maintenance vault-file`: DevOps under the maintenance permission puts a document at a fixed vault path.
+      if (msg.method === 'maintenance.vault_file.begin')
+        return reply(...(await maintenanceVaultFileBegin(ctx, shift, msg.params)));
       if (msg.method === 'card.attachments' || msg.method === 'card.attach.begin')
         return reply(...(await attachmentRpc(ctx, shift, msg.method, msg.params)));
       // Delivery recipes: `aom deploy run|trial|status`, `aom recipe save` (the CEO's verb, or DevOps in a recipe request).

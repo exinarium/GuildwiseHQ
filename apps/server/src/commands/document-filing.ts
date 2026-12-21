@@ -19,6 +19,7 @@ import { conflict, notFound, unprocessable } from '../errors.ts';
 import { cardMessage } from './common.ts';
 import { publishDocument, storeDocumentIn } from './documents.ts';
 import type { RpcReply } from './intake.ts';
+import { completeMaintenanceFile } from './maintenance-documents.ts';
 
 /** How long a filing ticket waits for the bytes. */
 const TICKET_MS = 10 * 60_000;
@@ -243,6 +244,8 @@ export async function completeDocumentUpload(
       await exec(tx, 'DELETE FROM document_uploads WHERE id=$1', [uploadId]);
       throw conflict('upload_expired', 'the upload ticket expired: run the command again');
     }
+    if (up.purpose === 'maintenance_file')
+      return completeMaintenanceFile(ctx, tx, up, bytes, checkFiledBytes);
     if (up.purpose === 'ceo_file') {
       // Ada's file: checked now, stored only when her file-doc action runs (now, or when the owner accepts it).
       checkFiledBytes(up, bytes);
@@ -258,6 +261,21 @@ export async function completeDocumentUpload(
     return fileAgentDocumentIn(ctx, tx, up, bytes);
   });
   if ('staged' in out) return out;
+  if ('result' in out) {
+    // the maintenance permission: written to the vault through the usual publish, preferably by this computer
+    if (out.result !== 'unchanged')
+      await publishDocument(ctx, out.id, { preferWorkstationId: workstationId }).catch((err) =>
+        ctx.log.warn({ err, docId: out.id }, 'document publish failed'),
+      );
+    return {
+      id: out.id,
+      title: out.title,
+      state: 'approved',
+      url: documentUrl(ctx, out.id),
+      cardRef: out.cardRef,
+      result: out.result,
+    };
+  }
   if ('adopted' in out) {
     await publishDocument(ctx, out.id).catch((err) =>
       ctx.log.warn({ err, docId: out.id }, 'document publish failed'),
