@@ -172,6 +172,8 @@ import {
 import {
   type HygieneContainers,
   type KeptContainer,
+  type MaintenanceSweep,
+  maintenanceContainerSweep,
   type RunEnvStates,
   requestContainers,
   scanContainers,
@@ -201,6 +203,15 @@ import {
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
+import {
+  ciRerunTarget,
+  ciRerunTargetText,
+  MAINTENANCE_CI_OFF,
+  MAINTENANCE_CONTAINERS_OFF,
+  MAINTENANCE_DEVOPS_ONLY,
+  maintenanceRemovalText,
+  maintenanceSweepLine,
+} from '../devops/maintenance-actions.ts';
 import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
@@ -268,6 +279,7 @@ import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } 
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
+import { getRefJournal } from '../git/ref-journal.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
   addPrepTaskWorktree,
@@ -321,8 +333,12 @@ import type { GraphService } from '../graph/service.ts';
 import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
+import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import { MAINTENANCE_WORDS, type MaintenanceKind } from '../policy/maintenance.ts';
+import { maintenanceActionEntry } from '../policy/maintenance-log.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import { preparePublication } from '../research/publish.ts';
@@ -423,7 +439,9 @@ import {
   mayEdit,
   type OriginReadFailure,
   ownerOf,
+  pinnedBranchTip,
   RollbackError,
+  repoCompareOpts,
   resetReadOnlyWorktree,
   runGuard,
   snapshotBranches,
@@ -431,6 +449,24 @@ import {
   uncommittedOutOfScope,
   workRefGuardInput,
 } from './guard.ts';
+import { Quarantine } from './quarantine.ts';
+import {
+  loadSnapshot,
+  type PendingItem,
+  PinError,
+  type PinnedRepo,
+  pinRepo,
+  pointerPending,
+  pointerProblem,
+  type RepoSnapshot,
+  RestoreError,
+  restoreRepo,
+  retryPending,
+  type StoredSnapshot,
+  samePin,
+  snapshotRepo,
+  storeSnapshot,
+} from './repo-snapshot.ts';
 import {
   copySuiteResults,
   excludedBlock,
@@ -442,6 +478,40 @@ import {
 } from './suite-results.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
+
+/** GWP-358: a resumed read-only shift whose start snapshot is gone or no longer fits its worktree (fail closed). */
+class RepoUnverifiable extends Error {
+  constructor(
+    readonly commonDir: string,
+    why: string,
+  ) {
+    super(`readonly_repo_unverifiable: ${why}`);
+  }
+}
+
+/** GWP-358: the card branches of worktrees where a committing shift ran (from, to; no `to` while it runs). */
+const committingWindows: { shiftId: string; branch: string; from: number; to?: number }[] = [];
+export const noteCommittingShift = (
+  shiftId: string,
+  branch: string,
+  ended = false,
+  now = Date.now(),
+): void => {
+  const w = committingWindows.find((x) => x.shiftId === shiftId);
+  if (w) {
+    if (ended) w.to = now;
+    return;
+  }
+  committingWindows.push({ shiftId, branch, from: now, ...(ended ? { to: now } : {}) });
+  if (committingWindows.length > 500) committingWindows.splice(0, 100);
+};
+/** Branches whose committing shift overlapped the time since `sinceMs` (not counting `except`). */
+export const committingBranchesSince = (sinceMs: number, except: string): Set<string> =>
+  new Set(
+    committingWindows
+      .filter((w) => w.shiftId !== except && (w.to === undefined || w.to >= sinceMs - 2000))
+      .map((w) => w.branch),
+  );
 /** GWP-159: the upper bound of a scratch clone's fetch (after the accept nothing else cuts off a hung clone). */
 export const SCRATCH_CLONE_TIMEOUT_MS = 20 * 60_000;
 type ReportResultMsg = ServerToRunnerOf<'shift.report.result'>;
@@ -540,6 +610,12 @@ export interface SupervisorDeps {
   dockerGate?: () => { upstream: string; instance: string; containerEgress: boolean } | null;
   /** GWP-183: DevOps requests held for a local yes here (hygiene leaves their containers alone). */
   heldRequestIds?: () => string[];
+  /** The maintenance permission check (re-reads the policy on every call). Absent: never allowed. */
+  maintenanceAllowed?: (orgId: string, kind: string) => boolean;
+  /** Why a maintenance action is refused (null: allowed). Absent: treated as refused. */
+  maintenanceRefusal?: (orgId: string, kind: string) => string | null;
+  /** Whether this pairing's server stores maintenance log entries (MAINTENANCE_FEATURE). */
+  serverTakesMaintenance?: () => boolean;
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
   dockerUnavailable?: () => string | null;
   /** Rework 1 (REVIEW S3): the deploy target hosts this computer deployed to (the outer box may reach them). */
@@ -583,7 +659,13 @@ export interface SupervisorDeps {
   /** The project graph (docs/design/project-graphs.md): `aom graph ...` and the "Graph context" section. Absent: none. */
   graph?: () => GraphService | undefined;
   /** `aom recipe save`: write a drafted delivery recipe into the project vault (docs/design/ceo-front-door.md 10). */
-  recipeSave?: (shiftId: string, params: Record<string, unknown>) => Promise<IpcRpcResponse>;
+  recipeSave?: (
+    shiftId: string,
+    params: Record<string, unknown>,
+    maintenance?: MaintenanceScope,
+  ) => Promise<IpcRpcResponse>;
+  /** The maintenance permission of this computer (grant check, DevOps log). Absent: counts as off. */
+  maintenance?: MaintenanceDeps;
   /** `aom deploy probe` (DevOps in a scan): the fixed read-only probe, answered on this workstation. */
   deployProbe?: (
     shiftId: string,
@@ -811,6 +893,10 @@ interface ActiveShift {
   /** lean team: the paths changed since the reviewed and tested commits (reported on shift.started). */
   verdictDiffs?: Awaited<ReturnType<typeof approvalDiff>>[];
   branchesAtStart: BranchSnapshot;
+  /** GWP-358: the stored start snapshot a resumed read-only shift keeps (from its persisted record). */
+  storedRepoAtStart?: StoredSnapshot;
+  /** GWP-358: the repository snapshot of a read-only shift (taken at the first start, kept with the shift's record). */
+  repoAtStart?: RepoSnapshot;
   /** The branches origin had at this shift's fetch (reported on shift.started so the server's branch list is fresh). */
   originBranches?: string[];
   stopReason?: StopReason | 'timeout' | 'idle';
@@ -990,6 +1076,8 @@ interface PersistedShift {
   originHeadWhy?: string;
   originReadError?: OriginReadFailure;
   dirtyAtStart?: DirtySnapshot;
+  /** GWP-358: a read-only shift's repository snapshot of its first start */
+  repoAtStart?: StoredSnapshot;
 }
 
 /**
@@ -1074,9 +1162,18 @@ export class ShiftSupervisor {
   /** The local test services each project declared at its latest shift start (doctor display only; never feeds settings). */
   private readonly testServicesSeen = new Map<string, TestServicesSeen>();
 
+  /** GWP-358: clones and worktrees whose restore after a read-only shift could not be proven. */
+  private readonly quarantine: Quarantine;
+  /** GWP-358: the snapshot each quarantined path failed to restore to (kept to retry at the next start). */
+  private readonly quarantinedSnapshots = new Map<
+    string,
+    { pin: PinnedRepo; shiftId: string; pending: PendingItem[] | undefined }
+  >();
+
   constructor(private readonly deps: SupervisorDeps) {
     this.log = deps.log ?? nullLogger;
     this.ledger = BranchLedger.forRoot(deps.paths.root, (m) => this.log.warn(m));
+    this.quarantine = Quarantine.forRoot(deps.paths.root);
     this.delegates = new DelegateRunner({
       adapters: deps.adapters,
       paths: deps.paths,
@@ -1100,6 +1197,18 @@ export class ShiftSupervisor {
     const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
     for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
     return active;
+  }
+
+  /** DevOps requests worked by a shift running here right now (NOT the held ones): the maintenance sweep never touches them. */
+  inUseRequestIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const a of this.active.values()) if (a.msg.devops?.requestId) ids.add(a.msg.devops.requestId);
+    return ids;
+  }
+
+  /** The shifts running here right now. */
+  runningShiftIds(): Set<string> {
+    return new Set([...this.active.values()].map((a) => a.msg.shiftId));
   }
 
   activeShifts(): Array<{ shiftId: string; cardId?: string; agentId: string; startedAt: string }> {
@@ -1207,6 +1316,7 @@ export class ShiftSupervisor {
       originHeadWhy?: string;
       originReadError?: OriginReadFailure;
       dirtyAtStart?: DirtySnapshot;
+      repoAtStart?: StoredSnapshot;
     },
     opts: {
       devopsMode?: DevopsMode;
@@ -1274,6 +1384,7 @@ export class ShiftSupervisor {
       ...(resume?.originHeadWhy ? { originHeadWhy: resume.originHeadWhy } : {}),
       ...(resume?.originReadError ? { originReadError: { ...resume.originReadError } } : {}),
       ...(resume?.dirtyAtStart ? { dirtyAtStart: { ...resume.dirtyAtStart } } : {}),
+      ...(resume?.repoAtStart ? { storedRepoAtStart: resume.repoAtStart } : {}),
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
       ...(opts.devopsMode ? { devopsMode: opts.devopsMode } : {}),
@@ -1392,6 +1503,7 @@ export class ShiftSupervisor {
             ...(rec.originHeadWhy ? { originHeadWhy: rec.originHeadWhy } : {}),
             ...(rec.originReadError ? { originReadError: rec.originReadError } : {}),
             ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
+            ...(rec.repoAtStart ? { repoAtStart: rec.repoAtStart } : {}),
           },
           devopsMode ? { devopsMode } : {},
         );
@@ -1529,6 +1641,7 @@ export class ShiftSupervisor {
         ...(s.originHeadWhy ? { originHeadWhy: s.originHeadWhy } : {}),
         ...(s.originReadError ? { originReadError: s.originReadError } : {}),
         ...(s.dirtyAtStart ? { dirtyAtStart: s.dirtyAtStart } : {}),
+        ...(s.repoAtStart ? { repoAtStart: storeSnapshot(s.repoAtStart) } : {}),
       };
       writeFileSync(`${file}.tmp`, JSON.stringify(rec), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
@@ -2089,6 +2202,12 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'repo_missing', `no local clone for ${msg.worktree.remoteUrlNormalized}`);
         return;
       }
+      // GWP-358: a clone whose restore after a read-only shift could not be proven is not used until a retry verifies it
+      const blocked = await this.quarantineBlock(repo.localPath);
+      if (blocked) {
+        this.reject(msg.shiftId, 'worktree_failed', blocked);
+        return;
+      }
       // An app pushes over https only: an ssh origin is refused now, before any commit is made as the bot.
       const sshRefusal =
         this.deps.shiftCredentials?.(msg.postAs).originRefusal(repo.remoteUrl ?? null) ?? null;
@@ -2225,6 +2344,7 @@ export class ShiftSupervisor {
       }
       cwd = s.worktree.path;
       s.releaseWorktree = holdWorktree(cwd, msg.shiftId);
+      if (msg.agent.permissions.mayCommit) noteCommittingShift(msg.shiftId, s.worktree.branchName);
       if (s.worktree.recoveredFrom) {
         const note = `the worktree was left on ${s.worktree.recoveredFrom} (a conflict attempt that did not finish); it was clean and had nothing of its own, so it was switched back to ${s.worktree.branchName}`;
         this.addProgress(s, 'status', note);
@@ -2242,6 +2362,55 @@ export class ShiftSupervisor {
           'status',
           `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
         );
+      }
+      // GWP-358 gap 4: a read-only shift's repository is pinned from the clone the runner owns before anything is read
+      // through the worktree's `.git`
+      if (isReadOnlyWorktreeRole(msg.agent.permissions)) {
+        try {
+          const pin = await pinRepo(cwd, repo.localPath);
+          if (s.resumed) {
+            // a resumed shift is compared with the snapshot of its first start, never a new one: what it changed
+            // before the runner restarted would otherwise be taken as the start (fail closed without one)
+            const stored = s.storedRepoAtStart;
+            if (!stored)
+              throw new RepoUnverifiable(pin.commonDir, 'the start snapshot of this resumed shift is gone');
+            let snap: RepoSnapshot;
+            try {
+              snap = loadSnapshot(stored);
+            } catch (e) {
+              throw new RepoUnverifiable(pin.commonDir, e instanceof Error ? e.message : String(e));
+            }
+            if (!samePin(snap.pin, pin))
+              throw new RepoUnverifiable(
+                pin.commonDir,
+                `the worktree now belongs to ${pin.commonDir}, not ${snap.pin.commonDir}`,
+              );
+            s.repoAtStart = snap;
+          } else s.repoAtStart = await snapshotRepo(pin, s.worktree.branchName);
+          this.quarantine.lift('worktree', cwd);
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err);
+          // what a resumed read-only shift changed before the restart cannot be told apart: the clone waits for a person
+          if (err instanceof RepoUnverifiable)
+            this.quarantine.add({
+              scope: 'clone',
+              path: err.commonDir,
+              shiftId: msg.shiftId,
+              cardRef: msg.brief.card.ref,
+              reason: why,
+            });
+          else if (err instanceof PinError)
+            this.quarantine.add({
+              scope: 'worktree',
+              path: cwd,
+              shiftId: msg.shiftId,
+              cardRef: msg.brief.card.ref,
+              reason: why,
+            });
+          s.releaseWorktree?.();
+          this.reject(msg.shiftId, 'worktree_failed', `the repository of ${cwd} could not be pinned: ${why}`);
+          return;
+        }
       }
       s.startSha = (await git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
       const approvedFrom = msg.prepare.approvalDiffFrom;
@@ -3065,7 +3234,29 @@ export class ShiftSupervisor {
           tip,
         ).catch(() => null));
       const target = accepted ? tip : s.startSha;
+      // GWP-358: the pointer, refs, config, hooks and info first (the worktree rollback below reads the real repository)
+      await this.restoreRepoAtEnd(s);
       const undone = await this.rollBack(s, target, 'read-only rollback');
+      if (s.repoAtStart) {
+        const pin = s.repoAtStart.pin;
+        const problem = pointerProblem(pin);
+        const now = await pinnedBranchTip({
+          repoAtStart: s.repoAtStart,
+          branchName: wt.branchName,
+        } as GuardInput);
+        if (problem)
+          await this.failRestore(
+            s,
+            `the worktree pointer is wrong after the rollback: ${problem}`,
+            pointerPending(s.repoAtStart),
+          );
+        else if (now !== undefined && now !== target)
+          await this.failRestore(
+            s,
+            `refs/heads/${wt.branchName} is at ${now.slice(0, 8) || 'nothing'} after the rollback, expected ${target.slice(0, 8)}`,
+            [{ kind: 'ref', name: `refs/heads/${wt.branchName}`, expected: target, bad: now || undefined }],
+          );
+      }
       if (undone)
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
     }
@@ -3090,6 +3281,8 @@ export class ShiftSupervisor {
     }
     // the branch is signed and recorded: the next shift of the card may start
     s.releaseCardBarrier?.();
+    if (s.worktree && msg.agent.permissions.mayCommit)
+      noteCommittingShift(msg.shiftId, s.worktree.branchName, true);
 
     // GWP-34: a re-check of a held request sends no `shift.ended`: the server keeps the held shift as it is
     if (s.recheckOnly) {
@@ -3548,6 +3741,12 @@ export class ShiftSupervisor {
             ok: false,
             error: `\`${req.method}\` is not available in a read-only scan`,
           } as IpcRpcResponse;
+        // The maintenance permission's verbs are answered by the runner, which checks the permission first (also in the
+        // box: the runner, not the session, decides what is removed or run). The scope query is the runner's own.
+        if (req.method === 'maintenance.containers') return this.maintenanceContainersRpc(s, req.params);
+        if (req.method === 'maintenance.ci_rerun') return this.maintenanceCiRerunRpc(s, req.params);
+        if (req.method === 'maintenance.container_scope')
+          return { ok: false, error: 'only the runner asks this' } as IpcRpcResponse;
         // quiet-approvals [B1]: inside the box only builder-equivalent verbs, beside T3's scan allowlist (fail closed)
         if (s.devopsMode === 'box') {
           if (!insideBoxRpc(req.method))
@@ -3662,10 +3861,12 @@ export class ShiftSupervisor {
             );
           return r;
         }
+        // `aom maintenance vault-file` (DevOps, under the maintenance permission of this computer)
+        if (req.method === 'maintenance.vault_file') return this.maintenanceVaultFile(s, req.params);
         // `aom recipe save` (DevOps): the workstation writes the drafted recipe into the project vault and reports its hash.
         if (req.method === 'recipe.save')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.recipeSave
-            ? this.deps.recipeSave(s.msg.shiftId, req.params)
+            ? this.recipeSave(s, req.params)
             : ({ ok: false, error: 'only the DevOps engineer saves a recipe' } as IpcRpcResponse);
         if (req.method === 'deploy.probe')
           return s.msg.kind === 'devops' && s.msg.agent.isDevops === true && this.deps.deployProbe
@@ -3827,6 +4028,47 @@ export class ShiftSupervisor {
           http,
         }),
       };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * `aom recipe save`: a `maintenance` the caller sent is dropped (an agent can talk to the socket itself); the delivery
+   * service gets the maintenance permission only when this computer has it on for the shift's organization.
+   */
+  private recipeSave(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const { maintenance: _ignored, ...clean } = params;
+    const orgId = s.msg.orgId;
+    const m = this.deps.maintenance;
+    const save = this.deps.recipeSave!;
+    if (orgId && m && m.refusal(orgId, 'delivery.file.write') === null)
+      return save(s.msg.shiftId, clean, maintenanceScope(m, orgId, 'delivery.file.write', s.msg.shiftId));
+    return save(s.msg.shiftId, clean);
+  }
+
+  /** `aom maintenance vault-file`: a document at a fixed path of this organization's project vault, under the grant. */
+  private async maintenanceVaultFile(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true)
+      return { ok: false, error: 'only the DevOps engineer uses the maintenance permission' };
+    const m = this.deps.maintenance;
+    const http = this.deps.http;
+    const orgId = s.msg.orgId;
+    const roots = [s.worktree?.path, s.sandbox?.scratch].filter((x): x is string => !!x);
+    // no permission wiring, no organization: off, with the same words
+    if (!m || !orgId || !http || !m.withVault) return { ok: false, error: MAINTENANCE_WORDS.refusedVault };
+    const withVault = m.withVault;
+    try {
+      return await maintenanceVaultFile(vaultFileRequest(params), {
+        scope: maintenanceScope(m, orgId, 'vault.document.write', s.msg.shiftId),
+        roots,
+        rpc: (method, p) => this.deps.rpc(s.msg.shiftId, method, p),
+        http,
+        withVault,
+      });
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -4263,6 +4505,159 @@ export class ShiftSupervisor {
     ];
   }
 
+  /** GWP-358: what the guard needs to compare a read-only shift's repository with its snapshot. */
+  private repoGuardInput(
+    s: ActiveShift,
+  ): Pick<
+    GuardInput,
+    'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow' | 'runnerConfigKeys'
+  > {
+    const snap = s.repoAtStart;
+    if (!snap) return {};
+    return {
+      repoAtStart: snap,
+      refJournal: () => getRefJournal()?.since(snap.takenAtMs) ?? [],
+      runnerConfigKeys: () => getRefJournal()?.configKeysSince(snap.takenAtMs) ?? new Set<string>(),
+      committingBranches: () => committingBranchesSince(snap.takenAtMs, s.msg.shiftId),
+      originNow: () => this.originNow(s),
+    };
+  }
+
+  /**
+   * GWP-358: why a shift may not start on this clone, or undefined. A quarantined clone gets one compare-and-swap retry of
+   * its restore (when this runner still holds the snapshot); verified, the quarantine is lifted.
+   */
+  private async quarantineBlock(clonePath: string): Promise<string | undefined> {
+    const rec = this.quarantine.list().find((r) => r.scope === 'clone' && this.sameClone(r.path, clonePath));
+    if (!rec) return undefined;
+    const kept = this.quarantinedSnapshots.get(rec.path);
+    if (kept?.pending) {
+      try {
+        // only the items the failed restore left wrong, each only while it is still at that wrong value
+        await retryPending(kept.pin, kept.pending);
+        this.quarantine.lift('clone', rec.path);
+        this.quarantinedSnapshots.delete(rec.path);
+        this.log.info(`quarantine of ${rec.path} lifted: the restore verified`);
+        return undefined;
+      } catch (err) {
+        return `the repository ${rec.path} is quarantined: ${rec.reason}; the retry failed: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+    return `the repository ${rec.path} is quarantined: ${rec.reason}; remove its record from quarantine.json after checking it`;
+  }
+
+  private sameClone(commonDir: string, clonePath: string): boolean {
+    return commonDir === clonePath || commonDir === join(clonePath, '.git');
+  }
+
+  /** A fresh read of origin's heads and tags (the owner's `git pull` is accepted when it lands exactly there). */
+  private async originNow(s: ActiveShift): Promise<Map<string, string> | null> {
+    const wt = s.worktree;
+    if (!wt || !(await hasRemote(wt.path))) return null;
+    try {
+      const clone = await cloneRootOf(wt.path);
+      if (!clone) return null;
+      const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
+      const a = auth ? await originAuth(wt.path, auth) : undefined;
+      return await withMergeRepo(clone, async (mr) => {
+        const heads = await originRefsIn(mr, 'all', a ?? undefined);
+        const out = new Map<string, string>();
+        for (const [b, sha] of heads.tips) if (sha) out.set(`refs/heads/${b}`, sha);
+        const tags = await gitIn(mr, [...(a?.args ?? []), 'ls-remote', '--tags', 'origin'], { env: a?.env });
+        if (tags.exitCode !== 0) return null;
+        for (const line of tags.stdout.split('\n')) {
+          const [sha, ref] = line.split('\t');
+          if (sha && ref && !ref.endsWith('^{}')) out.set(ref, sha);
+        }
+        return out;
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * GWP-358: puts the shared repository (refs, config, hooks, info) and the worktree pointer of a read-only shift back to
+   * its snapshot, pointer first. A restore that cannot be proven ends the shift with `readonly_rollback_failed` and
+   * quarantines the clone.
+   */
+  private async restoreRepoAtEnd(s: ActiveShift): Promise<void> {
+    const snap = s.repoAtStart;
+    const wt = s.worktree;
+    if (!snap || !wt) return;
+    const ref = s.msg.brief.card.ref;
+    try {
+      const undone = await restoreRepo(snap, wt.branchName, repoCompareOpts(this.repoGuardInput(s)));
+      if (undone.length === 0) return;
+      for (const c of undone) {
+        const v = { rule: c.rule, detail: c.detail };
+        if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
+          s.guardViolations.push(v);
+      }
+      const list = undone
+        .slice(0, 10)
+        .map((c) => c.detail)
+        .join('; ');
+      this.log.warn(
+        `${ref} shift ${s.msg.shiftId}: the runner put back what a read-only shift changed: ${list}`,
+      );
+      await this.submit(s, {
+        kind: 'comment',
+        note: `The runner put back what this ${s.msg.agent.roleKey} shift changed in the repository: ${list}. A read-only role may not change refs, git configuration, hooks or the worktree pointer. If a ref was moved by hand (for example a commit on main in the clone), run \`git update-ref <ref> <value>\` in ${snap.pin.commonDir} to put it back; the clone's index and files were not touched.`,
+      }).catch(() => undefined);
+    } catch (err) {
+      await this.failRestore(
+        s,
+        err instanceof Error ? err.message : String(err),
+        err instanceof RestoreError ? err.pending : undefined,
+      );
+    }
+  }
+
+  /**
+   * The shared failure path of a restore: `readonly_rollback_failed`, a card comment and a quarantine of the clone.
+   * `pending` is what was still wrong (the only items the retry at the next start may put back); undefined: the
+   * quarantine is lifted by hand only.
+   */
+  private async failRestore(s: ActiveShift, why: string, pending: PendingItem[] | undefined): Promise<void> {
+    const snap = s.repoAtStart;
+    const wt = s.worktree;
+    if (!snap || !wt) return;
+    const v = {
+      rule: 'readonly_rollback_failed',
+      detail: `the repository could not be restored after a read-only shift: ${why}`,
+    };
+    if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+    this.log.error(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}`);
+    this.quarantine.add({
+      scope: 'clone',
+      path: snap.pin.commonDir,
+      shiftId: s.msg.shiftId,
+      cardRef: s.msg.brief.card.ref,
+      reason: why,
+    });
+    // a second failure of the same shift (the re-check after the rollback) adds its items; one unknown set: by hand only
+    const prev = this.quarantinedSnapshots.get(snap.pin.commonDir);
+    const items =
+      prev && prev.shiftId === s.msg.shiftId
+        ? prev.pending && pending
+          ? [
+              ...prev.pending,
+              ...pending.filter((p) => !prev.pending?.some((q) => q.kind === p.kind && q.name === p.name)),
+            ]
+          : undefined
+        : pending;
+    this.quarantinedSnapshots.set(snap.pin.commonDir, {
+      pin: snap.pin,
+      shiftId: s.msg.shiftId,
+      pending: items,
+    });
+    await this.submit(s, {
+      kind: 'comment',
+      note: `The runner could not put the repository ${snap.pin.commonDir} back after this shift: ${why}. It is quarantined: no shift starts on it until the restore is verified.`,
+    }).catch(() => undefined);
+  }
+
   /** The guard's view of this shift: the role's scope plus what the project and the main-branch merges add. */
   private async guardInput(s: ActiveShift, worktree: string, startSha: string): Promise<GuardInput> {
     const { msg } = s;
@@ -4296,6 +4691,7 @@ export class ShiftSupervisor {
       ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
       ...(originTips.length ? { originTips } : {}),
       ...(s.originReadError ? { originReadError: s.originReadError } : {}),
+      ...this.repoGuardInput(s),
       onWarn: (m: string) => {
         this.log.warn(`${msg.brief.card.ref}: ${m}`);
         // review 9-1: the owner sees it on the card's activity too, not only in the runner log
@@ -4464,10 +4860,24 @@ export class ShiftSupervisor {
         signOff: (url: string) => signOffFor(msg.postAs, url),
         ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
       });
-      const containers = await this.hygieneContainers(msg.shiftId);
+      const routine = await this.hygieneContainers(msg.shiftId);
+      // the maintenance permission (grant on for this shift's organization): the leftover test containers too
+      let containers = routine;
+      let maintenanceLine = '';
+      const org = msg.orgId;
+      if (routine && !routine.skipped && org && this.maintenanceOn(org, 'test.container.cleanup')) {
+        const swept = await this.maintenanceSweep(msg.shiftId, org, false);
+        if (swept) {
+          containers = {
+            ...routine,
+            maintenance: { removed: swept.removed, ...(swept.refused ? { refused: swept.refused } : {}) },
+          };
+          maintenanceLine = `\n${maintenanceSweepLine(swept)}`;
+        }
+      }
       const withContainers = containers ? { ...run.report, containers } : run.report;
       summary = containers
-        ? `${run.summary}\nContainers: removed ${containers.removed.length}, ${containers.findings.length} listed on the Desk${containers.skipped ? ` (${containers.skipped})` : ''}.`
+        ? `${run.summary}\nContainers: removed ${containers.removed.length}, ${containers.findings.length} listed on the Desk${containers.skipped ? ` (${containers.skipped})` : ''}.${maintenanceLine}`
         : run.summary;
       report = {
         kind: 'outcome',
@@ -4546,6 +4956,169 @@ export class ShiftSupervisor {
         findings: [],
       };
     }
+  }
+
+  /** The maintenance permission for this organization and action, read again on every call (absent deps: off). */
+  private maintenanceOn(orgId: string, kind: MaintenanceKind): boolean {
+    try {
+      return this.deps.maintenanceAllowed?.(orgId, kind) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * One action done (or refused) under the maintenance permission: the workstation's local DevOps log, and the server's
+   * (workstation and organization view) when it stores maintenance entries. Never through `recordDevopsAudit`, which drops
+   * maintenance entries on purpose.
+   */
+  recordMaintenance(a: {
+    orgId: string;
+    kind: MaintenanceKind;
+    sessionRef: string;
+    decision: 'allowed' | 'refused';
+    command: string;
+  }): void {
+    const entry = maintenanceActionEntry({ ...a, command: redactCommand(a.command) });
+    try {
+      const file = join(this.deps.paths.logs, 'devops-audit.jsonl');
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    } catch {
+      // the server copy below is still sent
+    }
+    if (this.deps.serverTakesMaintenance?.() === true)
+      void this.deps.transport.send('devops.audit', { entries: [entry] });
+  }
+
+  /**
+   * The leftover test containers of one organization under the maintenance permission (`test.container.cleanup`). The
+   * caller checked the permission; the sweep asks again before each removal. Each removal goes into the DevOps log.
+   */
+  private async maintenanceSweep(shiftId: string, orgId: string, dryRun: boolean): Promise<MaintenanceSweep> {
+    const gate = this.deps.dockerGate?.();
+    if (!gate)
+      return {
+        removed: [],
+        kept: [],
+        refused: this.deps.dockerUnavailable?.() ?? 'Docker is not available on this computer',
+      };
+    const runEnvs = this.deps.runs?.hygieneRunEnvs(gate.instance);
+    const swept = await maintenanceContainerSweep(dockerApi(gate.upstream), {
+      instance: gate.instance,
+      now: Date.now,
+      log: this.log,
+      orgId,
+      inUseRequestIds: this.inUseRequestIds(),
+      runningShiftIds: this.runningShiftIds(),
+      runOwnedPorts: new Set(this.deps.runs?.ownedPorts() ?? []),
+      ...(runEnvs ? { runEnvs: { envOf: runEnvs.envOf, liveEnvIds: runEnvs.liveEnvIds } } : {}),
+      scope: async (requestIds, envIds) => {
+        const r = await this.deps.rpc(shiftId, 'maintenance.container_scope', { requestIds, envIds });
+        if (!r.ok) throw new Error(r.error ?? 'maintenance.container_scope failed');
+        const res = (r.result ?? {}) as { requests?: unknown; envs?: unknown };
+        const ids = (v: unknown) =>
+          Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+        return { requests: ids(res.requests), envs: ids(res.envs) };
+      },
+      allowed: () => this.maintenanceOn(orgId, 'test.container.cleanup'),
+      ...(dryRun ? { dryRun: true } : {}),
+    });
+    if (!dryRun)
+      for (const r of swept.removed)
+        this.recordMaintenance({
+          orgId,
+          kind: 'test.container.cleanup',
+          sessionRef: shiftId,
+          decision: 'allowed',
+          command: maintenanceRemovalText(r),
+        });
+    return swept;
+  }
+
+  /** `aom maintenance containers [--dry-run]` from a DevOps request shift. */
+  private async maintenanceContainersRpc(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
+    const org = s.msg.orgId;
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true || !org)
+      return { ok: false, error: MAINTENANCE_DEVOPS_ONLY };
+    const dryRun = params.dryRun === true;
+    if (!this.maintenanceOn(org, 'test.container.cleanup')) {
+      if (!dryRun)
+        this.recordMaintenance({
+          orgId: org,
+          kind: 'test.container.cleanup',
+          sessionRef: s.msg.shiftId,
+          decision: 'refused',
+          command: `remove leftover test containers: ${this.deps.maintenanceRefusal?.(org, 'test.container.cleanup') ?? 'the maintenance permission is off'}`,
+        });
+      return { ok: false, error: MAINTENANCE_CONTAINERS_OFF };
+    }
+    const swept = await this.maintenanceSweep(s.msg.shiftId, org, dryRun);
+    return {
+      ok: true,
+      result: {
+        message: maintenanceSweepLine(swept, dryRun),
+        removed: swept.removed.map((r) => ({
+          name: r.name,
+          image: r.image,
+          ageDays: r.ageDays,
+          ok: r.ok,
+          ...(r.error ? { error: r.error } : {}),
+        })),
+        kept: swept.kept.slice(0, 50),
+        ...(swept.refused ? { refused: swept.refused } : {}),
+        ...(dryRun ? { dryRun: true } : {}),
+      },
+    };
+  }
+
+  /**
+   * `aom maintenance ci-rerun` from a DevOps request shift: the permission first (off: refused, nothing sent), then the
+   * server re-runs the CI checks through its normal CI path. The server writes the request and the result to the DevOps
+   * log; the runner keeps its local line.
+   */
+  private async maintenanceCiRerunRpc(
+    s: ActiveShift,
+    params: Record<string, unknown>,
+  ): Promise<IpcRpcResponse> {
+    const org = s.msg.orgId;
+    if (s.msg.kind !== 'devops' || s.msg.agent.isDevops !== true || !org)
+      return { ok: false, error: MAINTENANCE_DEVOPS_ONLY };
+    const target = ciRerunTarget(params);
+    if ('error' in target) return { ok: false, error: target.error };
+    const what = `CI re-run of ${ciRerunTargetText(target)}`;
+    if (!this.maintenanceOn(org, 'ci.rerun')) {
+      this.recordMaintenance({
+        orgId: org,
+        kind: 'ci.rerun',
+        sessionRef: s.msg.shiftId,
+        decision: 'refused',
+        command: `${what}: ${this.deps.maintenanceRefusal?.(org, 'ci.rerun') ?? 'the maintenance permission is off'}`,
+      });
+      return { ok: false, error: MAINTENANCE_CI_OFF };
+    }
+    const { kind: _kind, ...rest } = target;
+    const r = await this.deps.rpc(s.msg.shiftId, 'maintenance.ci_rerun', { target: target.kind, ...rest });
+    const message = r.ok
+      ? String((r.result as { message?: unknown } | undefined)?.message ?? `${what}: requested`)
+      : `${what}: ${r.error ?? 'refused'}`;
+    // local line only: the server writes its own entry of the request (one record there)
+    const entry = maintenanceActionEntry({
+      orgId: org,
+      kind: 'ci.rerun',
+      sessionRef: s.msg.shiftId,
+      decision: r.ok ? 'allowed' : 'refused',
+      command: redactCommand(message),
+    });
+    try {
+      const file = join(this.deps.paths.logs, 'devops-audit.jsonl');
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    } catch {}
+    return r;
   }
 
   /**

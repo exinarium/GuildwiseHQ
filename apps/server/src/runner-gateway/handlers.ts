@@ -64,7 +64,7 @@ import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';
 import { applyForgeReposResult, applyGitReport, applyJiraReport } from '../commands/forges.ts';
 import { applyGraphResult, seedProjectGraphs } from '../commands/graph.ts';
-import { applyWorktreeSweepResult, runEnvStates } from '../commands/hygiene.ts';
+import { applyWorktreeSweepResult, maintenanceContainerScope, runEnvStates } from '../commands/hygiene.ts';
 import { intakeRpc } from '../commands/intake.ts';
 import {
   applyIntegrationCommandResult,
@@ -73,6 +73,7 @@ import {
 } from '../commands/integrations.ts';
 import { investigationRecordRpc } from '../commands/investigation.ts';
 import { applyLocalRepoCreateResult, applyRepoMoveResult } from '../commands/local-repo.ts';
+import { maintenanceVaultFileBegin } from '../commands/maintenance-documents.ts';
 import { applyMcpServersReport, mcpCallsIn, mergeMcpCalls } from '../commands/mcp-servers.ts';
 import { applyAppCommandResult, sendAppSync } from '../commands/org-apps.ts';
 import { applyOrgFolderResult, applyOrgFoldersReport } from '../commands/org-folders.ts';
@@ -175,6 +176,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { applyDeploySecretResult } from '../delivery/admin.ts';
 import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
+import { maintenanceCiRerun } from '../delivery/ci-maintenance.ts';
 import { applyCiRunProgress, applyCiRunResult } from '../delivery/ci-runs.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
@@ -2096,6 +2098,9 @@ export class RunnerHandlers {
         return reply(...(await platformTriageRpc(ctx, shift, msg.params)));
       // `aom doc file`: a shift that works a card files a document (any stage); it waits for approval.
       if (msg.method === 'doc.file.begin') return reply(...(await docFileBeginRpc(ctx, shift, msg.params)));
+      // `aom maintenance vault-file`: DevOps under the maintenance permission puts a document at a fixed vault path.
+      if (msg.method === 'maintenance.vault_file.begin')
+        return reply(...(await maintenanceVaultFileBegin(ctx, shift, msg.params)));
       if (msg.method === 'card.attachments' || msg.method === 'card.attach.begin')
         return reply(...(await attachmentRpc(ctx, shift, msg.method, msg.params)));
       // Delivery recipes: `aom deploy run|trial|status`, `aom recipe save` (the CEO's verb, or DevOps in a recipe request).
@@ -2147,6 +2152,18 @@ export class RunnerHandlers {
         if (shift.kind !== 'devops') return reply(false, undefined, 'only a DevOps shift asks this');
         return reply(true, await runEnvStates(ctx.pool, conn.workstationId, msg.params));
       }
+      // The maintenance permission: which test containers are the shift's organization's on this workstation, and a CI
+      // re-run of that organization (the runner checked the permission first).
+      if (msg.method === 'maintenance.container_scope') {
+        if (shift.kind !== 'devops' || !shift.org_id)
+          return reply(false, undefined, 'only a DevOps shift asks this');
+        return reply(
+          true,
+          await maintenanceContainerScope(ctx.pool, conn.workstationId, String(shift.org_id), msg.params),
+        );
+      }
+      if (msg.method === 'maintenance.ci_rerun')
+        return reply(...(await maintenanceCiRerun(ctx, conn.workstationId, shift, msg.params)));
       if (msg.method === 'devops.request')
         return reply(...(await this.devopsRequest(conn, shift, msg.params)));
       if (msg.method === 'outbound.draft') return reply(...(await outboundDraftRpc(ctx, shift, msg.params)));

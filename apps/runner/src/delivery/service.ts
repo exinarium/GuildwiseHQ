@@ -19,6 +19,8 @@ import {
   type IpcRpcResponse,
   isCiPath,
   isSafeVaultPath,
+  looksLikeSecret,
+  type MaintenanceResult,
   ownScriptLint,
   parseCiDefinition,
   parseRecipe,
@@ -35,6 +37,8 @@ import {
   type RecipeWriteResult,
 } from '@aom/shared';
 import { type Logger, nullLogger } from '../log.ts';
+import type { MaintenanceScope } from '../maintenance/deps.ts';
+import { MAINTENANCE_WORDS } from '../policy/maintenance.ts';
 import type { DeliveryFile } from '../vaults/delivery.ts';
 import {
   type Bundle,
@@ -454,7 +458,7 @@ export class DeliveryService {
   }
 
   /** Reads a scratch folder into files, refusing symlinks, secrets and oversize. */
-  private readScratch(dir: string): { files: DeliveryFile[] } | { error: string } {
+  private readScratch(dir: string, maintenance = false): { files: DeliveryFile[] } | { error: string } {
     if (!isAbsolute(dir)) return { error: '--dir must be an absolute path' };
     let root: string;
     try {
@@ -472,6 +476,10 @@ export class DeliveryService {
         const r = rel ? `${rel}/${name}` : name;
         if (isCiPath(r)) {
           problem = `${r}: CI checks are edited on the Environments page, not saved with the recipe`;
+          return;
+        }
+        if (maintenance && maintenanceNameProblem(name)) {
+          problem = `${r}: agent settings and secret files are never written into a vault`;
           return;
         }
         const st = lstatSync(p);
@@ -508,16 +516,72 @@ export class DeliveryService {
    * `aom recipe save --dir <scratch> --project KEY` from DevOps: the server names the project vault, the workstation writes
    * the files into `<folder>/delivery/` (a git vault: one commit, pushed), then reads the result back and reports its hash.
    */
-  async save(shiftId: string, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+  async save(
+    shiftId: string,
+    params: Record<string, unknown>,
+    maintenance?: MaintenanceScope,
+  ): Promise<IpcRpcResponse> {
+    if (!maintenance) return this.saveRecipe(shiftId, params);
+    const project = String(params.project ?? '')
+      .trim()
+      .toUpperCase();
+    const facts: { path: string; size?: number; files?: number; vaultCommit?: string } = {
+      path: 'delivery/',
+    };
+    const r = await this.saveRecipe(shiftId, params, maintenance, facts);
+    const result: MaintenanceResult = !r.ok
+      ? facts.size === undefined
+        ? 'refused'
+        : 'failed'
+      : (r.result as { paused?: boolean }).paused
+        ? 'paused'
+        : (r.result as { committed?: boolean }).committed === false
+          ? 'unchanged'
+          : 'written';
+    if (project)
+      maintenance.log(
+        `Maintenance permission: delivery files of ${project} (${facts.path}${
+          facts.files !== undefined ? `, ${facts.files} files, ${facts.size ?? 0} bytes` : ''
+        }): ${result}${!r.ok ? ` (${r.error})` : ''}`,
+        {
+          action: 'delivery.file.write',
+          target: `delivery ${project}`.slice(0, 200),
+          path: facts.path.slice(0, 400),
+          ...(facts.size !== undefined ? { size: facts.size } : {}),
+          ...(facts.files !== undefined ? { files: facts.files } : {}),
+          result,
+          ...(facts.vaultCommit ? { vaultCommit: facts.vaultCommit.slice(0, 64) } : {}),
+        },
+      );
+    return r;
+  }
+
+  private async saveRecipe(
+    shiftId: string,
+    params: Record<string, unknown>,
+    maintenance?: MaintenanceScope,
+    facts?: { path: string; size?: number; files?: number; vaultCommit?: string },
+  ): Promise<IpcRpcResponse> {
     const project = String(params.project ?? '').trim();
     const dir = String(params.dir ?? '').trim();
     if (!project || !dir)
       return { ok: false, error: 'usage: aom recipe save --dir <scratch folder> --project KEY' };
-    const begin = await this.deps.rpc(shiftId, 'recipe.save', { phase: 'begin', project });
+    const flag = maintenance ? { maintenance: true } : {};
+    const begin = await this.deps.rpc(shiftId, 'recipe.save', { phase: 'begin', project, ...flag });
     if (!begin.ok) return begin;
     const info = begin.result as { vault: { vaultId: string; storage: 'git' | 'local'; folder: string } };
-    const read = this.readScratch(dir);
+    if (facts) facts.path = `${info.vault.folder}/${DELIVERY_DIR}/`;
+    const read = this.readScratch(dir, !!maintenance);
     if ('error' in read) return { ok: false, error: read.error };
+    if (maintenance) {
+      // switching the permission off stops the write before anything is saved
+      const refused = maintenance.refusal();
+      if (refused) return { ok: false, error: `${MAINTENANCE_WORDS.refusedDelivery} (${refused})` };
+    }
+    if (facts) {
+      facts.files = read.files.length;
+      facts.size = read.files.reduce((n, f) => n + f.content.length, 0);
+    }
     let saved: Awaited<ReturnType<DeliveryVaults['saveDelivery']>>;
     try {
       saved = await this.deps.vaults.saveDelivery({
@@ -541,7 +605,8 @@ export class DeliveryService {
       vault: info.vault,
       ...(saved.commit ? { commit: saved.commit } : {}),
     } as RecipeInspectPayload);
-    const done = await this.deps.rpc(shiftId, 'recipe.save', { phase: 'done', project, inspected });
+    if (facts && saved.commit) facts.vaultCommit = saved.commit;
+    const done = await this.deps.rpc(shiftId, 'recipe.save', { phase: 'done', project, inspected, ...flag });
     if (!done.ok) return done;
     return {
       ok: true,
@@ -550,6 +615,7 @@ export class DeliveryService {
         committed: saved.committed,
         pushed: saved.pushed,
         vaultCommit: saved.commit,
+        ...(maintenance ? { paused: saved.paused === true } : {}),
         message: saved.paused
           ? 'Saved in the vault clone, but syncing is paused by a conflict: the recipe is not pushed yet.'
           : 'Saved into the project vault. The Owner approves this exact version with a button.',
@@ -574,4 +640,10 @@ export function recipeFileTexts(bundle: Bundle): RecipeFileText[] {
     total += text.length;
     return { ...base, content: text };
   });
+}
+
+/** Under the maintenance permission a recipe never carries agent settings or a secret-like file. */
+function maintenanceNameProblem(name: string): boolean {
+  const n = name.toLowerCase();
+  return n === '.claude' || n === '.mcp.json' || /^\.env/.test(n) || looksLikeSecret(name);
 }

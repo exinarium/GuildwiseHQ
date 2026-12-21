@@ -5,7 +5,14 @@ import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, appRepos, tripwireMessage } from '../forge/app-repos.ts';
 import { redactSecrets } from '../redact.ts';
 import { clearLockStub } from './config-lock.ts';
-import { GIT_HARDEN_ENV, gitlinkExcludes, gitPointerProblem, hardenedGitArgs } from './harden.ts';
+import {
+  GIT_HARDEN_ENV,
+  gitlinkExcludes,
+  gitPointerProblem,
+  hardenedGitArgs,
+  runnerGitArgs,
+} from './harden.ts';
+import { getRefJournal, REF_JOURNAL_DIR_ENV } from './ref-journal.ts';
 
 export interface GitResult {
   stdout: string;
@@ -30,6 +37,8 @@ export interface GitOptions {
   timeoutMs?: number;
   /** Keep stdout byte-exact: the final newline is not stripped (file contents read with `git show`). */
   keepFinalNewline?: boolean;
+  /** Text for git's standard input (`update-ref --stdin`); absent: no input. */
+  input?: string;
 }
 
 /** git lost a race for a lock file (two operations in one clone at once); it did nothing and can simply be run again. */
@@ -209,16 +218,19 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
   const tripped = await pushTripwire(cwd, args, opts.env);
   if (tripped) return { stdout: '', stderr: tripped, exitCode: 128 };
   for (let attempt = 0; ; attempt++) {
-    const r = await execa('git', hardenedGitArgs(args), {
+    const journal = getRefJournal();
+    const r = await execa('git', runnerGitArgs(args, journal?.hooksDir ?? null), {
       cwd,
       reject: false,
-      stdin: 'ignore',
-      env: { ...GIT_HARDEN_ENV, ...opts.env },
+      ...(opts.input !== undefined ? { input: opts.input } : { stdin: 'ignore' as const }),
+      env: { ...GIT_HARDEN_ENV, ...(journal ? { [REF_JOURNAL_DIR_ENV]: journal.dir } : {}), ...opts.env },
       extendEnv: true,
       stripFinalNewline: !opts.keepFinalNewline,
       ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
     });
     const res = { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? ''), exitCode: r.exitCode ?? 1 };
+    // GWP-358: the runner's own config writes are not a read-only shift's
+    if (res.exitCode === 0) journal?.noteConfigWrite(args);
     if (afterHook) await afterHook(args, cwd, res);
     const delay = lockRetry.delaysMs[attempt];
     // A sandbox's empty read-only config.lock stub (never a real lock) is removed; the command then runs again.

@@ -54,6 +54,8 @@ const parseTags = (s: string): string[] => [
 ];
 
 function SourceLabel({ item }: { item: BacklogItemDto }) {
+  if (item.source.kind === 'owner' && item.source.operatorName)
+    return <span data-testid="backlog-source">{item.source.operatorName}</span>;
   if (item.source.kind === 'owner') return <span>You</span>;
   return (
     <span data-testid="backlog-source">

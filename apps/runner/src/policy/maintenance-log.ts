@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { type DevopsAuditEntry, MAINTENANCE_FEATURE } from '@aom/shared';
+import { type DevopsAuditEntry, MAINTENANCE_FEATURE, type MaintenanceAction } from '@aom/shared';
 import { auditFile } from '../window/audit.ts';
-import { maintenanceLogText, maintenanceOnFor } from './maintenance.ts';
+import { type MaintenanceKind, maintenanceLogText, maintenanceOnFor } from './maintenance.ts';
 import type { Policy } from './schema.ts';
 
 /**
@@ -114,6 +114,29 @@ export function pendingMaintenanceLog(
   return { entries, commit };
 }
 
+/**
+ * One action done (or refused) under the maintenance permission, as the DevOps log entry (the local log line and the
+ * server's `devops.audit` entry). Built by the runner only, from names, ids and results: never a secret.
+ */
+export function maintenanceActionEntry(a: {
+  orgId: string;
+  kind: MaintenanceKind;
+  sessionRef: string;
+  decision: 'allowed' | 'refused';
+  command: string;
+  at?: string;
+}): DevopsAuditEntry {
+  return {
+    at: a.at ?? new Date().toISOString(),
+    sessionRef: a.sessionRef.slice(0, 80),
+    kind: 'maintenance',
+    orgId: a.orgId.toLowerCase(),
+    decision: a.decision,
+    rule: `maintenance:${a.kind}`,
+    command: a.command.slice(0, 2000),
+  };
+}
+
 /** The `safety.state` field: the permission per organization this pairing offers (display only). */
 export function maintenanceState(policy: Policy, offeredOrgs: Iterable<string>): Record<string, boolean> {
   const out: Record<string, boolean> = {};
@@ -138,4 +161,51 @@ export function withMaintenanceState<T extends object>(
   return serverTakesMaintenance(features)
     ? { ...base, maintenance: maintenanceState(policy, offeredOrgs) }
     : base;
+}
+
+/** What a maintenance action logs (the runner fills in time, kind and decision). */
+export interface MaintenanceActionInput {
+  orgId: string;
+  sessionRef: string;
+  shiftKind?: 'devops' | 'release_prep';
+  /** `maintenance:<kind>`. */
+  rule: string;
+  /** One readable line: what was done, where, and its result. */
+  command: string;
+  maintenance: MaintenanceAction;
+}
+
+/**
+ * Logs one action done (or refused) under the maintenance permission: a line in the workstation's DevOps audit log and,
+ * for a server that takes maintenance entries (`send` given), the same entry to the server. Runner code only: the guard
+ * hook's entries of kind `maintenance` are dropped by `recordDevopsAudit`.
+ */
+export function recordMaintenanceAction(
+  input: MaintenanceActionInput,
+  opts: {
+    logFile: string;
+    send: ((entries: DevopsAuditEntry[]) => void) | null;
+    redact: (command: string) => string;
+    now?: () => Date;
+  },
+): DevopsAuditEntry {
+  const entry: DevopsAuditEntry = {
+    at: (opts.now?.() ?? new Date()).toISOString(),
+    sessionRef: input.sessionRef.slice(0, 100),
+    kind: 'maintenance',
+    orgId: input.orgId.toLowerCase(),
+    ...(input.shiftKind ? { shiftKind: input.shiftKind } : {}),
+    decision: input.maintenance.result === 'refused' ? 'refused' : 'allowed',
+    rule: input.rule.slice(0, 80),
+    command: opts.redact(input.command).slice(0, 2000),
+    maintenance: input.maintenance,
+  };
+  try {
+    mkdirSync(dirname(opts.logFile), { recursive: true });
+    appendFileSync(opts.logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  } catch {
+    // the server copy below is still sent
+  }
+  opts.send?.([entry]);
+  return entry;
 }

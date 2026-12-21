@@ -333,7 +333,7 @@ async function tellOwnerTimedOutTwice(
   const prReviewId = pr.id as string;
   const owner = await one(
     tx,
-    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' ORDER BY (status='active') DESC LIMIT 1`,
+    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') ORDER BY (status='active') DESC LIMIT 1`,
     [projectId],
   );
   if (!owner) {

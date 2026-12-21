@@ -251,6 +251,7 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
+import { redactCommand } from './devops/guard.ts';
 import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
@@ -317,6 +318,7 @@ import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
 import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
 import { readReleaseFacts } from './git/release-facts.ts';
@@ -348,6 +350,7 @@ import { type InstallResult, installRuntime } from './integrations/runtime-insta
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
+import type { MaintenanceDeps } from './maintenance/deps.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,
@@ -385,9 +388,11 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import { maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
   pendingMaintenanceLog,
+  recordMaintenanceAction,
   serverTakesMaintenance,
   withMaintenanceState,
 } from './policy/maintenance-log.ts';
@@ -945,6 +950,8 @@ export class Runner {
     // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
     setBranchMoves(BranchMoves.forRoot(this.paths.root));
     setBranchMoveRecorder(recordBranchMove);
+    // GWP-358: the runner's own ref changes are journaled (git's reference-transaction hook, runner git only)
+    setRefJournal(RefJournal.forRoot(this.paths.root));
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??
@@ -1401,6 +1408,13 @@ export class Runner {
           .filter((r) => r.kind === 'devops.task')
           .map((r) => (r.replay.body as { devops?: { requestId?: string } } | undefined)?.devops?.requestId)
           .filter((x): x is string => typeof x === 'string'),
+      // the maintenance permission: read from the policy on every call (switching off is seen by the next check)
+      maintenanceAllowed: (orgId, kind) => this.authority.maintenanceAllowed?.(orgId, kind) === true,
+      maintenanceRefusal: (orgId, kind) =>
+        this.authority.maintenanceRefusal
+          ? this.authority.maintenanceRefusal(orgId, kind)
+          : 'the maintenance permission is off for this organization on this computer',
+      serverTakesMaintenance: () => serverTakesMaintenance(this.serverFeatures),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {
@@ -1429,7 +1443,8 @@ export class Runner {
       findRepo: (norm) => this.findRepo(norm),
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
-      recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
+      recipeSave: (shiftId, params, maintenance) => this.delivery.save(shiftId, params, maintenance),
+      maintenance: this.maintenanceDeps(),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
       // the pinned-key list (trust/) is never written by a shift: only the owner changes it
       writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
@@ -5662,6 +5677,28 @@ export class Runner {
     } catch {
       return new Set();
     }
+  }
+
+  /**
+   * The maintenance permission for actions taken under it: the check reads the policy afresh on every call (switching
+   * off stops the very next step), and each action is logged in the workstation's DevOps log and, for a server that
+   * stores maintenance entries, sent to it.
+   */
+  private maintenanceDeps(): MaintenanceDeps {
+    return {
+      refusal: (orgId, kind) =>
+        maintenanceRefusal(new PolicyStore(this.opts.policyDir ?? policyDir()), orgId, kind),
+      log: (entry) => {
+        recordMaintenanceAction(entry, {
+          logFile: join(this.paths.logs, 'devops-audit.jsonl'),
+          send: serverTakesMaintenance(this.serverFeatures)
+            ? (entries) => this.client.send('devops.audit', { entries })
+            : null,
+          redact: redactCommand,
+        });
+      },
+      withVault: (vaultId, fn) => (this.vaults.vault(vaultId) ? this.vaults.exclusive(vaultId, fn) : null),
+    };
   }
 
   /**

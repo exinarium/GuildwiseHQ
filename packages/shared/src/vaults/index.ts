@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { ATTACHMENT_KINDS } from '../attachments/index.ts';
 import { VaultEventKind, VaultStorage } from '../events/vault.ts';
+import { looksLikeSecret } from '../hygiene/secrets.ts';
 import { slugify } from '../ids.ts';
 
 /**
@@ -150,6 +152,29 @@ export function isSafeVaultPath(path: string): boolean {
   if (!path || path.startsWith('/') || path.includes('\\') || /^[a-zA-Z]:/.test(path)) return false;
   const parts = path.split('/');
   return parts.every((p) => p !== '' && p !== '.' && p !== '..' && p.toLowerCase() !== '.git');
+}
+
+/**
+ * A vault path the maintenance permission may write a document to, or why it may not. Only inside
+ * `<projectFolder>/docs/`, never into agent settings, delivery or trust folders, never a secret-like file, and only a
+ * document type. Symlinks are checked against the clone on the computer that writes.
+ */
+export function maintenanceDocTargetProblem(path: string, projectFolder: string): string | null {
+  const refuse = (why: string) => `refusing the path ${path}: ${why}`;
+  if (!isSafeVaultPath(path)) return refuse('only a plain path inside the vault is allowed');
+  const folder = projectFolder.replace(/^\/+|\/+$/g, '');
+  if (!folder || !isSafeVaultPath(folder) || !path.startsWith(`${folder}/docs/`))
+    return refuse(`documents go inside ${folder}/docs/`);
+  const parts = path.split('/');
+  const name = parts[parts.length - 1] ?? '';
+  if (parts.some((p) => ['.claude', 'delivery', 'trust'].includes(p.toLowerCase())))
+    return refuse('agent settings, delivery and trust folders are never written this way');
+  if (name.toLowerCase() === '.mcp.json' || /^\.env/i.test(name) || looksLikeSecret(name))
+    return refuse('agent settings and secret files are never written into a vault');
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  if (!ext || !Object.hasOwn(ATTACHMENT_KINDS, ext)) return refuse('this is not a document type');
+  return null;
 }
 
 /** `projects/<folder>`: `projects.vault_folder` or the lowercase project key. */
