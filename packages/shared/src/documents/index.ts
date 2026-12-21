@@ -285,7 +285,7 @@ export const DocumentDtoSchema = z.object({
   /** Present only for an uploaded file. */
   file: DocumentFileDtoSchema.optional(),
   /** The fields below are present only when set: an authored or uploaded document's response is what it always was. */
-  origin: z.enum(['agent', 'adopted']).optional(),
+  origin: z.enum(['agent', 'adopted', 'maintenance']).optional(),
   filedBy: z
     .object({
       kind: z.literal('agent'),
@@ -347,6 +347,8 @@ export const DocFiledDtoSchema = z.object({
   url: z.string(),
   cardRef: z.string(),
   existing: z.boolean().optional(),
+  /** A document written under the maintenance permission: created, updated (new version), or the same file already there. */
+  result: z.enum(['created', 'updated', 'unchanged']).optional(),
 });
 export type DocFiledDto = z.infer<typeof DocFiledDtoSchema>;
 
