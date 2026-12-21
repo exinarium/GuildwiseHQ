@@ -10,6 +10,7 @@ import { expirePackRequests } from '../commands/pack-hire.ts';
 import { releaseClaimEvents } from '../commands/shifts.ts';
 import { expireWorkstationHolds } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
+import { sweepIdempotency } from '../api-keys/idempotency.ts';
 import { rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { endReleasePrepShift } from '../release/docs-prep-tasks.ts';
@@ -54,6 +55,9 @@ export class Reaper {
         this.lastInboxPrune = t;
         await pruneRunnerInbox(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'runner inbox prune failed'),
+        );
+        await sweepIdempotency(this.ctx).catch((err) =>
+          this.ctx.log.error({ err }, 'idempotency sweep failed'),
         );
         await pruneRelayRequests(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'relay requests prune failed'),

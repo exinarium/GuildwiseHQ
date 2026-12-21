@@ -72,6 +72,7 @@ import { Notifier } from './eventstore/notifier.ts';
 import { PgEventStore } from './eventstore/pg-event-store.ts';
 import { ConcurrencyError } from './eventstore/types.ts';
 import { createExtensionHost, type ServerExtension } from './extension.ts';
+import { guardApiV1Writes } from './routes/public-api-guard.ts';
 import { registerHrHook } from './hr/hr.ts';
 import { journeyHookRoutes } from './journeys/hooks/route.ts';
 import { createMailer, type Mailer, type MailTransport } from './mail/mailer.ts';
@@ -579,6 +580,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     done(null, body),
   );
 
+  // Before any route plugin: every /api/v1 write must come through registerWrite (or a frozen allow-list).
+  guardApiV1Writes(app);
   await app.register(cookie);
   if (config.rateLimit) await app.register(rateLimit, { global: false, hook: 'preHandler' });
 
