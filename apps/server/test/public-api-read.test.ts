@@ -295,6 +295,88 @@ describe('public API reads: desk, backlog, delivery, Ada', () => {
     });
   });
 
+  it('keeps Desk history to the key projects, walks it and shows the real keyMayAct facts', async () => {
+    const mk = async (cardId: string, title: string, status: string, data: unknown) => {
+      await q(`UPDATE cards SET decision_policy='any_manager' WHERE id=$1`, [cardId]);
+      const r = await q(
+        `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, status, title, data, answered_at, created_at, updated_at)
+         SELECT gen_random_uuid(), org_id, project_id, id, 'question', $3, $2, $4::jsonb, CASE WHEN $3='open' THEN NULL ELSE now() END, now(), now()
+         FROM cards WHERE id=$1 RETURNING id`,
+        [cardId, title, status, JSON.stringify(data)],
+      );
+      return r[0]?.id as string;
+    };
+    const ownIds: string[] = [];
+    for (let i = 0; i < 3; i++)
+      ownIds.push(await mk((await a.card({ title: `Hist ${i}` })).id, `Own ${i}`, 'dismissed', {}));
+    const foreignCard = (
+      await ok<any>(
+        a.t.req('POST', '/api/cards', {
+          cookie: a.owner.cookie,
+          body: {
+            projectId: secondProject,
+            title: 'Two card',
+            cardType: 'feature',
+            fields: fullFields(),
+            completionAction: 'merge',
+            specify: true,
+          },
+        }),
+        201,
+      )
+    ).card;
+    const foreign = await mk(foreignCard.id, 'Other project', 'dismissed', {});
+
+    // A key limited to project A whose operator can nevertheless see project TWO (a stale membership).
+    const limited = await key(a, ['desk:read'], [a.projectId]);
+    await q(
+      `INSERT INTO project_members (project_id, user_id, role, status, joined_at)
+       SELECT $1, operator_user_id, 'manager', 'active', now() FROM org_api_keys ORDER BY created_at DESC LIMIT 1`,
+      [secondProject],
+    );
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 8; i++) {
+      const r: any = await get(limited, `/api/v1/desk/history?limit=2${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(r.status).toBe(200);
+      expect(r.body.data.length).toBeLessThanOrEqual(2);
+      seen.push(...r.body.data.map((e: any) => e.id));
+      cursor = r.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).not.toContain(foreign);
+    expect(new Set(seen).size).toBe(seen.length);
+    for (const id of ownIds) expect(seen).toContain(id);
+    const wide = await get(all, '/api/v1/desk/history?limit=200');
+    expect(wide.body.data.map((e: any) => e.id)).toContain(foreign);
+    expect((await get(limited, '/api/v1/desk/history?cursor=garbage')).body.error.code).toBe('invalid_cursor');
+    expect((await get(limited, `/api/v1/desk/history?projectId=${secondProject}`)).status).toBe(404);
+
+    const answerKey = await key(a, ['desk:read', 'desk:answer:all'], [a.projectId]);
+    const plain = await mk((await a.card({ title: 'Plain open' })).id, 'Plain open', 'open', {});
+    const decided = await mk((await a.card({ title: 'CEO open' })).id, 'CEO open', 'open', {
+      ceoDecision: { class: 'x' },
+    });
+    const list = await get(answerKey, '/api/v1/desk?limit=200');
+    const byId = new Map(list.body.data.map((d: any) => [d.id, d]));
+    expect((byId.get(plain) as any).keyMayAct).toBe(true);
+    expect((byId.get(decided) as any).keyMayAct).toBe(false);
+    expect((await get(answerKey, `/api/v1/desk/${decided}`)).body.keyMayAct).toBe(false);
+    // Desk list paging: no repeats, and another organization's items never appear
+    const pages: string[] = [];
+    let c: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const r: any = await get(answerKey, `/api/v1/desk?limit=1${c ? `&cursor=${c}` : ''}`);
+      pages.push(...r.body.data.map((d: any) => d.id));
+      c = r.body.nextCursor;
+      if (!c) break;
+    }
+    expect(new Set(pages).size).toBe(pages.length);
+    expect(pages).toContain(plain);
+    expect(pages).toContain(decided);
+    expect((await get(narrow, `/api/v1/desk/${foreign}`)).body.error.code).toBe('desk_item_not_found');
+  });
+
   it('walks CI runs with equal timestamps exactly once and never shows logs, commands or secrets', async () => {
     const at = new Date('2026-01-01T00:00:00Z');
     const jobs = [
