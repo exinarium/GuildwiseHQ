@@ -67,16 +67,15 @@ async function claim(ctx: Ctx, slots: number): Promise<string[]> {
   const now = ctx.clock.now();
   const r = await rows(
     ctx.pool,
-    `UPDATE api_webhook_deliveries SET leased_until=$2
-      WHERE id IN (
-        SELECT id FROM (
-          SELECT DISTINCT ON (d.webhook_id) d.id FROM api_webhook_deliveries d JOIN api_webhooks w ON w.id=d.webhook_id
-           WHERE d.status='pending' AND d.next_attempt_at <= $1 AND (d.leased_until IS NULL OR d.leased_until < $1)
-             AND w.status='active'
-             AND NOT EXISTS (SELECT 1 FROM api_webhook_deliveries o WHERE o.webhook_id=d.webhook_id AND o.id<>d.id AND o.leased_until >= $1)
-           ORDER BY d.webhook_id, d.seq NULLS FIRST, d.created_at
-           FOR UPDATE OF d SKIP LOCKED) x LIMIT $3)
-      RETURNING id`,
+    `WITH cand AS (
+        SELECT DISTINCT ON (d.webhook_id) d.id FROM api_webhook_deliveries d JOIN api_webhooks w ON w.id=d.webhook_id
+         WHERE d.status='pending' AND d.next_attempt_at <= $1 AND (d.leased_until IS NULL OR d.leased_until < $1)
+           AND w.status='active'
+           AND NOT EXISTS (SELECT 1 FROM api_webhook_deliveries o WHERE o.webhook_id=d.webhook_id AND o.id<>d.id AND o.leased_until >= $1)
+         ORDER BY d.webhook_id, d.seq NULLS FIRST, d.created_at),
+      locked AS (
+        SELECT d.id FROM api_webhook_deliveries d WHERE d.id IN (SELECT id FROM cand LIMIT $3) FOR UPDATE SKIP LOCKED)
+     UPDATE api_webhook_deliveries SET leased_until=$2 WHERE id IN (SELECT id FROM locked) RETURNING id`,
     [now, new Date(now.getTime() + LEASE_MS), slots],
   );
   return r.map((x) => x.id as string);
