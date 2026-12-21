@@ -23,7 +23,14 @@ import { cardOutput, deliverOutputOf, sampleOutput } from './schedule-output.ts'
 const TIMEOUT_MS = 10_000;
 
 export { assertWebhookUrl, isPrivateAddress, signWebhook } from '../webhooks/outbound-http.ts';
-import { type AttemptResult, assertResolvesPublic, assertWebhookUrl, signWebhook } from '../webhooks/outbound-http.ts';
+
+import {
+  type AttemptResult,
+  assertResolvesPublic,
+  assertWebhookUrl,
+  signWebhook,
+} from '../webhooks/outbound-http.ts';
+
 export type { AttemptResult };
 
 async function postWebhook(

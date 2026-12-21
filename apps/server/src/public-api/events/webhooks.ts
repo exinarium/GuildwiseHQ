@@ -51,7 +51,8 @@ export function webhookDto(r: Row, keyName: string | null): WebhookSubscriptionD
     status: r.status,
     disabledReason: r.disabled_reason ?? null,
     secretSet: true,
-    previousSecretValidUntil: r.previous_until && new Date(r.previous_until) > new Date() ? iso(r.previous_until) : null,
+    previousSecretValidUntil:
+      r.previous_until && new Date(r.previous_until) > new Date() ? iso(r.previous_until) : null,
     lastSuccessAt: iso(r.last_success_at),
     consecutiveFailures: r.consecutive_failures,
     createdAt: iso(r.created_at) as string,
@@ -91,9 +92,14 @@ function checkAgainstKey(k: Row, types: readonly string[], projectIds: readonly 
   for (const [family, scope] of Object.entries(PUBLIC_EVENT_FAMILIES)) {
     const wanted = types.some((t) => t === `${family}.*` || t.startsWith(`${family}.`));
     if (wanted && !have.has(scope))
-      throw new HttpError(403, 'insufficient_scope', `the key lacks the scope ${scope} for ${family} events`, {
-        required: scope,
-      });
+      throw new HttpError(
+        403,
+        'insufficient_scope',
+        `the key lacks the scope ${scope} for ${family} events`,
+        {
+          required: scope,
+        },
+      );
   }
   for (const p of projectIds)
     if (!(k.project_ids as string[]).includes(p)) throw notFound('project not found', 'project_not_found');
@@ -103,7 +109,8 @@ async function keyRow(ctx: Ctx, orgId: string, keyId: string): Promise<Row> {
   const k = await one(ctx.pool, 'SELECT * FROM org_api_keys WHERE id=$1 AND org_id=$2', [keyId, orgId]);
   if (!k) throw notFound('key not found', 'key_not_found');
   const now = ctx.clock.now();
-  if (k.revoked_at || new Date(k.expires_at) <= now) throw badRequest('key_not_active', 'the key is not active');
+  if (k.revoked_at || new Date(k.expires_at) <= now)
+    throw badRequest('key_not_active', 'the key is not active');
   if (!effectiveScopes(k.scopes).has('events:subscribe'))
     throw new HttpError(403, 'insufficient_scope', 'the key lacks the scope events:subscribe', {
       required: 'events:subscribe',
@@ -123,7 +130,9 @@ export async function createWebhook(
   const types = [...new Set(req.types)];
   const projectIds = [...new Set(req.projectIds ?? [])];
   checkAgainstKey(k, types, projectIds);
-  const count = Number((await one(ctx.pool, 'SELECT count(*)::int AS n FROM api_webhooks WHERE key_id=$1', [keyId]))?.n);
+  const count = Number(
+    (await one(ctx.pool, 'SELECT count(*)::int AS n FROM api_webhooks WHERE key_id=$1', [keyId]))?.n,
+  );
   if (count >= PUBLIC_WEBHOOK_MAX_PER_KEY)
     throw new HttpError(409, 'webhook_limit', `a key has at most ${PUBLIC_WEBHOOK_MAX_PER_KEY} webhooks`);
   const id = randomUUID();
@@ -134,7 +143,18 @@ export async function createWebhook(
     `INSERT INTO api_webhooks (id, org_id, key_id, url, description, types, project_ids, secret_enc, status, last_seq,
        created_by_user_id, created_at, updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',(SELECT COALESCE(max(seq),0) FROM events),$9,$10,$10)`,
-    [id, o.orgId, keyId, req.url, req.description ?? '', types, projectIds, await encryptFor(ctx, PURPOSE, id, secret), createdBy, now],
+    [
+      id,
+      o.orgId,
+      keyId,
+      req.url,
+      req.description ?? '',
+      types,
+      projectIds,
+      await encryptFor(ctx, PURPOSE, id, secret),
+      createdBy,
+      now,
+    ],
   );
   return { webhook: await getWebhook(ctx, o, id), secret };
 }
@@ -162,7 +182,12 @@ export async function updateWebhook(
   } else if (req.status === 'active' && status === 'disabled') {
     if (w.disabled_reason === 'key_revoked') throw badRequest('key_not_active', 'the key is revoked');
     // A paused webhook gets nothing for what happened while paused; a failing one catches up within the window.
-    const floor = (await one(ctx.pool, `SELECT COALESCE(min(seq),0) AS s FROM events WHERE created_at >= $1`, [new Date(now.getTime() - 7 * 86_400_000)]))?.s ?? 0;
+    const floor =
+      (
+        await one(ctx.pool, `SELECT COALESCE(min(seq),0) AS s FROM events WHERE created_at >= $1`, [
+          new Date(now.getTime() - 7 * 86_400_000),
+        ])
+      )?.s ?? 0;
     lastSeq =
       w.disabled_reason === 'paused'
         ? String((await one(ctx.pool, 'SELECT COALESCE(max(seq),0) AS m FROM events'))?.m ?? 0)
@@ -239,7 +264,8 @@ export interface DeliveryQuery {
   limit?: unknown;
 }
 
-const invalidCursor = () => new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
+const invalidCursor = () =>
+  new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
 
 export async function listDeliveries(
   ctx: Ctx,
@@ -252,7 +278,12 @@ export async function listDeliveries(
   let pos: [string, string] | null = null;
   if (q.cursor) {
     const c = decodeCursor(q.cursor);
-    const ok = c && c.length === 2 && typeof c[0] === 'string' && typeof c[1] === 'string' && !Number.isNaN(Date.parse(c[0]));
+    const ok =
+      c &&
+      c.length === 2 &&
+      typeof c[0] === 'string' &&
+      typeof c[1] === 'string' &&
+      !Number.isNaN(Date.parse(c[0]));
     if (!ok || !/^[0-9a-f-]{36}$/i.test(c[1] as string)) throw invalidCursor();
     pos = [c[0] as string, c[1] as string];
   }
@@ -263,7 +294,16 @@ export async function listDeliveries(
        AND ($4::timestamptz IS NULL OR created_at >= $4) AND ($5::timestamptz IS NULL OR created_at <= $5)
        AND ($6::timestamptz IS NULL OR (created_at, id) < ($6::timestamptz, $7::uuid))
      ORDER BY created_at DESC, id DESC LIMIT $8`,
-    [webhookId, q.type ?? null, q.status ?? null, q.from ?? null, q.to ?? null, pos?.[0] ?? null, pos?.[1] ?? null, limit + 1],
+    [
+      webhookId,
+      q.type ?? null,
+      q.status ?? null,
+      q.from ?? null,
+      q.to ?? null,
+      pos?.[0] ?? null,
+      pos?.[1] ?? null,
+      limit + 1,
+    ],
   );
   const page = found.slice(0, limit);
   const attempts = page.length
@@ -281,7 +321,8 @@ export async function listDeliveries(
         attempts.filter((a) => a.delivery_id === d.id),
       ),
     ),
-    nextCursor: found.length > limit && last ? encodeCursor([new Date(last.created_at).toISOString(), last.id]) : null,
+    nextCursor:
+      found.length > limit && last ? encodeCursor([new Date(last.created_at).toISOString(), last.id]) : null,
   };
 }
 
@@ -337,7 +378,17 @@ export async function sendDelivery(
       tx,
       `INSERT INTO api_webhook_attempts (delivery_id, webhook_id, attempt, at, http_status, error, duration_ms, next_attempt_at, redelivery)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [d.id, w.id, attempt, now, res.httpStatus ?? null, error, res.durationMs, next, opts.redelivery === true],
+      [
+        d.id,
+        w.id,
+        attempt,
+        now,
+        res.httpStatus ?? null,
+        error,
+        res.durationMs,
+        next,
+        opts.redelivery === true,
+      ],
     );
     await exec(
       tx,
@@ -356,7 +407,11 @@ export async function sendDelivery(
       const failures = w.consecutive_failures + (status === 'pending' ? 0 : 1);
       const since = w.failing_since ? new Date(w.failing_since) : now;
       disable =
-        verdict === 'gone' ? 'gone' : shouldAutoDisable({ consecutiveFailures: failures, failingSince: since }, now) ? 'failing' : null;
+        verdict === 'gone'
+          ? 'gone'
+          : shouldAutoDisable({ consecutiveFailures: failures, failingSince: since }, now)
+            ? 'failing'
+            : null;
       await exec(
         tx,
         `UPDATE api_webhooks SET consecutive_failures=$2, failing_since=$3,
@@ -368,7 +423,9 @@ export async function sendDelivery(
   });
   if (disable) await notifyDisabled(ctx, w).catch((err) => ctx.log.error({ err }, 'webhook notice failed'));
   const fresh = await one(ctx.pool, 'SELECT * FROM api_webhook_deliveries WHERE id=$1', [d.id]);
-  const att = await rows(ctx.pool, 'SELECT * FROM api_webhook_attempts WHERE delivery_id=$1 ORDER BY id', [d.id]);
+  const att = await rows(ctx.pool, 'SELECT * FROM api_webhook_attempts WHERE delivery_id=$1 ORDER BY id', [
+    d.id,
+  ]);
   return fresh ? deliveryDto(fresh, att) : null;
 }
 
@@ -437,11 +494,20 @@ export async function pingWebhook(ctx: Ctx, o: WebhookOwner, id: string): Promis
 }
 
 /** The same event, id and delivery id again: one immediate try, no further retries. */
-export async function redeliver(ctx: Ctx, o: WebhookOwner, webhookId: string, deliveryId: string): Promise<WebhookDeliveryDto> {
+export async function redeliver(
+  ctx: Ctx,
+  o: WebhookOwner,
+  webhookId: string,
+  deliveryId: string,
+): Promise<WebhookDeliveryDto> {
   await load(ctx, o, webhookId);
-  const d = await one(ctx.pool, 'SELECT * FROM api_webhook_deliveries WHERE id=$1 AND webhook_id=$2', [deliveryId, webhookId]);
+  const d = await one(ctx.pool, 'SELECT * FROM api_webhook_deliveries WHERE id=$1 AND webhook_id=$2', [
+    deliveryId,
+    webhookId,
+  ]);
   if (!d) throw notFound('delivery not found', 'delivery_not_found');
-  if (d.status === 'pending') throw new HttpError(409, 'delivery_pending', 'the delivery is still being tried');
+  if (d.status === 'pending')
+    throw new HttpError(409, 'delivery_pending', 'the delivery is still being tried');
   const out = await sendDelivery(ctx, deliveryId, { redelivery: true });
   if (!out) throw notFound('delivery not found', 'delivery_not_found');
   return out;

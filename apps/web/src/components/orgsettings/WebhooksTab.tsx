@@ -12,7 +12,17 @@ import {
   useWebhookDeliveries,
 } from '../../api/queries/webhooks.ts';
 import { formatDateTime } from '../../lib/time.ts';
-import { Badge, Button, ConfirmDialog, Dialog, EmptyState, ErrorBox, ListSkeleton, Panel, TextInput } from '../ui.tsx';
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  ErrorBox,
+  ListSkeleton,
+  Panel,
+  TextInput,
+} from '../ui.tsx';
 
 const hostOf = (url: string) => {
   try {
@@ -34,22 +44,29 @@ export function WebhooksTab() {
   const [deleting, setDeleting] = useState<WebhookSubscriptionDto | null>(null);
   const [logOf, setLogOf] = useState<WebhookSubscriptionDto | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
-  const eligible = (keys.data ?? []).filter((k) => k.status === 'active' && effectiveScopes(k.scopes).has('events:subscribe'));
+  const eligible = (keys.data ?? []).filter(
+    (k) => k.status === 'active' && effectiveScopes(k.scopes).has('events:subscribe'),
+  );
 
   return (
     <Panel
       title="Outgoing webhooks"
       padding="none"
       actions={
-        <Button variant="primary" onClick={() => setCreating(true)} disabled={eligible.length === 0} data-testid="new-webhook">
+        <Button
+          variant="primary"
+          onClick={() => setCreating(true)}
+          disabled={eligible.length === 0}
+          data-testid="new-webhook"
+        >
           New webhook
         </Button>
       }
       data-testid="webhooks-tab"
     >
       <p className="px-4 pt-3 text-sm text-subtle">
-        Signed events are posted to your URL. Deliveries are at least once: deduplicate by the event id. A webhook
-        belongs to an API key and receives only what that key may see.
+        Signed events are posted to your URL. Deliveries are at least once: deduplicate by the event id. A
+        webhook belongs to an API key and receives only what that key may see.
         {eligible.length === 0 && ' Create an API key with the events:subscribe scope first (API keys tab).'}
       </p>
       {hooks.isLoading && <ListSkeleton rows={2} />}
@@ -57,7 +74,11 @@ export function WebhooksTab() {
       {hooks.data?.length === 0 && <EmptyState title="No webhooks yet" />}
       <ul className="divide-y divide-line text-sm">
         {hooks.data?.map((w) => (
-          <li key={w.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3" data-testid="webhook-row">
+          <li
+            key={w.id}
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3"
+            data-testid="webhook-row"
+          >
             <div className="min-w-[12rem] flex-1">
               <p className="font-medium text-fg">{hostOf(w.url)}</p>
               <p className="text-xs text-subtle">{w.types.join(', ')}</p>
@@ -69,10 +90,20 @@ export function WebhooksTab() {
             <p className="w-40 text-xs text-subtle">
               {w.lastSuccessAt ? `last success ${formatDateTime(w.lastSuccessAt)}` : 'no success yet'}
             </p>
-            <Button size="sm" data-testid="webhook-pause" onClick={() => update.mutate({ id: w.id, status: w.status === 'active' ? 'disabled' : 'active' })}>
+            <Button
+              size="sm"
+              data-testid="webhook-pause"
+              onClick={() =>
+                update.mutate({ id: w.id, status: w.status === 'active' ? 'disabled' : 'active' })
+              }
+            >
               {w.status === 'active' ? 'Pause' : 'Resume'}
             </Button>
-            <Button size="sm" data-testid="webhook-rotate" onClick={() => rotate.mutate(w.id, { onSuccess: (r) => setSecret(r.secret) })}>
+            <Button
+              size="sm"
+              data-testid="webhook-rotate"
+              onClick={() => rotate.mutate(w.id, { onSuccess: (r) => setSecret(r.secret) })}
+            >
               Rotate secret
             </Button>
             <Button size="sm" onClick={() => setLogOf(w)}>
@@ -141,7 +172,12 @@ function CreateDialog(props: {
       <div className="space-y-3 text-sm">
         <label className="block">
           Key
-          <select className="mt-1 w-full rounded border border-line bg-surface p-2" value={keyId} onChange={(e) => setKeyId(e.target.value)} data-testid="webhook-key">
+          <select
+            className="mt-1 w-full rounded border border-line bg-surface p-2"
+            value={keyId}
+            onChange={(e) => setKeyId(e.target.value)}
+            data-testid="webhook-key"
+          >
             {props.keys.map((k) => (
               <option key={k.id} value={k.id}>
                 {k.name}
@@ -149,7 +185,12 @@ function CreateDialog(props: {
             ))}
           </select>
         </label>
-        <TextInput label="URL (https)" value={url} onChange={(e) => setUrl(e.target.value)} data-testid="webhook-url" />
+        <TextInput
+          label="URL (https)"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          data-testid="webhook-url"
+        />
         <fieldset>
           <legend>Events</legend>
           {offered.map(([f]) => (
@@ -157,7 +198,9 @@ function CreateDialog(props: {
               <input
                 type="checkbox"
                 checked={families.includes(f)}
-                onChange={(e) => setFamilies(e.target.checked ? [...families, f] : families.filter((x) => x !== f))}
+                onChange={(e) =>
+                  setFamilies(e.target.checked ? [...families, f] : families.filter((x) => x !== f))
+                }
               />{' '}
               {f}
             </label>
@@ -191,7 +234,14 @@ function DeliveriesDrawer({ hook, onClose }: { hook: WebhookSubscriptionDto; onC
     <Dialog open onOpenChange={onClose} title={`Deliveries: ${hostOf(hook.url)}`} size="lg">
       <div className="space-y-3 text-sm" data-testid="deliveries-drawer">
         <div className="flex items-center gap-2">
-          <select className="rounded border border-line bg-surface p-1" value={status} onChange={(e) => { setStatus(e.target.value); setCursors([]); }}>
+          <select
+            className="rounded border border-line bg-surface p-1"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setCursors([]);
+            }}
+          >
             <option value="">all</option>
             <option value="pending">pending</option>
             <option value="delivered">delivered</option>
@@ -231,7 +281,11 @@ function DeliveriesDrawer({ hook, onClose }: { hook: WebhookSubscriptionDto; onC
           <Button size="sm" disabled={cursors.length === 0} onClick={() => setCursors(cursors.slice(0, -1))}>
             Newer
           </Button>
-          <Button size="sm" disabled={!list.data?.nextCursor} onClick={() => list.data?.nextCursor && setCursors([...cursors, list.data.nextCursor])}>
+          <Button
+            size="sm"
+            disabled={!list.data?.nextCursor}
+            onClick={() => list.data?.nextCursor && setCursors([...cursors, list.data.nextCursor])}
+          >
             Older
           </Button>
         </div>

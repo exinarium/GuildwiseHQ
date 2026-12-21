@@ -38,10 +38,7 @@ export const shouldAutoDisable = (
 
 // ---------------------------------------------------------------------------------------------- DTOs
 
-const Types = z
-  .array(z.string().refine(isEventPattern, 'unknown event type'))
-  .min(1)
-  .max(50);
+const Types = z.array(z.string().refine(isEventPattern, 'unknown event type')).min(1).max(50);
 
 export const CreateWebhookRequestSchema = z
   .object({

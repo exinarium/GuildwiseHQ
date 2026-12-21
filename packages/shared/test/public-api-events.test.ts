@@ -21,7 +21,14 @@ const lookup = {
   run: () => ({ repoId: 'r', commit: 'abc' }),
   desk: () => ({ level: 'decision', keyMayAct: false }),
 };
-const base = { seq: 5, orgId: 'o', projectId: 'p', createdAt: new Date('2026-01-01T00:00:00Z'), actor: { kind: 'system', name: 'system' } as const, lookup };
+const base = {
+  seq: 5,
+  orgId: 'o',
+  projectId: 'p',
+  createdAt: new Date('2026-01-01T00:00:00Z'),
+  actor: { kind: 'system', name: 'system' } as const,
+  lookup,
+};
 
 describe('public event catalogue', () => {
   it('has a valid, strict example for every type', () => {
@@ -34,19 +41,40 @@ describe('public event catalogue', () => {
   });
 
   it('maps internal events to thin events and never carries free text of moves or answers', () => {
-    const moved = toPublicEvent({ ...base, type: 'CardMovedByManager', payload: { cardId: 'c', fromStage: 'a', toStage: 'b', status: 'queued', reason: 'SECRET-REASON' } });
+    const moved = toPublicEvent({
+      ...base,
+      type: 'CardMovedByManager',
+      payload: { cardId: 'c', fromStage: 'a', toStage: 'b', status: 'queued', reason: 'SECRET-REASON' },
+    });
     expect(moved?.type).toBe('card.moved');
     expect(JSON.stringify(moved)).not.toContain('SECRET');
-    const closed = toPublicEvent({ ...base, type: 'QuestionAnswered', payload: { deskItemId: 'd', answer: 'SECRET-ANSWER', answeredBy: { name: 'Sam' } } });
+    const closed = toPublicEvent({
+      ...base,
+      type: 'QuestionAnswered',
+      payload: { deskItemId: 'd', answer: 'SECRET-ANSWER', answeredBy: { name: 'Sam' } },
+    });
     expect(closed?.data).toEqual({ itemId: 'd', resolution: 'answered', by: 'Sam' });
-    const ci = toPublicEvent({ ...base, type: 'CiRunFinished', payload: { runId: 'r1', outcome: 'failed', jobs: [{ logTail: 'SECRET' }], error: 'SECRET' } });
+    const ci = toPublicEvent({
+      ...base,
+      type: 'CiRunFinished',
+      payload: { runId: 'r1', outcome: 'failed', jobs: [{ logTail: 'SECRET' }], error: 'SECRET' },
+    });
     expect(ci?.data).toEqual({ runId: 'r1', repoId: 'r', commit: 'abc', status: 'failed' });
     expect(toPublicEvent({ ...base, type: 'SomethingElse', payload: {} })).toBeNull();
   });
 
   it('gives a Desk item opened by two internal events one dedupe key', () => {
-    const a = toPublicEvent({ ...base, type: 'QuestionRaised', payload: { deskItemId: 'd', question: 'q?' } });
-    const b = toPublicEvent({ ...base, seq: 6, type: 'DeskItemCreated', payload: { deskItemId: 'd', kind: 'alert', title: 'x' } });
+    const a = toPublicEvent({
+      ...base,
+      type: 'QuestionRaised',
+      payload: { deskItemId: 'd', question: 'q?' },
+    });
+    const b = toPublicEvent({
+      ...base,
+      seq: 6,
+      type: 'DeskItemCreated',
+      payload: { deskItemId: 'd', kind: 'alert', title: 'x' },
+    });
     expect(dedupeKeyOf(a!)).toBe(dedupeKeyOf(b!));
   });
 
@@ -76,7 +104,11 @@ describe('webhook policy', () => {
     expect(nextAttemptDelayMs(1, 10 * 3_600_000, () => 0.5)).toBe(3_600_000);
     const now = new Date('2026-01-10T00:00:00Z');
     expect(shouldAutoDisable({ consecutiveFailures: 50, failingSince: null }, now)).toBe(true);
-    expect(shouldAutoDisable({ consecutiveFailures: 3, failingSince: new Date('2026-01-06T23:00:00Z') }, now)).toBe(true);
-    expect(shouldAutoDisable({ consecutiveFailures: 3, failingSince: new Date('2026-01-09T00:00:00Z') }, now)).toBe(false);
+    expect(
+      shouldAutoDisable({ consecutiveFailures: 3, failingSince: new Date('2026-01-06T23:00:00Z') }, now),
+    ).toBe(true);
+    expect(
+      shouldAutoDisable({ consecutiveFailures: 3, failingSince: new Date('2026-01-09T00:00:00Z') }, now),
+    ).toBe(false);
   });
 });

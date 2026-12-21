@@ -84,7 +84,9 @@ export const PUBLIC_EVENT_DATA = {
     })
     .strict(),
   'desk.item_closed': z.object({ itemId: z.string(), resolution: S, by: S }).strict(),
-  'ci.run_started': z.object({ runId: z.string(), repoId: S, commit: S, status: z.literal('running') }).strict(),
+  'ci.run_started': z
+    .object({ runId: z.string(), repoId: S, commit: S, status: z.literal('running') })
+    .strict(),
   'ci.run_finished': z
     .object({
       runId: z.string(),
@@ -135,61 +137,114 @@ const run = (kind: 'ci_run' | 'deploy_run') => ({ kind, id: 'r1' }) as const;
 
 /** One documented example payload per type (also the source of the table in docs/api/events.md). */
 export const PUBLIC_EVENT_EXAMPLES: Record<PublicEventType, PublicEvent> = {
-  'card.created': ex(101, 'card.created', card, { title: 'Add search', stage: 'spec', status: 'queued', repoId: null }),
+  'card.created': ex(101, 'card.created', card, {
+    title: 'Add search',
+    stage: 'spec',
+    status: 'queued',
+    repoId: null,
+  }),
   'card.updated': ex(102, 'card.updated', card, { fields: ['title', 'description'] }),
   'card.moved': ex(103, 'card.moved', card, { fromStage: 'build', toStage: 'review', status: 'queued' }),
   'card.done': ex(104, 'card.done', card, { landed: 'https://example.com/pr/7', toStage: 'done' }),
   'card.cancelled': ex(105, 'card.cancelled', card, { reason: 'Not needed any more', cause: null }),
-  'desk.item_opened': ex(106, 'desk.item_opened', { kind: 'desk_item', id: 'd1' }, {
-    itemId: 'd1',
-    kind: 'escalation',
-    subkind: null,
-    level: 'decision',
-    title: 'Which database?',
-    keyMayAct: false,
-  }),
-  'desk.item_closed': ex(107, 'desk.item_closed', { kind: 'desk_item', id: 'd1' }, {
-    itemId: 'd1',
-    resolution: 'answered',
-    by: 'Sam',
-  }),
-  'ci.run_started': ex(108, 'ci.run_started', run('ci_run'), {
-    runId: 'r1',
-    repoId: null,
-    commit: 'abc123',
-    status: 'running',
-  }, { kind: 'system', name: 'system' }),
-  'ci.run_finished': ex(109, 'ci.run_finished', run('ci_run'), {
-    runId: 'r1',
-    repoId: null,
-    commit: 'abc123',
-    status: 'passed',
-  }, { kind: 'system', name: 'system' }),
+  'desk.item_opened': ex(
+    106,
+    'desk.item_opened',
+    { kind: 'desk_item', id: 'd1' },
+    {
+      itemId: 'd1',
+      kind: 'escalation',
+      subkind: null,
+      level: 'decision',
+      title: 'Which database?',
+      keyMayAct: false,
+    },
+  ),
+  'desk.item_closed': ex(
+    107,
+    'desk.item_closed',
+    { kind: 'desk_item', id: 'd1' },
+    {
+      itemId: 'd1',
+      resolution: 'answered',
+      by: 'Sam',
+    },
+  ),
+  'ci.run_started': ex(
+    108,
+    'ci.run_started',
+    run('ci_run'),
+    {
+      runId: 'r1',
+      repoId: null,
+      commit: 'abc123',
+      status: 'running',
+    },
+    { kind: 'system', name: 'system' },
+  ),
+  'ci.run_finished': ex(
+    109,
+    'ci.run_finished',
+    run('ci_run'),
+    {
+      runId: 'r1',
+      repoId: null,
+      commit: 'abc123',
+      status: 'passed',
+    },
+    { kind: 'system', name: 'system' },
+  ),
   'deploy.requested': ex(110, 'deploy.requested', run('deploy_run'), {
     runId: 'r1',
     env: 'staging',
     production: false,
   }),
-  'deploy.started': ex(111, 'deploy.started', run('deploy_run'), { runId: 'r1', env: 'staging' }, {
-    kind: 'system',
-    name: 'system',
-  }),
-  'deploy.finished': ex(112, 'deploy.finished', run('deploy_run'), {
-    runId: 'r1',
-    env: 'staging',
-    status: 'succeeded',
-    commit: 'abc123',
-  }, { kind: 'system', name: 'system' }),
-  'ada.decision': ex(113, 'ada.decision', { kind: 'ada_action', id: 'x1' }, {
-    actionId: 'x1',
-    class: 'card.release',
-    verdict: 'acted',
-    summary: 'GWP-12',
-  }, { kind: 'ada', name: 'Ada' }, null),
-  'ada.report_posted': ex(114, 'ada.report_posted', { kind: 'desk_item', id: 'd2' }, { itemId: 'd2' }, {
-    kind: 'ada',
-    name: 'Ada',
-  }, null),
+  'deploy.started': ex(
+    111,
+    'deploy.started',
+    run('deploy_run'),
+    { runId: 'r1', env: 'staging' },
+    {
+      kind: 'system',
+      name: 'system',
+    },
+  ),
+  'deploy.finished': ex(
+    112,
+    'deploy.finished',
+    run('deploy_run'),
+    {
+      runId: 'r1',
+      env: 'staging',
+      status: 'succeeded',
+      commit: 'abc123',
+    },
+    { kind: 'system', name: 'system' },
+  ),
+  'ada.decision': ex(
+    113,
+    'ada.decision',
+    { kind: 'ada_action', id: 'x1' },
+    {
+      actionId: 'x1',
+      class: 'card.release',
+      verdict: 'acted',
+      summary: 'GWP-12',
+    },
+    { kind: 'ada', name: 'Ada' },
+    null,
+  ),
+  'ada.report_posted': ex(
+    114,
+    'ada.report_posted',
+    { kind: 'desk_item', id: 'd2' },
+    { itemId: 'd2' },
+    {
+      kind: 'ada',
+      name: 'Ada',
+    },
+    null,
+  ),
   ping: ex(0, 'ping', { kind: 'webhook', id: 'w1' }, {}, { kind: 'system', name: 'system' }, null),
 };
 
@@ -255,7 +310,12 @@ const str = (v: unknown, max = 300): string | null => (typeof v === 'string' ? v
 /** One public event, or null for an event the catalogue does not publish. Data is thin and strict. */
 export function toPublicEvent(e: MapInput): PublicEvent | null {
   const p = e.payload ?? {};
-  const base = { seq: e.seq, id: `evt_${e.seq}`, apiVersion: 'v1' as const, occurredAt: e.createdAt.toISOString() };
+  const base = {
+    seq: e.seq,
+    id: `evt_${e.seq}`,
+    apiVersion: 'v1' as const,
+    occurredAt: e.createdAt.toISOString(),
+  };
   const mk = (
     type: PublicEventType,
     subject: PublicEvent['subject'],
@@ -281,12 +341,15 @@ export function toPublicEvent(e: MapInput): PublicEvent | null {
   switch (e.type) {
     case 'CardCreated': {
       const s = cardSubject(p.cardId);
-      return s && mk('card.created', s, {
-        title: str(p.title) ?? '',
-        stage: str(p.stage),
-        status: str(p.status),
-        repoId: str(p.repoId),
-      });
+      return (
+        s &&
+        mk('card.created', s, {
+          title: str(p.title) ?? '',
+          stage: str(p.stage),
+          status: str(p.status),
+          repoId: str(p.repoId),
+        })
+      );
     }
     case 'CardUpdated':
     case 'CardSpecified': {
@@ -297,24 +360,33 @@ export function toPublicEvent(e: MapInput): PublicEvent | null {
     }
     case 'CardMovedByManager': {
       const s = cardSubject(p.cardId);
-      return s && mk('card.moved', s, { fromStage: str(p.fromStage), toStage: str(p.toStage), status: str(p.status) });
+      return (
+        s &&
+        mk('card.moved', s, { fromStage: str(p.fromStage), toStage: str(p.toStage), status: str(p.status) })
+      );
     }
     case 'StageCompleted': {
       const s = cardSubject(p.cardId);
       const c = typeof p.cardId === 'string' ? e.lookup.card(p.cardId) : undefined;
-      return s && mk('card.moved', s, {
-        fromStage: str(p.fromStage),
-        toStage: str(p.toStage),
-        status: c?.status ?? null,
-      });
+      return (
+        s &&
+        mk('card.moved', s, {
+          fromStage: str(p.fromStage),
+          toStage: str(p.toStage),
+          status: c?.status ?? null,
+        })
+      );
     }
     case 'CardFinalized': {
       const s = cardSubject(p.cardId);
       const r = (p.resultRef ?? {}) as Record<string, unknown>;
-      return s && mk('card.done', s, {
-        landed: str(r.prUrl, 500) ?? str(r.mergeCommit, 100) ?? str(r.pushedBranch, 200),
-        toStage: str(p.toStage),
-      });
+      return (
+        s &&
+        mk('card.done', s, {
+          landed: str(r.prUrl, 500) ?? str(r.mergeCommit, 100) ?? str(r.pushedBranch, 200),
+          toStage: str(p.toStage),
+        })
+      );
     }
     case 'CardCancelled': {
       const s = cardSubject(p.cardId);
@@ -327,25 +399,33 @@ export function toPublicEvent(e: MapInput): PublicEvent | null {
       if (e.type === 'DeskItemCreated' && p.subkind === 'ceo_report')
         return mk('ada.report_posted', { kind: 'desk_item', id }, { itemId: id });
       const d = e.lookup.desk(id);
-      return mk('desk.item_opened', { kind: 'desk_item', id, ...(p.cardId ? cardRef(e, p.cardId) : {}) }, {
-        itemId: id,
-        kind: e.type === 'QuestionRaised' ? 'question' : str(p.kind),
-        subkind: str(p.subkind),
-        level: d?.level ?? null,
-        title: str(p.title ?? p.question, 300) ?? '',
-        keyMayAct: d?.keyMayAct ?? false,
-      });
+      return mk(
+        'desk.item_opened',
+        { kind: 'desk_item', id, ...(p.cardId ? cardRef(e, p.cardId) : {}) },
+        {
+          itemId: id,
+          kind: e.type === 'QuestionRaised' ? 'question' : str(p.kind),
+          subkind: str(p.subkind),
+          level: d?.level ?? null,
+          title: str(p.title ?? p.question, 300) ?? '',
+          keyMayAct: d?.keyMayAct ?? false,
+        },
+      );
     }
     case 'DeskItemResolved':
     case 'QuestionAnswered': {
       const id = str(p.deskItemId, 100);
       if (!id) return null;
       const by = (p.by ?? p.answeredBy) as { name?: unknown; userName?: unknown } | undefined;
-      return mk('desk.item_closed', { kind: 'desk_item', id }, {
-        itemId: id,
-        resolution: e.type === 'QuestionAnswered' ? 'answered' : str(p.resolution),
-        by: str(by?.name ?? by?.userName, 100) ?? e.actor.name,
-      });
+      return mk(
+        'desk.item_closed',
+        { kind: 'desk_item', id },
+        {
+          itemId: id,
+          resolution: e.type === 'QuestionAnswered' ? 'answered' : str(p.resolution),
+          by: str(by?.name ?? by?.userName, 100) ?? e.actor.name,
+        },
+      );
     }
     case 'CiRunStarted':
     case 'CiRunFinished': {
@@ -353,12 +433,16 @@ export function toPublicEvent(e: MapInput): PublicEvent | null {
       if (!id) return null;
       const r = e.lookup.run(id);
       const finished = e.type === 'CiRunFinished';
-      return mk(finished ? 'ci.run_finished' : 'ci.run_started', { kind: 'ci_run', id }, {
-        runId: id,
-        repoId: r?.repoId ?? null,
-        commit: r?.commit ?? null,
-        status: finished ? p.outcome : 'running',
-      });
+      return mk(
+        finished ? 'ci.run_finished' : 'ci.run_started',
+        { kind: 'ci_run', id },
+        {
+          runId: id,
+          repoId: r?.repoId ?? null,
+          commit: r?.commit ?? null,
+          status: finished ? p.outcome : 'running',
+        },
+      );
     }
     case 'DeployRunRequested':
     case 'DeployRunStarted':
@@ -385,12 +469,17 @@ export function toPublicEvent(e: MapInput): PublicEvent | null {
     case 'CeoActionUndone': {
       const id = str(p.actionId ?? p.decisionId, 100);
       if (!id) return null;
-      return mk('ada.decision', { kind: 'ada_action', id }, {
-        actionId: id,
-        class: str(p.class, 100) ?? '',
-        verdict: e.type === 'CeoActionTaken' ? 'acted' : e.type === 'CeoActionUndone' ? 'undone' : 'decided',
-        summary: str(p.subjectLabel ?? p.decision, 200) ?? '',
-      });
+      return mk(
+        'ada.decision',
+        { kind: 'ada_action', id },
+        {
+          actionId: id,
+          class: str(p.class, 100) ?? '',
+          verdict:
+            e.type === 'CeoActionTaken' ? 'acted' : e.type === 'CeoActionUndone' ? 'undone' : 'decided',
+          summary: str(p.subjectLabel ?? p.decision, 200) ?? '',
+        },
+      );
     }
     default:
       return null;

@@ -1,11 +1,15 @@
+import { createHmac } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  fanOutWebhooks,
+  kickWebhookSender,
+  pruneApiWebhookDeliveries,
+} from '../src/public-api/events/webhook-delivery-jobs.ts';
+import { sendDelivery } from '../src/public-api/events/webhooks.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, fullFields, ok, type World } from './helpers/world.ts';
-import { fanOutWebhooks, kickWebhookSender, pruneApiWebhookDeliveries } from '../src/public-api/events/webhook-delivery-jobs.ts';
-import { sendDelivery } from '../src/public-api/events/webhooks.ts';
 
 let w: World;
 let url: string;
@@ -51,7 +55,10 @@ describe('outgoing webhooks', () => {
   let secret: string;
 
   it('creates a subscription, shows the secret once and refuses bad URLs and scopes', async () => {
-    const bad = await api(secretKey, 'POST', '/api/v1/webhooks', { url: 'ftp://x.example/h', types: ['card.*'] });
+    const bad = await api(secretKey, 'POST', '/api/v1/webhooks', {
+      url: 'ftp://x.example/h',
+      types: ['card.*'],
+    });
     expect(bad.status).toBe(400);
     const noScope = await api(secretKey, 'POST', '/api/v1/webhooks', { url, types: ['ada.*'] });
     expect(noScope.status).toBe(403);
@@ -79,15 +86,33 @@ describe('outgoing webhooks', () => {
   it('sends one signed delivery per card move and a receiver can verify it', async () => {
     const card = await w.card({ title: 'Mover', fields: fullFields() });
     hits = [];
-    await ok(w.t.req('POST', `/api/cards/${card.id}/move`, { cookie: w.owner.cookie, body: { toStage: 'spec', reason: 'test' } }));
+    await ok(
+      w.t.req('POST', `/api/cards/${card.id}/move`, {
+        cookie: w.owner.cookie,
+        body: { toStage: 'spec', reason: 'test' },
+      }),
+    );
     await fanOutWebhooks(w.t.app.ctx);
     await kickWebhookSender(w.t.app.ctx);
-    const rows = await q(`SELECT * FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='card.moved'`, [id]);
+    const rows = await q(`SELECT * FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='card.moved'`, [
+      id,
+    ]);
     expect(rows.length).toBe(1);
     await fanOutWebhooks(w.t.app.ctx);
-    expect((await q(`SELECT 1 FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='card.moved'`, [id])).length).toBe(1);
+    expect(
+      (await q(`SELECT 1 FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='card.moved'`, [id]))
+        .length,
+    ).toBe(1);
     const hit = hits.find((h) => h.headers['x-guildwise-event'] === 'card.moved');
-    expect(hit, JSON.stringify(await q('SELECT status, attempts, last_error, last_http_status, next_attempt_at, leased_until FROM api_webhook_deliveries WHERE webhook_id=$1', [id]))).toBeTruthy();
+    expect(
+      hit,
+      JSON.stringify(
+        await q(
+          'SELECT status, attempts, last_error, last_http_status, next_attempt_at, leased_until FROM api_webhook_deliveries WHERE webhook_id=$1',
+          [id],
+        ),
+      ),
+    ).toBeTruthy();
     const ts = hit?.headers['x-guildwise-timestamp'] as string;
     const sig = `sha256=${createHmac('sha256', secret).update(`${ts}.${hit?.body}`).digest('hex')}`;
     expect(hit?.headers['x-guildwise-signature']).toBe(sig);
@@ -131,9 +156,15 @@ describe('outgoing webhooks', () => {
     expect(all.status).toBe(200);
     expect(all.body.data.length).toBe(1);
     expect(all.body.nextCursor).toBeTruthy();
-    const next = await api(secretKey, 'GET', `/api/v1/webhooks/${id}/deliveries?limit=1&cursor=${all.body.nextCursor}`);
+    const next = await api(
+      secretKey,
+      'GET',
+      `/api/v1/webhooks/${id}/deliveries?limit=1&cursor=${all.body.nextCursor}`,
+    );
     expect(next.body.data[0]?.id).not.toBe(all.body.data[0]?.id);
-    expect((await api(secretKey, 'GET', `/api/v1/webhooks/${id}/deliveries?cursor=zzz`)).body.error.code).toBe('invalid_cursor');
+    expect(
+      (await api(secretKey, 'GET', `/api/v1/webhooks/${id}/deliveries?cursor=zzz`)).body.error.code,
+    ).toBe('invalid_cursor');
     const failed = await api(secretKey, 'GET', `/api/v1/webhooks/${id}/deliveries?status=failed`);
     expect(failed.body.data.every((d: any) => d.status === 'failed')).toBe(true);
     const target = failed.body.data[0];
@@ -144,7 +175,9 @@ describe('outgoing webhooks', () => {
 
     const ping = await api(secretKey, 'POST', `/api/v1/webhooks/${id}/ping`);
     expect(ping.body.delivery.type).toBe('ping');
-    await q(`UPDATE api_webhook_deliveries SET created_at = now() - interval '8 days' WHERE webhook_id=$1`, [id]);
+    await q(`UPDATE api_webhook_deliveries SET created_at = now() - interval '8 days' WHERE webhook_id=$1`, [
+      id,
+    ]);
     await pruneApiWebhookDeliveries(w.t.app.ctx);
     expect((await q('SELECT 1 FROM api_webhook_deliveries WHERE webhook_id=$1', [id])).length).toBe(0);
   });

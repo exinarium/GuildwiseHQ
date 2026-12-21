@@ -73,7 +73,6 @@ export interface AttemptResult {
   durationMs: number;
 }
 
-
 /** Seconds or an HTTP date of a `Retry-After` header, in ms (0 when absent or unreadable). */
 function retryAfterMs(v: string | null, now: number): number {
   if (!v) return 0;

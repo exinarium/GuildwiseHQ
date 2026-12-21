@@ -4,7 +4,6 @@ import { useOrgDevopsLog, useOrgMaintenance } from '../api/queries/leastPrivileg
 import { useOrg } from '../api/queries/orgs.ts';
 import { DevopsCommandLog } from '../components/DevopsCommandLog.tsx';
 import { ApiKeysTab } from '../components/orgsettings/ApiKeysTab.tsx';
-import { WebhooksTab } from '../components/orgsettings/WebhooksTab.tsx';
 import { AppsTab } from '../components/orgsettings/AppsTab.tsx';
 import { AuditTab } from '../components/orgsettings/AuditTab.tsx';
 import { GeneralTab } from '../components/orgsettings/GeneralTab.tsx';
@@ -17,6 +16,7 @@ import { PlanTab } from '../components/orgsettings/PlanTab.tsx';
 import { ProjectLinksTab } from '../components/orgsettings/ProjectLinksTab.tsx';
 import { RelayTab } from '../components/orgsettings/RelayTab.tsx';
 import { StorageTab } from '../components/orgsettings/StorageTab.tsx';
+import { WebhooksTab } from '../components/orgsettings/WebhooksTab.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import { EmptyState, ErrorBox, PageHeader, PageSkeleton, Tabs } from '../components/ui.tsx';
 import { ext } from '../extension/index.ts';

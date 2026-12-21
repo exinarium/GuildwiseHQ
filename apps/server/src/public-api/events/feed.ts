@@ -2,9 +2,9 @@ import {
   type ApiScope,
   dedupeKeyOf,
   deskLevelOf,
+  familyOf,
   type KeyDeskFacts,
   keyMayCloseDeskItem,
-  familyOf,
   MAPPED_INTERNAL_TYPES,
   type MapLookup,
   matchesTypes,
@@ -35,7 +35,9 @@ export interface FeedPage {
   more: boolean;
 }
 
-const ids = (v: Iterable<unknown>): string[] => [...new Set([...v].filter((x): x is string => typeof x === 'string'))];
+const ids = (v: Iterable<unknown>): string[] => [
+  ...new Set([...v].filter((x): x is string => typeof x === 'string')),
+];
 
 /**
  * The one visibility rule for replay, stream and webhooks: the events after `afterSeq` that the key's operator may see
@@ -87,14 +89,17 @@ export async function visiblePublicEvents(
       orgId: r.org_id,
       projectId: r.project_id ?? null,
       createdAt: new Date(r.created_at),
-      actor: String(r.type).startsWith('Ceo') ? { kind: 'ada', name: 'Ada' } : (actors.get(r.actor_id ?? r.actor_kind) ?? SYSTEM),
+      actor: String(r.type).startsWith('Ceo')
+        ? { kind: 'ada', name: 'Ada' }
+        : (actors.get(r.actor_id ?? r.actor_kind) ?? SYSTEM),
       lookup,
     });
     if (!mapped) continue;
     // An org-level event is only ever Ada's: org-level Desk items (DevOps, vault, this very notice) are never sent.
     if (mapped.projectId === null && familyOf(mapped.type) !== 'ada') continue;
     if (mapped.type === 'ada.report_posted') mapped.actor = { kind: 'ada', name: 'Ada' };
-    if (!scopes.has(PUBLIC_EVENT_FAMILIES[familyOf(mapped.type) as keyof typeof PUBLIC_EVENT_FAMILIES])) continue;
+    if (!scopes.has(PUBLIC_EVENT_FAMILIES[familyOf(mapped.type) as keyof typeof PUBLIC_EVENT_FAMILIES]))
+      continue;
     if (filter.types?.length && !matchesTypes(filter.types, mapped.type)) continue;
     const d = dedupeKeyOf(mapped);
     if (d) {
@@ -108,17 +113,15 @@ export async function visiblePublicEvents(
 
 const SYSTEM: PublicActor = { kind: 'system', name: 'system' };
 
-async function lookupsFor(
-  db: Queryable,
-  key: FeedKey,
-  page: Array<Record<string, any>>,
-): Promise<MapLookup> {
+async function lookupsFor(db: Queryable, key: FeedKey, page: Array<Record<string, any>>): Promise<MapLookup> {
   const cardIds = ids(page.map((r) => r.payload?.cardId));
   const runIds = ids(page.filter((r) => String(r.type).startsWith('CiRun')).map((r) => r.payload?.runId));
   const deskIds = ids(page.map((r) => r.payload?.deskItemId));
   const cards = new Map(
     (cardIds.length
-      ? await rows(db, 'SELECT id, ref, title, stage, status FROM cards WHERE id = ANY($1::uuid[])', [cardIds])
+      ? await rows(db, 'SELECT id, ref, title, stage, status FROM cards WHERE id = ANY($1::uuid[])', [
+          cardIds,
+        ])
       : []
     ).map((c) => [c.id as string, { ref: c.ref, title: c.title, stage: c.stage, status: c.status }]),
   );
@@ -156,8 +159,13 @@ async function actorsFor(db: Queryable, page: Array<Record<string, any>>): Promi
   const userIds = ids(page.filter((r) => r.actor_kind === 'user').map((r) => r.actor_id));
   const agentIds = ids(page.filter((r) => r.actor_kind === 'agent').map((r) => r.actor_id));
   if (userIds.length)
-    for (const u of await rows(db, 'SELECT id, kind, display_name FROM users WHERE id = ANY($1::uuid[])', [userIds]))
-      out.set(u.id, { kind: u.kind === 'operator' ? 'key' : 'person', name: String(u.display_name).slice(0, 100) });
+    for (const u of await rows(db, 'SELECT id, kind, display_name FROM users WHERE id = ANY($1::uuid[])', [
+      userIds,
+    ]))
+      out.set(u.id, {
+        kind: u.kind === 'operator' ? 'key' : 'person',
+        name: String(u.display_name).slice(0, 100),
+      });
   if (agentIds.length)
     for (const a of await rows(db, 'SELECT id, name FROM agents WHERE id = ANY($1::uuid[])', [agentIds]))
       out.set(a.id, { kind: 'agent', name: String(a.name).slice(0, 100) });

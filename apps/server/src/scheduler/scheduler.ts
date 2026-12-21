@@ -26,11 +26,6 @@ import { pruneFormSubmissions } from '../commands/public-forms.ts';
 import { expireRuns, sweepStuckStops } from '../commands/runs.ts';
 import { deliverDue } from '../commands/schedule-delivery.ts';
 import { sweepEventTriggers } from '../commands/schedule-triggers.ts';
-import {
-  fanOutWebhooks,
-  kickWebhookSender,
-  pruneApiWebhookDeliveries,
-} from '../public-api/events/webhook-delivery-jobs.ts';
 import { fireDueSchedules } from '../commands/schedules.ts';
 import { sizeExceptionSweep } from '../commands/size-exception.ts';
 import { socialTick } from '../commands/social.ts';
@@ -44,6 +39,11 @@ import { governanceTick } from '../governance/offboarding.ts';
 import { journeyTick } from '../journeys/tick.ts';
 import { pruneMail } from '../mail/inbound/prune.ts';
 import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
+import {
+  fanOutWebhooks,
+  kickWebhookSender,
+  pruneApiWebhookDeliveries,
+} from '../public-api/events/webhook-delivery-jobs.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
 import { releaseHeldPushes } from '../push/notifier.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';

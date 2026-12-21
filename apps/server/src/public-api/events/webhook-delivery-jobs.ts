@@ -24,12 +24,24 @@ export async function fanOutWebhooks(ctx: Ctx): Promise<number> {
   for (const s of subs) {
     for (let round = 0; round < 20; round++) {
       const more = await withTx(ctx.pool, async (tx) => {
-        const w = await one(tx, `SELECT * FROM api_webhooks WHERE id=$1 AND status='active' FOR UPDATE SKIP LOCKED`, [s.id]);
+        const w = await one(
+          tx,
+          `SELECT * FROM api_webhooks WHERE id=$1 AND status='active' FOR UPDATE SKIP LOCKED`,
+          [s.id],
+        );
         if (!w) return false;
-        const k = await one(tx, `SELECT k.*, o.status AS org_status FROM org_api_keys k JOIN organizations o ON o.id=k.org_id WHERE k.id=$1`, [w.key_id]);
+        const k = await one(
+          tx,
+          `SELECT k.*, o.status AS org_status FROM org_api_keys k JOIN organizations o ON o.id=k.org_id WHERE k.id=$1`,
+          [w.key_id],
+        );
         const now = ctx.clock.now();
         if (!k || k.revoked_at || new Date(k.expires_at) <= now) {
-          await exec(tx, `UPDATE api_webhooks SET status='disabled', disabled_reason='key_revoked', updated_at=$2 WHERE id=$1`, [w.id, now]);
+          await exec(
+            tx,
+            `UPDATE api_webhooks SET status='disabled', disabled_reason='key_revoked', updated_at=$2 WHERE id=$1`,
+            [w.id, now],
+          );
           return false;
         }
         if (k.org_status !== 'trial' && k.org_status !== 'active') return false;
@@ -44,7 +56,10 @@ export async function fanOutWebhooks(ctx: Ctx): Promise<number> {
           projectIds: w.project_ids,
         });
         for (const ev of page.events) {
-          const dedupe = ev.type === 'desk.item_opened' || ev.type === 'desk.item_closed' ? `${ev.type}:${ev.subject.id}` : null;
+          const dedupe =
+            ev.type === 'desk.item_opened' || ev.type === 'desk.item_closed'
+              ? `${ev.type}:${ev.subject.id}`
+              : null;
           created += await exec(
             tx,
             `INSERT INTO api_webhook_deliveries (id, webhook_id, seq, event_id, type, dedupe_key, body, status, next_attempt_at, created_at)
@@ -52,7 +67,10 @@ export async function fanOutWebhooks(ctx: Ctx): Promise<number> {
             [w.id, ev.seq, ev.id, ev.type, dedupe, JSON.stringify(ev), now],
           );
         }
-        await exec(tx, 'UPDATE api_webhooks SET last_seq=GREATEST(last_seq,$2) WHERE id=$1', [w.id, page.scannedTo]);
+        await exec(tx, 'UPDATE api_webhooks SET last_seq=GREATEST(last_seq,$2) WHERE id=$1', [
+          w.id,
+          page.scannedTo,
+        ]);
         return page.more;
       });
       if (!more) break;
@@ -89,7 +107,9 @@ export function kickWebhookSender(ctx: Ctx): Promise<void> {
       const ids = await claim(ctx, MAX_IN_FLIGHT);
       if (ids.length === 0) break;
       await Promise.allSettled(
-        ids.map((id) => sendDelivery(ctx, id).catch((err) => ctx.log.error({ err }, 'webhook delivery failed'))),
+        ids.map((id) =>
+          sendDelivery(ctx, id).catch((err) => ctx.log.error({ err }, 'webhook delivery failed')),
+        ),
       );
     }
   })()

@@ -43,9 +43,13 @@ const HEARTBEAT_MS = 25_000;
 
 async function replayFloor(ctx: Ctx, after: number): Promise<void> {
   const cutoff = new Date(ctx.clock.now().getTime() - PUBLIC_WEBHOOK_RETENTION_DAYS * 86_400_000);
-  const oldest = Number((await one(ctx.pool, 'SELECT min(seq) AS s FROM events WHERE created_at >= $1', [cutoff]))?.s ?? 0);
+  const oldest = Number(
+    (await one(ctx.pool, 'SELECT min(seq) AS s FROM events WHERE created_at >= $1', [cutoff]))?.s ?? 0,
+  );
   if (after > 0 && oldest > 0 && after < oldest - 1)
-    throw new HttpError(410, 'replay_window_passed', 'that event is older than the replay window', { oldestSeq: oldest });
+    throw new HttpError(410, 'replay_window_passed', 'that event is older than the replay window', {
+      oldestSeq: oldest,
+    });
 }
 
 const feedKey = (k: OrgKeyAuth) => ({
@@ -100,7 +104,8 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
       try {
         for (let i = 0; i < 20 && !closed; i++) {
           const page = await visiblePublicEvents(ctx.pool, feedKey(key), last, 500, filter);
-          for (const ev of page.events) out.write(`id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+          for (const ev of page.events)
+            out.write(`id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
           last = page.scannedTo;
           if (!page.more) break;
         }
@@ -110,13 +115,24 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
       }
     };
     const alive = async () => {
-      const k = await one(ctx.pool, 'SELECT revoked_at, expires_at FROM org_api_keys WHERE id=$1', [key.keyId]);
-      if (!k || k.revoked_at || new Date(k.expires_at) <= ctx.clock.now() || Date.now() - started > STREAM_MAX_MS) return close();
+      const k = await one(ctx.pool, 'SELECT revoked_at, expires_at FROM org_api_keys WHERE id=$1', [
+        key.keyId,
+      ]);
+      if (
+        !k ||
+        k.revoked_at ||
+        new Date(k.expires_at) <= ctx.clock.now() ||
+        Date.now() - started > STREAM_MAX_MS
+      )
+        return close();
       out.write(': hb\n\n');
     };
     reply.raw.on('close', close);
     await pump();
-    timers.push(setInterval(() => void pump(), 1000), setInterval(() => void alive().catch(close), HEARTBEAT_MS));
+    timers.push(
+      setInterval(() => void pump(), 1000),
+      setInterval(() => void alive().catch(close), HEARTBEAT_MS),
+    );
     for (const t of timers) t.unref();
     reply
       .header('content-type', 'text/event-stream; charset=utf-8')
@@ -140,10 +156,14 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
     const key = await auth(req, reply, 'webhooks.get', 'read');
     return getWebhook(ctx, owner(key), req.params.id);
   });
-  app.patch('/api/v1/webhooks/:id', { schema: { params: IdParams, body: UpdateWebhookRequestSchema } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.update', 'write');
-    return updateWebhook(ctx, owner(key), req.params.id, req.body);
-  });
+  app.patch(
+    '/api/v1/webhooks/:id',
+    { schema: { params: IdParams, body: UpdateWebhookRequestSchema } },
+    async (req, reply) => {
+      const key = await auth(req, reply, 'webhooks.update', 'write');
+      return updateWebhook(ctx, owner(key), req.params.id, req.body);
+    },
+  );
   app.delete('/api/v1/webhooks/:id', { schema: { params: IdParams } }, async (req, reply) => {
     const key = await auth(req, reply, 'webhooks.delete', 'write');
     await deleteWebhook(ctx, owner(key), req.params.id);
@@ -159,14 +179,22 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
     const key = await auth(req, reply, 'webhooks.ping', 'write');
     return { delivery: await pingWebhook(ctx, owner(key), req.params.id) };
   });
-  app.get('/api/v1/webhooks/:id/deliveries', { schema: { params: IdParams, querystring: DeliveryListQuerySchema } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.deliveries.list', 'read');
-    return listDeliveries(ctx, owner(key), req.params.id, req.query);
-  });
-  app.post('/api/v1/webhooks/:id/deliveries/:deliveryId/redeliver', { schema: { params: DeliveryParams } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.deliveries.redeliver', 'write');
-    return { delivery: await redeliver(ctx, owner(key), req.params.id, req.params.deliveryId) };
-  });
+  app.get(
+    '/api/v1/webhooks/:id/deliveries',
+    { schema: { params: IdParams, querystring: DeliveryListQuerySchema } },
+    async (req, reply) => {
+      const key = await auth(req, reply, 'webhooks.deliveries.list', 'read');
+      return listDeliveries(ctx, owner(key), req.params.id, req.query);
+    },
+  );
+  app.post(
+    '/api/v1/webhooks/:id/deliveries/:deliveryId/redeliver',
+    { schema: { params: DeliveryParams } },
+    async (req, reply) => {
+      const key = await auth(req, reply, 'webhooks.deliveries.redeliver', 'write');
+      return { delivery: await redeliver(ctx, owner(key), req.params.id, req.params.deliveryId) };
+    },
+  );
 }
 
 /** Web session routes for Owners and Admins: every subscription of the organization. */
@@ -178,7 +206,9 @@ export function orgWebhookRoutes(ctx: Ctx) {
       return { a, o: { kind: 'org_admin', orgId: a.orgId, userId: a.session.user.id } as WebhookOwner };
     };
     const CreateWeb = CreateWebhookRequestSchema.extend({ keyId: z.uuid() });
-    app.get('/api/org/webhooks', async (req) => ({ webhooks: await listWebhooks(ctx, (await admin(req)).o) }));
+    app.get('/api/org/webhooks', async (req) => ({
+      webhooks: await listWebhooks(ctx, (await admin(req)).o),
+    }));
     app.post('/api/org/webhooks', { schema: { body: CreateWeb } }, async (req, reply) => {
       const { a, o } = await admin(req);
       const { keyId, ...rest } = req.body;
@@ -187,9 +217,13 @@ export function orgWebhookRoutes(ctx: Ctx) {
       reply.code(201);
       return { webhook: out.webhook, secret: out.secret };
     });
-    app.patch('/api/org/webhooks/:id', { schema: { params: IdParams, body: UpdateWebhookRequestSchema } }, async (req) => ({
-      webhook: await updateWebhook(ctx, (await admin(req)).o, req.params.id, req.body),
-    }));
+    app.patch(
+      '/api/org/webhooks/:id',
+      { schema: { params: IdParams, body: UpdateWebhookRequestSchema } },
+      async (req) => ({
+        webhook: await updateWebhook(ctx, (await admin(req)).o, req.params.id, req.body),
+      }),
+    );
     app.delete('/api/org/webhooks/:id', { schema: { params: IdParams } }, async (req, reply) => {
       await deleteWebhook(ctx, (await admin(req)).o, req.params.id);
       reply.code(204);
@@ -202,11 +236,17 @@ export function orgWebhookRoutes(ctx: Ctx) {
     app.post('/api/org/webhooks/:id/ping', { schema: { params: IdParams } }, async (req) => ({
       delivery: await pingWebhook(ctx, (await admin(req)).o, req.params.id),
     }));
-    app.get('/api/org/webhooks/:id/deliveries', { schema: { params: IdParams, querystring: DeliveryListQuerySchema } }, async (req) =>
-      listDeliveries(ctx, (await admin(req)).o, req.params.id, req.query),
+    app.get(
+      '/api/org/webhooks/:id/deliveries',
+      { schema: { params: IdParams, querystring: DeliveryListQuerySchema } },
+      async (req) => listDeliveries(ctx, (await admin(req)).o, req.params.id, req.query),
     );
-    app.post('/api/org/webhooks/:id/deliveries/:deliveryId/redeliver', { schema: { params: DeliveryParams } }, async (req) => ({
-      delivery: await redeliver(ctx, (await admin(req)).o, req.params.id, req.params.deliveryId),
-    }));
+    app.post(
+      '/api/org/webhooks/:id/deliveries/:deliveryId/redeliver',
+      { schema: { params: DeliveryParams } },
+      async (req) => ({
+        delivery: await redeliver(ctx, (await admin(req)).o, req.params.id, req.params.deliveryId),
+      }),
+    );
   };
 }
