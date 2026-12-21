@@ -107,6 +107,8 @@ describe('aom maintenance containers', () => {
     };
     const r = await h.sup.maintenanceContainersRpc(h.shift(), {});
     expect(r).toEqual({ ok: false, error: MAINTENANCE_CONTAINERS_OFF });
+    // nothing asked of the server (no container scope), so nothing can be removed
+    expect(h.rpcs).toEqual([]);
     expect(h.local()).toEqual([
       expect.objectContaining({ decision: 'refused', rule: 'maintenance:test.container.cleanup' }),
     ]);

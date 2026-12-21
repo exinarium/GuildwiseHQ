@@ -127,6 +127,9 @@ export async function maintenanceCiRerun(
   let projectId: string | undefined;
   let env: string | undefined;
   let repoName: string | undefined;
+  let cardRepoId: string | undefined;
+  let cardCommit: string | undefined;
+  let cardBranch: string | undefined;
   if (t.target === 'card') {
     const fix = await one(
       ctx.pool,
@@ -135,19 +138,33 @@ export async function maintenanceCiRerun(
         WHERE p.org_id = $1 AND upper(c.ref) = upper($2) ORDER BY f.created_at DESC LIMIT 1`,
       [orgId, t.card],
     );
-    if (!fix) {
+    if (fix) {
+      // a CI-fix card: the checks of the environment it waits on
+      projectId = String(fix.project_id);
+      env = String(fix.env);
+    } else {
+      // any other card: its repository at the commit it handed off, else the head of its branch
       const card = await one(
         ctx.pool,
-        `SELECT c.id FROM cards c JOIN projects p ON p.id = c.project_id WHERE p.org_id=$1 AND upper(c.ref)=upper($2)`,
+        `SELECT c.project_id, c.repo_id, c.branch_name, c.head_sha, r.name AS repo_name
+           FROM cards c JOIN projects p ON p.id = c.project_id
+           LEFT JOIN project_repos r ON r.id = c.repo_id AND r.project_id = c.project_id AND r.removed_at IS NULL
+          WHERE p.org_id=$1 AND upper(c.ref)=upper($2)`,
         [orgId, t.card],
       );
       if (!card) return refuse(`${t.card} was not found`);
-      return refuse(
-        `${t.card} has no CI checks waiting. Name the environment (--env) or the repository (--repo).`,
-      );
+      const sha = typeof card.head_sha === 'string' ? card.head_sha.toLowerCase() : '';
+      const branch = typeof card.branch_name === 'string' && card.branch_name ? card.branch_name : '';
+      if (!card.repo_id || !card.repo_name || (!/^[0-9a-f]{40}$/.test(sha) && !branch))
+        return refuse(
+          `${t.card} has no repository or branch to check yet. Name the environment (--env) or the repository (--repo).`,
+        );
+      projectId = String(card.project_id);
+      repoName = String(card.repo_name);
+      cardRepoId = String(card.repo_id);
+      if (/^[0-9a-f]{40}$/.test(sha)) cardCommit = sha;
+      else cardBranch = branch;
     }
-    projectId = String(fix.project_id);
-    env = String(fix.env);
   } else {
     const p = await projectIn(ctx.pool, orgId, t.project);
     if (!p) return refuse(t.project ? `project ${t.project} was not found` : 'name the project (--project)');
@@ -184,23 +201,23 @@ export async function maintenanceCiRerun(
       await log('allowed', message);
       return [true, { message, checkId: res.checkId, targets: res.targets }];
     }
-    const repo = await one(
-      ctx.pool,
-      `SELECT id, name FROM project_repos WHERE project_id=$1 AND lower(name)=lower($2) AND removed_at IS NULL`,
-      [projectId, repoName],
-    );
+    const repo = cardRepoId
+      ? { id: cardRepoId, name: repoName }
+      : await one(
+          ctx.pool,
+          `SELECT id, name FROM project_repos WHERE project_id=$1 AND lower(name)=lower($2) AND removed_at IS NULL`,
+          [projectId, repoName],
+        );
     if (!repo) return refuse(`repository ${repoName} is not attached to ${project.key}`);
     if (!(await canEditCi(ctx, { id: by } as never, project)))
       return refuse("the computer's owner cannot run CI by hand in this project");
+    const commit = cardCommit ?? (t.target === 'repo' ? t.commit : undefined);
+    const branch = cardBranch ?? (t.target === 'repo' ? t.branch : undefined);
     const a = await startRepoCiRun(
       ctx,
       project,
       String(repo.id),
-      {
-        force: true,
-        ...(t.target === 'repo' && t.commit ? { commit: t.commit } : {}),
-        ...(t.target === 'repo' && t.branch ? { branch: t.branch } : {}),
-      },
+      { force: true, ...(commit ? { commit } : {}), ...(branch ? { branch } : {}) },
       by,
     );
     if (a.kind === 'started') await setVia(ctx.pool, a.run.id, viaTag);
