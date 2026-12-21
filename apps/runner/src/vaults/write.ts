@@ -214,6 +214,12 @@ export async function removeVaultDocFiles(
   return { removed, committed: true };
 }
 
+/** The checks every vault write makes on its target: a plain path inside the vault, no symlink on the way. */
+export function checkVaultTarget(root: string, path: string): void {
+  if (!isSafeVaultPath(path)) throw new VaultWriteError(`unsafe vault path: ${path}`);
+  refuseSymlinks(root, path);
+}
+
 /** Refuses a path that runs through a symlink (a vault committed with `docs -> /etc` must not redirect a write). */
 function refuseSymlinks(root: string, path: string): void {
   let cur = root;

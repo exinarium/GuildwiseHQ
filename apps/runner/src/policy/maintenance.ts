@@ -42,6 +42,10 @@ export const MAINTENANCE_WORDS = {
   terminalNo: 'No (you can change it here or in Settings)',
   logOn: 'Maintenance permission switched on',
   logOff: 'Maintenance permission switched off',
+  refusedVault:
+    'The maintenance permission is off on this computer, so DevOps cannot write vault documents. The owner can switch it on in Settings.',
+  refusedDelivery:
+    'The maintenance permission is off on this computer, so DevOps cannot write delivery files. The owner can switch it on in Settings.',
   how: {
     setup: ' (in setup)',
     cli: ' (in the terminal)',
