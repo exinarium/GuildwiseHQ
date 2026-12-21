@@ -349,35 +349,63 @@ describe('the saved setup state across the restart', () => {
     };
   };
   const crypto = (available = true): LinkCrypto => ({
-    available: () => available,
-    encrypt: (t) => Buffer.from(`enc:${t}`).toString('base64'),
-    decrypt: (b) => Buffer.from(b, 'base64').toString().replace(/^enc:/, ''),
+    available: async () => available,
+    encrypt: async (t) => Buffer.from(`enc:${t}`).toString('base64'),
+    decrypt: async (b) => Buffer.from(b, 'base64').toString().replace(/^enc:/, ''),
   });
   const state: WinSetupState = { ...initialWinState(), phase: 'restart-needed', restartsRequested: 1 };
   const LINK = { server: 'https://hq.example', token: 'gwpl_secret123' };
 
-  it('keeps the link only encrypted, and gives it back once', () => {
+  it('keeps the link only encrypted, and gives it back once', async () => {
     const s = store();
-    saveSetupState(s, crypto(), state, 'https://hq.example', LINK);
+    await saveSetupState(s, crypto(), state, 'https://hq.example', LINK);
     expect(s.peek()).not.toContain('gwpl_secret123');
-    const back = takeSetupState(s, crypto());
+    const back = await takeSetupState(s, crypto());
     expect(back?.link).toEqual(LINK);
     expect(back?.server).toBe('https://hq.example');
     expect(back?.state.restartsRequested).toBe(1);
     expect(s.peek()).toBeNull();
-    expect(takeSetupState(s, crypto())).toBeNull();
+    expect(await takeSetupState(s, crypto())).toBeNull();
   });
 
-  it('does not keep the link when encryption is not available', () => {
+  it('does not keep the link when encryption is not available', async () => {
     const s = store();
-    saveSetupState(s, crypto(false), state, 'https://hq.example', LINK);
+    await saveSetupState(s, crypto(false), state, 'https://hq.example', LINK);
     expect(s.peek()).not.toContain('pendingLink');
-    expect(takeSetupState(s, crypto(false))?.link).toBeNull();
+    expect((await takeSetupState(s, crypto(false)))?.link).toBeNull();
   });
 
-  it('forget deletes the state and the link', () => {
+  it('gives no link, and has already removed the file, when decrypt rejects', async () => {
     const s = store();
-    saveSetupState(s, crypto(), state, 'https://hq.example', LINK);
+    await saveSetupState(s, crypto(), state, 'https://hq.example', LINK);
+    const broken: LinkCrypto = {
+      ...crypto(),
+      decrypt: async () => {
+        expect(s.peek()).toBeNull();
+        throw new Error('another user');
+      },
+    };
+    const back = await takeSetupState(s, broken);
+    expect(back?.link).toBeNull();
+    expect(back?.state.restartsRequested).toBe(1);
+    expect(s.peek()).toBeNull();
+  });
+
+  it('does not keep the link when encrypt rejects', async () => {
+    const s = store();
+    const broken: LinkCrypto = {
+      ...crypto(),
+      encrypt: async () => {
+        throw new Error('no key');
+      },
+    };
+    await saveSetupState(s, broken, state, 'https://hq.example', LINK);
+    expect(s.peek()).not.toContain('pendingLink');
+  });
+
+  it('forget deletes the state and the link', async () => {
+    const s = store();
+    await saveSetupState(s, crypto(), state, 'https://hq.example', LINK);
     forgetSetupState(s);
     expect(s.peek()).toBeNull();
   });
