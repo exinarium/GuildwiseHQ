@@ -41,6 +41,13 @@ pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark compare $OUT/base
 
 Keep, as for GWP-319, each run's `staged.json` and the refs and status of every case's host and clone.
 
+## The run recorded here
+
+Run on 2026-12-20 by the owner, as the runner user, with `CI` unset, from a separate copy of the source at
+`05558e9ae`. `OUT` was `benchmarks/review-defects/results/review-intent-20261220T125851Z`, with `smoke-baseline`,
+`smoke-current`, `baseline`, `current`, `compare` and `staged`. The dry runs and both smoke runs exited 0. The
+baseline full run took 13:01 to 13:27 UTC (8.30 USD), and the current full run 13:27 to 13:56 UTC (9.45 USD).
+
 ## What goes in this folder after the runs
 
 - `baseline.md`, `current.md`, `compare.md`: the generated `report.md` of each run and of the comparison, unchanged.
