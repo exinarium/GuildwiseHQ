@@ -22,7 +22,10 @@ async function signIn(page: import('@playwright/test').Page) {
 test('an Owner creates a key, sees the secret once, and the list shows only the prefix', async ({ page }) => {
   await signIn(page);
 
-  const proj = await page.request.post('/api/projects', { data: { key: 'APK', name: 'Api keys project' }, headers: { Origin: BASE_URL } });
+  const proj = await page.request.post('/api/projects', {
+    data: { key: 'APK', name: 'Api keys project' },
+    headers: { Origin: BASE_URL },
+  });
   expect(proj.status(), await proj.text()).toBe(201);
   projectId = (await proj.json()).project.id;
 
@@ -58,7 +61,10 @@ test('an Owner creates a key, sees the secret once, and the list shows only the 
 test('the key adds a backlog item as its own operator, is refused outside its scopes, then is revoked', async ({
   page,
 }) => {
-  const api = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Authorization: `Bearer ${secret}` } });
+  const api = await request.newContext({
+    baseURL: BASE_URL,
+    extraHTTPHeaders: { Authorization: `Bearer ${secret}` },
+  });
   const me = await api.get('/api/v1/me');
   expect(me.status(), await me.text()).toBe(200);
   expect((await me.json()).operator.name).toBe('api-key:e2e-writer');
@@ -99,9 +105,14 @@ test('the key adds a backlog item as its own operator, is refused outside its sc
   await api.dispose();
 });
 
-test('a Member sees no API keys tab and gets 403 from the management endpoints', async ({ browser, request: admin }) => {
+test('a Member sees no API keys tab and gets 403 from the management endpoints', async ({
+  browser,
+  request: admin,
+}) => {
   const ctxA = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Origin: BASE_URL } });
-  const login = await ctxA.post('/api/auth/login', { data: { email: ADMIN.email, password: ADMIN.password } });
+  const login = await ctxA.post('/api/auth/login', {
+    data: { email: ADMIN.email, password: ADMIN.password },
+  });
   expect(login.ok(), await login.text()).toBeTruthy();
   await deleteMailFor(MEMBER.email);
   const inv = await ctxA.post('/api/org/invitations', { data: { email: MEMBER.email, role: 'member' } });
