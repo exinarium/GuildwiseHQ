@@ -46,7 +46,7 @@ describe('the architect role', () => {
   });
   it('is a senior Opus role that reads the organization and writes documentation only', () => {
     expect(architect).toMatchObject({
-      version: 7,
+      version: 8,
       builtIn: true,
       department: 'delivery',
       seniorityLevels: ['senior'],
@@ -54,6 +54,7 @@ describe('the architect role', () => {
       claimableStages: [
         { workflowKey: '*', stageId: 'investigate*' },
         { workflowKey: 'code', stageId: 'planning' },
+        { workflowKey: 'code', stageId: 'design_review' },
       ],
     });
     expect(architect?.permissions).toMatchObject({

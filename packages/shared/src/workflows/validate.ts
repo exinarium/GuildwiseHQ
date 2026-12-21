@@ -101,7 +101,8 @@ export interface ValidationIssue {
   outcomeId?: string;
 }
 
-const MAX_STAGES_WARNING = 16;
+/** Above this a workflow is hard to read on the board (the built-in `code` v9 has 17 stages). */
+const MAX_STAGES_WARNING = 17;
 
 /**
  * Validates a workflow definition (draft save and again before approval). Returns errors and warnings;

@@ -191,3 +191,53 @@ describe('send-back in the next brief', () => {
     ).toBe('Ada (design approval)');
   });
 });
+
+describe('code v9: the design review stage', () => {
+  const view = (designReview: boolean, designGate: boolean) => ({
+    designReview,
+    designGate,
+    designNeeded: true,
+  });
+
+  it('routes the design hand-off to the review, the gate or Build', async () => {
+    const { codeWorkflowV9, resolveOutcome } = await import('../src/index.ts');
+    expect(resolveOutcome(codeWorkflowV9, view(true, true), 'investigate', 'handoff').toStage).toBe(
+      'design_review',
+    );
+    expect(resolveOutcome(codeWorkflowV9, view(false, true), 'investigate', 'handoff').toStage).toBe(
+      'design_gate',
+    );
+    expect(resolveOutcome(codeWorkflowV9, view(false, false), 'investigate', 'handoff').toStage).toBe(
+      'build',
+    );
+  });
+
+  it('approve goes to Build, send-back to design as rework, to_ada to the gate', async () => {
+    const { codeWorkflowV9, getOutcome, resolveOutcome } = await import('../src/index.ts');
+    expect(resolveOutcome(codeWorkflowV9, view(true, true), 'design_review', 'approve').toStage).toBe(
+      'build',
+    );
+    expect(resolveOutcome(codeWorkflowV9, view(true, true), 'design_review', 'send_back').toStage).toBe(
+      'investigate',
+    );
+    expect(getOutcome(codeWorkflowV9, 'design_review', 'send_back')?.rework).toBe(true);
+    expect(resolveOutcome(codeWorkflowV9, view(true, true), 'design_review', 'to_ada').toStage).toBe(
+      'design_gate',
+    );
+  });
+
+  it('is the newest code workflow, v8 and v7 keep their stages', async () => {
+    const { codeWorkflowV8, codeWorkflowV9, getBuiltinWorkflow } = await import('../src/index.ts');
+    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV9);
+    expect(codeWorkflowV8.stages.some((s) => s.id === 'design_review')).toBe(false);
+    expect(codeWorkflowV9.stages.find((s) => s.id === 'design_review')?.requiredCapabilities).toEqual([
+      'design-review:1',
+    ]);
+  });
+
+  it('validates design review outcome data', async () => {
+    const { outcomeDataSchema } = await import('../src/index.ts');
+    const d = outcomeDataSchema('designReview').parse({ reasons: ['x'] }) as { criteria: unknown[] };
+    expect(d.criteria).toEqual([]);
+  });
+});
