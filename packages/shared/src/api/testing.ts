@@ -7,6 +7,7 @@ import {
   TestEvidence,
 } from '../cards/types.ts';
 import { BUILDER_TEST_GAP_REASONS, RegressionPlatform, SuiteKind, TestPlatform } from '../events/testing.ts';
+import { CiComparisonReportSchema } from '../runs/ci-compare.ts';
 import { TestSuiteResultDtoSchema } from '../runs/integration.ts';
 import { IsoTime } from './common.ts';
 
@@ -43,6 +44,8 @@ export const TestRunDtoSchema = z.object({
   platform: TestPlatform.nullable(),
   result: z.enum(['passed', 'failed']),
   evidence: TestEvidence,
+  /** The CI comparison of a failed suite run (GWP-385). */
+  ciComparison: CiComparisonReportSchema.nullable().optional(),
   createdAt: IsoTime,
 });
 export type TestRunDto = z.infer<typeof TestRunDtoSchema>;

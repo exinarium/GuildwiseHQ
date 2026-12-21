@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HostedCiEvidenceSchema } from '../testing/test-file-results.ts';
 import { E2E_CHANGES_PER_CARD_MAX, E2eChangeClaimSchema, E2eChangeResultSchema } from './e2e-changes.ts';
 import { RequirementChecklistSchema } from './requirement-checklist.ts';
 
@@ -196,6 +197,11 @@ export const TestEvidence = z.object({
    */
   e2eChangeClaims: z.array(E2eChangeClaimSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
   e2eChanges: z.array(E2eChangeResultSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
+  /**
+   * What the runner measured on GitHub Actions for the commit the regression's unit suites ran at (GWP-385). Set by the
+   * runner on a suite failure report; any agent-sent value is replaced.
+   */
+  hostedCi: HostedCiEvidenceSchema.optional(),
 });
 export type TestEvidence = z.infer<typeof TestEvidence>;
 

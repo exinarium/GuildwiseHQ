@@ -119,6 +119,14 @@ export class GitHubForge implements Forge {
     });
   }
 
+  /** A read-only GitHub API call for one repository (workflow runs and job logs); the body as text. */
+  async apiGet(fullName: string, path: string): Promise<string> {
+    const r = await this.gh(['api', path], undefined, fullName);
+    if (r.exitCode !== 0)
+      throw new Error((r.stderr || r.stdout || `gh api exited ${r.exitCode}`).trim().slice(0, 300));
+    return r.stdout;
+  }
+
   async status(): Promise<GitConnection> {
     const checkedAt = (this.env.now?.() ?? new Date()).toISOString();
     const base = { provider: 'github' as const, host: this.host, checkedAt };

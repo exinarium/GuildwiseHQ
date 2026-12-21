@@ -52,6 +52,7 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
       platform: r.platform,
       result: r.result,
       evidence: r.evidence,
+      ciComparison: r.ci_comparison ?? null,
       createdAt: iso(r.created_at) as string,
     })),
     parent: parent ? related(parent) : null,

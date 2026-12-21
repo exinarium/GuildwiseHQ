@@ -16,6 +16,7 @@ import {
 import { rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import type { HostedCiEvidence } from '@aom/shared';
 import {
   type AgentRuntimeSpec,
   ASSISTANT_PACK_GENERATOR_PATH,
@@ -569,6 +570,16 @@ export interface SupervisorDeps {
   /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
   onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
   /**
+   * GWP-385: the GitHub Actions results for the commit a suite card's unit suites ran at, read with the runner's own
+   * forge credentials. Absent (an older wiring): the report carries no hosted evidence and bugs are filed as before.
+   */
+  hostedCi?: (i: {
+    remoteUrlNormalized: string;
+    commit: string;
+    worktree: string;
+    onlyFiles: string[];
+  }) => Promise<HostedCiEvidence>;
+  /**
    * UAT 1.10.0 finding 3: a DevOps shift asks for approval (`aom devops-approval`); the runner checks whether a switch of
    * this workstation that is off explains it, to show that on Approvals on this computer.
    */
@@ -992,6 +1003,8 @@ interface ActiveShift {
   };
   /** A suite card's unit suites, run by the runner in the background (tester shifts with `brief.regressionUnits`). */
   regressionUnits?: RegressionUnits;
+  /** The hosted CI evidence for `startSha`, collected once the unit suites finished with failures (GWP-385). */
+  hostedCi?: Promise<HostedCiEvidence>;
   /** A suite card's tester: the suite job's results copied into the shift's scratch (null: the job folder is not here). */
   suiteResults?: SuiteResultsCopy | null;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
@@ -6425,10 +6438,39 @@ export class ShiftSupervisor {
     );
     void s.regressionUnits
       .start()
+      .then(() => this.collectHostedCi(s))
       .catch((err) => this.log.warn(`unit suites of ${s.msg.brief.card.ref} failed`, err))
       .finally(() => {
         for (const t of tmps) rmSync(t, { recursive: true, force: true });
       });
+  }
+
+  /** Starts reading GitHub Actions for the unit suites' commit when at least one suite failed (nothing to compare otherwise). */
+  private collectHostedCi(s: ActiveShift): void {
+    const units = s.regressionUnits;
+    const collect = this.deps.hostedCi;
+    const wt = s.worktree;
+    const remote = s.msg.worktree?.remoteUrlNormalized;
+    if (!units || !collect || !wt || !s.startSha || !remote || s.hostedCi) return;
+    const failing = [...units.runs.values()].filter((r) => r.status === 'failed').flatMap((r) => r.failing);
+    if (!failing.length) return;
+    s.hostedCi = collect({
+      remoteUrlNormalized: remote,
+      commit: s.startSha,
+      worktree: wt.path,
+      onlyFiles: [...new Set(failing)].slice(0, 500),
+    }).catch(
+      (err): HostedCiEvidence => ({
+        source: 'hosted',
+        state: 'unavailable',
+        commit: s.startSha!,
+        detail: `GitHub Actions could not be read: ${err instanceof Error ? err.message : String(err)}`.slice(
+          0,
+          300,
+        ),
+        jobs: [],
+      }),
+    );
   }
 
   /** Prepares a worktree whose dependencies were never prepared, once per shift, before the checks (offline, no network). */
@@ -7164,6 +7206,11 @@ export class ShiftSupervisor {
         const { e2eChanges: _forged, ...clean } = toSend.data;
         toSend = { ...toSend, data: clean };
       }
+      // GWP-385: the hosted CI evidence is the runner's measurement too: an agent-sent value is dropped first.
+      if (outcome.data === 'testEvidence' && toSend.data && 'hostedCi' in toSend.data) {
+        const { hostedCi: _forged, ...clean } = toSend.data;
+        toSend = { ...toSend, data: clean };
+      }
       // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
       if (report.outcomeId === 'devops_done' && toSend.data)
         toSend = await this.withRequestContainers(s, toSend);
@@ -7202,6 +7249,22 @@ export class ShiftSupervisor {
           const sections = s.regressionUnits.failSections();
           if (sections)
             toSend = { ...toSend, note: `${report.note.trimEnd()}\n\n${sections}`.slice(0, 20000) };
+          if (s.hostedCi) {
+            const waited = await Promise.race([
+              s.hostedCi,
+              new Promise<null>((res) => setTimeout(() => res(null), 120_000).unref?.()),
+            ]);
+            const hostedCi: HostedCiEvidence =
+              waited ??
+              ({
+                source: 'hosted',
+                state: 'unavailable',
+                commit: s.startSha ?? '',
+                detail: 'CI evidence was still being collected',
+                jobs: [],
+              } as HostedCiEvidence);
+            toSend = { ...toSend, data: { ...toSend.data, hostedCi } };
+          }
         }
       }
 

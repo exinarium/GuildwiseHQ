@@ -88,7 +88,10 @@ export function ciRunDto(row: Row, approvedSha256: string | null = null): CiRunD
     trigger: row.trigger,
     status: row.status,
     error: row.error ?? null,
-    jobs: (Array.isArray(row.jobs) ? row.jobs : []) as CiJobResult[],
+    // Per-test-file results are evidence for the CI comparison, not for the browser: only their count is sent.
+    jobs: (Array.isArray(row.jobs) ? (row.jobs as CiJobResult[]) : []).map(
+      ({ testFiles: _files, ...job }) => ({ ...job, ...(_files ? { testFileCount: _files.length } : {}) }),
+    ) as CiJobResult[],
     workstationName: row.workstation_name ?? null,
     requestedAt: iso(row.requested_at) ?? '',
     finishedAt: iso(row.finished_at),

@@ -6,16 +6,21 @@ import {
   CI_LOG_TAIL_BYTES,
   CI_LOG_TAIL_LINES,
   CI_PASSED_TAIL_LINES,
+  CI_TEST_FILES_MAX,
   type CiDefinition,
   type CiJob,
   type CiJobResult,
   type CiStepResult,
+  type CiTestFile,
   isCiReservedEnv,
   isSafeRelativeDir,
+  mergeTestFiles,
+  parseTestFileResults,
 } from '@aom/shared';
 import { stripAnsi } from '../checks/attribute.ts';
 import { type CheckLaunch, capture, MISSING_TOOL } from '../checks/run.ts';
 import { redactSecrets } from '../secrets/redact.ts';
+import { workspacePackages } from './workspace-packages.ts';
 
 /** An install that needed the network the sandbox does not have: the workstation lacks a package, the code is not at fault. */
 export const OFFLINE_INSTALL =
@@ -188,7 +193,24 @@ async function runJob(
     services: [],
     secrets: [],
   };
+  // per-test-file results read from each step's output (evidence for the regression's CI comparison)
+  const stepFiles: CiTestFile[] = [];
+  let filesComplete = true;
+  let filesSeen = false;
+  let packages: Record<string, string> | null = null;
+  const readTestFiles = (output: string, folder: string) => {
+    packages ??= workspacePackages(i.checkout);
+    const parsed = parseTestFileResults(output, { cwd: folder, packages });
+    if (parsed.files.length || parsed.complete) filesSeen = true;
+    if (!parsed.complete && parsed.files.length) filesComplete = false;
+    stepFiles.push(...parsed.files);
+  };
   const finish = (): CiJobResult => {
+    if (stepFiles.length || filesSeen) {
+      const merged = mergeTestFiles(stepFiles);
+      result.testFiles = merged.slice(0, CI_TEST_FILES_MAX);
+      result.testFilesComplete = filesComplete && merged.length <= CI_TEST_FILES_MAX;
+    }
     result.durationMs = Math.max(0, Math.round(now() - started));
     result.logTail = ciLogTail(
       logText,
@@ -299,6 +321,7 @@ async function runJob(
         res.durationMs = Math.max(0, Math.round(now() - stepStart));
         res.exitCode = c.exitCode;
         log(c.output.endsWith('\n') || !c.output ? c.output : `${c.output}\n`);
+        readTestFiles(redactSecrets(c.output), step.workdir ?? job.workdir ?? '');
         if (c.capped) log('## (output cut: the rest was not kept)\n');
         if (c.spawnError) {
           fail('error', `could not run here: ${c.spawnError}`);

@@ -223,6 +223,7 @@ import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.t
 import { capture } from './checks/run.ts';
 import { SuiteJobs } from './checks/suite-jobs.ts';
 import { CiExecutor } from './ci/executor.ts';
+import { collectHostedForShift } from './ci/hosted-collect.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
 import {
@@ -1363,6 +1364,13 @@ export class Runner {
       ...(opts.runTiming ? { timing: opts.runTiming } : {}),
     });
     this.supervisor = new ShiftSupervisor({
+      hostedCi: async (i) =>
+        collectHostedForShift(this.forgeEnv, {
+          remoteUrl: (await this.findRepo(i.remoteUrlNormalized))?.remoteUrl,
+          commit: i.commit,
+          worktree: i.worktree,
+          onlyFiles: i.onlyFiles,
+        }),
       onDevopsApproval: (msg, data, mode) => {
         this.noteDevopsApproval(msg, data);
         this.noteAskedCommands(msg, data, mode);
