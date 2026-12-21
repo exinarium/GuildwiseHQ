@@ -528,7 +528,25 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
 });
 
 // A classic card moved to Finalize by hand has no review verdict, so the landing gate would send it back.
-// Record the review at the current head, as a real review would.
+// Record the review at the commit the build shift left on the branch, as a real review would. The server learns the
+// head only at the next shift start, so wait for the build shift to end and read the branch tip itself.
 async function bindReview(cardId: string): Promise<void> {
-  await q(`UPDATE cards SET reviewed_sha=head_sha WHERE id=$1 AND head_sha IS NOT NULL`, [cardId]);
+  const tip = await waitFor(
+    'the build shift ended and the branch tip is known',
+    async () => {
+      const ended = await q<any>(
+        `SELECT 1 FROM events WHERE type='ShiftEnded' AND payload->>'cardId'=$1`,
+        [cardId],
+      );
+      const started = await q<any>(
+        `SELECT payload->'worktree'->>'path' AS path FROM events WHERE type='ShiftStarted' AND payload->>'cardId'=$1 ORDER BY created_at DESC LIMIT 1`,
+        [cardId],
+      );
+      if (ended.length === 0 || !started[0]?.path) return [];
+      return [git(started[0].path, 'rev-parse', 'HEAD').trim()];
+    },
+    (r) => r.length > 0,
+    60_000,
+  );
+  await q(`UPDATE cards SET head_sha=$2, reviewed_sha=$2 WHERE id=$1`, [cardId, tip[0]]);
 }
