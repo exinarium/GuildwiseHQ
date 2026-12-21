@@ -460,7 +460,10 @@ async function acceptEvents(
     });
     // The built-in CEO, in the same append as the organization.
     events.push(
-      ...(await ceoProvisionEvents(tx, ctx, orgId, userId, { simulation: terms.simulation === true })),
+      ...(await ceoProvisionEvents(tx, ctx, orgId, userId, {
+        simulation: terms.simulation === true,
+        newOrg: true,
+      })),
     );
   }
   if (inv.kind !== 'legacy')

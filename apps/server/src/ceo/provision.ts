@@ -4,6 +4,7 @@ import {
   DEFAULT_AVATAR_STYLE,
   DEFAULT_CEO_POLICY,
   DEFAULT_CEO_SETTINGS,
+  NEW_ORG_INVOLVEMENT,
   randomAvatarSeed,
   streamId,
 } from '@aom/shared';
@@ -43,7 +44,7 @@ export async function ceoProvisionEvents(
   ctx: Pick<Ctx, 'pool'>,
   orgId: string,
   ownerId: string,
-  opts: { simulation?: boolean } = {},
+  opts: { simulation?: boolean; newOrg?: boolean } = {},
 ): Promise<AppendInput[]> {
   if (
     await one(tx, `SELECT 1 FROM agents WHERE org_id=$1 AND role_key=$2 AND status <> 'retired'`, [
@@ -96,7 +97,9 @@ export async function ceoProvisionEvents(
           orgId,
           agentId,
           by: ownerId,
-          policy: DEFAULT_CEO_POLICY,
+          policy: opts.newOrg
+            ? { ...DEFAULT_CEO_POLICY, involvement: NEW_ORG_INVOLVEMENT }
+            : DEFAULT_CEO_POLICY,
           settings: DEFAULT_CEO_SETTINGS,
         },
       },

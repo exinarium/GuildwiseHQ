@@ -225,7 +225,7 @@ export async function buildCeoBrief(
     '## The organisation\nRead it with `aom ceo snapshot` (all of it, or `--section desk|cards|agents|signals|...`) before you decide anything; it is not repeated here.',
   );
   parts.push(`## The owner's rules\n${await ownerRules(ctx, ceo, topic)}`);
-  parts.push(`## What you may do\n${policyInWords(ceo.policy)}`);
+  parts.push(`## What you may do\n${policyInWords(ceo.effectivePolicy)}`);
   const orders = await ordersBriefSection(ctx.pool, ceo.orgId);
   if (orders) parts.push(orders);
   const reviewDue = await reviewDueBriefSection(ctx.pool, ceo.orgId, ledgerToday(ctx.clock.now()));
@@ -314,7 +314,7 @@ export async function buildOwnerBrief(ctx: Ctx, ceo: CeoState, agent: Row): Prom
     `You are ${agent.name}, the CEO of this organization and the owner's single front door. ${personaText(ceo)}`,
     ROUTING_RULE,
     VERBS_HELP,
-    `## What you may do\n${policyInWords(ceo.policy)}`,
+    `## What you may do\n${policyInWords(ceo.effectivePolicy)}`,
     `## Reporting\n${CEO_BOARD_REPORT_RULE}`,
     'Read the organisation with `aom ceo snapshot` before you answer questions about it. Say what you did and whether it can be undone.',
   ];

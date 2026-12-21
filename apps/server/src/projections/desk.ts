@@ -34,6 +34,7 @@ interface NewItem {
   pinned: boolean;
   dedupLedgerIds?: string[] | undefined;
   triageDeadline?: string | undefined;
+  heldFor?: string | undefined;
   data?: Record<string, unknown> | undefined;
   chatThreadId?: string | undefined;
   addresseeUserId?: string | undefined;
@@ -48,9 +49,9 @@ async function insertItem(tx: Tx, e: StoredEvent, i: NewItem): Promise<void> {
     `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, subkind, status, routed_to, routed_agent_id, title, body,
        doing, options, recommendation, blocking, affected_card_ids, asked_by_kind, asked_by_agent_id, asked_by_user_id,
        asked_by_role, shift_id, pinned, dedup_ledger_ids, triage, triage_deadline, data, chat_thread_id, created_at, updated_at, addressee_user_id, subject_key,
-       topic, stage)
+       topic, stage, held_for)
      VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$27,$28,$29,
-             $30, (SELECT stage FROM cards WHERE id = $4))`,
+             $30, (SELECT stage FROM cards WHERE id = $4), $31)`,
     [
       i.id,
       e.scope.orgId,
@@ -82,6 +83,7 @@ async function insertItem(tx: Tx, e: StoredEvent, i: NewItem): Promise<void> {
       i.addresseeUserId ?? null,
       i.subjectKey ?? null,
       i.topic ?? null,
+      i.heldFor ?? null,
     ],
   );
   if (i.blocking && i.cardId) {
@@ -183,6 +185,7 @@ export const deskProjectors: Record<string, Projector> = {
       pinned: p.pinned,
       dedupLedgerIds: p.dedupLedgerIds,
       triageDeadline: p.triage?.deadline,
+      heldFor: p.triage?.involvement,
       data: p.data,
       addresseeUserId: p.addresseeUserId,
       topic: p.topic,
@@ -207,6 +210,7 @@ export const deskProjectors: Record<string, Projector> = {
       askedBy: p.askedBy,
       pinned: p.pinned,
       triageDeadline: p.triage?.deadline,
+      heldFor: p.triage?.involvement,
       data: p.data,
       chatThreadId: p.chatThreadId,
       addresseeUserId: p.addresseeUserId,

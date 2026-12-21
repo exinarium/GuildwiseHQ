@@ -72,7 +72,7 @@ export const deskEvents = [
       /** Lean Team v3: the topic the asker named (`aom question --topic`), kept for routing on later steps. */
       topic: z.string().optional(),
       /** Part B: held for the BA's triage until `deadline` (non-urgent questions of the DevOps engineer). */
-      triage: z.object({ deadline: z.iso.datetime() }).optional(),
+      triage: z.object({ deadline: z.iso.datetime(), involvement: z.string().optional() }).optional(),
       /** Structured data the answer handler needs (the working-branch question: repo and reason). */
       data: z.record(z.string(), z.unknown()).optional(),
       /** Org-level questions (the DevOps engineer's) addressed to one user. */
@@ -136,7 +136,7 @@ export const deskEvents = [
       affectedCardIds: z.array(Id).default([]),
       askedBy: DeskActorSchema.optional(),
       /** Part B: the item is held for the BA's triage until `deadline`; the manager does not see it before. */
-      triage: z.object({ deadline: z.iso.datetime() }).optional(),
+      triage: z.object({ deadline: z.iso.datetime(), involvement: z.string().optional() }).optional(),
       /** Part B: structured data a renderer needs (the floor report's digest). */
       data: z.record(z.string(), z.unknown()).optional(),
       /** Part B: the standing BA chat thread the report links to. */

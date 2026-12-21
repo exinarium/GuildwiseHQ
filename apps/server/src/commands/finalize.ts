@@ -29,6 +29,7 @@ import {
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { involvementLevelOf, involvementSwitch } from '../ceo/involvement.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -62,7 +63,7 @@ export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean
 export const isHighRiskMerge = (card: Row, action: StoredCompletionAction): boolean =>
   action === 'merge' && isHighRisk(card);
 
-export type MergeGate = 'none' | 'approval' | 'waived' | 'waived_high_risk';
+export type MergeGate = 'none' | 'approval' | 'waived' | 'waived_high_risk' | 'waived_involvement';
 
 /**
  * Does finalizing `card` with `action` wait for the manager's desk approval? `waived`: it is a large merge but the
@@ -91,20 +92,34 @@ export async function mergeGate(
     [card.project_id],
   );
   const sw = ownerApprovalSwitchesOf(p ?? {});
-  if (high && sw.highRisk) return 'approval';
-  if (large && sw.large) return 'approval';
+  // The owner's involvement level (GW2-07): Ada and the team merge reviewed work without asking. A high-risk merge is
+  // waived by the sensitive-code switch, a large one by the level (Hands-off and Check-ins); both need an active CEO.
+  if (high && sw.highRisk)
+    return (await involvementSwitch(db, card.org_id, 'sensitive_code')) === 'ada'
+      ? 'waived_involvement'
+      : 'approval';
+  if (large && sw.large)
+    return (await involvementLevelOf(db, card.org_id)) === 'hands_on' ? 'approval' : 'waived_involvement';
   return high ? 'waived_high_risk' : 'waived';
 }
 
 /** Which project switch a gate's waiver comes from (null: no waiver). */
-export const gateWaiver = (g: MergeGate): 'large' | 'high_risk' | null =>
-  g === 'waived' ? 'large' : g === 'waived_high_risk' ? 'high_risk' : null;
+export const gateWaiver = (g: MergeGate): 'large' | 'high_risk' | 'involvement' | null =>
+  g === 'waived'
+    ? 'large'
+    : g === 'waived_high_risk'
+      ? 'high_risk'
+      : g === 'waived_involvement'
+        ? 'involvement'
+        : null;
 
 /** The thread text of a merge that skipped the desk approval. */
-export const waiverText = (w: 'large' | 'high_risk'): string =>
-  w === 'high_risk'
-    ? 'merged without owner approval: the project turned off owner approval for high-risk cards'
-    : 'merged without manager approval (project setting)';
+export const waiverText = (w: 'large' | 'high_risk' | 'involvement'): string =>
+  w === 'involvement'
+    ? 'merged without asking you: your involvement level lets Ada and the team merge reviewed work'
+    : w === 'high_risk'
+      ? 'merged without owner approval: the project turned off owner approval for high-risk cards'
+      : 'merged without manager approval (project setting)';
 
 /** Is an agent that worked on the card (built or last touched it) gated on the `merge_push` class? */
 export async function builderGatedForLanding(db: Queryable, card: Row): Promise<boolean> {
@@ -520,7 +535,7 @@ export async function finalizeTail(
   card: Row,
   action: CompletionAction,
   who: { requestedBy: string; actor: AppendInput['actor']; by: string },
-  text: (waiver: 'large' | 'high_risk' | null) => string,
+  text: (waiver: 'large' | 'high_risk' | 'involvement' | null) => string,
   opts: { expectedSha?: string | undefined } = {},
 ): Promise<{
   state: 'awaiting_approval' | 'running';
@@ -561,7 +576,39 @@ export async function finalizeTail(
         scope,
       },
       cardMessage(card, { kind: 'system' }, 'system', text(waiver)),
+      ...(waiver === 'involvement' ? [await involvementMergeDecision(tx, card, action)] : []),
     ],
+  };
+}
+
+/** The record of a merge the owner's involvement level let through (what, why and the change to show). */
+async function involvementMergeDecision(tx: Tx, card: Row, action: CompletionAction): Promise<AppendInput> {
+  const high = isHighRiskMerge(card, action as StoredCompletionAction);
+  const level = await involvementLevelOf(tx, card.org_id);
+  return {
+    streamId: streamId.ceo(card.org_id),
+    event: {
+      type: 'InvolvementDecisionTaken',
+      payload: {
+        decisionId: randomUUID(),
+        orgId: card.org_id,
+        projectId: card.project_id,
+        cardId: card.id,
+        section: 'decided',
+        matter: high ? 'sensitive_code' : 'section3:large_merge',
+        basis: high ? 'switch' : 'level',
+        level,
+        what: `Merged ${card.ref ?? 'a card'} (${action}) without asking you`,
+        why: high
+          ? 'The card changes sensitive code; your involvement settings let Ada and the team merge it after the full review.'
+          : 'A large merge is reported, not asked, at your involvement level; the full review had already run.',
+        subject: { kind: 'card', id: card.id, label: String(card.title ?? card.ref ?? '').slice(0, 300) },
+        change: { kind: 'card_diff', cardId: card.id },
+        reversible: false,
+      },
+    },
+    actor: SYSTEM_ACTOR,
+    scope: projectScope(card.org_id, card.project_id),
   };
 }
 

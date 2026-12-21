@@ -72,6 +72,10 @@ const config = defineConfig({
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
     { name: 'ceo-chat', testMatch: 'ceo-chat.spec.ts', dependencies: ['chat'] },
     { name: 'ceo-document-policy', testMatch: 'ceo-document-policy.spec.ts', dependencies: ['ceo-chat'] },
+    // Involvement levels stored with the CEO policy: a new organization from a platform invitation, an existing one, an Admin.
+    { name: 'involvement', testMatch: 'involvement.spec.ts', dependencies: ['auth'] },
+    // Involvement levels on the Desk: a Check-ins organization with a reachable CEO on a paired mock runner.
+    { name: 'involvement-routing', testMatch: 'involvement-routing.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },

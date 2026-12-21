@@ -443,3 +443,20 @@ export function needsApproval(access: z.infer<typeof DevOpsAccessSchema>, text: 
 export * from './environment.ts';
 export * from './park.ts';
 export * from './switch-places.ts';
+
+/**
+ * Whether a DevOps request destroys data or changes production, or runs downloaded code: such an approval stays the
+ * owner's at every involvement level (GW2-07 section 5).
+ */
+export function isDestructiveDevopsRequest(data: {
+  action?: string | undefined;
+  reason?: string | undefined;
+  commands?: readonly string[] | undefined;
+}): boolean {
+  const t = `${data.action ?? ''}\n${data.reason ?? ''}\n${(data.commands ?? []).join('\n')}`.toLowerCase();
+  return (
+    /\b(sudo|delete|destroy|wipe|format|rm|uninstall|drop|force|truncate|prune|reset --hard|production|live|curl|wget)\b/.test(
+      t,
+    ) || /\|\s*(sh|bash)\b/.test(t)
+  );
+}

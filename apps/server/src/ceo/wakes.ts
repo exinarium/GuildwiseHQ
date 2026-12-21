@@ -205,8 +205,9 @@ export function registerCeoWakes(ctx: Ctx): () => void {
         if (NO_WAKE_SUBKINDS.has(sub) || p.kind === 'rating') return;
         // gate-fixes-3 (S5): a DevOps approval is the owner's alone (the CEO cannot approve DevOps actions); a wake only
         // made the CEO relay it as an "Urgent" notice beside the item. The item is pinned, blocking and pushed already. A
-        // DevOps question still wakes the CEO.
-        if (p.kind === 'approval' && sub === 'devops') return;
+        // DevOps question still wakes the CEO. One the involvement level held for the CEO (GW2-07 switch "DevOps outside
+        // the project") is hers to answer with approve-devops: it wakes her, or it would wait out the hold unanswered.
+        if (p.kind === 'approval' && sub === 'devops' && !p.triage?.involvement) return;
         if (p.askedBy?.agentId === ceo.agentId) return;
         const auth = sub === 'claude_auth_expired' || sub === 'mcp_needs_sign_in';
         // The same subject (a card and what is asked about it, or an alert of one title) is handled once until it changes.
