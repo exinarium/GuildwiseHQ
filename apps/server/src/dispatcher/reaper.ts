@@ -1,4 +1,5 @@
 import { getStage, streamId } from '@aom/shared';
+import { sweepIdempotency } from '../api-keys/idempotency.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import { endBaTaskShift } from '../commands/ba-tasks.ts';
@@ -10,7 +11,6 @@ import { expirePackRequests } from '../commands/pack-hire.ts';
 import { releaseClaimEvents } from '../commands/shifts.ts';
 import { expireWorkstationHolds } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
-import { sweepIdempotency } from '../api-keys/idempotency.ts';
 import { rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { endReleasePrepShift } from '../release/docs-prep-tasks.ts';

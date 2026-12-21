@@ -131,7 +131,11 @@ describe('the /api/v1 write guard', () => {
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/blog/posts' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/desk/:itemId/answer' })).not.toThrow();
     expect(() =>
-      checkApiV1Route({ method: 'POST', url: '/api/v1/cards/x', config: { publicApiWrite: { opId: 'x' } } }),
+      checkApiV1Route({
+        method: 'POST',
+        url: '/api/v1/cards/x',
+        config: { publicApiWrite: { opId: 'x' } } as never,
+      }),
     ).not.toThrow();
   });
 
@@ -219,7 +223,13 @@ describe('write handlers call commands only', () => {
       fileURLToPath(new URL('../src/routes/public-api-write.ts', import.meta.url)),
       'utf8',
     );
-    for (const banned of [/ctx\.pool/, /(^|[^.\w])exec\(/m, /(^|[^.\w])one\(/m, /(^|[^.\w])rows\(/m, /store\.append/])
+    for (const banned of [
+      /ctx\.pool/,
+      /(^|[^.\w])exec\(/m,
+      /(^|[^.\w])one\(/m,
+      /(^|[^.\w])rows\(/m,
+      /store\.append/,
+    ])
       expect(banned.test(src), String(banned)).toBe(false);
   });
 });

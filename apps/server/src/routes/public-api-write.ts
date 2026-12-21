@@ -22,7 +22,12 @@ import {
 } from '../api-keys/idempotency.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { operatorOf } from '../commands/org-key-actions.ts';
-import { authenticateOrgKey, logOrgApiRequest, markOrgApiCode, type OrgKeyAuth } from '../commands/org-keys.ts';
+import {
+  authenticateOrgKey,
+  logOrgApiRequest,
+  markOrgApiCode,
+  type OrgKeyAuth,
+} from '../commands/org-keys.ts';
 import type { Ctx } from '../context.ts';
 import { HttpError } from '../errors.ts';
 import { typed } from './util.ts';
@@ -102,19 +107,23 @@ export function assertWriteOperation(op: PublicApiOperation | undefined, opts: R
     if (!NEVER_KEYS.has(k)) throw new WriteRouteError(`${where}: unknown never property ${k}`);
   for (const k of Object.keys(opts))
     if (!OPTS_KEYS.has(k)) throw new WriteRouteError(`${where}: unknown option ${k}`);
-  if (!PUBLIC_API_WRITE_METHODS.has(op.method)) throw new WriteRouteError(`${where}: ${op.method} is not a write`);
+  if (!PUBLIC_API_WRITE_METHODS.has(op.method))
+    throw new WriteRouteError(`${where}: ${op.method} is not a write`);
   if (op.rateClass !== 'write') throw new WriteRouteError(`${where}: a write counts in the write rate class`);
   if (typeof op.action !== 'string' || op.action.trim() === '')
     throw new WriteRouteError(`${where}: a write route must declare an action`);
   if (DENIED_ACTIONS[op.action])
-    throw new WriteRouteError(`${where}: action ${op.action} is on the never-list (${DENIED_ACTIONS[op.action]})`);
+    throw new WriteRouteError(
+      `${where}: action ${op.action} is on the never-list (${DENIED_ACTIONS[op.action]})`,
+    );
   if (!op.scope || !(API_SCOPES as readonly string[]).includes(op.scope))
     throw new WriteRouteError(`${where}: a write route must name a known scope`);
   const seg = /^\/api\/v1\/([^/]+)/.exec(op.path)?.[1];
   if (!seg || !(PUBLIC_API_SEGMENTS as readonly string[]).includes(seg))
     throw new WriteRouteError(`${where}: ${op.path} is not under an /api/v1 segment of the public API`);
   for (const [field, code] of Object.entries(op.never?.forbiddenFields ?? {}))
-    if (!isNeverByKeyCode(code)) throw new WriteRouteError(`${where}: field ${field} names unknown code ${code}`);
+    if (!isNeverByKeyCode(code))
+      throw new WriteRouteError(`${where}: field ${field} names unknown code ${code}`);
   const targets = op.never?.targetCodes ?? [];
   for (const code of targets)
     if (!isNeverByKeyCode(code)) throw new WriteRouteError(`${where}: unknown never-list code ${code}`);

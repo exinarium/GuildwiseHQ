@@ -48,9 +48,13 @@ export function idempotencyKeyOf(req: FastifyRequest): string {
     );
   const parsed = IdempotencyKeySchema.safeParse(Array.isArray(raw) ? raw.join(',') : raw);
   if (!parsed.success)
-    throw badRequest('validation_error', `${IDEMPOTENCY_KEY_HEADER}: 1 to 128 characters from [A-Za-z0-9_.:-]`, {
-      field: IDEMPOTENCY_KEY_HEADER,
-    });
+    throw badRequest(
+      'validation_error',
+      `${IDEMPOTENCY_KEY_HEADER}: 1 to 128 characters from [A-Za-z0-9_.:-]`,
+      {
+        field: IDEMPOTENCY_KEY_HEADER,
+      },
+    );
   return parsed.data;
 }
 
@@ -130,7 +134,8 @@ export async function finishIdempotency(
   const c = claims.get(req);
   if (!c) return;
   claims.delete(req);
-  const body = typeof payload === 'string' ? payload : Buffer.isBuffer(payload) ? payload.toString('utf8') : null;
+  const body =
+    typeof payload === 'string' ? payload : Buffer.isBuffer(payload) ? payload.toString('utf8') : null;
   try {
     if (body !== null && storesResponse(status, body) && !carriesSecret(body))
       await exec(
