@@ -64,7 +64,7 @@ export const CEO_ACTIONS = [
   'file-doc',
   /** `aom ceo act approve-doc --doc <id> --verdict approve|reject --why "..."`: approve or reject (or, under recommend, recommend) a filed document. */
   'approve-doc',
-  /** `aom ceo act approve-step --card <REF> --decision approve|send_back --note "..."`: decide an approval step the owner handed to Ada. */
+  /** `aom ceo act approve-step --card <REF> --decision approve|send_back|escalate --note "..."`: decide an approval step the owner handed to Ada (escalate: a design, to the owner; refused at hands-off). */
   'approve-step',
   /** `aom ceo act approve-devops --item <id> --decision approve|reject --note "..."`: decide a non-destructive DevOps approval the owner handed to Ada. */
   'approve-devops',
@@ -354,7 +354,8 @@ export type ApproveDocParams = z.infer<typeof ApproveDocParamsSchema>;
 export const ApproveStepParamsSchema = z
   .object({
     card: z.string().trim().min(1).max(60),
-    decision: z.enum(['approve', 'send_back']).default('approve'),
+    // 'escalate' hands a design approval to the owner (check-ins and hands-on only; refused at hands-off).
+    decision: z.enum(['approve', 'send_back', 'escalate']).default('approve'),
     note: z.string().trim().min(3).max(1000),
   })
   .strict();

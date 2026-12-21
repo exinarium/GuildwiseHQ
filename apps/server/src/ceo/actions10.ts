@@ -3,9 +3,11 @@ import {
   ApproveDevopsParamsSchema,
   type ApproveStepParams,
   ApproveStepParamsSchema,
+  adaDesignEscalationRefusal,
   type CeoActionName,
   DESIGN_GATE_STAGE,
   type InvolvementKind,
+  involvementOf,
   involvementReservedKey,
   involvementRoute,
   switchBasis,
@@ -16,6 +18,7 @@ import { resolveDevOpsApproval } from '../commands/devops.ts';
 import { isHighRisk } from '../commands/review-risk.ts';
 import { one, type Row } from '../db/sql.ts';
 import { refuse, truncate } from './actions.ts';
+import { escalateDesignToOwner } from './design-hold.ts';
 import type { ActionDef, Prepared } from './types.ts';
 
 /**
@@ -29,7 +32,9 @@ const approveStep: ActionDef<ApproveStepParams> = {
   schema: ApproveStepParamsSchema,
   auditRefusals: true,
   describe: (p, pr) =>
-    `${p.decision === 'approve' ? 'Approve' : 'Send back'} ${pr.subjectLabel} at its approval step`,
+    p.decision === 'escalate'
+      ? `Escalate the design of ${pr.subjectLabel} to the owner`
+      : `${p.decision === 'approve' ? 'Approve' : 'Send back'} ${pr.subjectLabel} at its approval step`,
   async prepare(env, p) {
     const card = await one(env.ctx.pool, `SELECT * FROM cards WHERE org_id=$1 AND (id::text=$2 OR ref=$2)`, [
       env.orgId,
@@ -57,6 +62,18 @@ const approveStep: ActionDef<ApproveStepParams> = {
     });
     const matter: string = design ? 'design_approval' : high ? 'sensitive_code' : 'section3:owner_approval';
     const stored = env.ceo.storedPolicy ?? env.ceo.policy;
+    if (p.decision === 'escalate') {
+      // Only a design goes up to the owner this way, and never at hands-off, where Ada decides designs (GW2-07 switch 1).
+      if (!design) return { ...base, refuse: 'only a design approval can be escalated to the owner' };
+      const refusal = adaDesignEscalationRefusal(involvementOf(stored).level);
+      if (refusal) return { ...base, refuse: refusal };
+      return {
+        ...base,
+        deskMode: 'decide',
+        reservedKey: null,
+        data: { cardRef: card.ref, deskItemId: ap.deskItemId },
+      };
+    }
     return {
       ...base,
       // 'recommend' when the owner keeps this kind: the engine puts the call on the Desk instead of deciding.
@@ -75,6 +92,19 @@ const approveStep: ActionDef<ApproveStepParams> = {
     };
   },
   async execute(env, p, prepared) {
+    if (p.decision === 'escalate') {
+      await escalateDesignToOwner(
+        env.ctx,
+        prepared.subjectId,
+        prepared.data?.deskItemId ?? null,
+        p.note,
+        env.agentId,
+      );
+      return {
+        message: `Escalated the design of ${prepared.subjectLabel} to the owner.`,
+        result: { card: prepared.subjectId, decision: p.decision },
+      };
+    }
     const stale = await decideStepForCeo(
       env.ctx,
       env.owner,
