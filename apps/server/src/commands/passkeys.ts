@@ -17,6 +17,7 @@ import {
 } from '@aom/shared';
 import { generateRegistrationOptions, verifyRegistrationResponse } from '@simplewebauthn/server';
 import { cose, decodeClientDataJSON, decodeCredentialPublicKey } from '@simplewebauthn/server/helpers';
+import { assertNotOperator } from '../auth/operator.ts';
 import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
@@ -127,6 +128,7 @@ export async function registrationOptions(
   user: AuthSession['user'],
   workstationId: string,
 ): Promise<PasskeyRegistrationOptionsResponse> {
+  assertNotOperator(user);
   const ws = await ownWorkstation(ctx.pool, user.id, workstationId);
   const { rpId } = passkeyRp(ctx);
   const existing = await rows<{ credential_id: string }>(
@@ -212,6 +214,7 @@ export async function addPasskey(
   workstationId: string,
   body: AddPasskeyRequest,
 ): Promise<WorkstationPasskeyDto> {
+  assertNotOperator(user);
   await ownWorkstation(ctx.pool, user.id, workstationId);
   const expectedChallenge = await challengeOf(ctx, body.registrationToken, user.id, workstationId);
   const { rpId, origin } = passkeyRp(ctx);

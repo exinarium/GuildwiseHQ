@@ -87,7 +87,7 @@ export async function buildMe(
       tour: tourOf(ctx, u as Record<string, any>),
       whatsNewSeen: ((u as Record<string, any>).whats_new_seen as string[] | null) ?? [],
     },
-    account: { kind: session.user.kind },
+    account: { kind: session.user.kind === 'super_admin' ? 'super_admin' : 'user' },
     isAdmin: activeOrg ? activeOrg.role === 'owner' || activeOrg.role === 'admin' : false,
     orgs,
     activeOrg,

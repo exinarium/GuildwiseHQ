@@ -15,6 +15,7 @@ import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server';
+import { assertNotOperator } from '../auth/operator.ts';
 import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { createSession } from '../auth/sessions.ts';
@@ -47,6 +48,7 @@ const userHandleOf = (userId: string): Uint8Array<ArrayBuffer> => new Uint8Array
 
 /** Makes a new code and ends the person's open ones. Not for demo sessions. */
 export async function createPairing(ctx: Ctx, s: AuthSession): Promise<DevicePairing> {
+  assertNotOperator(s.user);
   if (s.method === 'demo') throw forbidden('a demo session cannot add a phone');
   const token = randomToken(32);
   const id = randomUUID();
