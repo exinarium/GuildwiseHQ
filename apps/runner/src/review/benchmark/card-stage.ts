@@ -1,7 +1,14 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BENCH_CARD_PROJECT, type CardEvidence, cardBranchOf, cardRefOf, type ParsedCard, parseCard } from './card-brief.ts';
+import {
+  BENCH_CARD_PROJECT,
+  type CardEvidence,
+  cardBranchOf,
+  cardRefOf,
+  type ParsedCard,
+  parseCard,
+} from './card-brief.ts';
 import type { BenchSet } from './manifest.ts';
 import { type BenchmarkCase, setGit } from './set.ts';
 import type { StagedCase } from './stage.ts';
