@@ -14,7 +14,7 @@ import {
   waiverText,
 } from './finalize.ts';
 import { investigationRecorded } from './investigation.ts';
-import { verdictLapse, verdictLapsedEvents } from './verdict-binding.ts';
+import { classicBound, landingCheck, landingLapseEvents } from './verdict-binding.ts';
 
 /**
  * `aom finalize` on an investigation-only card whose report lives in the vault has nothing to merge or push.
@@ -126,15 +126,25 @@ export async function baFinalizeEvents(
       error: `${card.ref} has no completion action: ask the manager to set one on the card or in the project settings`,
     };
   const by = `${agent.name} (BA)`;
-  // lean team: the review and test verdicts are for one commit; a branch that moved since goes back.
-  const verdict = verdictLapse(card);
-  if (verdict)
+  // The review and test verdicts are for one commit; a branch that moved since goes back. Classic workflows also fail
+  // closed on a review with no commit and land only the bound commit.
+  const check = landingCheck(card, await classicBound(tx, card));
+  if (check.kind === 'unbound')
+    return {
+      ok: false,
+      error: `the review of ${card.ref} recorded no commit, so nothing can be bound to the code that would merge: ask the manager to move the card back to Review`,
+    };
+  if (check.kind === 'lapsed') {
+    const verdict = check.lapse;
     return {
       ok: true,
-      events: await verdictLapsedEvents(tx, card, verdict),
-      message: `Recorded. The ${verdict.verdict === 'review' ? 'code' : 'tests'} changed after the ${verdict.verdict}, so nothing was merged: the card went back to be ${verdict.verdict === 'review' ? 'built and reviewed' : 'tested'} again. Finish now.`,
+      events: await landingLapseEvents(tx, card, check),
+      message: check.unbound
+        ? 'Recorded. The review recorded no commit, so nothing was merged: the card went back to be built and reviewed again. Finish now.'
+        : `Recorded. The ${verdict.verdict === 'review' ? 'code' : 'tests'} changed after the ${verdict.verdict}, so nothing was merged: the card went back to be ${verdict.verdict === 'review' ? 'built and reviewed' : 'tested'} again. Finish now.`,
       action,
     };
+  }
   // lean team: the owner's approval is for the reviewed commit; a branch that moved since goes back to the approval step.
   const lapse = await ownerApprovalLapse(tx, card);
   if (lapse)
@@ -190,6 +200,7 @@ export async function baFinalizeEvents(
       { requestedBy: agent.id, actor, by },
       (waiver) =>
         `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver)}` : ''}: ${input.note}`,
+      { expectedSha: check.expectedSha },
     );
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

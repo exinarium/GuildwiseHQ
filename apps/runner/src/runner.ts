@@ -90,6 +90,7 @@ import {
   PR_LIST_CAPABILITY,
   PR_NOTICE_CAPABILITY,
   PR_REVIEW_CAPABILITY,
+  PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
   PREFLIGHT_CAPABILITY,
@@ -146,6 +147,7 @@ import {
   STORAGE_DELETE_CAPABILITY,
   type Starter,
   SUITE_JOB_CAPABILITY,
+  SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
@@ -249,6 +251,7 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
+import { redactCommand } from './devops/guard.ts';
 import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
@@ -346,6 +349,7 @@ import { type InstallResult, installRuntime } from './integrations/runtime-insta
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
+import type { MaintenanceDeps } from './maintenance/deps.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,
@@ -383,6 +387,14 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
+import { maintenanceRefusal } from './policy/maintenance.ts';
+import {
+  MAINTENANCE_LOG_CURSOR,
+  pendingMaintenanceLog,
+  recordMaintenanceAction,
+  serverTakesMaintenance,
+  withMaintenanceState,
+} from './policy/maintenance-log.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
@@ -426,6 +438,7 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
   SafetyChangeRefused,
@@ -978,6 +991,7 @@ export class Runner {
         this.reportInstallChoice();
         this.reportDevopsState();
         this.reportSafetyState();
+        this.reportMaintenanceLog();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -1369,6 +1383,8 @@ export class Runner {
           match: ['folder', folder],
           shiftId,
         }),
+      onScratchGitContent: (agentId, path, summary) =>
+        this.approvals.needStep({ key: `scratch.git:${agentId}:${path}`, kind: 'scratch.git', summary }),
       toolchainWrite: () => this.toolchainWrite(),
       dockerGate: () => {
         const p = this.authority.policy();
@@ -1417,7 +1433,8 @@ export class Runner {
       findRepo: (norm) => this.findRepo(norm),
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
-      recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
+      recipeSave: (shiftId, params, maintenance) => this.delivery.save(shiftId, params, maintenance),
+      maintenance: this.maintenanceDeps(),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
       // the pinned-key list (trust/) is never written by a shift: only the owner changes it
       writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
@@ -1747,6 +1764,7 @@ export class Runner {
       if (!this.office) this.reportDevopsState();
       this.sentSafetyState = undefined;
       this.reportSafetyState();
+      this.reportMaintenanceLog();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -3046,6 +3064,7 @@ export class Runner {
         PR_REVIEW_CAPABILITY,
         PROJECT_PLAN_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
+        PR_REVIEW_FOLLOWUP_CAPABILITY,
         PR_REVIEW_INTENT_CAPABILITY,
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
@@ -3081,7 +3100,9 @@ export class Runner {
         // Runs the full unit suites of a repository after a merge (`postmerge.run`) in the check sandbox
         POST_MERGE_UNITS_CAPABILITY,
         // Runs a regression's whole end-to-end suite in batches (`suite.run`) in a test copy, Linux and macOS (run-step sandbox)
-        ...(platform() === 'linux' || platform() === 'darwin' ? [SUITE_JOB_CAPABILITY] : []),
+        ...(platform() === 'linux' || platform() === 'darwin'
+          ? [SUITE_JOB_CAPABILITY, SUITE_JOB_SCOPE_CAPABILITY]
+          : []),
         // ...and builds the images a merge touched (no push, no tag) on the runner's own Docker daemon
         POST_MERGE_IMAGES_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
@@ -5624,16 +5645,70 @@ export class Runner {
         },
         policy,
       );
-      const state = safetyState(policy, this.safetyInputs('this', store.file), {
+      const base = safetyState(policy, this.safetyInputs('this', store.file), {
         choiceOpen,
         canChange: local > 0 ? 'passkey' : 'terminal',
       });
+      // the maintenance permission only for a server that stores it (an older one drops a state it cannot parse)
+      const state = withMaintenanceState(base, this.serverFeatures, policy, this.offeredOrgIds());
       const text = JSON.stringify(state);
       if (text === this.sentSafetyState) return;
       this.sentSafetyState = text;
       this.client.send('safety.state', state);
     } catch (err) {
       this.log.warn(`could not report the safety settings: ${String(err).slice(0, 200)}`);
+    }
+  }
+
+  /** The organizations this pairing's server offers here (lowercase ids). */
+  private offeredOrgIds(): Set<string> {
+    try {
+      return new Set(readAllOffers([this.paths.root]).orgs.map((o) => o.orgId.toLowerCase()));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /**
+   * The maintenance permission for actions taken under it: the check reads the policy afresh on every call (switching
+   * off stops the very next step), and each action is logged in the workstation's DevOps log and, for a server that
+   * stores maintenance entries, sent to it.
+   */
+  private maintenanceDeps(): MaintenanceDeps {
+    return {
+      refusal: (orgId, kind) =>
+        maintenanceRefusal(new PolicyStore(this.opts.policyDir ?? policyDir()), orgId, kind),
+      log: (entry) => {
+        recordMaintenanceAction(entry, {
+          logFile: join(this.paths.logs, 'devops-audit.jsonl'),
+          send: serverTakesMaintenance(this.serverFeatures)
+            ? (entries) => this.client.send('devops.audit', { entries })
+            : null,
+          redact: redactCommand,
+        });
+      },
+      withVault: (vaultId, fn) => (this.vaults.vault(vaultId) ? this.vaults.exclusive(vaultId, fn) : null),
+    };
+  }
+
+  /**
+   * Sends the maintenance permission's switches (local `window/audit.log`) to this pairing's server as DevOps log entries,
+   * only for the organizations it offers, and only to a server that stores them.
+   */
+  private reportMaintenanceLog(): void {
+    if (!this.client.isReady || !serverTakesMaintenance(this.serverFeatures)) return;
+    try {
+      const dir = this.opts.policyDir ?? policyDir();
+      const batch = pendingMaintenanceLog(
+        dir,
+        join(this.paths.root, MAINTENANCE_LOG_CURSOR),
+        this.offeredOrgIds(),
+      );
+      if (!batch) return;
+      this.client.send('devops.audit', { entries: batch.entries });
+      batch.commit();
+    } catch (err) {
+      this.log.warn(`could not report the maintenance permission log: ${String(err).slice(0, 200)}`);
     }
   }
 

@@ -28,6 +28,7 @@ const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOStrin
 
 const FINDING_SELECT = `
   SELECT f.id, f.pr_review_id, f.run_id, f.rank, f.severity, f.path, f.line, f.title, f.body,
+         f.kind, f.second_opinion, f.second_opinion_reason, f.status, f.fixed_at, f.fixed_note,
          run.posted_at, run.review_url, m.mark, m.marked_at,
          COALESCE((SELECT json_agg(json_build_object('key', a.reviewer, 'model', a.model))
                      FROM pr_review_finding_attribution a WHERE a.finding_id = f.id), '[]'::json) AS reviewers
@@ -56,10 +57,19 @@ function toRow(r: Record<string, unknown>): PostedFindingRow {
     mark: (r.mark as FindingMark | null) ?? null,
     markedAt: iso(r.marked_at),
     reviewers,
+    kind: (r.kind as PostedFindingRow['kind']) ?? 'defect',
+    secondOpinion: Boolean(r.second_opinion),
+    secondOpinionReason: (r.second_opinion_reason as string | null) ?? null,
+    status: r.status === 'fixed' ? 'fixed' : 'open',
+    fixedAt: iso(r.fixed_at),
+    fixedNote: (r.fixed_note as string | null) ?? null,
   };
 }
 
-/** The posted findings of a pull request (every run), blind while unmarked. */
+/**
+ * The posted findings of a pull request (every run, open and fixed), blind while unmarked. Open first; then the ones
+ * worth a second look; then by kind in the summary's order; then the newest review and its rank.
+ */
 export async function listPostedFindings(
   db: Queryable,
   prReviewId: string,
@@ -68,7 +78,9 @@ export async function listPostedFindings(
   const list = await rows(
     db,
     `${FINDING_SELECT} WHERE f.pr_review_id=$1 AND f.posted
-      ORDER BY run.posted_at DESC, f.rank NULLS LAST, f.path, f.line NULLS FIRST, f.id`,
+      ORDER BY f.status = 'fixed', f.second_opinion DESC,
+               array_position(ARRAY['defect','criteria','scope','bloat','test']::text[], f.kind),
+               run.posted_at DESC, f.rank NULLS LAST, f.path, f.line NULLS FIRST, f.id`,
     [prReviewId],
   );
   return list.map((r) => findingView(toRow(r), opts));

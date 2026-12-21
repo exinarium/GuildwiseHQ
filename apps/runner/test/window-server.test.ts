@@ -546,6 +546,59 @@ describe('what the page may change [S1]', () => {
     expect(e.policy.get().devops.agents).toEqual({});
   });
 
+  it('maintenance permission: on needs the passkey touch, off is free and works for an organization no longer offered', async () => {
+    const { e, token } = await signedIn();
+    const maint = async () =>
+      (
+        (await authed(e.port, token, '/api/state')).json() as {
+          allows: { maintenance: Array<{ orgId: string; on: boolean }> };
+        }
+      ).allows.maintenance;
+    expect((await maint()).find((m) => m.orgId === ORG_A)).toMatchObject({ on: false });
+    const before = readFileSync(e.policy.file, 'utf8');
+    // a paired browser session alone may not turn it on
+    expect((await pairedChange(e.port, token, { action: 'maintenance.on', orgId: ORG_A })).status).toBe(403);
+    expect(readFileSync(e.policy.file, 'utf8')).toBe(before);
+    // not offered: refused even with the touch
+    expect((await change(e.port, token, { action: 'maintenance.on', orgId: NOT_OFFERED })).status).toBe(403);
+    expect(readFileSync(e.policy.file, 'utf8')).toBe(before);
+    // with the touch it applies, sealed, survives a new store and writes one log line
+    expect((await change(e.port, token, { action: 'maintenance.on', orgId: ORG_A })).status).toBe(200);
+    expect(Object.keys(new PolicyStore(e.dir).get().devops.maintenance ?? {})).toEqual([ORG_A.toLowerCase()]);
+    expect(new PolicyStore(e.dir).read().error).toBeNull();
+    expect((await maint()).find((m) => m.orgId === ORG_A)).toMatchObject({ on: true });
+    expect(readAudit(e.dir).filter((l) => l.action === 'maintenance.on')).toHaveLength(1);
+    expect(readAudit(e.dir).find((l) => l.action === 'maintenance.on')?.device).toMatch(/^passkey:/);
+    // on for a computer that no longer has the organization on offer: off still works, from the paired browser
+    e.policy.update((p) => ({
+      ...p,
+      devops: {
+        ...p.devops,
+        maintenance: {
+          ...p.devops.maintenance,
+          [NOT_OFFERED.toLowerCase()]: { at: '2026-12-01T00:00:00.000Z' },
+        },
+      },
+    }));
+    expect((await maint()).some((m) => m.orgId === NOT_OFFERED.toLowerCase() && m.on)).toBe(true);
+    expect(
+      (await pairedChange(e.port, token, { action: 'maintenance.off', orgId: NOT_OFFERED })).status,
+    ).toBe(200);
+    expect((await pairedChange(e.port, token, { action: 'maintenance.off', orgId: ORG_A })).status).toBe(200);
+    expect(e.policy.get().devops.maintenance).toBeUndefined();
+    const offs = readAudit(e.dir).filter((l) => l.action === 'maintenance.off');
+    expect(offs.map((l) => l.target).sort()).toEqual([NOT_OFFERED, ORG_A].map((x) => x.toLowerCase()).sort());
+    // a repeat off changes nothing and logs nothing
+    expect((await pairedChange(e.port, token, { action: 'maintenance.off', orgId: ORG_A })).status).toBe(200);
+    expect(readAudit(e.dir).filter((l) => l.action === 'maintenance.off')).toHaveLength(2);
+    // an extra field or a bad id is off the list
+    for (const body of [
+      { action: 'maintenance.on', orgId: ORG_A, kinds: ['ci.rerun'] },
+      { action: 'maintenance.off', orgId: 'not-a-uuid' },
+    ])
+      expect((await change(e.port, token, body)).status).toBe(403);
+  });
+
   it('the trust profile: no typed sentence; a paired browser alone is refused, the passkey touch applies it, sealed and audited (A6)', async () => {
     const { e, token } = await signedIn();
     const state = async () =>

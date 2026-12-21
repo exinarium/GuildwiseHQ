@@ -18,8 +18,14 @@ export const AppSafetySchema = z.object({
   rows: z.array(RowSchema).max(12),
   preview: z.object({ balanced: z.array(RowSchema).max(12), strict: z.array(RowSchema).max(12) }).optional(),
   canChange: z.enum(['passkey', 'terminal']),
+  /** The maintenance permission per organization; optional (an older runner has none). Read only here. */
+  maintenance: z
+    .array(z.object({ orgId: z.string().max(64), orgName: z.string().max(200), on: z.boolean() }))
+    .max(50)
+    .optional(),
 });
 export type AppSafety = z.infer<typeof AppSafetySchema>;
+export type MaintenanceLine = NonNullable<AppSafety['maintenance']>[number];
 
 /** Undrawn words of the safety step (the drawn ones are SAFETY_CHOICE_WORDS). */
 export const safetyWords = {
@@ -42,14 +48,15 @@ export type SafetyStepView =
   | { state: 'choose'; safety: AppSafety }
   | { state: 'saving'; safety: AppSafety }
   | { state: 'failed'; safety: AppSafety; detail: string }
-  | { state: 'done'; preset: SafetyPreset };
+  | { state: 'done'; preset: SafetyPreset; maintenance?: MaintenanceLine[] };
 
 export const SAFETY_UNKNOWN: SafetyStepView = { state: 'unknown' };
 
 /** The view of what the runner reports. The selection is never part of it: it lives in the window only. */
 export function safetyViewOf(s: AppSafety | null): SafetyStepView {
   if (!s) return SAFETY_UNKNOWN;
-  if (!s.choiceOpen) return { state: 'done', preset: s.preset };
+  if (!s.choiceOpen)
+    return { state: 'done', preset: s.preset, ...(s.maintenance ? { maintenance: s.maintenance } : {}) };
   if (!s.paired) return { state: 'waiting-pairing' };
   return { state: 'choose', safety: s };
 }

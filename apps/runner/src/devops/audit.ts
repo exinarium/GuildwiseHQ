@@ -21,7 +21,11 @@ export function recordDevopsAudit(
   if (!opts.isDevops) return { ok: false, error: 'only the DevOps engineer has an audit log' };
   const parsed = z.array(DevopsAuditEntrySchema).max(50).safeParse(params.entries);
   if (!parsed.success) return { ok: false, error: 'invalid audit entries' };
-  const entries = parsed.data.map((e) => ({ ...e, command: opts.redact(e.command) }));
+  // Entries of the maintenance permission (kind `maintenance`, or any entry naming an organization) come only from the
+  // runner's own log of the switch, never from the hook: a session could otherwise forge them for another organization.
+  const entries = parsed.data
+    .filter((e) => e.kind !== 'maintenance' && e.orgId === undefined)
+    .map((e) => ({ ...e, command: opts.redact(e.command) }));
   if (entries.length === 0) return { ok: true, result: { recorded: 0 } };
   try {
     mkdirSync(dirname(opts.logFile), { recursive: true });

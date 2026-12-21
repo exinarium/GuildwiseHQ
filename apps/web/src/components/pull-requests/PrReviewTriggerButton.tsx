@@ -13,7 +13,8 @@ export function PrReviewTriggerButton({ pr, projectId }: { pr: PrReviewDto; proj
   const action = pr.manualAction;
   if (!action || pr.queueSlot) return null;
   const rerun = action.kind === 'rerun';
-  const label = rerun ? 'Re-run review' : 'Review now';
+  const again = action.kind === 'review_again';
+  const label = rerun ? 'Re-run review' : again ? 'Review new commits' : 'Review now';
   return (
     <div className="space-y-2">
       <Button
@@ -30,7 +31,11 @@ export function PrReviewTriggerButton({ pr, projectId }: { pr: PrReviewDto; proj
         onOpenChange={setOpen}
         title={`${label}?`}
         description={`${
-          rerun ? 'The last run timed out after 10 minutes. A re-run starts a new review now. ' : ''
+          rerun
+            ? 'The last run timed out after 10 minutes. A re-run starts a new review now. '
+            : again
+              ? 'Reviews only the commits since the last review, marks earlier findings that are fixed and posts a new summary. '
+              : ''
         }This review is not counted toward the daily cap and adds to today's spend.`}
         confirmLabel={label}
         pending={trigger.isPending}

@@ -83,7 +83,20 @@ If you do not want these extra cards, open the project's **Settings**, find **Fu
 
 To run a regression suite, open the project's board and click **Run regression**, pick the **Platform** (Web, Mobile or Both) and click **Run**. One regression card per platform is queued for the testers. The button only appears on projects with a test stage.
 
-On a regression or full suite card the runner also runs every confirmed unit suite in full. Every failing test file becomes a bug card for a builder. The same failure is not filed again when you run the suite again.
+On a regression or full suite card the runner runs the confirmed unit suites in full only when **Unit suites** is on in **What the regression runs** (below; off by default). Every failing test file becomes a bug card for a builder. The same failure is not filed again when you run the suite again.
+
+### What the regression runs {#regression-scope}
+
+The project's **Settings**, **What the regression runs**, chooses the parts a regression or full-suite run executes:
+
+- **End-to-end projects**: on by default, with every area on. The areas are the Playwright projects the repository defines; they are listed after the first full-suite run, so nothing is hard-coded. Untick an area to leave it out; the tests of exactly that area are gone from the next run. A new area in the repository runs by default. An area that is off but needed by a selected area (it is its setup) still runs and is reported as **ran as setup**.
+- **Docker journeys**: on by default, because they are part of the full suite today. A repository names them with `metadata.dockerProjects` in its Playwright configuration (or in the suite's Docker projects).
+- **Hosted build**: off by default. A repository marks a project with `metadata: { regression: { part: 'hosted' } }`; it may also name the programs it needs (`requires`) and a loopback `healthUrl` that must answer first.
+- **Unit suites** and **Desktop app**: off by default, because CI runs them on every merge. A unit suite is the desktop app's suite when it is marked as such.
+
+Projects that never changed it get these defaults without any step, so their next regression runs no unit suites and no desktop app. Only the project Owner and the organization's Owners and Admins can change it; each change is recorded with who made it and when. A running card keeps the setting it started with.
+
+Every regression report has an **Excluded** section that names each part and area that did not run and why: **off in project setting**, **not available on this computer** (for example no Docker or no hosted build) or **covered by CI**. A part that is selected but cannot run here is reported as **not run** with its reason, never as passed. If the Guildwise app on the computer is too old to apply the setting, the report says that every end-to-end area ran.
 
 ## Unit suites after each merge {#post-merge-units}
 

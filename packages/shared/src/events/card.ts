@@ -390,7 +390,17 @@ export const cardEvents = [
   ),
   defineEvent(
     'RebaseConflict',
-    z.object({ cardId: Id, stage: Stage, baseBranch: z.string(), conflictedFiles: z.array(z.string()) }),
+    z.object({
+      cardId: Id,
+      stage: Stage,
+      baseBranch: z.string(),
+      conflictedFiles: z.array(z.string()),
+      /**
+       * Set by the rebase path when git listed conflicting files. A build pass whose only cause is a marked conflict is
+       * not counted against the build-pass budget. Absent on older events and on the DevOps-failure event, which count.
+       */
+      realConflict: z.boolean().optional(),
+    }),
   ),
   defineEvent(
     'StageCompleted',

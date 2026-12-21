@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SuiteJobPayload } from '@aom/shared';
+import { RegressionScopeSchema, type SuiteJobPayload } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type SuiteExecInput, type SuiteExecResult, SuiteJobs } from '../src/checks/suite-jobs.ts';
 
@@ -67,19 +67,20 @@ describe('SuiteJobs', () => {
   let cleaned: number;
   let sent: Array<Record<string, unknown>>;
   let clock: number;
+  let listing: typeof LISTING;
   let batchBehaviour: (project: string, o: SuiteExecInput) => SuiteExecResult | undefined;
   const exec = async (o: SuiteExecInput): Promise<SuiteExecResult> => {
     calls.push(o);
     const ok: SuiteExecResult = { output: '', exitCode: 0, timedOut: false, aborted: false };
     if (o.argv.includes('--list')) {
-      writeFileSync(o.env.SUITE_LIST_OUT as string, JSON.stringify(LISTING));
+      writeFileSync(o.env.SUITE_LIST_OUT as string, JSON.stringify(listing));
       return ok;
     }
     if (o.argv.includes('playwright')) {
       const projects = o.argv.filter((a) => a.startsWith('--project=')).map((a) => a.slice(10));
       const custom = batchBehaviour(projects.join(','), o);
       if (custom) return custom;
-      const rows = LISTING.tests
+      const rows = listing.tests
         .filter((t) => projects.includes(t.project))
         .map((t) => [t.project, t.file, t.title, 'passed'] as [string, string, string, string]);
       writeFileSync(o.env.PLAYWRIGHT_JSON_OUTPUT_FILE as string, JSON.stringify(report(rows)));
@@ -112,6 +113,7 @@ describe('SuiteJobs', () => {
     sent = [];
     clock = 1_000_000;
     batchBehaviour = () => undefined;
+    listing = LISTING;
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -128,6 +130,100 @@ describe('SuiteJobs', () => {
     expect(existsSync(join(root, 'suite-jobs', JOB, 'summary.json'))).toBe(true);
     expect(cleaned).toBe(1);
     expect(sent.map((s) => s.phase)).toContain('batch_started');
+  });
+
+  describe('What the regression runs', () => {
+    const scope = (o: Record<string, unknown> = {}) =>
+      RegressionScopeSchema.parse(o) as SuiteJobPayload['scope'];
+    const projectsRun = () =>
+      calls
+        .filter((c) => c.argv.includes('playwright') && !c.argv.includes('--list'))
+        .flatMap((c) => c.argv.filter((a) => a.startsWith('--project=')).map((a) => a.slice(10)));
+    const scoped = (o: Record<string, unknown>, over: Partial<SuiteJobPayload> = {}) =>
+      payload({
+        scope: scope(o),
+        suites: [{ name: 'e2e', cwd: 'e2e', kind: 'playwright', dockerProjects: ['dock'] }],
+        ...over,
+      });
+
+    it('leaves an area that is off out of the run and reports it, with the catalog', async () => {
+      const r = await make().run(scoped({ e2eAreasOff: ['two'] }));
+      expect(projectsRun()).not.toContain('two');
+      expect(projectsRun()).toContain('one');
+      expect(r.summary?.counts.total).toBe(3);
+      expect(r.summary?.scopeReport?.excluded).toContainEqual({
+        part: 'e2e',
+        name: 'two',
+        reason: 'off_in_setting',
+        selected: false,
+      });
+      expect(r.summary?.catalog?.areas.map((a) => a.name)).toEqual(['one', 'two', 'dock']);
+      expect(r.summary?.catalog?.areas.find((a) => a.name === 'dock')?.part).toBe('docker');
+      expect(r.summary?.verdict).toBe('passed');
+      expect(r.summary?.excluded.some((x) => /two/.test(x.reason))).toBe(true);
+    });
+
+    it('runs an off area that a selected area depends on as setup and says so', async () => {
+      listing = {
+        ...LISTING,
+        projects: [{ name: 'one' }, { name: 'two', dependencies: ['one'] }, { name: 'dock' }],
+      } as typeof LISTING;
+      const r = await make().run(scoped({ e2eAreasOff: ['one'] }));
+      expect(projectsRun()).toContain('one');
+      expect(r.summary?.scopeReport?.ranAsSetup).toEqual([{ name: 'one', neededBy: ['two'] }]);
+      expect(r.summary?.counts.total).toBe(2);
+    });
+
+    it('reports Docker journeys as not run without Docker, and a selected hosted area whose program is missing', async () => {
+      listing = {
+        ...LISTING,
+        projects: [
+          ...LISTING.projects,
+          { name: 'host', regression: { part: 'hosted', requires: ['no-such-tool-xyz'] } } as never,
+        ],
+        tests: [...LISTING.tests, { project: 'host', file: 'h.spec.ts', title: 'h' }],
+      };
+      const r = await make({ dockerOff: () => ['ceiling'] }).run(scoped({ hosted: true }));
+      const ex = r.summary?.scopeReport?.excluded ?? [];
+      expect(ex).toContainEqual(
+        expect.objectContaining({ part: 'docker', reason: 'not_available', selected: true }),
+      );
+      expect(ex).toContainEqual(
+        expect.objectContaining({ part: 'hosted', name: 'host', reason: 'not_available', selected: true }),
+      );
+      expect(projectsRun()).not.toContain('host');
+      expect(r.summary?.docker.available).toBe(false);
+    });
+
+    it('a scope with no end-to-end area runs nothing and is not incomplete', async () => {
+      const r = await make().run(scoped({ e2e: false, docker: false }));
+      expect(projectsRun()).toEqual([]);
+      expect(r.summary?.counts.total).toBe(0);
+      expect(r.summary?.verdict).toBe('passed');
+    });
+
+    it('carries the server exclusions into the report and the legacy list', async () => {
+      const r = await make().run(
+        scoped(
+          {},
+          {
+            excluded: [{ name: 'core', reason: 'covered by CI', part: 'units', reasonKind: 'covered_by_ci' }],
+          },
+        ),
+      );
+      expect(r.summary?.scopeReport?.excluded).toContainEqual({
+        part: 'units',
+        name: 'core',
+        reason: 'covered_by_ci',
+        selected: false,
+      });
+    });
+
+    it('without a scope every area runs and the summary has no scope report', async () => {
+      const r = await make().run(payload());
+      expect(r.summary?.scopeReport).toBeUndefined();
+      expect(r.summary?.counts.total).toBe(4);
+    });
   });
 
   it('a crashed batch does not stop the later ones', async () => {

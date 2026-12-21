@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ProviderAccountPromotePayloadSchema } from '../accounts/provider-accounts.ts';
+import { MaintenanceActionSchema } from '../api/least-privilege.ts';
 import {
   AppAdoptPayloadSchema,
   AppConnectPayloadSchema,
@@ -722,8 +723,12 @@ export const ShiftBriefSchema = z.object({
         .max(400),
       notRun: z.array(SuiteNotRunSchema).max(200),
       resultsSha256: z.string().max(64).nullable().optional(),
+      /** The "Excluded" section of the regression report (What the regression runs), one line per entry. */
+      excluded: z.array(z.string().max(500)).max(200).optional(),
     })
     .optional(),
+  /** A suite card without a job: the parts the setting leaves out (the server's rows), for the note. */
+  suiteScopeExcluded: z.array(z.string().max(500)).max(200).optional(),
   /**
    * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
    * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).
@@ -2204,6 +2209,11 @@ export const ReposReportSchema = msg('repos.report', {
 export const DEVOPS_PARK_FEATURE = 'devops-park:1';
 /** A6: announced in `welcome.features` by a server that stores `safety.state` for Settings > Computers. */
 export const SAFETY_STATE_FEATURE = 'safety-state:1';
+/**
+ * Announced in `welcome.features` by a server that stores `devops.audit` entries of kind `maintenance` (with `orgId`)
+ * and the `maintenance` field of `safety.state`. A runner sends neither to a server without it.
+ */
+export const MAINTENANCE_FEATURE = 'maintenance:1';
 /** Announced in `hello.capabilities` by a runner that sends `devops.state`. */
 export const DEVOPS_STATE_CAPABILITY = 'devops-state:1';
 /** The causes a runner reports today. The wire field is a plain string so a newer runner's cause does not fail parsing. */
@@ -2374,22 +2384,31 @@ export const RunnerErrorSchema = msg('runner.error', {
   context: z.string().max(200).optional(),
 });
 /** One DevOps shell command seen by the guard hook (allowed or refused); batched. */
-export const DevopsAuditEntrySchema = z.object({
-  at: z.iso.datetime(),
-  /** The DevOps shift or chat the command ran in. */
-  sessionRef: z.string().max(100),
-  kind: z.enum(['shift', 'chat']),
-  /** For a shift: which kind (a DevOps request or a release prep task). Absent for chats and older runners. */
-  shiftKind: z.enum(['devops', 'release_prep']).optional(),
-  decision: z.enum(['allowed', 'refused']),
-  /** The rule that refused it, or the class an allowed command fell in. */
-  rule: z.string().max(80),
-  command: z.string().max(2000),
-  /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
-  target: z.string().max(4000).optional(),
-  /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
-  targetIsDir: z.boolean().optional(),
-});
+export const DevopsAuditEntrySchema = z
+  .object({
+    at: z.iso.datetime(),
+    /** The DevOps shift or chat the command ran in (`maintenance` for a switch of the maintenance permission). */
+    sessionRef: z.string().max(100),
+    /** `maintenance`: done under, or a switch of, the maintenance permission (only to a server with MAINTENANCE_FEATURE). */
+    kind: z.enum(['shift', 'chat', 'maintenance']),
+    /** The organization of a `maintenance` entry (required there). */
+    orgId: z.uuid().optional(),
+    /** For a shift: which kind (a DevOps request or a release prep task). Absent for chats and older runners. */
+    shiftKind: z.enum(['devops', 'release_prep']).optional(),
+    decision: z.enum(['allowed', 'refused']),
+    /** The rule that refused it, or the class an allowed command fell in. */
+    rule: z.string().max(80),
+    command: z.string().max(2000),
+    /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
+    target: z.string().max(4000).optional(),
+    /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
+    targetIsDir: z.boolean().optional(),
+    /** A `maintenance` entry of an action done under the permission (written by the runner itself, never by the hook). */
+    maintenance: MaintenanceActionSchema.optional(),
+  })
+  .refine((e) => e.kind !== 'maintenance' || !!e.orgId, {
+    message: 'a maintenance entry names its organization',
+  });
 export type DevopsAuditEntry = z.infer<typeof DevopsAuditEntrySchema>;
 export const DevopsAuditSchema = msg('devops.audit', { entries: z.array(DevopsAuditEntrySchema).max(200) });
 /**

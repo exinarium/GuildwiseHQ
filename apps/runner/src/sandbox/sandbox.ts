@@ -288,20 +288,24 @@ export function sandboxFor(paths: RunnerPaths, agentId: string, account?: string
 /**
  * An empty or half-made `.git` folder at the root of an agent folder makes Claude Code's sandbox fail every Bash call
  * (it binds `.git` read-only and must create a `.git/hooks` mount point inside it). Best effort, never throws:
- * a `.git` without HEAD is removed when empty or moved aside; a repository without `hooks` gets an empty one.
- * Files and symlinks are left alone; git is never run.
+ * a `.git` without HEAD or without config is removed when empty or moved aside; a repository without `hooks` gets an
+ * empty one. A `git init` or clone cut off by the sandbox (which denies writing `.git/config`) leaves HEAD without
+ * config; the sandbox then fails every Bash call because it cannot create the `.git/config` mount point in the
+ * read-only `.git`, so such a folder is not a repository to keep. Files and symlinks are left alone; git is never run.
  */
 async function repairBrokenGit(roots: string[], log?: Logger): Promise<void> {
+  const exists = (p: string) =>
+    lstat(p).then(
+      () => true,
+      () => false,
+    );
   for (const root of roots) {
     const dotGit = join(root, '.git');
     try {
       const st = await lstat(dotGit).catch(() => null);
       if (!st || !st.isDirectory()) continue;
-      const hasHead = await lstat(join(dotGit, 'HEAD')).then(
-        () => true,
-        () => false,
-      );
-      if (!hasHead) {
+      const complete = (await exists(join(dotGit, 'HEAD'))) && (await exists(join(dotGit, 'config')));
+      if (!complete) {
         const entries = await readdir(dotGit);
         if (entries.length === 0) {
           await rmdir(dotGit);
@@ -336,12 +340,16 @@ export async function ensureSandbox(
   /** The Claude account of the shift (absent: main). */
   account?: string,
   /** Where a pnpm lock folder that cannot be granted is reported (default: stderr). */
-  opts: { log?: Logger } = {},
+  opts: {
+    log?: Logger;
+    /** The caller deals with a `.git` in scratch itself (the shift start's stub check): it is left as it is here. */
+    keepScratchGit?: boolean;
+  } = {},
 ): Promise<Sandbox> {
   const sb = sandboxFor(paths, agentId, account);
   await Promise.all([sb.home, sb.configDir, sb.scratch].map((d) => mkdir(d, { recursive: true })));
   await mkdir(sb.tmp, { recursive: true, mode: 0o700 });
-  await repairBrokenGit([sb.home, sb.scratch, sb.tmp], opts.log);
+  await repairBrokenGit(opts.keepScratchGit ? [sb.home, sb.tmp] : [sb.home, sb.scratch, sb.tmp], opts.log);
   if (process.platform !== 'win32') await writeTmpOwner(sb.tmp, paths, agentId);
   if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot);
   await ensureDotnetShm();

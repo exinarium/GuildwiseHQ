@@ -88,6 +88,7 @@ const config = defineConfig({
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
+    { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
     { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
@@ -222,6 +223,7 @@ const config = defineConfig({
     { name: 'safety-choice', testMatch: 'safety-choice.spec.ts', dependencies: ['auth'] },
     // fr-06 in the desktop app's window: the one safety choice against the runner's app API (the runner's answers played)
     { name: 'desktop-safety', testMatch: 'desktop-safety.spec.ts' },
+    { name: 'maintenance-permission', testMatch: 'maintenance-permission.spec.ts', dependencies: ['auth'] },
     // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
     { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
     // signed desktop releases and the app's own update: a second server with a release signed by the test-only key

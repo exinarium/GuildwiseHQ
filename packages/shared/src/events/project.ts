@@ -20,6 +20,7 @@ import {
 } from '../review/pr-review.ts';
 import { SPLIT_REASONS } from '../review/size-check.ts';
 import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
+import { RegressionCatalogSchema, RegressionScopeSchema } from '../runs/regression-scope.ts';
 import {
   BranchPrefixSchema,
   GitRefSchema,
@@ -280,8 +281,28 @@ export const projectEvents = [
           }),
         )
         .max(50),
+      /** Follow-up only: earlier findings the reviewer found fixed by the new commits. */
+      resolved: z
+        .array(z.object({ findingId: Id, note: z.string().max(300) }))
+        .max(50)
+        .optional(),
+      /** Follow-up only: the head reviewed before; `rewritten`: the whole change was reviewed again. */
+      followUp: z.object({ sinceSha: z.string(), rewritten: z.boolean() }).optional(),
       /** Criteria, file roles, leaner note and tests (absent from older runners and older events). */
       assessment: ReviewAssessmentSchema.optional(),
+      at: IsoDate,
+    }),
+  ),
+  /** A follow-up run found the head already reviewed: nothing was reviewed or posted. */
+  defineEvent(
+    'PrReviewRunUnchanged',
+    z.object({
+      projectId: Id,
+      prReviewId: Id,
+      runId: Id,
+      roundId: Id,
+      headSha: z.string(),
+      durationMs: z.number().int().nonnegative(),
       at: IsoDate,
     }),
   ),
@@ -419,6 +440,9 @@ export const projectEvents = [
       trigger: PrReviewTriggerSchema.default('auto'),
       requestedBy: Id.nullable().default(null),
       workstationId: Id,
+      /** A follow-up round: the posted round it follows and the head that round reviewed. */
+      followUpOfRoundId: Id.nullable().optional(),
+      sinceSha: z.string().nullable().optional(),
       at: IsoDate,
     }),
   ),
@@ -486,6 +510,18 @@ export const projectEvents = [
       reviewer: PrReviewerSchema,
       reviewUrl: z.string().max(500),
       postedFindingIds: z.array(Id).max(50),
+      /** The head the review is on. */
+      headSha: z.string().optional(),
+      /** The inline comment of each posted finding. */
+      comments: z
+        .array(z.object({ findingId: Id, commentId: z.number().int().positive() }))
+        .max(50)
+        .optional(),
+      /** Earlier findings this round found fixed (shown as closed in the review). */
+      fixed: z
+        .array(z.object({ findingId: Id, note: z.string().max(300) }))
+        .max(50)
+        .optional(),
       at: IsoDate,
     }),
   ),
@@ -685,6 +721,13 @@ export const projectEvents = [
   defineEvent(
     'ProjectPostMergeKnownFailuresSet',
     z.object({ projectId: Id, entries: KnownEnvFailuresSchema, by: Id }),
+  ),
+  /** "What the regression runs" changed: the whole scope, by whom (GWP-384). */
+  defineEvent('ProjectRegressionScopeSet', z.object({ projectId: Id, scope: RegressionScopeSchema, by: Id })),
+  /** The runner listed the E2E areas of a repository in a suite job (GWP-384). */
+  defineEvent(
+    'RegressionCatalogListed',
+    z.object({ projectId: Id, repoId: Id, catalog: RegressionCatalogSchema }),
   ),
   /** The regression loop (redeploy and rerun a failed regression run once its bugs are merged) turned on or off. */
   defineEvent('ProjectRegressionLoopSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),

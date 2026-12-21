@@ -268,6 +268,8 @@ export const DeskItemDtoSchema = z.object({
           text: z.string().nullable(),
           reason: z.string(),
           confidence: z.number(),
+          /** The resolution this recommendation maps to on the item (see `recommendedChoiceOf`), or null. */
+          choice: z.string().nullable().optional(),
         })
         .nullable(),
     })
