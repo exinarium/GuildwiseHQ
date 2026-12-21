@@ -406,6 +406,14 @@ export interface PolicyInput {
   deskMode?: CeoMode | undefined;
   /** A limit of the policy is reached (text for the reason). */
   limitReached?: string | undefined;
+  /** "Go with your recommendations" applies to this call (the engine sets it; off for owner turns, force and recommendOnly). */
+  goWithRecommendations?: boolean | undefined;
+  /** The action cannot be undone (no inverse): never lifted (GW2-07 4.3). */
+  irreversible?: boolean | undefined;
+  /** A switch at "Ask me" keeps this for the owner: never lifted (the text names the switch). */
+  ownerKeeps?: string | null | undefined;
+  /** The owner corrected this kind of decision and the call does not cite the correction: never lifted (text for the reason). */
+  correctedUncited?: string | null | undefined;
 }
 
 export interface PolicyVerdict {
@@ -414,7 +422,15 @@ export interface PolicyVerdict {
   cause?: 'mode' | 'reserved' | 'confidence' | 'evidence' | 'limit' | 'untrusted' | 'desk' | 'never';
   /** An owner turn: this recommendation is an inline confirmation card in the chat, answered by the Owner's session. */
   inline?: boolean;
+  /** The recommendation cause "Go with your recommendations" lifted (the decision is taken for the owner). */
+  lifted?: 'mode' | 'desk' | 'confidence' | 'evidence';
 }
+
+/** The only causes the switch lifts. `reserved`, `untrusted`, `limit` and `never` are never lifted. */
+export const LIFTABLE_CAUSES = ['mode', 'desk', 'confidence', 'evidence'] as const;
+type LiftableCause = (typeof LIFTABLE_CAUSES)[number];
+const isLiftable = (c: PolicyVerdict['cause']): c is LiftableCause =>
+  !!c && (LIFTABLE_CAUSES as readonly string[]).includes(c);
 
 /**
  * Causes that an owner turn turns into an inline confirmation (the owner is in the conversation). `evidence` and `limit` are
@@ -445,8 +461,31 @@ const UNTRUSTED_RECOMMEND: readonly string[] = [
   'order.invoke',
 ];
 
+export const GO_WITH_REASON = 'You asked me to go with my recommendations';
+
 export function evaluatePolicy(policy: CeoPolicy, cls: string, input: PolicyInput): PolicyVerdict {
-  const v = evaluateBase(policy, cls, input);
+  let v = evaluateBase(policy, cls, input);
+  if (
+    input.goWithRecommendations &&
+    input.origin?.kind !== 'owner' &&
+    v.verdict === 'recommend' &&
+    isLiftable(v.cause)
+  ) {
+    const blocker = input.irreversible
+      ? "this can't be undone"
+      : input.ownerKeeps
+        ? `you keep '${input.ownerKeeps}'`
+        : input.correctedUncited
+          ? `you corrected this kind of decision (${input.correctedUncited}), cite it to act`
+          : null;
+    if (blocker) {
+      v = { ...v, reason: `${v.reason}; go with your recommendations does not apply: ${blocker}` };
+    } else {
+      const w = evaluateBase(policy, cls, input, new Set(LIFTABLE_CAUSES));
+      v =
+        w.verdict === 'allow' ? { verdict: 'allow', reason: GO_WITH_REASON, lifted: v.cause } : w;
+    }
+  }
   if (
     input.origin?.kind === 'owner' &&
     v.verdict === 'recommend' &&
@@ -457,7 +496,12 @@ export function evaluatePolicy(policy: CeoPolicy, cls: string, input: PolicyInpu
   return v;
 }
 
-function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): PolicyVerdict {
+function evaluateBase(
+  policy: CeoPolicy,
+  cls: string,
+  input: PolicyInput,
+  skip: ReadonlySet<string> = new Set(),
+): PolicyVerdict {
   if (isHardNever(cls))
     return {
       verdict: 'deny',
@@ -485,13 +529,13 @@ function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): Polic
         'the owner set this kind of item to never in the CEO policy (Settings, CEO, Policy). Only he can change that: say what you wanted and why, or let him do it in the UI',
       cause: 'never',
     };
-  if (mode === 'recommend')
+  if (mode === 'recommend' && !skip.has('mode'))
     return {
       verdict: 'recommend',
       reason: 'the policy gives this action as a recommendation',
       cause: 'mode',
     };
-  if (input.deskMode === 'recommend')
+  if (input.deskMode === 'recommend' && !skip.has('desk'))
     return {
       verdict: 'recommend',
       reason: 'the policy asks for a recommendation on this kind of item',
@@ -514,13 +558,13 @@ function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): Polic
       reason: 'triggered by outside text: recommended, not decided',
       cause: 'untrusted',
     };
-  if (input.confidence < policy.minConfidence)
+  if (input.confidence < policy.minConfidence && !skip.has('confidence'))
     return {
       verdict: 'recommend',
       reason: `confidence ${input.confidence.toFixed(2)} is below the threshold ${policy.minConfidence.toFixed(2)}`,
       cause: 'confidence',
     };
-  if (input.evidenceMissing)
+  if (input.evidenceMissing && !skip.has('evidence'))
     return {
       verdict: 'recommend',
       reason: 'no cited ledger entry or owner rule backs this decision',

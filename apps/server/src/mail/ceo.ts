@@ -1,4 +1,5 @@
-import { brandedMail, type MailBlock } from './layout.ts';
+import { changeHref, DECIDED_FOR_YOU, type DecidedSection, chipText, withCeoName } from '@aom/shared';
+import { brandedMail, esc, type MailBlock } from './layout.ts';
 import type { MailMessage } from './mailer.ts';
 
 /** Mails of the CEO to its owner: an immediate notification and the daily report (docs/design/ceo-agent-v2.md section 6). */
@@ -31,6 +32,37 @@ export function ceoNotifyMail(opts: {
   });
 }
 
+/** The "Decided for you" section as mail blocks (the sections of the Desk report, in the words of GW2-07 4.2). */
+export function decidedMailBlocks(
+  d: DecidedSection,
+  ceoName: string,
+  origin: string,
+  reportItemId: string,
+): MailBlock[] {
+  const base = origin.replace(/\/+$/, '');
+  const w = (s: string) => withCeoName(s, ceoName);
+  const out: MailBlock[] = [DECIDED_FOR_YOU.heading, { small: w(DECIDED_FOR_YOU.sub) }];
+  if (!d.decided.length) return [...out, w(DECIDED_FOR_YOU.empty)];
+  out.push({
+    list: d.decided.map((e) => {
+      const chip = chipText(e);
+      return `${e.what} — ${e.why}${chip ? ` (${chip})` : ''}${e.reversible ? '' : ` (${DECIDED_FOR_YOU.cantUndoChip})`}`;
+    }),
+  });
+  for (const e of d.decided) {
+    const href = changeHref(e);
+    const correct = `${base}/desk/${reportItemId}#decided-${e.decisionId}`;
+    const show = href ? (href.startsWith('/') ? `${base}${href}` : href) : null;
+    out.push({
+      html: `${esc(e.what)}: <a href="${esc(correct)}">${DECIDED_FOR_YOU.correct}</a>${show ? ` · <a href="${esc(show)}">${DECIDED_FOR_YOU.showChange}</a>` : ''}`,
+      text: `${e.what}: ${DECIDED_FOR_YOU.correct} ${correct}${show ? ` · ${DECIDED_FOR_YOU.showChange} ${show}` : ''}`,
+    });
+  }
+  return out;
+}
+
+export const decidedForMail = (decided: DecidedSection, reportItemId: string) => ({ decided, reportItemId });
+
 export function ceoReportMail(opts: {
   to: string;
   name: string;
@@ -39,6 +71,7 @@ export function ceoReportMail(opts: {
   localDate: string;
   report: string;
   fallback: boolean;
+  decided?: { decided: DecidedSection; reportItemId: string };
 }): MailMessage {
   const body: MailBlock[] = [
     `Good morning ${opts.name || ''}. Here is the daily report of ${opts.localDate}.`.replace(' .', '.'),
@@ -51,6 +84,9 @@ export function ceoReportMail(opts: {
           ? `${opts.report.slice(0, 6000)}\n[...cut: open the desk for the rest]`
           : opts.report,
     },
+    ...(opts.decided
+      ? decidedMailBlocks(opts.decided.decided, opts.ceoName, opts.origin, opts.decided.reportItemId)
+      : []),
   ];
   return brandedMail({
     to: opts.to,

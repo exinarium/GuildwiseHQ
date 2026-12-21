@@ -92,6 +92,50 @@ export const switchBasis = (p: CeoPolicy, kind: InvolvementKind): 'switch' | 'le
 /** True when the owner still decides every kind and the level adds nothing. */
 export const isHandsOn = (p: CeoPolicy): boolean => isDefaultHandsOn(involvementOf(p));
 
+/** Class keys the overlay sets from one switch (read by `applyInvolvement` and `askMeKindOf`). */
+export const INVOLVEMENT_CLASS_KIND: Readonly<Record<string, InvolvementKind>> = {
+  'card.cancel': 'card_cancel',
+  'agent.retire': 'hiring',
+  'devops.approve': 'devops_outside',
+};
+/** Desk keys the overlay sets from one switch. */
+export const INVOLVEMENT_DESK_KIND: Readonly<Record<string, InvolvementKind>> = {
+  'approval:definition': 'hiring',
+  'alert:recipe_approval': 'recipe_approval',
+  'alert:deploy_release': 'release_test',
+};
+/** Sub-kinds whose item a switch governs (read by `involvementRoute` and `askMeKindOf`). */
+export const INVOLVEMENT_SUBKIND_KIND: Readonly<Record<string, InvolvementKind>> = {
+  environment_problem: 'environment_problem',
+  stop_loss: 'budget_extension',
+  tester_loop: 'budget_extension',
+  requirement_gap: 'finish_without',
+  recipe_approval: 'recipe_approval',
+  deploy_release: 'release_test',
+};
+
+/**
+ * The switch at "Ask me" that governs this call, or null (GW2-07 4.1: a switch at "Ask me" is never lifted by "go with
+ * your recommendations"). `p` is the STORED policy. Reads `effectiveSwitch`, not `involvementRoute`. Approval steps and
+ * DevOps approvals are covered by `prepared.ownerKeeps` in their own actions.
+ */
+export function askMeKindOf(
+  p: CeoPolicy,
+  cls: string,
+  item?: { kind: string; subkind: string | null } | null,
+): InvolvementKind | null {
+  const owns = (k: InvolvementKind | undefined): InvolvementKind | null =>
+    k && effectiveSwitch(p, k) === 'owner' ? k : null;
+  const byClass = owns(INVOLVEMENT_CLASS_KIND[cls]);
+  if (byClass) return byClass;
+  if (!item) return null;
+  const byDesk =
+    owns(INVOLVEMENT_DESK_KIND[`${item.kind}:${item.subkind ?? ''}`]) ??
+    owns(INVOLVEMENT_DESK_KIND[`${item.kind}:*`]);
+  if (byDesk) return byDesk;
+  return owns(item.subkind ? INVOLVEMENT_SUBKIND_KIND[item.subkind] : undefined);
+}
+
 const setClass = (p: CeoPolicy, cls: string, mode: CeoMode): void => {
   if (p.classes[cls]?.mode === 'never') return;
   p.classes[cls] = { mode };
@@ -124,13 +168,9 @@ export function applyInvolvement(p: CeoPolicy): CeoPolicy {
   // Approval steps: the action decides per step which switch governs it (design gate, sensitive code, section 3).
   setClass(e, 'card.approve_step', loose || ada('design_approval') ? 'decide' : 'recommend');
   setDelegated(e, 'finalize_merge', ada('finish_without'));
-  setClass(e, 'card.cancel', mode('card_cancel'));
-  setClass(e, 'agent.retire', mode('hiring'));
-  setDesk(e, 'approval:definition', mode('hiring'));
+  for (const [cls, k] of Object.entries(INVOLVEMENT_CLASS_KIND)) setClass(e, cls, mode(k));
+  for (const [key, k] of Object.entries(INVOLVEMENT_DESK_KIND)) setDesk(e, key, mode(k));
   setDelegated(e, 'definition_approval', ada('hiring'));
-  setClass(e, 'devops.approve', mode('devops_outside'));
-  setDesk(e, 'alert:recipe_approval', mode('recipe_approval'));
-  setDesk(e, 'alert:deploy_release', mode('release_test'));
 
   // Level-only rows (GW2-07 section 6, second table).
   setDelegated(e, 'completion_action', inv.level !== 'hands_on');
@@ -184,11 +224,8 @@ export function involvementRoute(
     if (facts.highRisk) return by('sensitive_code');
     return lowLevel ? 'ada' : 'owner';
   }
-  if (sub === 'environment_problem') return by('environment_problem');
-  if (sub === 'stop_loss' || sub === 'tester_loop') return by('budget_extension');
-  if (sub === 'requirement_gap') return by('finish_without');
-  if (sub === 'recipe_approval') return by('recipe_approval');
-  if (sub === 'deploy_release') return by('release_test');
+  const subKind = INVOLVEMENT_SUBKIND_KIND[sub];
+  if (subKind) return by(subKind);
   if (kind === 'approval' && sub === 'devops') {
     if (notTheOwners || facts.devopsSwitchItem || facts.destructive) return 'owner';
     return by('devops_outside');

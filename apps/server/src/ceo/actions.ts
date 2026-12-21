@@ -117,6 +117,7 @@ const AnswerP = z
 
 const answer: ActionDef<z.infer<typeof AnswerP>> = {
   cls: 'desk.answer_question',
+  undoable: true,
   schema: AnswerP,
   describe: (p, pr) =>
     `Answer "${pr.subjectLabel}" with ${p.option ? `option ${p.option}` : `"${truncate(p.text ?? '', 80)}"`}`,
@@ -563,6 +564,7 @@ const releaseBackoffAction: ActionDef<z.infer<typeof CardP>> = {
 const PriorityP = z.object({ card: z.string().min(1).max(40), to: z.coerce.number().int().min(1).max(9) });
 const priority: ActionDef<z.infer<typeof PriorityP>> = {
   cls: 'card.reprioritise',
+  undoable: true,
   schema: PriorityP,
   describe: (p, pr) => `Set the priority of ${pr.subjectLabel} to ${p.to}`,
   async prepare(env, p) {
@@ -714,6 +716,7 @@ function agentPrepare(
 
 const pauseAgent: ActionDef<z.infer<typeof AgentP>> = {
   cls: 'agent.pause',
+  undoable: true,
   schema: AgentP,
   describe: (p, pr) => `Pause ${pr.subjectLabel}${p.reason ? ` (${p.reason})` : ''}`,
   prepare: agentPrepare((a) => (a.paused_at ? 'the agent is already paused' : undefined)),
@@ -746,6 +749,7 @@ const pauseAgent: ActionDef<z.infer<typeof AgentP>> = {
 
 const resumeAgent: ActionDef<z.infer<typeof AgentP>> = {
   cls: 'agent.resume',
+  undoable: true,
   schema: AgentP,
   describe: (_p, pr) => `Resume ${pr.subjectLabel}`,
   prepare: agentPrepare((a) => (a.paused_at ? undefined : 'the agent is not paused')),

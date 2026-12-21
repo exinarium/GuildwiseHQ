@@ -5,9 +5,11 @@ import {
   type CeoInverse,
   type CeoPolicy,
   type CeoRpc,
+  askMeKindOf,
   ceoLimitText,
   deskMode,
   evaluatePolicy,
+  GO_WITH_REASON,
   involvementOf,
   type PolicyVerdict,
   RECOMMENDABLE_CHOICES,
@@ -217,6 +219,22 @@ async function storedDeskMode(
   return deskMode(stored, item.kind, item.subkind ?? null);
 }
 
+/**
+ * "Go with your recommendations" must not repeat what the owner corrected: when an active correction exists for this
+ * class and the call cites none of them (`memory:<id>`), the call stays a recommendation. Returns the text for the reason.
+ */
+async function correctionNotCited(env: ActionEnv, cls: string, evidence: string[]): Promise<string | null> {
+  const rows = await env.ctx.pool.query(
+    `SELECT id FROM ceo_memories WHERE org_id=$1 AND kind='correction' AND status='active' AND scope=$2
+     ORDER BY created_at DESC LIMIT 20`,
+    [env.orgId, `class:${cls}`],
+  );
+  const ids = rows.rows.map((r: { id: string }) => r.id);
+  if (!ids.length) return null;
+  const cited = evidence.some((e) => ids.some((id: string) => e.includes(id)));
+  return cited ? null : `memory:${ids[0]}`;
+}
+
 /** The record of a decision taken for the owner because of the involvement settings (read by the daily report). */
 function involvementDecisionEvent(
   env: ActionEnv,
@@ -226,6 +244,7 @@ function involvementDecisionEvent(
   prepared: Prepared,
   reason: string,
   executed: Executed,
+  override: { basis?: 'go_with_recommendations' | 'policy' | 'handover'; why?: string; matter?: string } = {},
 ): AppendInput {
   const inv = prepared.involvement;
   const cardId = prepared.subjectKind === 'card' ? prepared.subjectId : inv?.change?.cardId;
@@ -238,11 +257,11 @@ function involvementDecisionEvent(
         orgId: env.orgId,
         ...(cardId ? { cardId } : {}),
         section: 'decided',
-        matter: (inv?.matter ?? `section3:${def.cls}`).slice(0, 80),
-        basis: inv?.basis ?? 'level',
+        matter: (override.matter ?? inv?.matter ?? `section3:${def.cls}`).slice(0, 80),
+        basis: override.basis ?? inv?.basis ?? 'level',
         level: involvementOf(stored).level,
         what: def.describe(params, prepared).slice(0, 300),
-        why: reason.slice(0, 1000),
+        why: (override.why ?? reason).slice(0, 1000),
         subject: {
           kind: prepared.subjectKind.slice(0, 40),
           id: prepared.subjectId.slice(0, 100),
@@ -533,11 +552,40 @@ export async function runAction(
       deskMode: mode,
       limitReached: limit,
     });
+    const stored0 = env.ceo.storedPolicy ?? env.ceo.policy;
+    const goWith =
+      !opts.force &&
+      !opts.recommendOnly &&
+      originKind(origin) !== 'owner' &&
+      involvementOf(stored0).goWithRecommendations;
+    const undoable =
+      typeof def.undoable === 'function' ? def.undoable(params as never, prepared) : def.undoable === true;
+    const item0 = prepared.data?.item as
+      | { kind?: string; subkind?: string | null; held_for?: string | null; triage?: string }
+      | undefined;
+    const heldForAda = !!item0?.held_for && item0.triage === 'pending';
+    const ownerKeeps = goWith
+      ? (prepared.ownerKeeps ??
+        (heldForAda
+          ? null
+          : askMeKindOf(
+              stored0,
+              eff.cls,
+              item0?.kind ? { kind: item0.kind, subkind: item0.subkind ?? null } : null,
+            )))
+      : null;
+    const correctedUncited = goWith ? await correctionNotCited(env, eff.cls, rpc.evidence) : null;
     const verdict: PolicyVerdict = opts.force
       ? { verdict: 'allow', reason: 'the owner accepted this recommendation' }
       : opts.recommendOnly
         ? { verdict: 'recommend', reason: 'raised by the CEO as a recommendation', cause: 'mode' }
-        : evaluatePolicy(env.ceo.policy, eff.cls, policyInput(prepared.deskMode));
+        : evaluatePolicy(env.ceo.policy, eff.cls, {
+            ...policyInput(prepared.deskMode),
+            goWithRecommendations: goWith,
+            irreversible: !undoable,
+            ownerKeeps,
+            correctedUncited,
+          });
     const wouldBe: CeoActionMode =
       verdict.verdict === 'allow' ? 'decided' : verdict.verdict === 'recommend' ? 'recommended' : 'refused';
     if (rpc.dryRun)
@@ -603,17 +651,37 @@ export async function runAction(
       stored !== env.ceo.policy &&
       evaluatePolicy(stored, eff.cls, policyInput(await storedDeskMode(env, stored, prepared))).verdict !==
         'allow';
-    const decisionEvents =
-      stored && (prepared.involvement || heldBack)
+    const lifted = !!verdict.lifted;
+    if (lifted && !executed.inverse)
+      console.warn(`ceo action ${rpc.action} was lifted as undoable but returned no inverse`);
+    const reserved = prepared.reservedKey ?? null;
+    const reviewed = !origin.acceptedFrom && (REVIEWED_CLASSES.has(eff.cls) || !!reserved);
+    const storedState = stored ?? env.ceo.policy;
+    const decisionEvents = lifted
+      ? [
+          involvementDecisionEvent(env, storedState, def, params, prepared, rpc.reason, executed, {
+            basis: 'go_with_recommendations',
+            why: `${GO_WITH_REASON}. ${rpc.reason}`,
+            matter: prepared.involvement?.matter ?? `class:${eff.cls}`,
+          }),
+        ]
+      : stored && (prepared.involvement || heldBack)
         ? [involvementDecisionEvent(env, stored, def, params, prepared, rpc.reason, executed)]
-        : [];
+        : reviewed
+          ? [
+              involvementDecisionEvent(env, storedState, def, params, prepared, rpc.reason, executed, {
+                basis: reserved && storedState.delegated.includes(reserved) ? 'handover' : 'policy',
+                matter: reserved ?? `class:${eff.cls}`,
+              }),
+            ]
+          : [];
     await ctx.store.append([
       auditEvent(env, origin, eff, call, prepared, 'decided', verdict, key, {
         result: executed.result,
         inverse: executed.inverse,
       }),
       ...decisionEvents,
-      ...(await reviewEvents(env, eff, call, prepared, executed, origin)),
+      ...(lifted ? [] : await reviewEvents(env, eff, call, prepared, executed, origin)),
     ]);
     return {
       status: 'executed',
@@ -675,6 +743,29 @@ export async function recommendOnItem(
   if (prior)
     return { status: 'duplicate', actionId: prior.id, message: 'This recommendation was already made.' };
   const cls = item.kind === 'question' || item.kind === 'escalation' ? 'desk.answer_question' : 'desk.triage';
+  // "Go with your recommendations": an answer Ada would only advise on is taken for the owner when the policy lets it
+  // (the dry run writes nothing, so nothing is duplicated when it would still be a recommendation).
+  if (
+    cls === 'desk.answer_question' &&
+    originKind(origin) !== 'owner' &&
+    involvementOf(env.ceo.storedPolicy ?? env.ceo.policy).goWithRecommendations
+  ) {
+    const call = {
+      op: 'act' as const,
+      action: 'answer',
+      params: { item: rpc.item, ...(rpc.option ? { option: rpc.option } : { text: rpc.text }) },
+      reason: rpc.reason,
+      confidence: rpc.confidence,
+      evidence: rpc.evidence,
+      key: `${key}:go-with`,
+    } as unknown as ActRpc;
+    const dry = await runAction(env, { ...call, dryRun: true }, origin);
+    if (dry.status === 'dry_run' && dry.wouldBe === 'decided') {
+      const done = await runAction(env, { ...call, dryRun: false }, origin);
+      if (done.status === 'executed')
+        return { ...done, message: 'Go with your recommendations is on: answered for the owner.' };
+    }
+  }
   const events: AppendInput[] = [];
   if (item.triage === 'pending')
     events.push({

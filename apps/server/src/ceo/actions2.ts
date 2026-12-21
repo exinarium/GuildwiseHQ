@@ -180,6 +180,7 @@ const CancelP = z.object({
 });
 const cancelCardAction: ActionDef<z.infer<typeof CancelP>> = {
   cls: 'card.cancel',
+  undoable: true,
   schema: CancelP,
   describe: (p, pr) => `Cancel ${pr.subjectLabel}${p.note ? ` (${p.note})` : ''}`,
   async prepare(env, p) {
@@ -225,6 +226,7 @@ const ModelP = z.object({
 });
 const modelAction: ActionDef<z.infer<typeof ModelP>> = {
   cls: 'agent.change_model',
+  undoable: true,
   schema: ModelP,
   describe: (p, pr) => `Move ${pr.subjectLabel} to ${p.to}${p.effort ? ` (${p.effort})` : ''}`,
   async prepare(env, p) {
@@ -288,6 +290,7 @@ const modelAction: ActionDef<z.infer<typeof ModelP>> = {
 const SeniorityP = z.object({ agent: z.string().min(1), to: z.enum(['junior', 'senior']) });
 const seniority: ActionDef<z.infer<typeof SeniorityP>> = {
   cls: 'agent.change_seniority',
+  undoable: true,
   schema: SeniorityP,
   describe: (p, pr) => `${p.to === 'senior' ? 'Promote' : 'Demote'} ${pr.subjectLabel} to ${p.to}`,
   async prepare(env, p) {
@@ -329,6 +332,7 @@ const seniority: ActionDef<z.infer<typeof SeniorityP>> = {
 const AllowP = z.object({ agent: z.string().min(1), projects: csv });
 const allow: ActionDef<z.infer<typeof AllowP>> = {
   cls: 'agent.allow_list',
+  undoable: true,
   schema: AllowP,
   describe: (p, pr) => `Let ${pr.subjectLabel} work on ${p.projects.join(', ') || 'no project'}`,
   async prepare(env, p) {
@@ -367,6 +371,7 @@ const allow: ActionDef<z.infer<typeof AllowP>> = {
 const AgentOnlyP = z.object({ agent: z.string().min(1), reason: z.string().max(500).optional() });
 const bench: ActionDef<z.infer<typeof AgentOnlyP>> = {
   cls: 'agent.bench',
+  undoable: true,
   schema: AgentOnlyP,
   describe: (_p, pr) => `Bench ${pr.subjectLabel} (no new work; it can be restored)`,
   async prepare(env, p) {
@@ -553,6 +558,7 @@ async function hireOne(
 
 const hire: ActionDef<z.infer<typeof HireP>> = {
   cls: 'agent.hire',
+  undoable: true,
   schema: HireP,
   describe: (p) => `Hire a ${p.seniority} ${p.role} for ${p.projects.join(', ')}`,
   async prepare(env, p) {
@@ -689,6 +695,7 @@ const ScaleP = z.object({
 });
 const scale: ActionDef<z.infer<typeof ScaleP>> = {
   cls: 'agent.scale',
+  undoable: true,
   schema: ScaleP,
   describe: (p) => `Scale ${p.role} on ${p.project} to ${p.to}`,
   async prepare(env, p) {
@@ -797,6 +804,7 @@ const REC_CLASS: Record<string, ActionClass> = {
 };
 const applyRec: ActionDef<z.infer<typeof RecP>> = {
   cls: 'hr.apply_recommendation',
+  undoable: true,
   schema: RecP,
   describe: (_p, pr) => `Apply the HR recommendation: ${pr.subjectLabel}`,
   async prepare(env, p) {
@@ -873,6 +881,7 @@ async function duplicateOrder(
 
 const proposeOrder: ActionDef<z.infer<typeof OrderP>> = {
   cls: 'standing_order.propose',
+  undoable: true,
   schema: OrderP,
   describe: (p) => `Propose a standing order: ${truncate(p.text, 100)}`,
   async prepare(env, p) {
@@ -1011,6 +1020,7 @@ const completeDraft = (env: ActionEnv, tx: Tx, cardId: string, missing: string[]
 
 const intake: ActionDef<z.infer<typeof IntakeP>> = {
   cls: 'card.create_via_ba',
+  undoable: true,
   schema: IntakeP,
   describe: (p) => `Ask the BA to take on in ${p.project.toUpperCase()}: ${truncate(p.text, 100)}`,
   async prepare(env, p) {

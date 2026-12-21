@@ -70,6 +70,17 @@ export async function recordCorrection(
       throw forbidden('only the Owner can undo or redo what the CEO did: an Admin records the rule');
     if (req.orderTurnId) throw forbidden('only the Owner can correct a standing order turn');
   }
+  // "Decided for you": the correction is recorded against the decision; its action is the corrected action.
+  const decision = req.involvementDecisionId
+    ? await one(ctx.pool, 'SELECT id, action_id, matter FROM involvement_decisions WHERE id=$1 AND org_id=$2', [
+        req.involvementDecisionId,
+        orgId,
+      ])
+    : undefined;
+  if (req.involvementDecisionId && !decision) throw notFound('that decision was not found');
+  if (decision?.action_id && !req.actionId) req = { ...req, actionId: decision.action_id as string };
+  if (decision && !decision.action_id && req.remedy !== 'none')
+    throw badRequest('nothing_to_undo', 'this decision has no action to undo: record the rule only');
   const subject = await subjectOf(ctx.pool, orgId, req);
   if (role === 'admin' && subject.action?.cause === 'reserved')
     throw forbidden('this action was owner-reserved: only the Owner can correct it');
@@ -82,7 +93,11 @@ export async function recordCorrection(
       memoryId = await addMemoryIn(ctx, tx, {
         orgId,
         kind: 'correction',
-        scope: subject.cls ? `class:${subject.cls}` : 'org',
+        scope: subject.cls
+          ? `class:${subject.cls}`
+          : decision
+            ? `involvement:${String(decision.matter).slice(0, 80)}`
+            : 'org',
         source: 'owner_correction',
         sourceRef: memoryRef,
         confidence: 1.0,
@@ -138,6 +153,7 @@ export async function recordCorrection(
           remedy: req.remedy,
           ...(req.redo ? { redo: req.redo } : {}),
           ...(subject.cls ? { class: subject.cls } : {}),
+          ...(decision ? { involvementDecisionId: decision.id as string } : {}),
         },
       },
       actor: userActor(user.id),
