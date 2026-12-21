@@ -314,3 +314,93 @@ test("pausing Ada hands the held item to the owner's Desk at once", async () => 
   ).toHaveLength(0);
   await api.post('/api/ceo/resume', { headers: hdr });
 });
+
+test("at Hands-off a card that hits its stop-loss cap is held for Ada (budget extension), off the owner's Desk", async () => {
+  await waitFor(
+    'Ada active and reachable again',
+    async () => (await (await api.get('/api/ceo/status')).json()) as any,
+    (s) => s?.state === 'active' && s?.offlineReason === null,
+    30_000,
+  );
+  const before = await getPolicy();
+  const put = await api.put('/api/ceo/policy', {
+    data: { policy: { ...before.policy, involvement: { level: 'hands_off' } }, confirmDelegation: true },
+    headers: hdr,
+  });
+  expect(put.status(), await put.text()).toBe(200);
+  const inv = (await getPolicy()).involvement;
+  expect(inv.level).toBe('hands_off');
+  expect(inv.kinds.budget_extension).toBe('ada');
+
+  // one shift per card, whatever its size: the next claim reaches the cap
+  const one = { buildPasses: 1, reviewRounds: 1, shifts: 1 };
+  const cap = await api.put(`/api/projects/${projectId}/stop-loss`, {
+    data: { settings: { small: one, medium: one, large: one } },
+  });
+  expect(cap.status(), await cap.text()).toBe(200);
+  try {
+    const res = await api.post('/api/cards', {
+      data: {
+        projectId,
+        title: 'Hits its cap',
+        cardType: 'feature',
+        repoId,
+        completionAction: 'merge',
+        fields: {
+          context: 'The toy project pins its browser downloads.',
+          requirements: 'Pin the linux64 digest.',
+          acceptanceCriteria: ['The linux64 digest is pinned'],
+          affectedAreas: 'index.js',
+          constraints: 'Keep it small.',
+          testPlan: 'Run the tests',
+        },
+        specify: true,
+      },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+    const c = (await res.json()).card as { id: string; ref: string };
+    const item = await waitFor(
+      `${c.ref} stop-loss item`,
+      async () =>
+        (
+          await q<DeskRow>(
+            `SELECT id, title, status, triage, held_for, triage_deadline, created_at FROM desk_items
+              WHERE card_id=$1 AND subkind='stop_loss'`,
+            [c.id],
+          )
+        )[0],
+      (d) => !!d,
+      180_000,
+    );
+    expect(item?.status).toBe('open');
+    expect(item?.held_for).toBe('stop_loss');
+    expect(item?.triage).toBe('pending');
+    const holdMin =
+      (new Date(item?.triage_deadline as string).getTime() - new Date(item?.created_at as string).getTime()) /
+      60_000;
+    expect(Math.round(holdMin)).toBe(120);
+    const [ev] = await q<{ payload: any }>(
+      `SELECT payload FROM events WHERE type='QuestionRaised' AND payload->>'deskItemId'=$1`,
+      [item?.id],
+    );
+    expect(ev?.payload.triage.involvement).toBe('stop_loss');
+    // the held item wakes Ada, and it leaves the hold by her action, not by the release sweep. The scripted CEO of the
+    // mock runtime has no rule to cite and recommends the first option, which hands the item to the owner with it.
+    await waitFor(
+      'Ada acted on the held stop-loss',
+      async () => (await q<DeskRow>('SELECT * FROM desk_items WHERE id=$1', [item?.id]))[0],
+      (d) => d?.triage !== 'pending',
+      60_000,
+    );
+    const triaged = await q<{ payload: any; actor_kind: string }>(
+      `SELECT payload, actor_kind FROM events WHERE type='DeskItemTriaged' AND payload->>'deskItemId'=$1 ORDER BY seq`,
+      [item?.id],
+    );
+    expect(triaged).toHaveLength(1);
+    expect(JSON.stringify(triaged[0]?.payload)).not.toContain('Ada is not available');
+    expect(triaged[0]?.payload.note).toMatch(/recommends/);
+    expect(triaged[0]?.actor_kind).toBe('agent');
+  } finally {
+    await api.put(`/api/projects/${projectId}/stop-loss`, { data: { settings: null } });
+  }
+});
