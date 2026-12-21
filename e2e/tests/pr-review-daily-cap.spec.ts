@@ -138,7 +138,7 @@ test('repo settings API: unset by default, invalid values refused with a message
   const url = `/api/projects/${projectId}/repos/${repoId}/pr-review-settings`;
   const first = await admin.get(url);
   expect(first.status(), await first.text()).toBe(200);
-  expect((await first.json()).settings ?? null).toBeNull();
+  expect((await first.json()).stored ?? null).toBeNull();
 
   const valid = {
     triggers: { pullRequest: true, merge: false, schedule: false, manual: true },
@@ -162,8 +162,8 @@ test('repo settings API: unset by default, invalid values refused with a message
   const ok = await admin.put(url, { data: { settings: valid } });
   expect(ok.status(), await ok.text()).toBe(200);
   const got = await (await admin.get(url)).json();
-  expect(got.settings.postedKinds).toEqual(['defect', 'criteria', 'scope', 'test']);
-  expect(got.settings.capPerKind.test).toBe(1);
+  expect(got.stored.postedKinds).toEqual(['defect', 'criteria', 'scope', 'test']);
+  expect(got.stored.capPerKind.test).toBe(1);
 
   const guest = await apiAs(GUEST.email, GUEST.password);
   const denied = await guest.put(url, { data: { settings: null } });
@@ -171,7 +171,7 @@ test('repo settings API: unset by default, invalid values refused with a message
 
   const reset = await admin.put(url, { data: { settings: null } });
   expect(reset.status(), await reset.text()).toBe(200);
-  expect((await (await admin.get(url)).json()).settings ?? null).toBeNull();
+  expect((await (await admin.get(url)).json()).stored ?? null).toBeNull();
 });
 
 test('repo settings panel: shows not set, saves a change, refuses a bad cap with a message, resets', async ({
