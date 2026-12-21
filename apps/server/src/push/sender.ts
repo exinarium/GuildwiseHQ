@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PushDeviceKind, PushPayload } from '@aom/shared';
 import webpush from 'web-push';
+import { assertNotOperatorId } from '../auth/operator.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { DESK_VISIBLE, deskOpenCountedSql } from '../queries/desk.ts';
@@ -69,6 +70,7 @@ export async function addSubscription(
     passkeyId?: string | null;
   },
 ): Promise<string> {
+  await assertNotOperatorId(ctx.pool, userId);
   const id = randomUUID();
   const now = ctx.clock.now();
   const passkeyId = sub.passkeyId ?? null;
@@ -125,6 +127,12 @@ export async function sendToUser(
   const { publicKey, privateKey, subject } = ctx.config.push;
   if (!ctx.config.push.enabled || !publicKey || !privateKey || !subject) return { sent: 0, failed: 0 };
   const subs = await subscriptionsOf(ctx, userId, opts.subscriptionId);
+  // An API key's operator user is never pushed to (it has no device).
+  if (
+    subs.length > 0 &&
+    (await one(ctx.pool, `SELECT 1 FROM users WHERE id=$1 AND kind='operator'`, [userId]))
+  )
+    return { sent: 0, failed: 0 };
   let sent = 0;
   let failed = 0;
   const body = JSON.stringify(payload);

@@ -312,7 +312,7 @@ async function askerOf(db: Queryable, project: Row, preferAgentId?: string | nul
     : { kind: 'system' as const };
 }
 
-const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' ORDER BY joined_at NULLS LAST LIMIT 1`;
+const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') ORDER BY joined_at NULLS LAST LIMIT 1`;
 const EXPERT_MANAGER_SQL = `SELECT 1 AS x FROM project_members pm JOIN users u ON u.id = pm.user_id
   WHERE pm.project_id=$1 AND pm.status='active' AND u.git_expert LIMIT 1`;
 

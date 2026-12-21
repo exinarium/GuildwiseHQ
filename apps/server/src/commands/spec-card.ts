@@ -465,7 +465,7 @@ export async function splitOwner(tx: Tx, card: Row): Promise<AuthSession['user']
   if (!member) {
     const po = await one(
       tx,
-      `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' LIMIT 1`,
+      `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') LIMIT 1`,
       [card.project_id],
     );
     if (po) id = po.user_id as string;

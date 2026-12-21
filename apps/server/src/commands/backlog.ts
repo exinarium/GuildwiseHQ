@@ -28,7 +28,9 @@ import { baIntakeIn } from './ba-intake.ts';
 import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { hasActiveBa } from './spec-card.ts';
 
-const ITEM_SELECT = `SELECT b.*, p.key AS project_key FROM backlog_items b JOIN projects p ON p.id = b.project_id`;
+const ITEM_SELECT = `SELECT b.*, p.key AS project_key,
+  (SELECT u.display_name FROM users u WHERE u.id = b.source_user_id AND u.kind='operator') AS source_operator_name
+  FROM backlog_items b JOIN projects p ON p.id = b.project_id`;
 
 export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): BacklogItemDto {
   return {
@@ -49,7 +51,11 @@ export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): Backlog
             agentName: r.source_agent_name ?? 'An agent',
             cardRef: r.source_card_ref ?? null,
           }
-        : { kind: 'owner', ...(r.source_card_ref ? { cardRef: r.source_card_ref as string } : {}) },
+        : {
+            kind: 'owner',
+            ...(r.source_card_ref ? { cardRef: r.source_card_ref as string } : {}),
+            ...(r.source_operator_name ? { operatorName: r.source_operator_name as string } : {}),
+          },
     cardRef: r.card_ref ?? null,
     cardId: r.card_id ?? null,
     linkedCards: links,

@@ -56,7 +56,12 @@ const Title = z.string().trim().min(1, 'A title is required').max(BACKLOG_TITLE_
 const Description = z.string().max(BACKLOG_DESCRIPTION_MAX);
 
 export const BacklogSourceDto = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('owner'), cardRef: z.string().nullable().optional() }),
+  z.object({
+    kind: z.literal('owner'),
+    cardRef: z.string().nullable().optional(),
+    /** Set when an API key's operator added the item: it is not the Owner's own. */
+    operatorName: z.string().optional(),
+  }),
   z.object({
     kind: z.literal('agent'),
     agentId: z.uuid(),

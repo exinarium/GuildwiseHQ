@@ -3,6 +3,7 @@ import { useMe } from '../api/queries/auth.ts';
 import { useOrgDevopsLog, useOrgMaintenance } from '../api/queries/leastPrivilege.ts';
 import { useOrg } from '../api/queries/orgs.ts';
 import { DevopsCommandLog } from '../components/DevopsCommandLog.tsx';
+import { ApiKeysTab } from '../components/orgsettings/ApiKeysTab.tsx';
 import { AppsTab } from '../components/orgsettings/AppsTab.tsx';
 import { AuditTab } from '../components/orgsettings/AuditTab.tsx';
 import { GeneralTab } from '../components/orgsettings/GeneralTab.tsx';
@@ -55,6 +56,7 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
           { id: 'mail', label: 'E-mail inbox' },
           { id: 'links', label: 'Project links' },
           { id: 'providers', label: 'Model providers' },
+          { id: 'api-keys', label: 'API keys' },
           { id: 'plan', label: 'Plan & limits' },
           { id: 'audit', label: 'Audit log' },
         ]
@@ -112,6 +114,7 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
         {tab === 'mail' && manager && role && <MailInboxTab orgRole={role === 'owner' ? 'owner' : 'admin'} />}
         {tab === 'links' && manager && <ProjectLinksTab />}
         {tab === 'providers' && manager && <OrgProvidersBody />}
+        {tab === 'api-keys' && manager && <ApiKeysTab canCreate={role === 'owner'} />}
         {tab === 'plan' && manager && <PlanTab org={org.data} />}
         {tab === 'audit' && manager && <AuditTab />}
         {tab === 'devops' && role === 'owner' && <OrgDevopsLogTab />}

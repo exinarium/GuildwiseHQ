@@ -13,6 +13,7 @@ import {
   streamId,
 } from '@aom/shared';
 import { screenAddress } from '../auth/address-policy.ts';
+import { assertNotOperator } from '../auth/operator.ts';
 import { hashPassword } from '../auth/password.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { ceoProvisionEvents } from '../ceo/provision.ts';
@@ -536,6 +537,7 @@ export async function acceptInvitationExisting(
     serveWorkstationIds?: string[] | undefined;
   },
 ): Promise<string> {
+  assertNotOperator(session.user);
   const r = await withAppendTx(ctx.pool, async (tx) => {
     const inv = await lockPending(tx, ctx, token);
     if (!inv) throw notFound('invitation is invalid or expired');

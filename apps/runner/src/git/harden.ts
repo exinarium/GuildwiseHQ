@@ -525,3 +525,16 @@ export function materializeLooseRefs(commonDir: string, tips: Record<string, str
 export function gitlinkExcludes(gitlinkPaths: readonly string[]): string[] {
   return gitlinkPaths.map((p) => `:(exclude,top,literal)${p}`);
 }
+
+/**
+ * GWP-358: `git <hardening> <args>` for the git the RUNNER starts, with the ref journal's runner-private hooks folder
+ * (it holds only the inert `reference-transaction` hook) instead of `/dev/null` when a journal is set. Sessions, boxes
+ * and the `aom` CLI use `hardenedGitArgs` and so never run it.
+ */
+export const runnerGitArgs = (args: readonly string[], hooksDir: string | null): string[] =>
+  hooksDir
+    ? [
+        ...GIT_HARDEN_ARGS.map((a) => (a === 'core.hooksPath=/dev/null' ? `core.hooksPath=${hooksDir}` : a)),
+        ...args,
+      ]
+    : hardenedGitArgs(args);
