@@ -5,3 +5,5 @@ export * from './never.ts';
 export * from './never-list.ts';
 export * from './operations.ts';
 export * from './scopes.ts';
+export * from './events.ts';
+export * from './webhook-policy.ts';

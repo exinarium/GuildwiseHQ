@@ -26,6 +26,11 @@ import { pruneFormSubmissions } from '../commands/public-forms.ts';
 import { expireRuns, sweepStuckStops } from '../commands/runs.ts';
 import { deliverDue } from '../commands/schedule-delivery.ts';
 import { sweepEventTriggers } from '../commands/schedule-triggers.ts';
+import {
+  fanOutWebhooks,
+  kickWebhookSender,
+  pruneApiWebhookDeliveries,
+} from '../public-api/events/webhook-delivery-jobs.ts';
 import { fireDueSchedules } from '../commands/schedules.ts';
 import { sizeExceptionSweep } from '../commands/size-exception.ts';
 import { socialTick } from '../commands/social.ts';
@@ -126,6 +131,9 @@ export class Scheduler {
       // Owners of workstations the signed-runner sweep unlinked get one reinstall mail, once mail works (R21).
       await mailRunnerReinstallNotices(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'runner reinstall mails failed'),
+      );
+      await pruneApiWebhookDeliveries(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'webhook delivery retention failed'),
       );
       // Failed sign-ins older than 90 days (R2); at most once a day.
       await pruneLoginFailures(this.ctx).catch((err) =>
@@ -283,6 +291,9 @@ export class Scheduler {
     await sweepJourneys(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journeys failed'));
     await journeyTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journey waits failed'));
     await sweepEventTriggers(this.ctx).catch((err) => this.ctx.log.error({ err }, 'event triggers failed'));
+    // Outgoing webhooks (API-5): fan-out is DB-only; the sender runs detached, so a slow receiver holds nothing up.
+    await fanOutWebhooks(this.ctx).catch((err) => this.ctx.log.error({ err }, 'webhook fan-out failed'));
+    void kickWebhookSender(this.ctx);
     await sweepIntegrations(this.ctx).catch((err) => this.ctx.log.error({ err }, 'integration sweep failed'));
     await sweepFormsOffline(this.ctx).catch((err) =>
       this.ctx.log.error({ err }, 'offline form links failed'),
