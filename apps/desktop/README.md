@@ -32,7 +32,16 @@ pnpm --filter @aom/desktop build     # renderer (vite) and main/preload (tsup) i
 pnpm --filter @aom/desktop package   # unsigned packages into release/: deb and rpm, dmg and zip, nsis
 ```
 
-The CI job `desktop` runs the tests and packages the app on Linux, macOS and Windows.
+The CI job `desktop` typechecks, runs the tests, packages the app on Linux, macOS and Windows, and starts the packaged
+app (`scripts/smoke-start.mjs`: the setup window opens, the renderer loads, the bridge and the update check answer, and
+the main process logs no deprecation or removed-API errors).
+
+## Supported systems
+
+- Windows 10 or later, x64 (the NSIS installer).
+- macOS 13 Ventura or later, Intel and Apple Silicon (universal dmg and zip). macOS 12 is no longer supported.
+- Linux x64 and arm64, deb or rpm, on distributions still supported by their maker (Ubuntu 22.04 or later, Debian 12,
+  Fedora, RHEL-family).
 
 ## Release
 

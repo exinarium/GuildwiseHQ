@@ -13,10 +13,10 @@ export interface SetupStateStore {
 }
 
 export interface LinkCrypto {
-  available(): boolean;
+  available(): Promise<boolean>;
   /** base64 of the encrypted text */
-  encrypt(text: string): string;
-  decrypt(base64: string): string;
+  encrypt(text: string): Promise<string>;
+  decrypt(base64: string): Promise<string>;
 }
 
 interface SavedFile {
@@ -28,17 +28,18 @@ interface SavedFile {
 }
 
 /** Saves the setup state; the link only when the resume entry is armed and encryption is there. */
-export function saveSetupState(
+export async function saveSetupState(
   store: SetupStateStore,
   crypto: LinkCrypto,
   state: WinSetupState,
   server: string,
   link: PendingLink | null,
-): void {
+): Promise<void> {
   const file: SavedFile = { version: 1, state, server };
-  if (link && crypto.available()) {
+  if (link) {
     try {
-      file.pendingLink = crypto.encrypt(JSON.stringify({ server: link.server, token: link.token }));
+      if (await crypto.available())
+        file.pendingLink = await crypto.encrypt(JSON.stringify({ server: link.server, token: link.token }));
     } catch {
       // not kept: the code is the way on after the restart
     }
@@ -50,10 +51,10 @@ export function saveSetupState(
  * Reads the saved state once, at resume: the link is decrypted and the file is deleted at once, so the token is on
  * disk no longer than the restart.
  */
-export function takeSetupState(
+export async function takeSetupState(
   store: SetupStateStore,
   crypto: LinkCrypto,
-): { state: WinSetupState; server: string; link: PendingLink | null } | null {
+): Promise<{ state: WinSetupState; server: string; link: PendingLink | null } | null> {
   let text: string | null;
   try {
     text = store.read();
@@ -70,11 +71,13 @@ export function takeSetupState(
   }
   if (file?.version !== 1 || !file.state || typeof file.state.phase !== 'string') return null;
   let link: PendingLink | null = null;
-  if (typeof file.pendingLink === 'string' && crypto.available()) {
+  if (typeof file.pendingLink === 'string') {
     try {
-      const l = JSON.parse(crypto.decrypt(file.pendingLink)) as Partial<PendingLink>;
-      if (typeof l.server === 'string' && typeof l.token === 'string')
-        link = { server: l.server, token: l.token };
+      if (await crypto.available()) {
+        const l = JSON.parse(await crypto.decrypt(file.pendingLink)) as Partial<PendingLink>;
+        if (typeof l.server === 'string' && typeof l.token === 'string')
+          link = { server: l.server, token: l.token };
+      }
     } catch {
       // unreadable (another user, another PC): no link
     }
