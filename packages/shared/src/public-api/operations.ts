@@ -89,6 +89,23 @@ export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>>
     never: { forbiddenFields: ADA_AUTHORITY_FIELDS, where: 'in Guildwise' },
   },
   'ada.messages.list': read('ada.messages.list', '/api/v1/ada/messages', 'ada:chat'),
+  'regression.start': {
+    id: 'regression.start',
+    method: 'POST',
+    path: '/api/v1/projects/{projectId}/regression-runs',
+    scope: 'regression:run',
+    rateClass: 'write',
+    action: 'regression.start',
+  },
+  'deploys.test': {
+    id: 'deploys.test',
+    method: 'POST',
+    path: '/api/v1/projects/{projectId}/test-deploys',
+    scope: 'deploy:test',
+    rateClass: 'write',
+    action: 'deploy.test',
+    never: { targetCodes: ['production'] },
+  },
   'webhooks.create': {
     id: 'webhooks.create',
     method: 'POST',

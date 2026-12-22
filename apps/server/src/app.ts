@@ -159,6 +159,7 @@ import { orgApiKeyRoutes, publicApiRoutes } from './routes/public-api.ts';
 import { publicApiAdaRoutes } from './routes/public-api-ada.ts';
 import { orgWebhookRoutes } from './routes/public-api-events.ts';
 import { guardApiV1Writes } from './routes/public-api-guard.ts';
+import { publicApiRunRoutes } from './routes/public-api-runs.ts';
 import { publicFormAdminRoutes } from './routes/public-forms-admin.ts';
 import { pushRoutes } from './routes/push.ts';
 import { qaRoutes } from './routes/qa.ts';
@@ -748,6 +749,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(orgWebhookRoutes(ctx));
   await app.register(publicApiRoutes(ctx));
   await app.register(publicApiAdaRoutes(ctx));
+  await app.register(publicApiRunRoutes(ctx));
   await app.register(blogPublicRoutes(ctx));
   await app.register(analyticsRoutes());
   for (const e of ctx.ext.list) {

@@ -22,7 +22,7 @@ import { getBoard, getCardDetail } from '../../queries/cards.ts';
 import { threadMessages } from '../../queries/threads.ts';
 import { typed } from '../util.ts';
 import { byPosition, filterHash, pageOf, pageSorted, readCursor, uuidAt } from './paging.ts';
-import { cut, toCardSummary } from './project-dto.ts';
+import { cardSummaryOfDetail, cut, toCardSummary } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { cardSubject, projectSubject } from './resolve.ts';
 import { parseUnifiedDiff } from './unified-diff.ts';
@@ -140,18 +140,7 @@ export function readCardRoutes(ctx: Ctx) {
         ]);
         const prUrl = (card.finalize_result as { prUrl?: unknown } | null)?.prUrl;
         return {
-          id: c.id,
-          ref: c.ref,
-          title: c.title,
-          status: c.status,
-          stage: c.stage,
-          priority: c.priority,
-          repoId: c.repoId,
-          assignee: c.claimedByAgentId
-            ? { agentId: c.claimedByAgentId, name: c.claimedByAgentName ?? '' }
-            : null,
-          blocked: c.status === 'blocked',
-          updatedAt: c.updatedAt,
+          ...cardSummaryOfDetail(detail),
           description: str('context'),
           requirements: str('requirements'),
           acceptanceCriteria: Array.isArray(f.acceptanceCriteria) ? (f.acceptanceCriteria as string[]) : [],

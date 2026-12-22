@@ -3,6 +3,7 @@ import {
   CreateOrgApiKeyRequestSchema,
   effectiveScopes,
   operatorName,
+  RUN_START_RATE,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -109,7 +110,11 @@ export function publicApiRoutes(ctx: Ctx) {
           expiresAt: key.expiresAt,
         },
         operator: { id: key.operatorUserId, name: operatorName(key.name) },
-        limits: { read: { perMinute: 120 }, write: { perMinute: 30, perHour: 500 } },
+        limits: {
+          read: { perMinute: 120 },
+          write: { perMinute: 30, perHour: 500 },
+          run: { perHour: RUN_START_RATE.limit },
+        },
       };
     });
 
