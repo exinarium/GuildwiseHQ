@@ -36,8 +36,9 @@ overrides:
   # Keeps vitest's optional jsdom peer on the one major the web tests declare.
   'jsdom@<31': '^31.0.0'
   # parse5-parser-stream 8.1 (used by jsdom 31) calls tokenizer.flushCharacters, added in parse5 8.1,
-  # but declares parse5 ^8.0.0.
-  'parse5-parser-stream>parse5': '^8.1.0'
+  # but declares parse5 ^8.0.0. 8.1.1 fixes GHSA-wp8c-jm64-5g84 (low-surrogate DoS, >=7.0.0 <8.1.1).
+  'parse5-parser-stream>parse5': '^8.1.1'
+  'parse5@>=7 <8.1.1': '^8.1.1'
   'glob@>=14 <14.0.6': '^14.0.6'
   'minimatch@>=11 <11.0.8': '^11.0.8'
   # electron-builder 26 asks for semver ~7.7.3; 7.8.6 has the range-parsing ReDoS fix.
@@ -52,8 +53,17 @@ overrides:
   # dynamic import, through the same functions.
   '@electron/asar@<4': '^4.3.4'
   '@electron/universal@<3': '^3.0.6'
+  # plist has no fix before 5.0.1 (GHSA-rwwr-mcmf-whxp, recursion in the binary parser), and app-builder-lib 26
+  # (exact 3.1.0), @electron/osx-sign (^3.0.5) and @electron/universal (^3.1.0) all ask for 3. plist 5 is ESM-only
+  # with the same parse() and build(): the CommonJS callers get it through require(esm) (Node >= 22.12), and the
+  # patch below moves @electron/universal's default import to a namespace import.
+  'plist@<5.0.1': '^5.2.2'
   # rimraf 2 (temp, under the unused Squirrel target) only calls glob.hasMagic and glob for magic patterns.
   'rimraf@<3>glob': '^14.0.6'
   # npm-run-path 6 (under execa 10) asks for unicorn-magic ^0.3.0, whose exports have only `import` targets: a runner
   # script that tsx loads as CommonJS fails with ERR_PACKAGE_PATH_NOT_EXPORTED. 0.4.1 has the same code with `default` targets.
   'npm-run-path>unicorn-magic': '^0.4.1'
+
+patchedDependencies:
+  # `import plist from 'plist'` fails on plist 5, which has only named exports (see the plist override above).
+  '@electron/universal@3.0.6': patches/@electron__universal@3.0.6.patch
