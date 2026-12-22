@@ -190,7 +190,18 @@ export interface CardActing {
   parentCardId?: string;
   /** The text came from outside (an API key): the written fields are marked in `card_untrusted` in the same transaction. */
   outside?: OutsideMark;
+  /**
+   * An API key route already decided with `keyMayChangeCard` that its key may change this card (card access 'all'):
+   * the operator then needs only to be an active member of the card's project, not its owner.
+   */
+  keyMayChange?: boolean;
 }
+
+/** The card the user may change: `loadManageable`, or any visible card when a key route vouched for it. */
+const changeableCard = async (tx: Tx, user: AuthSession['user'], idOrRef: string, acting: CardActing) =>
+  acting.keyMayChange
+    ? (await loadVisibleCard(tx, user.id, idOrRef)).card
+    : loadManageable(tx, user, idOrRef);
 
 /** Which card text an outside writer set. A mark is only ever widened, never removed. */
 export interface OutsideMark {
@@ -501,7 +512,7 @@ export async function patchCard(
   acting: CardActing = {},
 ): Promise<string> {
   return withAppendTx(ctx.pool, async (tx) => {
-    const card = await loadManageable(tx, user, idOrRef);
+    const card = await changeableCard(tx, user, idOrRef, acting);
     if (patch.riskTier !== undefined && !patch.reason)
       throw unprocessable('reason_required', 'a reason is required to override the risk tier');
     const refusal = editRefusal(card, patch);
@@ -518,7 +529,7 @@ export async function patchCardIn(
   patch: PatchCardRequest,
   acting: CardActing = {},
 ): Promise<string> {
-  const card = await loadManageable(tx, user, idOrRef);
+  const card = await changeableCard(tx, user, idOrRef, acting);
   if (card.status === 'cancelled' || card.status === 'done') {
     const closed = editRefusal(card, patch);
     if (closed) throw conflict(closed.code, closed.message);

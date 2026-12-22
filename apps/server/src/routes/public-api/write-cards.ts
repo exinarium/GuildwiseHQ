@@ -1,4 +1,5 @@
 import {
+  keyMayChangeCard,
   governanceInFields,
   notPublicFieldsOf,
   outsideFieldsOf,
@@ -17,7 +18,8 @@ import { z } from 'zod';
 import { commentOnCard, createCard, patchCard } from '../../commands/cards.ts';
 import type { OrgKeyAuth } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
-import { badRequest } from '../../errors.ts';
+import { one } from '../../db/sql.ts';
+import { badRequest, HttpError } from '../../errors.ts';
 import { threadMessageById } from '../../queries/threads.ts';
 import { registerWrite } from '../public-api-write.ts';
 import { toPublicCard, toPublicCardMessage } from './project-dto.ts';
@@ -82,9 +84,24 @@ export function writeCardRoutes(ctx: Ctx) {
       'cards.update',
       async ({ ctx, req, key, operator }) => {
         const { cardId } = await cardSubject(ctx, key, (req.params as { card: string }).card);
+        const owner = await one<{ owner_user_id: string | null }>(
+          ctx.pool,
+          'SELECT owner_user_id FROM cards WHERE id=$1',
+          [cardId],
+        );
+        if (!keyMayChangeCard(key, owner?.owner_user_id ?? null))
+          throw new HttpError(
+            403,
+            'forbidden',
+            "this key may change only the cards it created (card access 'own')",
+          );
         const body = req.body as PublicPatchCardRequest;
         assertPublicFields(body.fields);
-        await patchCard(ctx, operator, cardId, toInternalPatch(body), { outside: outsideOf(key, body) });
+        // The key's card access is the rule here (the operator's project role is always manager).
+        await patchCard(ctx, operator, cardId, toInternalPatch(body), {
+          outside: outsideOf(key, body),
+          keyMayChange: true,
+        });
         return { status: 200, body: await toPublicCard(ctx, operator.id, cardId) };
       },
       {

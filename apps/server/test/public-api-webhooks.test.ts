@@ -296,13 +296,19 @@ describe('outgoing webhooks: matching, restart, auto-disable and redelivery', ()
     answer = 500;
     // Every try fails; each next try is made due at once until the 8 tries are used up.
     for (let i = 0; i < PUBLIC_WEBHOOK_MAX_ATTEMPTS; i++) {
-      await q(`UPDATE api_webhook_deliveries SET next_attempt_at = now() - interval '1 second' WHERE id=$1`, [dId]);
+      await q(`UPDATE api_webhook_deliveries SET next_attempt_at = now() - interval '1 second' WHERE id=$1`, [
+        dId,
+      ]);
       await sendDelivery(w.t.app.ctx, dId);
     }
     answer = 200;
-    expect((await q('SELECT status FROM api_webhook_deliveries WHERE id=$1', [dId]))[0]?.status).toBe('failed');
+    expect((await q('SELECT status FROM api_webhook_deliveries WHERE id=$1', [dId]))[0]?.status).toBe(
+      'failed',
+    );
     const health = async () =>
-      (await q('SELECT status, disabled_reason, consecutive_failures FROM api_webhooks WHERE id=$1', [id]))[0];
+      (
+        await q('SELECT status, disabled_reason, consecutive_failures FROM api_webhooks WHERE id=$1', [id])
+      )[0];
     expect(await health()).toMatchObject({ status: 'active', consecutive_failures: 1 });
 
     await q(`UPDATE api_webhooks SET failing_since = now() - interval '71 hours' WHERE id=$1`, [id]);

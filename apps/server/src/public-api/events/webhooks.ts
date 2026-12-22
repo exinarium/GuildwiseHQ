@@ -280,7 +280,16 @@ export async function listDeliveries(
            AND ($4::timestamptz IS NULL OR created_at >= $4) AND ($5::timestamptz IS NULL OR created_at <= $5)
            AND ($6::timestamptz IS NULL OR (created_at, id) < ($6::timestamptz, $7::uuid))
          ORDER BY created_at DESC, id DESC LIMIT $8`,
-        [webhookId, filters.type, filters.status, filters.from, filters.to, pos?.[0] ?? null, pos?.[1] ?? null, take],
+        [
+          webhookId,
+          filters.type,
+          filters.status,
+          filters.from,
+          filters.to,
+          pos?.[0] ?? null,
+          pos?.[1] ?? null,
+          take,
+        ],
       ),
   );
   const page = result.data;

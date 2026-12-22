@@ -118,7 +118,8 @@ export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenA
   // The table is the only route list: every documented operation is a row, every docs entry names a row.
   const ops: PublicApiOperation[] = Object.values(PUBLIC_API_OPERATIONS);
   for (const id of Object.keys(PUBLIC_API_DOCS))
-    if (!PUBLIC_API_OPERATIONS[id]) throw new Error(`documentation entry ${id} has no row in PUBLIC_API_OPERATIONS`);
+    if (!PUBLIC_API_OPERATIONS[id])
+      throw new Error(`documentation entry ${id} has no row in PUBLIC_API_OPERATIONS`);
   const named = new Map<z.ZodType, string>(Object.entries(NAMED_RESPONSE_SCHEMAS).map(([id, s]) => [s, id]));
 
   // Components: DTOs first, so operations reference them instead of repeating them.

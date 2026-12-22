@@ -57,7 +57,9 @@ describe('RateLimit headers', () => {
 
   it('a successful write reports the write window nearest its limit', async () => {
     const { key, secret } = await mint(['backlog:write']);
-    const r = await call(secret, 'POST', `/api/v1/projects/${w.projectId}/backlog`, { title: 'Rate limited?' });
+    const r = await call(secret, 'POST', `/api/v1/projects/${w.projectId}/backlog`, {
+      title: 'Rate limited?',
+    });
     expect(r.status).toBe(201);
     expect(r.headers['ratelimit-limit']).toBe('30');
     expect(r.headers['ratelimit-remaining']).toBe('29');

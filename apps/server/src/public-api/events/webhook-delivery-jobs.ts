@@ -1,4 +1,9 @@
-import { effectiveScopes, isQuietFailing, PUBLIC_WEBHOOK_RETENTION_DAYS, WEBHOOK_DISABLE_FAILING_MS } from '@aom/shared';
+import {
+  effectiveScopes,
+  isQuietFailing,
+  PUBLIC_WEBHOOK_RETENTION_DAYS,
+  WEBHOOK_DISABLE_FAILING_MS,
+} from '@aom/shared';
 import type { Ctx } from '../../context.ts';
 import { exec, one, rows } from '../../db/sql.ts';
 import { withTx } from '../../db/tx.ts';
@@ -140,7 +145,9 @@ export async function disableQuietFailingWebhooks(ctx: Ctx): Promise<number> {
   let disabled = 0;
   for (const c of candidates) {
     const w = await withTx(ctx.pool, async (tx) => {
-      const r = await one(tx, `SELECT * FROM api_webhooks WHERE id=$1 AND status='active' FOR UPDATE`, [c.id]);
+      const r = await one(tx, `SELECT * FROM api_webhooks WHERE id=$1 AND status='active' FOR UPDATE`, [
+        c.id,
+      ]);
       if (!r) return null;
       const pending = await one(
         tx,

@@ -124,7 +124,8 @@ describe('OpenAPI description of /api/v1', () => {
 
   it('has a table row for every key-authenticated route, with its method and path', () => {
     const rows = new Set(Object.values(PUBLIC_API_OPERATIONS).map((o) => opKey(o.method, o.path)));
-    for (const r of routes) expect(rows.has(opKey(r.method, r.url)), `${opKey(r.method, r.url)} has no row`).toBe(true);
+    for (const r of routes)
+      expect(rows.has(opKey(r.method, r.url)), `${opKey(r.method, r.url)} has no row`).toBe(true);
   });
 
   it.each([
@@ -134,7 +135,11 @@ describe('OpenAPI description of /api/v1', () => {
     ['webhooks.get', 'GET', '/webhooks/{id}'],
     ['webhooks.deliveries.list', 'GET', '/webhooks/{id}/deliveries'],
   ])('documents the event and webhook read %s from its table row', (id, method, path) => {
-    expect(PUBLIC_API_OPERATIONS[id]).toMatchObject({ method, path: `/api/v1${path}`, scope: 'events:subscribe' });
+    expect(PUBLIC_API_OPERATIONS[id]).toMatchObject({
+      method,
+      path: `/api/v1${path}`,
+      scope: 'events:subscribe',
+    });
     expect(doc.paths[path]?.[method.toLowerCase()]?.operationId).toBe(id);
   });
 

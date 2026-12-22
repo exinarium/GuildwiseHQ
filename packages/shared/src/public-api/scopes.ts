@@ -116,3 +116,14 @@ export interface OrgApiKeyDto {
   revokedBy: string | null;
   lastUsedAt: string | null;
 }
+
+/**
+ * Whether a key may change a card (docs/api/README.md, "What `cardAccess` allows"). `cardAccess` decides only which
+ * cards of the key's projects a key may change: `all` every card, `own` only the cards its operator created. Reading
+ * and commenting do not depend on it, and it never widens the projects or lifts a scope or the never-list. Every
+ * card-changing route checks it.
+ */
+export const keyMayChangeCard = (
+  k: { cardAccess: 'own' | 'all'; operatorUserId: string },
+  cardOwnerUserId: string | null,
+): boolean => k.cardAccess === 'all' || cardOwnerUserId === k.operatorUserId;
