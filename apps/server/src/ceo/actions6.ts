@@ -1,14 +1,13 @@
 import {
+  agentPlacementProblem,
   type CeoActionName,
   canonicalWorkflowKey,
-  claudeBackendRoleProblem,
   DESK_SUBKIND,
   DIRECT_RUNTIME,
   isBusinessRoleKey,
   isKnownChoice,
   isOfficeStage,
   RUNTIME_GUARANTEES,
-  runtimeRoleProblem,
   splitBackendModel,
   streamId,
 } from '@aom/shared';
@@ -190,8 +189,8 @@ const raiseModel: ActionDef<z.infer<typeof RaiseP>> = {
         ...base,
         refuse: `${p.model}${p.effort ? ` with effort ${p.effort}` : ''} is not a model choice of ${choice.runtime}`,
       };
-    // A CLI harness runtime (Codex, Gemini CLI, opencode) cannot confine every role (no DevOps or CEO, no browsers, no path-limited
-    // writers, and Codex no shell-less roles), and a Bedrock, Vertex or gateway model cannot serve the roles that use the owner's
+    // A CLI harness runtime (Codex, Gemini CLI, opencode) cannot confine every role (no DevOps or CEO, no path-limited writers
+    // outside the runner's sandbox, and Codex no shell-less roles), and a Bedrock, Vertex or gateway model cannot serve the roles that use the owner's
     // login: the agents that work this card must all be able to run there. The same rule as hiring or moving an agent.
     const guard = RUNTIME_GUARANTEES[choice.runtime];
     const backend = choice.runtime === 'claude-code' && splitBackendModel(choice.model) !== null;
@@ -206,15 +205,11 @@ const raiseModel: ActionDef<z.infer<typeof RaiseP>> = {
         };
       for (const a of await rows(env.ctx.pool, 'SELECT * FROM agents WHERE id = ANY($1::uuid[])', [ids])) {
         const spec = await agentSpecFor(env.ctx, a);
-        const problem =
-          (guard
-            ? runtimeRoleProblem(choice.runtime, {
-                roleKey: spec.roleKey,
-                isDevops: spec.isDevops,
-                permissions: spec.permissions,
-              })
-            : null) ??
-          claudeBackendRoleProblem(choice.model, { roleKey: spec.roleKey, isDevops: spec.isDevops });
+        const problem = agentPlacementProblem(choice.runtime, choice.model, {
+          roleKey: spec.roleKey,
+          isDevops: spec.isDevops,
+          permissions: spec.permissions,
+        });
         if (problem)
           return { ...base, refuse: `${a.name} cannot run on ${guard?.short ?? 'this model'}: ${problem}` };
       }

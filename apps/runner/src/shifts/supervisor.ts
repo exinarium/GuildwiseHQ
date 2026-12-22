@@ -16,10 +16,10 @@ import {
 import { rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { HostedCiEvidence } from '@aom/shared';
 import {
   type AgentRuntimeSpec,
   ASSISTANT_PACK_GENERATOR_PATH,
+  BROWSER_SCREENSHOT_SOURCE,
   type BriefAttachment,
   type BrokerClone,
   BuildHandoffDataSchema,
@@ -41,6 +41,7 @@ import {
   HANDOFF_BUDGET_CAP_DEFAULT_MIN,
   HANDOFF_CALL_WAIT_MS,
   HANDOFF_PREP_BUDGET_MS,
+  type HostedCiEvidence,
   handoffBudget,
   handoffBudgetLine,
   hasTranscript,
@@ -71,6 +72,7 @@ import {
   type RebaseErrorInfo,
   type RepoReport,
   type ResumeState,
+  RUNTIME_GUARANTEES,
   renderCardAttachments,
   renderReadableFolders,
   type ServerToRunnerOf,
@@ -119,6 +121,14 @@ import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
 import { dockerApi } from '../box/test-services.ts';
+import {
+  type BrowserToolState,
+  browserNote,
+  noBrowserProgress,
+  type ShellBrowserState,
+  shellBrowserReason,
+} from '../browser/note.ts';
+import type { ShiftBrowser } from '../browser/service.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
@@ -351,6 +361,7 @@ import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../re
 import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
 import type { RunManager } from '../runs/manager.ts';
+import { redactValues } from '../runs/text.ts';
 import {
   agentTmpDir,
   agentTmpHeld,
@@ -375,7 +386,6 @@ import {
   TEST_SERVICE_ROLES,
   type TestServiceDecision,
   type TestServicesSeen,
-  testerBrowserNote,
   testerScratchNote,
   testerShiftEnv,
   testServiceDomains,
@@ -383,6 +393,7 @@ import {
   testServicesSpec,
   withReachability,
 } from '../sandbox/test-services.ts';
+import { redact } from '../secrets/redact.ts';
 import type { TargetSecrets } from '../secrets/targets.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 import { copySessionTranscript, SessionRegistry } from '../sessions/registry.ts';
@@ -713,6 +724,12 @@ export interface SupervisorDeps {
   beforeAuthReject?: () => Promise<void>;
   /** Text for the agent's instructions about granted MCP servers that need a sign-in here (empty: none). */
   mcpSignInNote?: (granted: readonly string[] | undefined) => string;
+  /**
+   * The runner's browser tool for a browser role's card shift (`aom browser`, docs/RUNNER.md "Runner browser tool"): set up at
+   * shift start (available with what it reaches, or the reason it is not), answers the `browser` RPC, closed at shift end.
+   * Absent: the tool is not provided, and the shift is told so at start.
+   */
+  browser?: ShiftBrowser;
   /** Test/dev override of `maxShiftMinutes` (milliseconds). */
   maxShiftMsOverride?: number;
   /** How long a report waits for `shift.report.result` before being treated as queued. Default 120 s. */
@@ -1127,6 +1144,12 @@ export interface IdleLimits {
   graceMs: number;
   checkMs: number;
 }
+
+/** A shift that may use the runner's browser tool: a card shift of a role that runs browsers, never DevOps. */
+export function browserShift(msg: ShiftStartMsg): boolean {
+  return msg.kind === 'card' && !msg.agent.isDevops && msg.agent.permissions.browser === true;
+}
+
 /**
  * quiet-approvals [B2]: the folder a DevOps request works in (box or outside). e2e-found-fixes B1: the runner's
  * cross-request guard claims this exact path, so it is built here only.
@@ -1461,6 +1484,7 @@ export class ShiftSupervisor {
       this.delegates.endCaller(msg.shiftId, 'the shift ended');
       if (shift.graceTimer) clearTimeout(shift.graceTimer);
       shift.forwards?.close();
+      await this.deps.browser?.close(msg.shiftId).catch(() => undefined);
       shift.checkAbort?.abort();
       shift.stopAbort.abort();
       shift.releaseWorktree?.();
@@ -2790,7 +2814,55 @@ export class ShiftSupervisor {
       mkdirSync(testerEnv.AOM_AGENT_TMP_ROOT, { recursive: true, mode: 0o700 });
       mkdirSync(testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR, { recursive: true });
       texts.instructions += `\n${testerScratchNote(testerEnv.AOM_E2E_DIR)}\n`;
-      if (browsersPath) texts.instructions += `\n${testerBrowserNote(browsersPath)}\n`;
+    }
+    // A browser role's card shift is always told about the browser: the runner's tool and the in-shell browser, or why not.
+    if (browserShift(msg)) {
+      const runs = this.deps.runs;
+      const envId = hasEnv && testEnv?.mode === 'local' ? testEnv.envId : undefined;
+      const secrets = runs && envId ? runs.secretsOf(envId) : new Set<string>();
+      const e2eDir = testerEnv.AOM_E2E_DIR ?? null;
+      const tool: BrowserToolState = this.deps.browser?.open(msg.shiftId, {
+        scope: {
+          envPorts: runs && envId ? [...runs.testPorts(envId)] : [],
+          testServices: testServiceDomains(testDecisions),
+          targetHosts:
+            hasEnv && testEnv?.mode === 'remote' && testEnv.target ? targetHosts(testEnv.target) : [],
+        },
+        allowedPorts: () => (runs && envId ? runs.testPorts(envId) : new Set<number>()),
+        e2eDir,
+        tmpRoot: sandbox.tmp,
+        agentDirs: [sandbox.root, sandbox.tmp, ...(s.worktree?.path ? [s.worktree.path] : [])],
+        ...(this.deps.http && e2eDir
+          ? {
+              attach: (path: string, root: string) =>
+                attachFileFromAgent({
+                  path,
+                  roots: [root],
+                  source: BROWSER_SCREENSHOT_SOURCE,
+                  rpc: (m, p) => this.deps.rpc(msg.shiftId, m, p),
+                  http: this.deps.http as ServerHttp,
+                }),
+            }
+          : {}),
+        redact: (text: string) => redact(redactValues(text, secrets)),
+      }) ?? {
+        available: false as const,
+        reason: 'this runner does not provide the browser tool',
+      };
+      const g = RUNTIME_GUARANTEES[msg.agent.runtime];
+      const harnessBox = this.deps.adapters.get(msg.agent.runtime)?.usesEgressProxy?.() === true;
+      const shellReason = shellBrowserReason(g, harnessBox);
+      const shell: ShellBrowserState =
+        shellReason === null && browsersPath
+          ? { available: true, browsersPath }
+          : {
+              available: false,
+              reason:
+                shellReason ??
+                'the shared Playwright browser cache is not installed or not readable by this shift (the Development environment check installs it)',
+            };
+      texts.instructions += `\n${browserNote({ tool, shell })}\n`;
+      if (!tool.available) this.addProgress(s, 'status', noBrowserProgress(tool.reason));
     }
     // A suite card whose suite already ran as a runner job: the tester reads the results and never reruns the suite.
     if (isTester && msg.brief.suiteJob) {
@@ -4099,6 +4171,15 @@ export class ShiftSupervisor {
             },
             redact: redactCommand,
           });
+        }
+        if (req.method === 'browser') {
+          if (!browserShift(s.msg) || !this.deps.browser)
+            return {
+              ok: false,
+              error:
+                '`aom browser` is for card shifts of roles that run browsers, on a runner that provides it',
+            };
+          return this.deps.browser.rpc(s.msg.shiftId, req.params);
         }
         if (req.method.startsWith('run.')) return this.runRpc(s, req.method, req.params);
         if (req.method.startsWith('env.') || req.method === 'test.suite')

@@ -100,9 +100,9 @@ describe('which roles may run on codex', () => {
     expect(codexRoleProblem(analyst, { harness: true })).toBeNull();
     expect(
       codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) }, { harness: true }),
-    ).toMatch(/browsers/);
+    ).toBeNull();
   });
-  it('refuses DevOps, the CEO, shell-less (outside the harness), browser and path-limited roles', () => {
+  it('refuses DevOps, the CEO, shell-less (outside the harness) and path-limited roles; the tester runs', () => {
     expect(codexRoleProblem({ roleKey: 'devops', permissions: p() })).toMatch(/guard/);
     expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() })).toMatch(/guard/);
     expect(codexRoleProblem({ roleKey: 'custom', isDevops: true, permissions: p() })).not.toBeNull();
@@ -116,7 +116,7 @@ describe('which roles may run on codex', () => {
         { harness: false },
       ),
     ).toMatch(/no shell/);
-    expect(codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) })).toMatch(/browsers/);
+    expect(codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) })).toBeNull();
     // the strict default (not the runner's sandbox): the write scope cannot be enforced, named by the guarantee
     expect(codexRoleProblem({ roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) })).toMatch(
       /^path-limited edit cannot be enforced on this workstation: /,

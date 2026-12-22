@@ -714,7 +714,6 @@ describe('codex adapter: sandbox state and refusals', () => {
       'a role that writes only some paths (tester, writer)',
       { roleKey: 'writer', permissions: { writableGlobs: ['docs/**'] } },
     ],
-    ['a browser role', { roleKey: 'tester', permissions: { browser: true } }],
   ])('refuses %s', async (_n, over) => {
     const r = rig();
     await expect(r.adapter.start(shiftInput(r, over as never))).rejects.toThrow(/codex_role_refused/);
@@ -1367,11 +1366,8 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     await expect(k.adapter.start(shiftInput(k))).rejects.toThrow(/no API key/);
   });
 
-  it('keeps the role refusals (browser, DevOps, CEO); a role without a shell now runs, in an aom-only shell (Q68)', async () => {
+  it('keeps the role refusals (DevOps, CEO), runs the tester; a role without a shell now runs, in an aom-only shell (Q68)', async () => {
     const r = harnessRig();
-    await expect(
-      r.adapter.start(shiftInput(r, { roleKey: 'tester', permissions: { ...PERMS, browser: true } })),
-    ).rejects.toThrow(/codex_role_refused/);
     await expect(r.adapter.start(shiftInput(r, { roleKey: 'ceo' }))).rejects.toThrow(/codex_role_refused/);
     expect(r.launches).toHaveLength(0);
     // no shell tool: it runs, and its box's shell runs only aom
@@ -1384,6 +1380,11 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     // a role with a shell keeps a full one
     await drain(await r.adapter.start(shiftInput(r)));
     expect((r.launches[1] as HarnessLaunch).aomOnlyShell).toBeUndefined();
+    // the tester runs too: its browser is the runner's (aom browser)
+    await drain(
+      await r.adapter.start(shiftInput(r, { roleKey: 'tester', permissions: { ...PERMS, browser: true } })),
+    );
+    expect(r.launches).toHaveLength(3);
   });
 
   it('path-limited edit: a writer runs in the harness box with a write scope; the native profile is refused', async () => {

@@ -1,5 +1,6 @@
 import {
   type AgentDraftDto,
+  agentPlacementProblem,
   BUSINESS_ROLE_KEYS,
   backendDef,
   isBusinessRoleKey,
@@ -7,7 +8,6 @@ import {
   NAME_THEMES,
   type RoleDefinition,
   roleGroupInView,
-  runtimeRoleProblem,
   splitBackendModel,
 } from '@aom/shared';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
@@ -156,7 +156,11 @@ export function HireDialog({
   // workstation offers for it: the Gemini CLI and opencode lists and the Bedrock, Vertex and gateway models are the workstation's.
   const runtimeProblem =
     !office && role?.permissions
-      ? runtimeRoleProblem(effectiveRuntime, { roleKey: role.key, permissions: role.permissions })
+      ? agentPlacementProblem(
+          effectiveRuntime,
+          model.trim() || (effectiveRuntime === role.defaultModel.runtime ? role.defaultModel.model : ''),
+          { roleKey: role.key, permissions: role.permissions },
+        )
       : null;
   const stationList = station ? [station] : [];
   // no direct providers: an agent never runs on the direct API models
