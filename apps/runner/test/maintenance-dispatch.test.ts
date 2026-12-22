@@ -30,6 +30,7 @@ function setup(on: boolean, service?: Maintenance) {
   const state = { on };
   const handled: Array<{ method: string; orgId: string; requestId: string }> = [];
   const requestDirs: Array<string | null | undefined> = [];
+  const workingBranches: Array<string | null | undefined> = [];
   const forwarded: string[] = [];
   const allowedCalls: string[] = [];
   const sup = new ShiftSupervisor({
@@ -50,11 +51,12 @@ function setup(on: boolean, service?: Maintenance) {
             return state.on && orgId === ORG;
           },
           handle: async (
-            s: { orgId: string; requestId: string; requestDir?: string | null },
+            s: { orgId: string; requestId: string; requestDir?: string | null; workingBranch?: string | null },
             method: string,
           ) => {
             handled.push({ method, orgId: s.orgId, requestId: s.requestId });
             requestDirs.push(s.requestDir);
+            workingBranches.push(s.workingBranch);
             return { ok: true, result: { handled: method } };
           },
         },
@@ -71,6 +73,7 @@ function setup(on: boolean, service?: Maintenance) {
     sandboxRoot?: string;
     scan?: boolean;
     scanKind?: string;
+    workingBranch?: string;
   }): ShiftIpcHandler =>
     (sup as unknown as { handlerFor(s: unknown): ShiftIpcHandler }).handlerFor({
       ...(o.sandboxRoot ? { sandbox: { root: o.sandboxRoot } } : {}),
@@ -82,7 +85,7 @@ function setup(on: boolean, service?: Maintenance) {
         brief: {},
         devops: {
           requestId: 'req-1',
-          card: { ref: 'GWP-1', title: 't' },
+          card: { ref: 'GWP-1', title: 't', ...(o.workingBranch ? { workingBranch: o.workingBranch } : {}) },
           ...(o.scan ? { scan: true } : {}),
           ...(o.scanKind ? { scanKind: o.scanKind } : {}),
         },
@@ -97,7 +100,7 @@ function setup(on: boolean, service?: Maintenance) {
       .split('\n')
       .map((l) => JSON.parse(l));
   };
-  return { state, handled, requestDirs, forwarded, allowedCalls, handler, local };
+  return { state, handled, requestDirs, workingBranches, forwarded, allowedCalls, handler, local };
 }
 
 const CHANGE_VERBS = [MAINTENANCE_RPC.benchmarkStart, MAINTENANCE_RPC.restore];
@@ -278,6 +281,14 @@ describe('maintenance dispatch', () => {
     await t.handler({ mode: 'box', sandboxRoot: '/sb' }).rpc({ method, params: {} });
     await t.handler({ mode: 'box' }).rpc({ method, params: {} });
     expect(t.requestDirs).toEqual([join('/sb', 'devops', 'req-1'), null]);
+  });
+
+  it("passes the card repository's working branch to the runner side, and null when the server sent none", async () => {
+    const t = setup(true);
+    const method = MAINTENANCE_RPC.benchmarkStart;
+    await t.handler({ mode: 'box', workingBranch: 'development' }).rpc({ method, params: {} });
+    await t.handler({ mode: 'box' }).rpc({ method, params: {} });
+    expect(t.workingBranches).toEqual(['development', null]);
   });
 
   it('another organization, or a shift that is not DevOps, takes today path', async () => {
