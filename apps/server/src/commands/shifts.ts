@@ -10,7 +10,9 @@ import {
   checkEvidenceProblem,
   DEFAULT_OWNER_APPROVAL_POLICY,
   DESIGN_GATE_STAGE,
+  DESIGN_REVIEW_STAGE,
   DESK_SUBKIND,
+  type DesignApprovalReviewData,
   type DesignSizing,
   type DiffStats,
   type DigestData,
@@ -71,6 +73,12 @@ import { cardView, workflowView } from './cards.ts';
 import { markAccountOut } from './claude-accounts.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import {
+  applyDesignReview,
+  designHandoffEvents,
+  designHandoffRoute,
+  workflowHasDesignReview,
+} from './design-approval.ts';
 import { decideDesignGate, designGateMessage } from './design-gate.ts';
 import {
   checkedProposal,
@@ -404,6 +412,8 @@ export async function applyShiftReport(
   /** Events projected before the outcome (the design gate decision the reactor reads when the card enters the gate). */
   const beforeMain: AppendInput[] = [];
   let acceptMessage: string | undefined;
+  /** The outcome the card moves by when the server picks another one than reported (a design review's `to_ada`). */
+  let mainOutcome: { id: string; rework: boolean } | undefined;
   /** Refs of the unlanded dependencies when this design is held for the assumption review. */
   let holdDesign: string[] | undefined;
   /** The design's size estimate and verdict (a design, not an investigation-only card). */
@@ -716,6 +726,24 @@ export async function applyShiftReport(
       break;
     }
     case 'StageCompleted':
+      if (card.stage === DESIGN_REVIEW_STAGE) {
+        // code v9: another architect's design review (approve, send back with reasons; the 2nd send-back goes to Ada).
+        const applied = applyDesignReview({
+          card,
+          agent,
+          outcomeId: outcome.id,
+          data: payloadData as DesignApprovalReviewData,
+          note: report.note,
+          startSha: shaOrNull(shift.start_sha),
+          headSha: shaOrNull(msg.headSha),
+          mk,
+        });
+        if (!applied.ok) return { accepted: false, error: applied.error };
+        resolved = { ...resolved, toStage: applied.toStage };
+        mainOutcome = { id: applied.outcomeId, rework: applied.rework };
+        followUps.push(...applied.events);
+        acceptMessage = applied.message;
+      }
       if (isBriefWorkflowKey(wf.definition.key) && card.stage === BRIEF_STAGE_ID) {
         // A brief is checked before it is accepted: the cap, and only cards and rules of this organization.
         const problem = await checkBriefNote(tx, card, report.note);
@@ -888,6 +916,7 @@ export async function applyShiftReport(
         // Needs-split comes first: an over-budget design stops for the split question and does not enter the gate now,
         // but the decision is still recorded so "build it as designed" later goes through the gate when it applies.
         let gated = false;
+        let designRoute: 'owner' | 'architect' | 'ada' | undefined;
         const splitStop = designSize?.split === 'split' && !!designSize.proposal;
         if (
           !holdDesign &&
@@ -897,13 +926,22 @@ export async function applyShiftReport(
         ) {
           const gate = await decideDesignGate(tx, card, inv.summary ?? card.investigation?.summary);
           if (!splitStop) {
+            // code v9: with the switch "Design approval" at "Ada decides", another architect (or Ada) decides it first.
+            const route =
+              gate.required && workflowHasDesignReview(wf.definition)
+                ? await designHandoffRoute(tx, card, agent.id)
+                : null;
             resolved = resolveOutcome(
               wf.definition,
-              { ...workflowCard, designGate: gate.required },
+              { ...workflowCard, designGate: gate.required, designReview: route?.route === 'architect' },
               card.stage,
               outcome.id,
             );
-            if (resolved.toStage === DESIGN_GATE_STAGE) {
+            if (route) {
+              designRoute = route.route;
+              followUps.push(...designHandoffEvents(card, route, mk));
+            }
+            if (resolved.toStage === DESIGN_GATE_STAGE || resolved.toStage === DESIGN_REVIEW_STAGE) {
               // The owner's approval at the gate does not check Build's fields: check them now.
               const build = getStage(wf.definition, 'build');
               const missing = build ? requiredMissing(cardView(card), build) : [];
@@ -927,10 +965,14 @@ export async function applyShiftReport(
           ? 'Recorded. The card waits until its dependencies have landed; you review the assumptions then. Finish now.'
           : card.investigation_only
             ? 'Recorded. The BA records the result next. Finish now.'
-            : gated
-              ? testsOnly
-                ? "Recorded. The card waits at the design gate for the owner's approval; after it the tester works the build stage (tests-only). Finish now."
-                : "Recorded. The card waits at the design gate for the owner's approval. Finish now."
+            : gated && designRoute === 'architect'
+              ? 'Recorded. Another architect reviews your design next. Finish now.'
+              : gated && designRoute === 'ada'
+                ? 'Recorded. Ada decides the design at the design gate. Finish now.'
+                : gated
+                  ? testsOnly
+                    ? "Recorded. The card waits at the design gate for the owner's approval; after it the tester works the build stage (tests-only). Finish now."
+                    : "Recorded. The card waits at the design gate for the owner's approval. Finish now."
               : testsOnly
                 ? 'Recorded. The card is tests-only: the tester works the build stage with your design. Finish now.'
                 : 'Recorded. The card goes to the builder with your design. Finish now.';
@@ -977,8 +1019,8 @@ export async function applyShiftReport(
                 cardId,
                 fromStage: card.stage,
                 toStage: resolved.toStage,
-                outcome: outcome.id,
-                ...(outcome.rework ? { rework: true } : {}),
+                outcome: mainOutcome?.id ?? outcome.id,
+                ...((mainOutcome ? mainOutcome.rework : outcome.rework) ? { rework: true } : {}),
               },
             });
       if (outcome.effect === 'resume_parent' && card.parent_card_id) {
