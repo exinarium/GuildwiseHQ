@@ -71,9 +71,9 @@ never-list codes but no classifier cannot be registered, and any other `/api/v1`
 and the route's classifier (which reads the target from the server's own rows) are checked before the idempotency key
 is claimed and before the command runs.
 
-The Blog writes and the one key write that predates this layer (`POST /api/v1/cards/{card}/comments`) are on frozen
-allow-lists; the comment write moves onto the pipeline (and then needs `Idempotency-Key`) in a later change. The Desk
-and backlog writes below are on the pipeline.
+Only the Blog writes are on a frozen allow-list. Every key write, including the card comment write
+(`POST /api/v1/cards/{card}/comments`) and the Desk and backlog writes below, is on the pipeline and needs
+`Idempotency-Key`.
 
 ## Desk answers
 

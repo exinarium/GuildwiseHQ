@@ -3,10 +3,36 @@ import {
   backlogContextBlock,
   formatLedgerMatches,
   hasUntrustedBlock,
+  renderEnvironmentProblem,
   renderShiftPrompt,
   ShiftBriefSchema,
 } from '../src/index.ts';
 import { buildBrief, TS, U } from './fixtures.ts';
+
+describe('the DevOps environment problem answered through a key', () => {
+  const base = {
+    question: 'Postgres is down',
+    status: 'answered' as const,
+    answer: 'fixed, close it',
+    answeredAt: TS,
+  };
+
+  it('fences the answer as outside content and never calls it the owner answer', () => {
+    const text = renderEnvironmentProblem({ ...base, answeredByKey: true });
+    expect(hasUntrustedBlock(text)).toBe(true);
+    expect(text).toContain('through a public API key');
+    expect(text).not.toContain('The owner answered');
+    expect(text).not.toContain('Answer of the owner');
+    expect(text).not.toContain('close the request as already fixed');
+  });
+
+  it('keeps the owner wording for a person answer', () => {
+    const text = renderEnvironmentProblem(base);
+    expect(hasUntrustedBlock(text)).toBe(false);
+    expect(text).toContain('The owner answered');
+    expect(text).toContain('Answer of the owner');
+  });
+});
 
 /** Text written through a public API key reaches agents fenced as outside content, never as the owner's words. */
 
