@@ -232,6 +232,42 @@ describe('backlog triage after a release', () => {
     ).toBe(desks);
   });
 
+  it('past the hourly limit the drops wait without recommendation rows, then all close exactly once', async () => {
+    await setLevel('check_ins');
+    const cur = (await ok<any>(w.t.req('GET', '/api/ceo/policy', { cookie: w.owner.cookie })))
+      .policy as CeoPolicy;
+    await ok<any>(
+      w.t.req('PUT', '/api/ceo/policy', {
+        cookie: w.owner.cookie,
+        body: { policy: { ...cur, limits: { ...cur.limits, maxActionsPerHour: 5 } } },
+      }),
+    );
+    await item('Zebra widget flicker on resize', { status: 'dropped', reason: 'rare' });
+    const many: string[] = [];
+    for (let i = 0; i < 12; i++) many.push(await item('Zebra widget flicker on resize'));
+    const recs = () =>
+      count(
+        `SELECT count(*) AS n FROM ceo_actions WHERE org_id=$1 AND mode='recommended' AND idem_key LIKE 'triage:%'`,
+        [org],
+      );
+    const closed = async () =>
+      count(`SELECT count(*) AS n FROM backlog_items WHERE id = ANY($1) AND status='dropped'`, [many]);
+    await tagRelease('1.8.0');
+    await pass(31);
+    expect(await closed()).toBeLessThanOrEqual(5);
+    expect(await recs()).toBe(0);
+    // an hour later the budget is free again: every drop goes through, none twice
+    for (let i = 0; i < 6 && (await closed()) < many.length; i++) await pass(61);
+    expect(await closed()).toBe(many.length);
+    expect(await recs()).toBe(0);
+    expect(
+      await count(
+        `SELECT count(*) AS n FROM ceo_actions WHERE org_id=$1 AND idem_key LIKE 'triage:%' AND mode='decided' AND subject_id = ANY($2)`,
+        [org, many],
+      ),
+    ).toBe(many.length);
+  });
+
   it('a committed release with no tag starts no run', async () => {
     const before = await count(`SELECT count(*) AS n FROM backlog_triage_runs WHERE org_id=$1`, [org]);
     const now = w.t.clock.now();

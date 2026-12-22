@@ -307,6 +307,16 @@ export async function runBacklogTriage(
 
   const carry = async (itemId: string, title: string, d: Recorded): Promise<Recorded | 'limit'> => {
     const reason = d.reason;
+    // The hourly budget is checked first: past it the engine would write a recommendation row and a Desk item per
+    // item under this key, and a later retry would then see a "duplicate" that did nothing.
+    const hourAgo = new Date(now.getTime() - 3_600_000);
+    const used = await one<{ n: string }>(
+      db,
+      `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND mode='decided' AND created_at > $2
+         AND idem_key <> $3`,
+      [run.orgId, hourAgo, key(itemId)],
+    );
+    if (Number(used?.n ?? 0) >= ceo.policy.limits.maxActionsPerHour) return 'limit';
     const r =
       d.verdict === 'drop'
         ? await actAsAda(ctx, ceo, {
@@ -322,6 +332,8 @@ export async function runBacklogTriage(
             key: key(itemId),
           });
     acts++;
+    if (r.status === 'duplicate' && (r as { mode?: string }).mode !== 'decided')
+      return { ...d, state: 'suggested', why: 'an earlier attempt did not go through' };
     if (r.status === 'duplicate' || r.status === 'executed') {
       if (d.verdict === 'drop') return { ...d, state: 'acted' };
       const first = (
