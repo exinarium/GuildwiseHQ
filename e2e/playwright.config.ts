@@ -235,6 +235,7 @@ const config = defineConfig({
     { name: 'public-api-writes', testMatch: 'public-api-writes.spec.ts', dependencies: ['auth'] },
     { name: 'public-api-runs', testMatch: 'public-api-runs.spec.ts', dependencies: ['auth'] },
     { name: 'public-api-cards', testMatch: 'public-api-cards.spec.ts', dependencies: ['auth'] },
+    { name: 'public-api-journey', testMatch: 'public-api-journey.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },

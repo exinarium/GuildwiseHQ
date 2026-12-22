@@ -113,8 +113,14 @@ export function parseGuide(md: string): GuideDoc {
     if (end > start) toc = { start, end };
   }
   const headings: GuideHeading[] = [];
+  let fenced = false;
   lines.forEach((l, i) => {
     if (toc && i >= toc.start && i <= toc.end) return;
+    if (/^```/.test(l)) {
+      fenced = !fenced;
+      return;
+    }
+    if (fenced) return;
     const h = heading(i, l);
     if (h) headings.push(h);
   });
@@ -608,7 +614,13 @@ function structural(doc: GuideDoc, ctx: GuideCheckContext): string[] {
   const slugs = new Map<string, number>();
   for (const h of doc.headings) if (h.level <= 3) slugs.set(h.slug, (slugs.get(h.slug) ?? 0) + 1);
   for (const [s, c] of slugs) if (c > 1) errs.push(`two headings share the anchor #${s}`);
+  let fenced = false;
   doc.lines.forEach((l) => {
+    if (/^```/.test(l)) {
+      fenced = !fenced;
+      return;
+    }
+    if (fenced) return;
     for (const m of l.matchAll(/\]\(#([^)\s]+)\)/g))
       if (!slugs.has(m[1] as string)) errs.push(`the link #${m[1]} goes to no heading`);
     const f = /^!\[[^\]]*\]\(([^)\s]+)\)\s*$/.exec(l);

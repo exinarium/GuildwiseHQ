@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseGuideArgs, longDate, footerTemplate, GuideArgError, DEFAULT_GUIDE_DATE } from './guide-meta.mjs';
+import { renderCodeBlock, checkGuideLinks, parseGuideArgs, longDate, footerTemplate, GuideArgError, DEFAULT_GUIDE_DATE } from './guide-meta.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -63,4 +63,29 @@ test('build-guide with a bad date exits non-zero, names the value and writes no 
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /not-a-date/);
   assert.equal(existsSync(out), false);
+});
+
+test('renderCodeBlock escapes the code and keeps a # line as code', () => {
+  const html = renderCodeBlock('sh', ['# a "title" <b> & more']);
+  assert.equal(html, '<pre class="code" data-lang="sh"><code># a &quot;title&quot; &lt;b&gt; &amp; more</code></pre>');
+  assert.ok(!renderCodeBlock('"><x', ['a']).includes('data-lang'));
+});
+
+test('checkGuideLinks reports broken anchors and files, and ignores fences and web links', () => {
+  const md = [
+    '## 1. A',
+    '### 1.1 First part',
+    'See [x](#11-first-part), [y](#nope), [z](api/openapi.json), [m](api/missing.json), [w](https://example.com/#q).',
+    '```sh',
+    '[in a fence](#also-nope)',
+    '# 9.9 Not a heading',
+    '```',
+    '[nine](#99-not-a-heading)',
+  ].join('\n');
+  const errors = checkGuideLinks(md, (f) => f.endsWith('openapi.json'), 'docs');
+  assert.deepEqual(errors, [
+    'line 3: the link #nope goes to no heading',
+    'line 3: the file api/missing.json does not exist',
+    'line 8: the link #99-not-a-heading goes to no heading',
+  ]);
 });
