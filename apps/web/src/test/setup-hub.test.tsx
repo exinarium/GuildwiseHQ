@@ -372,7 +372,7 @@ describe('involvement step', () => {
     expect(
       (within(dialog).getByRole('button', { name: /Release to production/ }) as HTMLButtonElement).disabled,
     ).toBe(true);
-    fireEvent.click(within(dialog).getByRole('button', { name: /New roles and hiring/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /Hiring and new roles/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(posted).toEqual([{ level: 'check_ins', kinds: { hiring: 'ada' } }]));
   });
