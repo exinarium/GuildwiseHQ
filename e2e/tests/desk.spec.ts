@@ -7,7 +7,7 @@ import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';
 
 // M2: decision desk, questions and ledger. Runs after core-loop, which leaves the runner killed and the server
-// clock one hour ahead; the builders Ada and Grace and the reviewer Linus are still hired.
+// clock one hour ahead; the builders Hedy and Grace and the reviewer Linus are still hired.
 test.describe.configure({ mode: 'serial' });
 test.use({ storageState: storagePath('member') });
 
@@ -104,7 +104,7 @@ test('AC1: a blocking question parks the card in Blocked, frees the builder, and
   await expect(page.getByTestId('desk-counts')).toContainText('waiting');
   const item = await openItem(`Mock question for ${first.ref}?`);
   await expect(item.getByTestId('asked-by')).toContainText('builder');
-  await expect(item.getByTestId('asked-by')).toContainText(/Ada|Grace/);
+  await expect(item.getByTestId('asked-by')).toContainText(/Hedy|Grace/);
   await expect(item.getByTestId('item-card')).toContainText(first.ref);
   await expect(item.getByTestId('item-doing')).toContainText('mock build');
   await expect(item.getByRole('radio', { name: /yes/ })).toBeChecked(); // the recommended default is preselected
