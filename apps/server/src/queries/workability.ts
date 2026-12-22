@@ -1,9 +1,10 @@
 import type { Workability } from '@aom/shared';
-import { getStage } from '@aom/shared';
+import { getStage, shiftModelFor } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
+import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
 
 /** A queued card nobody free took for this long is reported as "waiting: everyone is busy" (shorter is plain queueing). */
 const BUSY_REPORT_AFTER_MS = 10 * 60_000;
@@ -45,7 +46,8 @@ const AGENT_REFS = {
 const E = eligibility(AGENT_REFS);
 
 const AGENTS_SQL = `
-SELECT c.id AS card_id, a.id AS agent_id, ws.id AS workstation_id, a.name, a.capacity,
+SELECT c.id AS card_id, a.id AS agent_id, ws.id AS workstation_id, ws.name AS workstation_name, a.name, a.capacity,
+       a.runtime, a.model, a.org_id AS agent_org_id,
        (a.seniority = 'senior') AS is_senior,
        (${E.senior}) AS senior_ok, (${E.reviewGuard}) AS review_guard_ok, (${E.tier}) AS tier_ok,
        (${E.home}) AS home_ok, (${E.worktree}) AS worktree_ok, (${E.repo}) AS repo_ok, (${E.env}) AS env_ok,
@@ -79,6 +81,13 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   ]);
   const byCard = new Map<string, Row[]>();
   for (const r of agentRows) byCard.set(r.card_id, [...(byCard.get(r.card_id) ?? []), r]);
+
+  // The local model endpoint limits, read once per call (only when some card is judged that far).
+  let endpointLoad: Promise<EndpointLoad> | undefined;
+  const endpoints = () => {
+    endpointLoad ??= EndpointLoad.load(ctx.pool, [...new Set(agentRows.map((r) => r.workstation_id as string))]);
+    return endpointLoad;
+  };
 
   const roleNames = new Map<string, string>();
   const roleName = async (orgId: string, key: string): Promise<string> => {
@@ -190,6 +199,32 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
           ? `${nameList(names)} ${placed.length === 1 ? 'is' : 'are'} offline.`
           : `all ${placed.length} eligible ${roleLower}s are offline.`,
       );
+    }
+    // 6b. A local model endpoint at its limit: every free agent would run on an endpoint that already runs as many shifts as its
+    // owner allows. Said at once (a held card is not a short queue), and the card stays queued.
+    const notBusy = online.filter((a) => !a.busy);
+    if (notBusy.length > 0) {
+      const load = await endpoints();
+      const held = notBusy.map((a) => {
+        const ident = {
+          runtime: a.runtime as string,
+          model: shiftModelFor(a.runtime, a.model, c.model_override ?? null),
+          accountKey: 'main',
+          orgId: a.agent_org_id as string,
+        };
+        const e = load.held(a.workstation_id, ident) ? load.endpointOf(a.workstation_id, ident) : null;
+        return e ? { a, e } : null;
+      });
+      const first = held[0];
+      if (first && held.every((h) => h)) {
+        const holders = load.holders(first.a.workstation_id, first.e.endpoint);
+        const using = holders.length
+          ? `, and ${nameList(holders.map((h) => (h.ref ? `${h.ref} (${h.agent})` : h.agent)))} ${holders.length === 1 ? 'is' : 'are'} using it`
+          : '';
+        return waiting(
+          `the local model endpoint ${first.e.endpoint} on ${first.a.workstation_name} runs ${first.e.limit} shift${first.e.limit === 1 ? '' : 's'} at a time (its limit)${using}. Raise the limit under Workstations, Model providers, Local model endpoints.`,
+        );
+      }
     }
     // 7. Busy (reported only after a while: a short queue is normal).
     if (
