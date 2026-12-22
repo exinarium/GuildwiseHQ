@@ -618,7 +618,13 @@ export class ChatRelay {
     }
     const plan = await buildChatStart(ctx, { turn, agent, thread }, { message, ...(order ? { order } : {}) });
     if (!plan.ok)
-      return fail(plan.reason === 'offline' ? CHAT_ERROR.workstationOffline : CHAT_ERROR.runnerError);
+      return fail(
+        plan.reason === 'offline'
+          ? CHAT_ERROR.workstationOffline
+          : plan.reason === 'refused'
+            ? plan.message
+            : CHAT_ERROR.runnerError,
+      );
     const inflight: Inflight = {
       chatId: turn.id,
       threadId: turn.thread_id,

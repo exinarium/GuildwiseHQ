@@ -7,6 +7,7 @@ import {
   CEO_EFFECTIVE_PERMISSIONS,
   CEO_FULL_POWER_CAPABILITY,
   CEO_QUEUE_STALE_HOURS,
+  ceoFullPowerProblem,
   type ChatContext,
   costUsdMicros,
   DIRECT_RUNTIME,
@@ -312,13 +313,22 @@ export interface DispatchPlan {
   thread: Row;
 }
 
+/**
+ * Why a CEO turn cannot start on this model, by its mode: an order turn needs the full-power profile (the shared
+ * `ceoFullPowerProblem`), so off Claude Code on a Claude model it is refused with the guarantee's words. An owner turn always
+ * starts: where full power cannot run, it runs restricted and says so.
+ */
+export function orderTurnProblem(mode: string, model: Pick<ModelChoice, 'runtime' | 'model'>): string | null {
+  return mode === 'order' ? ceoFullPowerProblem(model.runtime, model.model) : null;
+}
+
 /** Everything `chat.start` needs for a CEO turn, or the reason it cannot start now. */
 export async function buildChatStart(
   ctx: Ctx,
   plan: DispatchPlan,
   opts: { message: string; order?: { entryId: string; hash: string } },
 ): Promise<
-  | { ok: false; reason: 'offline' | 'unavailable'; message: string }
+  | { ok: false; reason: 'offline' | 'unavailable' | 'refused'; message: string }
   | {
       ok: true;
       workstationId: string;
@@ -341,6 +351,9 @@ export async function buildChatStart(
   // Full power belongs to the Owner and stays on his machine: another user's workstation runs the restricted profile.
   const fullPowerHost = ws.user_id === ownerId;
   const model = turn.model as ModelChoice;
+  // An order turn runs only with full power: where the CEO's runtime cannot hold it, refused with the guarantee it lacks.
+  const orderProblem = orderTurnProblem(turn.mode, model);
+  if (orderProblem) return { ok: false, reason: 'refused', message: orderProblem };
   const cwd = ceo.settings.ownerTurn.cwd;
   const plan2 = await sessionPlan(ctx, turn.thread_id, model, cwd);
   const brief = await buildOwnerBrief(ctx, ceo, agent);
