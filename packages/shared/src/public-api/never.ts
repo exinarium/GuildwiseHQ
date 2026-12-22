@@ -1,4 +1,3 @@
-import type { InvolvementKind } from '../ceo/involvement-schema.ts';
 import { reservedKeyOfDesk } from '../ceo/policy.ts';
 import { type DeskLevelFacts, deskLevelOf } from '../desk/levels.ts';
 import { DESK_SUBKIND } from '../testing/index.ts';
@@ -19,9 +18,18 @@ export type NeverReason =
   | 'budget_extension'
   | 'not_environment';
 
+/** The owner decisions a key never closes; a subset of the involvement kinds, named apart so the barrel stays unambiguous. */
+export type OwnerDecisionKind =
+  | 'design_approval'
+  | 'hiring'
+  | 'recipe_approval'
+  | 'release_test'
+  | 'release_production'
+  | 'sensitive_code';
+
 export interface KeyDeskFacts extends DeskLevelFacts {
   /** Whether the owner keeps this kind of decision at their involvement level (until levels are built: always true). */
-  ownerKeeps: (kind: InvolvementKind) => boolean;
+  ownerKeeps: (kind: OwnerDecisionKind) => boolean;
 }
 
 /** Sub-kinds a key never closes: spending-like, owner approvals and holds. */
@@ -37,7 +45,7 @@ export const KEY_NEVER_SUBKINDS: ReadonlySet<string> = new Set([
   'workstation_hold',
 ]);
 
-export const OWNER_DECISION_KINDS: ReadonlySet<InvolvementKind> = new Set([
+export const OWNER_DECISION_KINDS: ReadonlySet<OwnerDecisionKind> = new Set([
   'design_approval',
   'hiring',
   'recipe_approval',
@@ -67,7 +75,7 @@ const NEVER_SUBKIND_REASON: Record<string, NeverReason> = {
 };
 
 /** The involvement kind a Desk item belongs to, when it has one (the mapping grows with the involvement levels). */
-export function involvementKindOfDesk(_kind: unknown, subkind: unknown): InvolvementKind | null {
+export function involvementKindOfDesk(_kind: unknown, subkind: unknown): OwnerDecisionKind | null {
   return subkind === 'recipe_approval' ? 'recipe_approval' : null;
 }
 
