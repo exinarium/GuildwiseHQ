@@ -148,6 +148,60 @@ export function designGateMustStayWithAda(input: { level: DesignLevel; designGat
   return input.designGate && input.level === 'hands_off';
 }
 
+/** The `designReview` block of a design review shift's brief. */
+export const DesignReviewBriefSchema = z.object({
+  /** 1 for the first review of this design episode, 2 after one send-back. */
+  round: z.number().int().min(1),
+  /** The architects who wrote the design (none of them reviews it). */
+  designerNames: z.array(z.string()),
+  /** The send-backs earlier in this episode, with their reasons. */
+  previousSendBacks: z.array(
+    z.object({
+      role: z.enum(['architect', 'ada']),
+      name: z.string(),
+      reasons: z.array(z.string()),
+      at: z.string(),
+    }),
+  ),
+  /** The card's acceptance criteria, one per line, for the checklist. */
+  acceptanceCriteria: z.array(z.string()),
+});
+export type DesignReviewBrief = z.infer<typeof DesignReviewBriefSchema>;
+
+/** The acceptance criteria text split into one criterion per line (list markers and check boxes dropped). */
+export function acceptanceCriteriaLines(text: string | readonly string[] | null | undefined): string[] {
+  const raw = Array.isArray(text) ? text.join('\n') : ((text as string | null | undefined) ?? '');
+  return raw
+    .split(/\r?\n/)
+    .map((l) =>
+      l
+        .trim()
+        .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+        .replace(/^\[[ xX]\]\s*/, '')
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+/** The brief block for the reviewer: the round, who designed it, earlier send-backs and the criteria to check. */
+export function designReviewBrief(input: {
+  doc: DesignApprovalDoc | null | undefined;
+  designerNames: string[];
+  acceptanceCriteria: string | readonly string[] | null | undefined;
+}): DesignReviewBrief {
+  const doc = input.doc;
+  const inEpisode = !!doc && !startsDesignEpisode(doc);
+  const last = inEpisode ? doc?.lastSendBack : undefined;
+  return {
+    round: (inEpisode ? (doc?.sendBacks ?? 0) : 0) + 1,
+    designerNames: input.designerNames,
+    previousSendBacks: last
+      ? [{ role: last.role, name: last.name, reasons: cleanReasons(last.reasons), at: last.at }]
+      : [],
+    acceptanceCriteria: acceptanceCriteriaLines(input.acceptanceCriteria),
+  };
+}
+
 /** The send-back as review comments for the designer's next brief. */
 export function designSendBackComments(sb: DesignSendBack): { reviewer: string; comments: string } {
   const reviewer = sb.role === 'ada' ? 'Ada (design approval)' : `${sb.name} (design review)`;

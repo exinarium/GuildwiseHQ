@@ -14,9 +14,11 @@ import {
   DESK_SUBKIND,
   DEVOPS_RECHECK_AFTER_MS,
   type DesignApprovalDoc,
+  type DesignReviewBrief,
   type DesignSendBack,
   DevOpsAccessSchema,
   type DevopsShift,
+  designReviewBrief,
   designSendBackComments,
   devopsBriefOutcomes,
   effectiveFeatures,
@@ -469,6 +471,7 @@ export async function buildBrief(
       note: h.note,
       at: iso(h.created_at) as string,
     })),
+    ...(stage.id === DESIGN_REVIEW_STAGE ? { designReview: await designReviewBlock(ctx.pool, card) } : {}),
     reviewComments: reviewCommentsOf(
       lastChanges,
       card,
@@ -896,6 +899,22 @@ function investigationBrief(
         }
       : {}),
   };
+}
+
+/** The design review block: the round, the designers' names, earlier send-backs and the acceptance criteria. */
+async function designReviewBlock(db: Queryable, card: Row): Promise<DesignReviewBrief> {
+  const doc = card.design_approval as DesignApprovalDoc | null | undefined;
+  const ids = doc?.designerAgentIds ?? [];
+  const names = ids.length
+    ? await rows(db, 'SELECT id, name FROM agents WHERE id = ANY($1::uuid[])', [ids])
+    : [];
+  const byId = new Map(names.map((r) => [String(r.id), String(r.name)]));
+  const ac = ((card.fields ?? {}) as Record<string, unknown>).acceptanceCriteria;
+  return designReviewBrief({
+    doc,
+    designerNames: ids.map((id) => byId.get(id) ?? 'an architect'),
+    acceptanceCriteria: typeof ac === 'string' || Array.isArray(ac) ? (ac as string | string[]) : null,
+  });
 }
 
 /** What a design made before its dependencies landed builds on: their specs, and their design reports if any. */

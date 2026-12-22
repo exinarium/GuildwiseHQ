@@ -1,4 +1,9 @@
-import { POST_AS_CAPABILITY, READONLY_DESIGN_CAPABILITY } from '@aom/shared';
+import {
+  DESIGN_REVIEW_CAPABILITY,
+  DESIGN_REVIEW_STAGE,
+  POST_AS_CAPABILITY,
+  READONLY_DESIGN_CAPABILITY,
+} from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
 import { landedSql } from './dependencies.ts';
@@ -252,6 +257,9 @@ WHERE c.status = 'queued'
                     AND c.repo_id IS NOT NULL AND c.worktree_path IS NULL AND c.worktree_card_id IS NULL
                     AND EXISTS (SELECT 1 FROM workstation_capabilities wc
                                  WHERE wc.workstation_id = $6 AND '${READONLY_DESIGN_CAPABILITY}' = ANY (wc.capabilities))))
+  -- A design review (code v9) goes only to runners whose CLI can report it (an older one has no aom design-review).
+  AND (c.stage <> '${DESIGN_REVIEW_STAGE}' OR EXISTS (SELECT 1 FROM workstation_capabilities wc
+                                     WHERE wc.workstation_id = $6 AND '${DESIGN_REVIEW_CAPABILITY}' = ANY (wc.capabilities)))
   -- A project that posts as an app goes only to runners that understand post-as (an older one would commit as the owner).
   AND (p.post_as IS NULL OR EXISTS (SELECT 1 FROM workstation_capabilities wc
                                      WHERE wc.workstation_id = $6 AND '${POST_AS_CAPABILITY}' = ANY (wc.capabilities)))

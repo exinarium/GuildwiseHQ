@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   ApproveStepParamsSchema,
+  acceptanceCriteriaLines,
   adaDesignEscalationRefusal,
   afterDesignSendBack,
   cleanReasons,
   DESIGN_SEND_BACK_LIMIT,
   type DesignApprovalDoc,
   DesignApprovalReviewSchema,
+  DesignReviewBriefSchema,
   designApprovalRoute,
   designGateMustStayWithAda,
+  designReviewBrief,
   designReviewRefusal,
   designSendBackComments,
   startsDesignEpisode,
@@ -230,14 +233,76 @@ describe('code v9: the design review stage', () => {
     const { codeWorkflowV8, codeWorkflowV9, getBuiltinWorkflow } = await import('../src/index.ts');
     expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV9);
     expect(codeWorkflowV8.stages.some((s) => s.id === 'design_review')).toBe(false);
-    expect(codeWorkflowV9.stages.find((s) => s.id === 'design_review')?.requiredCapabilities).toEqual([
-      'design-review:1',
-    ]);
+    // The runner's capability is a workstation capability (the dispatcher checks it), not a runtime one.
+    expect(codeWorkflowV9.stages.find((s) => s.id === 'design_review')?.requiredCapabilities ?? []).toEqual(
+      [],
+    );
   });
 
   it('validates design review outcome data', async () => {
     const { outcomeDataSchema } = await import('../src/index.ts');
     const d = outcomeDataSchema('designReview').parse({ reasons: ['x'] }) as { criteria: unknown[] };
     expect(d.criteria).toEqual([]);
+  });
+});
+
+describe('design review brief block', () => {
+  it('splits the acceptance criteria into one line each, without list markers or check boxes', () => {
+    expect(acceptanceCriteriaLines('- [ ] First\n- [x] Second\n\n1. Third\n* Fourth')).toEqual([
+      'First',
+      'Second',
+      'Third',
+      'Fourth',
+    ]);
+    expect(acceptanceCriteriaLines(['- One', 'Two'])).toEqual(['One', 'Two']);
+    expect(acceptanceCriteriaLines(null)).toEqual([]);
+  });
+
+  it('is round 1 with no earlier send-backs for a fresh review', () => {
+    const b = designReviewBrief({ doc: doc(), designerNames: ['Kate'], acceptanceCriteria: '- A' });
+    expect(b).toEqual({
+      round: 1,
+      designerNames: ['Kate'],
+      previousSendBacks: [],
+      acceptanceCriteria: ['A'],
+    });
+    expect(DesignReviewBriefSchema.parse(b)).toEqual(b);
+  });
+
+  it('is round 2 after one send-back and carries its reasons', () => {
+    const b = designReviewBrief({
+      doc: doc({
+        sendBacks: 1,
+        lastSendBack: {
+          role: 'architect',
+          agentId: 'r1',
+          name: 'Alan',
+          reasons: ['Criterion X is not addressed', '  '],
+          criteriaMissed: [],
+          at: '2026-12-21T01:00:00.000Z',
+        },
+      }),
+      designerNames: ['Kate'],
+      acceptanceCriteria: undefined,
+    });
+    expect(b.round).toBe(2);
+    expect(b.previousSendBacks).toEqual([
+      {
+        role: 'architect',
+        name: 'Alan',
+        reasons: ['Criterion X is not addressed'],
+        at: '2026-12-21T01:00:00.000Z',
+      },
+    ]);
+  });
+
+  it('starts over after the gate was passed', () => {
+    const b = designReviewBrief({
+      doc: doc({ state: 'approved', sendBacks: 2 }),
+      designerNames: [],
+      acceptanceCriteria: '',
+    });
+    expect(b.round).toBe(1);
+    expect(b.previousSendBacks).toEqual([]);
   });
 });

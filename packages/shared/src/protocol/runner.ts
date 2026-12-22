@@ -25,6 +25,7 @@ import {
   ProjectCapabilitiesReportSchema,
 } from '../capabilities/pack-wire.ts';
 import { CapabilityMetaSchema } from '../capabilities/parse.ts';
+import { DesignReviewBriefSchema } from '../cards/design-approval.ts';
 import {
   E2E_CHANGES_PER_CARD_MAX,
   E2eChangeEntrySchema,
@@ -602,6 +603,8 @@ export const ShiftBriefSchema = z.object({
       at: z.iso.datetime(),
     }),
   ),
+  /** A design review shift (code v9 `design_review`): what the reviewing architect checks. */
+  designReview: DesignReviewBriefSchema.optional(),
   /** Last 30 thread messages. */
   thread: z.array(
     z.object({

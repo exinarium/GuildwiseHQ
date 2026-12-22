@@ -71,11 +71,7 @@ export async function secondArchitectFor(
   const clauses = keys
     .map((k) => (E as Record<string, string>)[k])
     .filter((c): c is string => typeof c === 'string')
-    .map((c) =>
-      c
-        .replaceAll('c.excluded_agent_ids', '$2::uuid[]')
-        .replaceAll('c.required_capabilities', 'ARRAY[$3::text]'),
-    );
+    .map((c) => c.replaceAll('c.excluded_agent_ids', '$2::uuid[]'));
   const row = await one(
     tx,
     `SELECT 1 FROM cards c
@@ -85,6 +81,8 @@ export async function secondArchitectFor(
        JOIN workstations ws ON ws.id = a.workstation_id
       WHERE c.id = $1 AND NOT (a.id = ANY ($2::uuid[]))
         AND ${clauses.join('\n        AND ')}
+        AND EXISTS (SELECT 1 FROM workstation_capabilities wc
+                     WHERE wc.workstation_id = ws.id AND $3::text = ANY (wc.capabilities))
       LIMIT 1`,
     [card.id, [...designerIds], DESIGN_REVIEW_CAPABILITY, DESIGN_REVIEW_STAGE],
   );

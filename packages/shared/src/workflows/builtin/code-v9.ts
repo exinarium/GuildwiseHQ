@@ -1,4 +1,3 @@
-import { DESIGN_REVIEW_CAPABILITY } from '../../cards/design-approval.ts';
 import { type WorkflowDefinition, WorkflowDefinitionSchema } from '../schema.ts';
 import { DESIGN_GATE_STAGE } from './code-v7.ts';
 import { codeWorkflowV8 } from './code-v8.ts';
@@ -73,8 +72,9 @@ export const codeWorkflowV9: WorkflowDefinition = WorkflowDefinitionSchema.parse
         },
       ],
       worktree: 'reuse',
+      // Only a runner whose CLI has `aom design-review` (workstation capability `design-review:1`) takes this stage:
+      // the dispatcher checks it, as it checks the read-only design capability.
       maxShiftMinutes: 45,
-      requiredCapabilities: [DESIGN_REVIEW_CAPABILITY],
     };
     return [investigate, review];
   }),
