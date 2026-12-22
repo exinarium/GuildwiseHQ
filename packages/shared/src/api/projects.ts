@@ -38,6 +38,7 @@ import {
 import { SignOffOverrideSchema } from '../repo/sign-off.ts';
 import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
+import { PrReviewRepoSettingsShapeSchema } from '../review/repo-settings.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';
 import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
 import { RegressionCatalogSchema, RegressionScopeSchema } from '../runs/regression-scope.ts';
@@ -108,6 +109,8 @@ export const ProjectRepoDtoSchema = z.object({
   reviewerToken: ReviewerTokenStateSchema.nullable().optional(),
   /** The main branch (where pull requests go) when the owner named one; null: the repository's default branch. */
   mainBranch: z.string().nullable().optional(),
+  /** Per-repository PR review settings; null: none (reviewed as before). */
+  prReviewSettings: PrReviewRepoSettingsShapeSchema.nullable().optional(),
   /** The component version rules (expert mode); empty: a release only gets the release version. */
   componentRules: ComponentRulesSchema.optional(),
   /** When the runner created the missing working branch, from which branch, and whether it was pushed; null: not (yet). */

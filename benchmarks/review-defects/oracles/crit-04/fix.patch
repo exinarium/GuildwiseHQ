@@ -1,0 +1,13 @@
+diff --git a/src/catalog/products.ts b/src/catalog/products.ts
+index 985f1b2..8dbef30 100644
+--- a/src/catalog/products.ts
++++ b/src/catalog/products.ts
+@@ -31,6 +31,8 @@ export class Catalog {
+   setPrice(sku: string, priceCents: number): void {
+     const product = this.findBySku(sku);
+     if (!product) throw new Error(`No product with SKU ${sku}`);
++    if (!Number.isInteger(priceCents) || priceCents < 0)
++      throw new RangeError(`Prices are whole, non-negative cents, got ${priceCents}`);
+     this.bySku.set(product.sku, { ...product, priceCents });
+   }
+ 

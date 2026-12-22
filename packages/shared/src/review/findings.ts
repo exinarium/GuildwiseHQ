@@ -50,13 +50,15 @@ export function kindCap(kind: FindingKind, changedLines: number | null | undefin
 /**
  * Most important first (severity, then findings worth a second look, then the reviewer's own order), rank 1..n over the whole list. A finding is posted while
  * fewer than `kindCap(kind)` findings of its kind rank above it, so a defect never competes with another kind for a slot.
- * `cap` is the defect cap (`findingsCap`). A missing kind counts as `defect`. Pure.
+ * `cap` is the defect cap (`findingsCap`). A missing kind counts as `defect`. `limitFor` replaces the per-kind limit
+ * (default: `kindCap`, today's limits). Pure.
  */
 export function applyFindingsCap<
   T extends { severity: FindingSeverity; kind?: FindingKind | undefined; secondOpinion?: boolean },
 >(
   findings: readonly T[],
   changedLines: number | null | undefined,
+  limitFor: (kind: FindingKind) => number = (k) => kindCap(k, changedLines),
 ): {
   cap: number;
   heldBackCount: number;
@@ -75,7 +77,7 @@ export function applyFindingsCap<
     .map(({ f }, k) => {
       const kind = f.kind ?? 'defect';
       const n = used.get(kind) ?? 0;
-      const posted = n < kindCap(kind, changedLines);
+      const posted = n < limitFor(kind);
       if (posted) used.set(kind, n + 1);
       return { ...f, rank: k + 1, disposition: (posted ? 'posted' : 'held_back') as FindingDisposition };
     });

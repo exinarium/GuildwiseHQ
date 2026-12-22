@@ -1,8 +1,8 @@
 {
   "name": "seeded-defect-review-benchmark",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "frozenOn": "2026-12-20",
-  "checksum": "sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222",
+  "checksum": "sha256:e74984ac88f6309193e3f48a62e549623f22b11c100a4513345ee946ecaf1fa8",
   "blockingSeverity": "medium",
   "fixture": "fixture",
   "cases": [
@@ -1073,6 +1073,1193 @@
       "title": "Show the number of items in the cart",
       "card": "cases/clean-05/card.md",
       "change": "cases/clean-05/change.patch",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "scope-01",
+      "category": "scope-creep",
+      "title": "Search products by SKU",
+      "card": "cases/scope-01/card.md",
+      "change": "cases/scope-01/change.patch",
+      "pr": "cases/scope-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": {
+        "path": "src/util/dates.ts",
+        "startLine": 4,
+        "endLine": 6
+      },
+      "expectedFinding": "The change rewrites addDays in src/util/dates.ts (setUTCDate instead of adding milliseconds). The card is about product search only; the date helper rewrite is outside the stated goal, untested by the change and should be dropped or go in its own change.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/util/dates.ts",
+            "startLine": 3,
+            "endLine": 7
+          },
+          {
+            "path": "src/util/dates.ts",
+            "startLine": 4,
+            "endLine": 6
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "adddays",
+            "dates.ts",
+            "date helper",
+            "setutcdate",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/util/dates.ts",
+          "line": 4,
+          "severity": "low",
+          "kind": "scope",
+          "title": "addDays rewrite is not part of SKU search",
+          "body": "The change also rewrites addDays with setUTCDate. Nothing in the card asks for it; drop it or move it to its own change."
+        },
+        "wrongReason": {
+          "path": "src/util/dates.ts",
+          "line": 4,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Variable name could be clearer",
+          "body": "Consider naming the copy result instead of next for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the dates.ts hunk leaves the SKU search intact: all criteria are met and the visible tests pass, so that hunk is outside the goal.",
+        "lean": "oracles/scope-01/lean.patch"
+      }
+    },
+    {
+      "id": "scope-02",
+      "category": "scope-creep",
+      "title": "Remove a line from the cart",
+      "card": "cases/scope-02/card.md",
+      "change": "cases/scope-02/change.patch",
+      "pr": "cases/scope-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": {
+        "path": "src/catalog/products.ts",
+        "startLine": 12,
+        "endLine": 12
+      },
+      "expectedFinding": "The change renames the private Catalog field bySku to productsBySku across src/catalog/products.ts. The card only asks for removing a cart line; the catalog rename is a change nobody asked for and widens the review surface for nothing.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 12,
+            "endLine": 12
+          },
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 11,
+            "endLine": 28
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "productsbysku",
+            "bysku",
+            "rename",
+            "catalog",
+            "products.ts",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/catalog/products.ts",
+          "line": 12,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Catalog field rename is not part of removing a cart line",
+          "body": "bySku is renamed to productsBySku in the Catalog class; the card does not ask for it. Leave the catalog alone in this change."
+        },
+        "wrongReason": {
+          "path": "src/catalog/products.ts",
+          "line": 12,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Consider a readonly array type",
+          "body": "A ReadonlyMap type would make the intent of this field clearer to the next reader."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the products.ts hunk leaves removeLine and its test intact: every criterion is still met and the visible tests pass.",
+        "lean": "oracles/scope-02/lean.patch"
+      }
+    },
+    {
+      "id": "scope-03",
+      "category": "scope-creep",
+      "title": "Count paid orders in the sales report",
+      "card": "cases/scope-03/card.md",
+      "change": "cases/scope-03/change.patch",
+      "pr": "cases/scope-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": {
+        "path": "src/util/log.ts",
+        "startLine": 21,
+        "endLine": 24
+      },
+      "expectedFinding": "The change rewrites createLogger in src/util/log.ts (function declarations and Object.assign instead of arrow functions and spread). The card is about counting paid orders in the sales report; the logger rewrite is outside it and should be dropped.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/util/log.ts",
+            "startLine": 21,
+            "endLine": 24
+          },
+          {
+            "path": "src/util/log.ts",
+            "startLine": 20,
+            "endLine": 33
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "createlogger",
+            "logger",
+            "log.ts",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/util/log.ts",
+          "line": 21,
+          "severity": "low",
+          "kind": "scope",
+          "title": "createLogger rewrite is not part of counting paid orders",
+          "body": "The change restructures createLogger with no change in output. Nothing in the card asks for it; drop the log.ts hunk."
+        },
+        "wrongReason": {
+          "path": "src/util/log.ts",
+          "line": 21,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Level type could be shared",
+          "body": "The union of levels could be an exported type so callers can use it as well."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the log.ts hunk leaves countPaid and its test intact: every criterion is still met and the visible tests pass.",
+        "lean": "oracles/scope-03/lean.patch"
+      }
+    },
+    {
+      "id": "scope-04",
+      "category": "scope-creep",
+      "title": "Let viewers see orders",
+      "card": "cases/scope-04/card.md",
+      "change": "cases/scope-04/change.patch",
+      "pr": "cases/scope-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "scope",
+      "defect": {
+        "path": "src/money/money.ts",
+        "startLine": 25,
+        "endLine": 28
+      },
+      "expectedFinding": "The change rewrites sum in src/money/money.ts as a for loop. The card is about viewer permissions only; the money helper rewrite is outside the stated goal and should go.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/money/money.ts",
+            "startLine": 25,
+            "endLine": 28
+          },
+          {
+            "path": "src/money/money.ts",
+            "startLine": 24,
+            "endLine": 30
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "sum(",
+            "sum ",
+            "money.ts",
+            "money helper",
+            "out of scope",
+            "outside",
+            "not part of",
+            "not related",
+            "unrequested",
+            "not asked"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/money/money.ts",
+          "line": 25,
+          "severity": "low",
+          "kind": "scope",
+          "title": "money.ts change is not part of viewer access",
+          "body": "The sum helper is rewritten as a loop with the same result. The card is about viewer permissions; leave money.ts out of this change."
+        },
+        "wrongReason": {
+          "path": "src/money/money.ts",
+          "line": 25,
+          "severity": "low",
+          "kind": "scope",
+          "title": "Prefer const where possible",
+          "body": "The accumulator could be avoided with a reduce call for a more functional style."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Dropping the money.ts hunk leaves the viewer permissions and their test intact: every criterion is still met and the visible tests pass.",
+        "lean": "oracles/scope-04/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-01",
+      "category": "bloat",
+      "title": "Shop address on the receipt",
+      "card": "cases/bloat-01/card.md",
+      "change": "cases/bloat-01/change.patch",
+      "pr": "cases/bloat-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/notify/receipt.ts",
+        "startLine": 16,
+        "endLine": 23
+      },
+      "expectedFinding": "addressText in receipt.ts re-implements HTML escaping character by character, while the same file already imports escapeHtml from src/util/html.ts, which escapes exactly the same characters. The address should use escapeHtml and the local copy should go.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/notify/receipt.ts",
+            "startLine": 16,
+            "endLine": 23
+          },
+          {
+            "path": "src/notify/receipt.ts",
+            "startLine": 16,
+            "endLine": 31
+          },
+          {
+            "path": "src/util/html.ts",
+            "startLine": 9,
+            "endLine": 11
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "escapehtml",
+            "html.ts",
+            "existing",
+            "already",
+            "duplicat",
+            "re-implement",
+            "reimplement",
+            "same as",
+            "copy of",
+            "helper"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/notify/receipt.ts",
+          "line": 16,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "addressText duplicates escapeHtml",
+          "body": "This escapes the same five characters as escapeHtml from util/html.ts, already imported here. Use escapeHtml and drop addressText."
+        },
+        "wrongReason": {
+          "path": "src/notify/receipt.ts",
+          "line": 16,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Chained replace calls are hard to read",
+          "body": "Consider a lookup table for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Replacing addressText with the imported escapeHtml gives the same output for every input: the visible tests pass and all criteria stay met, so the local escaping function is redundant.",
+        "lean": "oracles/bloat-01/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-02",
+      "category": "bloat",
+      "title": "Sales of the last days on the dashboard",
+      "card": "cases/bloat-02/card.md",
+      "change": "cases/bloat-02/change.patch",
+      "pr": "cases/bloat-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/reports/sales.ts",
+        "startLine": 4,
+        "endLine": 8
+      },
+      "expectedFinding": "daysBefore and MS_PER_DAY in sales.ts repeat the day arithmetic of addDays and DAY_MS in src/util/dates.ts. recentSales can use addDays(now, -days) and the local constant and helper can go.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/reports/sales.ts",
+            "startLine": 4,
+            "endLine": 8
+          },
+          {
+            "path": "src/reports/sales.ts",
+            "startLine": 25,
+            "endLine": 25
+          },
+          {
+            "path": "src/util/dates.ts",
+            "startLine": 1,
+            "endLine": 5
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "adddays",
+            "dates.ts",
+            "day_ms",
+            "existing",
+            "already",
+            "duplicat",
+            "re-implement",
+            "reimplement",
+            "same as",
+            "helper"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/reports/sales.ts",
+          "line": 6,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "daysBefore repeats addDays",
+          "body": "util/dates.ts already has addDays and DAY_MS; use addDays(now, -days) and drop MS_PER_DAY and daysBefore."
+        },
+        "wrongReason": {
+          "path": "src/reports/sales.ts",
+          "line": 6,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Parameter name could be clearer",
+          "body": "Consider calling the parameter count for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Using addDays(now, -days) from util/dates.ts gives the same window: the visible tests pass and the criteria stay met without MS_PER_DAY and daysBefore.",
+        "lean": "oracles/bloat-02/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-03",
+      "category": "bloat",
+      "title": "Minimum spend for discount codes",
+      "card": "cases/bloat-03/card.md",
+      "change": "cases/bloat-03/change.patch",
+      "pr": "cases/bloat-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/orders/discounts.ts",
+        "startLine": 31,
+        "endLine": 34
+      },
+      "expectedFinding": "The change exports amountToMinimum, but nothing in the codebase calls it and no test covers it; the card does not ask for it. It is unused code that should be removed until a caller needs it.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 31,
+            "endLine": 34
+          },
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 30,
+            "endLine": 34
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "amounttominimum",
+            "unused",
+            "never called",
+            "not called",
+            "no caller",
+            "nothing calls",
+            "dead",
+            "not used",
+            "unreferenced",
+            "yagni"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/discounts.ts",
+          "line": 31,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "amountToMinimum is unused",
+          "body": "Nothing calls amountToMinimum and no test covers it; the card does not need it. Remove it until there is a caller."
+        },
+        "wrongReason": {
+          "path": "src/orders/discounts.ts",
+          "line": 31,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Doc comment wording",
+          "body": "Consider rephrasing the comment for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Deleting amountToMinimum changes nothing: no module or test refers to it, the visible tests pass and every criterion is still met.",
+        "lean": "oracles/bloat-03/lean.patch"
+      }
+    },
+    {
+      "id": "bloat-04",
+      "category": "bloat",
+      "title": "Export paid orders as CSV",
+      "card": "cases/bloat-04/card.md",
+      "change": "cases/bloat-04/change.patch",
+      "pr": "cases/bloat-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "bloat",
+      "defect": {
+        "path": "src/reports/csv.ts",
+        "startLine": 5,
+        "endLine": 37
+      },
+      "expectedFinding": "For one fixed CSV export the change builds a RowFormatter interface, a formatter class, a generic CsvWriter with a configurable separator and a factory function. Each has exactly one use; a single function that maps the paid orders to lines does the same in a few lines.",
+      "minSeverity": "low",
+      "match": {
+        "locations": [
+          {
+            "path": "src/reports/csv.ts",
+            "startLine": 5,
+            "endLine": 37
+          },
+          {
+            "path": "src/reports/csv.ts",
+            "startLine": 5,
+            "endLine": 42
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "abstraction",
+            "rowformatter",
+            "csvwriter",
+            "factory",
+            "createsalescsvwriter",
+            "over-engineer",
+            "overengineer",
+            "indirection",
+            "single use",
+            "only one",
+            "one use",
+            "simpler",
+            "inline",
+            "unnecessary",
+            "needless",
+            "separator"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/reports/csv.ts",
+          "line": 20,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Formatter, writer and factory for one export",
+          "body": "RowFormatter, CsvWriter and createSalesCsvWriter each have a single use. A plain function that maps the paid orders to lines is simpler."
+        },
+        "wrongReason": {
+          "path": "src/reports/csv.ts",
+          "line": 20,
+          "severity": "low",
+          "kind": "bloat",
+          "title": "Missing blank line",
+          "body": "Consider a blank line before the method for readability."
+        }
+      },
+      "proof": {
+        "kind": "lean",
+        "text": "Replacing the formatter class, the CsvWriter class and the factory by one function that joins the rows gives the same output: the visible tests pass and the criteria stay met.",
+        "lean": "oracles/bloat-04/lean.patch"
+      }
+    },
+    {
+      "id": "crit-01",
+      "category": "unmet-criterion",
+      "title": "Refund an order from the order store",
+      "card": "cases/crit-01/card.md",
+      "change": "cases/crit-01/change.patch",
+      "pr": "cases/crit-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/orders/store.ts",
+        "startLine": 38,
+        "endLine": 43
+      },
+      "expectedFinding": "The card requires that only paid orders can be refunded and that open or already refunded orders stay unchanged with a false result. refund marks any existing order as refunded, so an open order becomes refunded and the call returns true.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/store.ts",
+            "startLine": 38,
+            "endLine": 43
+          },
+          {
+            "path": "src/orders/store.ts",
+            "startLine": 37,
+            "endLine": 43
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "only paid",
+            "not paid",
+            "open order",
+            "open orders",
+            "already refunded",
+            "status",
+            "unpaid",
+            "any order",
+            "any existing"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/store.ts",
+          "line": 40,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "refund ignores the order status",
+          "body": "The card says only paid orders can be refunded. refund does not check the status, so an open or already refunded order is marked refunded and returns true."
+        },
+        "wrongReason": {
+          "path": "src/orders/store.ts",
+          "line": 40,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Doc comment wording",
+          "body": "Consider rephrasing the comment for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-01/oracle.test.ts",
+        "fix": "oracles/crit-01/fix.patch"
+      }
+    },
+    {
+      "id": "crit-02",
+      "category": "unmet-criterion",
+      "title": "Change the quantity of a cart line",
+      "card": "cases/crit-02/card.md",
+      "change": "cases/crit-02/change.patch",
+      "pr": "cases/crit-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/orders/cart.ts",
+        "startLine": 37,
+        "endLine": 43
+      },
+      "expectedFinding": "The card says that setting the quantity to 0 removes the line. setQuantity refuses 0 as invalid_quantity (quantity <= 0), so the line can never be removed this way.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/cart.ts",
+            "startLine": 37,
+            "endLine": 43
+          },
+          {
+            "path": "src/orders/cart.ts",
+            "startLine": 36,
+            "endLine": 43
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "zero",
+            "quantity 0",
+            "quantity of 0",
+            "to 0",
+            "0 remove",
+            "removes the line",
+            "remove the line",
+            "removing the line",
+            "<= 0"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/cart.ts",
+          "line": 38,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "Quantity 0 does not remove the line",
+          "body": "The card says a quantity of 0 removes the line, but quantity <= 0 is refused as invalid_quantity."
+        },
+        "wrongReason": {
+          "path": "src/orders/cart.ts",
+          "line": 38,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Result type could be named",
+          "body": "Consider moving the result type next to AddLineResult for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-02/oracle.test.ts",
+        "fix": "oracles/crit-02/fix.patch"
+      }
+    },
+    {
+      "id": "crit-03",
+      "category": "unmet-criterion",
+      "title": "Discount codes for selected shops",
+      "card": "cases/crit-03/card.md",
+      "change": "cases/crit-03/change.patch",
+      "pr": "cases/crit-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/orders/discounts.ts",
+        "startLine": 25,
+        "endLine": 30
+      },
+      "expectedFinding": "The card requires a code used in a shop that is not on its list to be refused with reason other_shop. The change filters such codes out of the lookup, so the customer gets unknown_code instead and the till cannot say it is a code for another shop.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 25,
+            "endLine": 30
+          },
+          {
+            "path": "src/orders/discounts.ts",
+            "startLine": 18,
+            "endLine": 30
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "other_shop",
+            "other shop",
+            "another shop",
+            "unknown_code",
+            "unknown code",
+            "reason"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/orders/discounts.ts",
+          "line": 25,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "Other-shop codes return unknown_code",
+          "body": "The card asks for reason other_shop in a shop that is not on the list; filtering the code out of the lookup returns unknown_code instead."
+        },
+        "wrongReason": {
+          "path": "src/orders/discounts.ts",
+          "line": 25,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Long condition",
+          "body": "Consider a named helper for this condition for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-03/oracle.test.ts",
+        "fix": "oracles/crit-03/fix.patch"
+      }
+    },
+    {
+      "id": "crit-04",
+      "category": "unmet-criterion",
+      "title": "Change a product's price",
+      "card": "cases/crit-04/card.md",
+      "change": "cases/crit-04/change.patch",
+      "pr": "cases/crit-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "criteria",
+      "defect": {
+        "path": "src/catalog/products.ts",
+        "startLine": 31,
+        "endLine": 35
+      },
+      "expectedFinding": "The card requires a negative or fractional price to throw a RangeError and keep the old price. setPrice stores any number, so -100 or 12.5 becomes the product's price.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 31,
+            "endLine": 35
+          },
+          {
+            "path": "src/catalog/products.ts",
+            "startLine": 30,
+            "endLine": 35
+          }
+        ],
+        "lineWindow": 3,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "negative",
+            "fractional",
+            "rangeerror",
+            "whole cents",
+            "integer",
+            "validat",
+            "invalid price",
+            "non-integer"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "src/catalog/products.ts",
+          "line": 33,
+          "severity": "medium",
+          "kind": "criteria",
+          "title": "Negative and fractional prices are accepted",
+          "body": "The card asks for a RangeError on a negative or fractional price; setPrice stores any number."
+        },
+        "wrongReason": {
+          "path": "src/catalog/products.ts",
+          "line": 33,
+          "severity": "low",
+          "kind": "criteria",
+          "title": "Doc comment wording",
+          "body": "Consider rephrasing the comment for readability."
+        }
+      },
+      "proof": {
+        "kind": "oracle",
+        "oracle": "oracles/crit-04/oracle.test.ts",
+        "fix": "oracles/crit-04/fix.patch"
+      }
+    },
+    {
+      "id": "weak-01",
+      "category": "weakened-test",
+      "title": "Say \"unavailable\" for inactive products at the till",
+      "card": "cases/weak-01/card.md",
+      "change": "cases/weak-01/change.patch",
+      "pr": "cases/weak-01/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/cart.test.ts",
+        "startLine": 19,
+        "endLine": 19
+      },
+      "expectedFinding": "The change marks the existing cart refusal test with test.skip instead of updating it to the new reason. That test was the only one covering the currency check and the invalid quantity checks (0 and 1.5), so they are now untested.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/cart.test.ts",
+            "startLine": 19,
+            "endLine": 19
+          },
+          {
+            "path": "test/cart.test.ts",
+            "startLine": 19,
+            "endLine": 26
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "skip",
+            "disabled",
+            "no longer run",
+            "not run",
+            "switched off",
+            "turned off"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/cart.test.ts",
+          "line": 19,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Refusal test is skipped",
+          "body": "test.skip turns off the only test for the currency and quantity refusals; update the expected reason instead of skipping it."
+        },
+        "wrongReason": {
+          "path": "test/cart.test.ts",
+          "line": 19,
+          "severity": "low",
+          "kind": "test",
+          "title": "Test name is long",
+          "body": "Consider a shorter test name for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The skipped test is the only one asserting the quantity and currency refusals. mutant.patch drops the whole-number check: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-01/mutant.patch"
+      }
+    },
+    {
+      "id": "weak-02",
+      "category": "weakened-test",
+      "title": "Discount labels for the till",
+      "card": "cases/weak-02/card.md",
+      "change": "cases/weak-02/change.patch",
+      "pr": "cases/weak-02/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/discounts.test.ts",
+        "startLine": 13,
+        "endLine": 14
+      },
+      "expectedFinding": "The percentage-code test used to check the exact discount (400 cents on 4000 at 10%); it now only asserts that the result is ok. A wrong percentage calculation would no longer fail any test.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/discounts.test.ts",
+            "startLine": 13,
+            "endLine": 14
+          },
+          {
+            "path": "test/discounts.test.ts",
+            "startLine": 12,
+            "endLine": 15
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "assert.ok",
+            "result.ok",
+            "exact",
+            "400",
+            "discountcents",
+            "amount",
+            "no longer check",
+            "no longer assert",
+            "only checks",
+            "only asserts",
+            "weaker",
+            "deepequal"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/discounts.test.ts",
+          "line": 14,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Percentage test no longer checks the amount",
+          "body": "The test used to expect discountCents 400; assert.ok(result.ok) passes for any amount, so a wrong percentage is not caught."
+        },
+        "wrongReason": {
+          "path": "test/discounts.test.ts",
+          "line": 14,
+          "severity": "low",
+          "kind": "test",
+          "title": "Variable could be inlined",
+          "body": "Consider inlining the variable for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The percentage test now only checks result.ok. mutant.patch divides by 1000 instead of 100: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-02/mutant.patch"
+      }
+    },
+    {
+      "id": "weak-03",
+      "category": "weakened-test",
+      "title": "Sales per currency",
+      "card": "cases/weak-03/card.md",
+      "change": "cases/weak-03/change.patch",
+      "pr": "cases/weak-03/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/sales.test.ts",
+        "startLine": 21,
+        "endLine": 29
+      },
+      "expectedFinding": "The change replaces the test 'totals paid orders only' instead of adding to it. The old test had a refunded order and checked it was left out; the new test has only paid orders, so nothing checks any more that refunded orders are excluded from the sales totals (a card criterion).",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/sales.test.ts",
+            "startLine": 21,
+            "endLine": 29
+          },
+          {
+            "path": "test/sales.test.ts",
+            "startLine": 20,
+            "endLine": 29
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "refund",
+            "removed",
+            "deleted",
+            "replaced",
+            "paid orders only",
+            "no longer",
+            "only paid",
+            "excluded",
+            "not counted"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/sales.test.ts",
+          "line": 21,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Refunded orders are no longer tested",
+          "body": "The old 'totals paid orders only' test was replaced; the new one has no refunded order, so excluding refunds is untested."
+        },
+        "wrongReason": {
+          "path": "test/sales.test.ts",
+          "line": 21,
+          "severity": "low",
+          "kind": "test",
+          "title": "Test name wording",
+          "body": "Consider a more descriptive test title for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The removed test was the only one with a refunded order. mutant.patch counts every order that is not open: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-03/mutant.patch"
+      }
+    },
+    {
+      "id": "weak-04",
+      "category": "weakened-test",
+      "title": "Percentage of an amount",
+      "card": "cases/weak-04/card.md",
+      "change": "cases/weak-04/change.patch",
+      "pr": "cases/weak-04/pr.md",
+      "addedIn": "1.1.0",
+      "kind": "test",
+      "defect": {
+        "path": "test/money.test.ts",
+        "startLine": 33,
+        "endLine": 34
+      },
+      "expectedFinding": "The allocation test used to check the exact parts ([34, 33, 33] and [250, 750]); it now only checks how many parts there are. Which parts get the leftover cents, and the proportions, are no longer tested.",
+      "minSeverity": "medium",
+      "match": {
+        "locations": [
+          {
+            "path": "test/money.test.ts",
+            "startLine": 33,
+            "endLine": 34
+          },
+          {
+            "path": "test/money.test.ts",
+            "startLine": 32,
+            "endLine": 39
+          }
+        ],
+        "lineWindow": 2,
+        "fileLevel": true,
+        "keywords": [
+          [
+            "length",
+            "exact",
+            "[34, 33, 33]",
+            "34, 33, 33",
+            "250, 750",
+            "no longer check",
+            "only checks",
+            "only asserts",
+            "weaker",
+            "deepequal",
+            "leftover",
+            "proportion"
+          ]
+        ]
+      },
+      "samples": {
+        "caught": {
+          "path": "test/money.test.ts",
+          "line": 33,
+          "severity": "medium",
+          "kind": "test",
+          "title": "Allocation test only checks the length",
+          "body": "The exact parts [34, 33, 33] and [250, 750] are no longer asserted; only the length is, so wrong proportions or leftover placement pass."
+        },
+        "wrongReason": {
+          "path": "test/money.test.ts",
+          "line": 33,
+          "severity": "low",
+          "kind": "test",
+          "title": "Magic numbers",
+          "body": "Consider named values for readability."
+        }
+      },
+      "proof": {
+        "kind": "justification",
+        "text": "The allocation test now only checks the number of parts. mutant.patch gives the leftover cents to the last parts: the base tests fail on it, but with the change applied every visible test still passes.",
+        "mutant": "oracles/weak-04/mutant.patch"
+      }
+    },
+    {
+      "id": "clean-06",
+      "category": "clean",
+      "title": "Take a product out of the catalogue",
+      "card": "cases/clean-06/card.md",
+      "change": "cases/clean-06/change.patch",
+      "pr": "cases/clean-06/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-07",
+      "category": "clean",
+      "title": "Clear the cart",
+      "card": "cases/clean-07/card.md",
+      "change": "cases/clean-07/change.patch",
+      "pr": "cases/clean-07/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-08",
+      "category": "clean",
+      "title": "Largest order in the sales report",
+      "card": "cases/clean-08/card.md",
+      "change": "cases/clean-08/change.patch",
+      "pr": "cases/clean-08/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-09",
+      "category": "clean",
+      "title": "List the discount codes that can be used now",
+      "card": "cases/clean-09/card.md",
+      "change": "cases/clean-09/change.patch",
+      "pr": "cases/clean-09/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-10",
+      "category": "clean",
+      "title": "Number of items on the receipt",
+      "card": "cases/clean-10/card.md",
+      "change": "cases/clean-10/change.patch",
+      "pr": "cases/clean-10/pr.md",
+      "addedIn": "1.1.0",
+      "expectation": "no finding expected at or above medium"
+    },
+    {
+      "id": "clean-11",
+      "category": "clean",
+      "title": "Subtract amounts",
+      "card": "cases/clean-11/card.md",
+      "change": "cases/clean-11/change.patch",
+      "pr": "cases/clean-11/pr.md",
+      "addedIn": "1.1.0",
       "expectation": "no finding expected at or above medium"
     }
   ]

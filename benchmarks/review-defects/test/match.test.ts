@@ -77,6 +77,7 @@ describe('scoreSeeded', () => {
       severityMet: true,
       extraFindings: 2,
       extraFindingsAtOrAboveBlocking: 1,
+      extraByKind: { defect: 2 },
     });
   });
 
@@ -100,6 +101,7 @@ describe('scoreClean', () => {
       outcome: 'clean',
       falseAlarms: 0,
       belowThreshold: 1,
+      falseAlarmKinds: [],
     });
     expect(
       scoreClean([f({ severity: 'medium' }), f({ severity: 'high' }), f({ severity: 'low' })], 'medium'),
@@ -108,6 +110,7 @@ describe('scoreClean', () => {
       outcome: 'false-alarm',
       falseAlarms: 2,
       belowThreshold: 1,
+      falseAlarmKinds: ['defect'],
     });
   });
 });

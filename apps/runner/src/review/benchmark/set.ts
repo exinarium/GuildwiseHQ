@@ -9,18 +9,25 @@
  * loads the TypeScript compiler. Bundled into the runner, that CommonJS code breaks the ESM runner at start-up.
  */
 export { computeChecksum } from '../../../../../benchmarks/review-defects/src/checksum.ts';
+export { type CaseIntent, intentOf } from '../../../../../benchmarks/review-defects/src/intent.ts';
 export {
+  addedInOf,
   type BenchmarkCase,
+  CATEGORY_KIND,
   type CleanCase,
   isSeeded,
   loadManifest,
   type Manifest,
   SEEDED_CATEGORIES,
+  SET_1_0_CATEGORIES,
+  SET_VERSION_1_0,
+  SET_VERSION_1_1,
   type SeededCase,
 } from '../../../../../benchmarks/review-defects/src/manifest.ts';
 export {
   classifyFinding,
   type FindingClass,
+  kindOf,
   scoreCase,
 } from '../../../../../benchmarks/review-defects/src/match.ts';
 export {
