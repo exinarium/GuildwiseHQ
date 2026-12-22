@@ -74,7 +74,8 @@ describe('listGatewayModels', () => {
     const ids = await listGatewayModels({ baseUrl: 'http://h:8080/v1/', token: TOKEN }, { fetch: f });
     expect(ids).toEqual(['qwen3-coder', 'llama-3']);
     expect(f.mock.calls[0]?.[0]).toBe('http://h:8080/v1/models');
-    expect((f.mock.calls[0]?.[1]?.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`);
+    const headers = (f.mock.calls[0]?.[1]?.headers ?? {}) as Record<string, string>;
+    expect(headers.authorization).toBe(`Bearer ${TOKEN}`);
   });
 
   it('returns [] when the endpoint has no list or cannot be reached', async () => {
