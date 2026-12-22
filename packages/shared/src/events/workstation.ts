@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PasskeyAlgSchema, WorkstationReleaseSchema } from '../security/index.ts';
+import { WorkstationModelOverrideSchema } from '../models/workstation-override.ts';
 import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { defineEvent, Id } from './define.ts';
 
@@ -39,6 +40,18 @@ export const workstationEvents = [
       workstationId: Id,
       limit: z.union([z.number().int().min(1).max(10_000), z.literal('unlimited')]).nullable(),
       changedBy: Id,
+    }),
+  ),
+  /** The owner ran every agent of this workstation on one backend and model (null: switched off). Agents never change. */
+  defineEvent(
+    'WorkstationModelOverrideSet',
+    z.object({
+      workstationId: Id,
+      override: WorkstationModelOverrideSchema.nullable(),
+      changedBy: Id,
+      source: z.enum(['settings', 'installer']).optional(),
+      /** The installer request this applied (installer only; a repeat is ignored). */
+      requestId: z.string().max(64).optional(),
     }),
   ),
   /** The owner set how many shifts run at once on one local model endpoint of this workstation, and its window entered by hand. */

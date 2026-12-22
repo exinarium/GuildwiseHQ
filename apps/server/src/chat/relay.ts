@@ -67,6 +67,7 @@ import {
   resolveTurnModel,
   STALE_QUEUE_MS,
 } from './ceo-turns.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 /** The stored body of a turn: all its text blocks, joined (the text before a tool call is not lost); else the final answer. */
 function turnBody(msg: RunnerToServerOf<'chat.done'>): string {
@@ -1227,7 +1228,7 @@ export class ChatRelay {
     const accounts = await loadProjectAccounts(ctx.pool, [projectId]);
     const ws = await one(
       ctx.pool,
-      `SELECT w.user_id AS ws_user_id, w.share_accounts, w.runtimes, c.capabilities
+      `SELECT w.user_id AS ws_user_id, w.share_accounts, w.runtimes, w.model_override, c.capabilities
          FROM workstations w LEFT JOIN workstation_capabilities c ON c.workstation_id = w.id WHERE w.id=$1`,
       [agent.workstation_id],
     );
@@ -1235,14 +1236,15 @@ export class ChatRelay {
     const hit = accountForAgent(
       accounts,
       projectId,
-      {
-        runtime: agent.runtime,
-        model: agent.model,
+      effectiveAgentRow({
+        runtime: agent.runtime as string,
+        model: agent.model as string,
         runtimes: ws.runtimes,
         org_id: agent.org_id,
         ws_user_id: ws.ws_user_id,
         share_accounts: ws.share_accounts,
-      },
+        ws_model_override: ws.model_override,
+      }),
       ctx.clock.now(),
     );
     if (!hit) return null;

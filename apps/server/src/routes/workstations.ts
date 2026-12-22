@@ -9,6 +9,7 @@ import {
   RetireWorkstationRequestSchema,
   RunnerPairRequestSchema,
   SetOrgFolderRequestSchema,
+  SetModelOverrideRequestSchema,
   SetShiftLimitRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -27,6 +28,7 @@ import {
   createPairingCode,
   pairRunner,
   renameWorkstation,
+  setModelOverride,
   setShiftLimit,
   unlinkImpact,
   unlinkWorkstation,
@@ -79,6 +81,19 @@ export function workstationRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         await setShiftLimit(ctx, s.user, req.params.id, req.body.limit);
+        return own(s.user.id, req.params.id);
+      },
+    );
+
+    /** Run every agent of this workstation on one backend and model, or turn that off (null). Agents are never changed. */
+    app.put(
+      '/api/workstations/:id/model-override',
+      { schema: { params: IdParamsSchema, body: SetModelOverrideRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setModelOverride(ctx, s.user, req.params.id, req.body.override, {
+          allowUnreported: req.body.allowUnreported === true,
+        });
         return own(s.user.id, req.params.id);
       },
     );

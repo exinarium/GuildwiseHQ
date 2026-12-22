@@ -20,10 +20,11 @@ import {
 } from '../commands/stop-loss.ts';
 import { POST_REVIEW_STAGES } from '../commands/verdict-binding.ts';
 import type { Ctx } from '../context.ts';
-import { one, type Queryable } from '../db/sql.ts';
+import { one, type Queryable, type Row } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentCapBlocked } from '../provider-keys/caps.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { type AgentView, agentView, isCandidate } from './candidates.ts';
 import { dependencyStates } from './dependencies.ts';
 
@@ -116,14 +117,16 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
   const overflow = args.overflow ?? false;
   const accountKey = args.accountKey && args.accountKey !== MAIN_ACCOUNT ? args.accountKey : undefined;
   return withAppendTx(ctx.pool, async (tx): Promise<ClaimResult | null> => {
-    const a = await one(
+    const own = await one(
       tx,
-      `SELECT a.*, ws.runtimes, ws.connected FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
+      `SELECT a.*, ws.runtimes, ws.connected, ws.model_override AS ws_model_override FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
                  JOIN users wu ON wu.id = ws.user_id AND wu.status = 'active'
         WHERE a.id=$1 AND a.status='active' AND ws.status='active' AND ${wsServesOrgSql('ws', 'a.org_id')}`,
       [args.agentId],
     );
-    if (!a) return null;
+    if (!own) return null;
+    // The workstation's switch decides the runtime the claim is checked against (GWP-462); the agent row is not written.
+    const a = effectiveAgentRow(own as Row & { runtime: string; model: string });
     const runtime = (a.runtimes as Array<{ id: string; capabilities: string[] }>).find(
       (r) => r.id === a.runtime,
     );

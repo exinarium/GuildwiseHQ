@@ -13,6 +13,7 @@ import { wsServesOrgSql } from '../simulation/fit.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { projectPausedSql } from './project-hold.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
 const MAX_ATTEMPTS = 2;
@@ -46,7 +47,7 @@ export async function questionPass(
     ctx.pool,
     `SELECT d.id, d.routed_agent_id, d.updated_at, d.created_at, d.card_id,
             dc.project_id AS card_project_id,
-            a.status AS agent_status, a.runtime, a.model AS agent_model, d.org_id AS item_org_id, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runtimes, ws.connected, ws.last_seen_at, ws.status AS ws_status,
+            a.status AS agent_status, a.runtime, a.model AS agent_model, d.org_id AS item_org_id, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runtimes, ws.model_override AS ws_model_override, ws.connected, ws.last_seen_at, ws.status AS ws_status,
             (SELECT count(*)::int FROM shifts s WHERE s.desk_item_id = d.id AND s.agent_id = d.routed_agent_id
                AND s.status = 'ended' AND s.outcome IS DISTINCT FROM 'rejected' AND s.outcome IS DISTINCT FROM 'reported') AS failed
        FROM desk_items d JOIN agents a ON a.id = d.routed_agent_id LEFT JOIN workstations ws ON ws.id = a.workstation_id
@@ -69,14 +70,15 @@ export async function questionPass(
     // The account: the card's project's, when the question is about one of its tickets; else main. No usable account
     // (the project's is out and it does not fall back, or main is out) counts as not reachable: the item waits, and
     // goes on along its chain if that lasts (as with a limited runtime before accounts).
-    const agent = {
-      runtime: r.runtime,
-      model: r.agent_model,
+    const agent = effectiveAgentRow({
+      runtime: r.runtime as string,
+      model: r.agent_model as string,
       runtimes: r.runtimes,
       org_id: r.item_org_id,
       ws_user_id: r.ws_user_id,
       share_accounts: r.share_accounts,
-    };
+      ws_model_override: r.ws_model_override,
+    });
     const account = accountForAgent(accounts, r.card_id ? r.card_project_id : null, agent, now);
     const reachable =
       r.agent_status === 'active' &&
@@ -97,8 +99,8 @@ export async function questionPass(
     if (!reachable || busy.has(r.routed_agent_id) || skipAgent(r.routed_agent_id) || workstationFull(r.ws_id))
       continue;
     const ident = {
-      runtime: r.runtime,
-      model: r.agent_model,
+      runtime: agent.runtime,
+      model: agent.model,
       accountKey: account?.key ?? null,
       orgId: r.item_org_id,
     };

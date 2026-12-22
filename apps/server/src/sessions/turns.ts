@@ -654,9 +654,9 @@ export class SessionTurns {
         turn.agent_id,
       ]);
       if (!agent) return null;
-      spec = { ...(await agentSpecFor(ctx, agent)), runtime: choice.runtime, model: choice.model };
-      if (choice.effort) spec.effort = choice.effort;
-      else delete spec.effort;
+      // The turn's choice, unless the workstation's switch is on and this workstation cannot run it (GWP-462).
+      const own = { runtime: choice.runtime, model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) };
+      spec = await agentSpecFor(ctx, agent, { own, explicit: own });
       skills = spec.skills;
     } else {
       const persona = !isAdHocPersona(turn.persona_key ?? '')

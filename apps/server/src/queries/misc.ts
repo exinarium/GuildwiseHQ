@@ -10,6 +10,7 @@ import {
   LEGACY_CODE_V6_KEY,
   LocalTestServicesSchema,
   McpServerInfoSchema,
+  parseWorkstationOverride,
   type ProjectDetailResponse,
   type ProjectDto,
   type RepoSyncReason,
@@ -874,6 +875,7 @@ export async function workstationDtos(
     ),
     runnerPin: pins.get(w.id) ?? null,
     platformPauses: paused.get(w.id) ?? 0,
+    modelOverride: parseWorkstationOverride(w.model_override),
     localEndpointSettings: endpointSettings
       .filter((s) => s.workstation_id === w.id)
       .map((s) => ({

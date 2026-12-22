@@ -169,7 +169,7 @@ import {
   deliver,
   environmentRequestEvents,
 } from '../commands/workstation-setup.ts';
-import { officeFromHello, syncWorkstationMode } from '../commands/workstations.ts';
+import { applyLocalModelOverride, officeFromHello, syncWorkstationMode } from '../commands/workstations.ts';
 import { liveWorktreePaths } from '../commands/worktree-sweep.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
@@ -624,6 +624,10 @@ export class RunnerHandlers {
       case 'devops.install.local':
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
+        return;
+      case 'workstation.override.local':
+        // GWP-462: the installer's non-Claude choice turns the workstation's "run every agent on" switch on, once
+        await applyLocalModelOverride(this.ctx, conn.workstationId, msg);
         return;
       case 'safety.state':
         // A6: the twelve safety settings of this computer, kept for Settings > Computers (display only)

@@ -12,6 +12,7 @@ import {
 import { one, type Queryable } from '../db/sql.ts';
 import { mainUsable } from '../dispatcher/accounts.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 export const ONLINE_WINDOW_MS = 45_000;
 /** The runner announces `ceo:1` in its hello when it can run a CEO shift. */
@@ -95,16 +96,18 @@ export interface Reachable {
 export async function ceoReachable(db: Queryable, orgId: string, now: Date): Promise<Reachable> {
   const c = await loadCeo(db, orgId);
   if (!c || !c.enabled || !c.agentId) return { ok: false, reason: 'no CEO' };
-  const a = await one(
+  const row = await one(
     db,
-    `SELECT a.runtime, a.status AS agent_status, ws.id AS ws_id, ws.name AS ws_name, ws.status AS ws_status, ws.connected,
-            ws.last_seen_at, ws.runtimes,
+    `SELECT a.runtime, a.model, a.status AS agent_status, ws.id AS ws_id, ws.name AS ws_name, ws.status AS ws_status, ws.connected,
+            ws.last_seen_at, ws.runtimes, ws.model_override AS ws_model_override,
             COALESCE((SELECT $4 = ANY(cap.capabilities) FROM workstation_capabilities cap WHERE cap.workstation_id = ws.id), false) AS capable,
             (${wsServesOrgSql('ws', 'a.org_id')}) AS serves
        FROM agents a LEFT JOIN workstations ws ON ws.id = a.workstation_id
       WHERE a.id=$1 AND a.org_id=$2 AND $3::timestamptz IS NOT NULL`,
     [c.agentId, orgId, now, CEO_CAPABILITY],
   );
+  // The workstation's switch (GWP-462) decides the runtime the CEO runs on, so a no-Claude workstation can host it.
+  const a = row ? effectiveAgentRow(row as typeof row & { runtime: string; model: string }) : row;
   if (!a || a.agent_status !== 'active') return { ok: false, reason: 'the CEO agent is not active' };
   if (!a.ws_id || a.ws_status !== 'active') return { ok: false, reason: 'the CEO has no workstation' };
   const base = { workstationId: a.ws_id as string, workstationName: a.ws_name as string };
