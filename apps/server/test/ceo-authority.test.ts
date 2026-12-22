@@ -253,7 +253,9 @@ describe('card.raise_model', () => {
       ),
     );
     expect(bedrock.status).toBe('executed');
-    await q(`UPDATE agents SET status='retired' WHERE id = ANY($1::uuid[])`, [[builder.id, scoped.id, tester.id]]);
+    await q(`UPDATE agents SET status='retired' WHERE id = ANY($1::uuid[])`, [
+      [builder.id, scoped.id, tester.id],
+    ]);
   });
 });
 

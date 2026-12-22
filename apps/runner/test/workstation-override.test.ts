@@ -27,7 +27,10 @@ describe('backendRoleProblem with the workstation switch', () => {
     expect(backendRoleProblem({ ...ceo, workstationOverride: o })).toBeNull();
     expect(backendRoleProblem({ ...devops, workstationOverride: o })).toBeNull();
     expect(
-      backendRoleProblem({ ...devopsBedrock, workstationOverride: { backend: 'bedrock', model: 'qwen3-coder' } }),
+      backendRoleProblem({
+        ...devopsBedrock,
+        workstationOverride: { backend: 'bedrock', model: 'qwen3-coder' },
+      }),
     ).toBeNull();
   });
 
@@ -36,7 +39,10 @@ describe('backendRoleProblem with the workstation switch', () => {
       backendRoleProblem({ ...devopsBedrock, workstationOverride: { backend: 'bedrock', model: 'other' } }),
     ).not.toBeNull();
     expect(
-      backendRoleProblem({ ...devopsBedrock, workstationOverride: { backend: 'gateway', model: 'qwen3-coder' } }),
+      backendRoleProblem({
+        ...devopsBedrock,
+        workstationOverride: { backend: 'gateway', model: 'qwen3-coder' },
+      }),
     ).not.toBeNull();
   });
 

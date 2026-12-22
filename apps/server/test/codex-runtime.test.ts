@@ -111,7 +111,8 @@ describe('hiring on the Codex runtime', () => {
         },
       });
       expect(mine.status).toBe(201);
-      const id = (mine.body as { agentId?: string; id?: string }).agentId ?? (mine.body as { id?: string }).id;
+      const id =
+        (mine.body as { agentId?: string; id?: string }).agentId ?? (mine.body as { id?: string }).id;
       return w.t.req('PATCH', `/api/agents/${id}`, {
         cookie: w.owner.cookie,
         body: { runtime: 'codex', model: 'gpt-6-sol' },

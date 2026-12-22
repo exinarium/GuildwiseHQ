@@ -245,7 +245,15 @@ describe('a workstation with no Claude sign-in', () => {
     withSmoke(async () => {
       const { adapter, cwd, sandbox, spawned } = await setup(['agents', 'scratch']);
       await expect(
-        adapter.startChat({ chatId: 'c1', message: 'hi', cwd, sandbox, env: {}, readOnly: false, agent } as never),
+        adapter.startChat({
+          chatId: 'c1',
+          message: 'hi',
+          cwd,
+          sandbox,
+          env: {},
+          readOnly: false,
+          agent,
+        } as never),
       ).rejects.toThrow(/^claude_not_signed_in:/);
       expect(existsSync(spawned)).toBe(false);
     }));
