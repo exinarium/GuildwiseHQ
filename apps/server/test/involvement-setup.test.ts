@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { NEW_ORG_INVOLVEMENT, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chooseFirstInvolvement } from '../src/ceo/involvement-setup.ts';
+import { applyComputerInvolvementChoice, chooseFirstInvolvement } from '../src/ceo/involvement-setup.ts';
 import { ceoProvisionEvents } from '../src/ceo/provision.ts';
 import { loadCeo } from '../src/ceo/state.ts';
 import { orgScope, userActor } from '../src/commands/common.ts';
+import { setupOffersFor } from '../src/commands/setup-offers.ts';
 import { getSetupChecklist } from '../src/queries/setup-checklist.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -142,6 +143,70 @@ describe('chooseFirstInvolvement', () => {
     await expect(
       chooseFirstInvolvement(w.t.app.ctx, randomUUID(), org, { level: 'hands_off' }),
     ).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('an answer relayed by the Owner\'s computer (desktop app, terminal installer)', () => {
+  const offer = async () =>
+    (await setupOffersFor(w.t.app.ctx.pool, w.workstationId)).orgs.find((o) => o.orgId === org);
+
+  it('the offer asks while nobody has chosen, and stops asking after the answer', async () => {
+    await freshOrg();
+    expect((await offer())?.involvement).toEqual({ level: 'check_ins', ask: true });
+    const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: org, level: 'hands_off' });
+    expect(r).toEqual({ applied: true, level: 'hands_off' });
+    expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false });
+    expect((await stored()).level).toBe('hands_off');
+  });
+
+  it('each level is stored as chosen, and a second answer changes nothing', async () => {
+    for (const level of ['check_ins', 'hands_on', 'hands_off'] as const) {
+      await freshOrg();
+      const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: org, level });
+      expect(r).toEqual({ applied: true, level });
+      const n = await versions();
+      const again = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
+        orgId: org,
+        level: level === 'hands_on' ? 'hands_off' : 'hands_on',
+      });
+      expect(again).toEqual({ applied: false, level });
+      expect(await versions()).toBe(n);
+    }
+  });
+
+  it('an organization that already chose, or has no block, is not asked', async () => {
+    await freshOrg('none');
+    expect((await offer())?.involvement).toEqual({ level: 'hands_on', ask: false });
+    const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: org, level: 'hands_off' });
+    expect(r).toEqual({ applied: false, level: 'hands_on' });
+  });
+
+  it('a computer that does not serve the organization, or a simulated one, changes nothing', async () => {
+    await freshOrg();
+    const n = await versions();
+    expect(
+      (await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: randomUUID(), level: 'hands_off' }))
+        .applied,
+    ).toBe(false);
+    await q(`UPDATE workstations SET simulation_org_id=$2 WHERE id=$1`, [w.workstationId, org]);
+    try {
+      const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: org, level: 'hands_off' });
+      expect(r).toEqual({ applied: false, level: 'check_ins' });
+    } finally {
+      await q(`UPDATE workstations SET simulation_org_id=NULL WHERE id=$1`, [w.workstationId]);
+    }
+    expect(await versions()).toBe(n);
+  });
+
+  it('release to production cannot go to Ada through the relay', async () => {
+    await freshOrg();
+    const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
+      orgId: org,
+      level: 'hands_off',
+      kinds: { release_production: 'ada' },
+    });
+    expect(r.applied).toBe(false);
+    expect((await stored()).chosen).toBe(false);
   });
 });
 

@@ -4,12 +4,14 @@ import {
   type ChooseFirstInvolvementRequest,
   type ChooseFirstInvolvementResponse,
   INVOLVEMENT_KINDS,
+  type InvolvementLevel,
   involvementLoosening,
   involvementOf,
   involvementPreset,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
+import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden } from '../errors.ts';
 import { appendPolicyVersion, isOrgOwner } from './commands.ts';
@@ -58,4 +60,50 @@ export async function chooseFirstInvolvement(
     });
     return { applied: true, level: next.involvement?.level ?? answer.level };
   });
+}
+
+/**
+ * The same answer relayed by a runner (`involvement.choice`: the desktop app or the terminal installer). Applied only
+ * for an active, real computer that serves the organization and whose user is the organization's Owner. Anything else
+ * answers `applied: false` with the stored level and no reason.
+ */
+export async function applyComputerInvolvementChoice(
+  ctx: Ctx,
+  workstationId: string,
+  msg: {
+    orgId: string;
+    level: InvolvementLevel;
+    kinds?: ChooseFirstInvolvementRequest['kinds'];
+    goWithRecommendations?: boolean;
+  },
+): Promise<{ applied: boolean; level: InvolvementLevel }> {
+  const stored = async (): Promise<InvolvementLevel> => {
+    const ceo = await loadCeo(ctx.pool, msg.orgId);
+    return ceo ? involvementOf(ceo.policy).level : msg.level;
+  };
+  const ws = await one(
+    ctx.pool,
+    `SELECT w.user_id, w.name FROM workstations w
+       JOIN workstation_org_serving s ON s.workstation_id = w.id AND s.org_id = $2 AND s.serving
+      WHERE w.id = $1 AND w.status = 'active' AND w.simulation_org_id IS NULL`,
+    [workstationId, msg.orgId],
+  );
+  if (!ws) return { applied: false, level: await stored() };
+  try {
+    const r = await chooseFirstInvolvement(
+      ctx,
+      ws.user_id as string,
+      msg.orgId,
+      {
+        level: msg.level,
+        ...(msg.kinds ? { kinds: msg.kinds } : {}),
+        ...(msg.goWithRecommendations === undefined ? {} : { goWithRecommendations: msg.goWithRecommendations }),
+      },
+      { kind: 'computer', computerName: String(ws.name ?? 'a computer') },
+    );
+    return r;
+  } catch {
+    // not the Owner, no CEO, a refused answer: nothing is applied and nothing leaks
+    return { applied: false, level: await stored() };
+  }
 }
