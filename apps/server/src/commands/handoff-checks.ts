@@ -1,9 +1,30 @@
 import { randomUUID } from 'node:crypto';
-import { CHECKS_POLICY_CAPABILITY, type CheckEvidence, DESK_SUBKIND, streamId } from '@aom/shared';
+import {
+  CHECK_TIMEOUT_MAX_MIN,
+  CHECKS_POLICY_CAPABILITY,
+  type CheckEvidence,
+  checkTimeLimitHint,
+  DESK_SUBKIND,
+  streamId,
+} from '@aom/shared';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
+
+/**
+ * The body of the "Handoff check ... cannot run" desk alert. A timeout names the limits (in the summary) and where the
+ * owner raises the check's own limit (GWP-454); any other result keeps the tool-or-command text.
+ */
+export function brokenCheckAlertBody(
+  c: Pick<CheckEvidence, 'name' | 'status' | 'summary' | 'kind'>,
+  wsName: string,
+  cardRef: string,
+): string {
+  if (c.status === 'timeout')
+    return `"${c.name}" timed out on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it finishes in time. A run that times out at its own limit is already retried once with twice its limit (at most ${CHECK_TIMEOUT_MAX_MIN} min). If the workstation is busy, raise the check's time limit (${checkTimeLimitHint(c.kind ?? 'check')}) or the "Handoff budget cap (minutes)" in the same dialog; or unconfirm the check.`;
+  return `"${c.name}" cannot run on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it runs. Fix the tool or the command, or unconfirm the check (Environments > Test copies > Tests and settings).`;
+}
 
 /**
  * A handoff the runner's checks refused (docs/RUNNER.md "Handoff checks"): the runner sends a non-terminal comment that
@@ -64,7 +85,7 @@ export async function handoffRefusalEvents(
           kind: 'alert',
           subkind: DESK_SUBKIND.handoffCheckBroken,
           title,
-          body: `"${c.name}" cannot run on ${ws?.name ?? 'a workstation'}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${card.ref}): every card that hands off stays put until it runs. Fix the tool or the command, or unconfirm the check (Environments > Test copies > Tests and settings).`,
+          body: brokenCheckAlertBody(c, ws?.name ?? 'a workstation', card.ref),
           options: [],
           blocking: false,
           pinned: false,

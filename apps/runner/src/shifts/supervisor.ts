@@ -6399,6 +6399,17 @@ export class ShiftSupervisor {
             concurrency,
             totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
             handoffBudgetMs: totalMs,
+            // GWP-454: a run stopped at its own limit runs once more; all retries add at most the budget again
+            timeoutRetry: {
+              allowanceMs: totalMs,
+              onRetry: (r) => {
+                const line = `${r.kind === 'unit' ? 'unit tests ' : ''}"${r.name}" timed out at its own ${r.firstLimitMin}-min limit; running it once more with ${r.retryLimitMin} min`;
+                this.log.info(`${msg.brief.card.ref}: handoff checks: ${line}`);
+                this.addProgress(s, 'status', line);
+                // keeps "at most N more minutes" true for a repeat `aom handoff`
+                if (s.checksInFlight) s.checksInFlight.totalMs += r.retryMs;
+              },
+            },
             scope: {
               mayEdit: (p) => mayEdit(gi, p),
               ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
