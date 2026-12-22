@@ -14,9 +14,9 @@ describe('backendRoleProblem with the workstation switch', () => {
   const ceo = { roleKey: 'ceo', model: 'gateway:qwen3-coder' };
   const devops = { roleKey: 'devops', isDevops: true, model: 'gateway:qwen3-coder' };
 
-  it('still refuses the CEO and DevOps on a backend model they chose themselves', () => {
+  it('without the switch, the shared role rule decides: the CEO is refused, DevOps runs on a gateway in its box', () => {
     expect(backendRoleProblem(ceo)).toMatch(/Claude login/);
-    expect(backendRoleProblem(devops)).toMatch(/Claude login/);
+    expect(backendRoleProblem(devops)).toBeNull();
   });
 
   it('lets them run when the switch chose exactly that backend and model', () => {
