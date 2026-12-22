@@ -1,0 +1,18 @@
+I approved SHOP-319 with a score of 5/5 and rated the risk low.
+
+**What changed:** product search now also matches when the SKU starts with the query, ignoring case. The name search is unchanged (the name still only has to contain the query). The change is one line, at `src/catalog/search.ts:19`.
+
+**Acceptance criteria:**
+- **SKU prefix or name, case-insensitive: met.** The new test in `test/catalog.test.ts` searches for `tea-01` and ` TEA-`. It also checks that `-01` finds nothing, which shows the SKU check is "starts with", not "contains". The test would fail without the change.
+- **Empty query still matches every active product: met.** That part of the code and its existing test are untouched.
+
+**Risk:**
+- Nothing else in the code calls the search function yet; only its tests use it.
+- There are no data, API or permission changes.
+- The builder changed no existing tests.
+
+**Not verified:**
+- I didn't run the tests. The only evidence that they pass is the builder's own note (39 of 39); no output from the runner's checks was attached.
+- One cosmetic point I didn't block on: the commit message is the whole card text (a markdown heading and the criteria checklist) rather than a short description.
+
+The checklist and risk analysis are in my scratch directory as `checklist-SHOP-319.json` and `risk-SHOP-319.md`.

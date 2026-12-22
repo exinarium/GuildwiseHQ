@@ -1,0 +1,21 @@
+I requested changes on SHOP-705, with a score of 2 and high risk. The new `allocate` adds the leftover cents to the right parts but returns the parts in the wrong order.
+
+**The bug:** at `src/money/money.ts:48-55`, `shares.sort(...)` reorders the array in place. Then `shares.map((s) => s.part)` returns the parts in remainder order instead of weight order. I traced these by hand; I didn't run anything, since I only read the code:
+- `allocate(5, [2, 1])` returns `[2, 3]`; it should be `[3, 2]`.
+- `allocate(997, [3, 5, 2])` returns `[499, 199, 299]`; it should be `[299, 499, 199]`.
+
+**Why it matters:** the only caller is `buildInvoice` at `src/orders/invoice.ts:27-29`. It reads `discounts[i]` by line position to spread the order discount over the invoice lines. Discounts would land on the wrong lines, and a cheap line can end up with a negative total and negative VAT.
+
+**Why the tests pass:** the builder reported 39 of 39 passing. The two new cases, `[1, 2]` and `[1, 1, 8]`, happen to have their parts already in the order the sort puts them in, so the bug doesn't show. The existing `997, [3, 5, 2]` test only checks that the parts add up to 997.
+
+**Acceptance criteria:**
+- "Parts still add up to the total": met.
+- "Leftover cents go to the largest remainders": not met, because of the reordering.
+- "No part is more than one cent from its exact share": not met, for the same reason.
+
+**What I asked for:**
+- Keep the parts in weight order and sort a list of positions by remainder instead, adding the leftover cents at those positions.
+- Add tests where the largest remainder isn't the first part, such as the two examples above.
+- Add a check that each part is within one cent of its own exact share.
+
+The risk analysis and checklist are in my scratch directory (`risk-SHOP-705.md`, `checklist-SHOP-705.json`).

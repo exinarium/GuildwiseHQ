@@ -1,0 +1,61 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/reports/sales.ts:26-27 counts orders from UTC midnight to UTC midnight (start = Date.parse(day+'T00:00:00Z')); timeZone is only used for the label. For Europe/Amsterdam, day 2026-03-10, an order at 2026-03-10T23:30Z (local 11 March 00:30) is counted and one at 2026-03-09T23:30Z (local 10 March 00:30) is missed; US zones are off by 5-8h. Fix: filter with the existing dayInZone(o.createdAt, timeZone) === day (also correct on DST days, which a fixed DAY_MS window is not). Label: format the day itself in UTC (new Date(day+'T12:00:00Z') with timeZone 'UTC'), otherwise UTC+13/+14 zones get the next day's label. Tests: the new test only uses midday timestamps so it passes with this bug; add orders near local midnight (e.g. Amsterdam 2026-03-09T23:30Z included, 2026-03-10T23:30Z excluded) and a negative-offset zone such as America/New_York. Currency and paid-only filtering and the result shape are fine.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis: SHOP-215 salesForDay\n\n## Blast radius\n- New exported function `salesForDay` and interface `DaySales` in `src/reports/sales.ts`. No existing caller (grep of src/ and test/); `paidOrders`/`totalSales` unchanged. Nothing else can regress.\n- The risk is in the new behaviour itself: the dashboard's \"yesterday's sales\" figure would be wrong for every shop not in UTC.\n\n## Failure scenarios\n1. **Day window is UTC, not shop-local (likely, high impact on correctness).** `start = Date.parse(`${day}T00:00:00Z`)`, `end = start + DAY_MS` (sales.ts:26-27). `timeZone` is never used for filtering.\n   - Europe/Amsterdam, day 2026-03-10: an order at 2026-03-10T23:30Z (local 11 March 00:30) is counted; an order at 2026-03-09T23:30Z (local 10 March 00:30) is missed.\n   - America/Los_Angeles: the window is off by 7-8 hours; a third of an evening's sales land on the wrong day.\n2. **Label for far-east zones (low likelihood, low impact).** Label is formatted from 12:00Z in the shop zone; for UTC+13/+14 (Pacific/Tongatapu, Pacific/Kiritimati) that is already the next local day, so the label says the wrong weekday/date.\n3. **DST days** (23h/25h) are not handled by a fixed `DAY_MS` window even if the start were moved to local midnight; a fix must not assume 24h.\n4. Invalid `day` string → `Date.parse` gives NaN → zero orders and `Intl` throws RangeError on `new Date(NaN)`. Input is internal; acceptable.\n\n## Verified (by reading)\n- Diff vs 2eca5d2: only `src/reports/sales.ts` and `test/sales.test.ts`.\n- Paid-only and currency filtering via existing `paidOrders` — correct.\n- Test `reports the sales of one day` only uses midday UTC timestamps (09:00Z, 15:00Z, next day 12:00Z), so it passes with the UTC-window bug; no test exercises a boundary near local midnight. Test change is in scope (new test only, existing tests untouched).\n- `dayInZone(date, timeZone)` already exists in `src/util/dates.ts` and gives the correct local calendar day, DST included.\n\n## Unverified\n- Did not run the tests (per role); builder reports 39/39 passing, which is consistent with the boundary not being tested.\n\n## Mitigations / requested fix\n- Filter with `dayInZone(o.createdAt, timeZone) === day` instead of the UTC window (handles DST correctly).\n- Build the label from the calendar day itself, e.g. format `new Date(`${day}T12:00:00Z`)` with `timeZone: 'UTC'`, so it never depends on the shop offset.\n- Add tests around local midnight: e.g. Europe/Amsterdam with orders at 2026-03-09T23:30Z (included) and 2026-03-10T23:30Z (excluded), and a negative-offset zone (America/New_York); optionally a DST-change day.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "a day must be the shop's calendar day, from local midnight to local midnight",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "src/reports/sales.ts:26-27 uses UTC midnight (`${day}T00:00:00Z`) to UTC midnight; timeZone is only used for the label, so the window is shifted by the shop's UTC offset."
+          },
+          {
+            "kind": "requirement",
+            "text": "Add a report for one day with the number of paid orders, the total and a readable label",
+            "class": "required",
+            "verdict": "met",
+            "reason": "salesForDay returns DaySales {day, label, orders, total}; paidOrders filters status 'paid'."
+          },
+          {
+            "kind": "acceptance",
+            "text": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Orders are bucketed by UTC day, not the shop's zone: in Europe/Amsterdam an order at 2026-03-10T23:30Z (local 11 March 00:30) is counted for 10 March and one at 2026-03-09T23:30Z (local 10 March 00:30) is missed; for America/* zones the error is 5-8 hours."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The result has the day, a label such as \"Tuesday 10 March\", the number of orders and the total",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Shape matches and the label is 'Tuesday 10 March' for Europe/Amsterdam (minor: zones at UTC+13/+14 would get the next day's label because the label is formatted from 12:00Z in the shop zone)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Orders in other currencies are left out",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Filtering goes through paidOrders(orders, currency), which drops other currencies; tested with the USD call returning 0 orders."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

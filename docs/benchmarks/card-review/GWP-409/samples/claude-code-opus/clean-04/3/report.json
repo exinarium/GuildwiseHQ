@@ -1,0 +1,47 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "All three criteria met. saveInvoice in src/storage/files.ts lines 34-42 writes invoices/shop/invoice-000042.json through safeJoin. It rejects non-integer or below-1 numbers with RangeError and shop ids outside lowercase letters, digits and dashes with ForbiddenError, and it checks both before anything is written. The test is real: the two traversal shop ids it uses stay inside the base folder, so safeJoin alone would accept them and the test would fail without the regex. It also asserts that nothing is written on refusal. Purely additive with no existing callers changed. Nit, not blocking: Number.isSafeInteger would stop huge numbers such as 1e21 from producing an exponent-style file name.",
+    "data": {
+      "score": 4,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis SHOP-957: Save invoices under their invoice number\n\n## Blast radius\n- One new exported function `saveInvoice` and a module-private `SHOP_ID` regex in `src/storage/files.ts`; one new test in `test/files.test.ts`.\n- No existing function changed. `saveExport`, `readExport`, `safeJoin` untouched. Nothing in `src/` calls `saveInvoice` yet (grep), so no existing behaviour changes.\n- Writes go through `safeJoin`, so they remain confined to the storage base folder.\n\n## Failure scenarios\n- Shop ids with uppercase letters, underscores or dots would be refused (ForbiddenError). Likelihood low: every shop id in the repo is lowercase-dash (`shop-a`, `shop-b`); there is no defined shop id format elsewhere. Impact: invoice save fails loudly, no data loss.\n- Invoice numbers above 999999 get 7+ digits and stop sorting lexicographically with 6-digit ones. Likelihood very low for a small shop; inherent to the card's chosen width.\n- Invoice numbers above Number.MAX_SAFE_INTEGER (e.g. 1e21) pass `Number.isInteger` and would be stringified as `1e+21` in the file name. Likelihood negligible (numbers come from `nextInvoiceNumber`, +1 increments). `Number.isSafeInteger` would close it; nit only.\n- Saving the same number twice silently overwrites; consistent with `saveExport`, not in scope.\n- Error message echoes the raw shop id; harmless for a thrown error, minor log-noise concern only.\n\n## Verified (by reading)\n- Path format: `invoice-${String(42).padStart(6,'0')}.json` = `invoice-000042.json`; test asserts full path `/data/invoices/shop-a/invoice-000042.json` and the stored content.\n- Validation order: both checks run before `safeJoin`/`fs.write`; test asserts `fs.files.size === 1` after the failing calls, so nothing is written on refusal.\n- The shop-id test cases (`../shop-b`, `shop-a/../../etc`) resolve inside `/data` and would NOT be refused by `safeJoin` alone, so the test fails if the regex check is removed.\n- NaN, Infinity, negatives, 0 and fractions are rejected by `Number.isInteger(n) && n >= 1`.\n- RangeError for invalid numbers matches the existing convention in `src/money/money.ts`; ForbiddenError for bad path input matches `safeJoin`.\n- Build evidence: builder reports `node --test test/*.test.ts` 39/39 pass on commit 31f37ed.\n\n## Unverified\n- Typecheck (`npm run typecheck`) is not in the build evidence; the code is simple and typed consistently with neighbouring functions, so the risk is small.\n- Behaviour on a real file system (directory creation) is outside this library: `FileSystem.write` is an interface, same as for exports.\n\n## Mitigations\n- Optional follow-up: use `Number.isSafeInteger` for the invoice number.\n- Manual QA: save an invoice for a normal shop id and for a malicious one (`../x`), check the file name and that the second is refused.\n\n## Overall risk: low\nAdditive, contained, well covered by a test that would fail on regression of each criterion.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Save each invoice in the invoices folder of its shop, named after the invoice number with leading zeros so the files sort correctly.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "saveInvoice (src/storage/files.ts:36-42) writes to <base>/invoices/<shopId>/invoice-<number padded to 6>.json via safeJoin."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Invoices are saved as invoices/<shop>/invoice-000042.json",
+            "class": "required",
+            "verdict": "met",
+            "reason": "padStart(6,'0') gives invoice-000042.json; test/files.test.ts asserts the returned path and the written content."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Invoice numbers must be whole numbers of at least 1",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Number.isInteger + >= 1 check throws RangeError (also rejects NaN/Infinity/negatives); tests cover 0 and 1.5 and that nothing is written."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A shop id that is not a plain id is refused",
+            "class": "required",
+            "verdict": "met",
+            "reason": "SHOP_ID /^[a-z0-9-]+$/ throws ForbiddenError before any path is built; tests use '../shop-b' and 'shop-a/../../etc', which safeJoin alone would accept, so the tests genuinely exercise the check."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

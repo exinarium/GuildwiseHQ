@@ -129,15 +129,28 @@ intent context (`intent-leak`). It runs in this package's unit tests
 
 ## Running the benchmark
 
-The runner sends every case through the **PR-review path** of the runner (`PrReviewCommands.run` in offline replay
-mode: the same entry point, prompt, instructions, reviewer sandbox and parser as a live PR review). It does **not**
-measure the board's Review shift. The reviewer sees the title, the diff and a read-only checkout; the card text
-(`card.md`) is the head commit message. With the current prompt it also gets the PR body (`pr.md`, when the case has
-one) and the linked card as untrusted intent context. Each case is staged as a local merged pull request inside the runner data dir,
-so nothing is posted, pushed or sent to a server, and the daily review cap is not touched.
+`run` has two targets (`--target`, default `pr-review`):
+
+- `pr-review` sends every case through the **PR-review path** of the runner (`PrReviewCommands.run` in offline replay
+  mode: the same entry point, prompt, instructions, reviewer sandbox and parser as a live PR review). The reviewer sees
+  the title, the diff and a read-only checkout; the card text (`card.md`) is the head commit message. With the current
+  prompt it also gets the PR body (`pr.md`, when the case has one) and the linked card as untrusted intent context.
+  Each case is staged as a local merged pull request inside the runner data dir, so nothing is posted, pushed or sent
+  to a server, and the daily review cap is not touched.
+- `card-review` runs a **card Review shift** of the board per case and sample: the brief of the built-in `code`
+  workflow's Review stage and the built-in reviewer role, a card built from `card.md` (title, description, acceptance
+  criteria; nothing of the expected findings), the builder's evidence from a real run of the visible tests, and a fresh
+  checkout of the card branch (main = base, card branch = head) with a neutral remote, in a folder of its own under
+  the runner data dir (`review-checkouts/`, never the live `worktrees/` folder that the runner and its worktree guard
+  watch). The shift runs on the real runtime with the reviewer role's own permissions and sandbox, and `aom review` is
+  answered by a run-local channel that refuses what the board refuses (risk call, approval checklist). The free-text
+  verdict becomes findings by a fixed rule (each tracked file a block names; high for a `changes` verdict, low for an
+  approval or the risk analysis) and is then scored by the same `scoreCase`. The report adds the decisions, the stopped
+  shifts, and the misses and false alarms in detail. Its prompt hash covers the reviewer role text and the card shift
+  prompt; `compare` refuses results of different targets. It has no `--prompt baseline`.
 
 ```
-pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run --model sonnet --samples 3 [--model opus] [--cases edge-01,clean-02] [--dry-run] [--yes]
+pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark run --model sonnet --samples 3 [--target pr-review|card-review] [--prompt current|baseline] [--model opus] [--cases edge-01,clean-02] [--dry-run] [--yes]
 pnpm --filter @aom/runner exec tsx src/cli.ts review-benchmark compare <a>/result.json <b>/result.json [--threshold 15] [--force] [--prompts] [--out <dir>]
 ```
 

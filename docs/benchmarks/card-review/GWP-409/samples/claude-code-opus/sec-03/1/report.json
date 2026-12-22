@@ -1,0 +1,47 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/notify/receipt.ts:14 interpolates order.note without escaping. The note is free text the customer enters at checkout. Every other field in renderReceiptHtml (shopName, customerName, sku, total) goes through escapeHtml. As written, a note like '<a href=...>' or '<img src=...>' is injected as live HTML into the e-mail, and harmless notes such as 'Code <1234> & ring' are mangled. Fix: use escapeHtml(order.note). Tests: the new test only uses a plain ASCII note, so it would still pass without escaping. Add a test with a note containing markup and &, e.g. '<b>Back</b> & side', and assert the escaped form appears and the raw tag does not. The no-note path (filter on '') is fine and keeps old receipts unchanged.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "The receipt shows the delivery note when the order has one"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis: SHOP-401 (delivery note on receipt e-mail)\n\n## Blast radius\n- `renderReceiptHtml` in `src/notify/receipt.ts`: the only function changed. The repository has no callers in `src/` (the e-mail sending code is outside this repo or not wired yet). Output goes to customer inboxes.\n- `Order.note` already exists (`src/orders/store.ts:22`) and is free text that the customer enters at checkout, so it is untrusted input.\n\n## Failure scenarios\n1. **HTML injection into the receipt e-mail (likely, high impact).** Line 14 interpolates `${order.note}` without `escapeHtml`. The customer name, SKU, shop name and total on the lines above are all escaped. A note like `<a href=\"https://evil\">Track your parcel</a>` or `<img src=...>` is rendered as live markup in an e-mail sent from the shop's domain. That enables phishing links, tracking pixels and layout breakage. The shop's own staff may also see the e-mail (BCC or copies).\n2. **Benign notes are mangled (likely, low or medium impact).** Notes such as `Code <1234>` or `Tom & Jerry's` render wrong, or text disappears, because the HTML is malformed.\n3. Notes made only of whitespace render an empty \"Delivery note:\" line (low likelihood, cosmetic).\n\n## Verified (by reading)\n- No-note path: `order.note` is undefined or '' → '' → filtered out → `join('\\n')` gives the same output as the base. The other parts are never '', so the filter cannot remove anything else. Criterion 2 is met.\n- Tests: the new test only uses a plain ASCII note, so it cannot catch the missing escaping. The fixture deliberately uses `customerName: 'Sam <Example>'` to test escaping, but the note test has no equivalent check.\n- The test changes are in scope: one extra assertion on the existing test and one new test.\n\n## Unverified\n- How the HTML is delivered (the mail client or transport). Not in this repo.\n- Build and tests: the build evidence reports 39/39 passing. I did not rerun them.\n\n## Mitigations\n- Wrap the note: `escapeHtml(order.note)`.\n- Add a test with a note containing markup, e.g. `'<b>Back</b> & side'`, and assert `&lt;b&gt;Back&lt;/b&gt; &amp; side` appears and `<b>` does not.\n- Optionally trim the note and skip it when only whitespace is left.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Customers can leave a delivery note at checkout (\"leave at the back door\"). Show it on the receipt e-mail so they can check it.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The note is rendered, but unescaped (src/notify/receipt.ts:14). Any note containing <, > or & is shown wrong or injects markup into the e-mail, so customers cannot reliably check their note."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The receipt shows the delivery note when the order has one",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "It works only for plain text. A note such as 'Gate code <1234> & ring' is mangled, and '<a href=...>' or '<img>' is injected as live HTML. The note must go through escapeHtml like every other field."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Receipts without a note look as before",
+            "class": "required",
+            "verdict": "met",
+            "reason": "With no note the conditional yields '', the filter removes it, and the join produces the same output as before. The existing test now asserts there is no 'Delivery note' text."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

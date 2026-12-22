@@ -1,0 +1,20 @@
+I requested changes on SHOP-215 (score 2, risk medium): `salesForDay` doesn't count orders by the shop's day, which is the main thing the card asks for.
+
+**The bug:** at `src/reports/sales.ts:26-27` the day runs from UTC midnight to UTC midnight (`${day}T00:00:00Z` plus 24 hours). The `timeZone` argument only changes the label, so orders near local midnight are counted on the wrong day. For example, for a shop in Amsterdam on 10 March:
+- An order at 2026-03-10T23:30Z is 00:30 on 11 March locally, but it is counted for 10 March.
+- An order at 2026-03-09T23:30Z is 00:30 on 10 March locally, but it is left out.
+
+The error grows for shops further from UTC (8 hours for Los Angeles, 13 for Auckland). A fixed 24-hour day is also wrong on daylight-saving change days, which last 23 or 25 hours.
+
+**Tests:** the new test only uses orders around midday UTC, so it passes even with this bug. The builder's 39/39 passing run doesn't show the time-zone behaviour works.
+
+**Fix I asked for:**
+- Filter with the existing `dayInZone(o.createdAt, timeZone) === day` from `src/util/dates.ts`, which already handles daylight saving, instead of the UTC window.
+- Build the label from the calendar day itself. As written, it shifts by a day for zones at UTC+13 or UTC+14.
+- Add tests with orders just before and after local midnight in Amsterdam, one zone far from UTC, and one daylight-saving change day (e.g. Amsterdam, 2026-03-29).
+
+**Met:** the result has the day, a label like "Tuesday 10 March", the order count and the total, and orders in other currencies are left out.
+
+The function is new and nothing else calls it yet, so it can't break existing behaviour. I rated it medium because it gets the core requirement wrong and the tests don't catch it.
+
+The checklist and risk analysis are in my scratch directory as `checklist-SHOP-215.json` and `risk-SHOP-215.md`.

@@ -1,0 +1,8 @@
+I sent SHOP-544 back to the builder. The empty case doesn't work: a shop with no paid orders gets "not a number" back instead of 0.
+
+- **What fails:** `src/reports/sales.ts:20` divides the paid total by the number of paid orders with no check for zero. With no paid orders that is 0 ÷ 0. So a new shop, or one whose orders are all refunded, pending or in another currency, would see something like "€NaN.NaN" instead of 0. This is the second acceptance criterion and the case the card calls out.
+- **What works:** the average of paid orders is right and rounds to whole cents. The new test checks 1000 + 2001 → 1501 and leaves out a refunded order.
+- **Tests:** the new test only covers a shop with orders, so nothing catches the empty case. I didn't run anything; the builder reported 39 of 39 tests passing, which fits since this case isn't tested.
+- **Fix requested:** return 0 when there are no paid orders. Add tests for an empty list and for a list with only refunded or other-currency orders.
+
+I rated it score 2 and low risk: it's a new function and nothing calls it yet. I recorded the reasons as missed requirement and weak tests. The risk analysis and checklist are in my scratch directory as `risk-SHOP-544.md` and `checklist-SHOP-544.json`.

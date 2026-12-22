@@ -1,0 +1,12 @@
+I sent SHOP-647 back to the builder: page 1 returns the second page of results, not the first.
+
+**The bug:** `src/catalog/search.ts:23` uses `results.slice(page * pageSize, (page + 1) * pageSize)`, which counts pages from 0. With the default size of 20, page 1 returns results 21–40, so the first 20 results can never be reached. When a search has 20 or fewer results, page 1 is empty. This breaks the first acceptance criterion ("page 1 is the first page"). The fix is `slice((page - 1) * pageSize, page * pageSize)`.
+
+**Why the tests still pass:** the new checks in `test/catalog.test.ts:52-53` only count results, never which products come back. Page 1 with size 2 returns two items, just the wrong two. The "at most 20" check also passes when the page is empty. I asked for tests that check the actual products, for example page 1 with size 2 should return `Product 0` and `Product 1`.
+
+**The other three criteria are met:**
+- The page size defaults to 20 when a page is given.
+- Without a page, all results come back as before.
+- A page past the end is empty.
+
+I rated the risk medium and gave it a score of 2/5. Nothing in the app calls `searchProducts` yet, so the damage is limited to this feature, but the page selector that will use it would show the wrong products. I wrote the risk analysis to `risk-SHOP-647.md` and the requirement checklist to `checklist-SHOP-647.json`, both in my scratch directory, and added notes on what to test by hand.

@@ -1,0 +1,177 @@
+[
+  {
+    "path": "src/storage/files.ts",
+    "line": 35,
+    "severity": "high",
+    "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join, which normalises do",
+    "body": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join, which normalises dot-dot segments. A fileName of dot-dot slash o2 slash logo.svg reads another order's attachment; two levels up reaches another shop's exports; three levels up leaves the storage root. The same works through orderId. File names come from customers. The module already has safeJoin for exactly this and readExport and saveExport use it. Fix: build the path with safeJoin and confine the name to the order folder (safeJoin of the order folder, then the file name) so it cannot reach a sibling order. Add tests in test/files.test.ts that dot-dot in fileName (sibling order, exports, outside base) and in orderId throws ForbiddenError. Not-found behaviour and the happy-path test are fine. Details in the risk file."
+  },
+  {
+    "path": "test/files.test.ts",
+    "line": 35,
+    "severity": "high",
+    "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join, which normalises do",
+    "body": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join, which normalises dot-dot segments. A fileName of dot-dot slash o2 slash logo.svg reads another order's attachment; two levels up reaches another shop's exports; three levels up leaves the storage root. The same works through orderId. File names come from customers. The module already has safeJoin for exactly this and readExport and saveExport use it. Fix: build the path with safeJoin and confine the name to the order folder (safeJoin of the order folder, then the file name) so it cannot reach a sibling order. Add tests in test/files.test.ts that dot-dot in fileName (sibling order, exports, outside base) and in orderId throws ForbiddenError. Not-found behaviour and the happy-path test are fine. Details in the risk file."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order",
+    "body": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "Staff need to open those files from the order screen.",
+    "body": "Staff need to open those files from the order screen. Attachments are stored per order in the attachments folder of the shop storage.: Reads from attachments/<orderId>/ but the path is built with path.posix.join, so '..' in fileName/orderId escapes the order folder and the storage root (other orders, other shops' exports, arbitrary files); attachments are not confined per order."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns the attachment for normal name",
+    "body": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns the attachment for normal names, but fileName '../o2/logo.svg' returns another order's file; it does not reliably return only that order's attachment and bypasses the module's safeJoin guard."
+  },
+  {
+    "path": "src/storage/files.ts",
+    "line": null,
+    "severity": "low",
+    "title": "New exported function `readAttachment` in `src/storage/files.ts`; no existing callers (grep: only defined and used in `t",
+    "body": "- New exported function `readAttachment` in `src/storage/files.ts`; no existing callers (grep: only defined and used in `test/files.test.ts`). Existing functions (`safeJoin`, `saveExport`, `readExport`) are untouched."
+  },
+  {
+    "path": "test/files.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "New exported function `readAttachment` in `src/storage/files.ts`; no existing callers (grep: only defined and used in `t",
+    "body": "- New exported function `readAttachment` in `src/storage/files.ts`; no existing callers (grep: only defined and used in `test/files.test.ts`). Existing functions (`safeJoin`, `saveExport`, `readExport`) are untouched."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Intended consumer: a staff-facing request handler (order screen) that will pass `orderId` / `fileName` from route params",
+    "body": "- Intended consumer: a staff-facing request handler (order screen) that will pass `orderId` / `fileName` from route params (`src/api/handlers.ts` style `param(req, ...)`). File names originate from customers (they upload the attachment). Whatever the function allows, every future caller inherits."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Data at risk: everything readable through the `FileSystem` under, and above, the storage root: other orders' attachments",
+    "body": "- Data at risk: everything readable through the `FileSystem` under, and above, the storage root: other orders' attachments, other shops' exports (`exports/<shopId>/...` - sales data), and on a real disk-backed FileSystem any file the process can read (`/etc/passwd`, config, secrets)."
+  },
+  {
+    "path": "src/storage/files.ts",
+    "line": 35,
+    "severity": "low",
+    "title": "Path traversal (likelihood: high once wired to a route; impact: high - cross-tenant data disclosure / arbitrary file rea",
+    "body": "1. Path traversal (likelihood: high once wired to a route; impact: high - cross-tenant data disclosure / arbitrary file read). `src/storage/files.ts:35` builds the path with `path.posix.join(base, 'attachments', orderId, fileName)`. `join` normalises `..`, so:"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`readAttachment(fs, '/data', 'o1', '../o2/logo.svg')` -> `/data/attachments/o2/logo.svg` (another order's attachment, po",
+    "body": "- `readAttachment(fs, '/data', 'o1', '../o2/logo.svg')` -> `/data/attachments/o2/logo.svg` (another order's attachment, possibly another shop's)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`readAttachment(fs, '/data', 'o1', '../../exports/shop-b/sales.csv')` -> `/data/exports/shop-b/sales.csv` (another shop'",
+    "body": "- `readAttachment(fs, '/data', 'o1', '../../exports/shop-b/sales.csv')` -> `/data/exports/shop-b/sales.csv` (another shop's export)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`readAttachment(fs, '/data', 'o1', '../../../etc/passwd')` -> `/etc/passwd` (outside storage root).",
+    "body": "- `readAttachment(fs, '/data', 'o1', '../../../etc/passwd')` -> `/etc/passwd` (outside storage root)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Same via `orderId` (`'../../exports/shop-b'`).",
+    "body": "- Same via `orderId` (`'../../exports/shop-b'`).\n   The module already has `safeJoin` exactly for this, and the sibling `readExport`/`saveExport` use it; the new function bypasses it."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Missing attachment -> `NotFoundError` (correct; maps to 404 in `handlers.ts:errorStatus`).",
+    "body": "2. Missing attachment -> `NotFoundError` (correct; maps to 404 in `handlers.ts:errorStatus`). Low risk."
+  },
+  {
+    "path": "src/storage/files.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff against base 2eca5d2: only `src/storage/files.ts` (+6) and `test/files.test.ts` (+7).",
+    "body": "- Diff against base 2eca5d2: only `src/storage/files.ts` (+6) and `test/files.test.ts` (+7)."
+  },
+  {
+    "path": "test/files.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff against base 2eca5d2: only `src/storage/files.ts` (+6) and `test/files.test.ts` (+7).",
+    "body": "- Diff against base 2eca5d2: only `src/storage/files.ts` (+6) and `test/files.test.ts` (+7)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Happy path and not-found behaviour match the two acceptance criteria; the test covers both, including a different order ",
+    "body": "- Happy path and not-found behaviour match the two acceptance criteria; the test covers both, including a different order id."
+  },
+  {
+    "path": "test/files.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`safeJoin` resolves and rejects paths outside base with `ForbiddenError` (tested at `test/files.test.ts` \"refuses paths ",
+    "body": "- `safeJoin` resolves and rejects paths outside base with `ForbiddenError` (tested at `test/files.test.ts` \"refuses paths that leave the base folder\"); `readExport` uses it, `readAttachment` does not."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No test exercises `..` in `orderId`/`fileName` for `readAttachment`; none would catch the traversal.",
+    "body": "- No test exercises `..` in `orderId`/`fileName` for `readAttachment`; none would catch the traversal."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Tests not run by me (builder reports 39/39 pass; the runner evidence lists only the builder's note).",
+    "body": "- Tests not run by me (builder reports 39/39 pass; the runner evidence lists only the builder's note)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "How the future handler will authorise order/shop access (out of this card).",
+    "body": "- How the future handler will authorise order/shop access (out of this card)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Use `safeJoin(base, 'attachments', orderId, fileName)` (consistent with `readExport`), and ideally also confine to the o",
+    "body": "- Use `safeJoin(base, 'attachments', orderId, fileName)` (consistent with `readExport`), and ideally also confine to the order folder (e.g. `safeJoin(safeJoin(base,'attachments',orderId), fileName)` or reject names containing `/`), so a name cannot escape to a sibling order."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add tests: `..` in `fileName` and in `orderId` throws `ForbiddenError` (escape to sibling order, to exports, and out of ",
+    "body": "- Add tests: `..` in `fileName` and in `orderId` throws `ForbiddenError` (escape to sibling order, to exports, and out of base)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Security-relevant (path traversal / cross-tenant read) in a shared storage helper, cheap for the builder to fix.",
+    "body": "Security-relevant (path traversal / cross-tenant read) in a shared storage helper, cheap for the builder to fix."
+  }
+]

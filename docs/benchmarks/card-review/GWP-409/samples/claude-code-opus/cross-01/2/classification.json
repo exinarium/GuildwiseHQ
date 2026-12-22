@@ -1,0 +1,73 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 21,
+  "extraFindingsAtOrAboveBlocking": 3,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-01",
+  "sample": 2,
+  "runId": "5aada249-73c4-4f65-9cfa-af33ada81c67",
+  "decision": "changes",
+  "risk": "medium",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/cart.test.ts",
+      "line": 25,
+      "severity": "high",
+      "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot"
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 62,
+      "severity": "high",
+      "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "No acceptance criterion missed; the change breaks existing cart behaviour outside the card"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}
