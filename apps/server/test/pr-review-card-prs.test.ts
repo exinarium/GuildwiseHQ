@@ -37,13 +37,17 @@ beforeAll(async () => {
       `UPDATE workstation_capabilities SET capabilities = capabilities || $2::text[] WHERE workstation_id=$1`,
       [m.w.workstationId, [PR_REVIEW_INTENT_CAPABILITY, PR_NOTICE_CAPABILITY]],
     );
-  card = await m.w.card();
+  const made = await m.w.card();
   await m
     .db()
     .query(
       `UPDATE cards SET branch_name=$2, fields = jsonb_set(fields, '{acceptanceCriteria}', $3::jsonb) WHERE id=$1`,
-      [card.id, CARD_BRANCH, JSON.stringify(CRITERIA)],
+      [made.id, CARD_BRANCH, JSON.stringify(CRITERIA)],
     );
+  // the create answer does not carry the ref: read it, or the title-ref cases would name no card at all
+  const ref = (await m.db().query('SELECT ref FROM cards WHERE id=$1', [made.id])).rows[0].ref;
+  card = { id: made.id, title: made.title, ref };
+  expect(card.ref).toMatch(/^[A-Za-z][A-Za-z0-9]{1,9}-\d+$/);
 });
 afterAll(async () => {
   m.r.close();
