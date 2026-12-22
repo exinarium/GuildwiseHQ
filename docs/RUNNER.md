@@ -1981,7 +1981,7 @@ Gemini CLI and opencode have no OS sandbox of their own that holds under Linux, 
 | Shell limited to `aom` (roles without a shell) | `Bash(aom:*)` | harness sandbox: **yes** (the box's bash is the aom-only shim); macOS profile: not possible | **yes** |
 | Per-role path scopes (writer, architect) | `Edit` globs | harness sandbox: runner write scope; macOS profile: no | runner write scope |
 | Browser roles | opt-in | no | no |
-| DevOps guard, DevOps and CEO | yes | no | DevOps: opencode in the runner's inner box only (Linux, WSL2); Gemini CLI no; CEO no |
+| DevOps guard, DevOps and CEO | yes | DevOps no; CEO restricted in the harness sandbox (the aom-only shim), no on macOS | DevOps: opencode in the runner's inner box only (Linux, WSL2); Gemini CLI no; CEO restricted on both (aom-only shell, its scratch, no web, no extra host) |
 | MCP servers | per role | none | none |
 | Token cost | priced | unknown | Gemini priced by `gemini:<model>`; opencode by key provider where priced, else unknown |
 
@@ -1989,14 +1989,19 @@ Gaps, said plainly: the Gemini login files must exist inside the box for the CLI
 
 **Roles each runtime may take** (`agentPlacementProblem` in shared: `runtimeRoleProblem` plus the Claude Code backend rule; the same check on the server, in the hire forms, in "move agent", in delegate grants and in the CEO raise-model action, and again in the runner at session start with `runtime_not_for_role`). Every refusal names the guarantee that cannot be met (`RoleGuarantee`: its own guard and full workstation access, a shell limited to aom, writes limited to certain paths), in the form "<role> needs <guarantee>; <runtime> cannot provide it because <reason>", and never names a vendor to switch to. A browser role is never refused for its browser: the runner's browser tool serves every runtime, and whether a browser can be provided is said at shift start (see "Runner browser tool"):
 
-| Role kind | Claude Code (incl. Bedrock, Vertex, gateway) | Codex | Gemini CLI | opencode |
-| --- | --- | --- | --- | --- |
-| Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes |
-| Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes in the harness sandbox (Linux, WSL2: shell limited to `aom` by the box); no on macOS | yes (shell restricted to `aom`) | yes (same) |
-| Tester (browser; its E2E write scope is held by the commit guard, as on Claude Code) | yes (incl. Bedrock, Vertex, gateway with a local model) | yes | yes | yes |
-| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2; direct, gateway incl. local models, Bedrock, Vertex); no on macOS | yes in the harness sandbox (Linux, WSL2); no on macOS | yes (Linux, WSL2) | yes (Linux, WSL2) |
-| DevOps | yes on a Claude model; yes on a gateway (incl. local models: requests in the inner and outer box; chats, release prep and scans refused); **no** on Bedrock or Vertex (all three guarantees) | no (all three guarantees) | no (all three guarantees) | yes in the inner box (Linux, WSL2); outer-box work and release prep refused (approval ceiling), scans refused (all three) |
-| CEO | yes on a Claude model; **no** on Bedrock, Vertex or a gateway | no | no | no |
+<!-- role-runtime-table: the same table is in docs/USER-GUIDE.md; change both together (a unit test checks they are equal) -->
+| Role kind | Claude Code (Claude model) | Claude Code (gateway, Bedrock, Vertex) | Codex (runner box, Linux/WSL2) | Codex (own sandbox, macOS) | Gemini CLI | opencode | Direct model |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes | yes | yes | no: shell and edit tools |
+| Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes | yes (shell limited to `aom` by the box) | no: a shell limited to aom | yes (shell limited to `aom`) | yes (same) | no: shell and edit tools |
+| Business roles (office work) | yes | yes | yes | yes | yes | yes | yes |
+| Tester (browser; its E2E write scope is held by the commit guard) | yes | yes (a gateway with a local model too) | yes | yes | yes | yes | no: shell and edit tools |
+| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2); no on macOS: writes limited to certain paths | same as a Claude model | yes | no: writes limited to certain paths | yes (Linux, WSL2) | yes (Linux, WSL2) | no: shell and edit tools |
+| DevOps | yes | yes on a gateway (local models too: requests in the inner and outer box; chats, release prep and scans refused); no on Bedrock or Vertex: approval ceiling, worktree protection, grant folders | no: approval ceiling, worktree protection, grant folders | no: approval ceiling, worktree protection, grant folders | no: approval ceiling, worktree protection, grant folders | yes in the inner box (Linux, WSL2); outer-box work and release prep refused (approval ceiling), scans refused (all three) | no: shell and edit tools |
+| CEO | yes (restricted and full power) | yes, restricted¹ | yes, restricted¹ | no: a shell limited to aom | yes, restricted¹ | yes, restricted¹ | yes, restricted¹ (its typed `aom` tool) |
+
+¹ Restricted: the CEO's actions go through `aom ceo ...` (on a direct model its `aom` tool runs the same parser and rpc) and the same server checks; it reads its scratch and the vault, its shell is `aom` only, no web and no MCP. Full power needs Claude Code on a Claude model: an owner turn elsewhere runs restricted and says so, and a standing-order turn is refused, naming "the full-power profile (Claude Code's deny floor, guard hook and permission relay)".
+<!-- /role-runtime-table -->
 
 **Verified against real binaries and what was only faked.** gemini 0.65.0 and opencode 1.19.4 were installed and run in the real sandbox against fake local model APIs (`gemini-real.test.ts`, `opencode-real.test.ts`, opt-in with `AOM_GEMINI_REAL_BIN` / `AOM_OPENCODE_REAL_BIN`): argv, event format, policy enforcement (denied commands, hidden login files, no network except the proxy, key not visible), session resume. Real Google and provider accounts, real quota messages and the Google login flow were **not** exercised (a faked login file and a faked API only); Bedrock and Vertex were not called.
 

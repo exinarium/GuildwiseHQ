@@ -228,6 +228,11 @@ into an event-triggered turn.
     `aom-runner devops policy`, it is a cap the machine owner holds against any server.
   - Without the opt-in, it runs the turn in the restricted profile and reports `chat.done.degraded = 'full_power_off'`.
     The chat shows "Full power is off on <workstation>".
+  - Before the opt-in is looked at (so no local turn is consumed), the CEO's runtime must hold the full-power profile
+    (`ceoFullPowerProblem`: Claude Code on a Claude model). On any other runtime or on a backend model (GWP-444: the CEO's
+    restricted profile runs everywhere), an owner turn runs restricted and reports `chat.done.degraded = 'full_power_runtime'`,
+    and an `order` turn is refused with the text naming "the full-power profile (Claude Code's deny floor, guard hook and
+    permission relay)".
   - `shift.start` (wakes) **never** gets the full-power builder, whatever the payload says.
 - **Hello capability.** `hello.capabilities.ceoFullPower: boolean` lets the server show the state and refuse `order` turns
   early on a machine without the opt-in.
