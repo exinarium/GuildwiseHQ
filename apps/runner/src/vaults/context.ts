@@ -100,7 +100,7 @@ const relabel = (title: string, kind: ShiftVault['kind'] | undefined): string =>
  */
 export async function readVaultContexts(
   vaultsDir: string,
-  vaults: ShiftVault[],
+  vaults: ReadonlyArray<ShiftVault | ChatVault>,
 ): Promise<VaultShiftContext[]> {
   const seen = new Set<string>();
   const out: VaultShiftContext[] = [];
@@ -123,16 +123,29 @@ export async function readVaultContexts(
  * and taste.md from the first vault that has them. One vault gives the same result as `withVaultContext`.
  */
 export function withVaultContexts(brief: ShiftBrief, ctxs: VaultShiftContext[]): ShiftBrief {
-  if (ctxs.length === 0) return brief;
-  if (ctxs.length === 1) return withVaultContext(brief, ctxs[0]!);
+  return withVaultContext(brief, mergeVaultContexts(ctxs));
+}
+
+/** The vaults a chat reads (read-only): every one the server named (`vaults`); an older server sends only `vault`. */
+export function chatVaultsOf(context: { vault?: ChatVault; vaults?: ChatVault[] }): ChatVault[] {
+  return context.vaults?.length ? context.vaults : context.vault ? [context.vault] : [];
+}
+
+/**
+ * Several vault contexts as one: standing orders of all (first vault first, identical bodies once), PROJECT.md and
+ * taste.md from the first vault that has them. One context is returned as is; none gives null.
+ */
+export function mergeVaultContexts(ctxs: VaultShiftContext[]): VaultShiftContext | null {
+  if (ctxs.length === 0) return null;
+  if (ctxs.length === 1) return ctxs[0]!;
   const bodies = new Set<string>();
   const standingOrders = ctxs.flatMap((c) =>
     c.standingOrders.filter((o) => (bodies.has(o.body) ? false : (bodies.add(o.body), true))),
   );
-  return withVaultContext(brief, {
+  return {
     addDir: ctxs[0]!.addDir,
     standingOrders,
     ...(ctxs.find((c) => c.projectDoc) ? { projectDoc: ctxs.find((c) => c.projectDoc)!.projectDoc } : {}),
     ...(ctxs.find((c) => c.taste) ? { taste: ctxs.find((c) => c.taste)!.taste } : {}),
-  });
+  };
 }
