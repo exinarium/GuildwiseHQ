@@ -415,12 +415,23 @@ export function claudeBackendRoleProblem(
 }
 
 /**
- * Where a CEO full-power turn (an owner turn or a standing-order turn) can run: Claude Code on any backend (the box carries
- * the backend's model calls), and the mock. Elsewhere an owner turn runs restricted and says why, and an order turn is refused
+ * Where a CEO full-power turn (an owner turn or a standing-order turn) can run: Claude Code on a Claude model (the box's model
+ * route carries this computer's Claude credential), and the mock. Elsewhere an owner turn runs restricted and says why, and an order turn is refused
  * with this text.
  */
-export function ceoFullPowerProblem(runtime: string): string | null {
-  if (runtime === 'claude-code' || runtime === 'mock') return null;
+export function ceoFullPowerProblem(runtime: string, model?: string): string | null {
+  if (runtime === 'mock') return null;
+  if (runtime === 'claude-code') {
+    const b = model ? splitBackendModel(model) : null;
+    // the full-power box's model route carries this computer's Claude credential only, for now: a backend turn runs restricted
+    return b
+      ? ceoGuaranteeProblem(
+          `Claude Code on ${b.backend}`,
+          'fullPower',
+          "the full-power box's model route does not carry a backend model yet",
+        )
+      : null;
+  }
   return ceoGuaranteeProblem(RUNTIME_GUARANTEES[runtime]?.short ?? runtimeShortName(runtime), 'fullPower');
 }
 

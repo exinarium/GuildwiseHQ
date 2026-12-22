@@ -1454,7 +1454,7 @@ export class ChatManager {
       return this.error(
         msg,
         profile.error === 'full_power_runtime'
-          ? (ceoFullPowerProblem(msg.agent.runtime) ?? profile.error)
+          ? (ceoFullPowerProblem(msg.agent.runtime, msg.agent.model) ?? profile.error)
           : profile.error,
       );
     const chosen = this.deps.adapters.get(msg.agent.runtime);

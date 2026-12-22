@@ -45,7 +45,7 @@ export function selectChatProfile(
   msg: {
     ceoMode?: 'owner' | 'order' | undefined;
     /** The agent's runtime (absent: Claude Code, as before). */
-    agent: { roleKey: string; runtime?: string };
+    agent: { roleKey: string; runtime?: string; model?: string };
     order?: CeoOrderSpec | undefined;
   },
   local: {
@@ -55,7 +55,7 @@ export function selectChatProfile(
   },
 ): ChatProfile {
   if (!msg.ceoMode || msg.agent.roleKey !== 'ceo') return { kind: 'restricted' };
-  if (ceoFullPowerProblem(msg.agent.runtime ?? 'claude-code'))
+  if (ceoFullPowerProblem(msg.agent.runtime ?? 'claude-code', msg.agent.model))
     return msg.ceoMode === 'order'
       ? { kind: 'refuse', error: 'full_power_runtime' }
       : { kind: 'degraded', degraded: CEO_DEGRADED_FULL_POWER_RUNTIME };

@@ -4,6 +4,7 @@ import {
   type AgentPermissions,
   CEO_EFFECTIVE_PERMISSIONS,
   canHireAgentInOrg,
+  ceoModelsOnAgentModel,
   canManageAgentInOrg,
   canWidenPermissions,
   checkPermissions,
@@ -23,6 +24,7 @@ import {
   RUNTIME_GUARANTEES,
   randomAvatarSeed,
   runtimeRoleProblem,
+  splitBackendModel,
   splitDirectModel,
   streamId,
   type UnsandboxedAck,
@@ -37,6 +39,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { loadCeo } from '../ceo/state.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { providersOf, type RuntimeReport } from '../sessions/offer.ts';
@@ -611,10 +614,39 @@ export async function patchAgent(
           actor: userActor(user.id),
           scope: agentScope(a),
         },
+        ...(await ceoModelsMove(tx, user.id, a, next)),
       ],
       { tx },
     );
   });
+}
+
+/**
+ * GWP-444: the CEO moved to another runtime, or onto another model family (a backend model): its settings' models follow, in
+ * the same transaction, so its wakes, reviews and chats run on the new runtime instead of a model it cannot run.
+ */
+async function ceoModelsMove(tx: Tx, userId: string, a: Row, next: AgentChanges): Promise<AppendInput[]> {
+  if (a.role_key !== 'ceo' || !next.model) return [];
+  const runtimeMoved = !!next.runtime && next.runtime !== a.runtime;
+  const familyMoved = splitBackendModel(next.model)?.backend !== splitBackendModel(a.model ?? '')?.backend;
+  if (!runtimeMoved && !familyMoved) return [];
+  const ceo = await loadCeo(tx, a.org_id);
+  if (!ceo || ceo.agentId !== a.id) return [];
+  return [
+    {
+      streamId: streamId.ceo(a.org_id),
+      event: {
+        type: 'CeoSettingsChanged',
+        payload: {
+          orgId: a.org_id,
+          settings: { ...ceo.settings, models: ceoModelsOnAgentModel(ceo.settings.models, next.model) },
+          by: userId,
+        },
+      },
+      actor: userActor(userId),
+      scope: orgScope(a.org_id),
+    },
+  ];
 }
 
 /**
