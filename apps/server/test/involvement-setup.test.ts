@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { NEW_ORG_INVOLVEMENT, streamId } from '@aom/shared';
+import {
+  type CeoPolicy,
+  type Involvement,
+  NEW_ORG_INVOLVEMENT,
+  planLevelChange,
+  setSwitch,
+  streamId,
+} from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { involvementChosenOnSave } from '../src/ceo/commands.ts';
 import { applyComputerInvolvementChoice, chooseFirstInvolvement } from '../src/ceo/involvement-setup.ts';
 import { ceoProvisionEvents } from '../src/ceo/provision.ts';
 import { loadCeo } from '../src/ceo/state.ts';
@@ -220,6 +228,90 @@ describe("an answer relayed by the Owner's computer (desktop app, terminal insta
     });
     expect(r.applied).toBe(false);
     expect((await stored()).chosen).toBe(false);
+  });
+});
+
+describe('a level chosen in Settings > Ada closes the setup question', () => {
+  const offer = async () =>
+    (await setupOffersFor(w.t.app.ctx.pool, w.workstationId)).orgs.find((o) => o.orgId === org);
+  const hubStep = async () =>
+    (await getSetupChecklist(w.t.app.ctx, w.owner.id, org, 'owner'))!.hub!.steps.find(
+      (s) => s.id === 'involvement',
+    );
+  const current = async () => (await ok<any>(owner('GET', '/api/ceo/policy'))).policy as CeoPolicy;
+
+  it('Hands-on picked in Settings after "Not now" is stored as chosen and no setup answer overwrites it', async () => {
+    await freshOrg();
+    const { policy, confirmDelegation } = planLevelChange(await current(), 'hands_on').apply([]);
+    await ok(
+      owner('PUT', '/api/ceo/policy', { policy, ...(confirmDelegation ? { confirmDelegation } : {}) }),
+    );
+    const inv = await stored();
+    expect(inv).toMatchObject({ level: 'hands_on', chosen: true });
+    const step = await hubStep();
+    expect(step?.state).toBe('done');
+    expect(step?.values.involvementLevel).toBe('hands_on');
+    expect((await offer())?.involvement).toEqual({ level: 'hands_on', ask: false });
+    const n = await versions();
+    const web = await ok<any>(owner('POST', '/api/ceo/involvement/first', { level: 'check_ins' }));
+    expect(web).toEqual({ applied: false, level: 'hands_on' });
+    const relayed = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
+      orgId: org,
+      level: 'check_ins',
+    });
+    expect(relayed).toEqual({ applied: false, level: 'hands_on' });
+    expect((await stored()).level).toBe('hands_on');
+    expect(await versions()).toBe(n);
+  });
+
+  it('one switch set by hand in Settings also closes the question and keeps the switch', async () => {
+    await freshOrg();
+    await ok(
+      owner('PUT', '/api/ceo/policy', {
+        policy: setSwitch(await current(), 'hiring', 'ada'),
+        confirmDelegation: true,
+      }),
+    );
+    const inv = await stored();
+    expect(inv).toMatchObject({ level: 'check_ins', chosen: true });
+    expect(inv.kinds.hiring).toBe('ada');
+    expect((await ok<any>(owner('POST', '/api/ceo/involvement/first', { level: 'hands_off' }))).applied).toBe(
+      false,
+    );
+    expect((await stored()).kinds.hiring).toBe('ada');
+  });
+
+  it('a save that leaves the involvement block as it is keeps the question open', async () => {
+    await freshOrg();
+    const p = await current();
+    await ok(owner('PUT', '/api/ceo/policy', { policy: { ...p, minConfidence: 0.8 } }));
+    expect((await stored()).chosen).toBe(false);
+    expect((await hubStep())?.state).toBe('todo');
+    expect((await offer())?.involvement).toEqual({ level: 'check_ins', ask: true });
+  });
+
+  it('a save never reopens a chosen level', async () => {
+    await freshOrg();
+    await ok(owner('POST', '/api/ceo/involvement/first', { level: 'hands_off' }));
+    const p = await current();
+    await ok(
+      owner('PUT', '/api/ceo/policy', {
+        policy: { ...p, involvement: { ...p.involvement!, chosen: false } },
+      }),
+    );
+    expect(await stored()).toMatchObject({ level: 'hands_off', chosen: true });
+  });
+
+  it('involvementChosenOnSave: only a changed level, kind or recommendations switch closes an open block', () => {
+    const open = { ...NEW_ORG_INVOLVEMENT, chosen: false } as Involvement;
+    expect(involvementChosenOnSave(undefined, open)).toBe(true);
+    expect(involvementChosenOnSave({ ...open, chosen: true }, open)).toBe(true);
+    expect(involvementChosenOnSave(open, open)).toBe(false);
+    expect(involvementChosenOnSave(open, { ...open, level: 'hands_off' })).toBe(true);
+    expect(
+      involvementChosenOnSave(open, { ...open, goWithRecommendations: !open.goWithRecommendations }),
+    ).toBe(true);
+    expect(involvementChosenOnSave(open, { ...open, kinds: { ...open.kinds, hiring: 'ada' } })).toBe(true);
   });
 });
 

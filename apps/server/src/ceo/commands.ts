@@ -9,6 +9,8 @@ import {
   clonePolicy,
   DEFAULT_CEO_POLICY,
   INVOLVEMENT_KIND_LABEL,
+  INVOLVEMENT_KINDS,
+  type Involvement,
   type InvolvementKind,
   involvementLoosening,
   isOrgManager,
@@ -159,6 +161,23 @@ export async function appendPolicyVersion(
   );
 }
 
+/**
+ * Whether the saved involvement block counts as answered. A new organization's block stays unanswered (`chosen: false`)
+ * until the Owner changes the level, a kind or "Go with your recommendations" (for example in Settings > Ada); that
+ * closes the setup question, so no later setup answer overwrites it. A save never reopens the question.
+ */
+export function involvementChosenOnSave(
+  stored: Involvement | undefined,
+  next: Pick<Involvement, 'level' | 'kinds' | 'goWithRecommendations'>,
+): boolean {
+  if (stored?.chosen !== false) return true;
+  return (
+    next.level !== stored.level ||
+    next.goWithRecommendations !== stored.goWithRecommendations ||
+    INVOLVEMENT_KINDS.some((k) => next.kinds[k] !== stored.kinds[k])
+  );
+}
+
 /** The owner saves the policy: a new version, validated; delegations need the explicit confirmation. */
 export async function updateCeoPolicy(
   ctx: Ctx,
@@ -178,9 +197,14 @@ export async function updateCeoPolicy(
         parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; '),
       );
     // A client that sends no involvement block keeps the stored one (it never silently drops the owner's level).
+    const sent = parsed.data.involvement;
     const next = {
       ...parsed.data,
-      ...(parsed.data.involvement || !ceo.policy.involvement ? {} : { involvement: ceo.policy.involvement }),
+      ...(sent
+        ? { involvement: { ...sent, chosen: involvementChosenOnSave(ceo.policy.involvement, sent) } }
+        : ceo.policy.involvement
+          ? { involvement: ceo.policy.involvement }
+          : {}),
       version: ceo.policyVersion + 1,
     };
     const loosened = involvementLoosening(ceo.policy, next);
