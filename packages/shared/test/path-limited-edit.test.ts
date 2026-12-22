@@ -71,10 +71,12 @@ describe('path-limited edit on every runtime', () => {
   });
 
   it('other roles keep their answers', () => {
+    expect(runtimeRoleProblem(OPENCODE_RUNTIME, { roleKey: 'devops', permissions: perms() })).toBeNull();
     for (const runtime of [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-      expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(
-        /approval ceiling, worktree protection, grant folders/,
-      );
+      if (runtime !== OPENCODE_RUNTIME)
+        expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(
+          /approval ceiling, worktree protection, grant folders/,
+        );
       expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
       expect(
         runtimeRoleProblem(runtime, {

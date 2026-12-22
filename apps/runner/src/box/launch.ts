@@ -282,8 +282,10 @@ export interface BoxPlanInput {
    * clone's protected git files), bound right after `aomReadPaths`; never one of the session's working directories.
    */
   plumbingReadPaths?: string[];
-  /** Claude Code's binary (its install is read-only in the box). */
+  /** The CLI's binary, Claude Code's or another runtime's (its install is read-only in the box). */
   claudeBin: string;
+  /** Another runtime's install folders beside its binary's (read-only), e.g. opencode's npm package. */
+  cliInstallDirs?: string[];
   /** Toolchain folders agents may read. */
   toolchainReadDirs: string[];
   /** The project's clones (read-only, secret files masked). */
@@ -321,6 +323,7 @@ export function boxSandbox(i: BoxPlanInput): HarnessLaunch['sandbox'] {
     ...i.aomReadPaths,
     ...(i.plumbingReadPaths ?? []),
     ...(claude ? [claude] : []),
+    ...(i.cliInstallDirs ?? []),
     ...(node && !node.startsWith('/usr/') ? [node] : []),
     ...i.toolchainReadDirs,
   ];

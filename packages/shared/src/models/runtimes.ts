@@ -135,7 +135,8 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     aomOnlyShell: true,
     browser: false,
     pathScopedWrites: true,
-    devopsBox: false,
+    // the runner launches opencode in its DevOps safety box (the inner box; the outer box needs the guard shell)
+    devopsBox: true,
   },
 };
 

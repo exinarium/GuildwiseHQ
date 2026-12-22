@@ -55,6 +55,14 @@ describe('DevOps guarantees', () => {
     }
   });
 
+  it('allows DevOps on opencode, whose sessions the runner starts in its safety box', () => {
+    expect(RUNTIME_GUARANTEES.opencode?.devopsBox).toBe(true);
+    expect(runtimeRoleProblem('opencode', { roleKey: 'devops', permissions: perms() })).toBeNull();
+    expect(runtimeRoleProblem('opencode', { roleKey: 'x', isDevops: true, permissions: perms() })).toBeNull();
+    // an opencode session outside the box is still refused, naming all three
+    expect(devopsUnboxedProblem('opencode')).toMatch(/approval ceiling, worktree protection, grant folders/);
+  });
+
   it('allows DevOps where the safety box runs, before the permission checks', () => {
     const fake = 'fake-boxed';
     (RUNTIME_GUARANTEES as Record<string, unknown>)[fake] = {
