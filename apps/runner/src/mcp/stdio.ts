@@ -18,7 +18,9 @@ export async function serveJsonRpcLines(
           const out = await handle(JSON.parse(line));
           if (out) write(`${JSON.stringify(out)}\n`);
         } catch {
-          write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } })}\n`);
+          write(
+            `${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } })}\n`,
+          );
         }
       })(),
     );

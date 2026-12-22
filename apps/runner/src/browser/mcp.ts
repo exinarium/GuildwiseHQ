@@ -23,7 +23,8 @@ export const BROWSER_OP_HELP: Record<BrowserOp, string> = {
   wait: '`wait`: wait for `text` to show, or else for `selector`.',
   screenshot:
     '`screenshot`: save a PNG under `$AOM_E2E_DIR/browser` and attach it to the card; `name`, `fullPage: true`, `attach: false` (do not attach).',
-  console: '`console`: console errors, page errors and failed requests since the last call; `all: true` for all of them.',
+  console:
+    '`console`: console errors, page errors and failed requests since the last call; `all: true` for all of them.',
   status: '`status`: whether the browser runs, the page and what the browser reaches.',
   close: '`close`: close the browser.',
 };

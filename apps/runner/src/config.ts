@@ -273,7 +273,43 @@ export const UploadScanConfigSchema = z.object({
 });
 export type UploadScanConfig = z.infer<typeof UploadScanConfigSchema>;
 
+/**
+ * The typed browser tool (docs/RUNNER.md "Runner browser tool", "Typed tool"): the runtimes, and optionally the models
+ * (an exact id, or a prefix ending in `*`), whose browser shifts get `aom browser` as a typed MCP tool as well. Off by
+ * default (no runtime listed).
+ */
+export const BrowserMcpConfigSchema = z.object({
+  runtimes: z.array(z.string().min(1)).default([]),
+  /** Empty: every model of a listed runtime. */
+  models: z.array(z.string().min(1)).default([]),
+});
+export type BrowserMcpConfig = z.infer<typeof BrowserMcpConfigSchema>;
+
+/** Whether `browserMcp` switches the typed browser tool on for this runtime and model. */
+export function browserMcpWanted(
+  cfg: BrowserMcpConfig | undefined,
+  runtime: string,
+  model: string | undefined,
+): boolean {
+  if (!cfg?.runtimes.includes(runtime)) return false;
+  if (cfg.models.length === 0) return true;
+  if (!model) return false;
+  return cfg.models.some((m) => (m.endsWith('*') ? model.startsWith(m.slice(0, -1)) : model === m));
+}
+
+/** The runner's start warnings: each runtime `browserMcp` lists whose adapter cannot serve the typed browser tool. */
+export function browserMcpIgnored(
+  cfg: BrowserMcpConfig | undefined,
+  adapters: ReadonlyMap<string, { readonly browserMcp?: true }>,
+): string[] {
+  return (cfg?.runtimes ?? [])
+    .filter((r) => adapters.get(r)?.browserMcp !== true)
+    .map((r) => `browserMcp: ${r} cannot serve the typed browser tool; ignored`);
+}
+
 export const RunnerConfigSchema = z.object({
+  /** The typed browser tool's switch (`BrowserMcpConfigSchema`); off by default. */
+  browserMcp: BrowserMcpConfigSchema.default({ runtimes: [], models: [] }),
   /**
    * quiet-approvals S6: the port bridge image for test services, pinned by its digest (`name@sha256:...`). Absent: test
    * services from a recipe are not started on this computer.

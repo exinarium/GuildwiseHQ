@@ -190,6 +190,11 @@ export interface ShiftStartInput {
   /** quiet-approvals S7: paths inside the box's writable folder that stay read-only (a scratch clone's git config and hooks). */
   boxReadOnly?: string[];
   /**
+   * Serve the typed browser tool (`mcp__aom_browser__browser`, docs/RUNNER.md "Typed tool") in this shift. Set by the
+   * supervisor only for a browser shift whose `aom browser` is available, on an adapter with `browserMcp`, when switched on.
+   */
+  browserMcp?: true;
+  /**
    * runner-bare-bin (S7): where the model proxy's ledger sends the boxed session's audit entries (each Bash call the model
    * requested, and the box's claim that it saw a result). The supervisor records and reports them, never through the box.
    */
@@ -417,6 +422,8 @@ export interface RuntimeAdapter {
    * (the direct-model runtime), so its instructions are rendered for tools and passed with `startChat` (`instructions`).
    */
   readonly instructionStyle?: 'cli' | 'tools';
+  /** The adapter can serve the typed browser tool (`ShiftStartInput.browserMcp`). Absent: it cannot. */
+  readonly browserMcp?: true;
   /** Probed at start and every 10 min. */
   capabilities(): Promise<RuntimeCapabilities>;
   /**

@@ -11,11 +11,10 @@ export const BROWSER_USAGE =
 /** Seconds: a longer timeout is cut to this, not refused. */
 export const BROWSER_MAX_TIMEOUT_S = 60;
 
-export type BrowserCallParams =
-  | { ok: true; params: Record<string, unknown> }
-  | { ok: false; error: string };
+export type BrowserCallParams = { ok: true; params: Record<string, unknown> } | { ok: false; error: string };
 
-const isOp = (v: unknown): v is BrowserOp => typeof v === 'string' && (BROWSER_OPS as readonly string[]).includes(v);
+const isOp = (v: unknown): v is BrowserOp =>
+  typeof v === 'string' && (BROWSER_OPS as readonly string[]).includes(v);
 const nonEmpty = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -30,7 +29,8 @@ export function browserCallParams(raw: Record<string, unknown>): BrowserCallPara
   if (!isOp(op)) return usage;
   const params: Record<string, unknown> = { op };
   if (raw.timeout !== undefined) {
-    const n = typeof raw.timeout === 'number' || typeof raw.timeout === 'string' ? Number(raw.timeout) : Number.NaN;
+    const n =
+      typeof raw.timeout === 'number' || typeof raw.timeout === 'string' ? Number(raw.timeout) : Number.NaN;
     if (!Number.isFinite(n) || n <= 0) return usage;
     params.timeout = Math.min(n, BROWSER_MAX_TIMEOUT_S);
   }

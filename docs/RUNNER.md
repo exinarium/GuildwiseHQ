@@ -597,6 +597,11 @@ guildwise-runner doctor             # checks node, git, claude, docker, yt-dlp, 
 - **enabled** (default `false`): turn on for testing
 - **capabilities** (optional array): limit advertised roles (e.g., `["builder"]`)
 
+**browserMcp** (default `{ "runtimes": [], "models": [] }`, off): the runtimes, and optionally the models (an exact id, or a
+prefix ending in `*`; empty: every model), whose browser shifts also get the runner's browser as a typed tool. Only Claude
+Code can serve it for now; another runtime listed here is ignored with a warning at runner start. Read at every shift start.
+See "Runner browser tool (`aom browser`)", "Typed tool".
+
 #### External integrations
 
 **Jira** (posting approved updates, and downloading ticket attachments for agents; optional). Set it up with
@@ -3441,6 +3446,34 @@ Which sandbox hosts the browser, per runtime:
 
 `RuntimeGuarantees.shellBrowser` records the last column; it is informational and never refuses a role.
 
+#### Typed tool (MCP facade)
+
+For models that work better with a typed tool than with a shell command, the same browser can also be offered as one MCP
+tool, `browser` (`mcp__aom_browser__browser`). It is one tool with a typed `op` (one of the actions above) and the action's
+fields (`url`, `selector`, `value`, `text`, `key`, `name`, `fullPage`, `attach`, `asText`, `all`, `timeout`). Its input
+schema is generated from the browser RPC's own types (`BROWSER_OPS` / `BrowserParamsSchema` in `browser/rpc.ts`), so a new
+action or field appears in the tool without a second list.
+
+- **Same scope, results and refusals as `aom browser`.** Every call goes through the same checks as the command
+  (`browser/params.ts`, `browserCallParams`: an unknown action, a missing argument or a bad timeout is refused with the
+  same usage text; a timeout above 60 s is cut to 60) and then the same `browser` IPC request with the shift's token, to
+  the same `BrowserService` and `browserRpc`. The URL scope, the screenshot folder and cap, the card attachment and the
+  redaction are theirs. A refusal is an MCP tool error whose text is what `aom browser` prints after `aom browser: `.
+- **How it runs.** The tool is served by the runner's own `aom browser-mcp` (a hidden verb, not for the model), a stdio MCP
+  server that Claude Code starts from the session's `mcp.json` like the guard hooks: `cd <config dir>`, the path of the
+  session's 0600 env file (`AOM_SHIFT_ENV_FILE`), never the token itself. It reads no file, logs no argument and takes no
+  path or command from its input.
+- **When it is offered.** Only when all hold: the shift is a browser shift and `aom browser` is available in it (so on
+  macOS exactly when `aom browser` is); the runtime's adapter can serve it (only Claude Code for now); and the runner config
+  `browserMcp` lists the runtime (and the model, when `models` is not empty). Switch it on with
+  `"browserMcp": { "runtimes": ["claude-code"], "models": [] }` in `config.json`; it applies from the next shift. The
+  shift's instructions then name the tool in the "Browser" section. Off (the default), nothing changes for any shift.
+- **What it adds.** One entry `aom_browser` in the session's `mcp.json` and one allow rule `mcp__aom_browser__browser`.
+  It is not a plugin server: it needs no project grant or role `mcp:` permission, changes no grant, and is not in the MCP
+  report. The sandbox's file and network rules and the deny rules are unchanged.
+- **Progress.** A call shows in the shift's progress like any tool call (`mcp__aom_browser__browser` with its input), and
+  the card's "External tools used" lists `aom_browser`.
+
 ### Browser roles (testers) and Unix sockets
 
 Playwright/Chromium needs `socket(AF_UNIX)` (Chromium's profile singleton fails with `process_singleton_posix.cc:297
@@ -3714,6 +3747,9 @@ connectors are not covered yet; `discoverPluginMcpServers` is the one source to 
 refused). (3) The hired agent has the permission `mcp:<name>`: from a custom role (role builder, "What it may do") or, for any agent including built-in roles, switched on by the org Owner on the agent's card (Agents page, "External tools (MCP)"; `PATCH /api/agents/:id`, Owner only for additions). The runner gates on the hired agent's effective `allowedTools`. `mcp:*` does not exist
 (the role validator only accepts `mcp:` plus a name of letters, digits, `_`, `.` and `-`), so a role names each server.
 The DevOps engineer, question shifts and BA tasks never get plugin servers; the DevOps chat and shifts behave as before.
+The runner's own typed browser tool (`aom_browser`, see "Runner browser tool", "Typed tool") is not a plugin server and
+none of these keys applies to it: it is the runner's `aom` with fixed arguments, started by Claude Code like the guard hooks,
+it reads only the session env file and talks only to the runner's IPC, and the sandbox's file and network rules are unchanged.
 
 **Discovery** (`src/mcp/plugins.ts`, the way Claude Code does it; files are read, nothing is executed):
 

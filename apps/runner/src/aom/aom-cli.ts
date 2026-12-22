@@ -1953,7 +1953,11 @@ const VERBS: Record<string, Verb> = {
   /** The typed browser tool: a stdio MCP server over the same calls as `aom browser` (see browser/mcp.ts). Not for the model to call. */
   'browser-mcp': async (ctx) => {
     const server = browserMcpServer(ctx);
-    await serveJsonRpcLines(process.stdin, (l) => ctx.io.out(l), (m) => server.handle(m));
+    await serveJsonRpcLines(
+      process.stdin,
+      (l) => ctx.io.out(l),
+      (m) => server.handle(m),
+    );
     return 0;
   },
   // `aom doc file --file <path> --title "<t>" [--tags a,b] [--card <REF>]`: any stage; waits for the owner's approval.

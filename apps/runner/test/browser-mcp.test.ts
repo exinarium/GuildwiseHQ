@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseMcpToolName } from '@aom/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ClaudeStreamParser } from '../src/adapters/claude-stream-parser.ts';
 import { type AomContext, browserMcpServer, runAom } from '../src/aom/aom-cli.ts';
 import {
   BROWSER_MCP_TOOL,
@@ -123,7 +124,15 @@ async function world() {
     const code = await runAom(['browser', ...argv], c);
     return code === 0
       ? { ok: true, text: mask(out.join('').replace(/\n$/, '')) }
-      : { ok: false, text: mask(err.join('').replace(/^aom browser: /, '').replace(/\n$/, '')) };
+      : {
+          ok: false,
+          text: mask(
+            err
+              .join('')
+              .replace(/^aom browser: /, '')
+              .replace(/\n$/, ''),
+          ),
+        };
   };
   let id = 0;
   /** The typed tool, the way Claude Code calls it. */
@@ -143,7 +152,10 @@ async function world() {
 const SAME: Record<BrowserOp, { argv: string[]; args: Record<string, unknown> }> = {
   open: { argv: ['open', 'http://127.0.0.1:5173/'], args: { op: 'open', url: 'http://127.0.0.1:5173/' } },
   snapshot: { argv: ['snapshot', '--text'], args: { op: 'snapshot', asText: true } },
-  click: { argv: ['click', 'role=button[name="Save"]'], args: { op: 'click', selector: 'role=button[name="Save"]' } },
+  click: {
+    argv: ['click', 'role=button[name="Save"]'],
+    args: { op: 'click', selector: 'role=button[name="Save"]' },
+  },
   fill: { argv: ['fill', '#email', 'a@b.c'], args: { op: 'fill', selector: '#email', value: 'a@b.c' } },
   type: { argv: ['type', '#q', 'hi', 'there'], args: { op: 'type', selector: '#q', text: 'hi there' } },
   press: { argv: ['press', 'Enter'], args: { op: 'press', key: 'Enter' } },
@@ -223,7 +235,9 @@ describe('typed browser tool: schema from the rpc types', () => {
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/list',
-    })) as { result: { tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> } };
+    })) as {
+      result: { tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> };
+    };
     expect(r.result.tools).toHaveLength(1);
     const [t] = r.result.tools;
     expect(t?.name).toBe('browser');
@@ -252,6 +266,27 @@ describe('typed browser tool: schema from the rpc types', () => {
     expect(BROWSER_MCP_TOOL).toBe('mcp__aom_browser__browser');
     expect(parseMcpToolName(BROWSER_MCP_TOOL)).toMatchObject({ server: 'aom_browser', tool: 'browser' });
   });
+
+  it('a call shows in the shift progress as a tool call with its input', () => {
+    const events = new ClaudeStreamParser().parseLine(
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 't1',
+              name: BROWSER_MCP_TOOL,
+              input: { op: 'open', url: 'http://127.0.0.1:5173/' },
+            },
+          ],
+        },
+      }),
+    );
+    const tool = events.find((e) => e.kind === 'tool') as { name: string; summary?: string } | undefined;
+    expect(tool?.name).toBe(BROWSER_MCP_TOOL);
+    expect(tool?.summary).toContain('http://127.0.0.1:5173/');
+  });
 });
 
 describe('typed browser tool: the MCP protocol', () => {
@@ -264,7 +299,12 @@ describe('typed browser tool: the MCP protocol', () => {
   it('answers initialize, ping, unknown tools and methods; ignores notifications', async () => {
     const s = server();
     expect(
-      await s.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+      await s.handle({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18' },
+      }),
     ).toEqual({
       jsonrpc: '2.0',
       id: 1,
@@ -274,7 +314,11 @@ describe('typed browser tool: the MCP protocol', () => {
         serverInfo: { name: 'aom_browser', version: '1' },
       },
     });
-    expect(await s.handle({ jsonrpc: '2.0', id: 2, method: 'ping' })).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
+    expect(await s.handle({ jsonrpc: '2.0', id: 2, method: 'ping' })).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      result: {},
+    });
     expect(await s.handle({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeUndefined();
     expect(
       await s.handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ask', arguments: {} } }),
@@ -291,7 +335,11 @@ describe('typed browser tool: the MCP protocol', () => {
       yield '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"browser","arguments":{"op":"status"}}}\n{"jsonrpc":"2.0","id":2,';
       yield '"method":"tools/call","params":{"name":"browser","arguments":{"op":"x"}}}\nnot json\n';
     }
-    await serveJsonRpcLines(input(), (l) => lines.push(l), (m) => s.handle(m));
+    await serveJsonRpcLines(
+      input(),
+      (l) => lines.push(l),
+      (m) => s.handle(m),
+    );
     const replies = lines.map((l) => JSON.parse(l));
     expect(replies).toContainEqual({
       jsonrpc: '2.0',
@@ -303,6 +351,10 @@ describe('typed browser tool: the MCP protocol', () => {
       id: 2,
       result: { content: [{ type: 'text', text: 'usage: x' }], isError: true },
     });
-    expect(replies).toContainEqual({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } });
+    expect(replies).toContainEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32700, message: 'parse error' },
+    });
   });
 });
