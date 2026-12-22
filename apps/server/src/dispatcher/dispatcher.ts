@@ -251,7 +251,7 @@ export class Dispatcher {
       // An expired login (Claude Code `/login`) or a hit model usage limit (backlog #73) pauses an account; the
       // workstation is offered work while any account of the runtime is usable (which account a card runs on is
       // decided per card: docs/design/claude-accounts.md).
-      if (!rt || !runtimeUsable(a.runtimes, a.runtime, now)) continue;
+      if (!rt || !runtimeUsable(a.runtimes, a.runtime, now, a.model)) continue;
       out.push({ row: a, caps: rt.capabilities, active: Number(a.active), capped });
     }
     return out;

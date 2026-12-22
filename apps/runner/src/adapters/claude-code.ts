@@ -841,9 +841,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * `claude` is spawned, with a clear reason, instead of Claude's own "Not logged in · Please run /login".
    */
   assertClaudeSignIn(bk: unknown, account: ClaudeAccount): void {
-    if (bk || !account.main || this.host.auth?.state !== 'none') return;
-    const cfg = this.live;
-    if ((cfg.authMode === 'api_key' && cfg.apiKey) || (cfg.authMode === 'oauth' && cfg.oauthToken)) return;
+    // positive evidence only: a configured token or key, one in the environment, an apiKeyHelper or the machine login
+    if (bk || !account.main || account.mainHoldsCredential()) return;
     throw new Error(
       'claude_not_signed_in: this workstation has no Claude sign-in; sign in, or turn on "Run every agent on this workstation on one backend and model" under Workstations',
     );

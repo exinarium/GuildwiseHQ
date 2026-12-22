@@ -119,7 +119,7 @@ export async function ceoReachable(db: Queryable, orgId: string, now: Date): Pro
     (x) => x.id === a.runtime,
   );
   // The CEO always runs on the workstation's main Claude account.
-  if (!rt || !mainUsable(a.runtimes, a.runtime, now))
+  if (!rt || !mainUsable(a.runtimes, a.runtime, now, a.model))
     return {
       ok: false,
       reason: `the ${a.runtime} runtime on ${a.ws_name} is not available (sign-in?)`,

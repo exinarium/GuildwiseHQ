@@ -42,6 +42,20 @@ export function routeReachable(r: ModelRoute, ctx: WorkstationRouteContext, now:
   );
 }
 
+/**
+ * The explicit part of a chat turn's model (GWP-462, design D3.1): a message or thread choice is explicit and beats the
+ * workstation's switch when this workstation can run it; a turn on the default choice (`fallback`: the agent's own model or
+ * the CEO's chat default) is not, so it follows the switch. Effort aside.
+ */
+export function chatExplicit<C extends { runtime: string; model: string }>(
+  chosen: C,
+  fallback: { runtime?: unknown; model?: unknown },
+  threadChoice?: unknown,
+): C | null {
+  if (threadChoice) return chosen;
+  return chosen.runtime === fallback.runtime && chosen.model === fallback.model ? null : chosen;
+}
+
 /** The final route of a start: own route, an explicit (card or chat) choice, and the workstation switch. */
 export function routeFor(
   own: ModelRoute,

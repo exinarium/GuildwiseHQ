@@ -31,7 +31,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { agentSpecFor } from '../runner-gateway/brief.ts';
 import { providersOf, type RuntimeReport, runtimeProblem } from '../sessions/offer.ts';
-import { routeFor, workstationRouteContext } from '../workstations/model-route.ts';
+import { chatExplicit, routeFor, workstationRouteContext } from '../workstations/model-route.ts';
 
 /** A CEO conversation is one long session (docs section 5.3): it rotates after this long or this much context. */
 export const CEO_SESSION_MAX_MS = 24 * 3_600_000;
@@ -344,7 +344,13 @@ export async function buildChatStart(
   // this workstation can run it, else the switch's backend; a session of another runtime is then never resumed.
   const chosen = turn.model as ModelChoice;
   const routeCtx = { ...(await workstationRouteContext(ctx.pool, ws.id)), orgId: turn.org_id as string };
-  const routed = routeCtx.override ? routeFor(chosen, chosen, routeCtx, ctx.clock.now()) : null;
+  // Only a message or thread choice is explicit (it beats the switch when reachable); the default choice follows the switch.
+  const explicit = chatExplicit(
+    chosen,
+    defaultChoiceOf(agent, ceo.settings.models.chat),
+    threadOverride(thread),
+  );
+  const routed = routeCtx.override ? routeFor(chosen, explicit, routeCtx, ctx.clock.now()) : null;
   const model: ModelChoice = routed
     ? ({
         runtime: routed.runtime,
@@ -376,7 +382,8 @@ export async function buildChatStart(
         handover: await handoverSummary(ctx, turn.org_id, turn.thread_id),
       })
     : undefined;
-  const spec = await agentSpecFor(ctx, agent);
+  // the route was decided above: the switch's mark is set only when the switch decided it
+  const { workstationOverride: _ws, ...spec } = await agentSpecFor(ctx, agent);
   const agentSpec: AgentRuntimeSpec = {
     ...spec,
     runtime: model.runtime,

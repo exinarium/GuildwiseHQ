@@ -184,7 +184,7 @@ export async function devopsPass(
     // DevOps always runs on the workstation's main account (docs/design/claude-accounts.md D2).
     // The workstation's switch (GWP-462) decides the runtime whose main account must be usable.
     const eff = effectiveAgentRow(r as typeof r & { runtime: string; model: string });
-    if (!mainUsable(eff.runtimes, eff.runtime, ctx.clock.now())) continue;
+    if (!mainUsable(eff.runtimes, eff.runtime, ctx.clock.now(), eff.model)) continue;
     const conn = ctx.services.runners.get(r.workstation_id);
     if (!conn || !conn.reconciled) continue;
     // Every app repository on the workstation is worked as its app; a runner that cannot honour that gets no DevOps

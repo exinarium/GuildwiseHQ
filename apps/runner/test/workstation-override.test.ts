@@ -1,5 +1,7 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ClaudeAuthMonitor } from '../src/adapters/claude-auth.ts';
+import { ClaudeAccountRegistry } from '../src/adapters/claude-accounts.ts';
 import { backendRoleProblem } from '../src/adapters/claude-backend.ts';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
@@ -38,26 +40,113 @@ describe('backendRoleProblem with the workstation switch', () => {
 });
 
 describe('Claude sign-in guard', () => {
-  const adapterWith = (state: 'ok' | 'none', cfg: Record<string, unknown> = {}) => {
-    const auth = new ClaudeAuthMonitor();
-    if (state === 'none') auth.markNone();
+  // A real main account: no monitor is forced; what the home folder and the configuration hold decides.
+  const adapterWith = (cfg: Record<string, unknown> = {}, prep?: (home: string) => void) => {
     const root = tmp();
-    return new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse(cfg), runnerPaths(root), {
-      auth,
-      home: root,
+    const home = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    prep?.(home);
+    const accounts = new ClaudeAccountRegistry({
+      home,
+      accounts: () => [],
+      mainCredential: () => ClaudeRuntimeConfigSchema.parse(cfg) as never,
+      env: {},
+      platform: 'linux',
     });
+    const adapter = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse(cfg), runnerPaths(root), {
+      home,
+      accounts,
+    });
+    return { adapter, main: accounts.main };
   };
-  const main = { main: true } as never;
+  const signIn = (home: string) => {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(
+      join(home, '.claude', '.credentials.json'),
+      JSON.stringify({ claudeAiOauth: { accessToken: 'x', expiresAt: Date.now() + 3_600_000 } }),
+    );
+  };
 
-  it('refuses a plain Claude model with no sign-in, before claude is spawned', () => {
-    expect(() => adapterWith('none').assertClaudeSignIn(undefined, main)).toThrow(/^claude_not_signed_in:/);
+  it('refuses a plain Claude model on a workstation never signed in to Claude, before claude is spawned', () => {
+    const { adapter, main } = adapterWith();
+    expect(main.auth.state).toBe('ok');
+    expect(() => adapter.assertClaudeSignIn(undefined, main)).toThrow(/^claude_not_signed_in:/);
   });
 
-  it('lets a backend session, a signed-in workstation or an API key through', () => {
-    expect(() => adapterWith('none').assertClaudeSignIn({}, main)).not.toThrow();
-    expect(() => adapterWith('ok').assertClaudeSignIn(undefined, main)).not.toThrow();
-    expect(() =>
-      adapterWith('none', { authMode: 'api_key', apiKey: 'sk-test' }).assertClaudeSignIn(undefined, main),
-    ).not.toThrow();
+  it('lets a backend session through', () => {
+    const { adapter, main } = adapterWith();
+    expect(() => adapter.assertClaudeSignIn({}, main)).not.toThrow();
+  });
+
+  it('lets a machine login, an API key, a token or an apiKeyHelper through', () => {
+    for (const { cfg, prep } of [
+      { cfg: {}, prep: signIn },
+      { cfg: { authMode: 'api_key', apiKey: 'sk-test' }, prep: undefined },
+      { cfg: { authMode: 'oauth', oauthToken: 'tok' }, prep: undefined },
+      {
+        cfg: {},
+        prep: (home: string) => {
+          mkdirSync(join(home, '.claude'), { recursive: true });
+          writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo k' }));
+        },
+      },
+    ]) {
+      const { adapter, main } = adapterWith(cfg, prep);
+      expect(() => adapter.assertClaudeSignIn(undefined, main)).not.toThrow();
+    }
+  });
+});
+
+describe('main account sign-in presence', () => {
+  const registry = (home: string, opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {}) =>
+    new ClaudeAccountRegistry({
+      home,
+      accounts: () => [],
+      mainCredential: () => ({ authMode: 'default' }),
+      env: opts.env ?? {},
+      platform: opts.platform ?? 'linux',
+    });
+
+  it('a workstation never signed in reports main as none, not a trusted ok', () => {
+    const reg = registry(tmp());
+    expect(reg.main.info().login).toBe('ok');
+    expect(reg.refreshMainPresence()).toBe(true);
+    expect(reg.main.info().login).toBe('none');
+    expect(reg.anyUsable()).toBe(false);
+    // unchanged on the next look
+    expect(reg.refreshMainPresence()).toBe(false);
+  });
+
+  it('a sign-in made later marks main ok again', () => {
+    const home = tmp();
+    const reg = registry(home);
+    reg.refreshMainPresence();
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: {} }));
+    expect(reg.refreshMainPresence()).toBe(true);
+    expect(reg.main.auth.state).toBe('ok');
+  });
+
+  it('a token in the environment counts as a sign-in', () => {
+    const reg = registry(tmp(), { env: { CLAUDE_CODE_OAUTH_TOKEN: 'x' } });
+    expect(reg.refreshMainPresence()).toBe(false);
+    expect(reg.main.auth.state).toBe('ok');
+  });
+
+  it('an expired login is left to the probes', () => {
+    const home = tmp();
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: {} }));
+    const reg = registry(home);
+    reg.main.auth.markExpired();
+    expect(reg.refreshMainPresence()).toBe(false);
+    expect(reg.main.auth.state).toBe('expired');
+  });
+
+  it('macOS: the keychain login is seen through the signed-in profile', () => {
+    const home = tmp();
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'a@b.c' } }));
+    expect(registry(home, { platform: 'darwin' }).main.mainHoldsCredential()).toBe(true);
+    expect(registry(tmp(), { platform: 'darwin' }).main.mainHoldsCredential()).toBe(false);
   });
 });

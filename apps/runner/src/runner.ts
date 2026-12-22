@@ -2417,6 +2417,8 @@ export class Runner {
     // Office work only: no run environments, Docker, post-merge checkouts, vault clones, CI services, repository rescans
     // or git sign-in markers (the computer has no git, no files and no shell for agents).
     if (!this.office) await this.startCodeWork();
+    // a workstation with no Claude sign-in at all reports main as not signed in, never as a trusted `ok`
+    if (!this.office && !realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
     this.client.start();
     this.approvals.start();
     this.sync.start(this.opts.syncIntervalMs);
@@ -3058,6 +3060,8 @@ export class Runner {
   private async probeAccountLogins(): Promise<void> {
     const a = this.adapters.get('claude-code');
     if (!(a instanceof ClaudeCodeAdapter)) return;
+    // main signed in or out (a credentials file, a token or an apiKeyHelper came or went): reported with the next runtimes report
+    if (!realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
     for (const account of this.claudeAccounts.poll()) {
       this.lastAuthProbe.set(account.key, Date.now());
       await a.probeLogin(account.key);

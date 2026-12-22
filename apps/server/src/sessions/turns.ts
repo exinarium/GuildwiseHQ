@@ -52,6 +52,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { assertProviderCapRoom, providerCapProblem } from '../provider-keys/caps.ts';
 import { threadMessageById } from '../queries/threads.ts';
 import { agentSpecFor } from '../runner-gateway/brief.ts';
+import { chatExplicit } from '../workstations/model-route.ts';
 import { assertSessionMayQueue } from './cost.ts';
 import { delegationSpecFor } from './delegate-grants.ts';
 import { runtimeProblem, runtimeReports } from './offer.ts';
@@ -654,13 +655,17 @@ export class SessionTurns {
         turn.agent_id,
       ]);
       if (!agent) return null;
-      // The turn's choice, unless the workstation's switch is on and this workstation cannot run it (GWP-462).
-      const own = {
+      // GWP-462: a turn on the agent's own model follows the workstation's switch; only a model picked for this turn is an
+      // explicit choice, which beats the switch when this workstation can run it. Switched off, the turn runs on its choice.
+      const route = {
         runtime: choice.runtime,
         model: choice.model,
         ...(choice.effort ? { effort: choice.effort } : {}),
       };
-      spec = await agentSpecFor(ctx, agent, { own, explicit: own });
+      spec = await agentSpecFor(ctx, agent, {
+        own: route,
+        explicit: chatExplicit(route, { runtime: agent.runtime, model: agent.model }),
+      });
       skills = spec.skills;
     } else {
       const persona = !isAdHocPersona(turn.persona_key ?? '')
