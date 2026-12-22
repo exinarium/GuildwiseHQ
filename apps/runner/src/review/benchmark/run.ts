@@ -5,7 +5,6 @@ import { PR_REVIEW_TIMEOUT_MS, PrReviewRunPayloadSchema, type PrReviewRunResult 
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { ForgeEnv } from '../../forge/types.ts';
-import type { IpcServer } from '../../ipc/server.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { PrReviewCommands } from '../pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
@@ -389,7 +388,7 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
   const checkoutRoot = createCheckoutRoot(opts.paths.root);
   const onExit = () => removeCheckoutRoot(opts.paths.root, checkoutRoot);
   process.once('exit', onExit);
-  let ipc: IpcServer | undefined;
+  let ipc: Awaited<ReturnType<typeof startCardIpc>> | undefined;
   const samples: SampleRecord[] = [];
   try {
     ipc = await startCardIpc();
