@@ -235,7 +235,8 @@ describe('the role check of DevOps on a backend (runner)', () => {
       expect(p).toBe(claudeBackendRoleProblem(model, devops));
       expect(p).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders/);
     }
-    expect(backendRoleProblem({ model: 'gateway:m', roleKey: 'ceo' })).toMatch(/own Claude login/);
+    // the CEO runs on every backend (its restricted profile); the shared rule refuses it nowhere on Claude Code
+    expect(backendRoleProblem({ model: 'gateway:m', roleKey: 'ceo' })).toBeNull();
   });
 
   it('refuses an unboxed DevOps session on a backend model, naming the three guarantees', () => {

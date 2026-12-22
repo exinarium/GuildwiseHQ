@@ -49,6 +49,8 @@ export default defineConfig([
   {
     ...shared,
     entry: { 'aom-runner': 'src/cli.ts', 'mock-agent': 'src/adapters/mock-agent.ts' },
+    // the runner inlines src/aom/aom-cli.ts (the direct-model `aom` tool): its entry block must never run here
+    define: { ...shared.define, __AOM_CLI_ENTRY__: 'false' },
     clean: true,
     noExternal: ['@aom/shared'],
     // The project graph indexer's tree-sitter runtime and grammars (WASM) ship next to the bundle, with their licences;
