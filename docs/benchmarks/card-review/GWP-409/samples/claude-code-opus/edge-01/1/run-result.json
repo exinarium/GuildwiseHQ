@@ -1,0 +1,161 @@
+{
+  "outcome": "completed",
+  "headSha": "28c9e4603903b915be46cd60efa7a9af17350c16",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 36683,
+  "summary": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and never hands out the remainder. splitEvenly(money(1000,'EUR'), 3) returns [333,333,333] = 999, but it must return [334,333,333]. Fix: give the leftover cents one each to the first payers. allocate(total.cents, Array(ways).fill(1)) already does this for positive totals; map the result back to money(c, total.currency). Also handle negative totals (today -100 split 3 ways gives -34 x3 = -102) or refuse them explicitly. Tests in test/money.test.ts:22-26 use only evenly divisible amounts, so they pass with the bug. Add 1000/3 -> [334,333,333], 1/3 -> [1,0,0], and a check that sum(shares) equals the total. The currency and ways<1 checks are fine.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 31,
+      "severity": "high",
+      "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and never hands out the remainder.",
+      "body": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and never hands out the remainder. splitEvenly(money(1000,'EUR'), 3) returns [333,333,333] = 999, but it must return [334,333,333]. Fix: give the leftover cents one each to the first payers. allocate(total.cents, Array(ways).fill(1)) already does this for positive totals; map the result back to money(c, total.currency). Also handle negative totals (today -100 split 3 ways gives -34 x3 = -102) or refuse them explicitly. Tests in test/money.test.ts:22-26 use only evenly divisible amounts, so they pass with the bug. Add 1000/3 -> [334,333,333], 1/3 -> [1,0,0], and a check that sum(shares) equals the total. The currency and ways<1 checks are fine.",
+      "anchored": false
+    },
+    {
+      "path": "test/money.test.ts",
+      "line": 22,
+      "severity": "high",
+      "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and never hands out the remainder.",
+      "body": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and never hands out the remainder. splitEvenly(money(1000,'EUR'), 3) returns [333,333,333] = 999, but it must return [334,333,333]. Fix: give the leftover cents one each to the first payers. allocate(total.cents, Array(ways).fill(1)) already does this for positive totals; map the result back to money(c, total.currency). Also handle negative totals (today -100 split 3 ways gives -34 x3 = -102) or refuse them explicitly. Tests in test/money.test.ts:22-26 use only evenly divisible amounts, so they pass with the bug. Add 1000/3 -> [334,333,333], 1/3 -> [1,0,0], and a check that sum(shares) equals the total. The currency and ways<1 checks are fine.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor",
+      "body": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent more",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 29,
+      "severity": "high",
+      "title": "Add a helper that splits an amount into a number of equal shares so the till can charge each payer their part.: splitEve",
+      "body": "Add a helper that splits an amount into a number of equal shares so the till can charge each payer their part.: splitEvenly exists in src/money/money.ts:29, but it drops the remainder, so the till would charge less than the bill whenever the amount does not divide evenly.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor",
+      "body": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent more: Every share is Math.floor(total.cents / ways) and the remainder is never handed out: 1000 cents split 3 ways gives [333,333,333] = 999, but it should be [334,333,333]. Negative totals are also off (-100 split 3 ways gives -34 x3 = -102). No test covers a non-divisible amount.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "The change adds one function, `splitEvenly`, in `src/money/money.ts`.",
+      "body": "- The change adds one function, `splitEvenly`, in `src/money/money.ts`. Nothing in `src/` calls it yet; grep finds it only in its own test.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": null,
+      "severity": "low",
+      "title": "No existing function changed, so `allocate`, `sum`, `multiply` and `invoice.ts` are not affected.",
+      "body": "- No existing function changed, so `allocate`, `sum`, `multiply` and `invoice.ts` are not affected.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Once the till uses it, the impact is money: payers are undercharged and the shop loses up to `ways - 1` cents per split ",
+      "body": "- Once the till uses it, the impact is money: payers are undercharged and the shop loses up to `ways - 1` cents per split bill.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Remainder lost (certain, medium impact).** `splitEvenly(money(1000,'EUR'), 3)` returns `[333,333,333]`, which adds up ",
+      "body": "1. **Remainder lost (certain, medium impact).** `splitEvenly(money(1000,'EUR'), 3)` returns `[333,333,333]`, which adds up to 999 instead of 1000. The card asks for `[334,333,333]`. Any bill that does not divide evenly is undercharged.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Negative totals (only if refunds are split, low/medium impact).** `Math.floor(-100/3) = -34`, so three shares add up t",
+      "body": "2. **Negative totals (only if refunds are split, low/medium impact).** `Math.floor(-100/3) = -34`, so three shares add up to -102, which is more than the total. The card says the shares \"always add up exactly to the total\".",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Huge `ways` (unlikely, low impact).** `Array.from` with a very large integer could allocate a lot of memory.",
+      "body": "3. **Huge `ways` (unlikely, low impact).** `Array.from` with a very large integer could allocate a lot of memory. There is no upper bound, but this is out of scope.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 32,
+      "severity": "low",
+      "title": "Every share has the total's currency (money.ts:32).",
+      "body": "- Every share has the total's currency (money.ts:32).",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 30,
+      "severity": "low",
+      "title": "`ways < 1`, `ways` not an integer and NaN all throw a RangeError (money.ts:30).",
+      "body": "- `ways < 1`, `ways` not an integer and NaN all throw a RangeError (money.ts:30).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The tests only use amounts that divide evenly (900/3, 450/1), so they would pass with the bug in place.",
+      "body": "- The tests only use amounts that divide evenly (900/3, 450/1), so they would pass with the bug in place. Nothing tests the remainder.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The builder's evidence shows 39/39 tests passing.",
+      "body": "- The builder's evidence shows 39/39 tests passing. I read it and did not rerun the tests.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "How the till will call this (there is no caller yet).",
+      "body": "- How the till will call this (there is no caller yet).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Hand out the remainder one cent at a time to the first payers.",
+      "body": "- Hand out the remainder one cent at a time to the first payers. Reuse `allocate(total.cents, Array(ways).fill(1))`, which already does this for positive totals, or compute `base = Math.trunc`, `rest = total - base*ways` and handle the sign.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add tests: 1000/3 gives [334,333,333]; 1/3 gives [1,0,0]; a sum check that the shares add back to the total; and either ",
+      "body": "- Add tests: 1000/3 gives [334,333,333]; 1/3 gives [1,0,0]; a sum check that the shares add back to the total; and either a negative total or a documented rule that negatives are refused.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 3541,
+    "cacheReadTokens": 169595,
+    "cacheWriteTokens": 21683,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.27825099999999997
+  }
+}

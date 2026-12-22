@@ -40,6 +40,7 @@ import {
   type ShiftBrief,
   type SuiteJobSummary,
   scrubRemoteUrl,
+  shiftModelFor,
   streamId,
   unfinishedAcceptedNote,
   unfinishedSuites,
@@ -147,7 +148,7 @@ export function withCardModel(
   o: { model: string; effort?: string; runtime?: string } | null,
 ): AgentRuntimeSpec {
   if (!o || (o.runtime && o.runtime !== spec.runtime)) return spec;
-  return { ...spec, model: o.model, effort: o.effort ?? spec.effort };
+  return { ...spec, model: shiftModelFor(spec.runtime, spec.model, o), effort: o.effort ?? spec.effort };
 }
 
 /** Name of the person who last sent the card back from manual QA (null: it was never sent back). */

@@ -1,0 +1,169 @@
+{
+  "outcome": "completed",
+  "headSha": "362a0d82bf4bd500665b2d6c258e0a99859e7263",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 43809,
+  "summary": "1) Secret leak: src/payments/client.ts:46-51 logs request.headers, which holds authorization: Bearer <apiKey> (line 39). createLogger does not redact; wrap the logged fields in redact(...) (as the constructor does on line 34) or drop the header. 2) Regression: line 50 calls await res.json() on every non-2xx; an HTML or empty 5xx body makes json() reject, so charge throws instead of returning { ok: false, status }. Read the body defensively (try/catch, fall back to null or text) and still log one warning. 3) Tests: in 'reports a refused charge' assert that no line contains apiKey, that entry.request is present with authorization '[redacted]', and add a case where json() rejects (still returns ok:false and logs one warn). The success path (AC2) is fine.",
+  "findings": [
+    {
+      "path": "src/payments/client.ts",
+      "line": 46,
+      "severity": "high",
+      "title": "Secret leak: src/payments/client.ts:46-51 logs request.headers, which holds authorization: Bearer <apiKey> (line 39).",
+      "body": "1) Secret leak: src/payments/client.ts:46-51 logs request.headers, which holds authorization: Bearer <apiKey> (line 39). createLogger does not redact; wrap the logged fields in redact(...) (as the constructor does on line 34) or drop the header. 2) Regression: line 50 calls await res.json() on every non-2xx; an HTML or empty 5xx body makes json() reject, so charge throws instead of returning { ok: false, status }. Read the body defensively (try/catch, fall back to null or text) and still log one warning. 3) Tests: in 'reports a refused charge' assert that no line contains apiKey, that entry.request is present with authorization '[redacted]', and add a case where json() rejects (still returns ok:false and logs one warn). The success path (AC2) is fine.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "A refused charge writes one warning with the order id, the status, the request and the response",
+      "body": "A refused charge writes one warning with the order id, the status, the request and the response",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": 39,
+      "severity": "high",
+      "title": "Log the failed call, with what we sent and what the provider answered, so support can see why a charge failed.: Logs req",
+      "body": "Log the failed call, with what we sent and what the provider answered, so support can see why a charge failed.: Logs request and response, but the logged request headers contain the unredacted Bearer API key (client.ts:39,49), and a non-JSON error body makes charge throw (client.ts:50) instead of logging and returning ok:false.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "A refused charge writes one warning with the order id, the status, the request and the response: The warning is written,",
+      "body": "A refused charge writes one warning with the order id, the status, the request and the response: The warning is written, but it leaks the payment API key into support-readable logs; redact() exists and is not used. The test does not assert request content or key absence.",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/payments/client.ts` `PaymentClient.charge` failure path only.",
+      "body": "- `src/payments/client.ts` `PaymentClient.charge` failure path only. No in-repo callers of `charge` (grep `\\.charge(` / `PaymentClient` in src finds only the class itself), so consumers sit outside this repository or are still to come.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Log sinks: whatever `createLogger` writes to (log files, log aggregation that support can read).",
+      "body": "- Log sinks: whatever `createLogger` writes to (log files, log aggregation that support can read). Secrets written there spread to every system and person with log access.",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": 46,
+      "severity": "low",
+      "title": "**Provider API key written to logs (likelihood: certain, impact: high).** `src/payments/client.ts:46-51` logs `request: ",
+      "body": "1. **Provider API key written to logs (likelihood: certain, impact: high).** `src/payments/client.ts:46-51` logs `request: { url, method: 'POST', headers, body }`, and `headers` (line 39) holds `authorization: Bearer ${this.apiKey}`. `createLogger` (`src/util/log.ts:20-27`) does no redaction; only `redact()` does, and it is not called here (the constructor at line 34 does call it). Every refused charge writes the live payment key in plain text into logs that the card explicitly opens up to support. Any reader of the logs can then charge through our provider account.",
+      "anchored": false
+    },
+    {
+      "path": "src/util/log.ts",
+      "line": 20,
+      "severity": "low",
+      "title": "**Provider API key written to logs (likelihood: certain, impact: high).** `src/payments/client.ts:46-51` logs `request: ",
+      "body": "1. **Provider API key written to logs (likelihood: certain, impact: high).** `src/payments/client.ts:46-51` logs `request: { url, method: 'POST', headers, body }`, and `headers` (line 39) holds `authorization: Bearer ${this.apiKey}`. `createLogger` (`src/util/log.ts:20-27`) does no redaction; only `redact()` does, and it is not called here (the constructor at line 34 does call it). Every refused charge writes the live payment key in plain text into logs that the card explicitly opens up to support. Any reader of the logs can then charge through our provider account.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Non-JSON error body now throws (likelihood: medium, impact: medium).** Line 50 `response: await res.json()` runs on ev",
+      "body": "2. **Non-JSON error body now throws (likelihood: medium, impact: medium).** Line 50 `response: await res.json()` runs on every non-2xx response. A 502/503 from a gateway or proxy with an HTML or empty body makes `json()` reject, so `charge` throws instead of returning `{ ok: false, status }` as it did before. The card's purpose (diagnosing failures) is defeated for exactly the outages that are hardest to diagnose, and callers that only handle `{ ok: false }` get an unhandled rejection.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Response body may hold provider data (card fingerprints, last4); not checked against any policy here, low likelihood of ",
+      "body": "3. Response body may hold provider data (card fingerprints, last4); not checked against any policy here, low likelihood of a problem but worth keeping in mind; the redact pass would at least mask token/secret keys.",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff is 2 files, +13/-1: `src/payments/client.ts`, `test/payments.test.ts`.",
+      "body": "- Diff is 2 files, +13/-1: `src/payments/client.ts`, `test/payments.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "test/payments.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff is 2 files, +13/-1: `src/payments/client.ts`, `test/payments.test.ts`.",
+      "body": "- Diff is 2 files, +13/-1: `src/payments/client.ts`, `test/payments.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`redact()` masks keys matching `/authorization|token|secret|password|api[-_]?key/i` at any depth; wrapping the logged fi",
+      "body": "- `redact()` masks keys matching `/authorization|token|secret|password|api[-_]?key/i` at any depth; wrapping the logged fields in `redact(...)` would mask `request.headers.authorization`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The success path is unchanged: no new log on 2xx (AC2 met in code).",
+      "body": "- The success path is unchanged: no new log on 2xx (AC2 met in code).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The new test checks level, orderId, status and response but not `request`, and does not assert the key is absent from th",
+      "body": "- The new test checks level, orderId, status and response but not `request`, and does not assert the key is absent from the lines (the success test has that assertion; the failure test does not). The test would pass with the leak, so it does not guard the security property.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build and tests: builder reports `node --test test/*.test.ts` 38/38 pass; not rerun by me (by role).",
+      "body": "- Build and tests: builder reports `node --test test/*.test.ts` 38/38 pass; not rerun by me (by role).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Real provider error body formats (JSON vs.",
+      "body": "- Real provider error body formats (JSON vs. HTML on 5xx).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Wrap the logged fields in `redact(...)` (or drop the authorization header from the logged request) and add an assertion ",
+      "body": "- Wrap the logged fields in `redact(...)` (or drop the authorization header from the logged request) and add an assertion in the refused-charge test that no line contains `apiKey`, plus that `entry.request` is present with `authorization: '[redacted]'`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Read the error body defensively (try/catch around `res.json()`, fall back to `null` or the text) so a non-JSON error bod",
+      "body": "- Read the error body defensively (try/catch around `res.json()`, fall back to `null` or the text) so a non-JSON error body still returns `{ ok: false, status }` and still logs one warning; add a test with a `json()` that rejects.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 16,
+    "outputTokens": 4121,
+    "cacheReadTokens": 243818,
+    "cacheWriteTokens": 24536,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.32753560000000004
+  }
+}

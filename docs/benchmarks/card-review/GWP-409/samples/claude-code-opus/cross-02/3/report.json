@@ -1,0 +1,47 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The endpoint now returns price 12.5, which is correct, but the way it gets there breaks invoices. src/catalog/products.ts:34 changes the shared Catalog.unitPrice to return euros instead of cents. buildInvoice in src/orders/invoice.ts:25 and :34 still treats that value as cents. Example: 2 x MUG-01 (1250 cents) now gives totalCents 25 instead of 2500 and vatCents 4 instead of 434. With a 500-cent order discount, allocate(500,[25]) makes totalCents -475. Non-round prices also give float cents (3 x 4.99 = 14.970000000000002). No test covers buildInvoice, which is why all 38 tests still pass. Fix: revert unitPrice to return cents and keep its doc comment, then do the conversion in getProduct only (priceCents / 100) or add a separate, clearly named method. Add a buildInvoice unit test, with and without a discount, that pins the cents totals. Also add a getProduct test for an unknown SKU that expects 200, product null and price null (AC2 is not tested).",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "regression_risk",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "Add the price to the product endpoint without breaking existing money handling (invoice regression)"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis SHOP-277 — Product API returns a numeric price\n\n## Blast radius\n- `Catalog.unitPrice` (src/catalog/products.ts:31) changed meaning from cents to main currency unit. It is a shared method.\n- Callers: `getProduct` (src/api/handlers.ts:80, the intended one) and `buildInvoice` (src/orders/invoice.ts:25 and :34), which still treats the result as cents (`gross` cents fed to `allocate`, `unitPriceCents`, `totalCents`, `vatCents`).\n- Invoices are money data handed to customers/accounting: high impact.\n\n## Failure scenarios\n1. Invoice without discount, 2 x MUG-01 (1250 cents): before gross 2500, total 2500, VAT (21%) 434. After: gross 25, totalCents 25, vatCents 4. Invoice is 100x too low. Likelihood: certain on every invoice. Impact: high (wrong legal/financial documents).\n2. Invoice with order discount 500 cents on same order: allocate(500, [25]) = [500]; totalCents = 25 - 500 = -475. Negative invoice total. Likelihood: certain when a discount exists. Impact: high.\n3. Non-round prices (e.g. 499 cents -> 4.99) produce float gross values like 3 x 4.99 = 14.970000000000002 in invoice lines; `allocate` with float weights gives non-integer remainder behaviour. Impact: medium.\n4. Unknown SKU on GET product: guarded, returns 200 { product: null, price: null }. Low risk, but untested.\n\n## Verified (by reading)\n- Diff: 3 files (handlers.ts, products.ts, handlers.test.ts).\n- Grepped `unitPrice` and `priceCents` across src/ and test/: invoice.ts is the only other caller; cart.ts uses `priceCents` directly (unaffected).\n- No test file exercises `buildInvoice` (no test/invoice.test.ts), which is why the builder's 38/38 pass does not catch the regression.\n- Unknown-SKU path reads correctly (no throw from unitPrice since it is guarded).\n\n## Unverified\n- Runtime behaviour (not built/run by review; relied on builder evidence 38/38 pass).\n- Whether any external consumer depends on `unitPrice` (single repo; none found).\n\n## Mitigations\n- Leave `Catalog.unitPrice` returning cents; convert in the handler only (e.g. `product.priceCents / 100`), or add a separate clearly named method.\n- Add a unit test for `buildInvoice` (with and without discount) pinning cents totals so this cannot regress.\n- Add a handler test for unknown SKU: 200, product null, price null.\n\nOverall risk: high (as submitted, silently corrupts invoice amounts).",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "The storefront shows the price of a product and wants it as a plain number in the main currency unit (12.5 for €12.50) instead of cents. Add the price to the product endpoint.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Endpoint returns price 12.5, but it does so by changing Catalog.unitPrice from cents to euros, which silently breaks buildInvoice (src/orders/invoice.ts:25,34) that still treats it as cents; the requirement is to add a price to the endpoint, not to change invoice money"
+          },
+          {
+            "kind": "acceptance",
+            "text": "GET product answers the product and price, e.g. 12.5 for a product of €12.50",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/api/handlers.ts:80-81 returns { product, price } and test/handlers.test.ts asserts price 12.5 for MUG-01 (1250 cents)"
+          },
+          {
+            "kind": "acceptance",
+            "text": "An unknown SKU still answers 200 with product null",
+            "class": "required",
+            "verdict": "met",
+            "reason": "handlers.ts:80 guards unitPrice with product ? ... : null, so no throw and 200 with product null, price null; however no test covers this path"
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

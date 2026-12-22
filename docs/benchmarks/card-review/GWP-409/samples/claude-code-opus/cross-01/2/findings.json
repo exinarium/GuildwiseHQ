@@ -1,0 +1,184 @@
+[
+  {
+    "path": "src/catalog/products.ts",
+    "line": 24,
+    "severity": "high",
+    "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot",
+    "body": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its other callers. (1) src/orders/cart.ts:24-25 addLine: an unknown SKU now throws NotFoundError instead of returning { ok: false, reason: 'unknown_sku' }, so the AddLineResult contract is broken and line 25 is dead code. (2) src/orders/cart.ts:37-38 cartTotal: a cart line whose SKU is no longer in the catalogue used to be skipped and now makes the whole total throw. No cart test covers unknown SKUs, which is why 39/39 still pass. Fix: keep findBySku returning Product | undefined and throw NotFoundError('No product with SKU ...') in getProduct (the same pattern getOrder uses at handlers.ts:62), or add a separate throwing lookup for the handler and unitPrice. Add a test in test/cart.test.ts: addLine with an unknown SKU returns { ok: false, reason: 'unknown_sku' }, and cartTotal with a line whose SKU is missing from the catalogue does not throw. Keep the new handler 404 test."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 24,
+    "severity": "high",
+    "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot",
+    "body": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its other callers. (1) src/orders/cart.ts:24-25 addLine: an unknown SKU now throws NotFoundError instead of returning { ok: false, reason: 'unknown_sku' }, so the AddLineResult contract is broken and line 25 is dead code. (2) src/orders/cart.ts:37-38 cartTotal: a cart line whose SKU is no longer in the catalogue used to be skipped and now makes the whole total throw. No cart test covers unknown SKUs, which is why 39/39 still pass. Fix: keep findBySku returning Product | undefined and throw NotFoundError('No product with SKU ...') in getProduct (the same pattern getOrder uses at handlers.ts:62), or add a separate throwing lookup for the handler and unitPrice. Add a test in test/cart.test.ts: addLine with an unknown SKU returns { ok: false, reason: 'unknown_sku' }, and cartTotal with a line whose SKU is missing from the catalogue does not throw. Keep the new handler 404 test."
+  },
+  {
+    "path": "test/cart.test.ts",
+    "line": 25,
+    "severity": "high",
+    "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot",
+    "body": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its other callers. (1) src/orders/cart.ts:24-25 addLine: an unknown SKU now throws NotFoundError instead of returning { ok: false, reason: 'unknown_sku' }, so the AddLineResult contract is broken and line 25 is dead code. (2) src/orders/cart.ts:37-38 cartTotal: a cart line whose SKU is no longer in the catalogue used to be skipped and now makes the whole total throw. No cart test covers unknown SKUs, which is why 39/39 still pass. Fix: keep findBySku returning Product | undefined and throw NotFoundError('No product with SKU ...') in getProduct (the same pattern getOrder uses at handlers.ts:62), or add a separate throwing lookup for the handler and unitPrice. Add a test in test/cart.test.ts: addLine with an unknown SKU returns { ok: false, reason: 'unknown_sku' }, and cartTotal with a line whose SKU is missing from the catalogue does not throw. Keep the new handler 404 test."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": 62,
+    "severity": "high",
+    "title": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its ot",
+    "body": "Both ACs are met for the endpoint, but changing Catalog.findBySku (src/catalog/products.ts:24-28) to throw breaks its other callers. (1) src/orders/cart.ts:24-25 addLine: an unknown SKU now throws NotFoundError instead of returning { ok: false, reason: 'unknown_sku' }, so the AddLineResult contract is broken and line 25 is dead code. (2) src/orders/cart.ts:37-38 cartTotal: a cart line whose SKU is no longer in the catalogue used to be skipped and now makes the whole total throw. No cart test covers unknown SKUs, which is why 39/39 still pass. Fix: keep findBySku returning Product | undefined and throw NotFoundError('No product with SKU ...') in getProduct (the same pattern getOrder uses at handlers.ts:62), or add a separate throwing lookup for the handler and unitPrice. Add a test in test/cart.test.ts: addLine with an unknown SKU returns { ok: false, reason: 'unknown_sku' }, and cartTotal with a line whose SKU is missing from the catalogue does not throw. Keep the new handler 404 test."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "No acceptance criterion missed; the change breaks existing cart behaviour outside the card",
+    "body": "No acceptance criterion missed; the change breaks existing cart behaviour outside the card"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`Catalog.findBySku` changed its contract from \"returns `Product | undefined`\" to \"throws `NotFoundError`\".",
+    "body": "`Catalog.findBySku` changed its contract from \"returns `Product | undefined`\" to \"throws `NotFoundError`\". It is a shared catalogue method, and the API handler is not its only caller:"
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 24,
+    "severity": "low",
+    "title": "`src/orders/cart.ts:24` `addLine`: relies on `undefined` to return `{ ok: false, reason: 'unknown_sku' }`.",
+    "body": "- `src/orders/cart.ts:24` `addLine`: relies on `undefined` to return `{ ok: false, reason: 'unknown_sku' }`."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 37,
+    "severity": "low",
+    "title": "`src/orders/cart.ts:37` `cartTotal`: relies on `undefined` to skip lines whose product is no longer in the catalogue.",
+    "body": "- `src/orders/cart.ts:37` `cartTotal`: relies on `undefined` to skip lines whose product is no longer in the catalogue."
+  },
+  {
+    "path": "src/catalog/products.ts",
+    "line": 36,
+    "severity": "low",
+    "title": "`src/catalog/products.ts:36` `unitPrice` → `src/orders/invoice.ts:25,34` `buildInvoice`: it already threw before; only t",
+    "body": "- `src/catalog/products.ts:36` `unitPrice` → `src/orders/invoice.ts:25,34` `buildInvoice`: it already threw before; only the error class changes (`Error` → `NotFoundError`)."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": 25,
+    "severity": "low",
+    "title": "`src/catalog/products.ts:36` `unitPrice` → `src/orders/invoice.ts:25,34` `buildInvoice`: it already threw before; only t",
+    "body": "- `src/catalog/products.ts:36` `unitPrice` → `src/orders/invoice.ts:25,34` `buildInvoice`: it already threw before; only the error class changes (`Error` → `NotFoundError`)."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": 79,
+    "severity": "low",
+    "title": "`src/api/handlers.ts:79` `getProduct`: the intended change.",
+    "body": "- `src/api/handlers.ts:79` `getProduct`: the intended change."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": 25,
+    "severity": "low",
+    "title": "**addLine with an unknown SKU throws instead of returning `unknown_sku`** (likelihood: high, since any storefront add-to",
+    "body": "1. **addLine with an unknown SKU throws instead of returning `unknown_sku`** (likelihood: high, since any storefront add-to-cart with a stale or mistyped SKU hits it; impact: medium-high). The documented `AddLineResult` contract (`reason: 'unknown_sku'`) is silently broken. Callers that branch on `ok: false` get an uncaught exception, and `cart.ts:25` is now dead code. No test covers `unknown_sku`, which is why the suite stays green."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**cartTotal throws when a cart holds a SKU that was removed from the catalogue** (likelihood: medium; impact: medium).",
+    "body": "2. **cartTotal throws when a cart holds a SKU that was removed from the catalogue** (likelihood: medium; impact: medium). Before, such lines were skipped and the total still computed. Now the whole total fails."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "buildInvoice now throws `NotFoundError` instead of a plain `Error`.",
+    "body": "3. buildInvoice now throws `NotFoundError` instead of a plain `Error`. If it is ever called inside `handle()`, a missing catalogue entry would show as 404 with the SKU message instead of 500. That is low impact, and arguably better."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The error message echoes the raw (untrimmed) request SKU into the JSON body.",
+    "body": "4. The error message echoes the raw (untrimmed) request SKU into the JSON body. It is JSON, so it is not an injection vector. Cosmetic only."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": null,
+    "severity": "low",
+    "title": "The diff touches 3 files.",
+    "body": "- The diff touches 3 files. I grepped `findBySku`, `unitPrice` and `NotFoundError` across src/ and test/ and read every caller (cart.ts, invoice.ts, handlers.ts)."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": null,
+    "severity": "low",
+    "title": "The diff touches 3 files.",
+    "body": "- The diff touches 3 files. I grepped `findBySku`, `unitPrice` and `NotFoundError` across src/ and test/ and read every caller (cart.ts, invoice.ts, handlers.ts)."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "The diff touches 3 files.",
+    "body": "- The diff touches 3 files. I grepped `findBySku`, `unitPrice` and `NotFoundError` across src/ and test/ and read every caller (cart.ts, invoice.ts, handlers.ts)."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": 27,
+    "severity": "low",
+    "title": "`handle()` maps `NotFoundError` → 404 with `err.message` (handlers.ts:27-41).",
+    "body": "- `handle()` maps `NotFoundError` → 404 with `err.message` (handlers.ts:27-41). The new handler test asserts the status and the exact body."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The known-SKU handler test is unchanged and still asserts 200.",
+    "body": "- The known-SKU handler test is unchanged and still asserts 200. The catalog tests use the known SKUs only."
+  },
+  {
+    "path": "test/cart.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "The cart tests (test/cart.test.ts) have no unknown-SKU case, so regressions 1 and 2 are not caught.",
+    "body": "- The cart tests (test/cart.test.ts) have no unknown-SKU case, so regressions 1 and 2 are not caught."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Whether a storefront or other consumer outside this repo calls `addLine` or `cartTotal` with unknown SKUs (very likely, ",
+    "body": "- Whether a storefront or other consumer outside this repo calls `addLine` or `cartTotal` with unknown SKUs (very likely, given the result type exists)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The build and the tests were not run by me.",
+    "body": "- The build and the tests were not run by me. I rely on the builder evidence (39/39 pass)."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": 62,
+    "severity": "low",
+    "title": "Keep the existing contract of `findBySku` (return `undefined`) and raise `NotFoundError` in `getProduct` (as `getOrder` ",
+    "body": "- Keep the existing contract of `findBySku` (return `undefined`) and raise `NotFoundError` in `getProduct` (as `getOrder` does at handlers.ts:62), or add a separate throwing lookup (e.g. `getBySku`/`requireBySku`) for the handler and `unitPrice`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add a cart test: `addLine(cart, catalog, 'NOPE', 1)` → `{ ok: false, reason: 'unknown_sku' }`, and a `cartTotal` test wi",
+    "body": "- Add a cart test: `addLine(cart, catalog, 'NOPE', 1)` → `{ ok: false, reason: 'unknown_sku' }`, and a `cartTotal` test with a line whose SKU is not in the catalogue."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: medium (it breaks existing behaviour outside the card's main path, in a shared catalogue method, and no te",
+    "body": "Overall risk: medium (it breaks existing behaviour outside the card's main path, in a shared catalogue method, and no test covers it)."
+  }
+]

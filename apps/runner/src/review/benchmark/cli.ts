@@ -7,9 +7,11 @@ import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { BASELINE_PROMPT } from './baseline-prompt.ts';
+import { reviewStage } from './card-brief.ts';
 import { compareResults, NotComparableError, renderComparison } from './compare.ts';
-import { promptFingerprint } from './fingerprint.ts';
+import { cardReviewFingerprint, promptFingerprint } from './fingerprint.ts';
 import { DEFAULT_SET, findDefaultSet, loadSet } from './manifest.ts';
+import { BENCHMARK_TARGETS, type BenchmarkTarget } from './report.ts';
 import { type ModelSpec, planLine, runBenchmark } from './run.ts';
 
 export { DEFAULT_SET };
@@ -42,6 +44,8 @@ export interface RunArgs {
   out?: string;
   dryRun?: boolean;
   yes?: boolean;
+  /** pr-review (default) or card-review. */
+  target?: string;
   /** `current` (default) or `baseline`: the pinned prompt from before intent review. */
   prompt?: string;
 }
@@ -63,11 +67,22 @@ export interface RunDeps {
   cwd?: string;
   /** Test-only. */
   timeoutMs?: number;
+  /** Where SIGINT/SIGTERM are heard during a card-review run (default: the process). */
+  signals?: Pick<NodeJS.EventEmitter, 'on' | 'removeListener'>;
+  /** Quits at once on a second signal (default: process.exit). */
+  exit?: (code: number) => void;
 }
 
 export class BenchmarkRefusal extends Error {
   override name = 'BenchmarkRefusal';
 }
+
+/** A card-review run stopped by Ctrl-C or SIGTERM. */
+export class BenchmarkInterrupted extends BenchmarkRefusal {
+  override name = 'BenchmarkInterrupted';
+}
+
+const INTERRUPT_SIGNALS = { SIGINT: 130, SIGTERM: 143 } as const;
 
 const stamp = (d: Date) => d.toISOString().replace(/[:.]/g, '-');
 
@@ -86,9 +101,16 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
   const samples = Number(args.samples ?? 3);
   if (!Number.isInteger(samples) || samples < 1 || samples > 20)
     throw new BenchmarkRefusal('--samples must be a whole number from 1 to 20');
+  const target = (args.target ?? 'pr-review').trim() as BenchmarkTarget;
+  if (!BENCHMARK_TARGETS.includes(target))
+    throw new BenchmarkRefusal('--target must be pr-review or card-review');
   const prompt = args.prompt ?? 'current';
   if (prompt !== 'current' && prompt !== 'baseline')
     throw new BenchmarkRefusal('--prompt must be current or baseline');
+  if (target === 'card-review' && prompt !== 'current')
+    throw new BenchmarkRefusal(
+      '--prompt baseline is a PR-review prompt; the card-review target has no baseline',
+    );
   const runtime = args.runtime ?? 'claude-code';
   const caseIds = args.cases
     ?.split(',')
@@ -105,9 +127,13 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     const w = unknownModelWarning(s.runtime, s.model);
     if (w) deps.print(`warning: ${w}`);
   }
-  const timeoutMs = deps.timeoutMs ?? PR_REVIEW_TIMEOUT_MS;
+  const card = target === 'card-review';
+  const timeoutMs = deps.timeoutMs ?? (card ? reviewStage().maxShiftMinutes * 60_000 : PR_REVIEW_TIMEOUT_MS);
   deps.print(`Set ${set.manifest.name} ${set.manifest.version} (${set.checksum})`);
-  if (prompt === 'baseline')
+  if (card) {
+    deps.print(`Target: ${target}`);
+    deps.print(`Prompt hash ${cardReviewFingerprint().combinedHash}`);
+  } else if (prompt === 'baseline')
     deps.print(
       `Prompt baseline (commit ${BASELINE_PROMPT.commit}), hash ${promptFingerprint(BASELINE_PROMPT.renderers).combinedHash}`,
     );
@@ -132,20 +158,52 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
   }
   const now = deps.now ?? (() => new Date());
   const out = resolve(args.out ?? defaultOutDir(set.root, now()));
-  await runBenchmark({
-    set,
-    models: specs,
-    samples,
-    out,
-    paths: rt.paths,
-    adapters: rt.adapters,
-    sandboxState: rt.sandboxState,
-    log: deps.print,
-    timeoutMs,
-    partial: !!caseIds?.length,
-    prompt,
-    now,
-  });
+  // card-review only: the first signal stops the running review so the run removes its checkouts; a second quits
+  const ac = card ? new AbortController() : null;
+  const signals = deps.signals ?? process;
+  const exit = deps.exit ?? ((code: number) => process.exit(code));
+  const handlers = ac
+    ? (Object.keys(INTERRUPT_SIGNALS) as (keyof typeof INTERRUPT_SIGNALS)[]).map((name) => {
+        const handler = () => {
+          if (ac.signal.aborted) {
+            exit(INTERRUPT_SIGNALS[name]);
+            return;
+          }
+          deps.print(
+            "Interrupted: stopping the running review and removing this run's checkouts (press Ctrl-C again to quit at once)",
+          );
+          ac.abort();
+        };
+        signals.on(name, handler);
+        return { name, handler };
+      })
+    : [];
+  try {
+    await runBenchmark({
+      set,
+      models: specs,
+      samples,
+      out,
+      paths: rt.paths,
+      adapters: rt.adapters,
+      sandboxState: rt.sandboxState,
+      log: deps.print,
+      timeoutMs,
+      partial: !!caseIds?.length,
+      prompt,
+      now,
+      ...(card ? { target } : {}),
+      ...(ac ? { signal: ac.signal } : {}),
+    });
+  } catch (err) {
+    if (ac?.signal.aborted)
+      throw new BenchmarkInterrupted(
+        `interrupted: no result.json written; sample folders written so far are kept in ${out}`,
+      );
+    throw err;
+  } finally {
+    for (const h of handlers) signals.removeListener(h.name, h.handler);
+  }
   deps.print(`Wrote ${join(out, 'result.json')} and ${join(out, 'report.md')}`);
   return out;
 }

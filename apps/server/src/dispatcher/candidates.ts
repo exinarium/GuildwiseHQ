@@ -191,7 +191,7 @@ export const previousBuilderSql = (c: string): string => `COALESCE((
    ORDER BY s.started_at DESC, s.id DESC LIMIT 1), ${c}.original_builder_agent_id)`;
 
 const CANDIDATES_SQL = (cardFilter: string) => `
-SELECT c.id, c.stage, c.project_id,
+SELECT c.id, c.stage, c.project_id, c.model_override,
        CASE WHEN st.claim_role = 'builder' THEN ${previousBuilderSql('c')} END AS prev_builder_id
 FROM cards c
 JOIN projects p          ON p.id = c.project_id AND p.status = 'active'
@@ -312,7 +312,15 @@ export async function candidateCards(
    * account can run). Keeps the 5-card window from filling with cards that cannot start.
    */
   accounts?: { excludeProjectIds?: string[]; onlyProjectIds?: string[] },
-): Promise<Array<{ id: string; stage: string; project_id: string; prev_builder_id: string | null }>> {
+): Promise<
+  Array<{
+    id: string;
+    stage: string;
+    project_id: string;
+    prev_builder_id: string | null;
+    model_override?: { model: string; runtime?: string } | null;
+  }>
+> {
   const extra: unknown[] = [];
   let filter = '';
   if (accounts?.excludeProjectIds?.length) {

@@ -1,0 +1,17 @@
+I sent SHOP-401 back for changes (score 2, medium risk) because the delivery note is put into the receipt e-mail without being escaped. I reviewed by reading the code only; I didn't build or run the tests, and the builder reports 39 of 39 passing.
+
+**The problem:** `src/notify/receipt.ts:14` inserts `order.note` into the HTML as-is. The note is free text the customer types at checkout. Every other value in that function (shop name, customer name, SKU, total) goes through `escapeHtml`.
+- A note like `<a href="...">` or `<img src=...>` would show up as a live link or image in an e-mail sent from the shop.
+- Ordinary notes containing `<`, `>` or `&`, such as `Code <1234> & ring`, would display wrongly.
+
+**The test gap:** the new test only uses a plain-text note, so it would pass whether or not the note is escaped.
+
+**Asked of the builder:**
+- Wrap the note in `escapeHtml(order.note)`.
+- Add a test with a note like `'<b>Back</b> & side'` that checks the escaped text appears and the raw tag does not.
+
+**Acceptance criteria:**
+- "Receipts without a note look as before" is met: with no note the output is identical to the original.
+- "The receipt shows the delivery note" is not met, because only plain-text notes display correctly.
+
+I couldn't check how the e-mail is actually sent; nothing in this repository calls the receipt function. The risk analysis and checklist are in the scratch directory as `risk-SHOP-401.md` and `checklist-SHOP-401.json`.

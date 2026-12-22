@@ -7,6 +7,7 @@ import {
   type CeoStatusDto,
   ceoLimitRange,
   clonePolicy,
+  INVOLVEMENT_EXTRA,
   isHardNever,
   OWNER_RESERVED_KEYS,
   OWNER_RESERVED_LABEL,
@@ -18,7 +19,17 @@ import { useCeoPolicy, useResetCeoPolicy, useSaveCeoPolicy } from '../../api/que
 import { classLabel } from '../../lib/ceo.ts';
 import { deskKindLabel } from '../../lib/desk.ts';
 import { cx } from '../ui/cx.ts';
-import { Badge, Button, Callout, ConfirmDialog, ErrorBox, Panel, Spinner, TextInput } from '../ui.tsx';
+import {
+  Badge,
+  Button,
+  ButtonLink,
+  Callout,
+  ConfirmDialog,
+  ErrorBox,
+  Panel,
+  Spinner,
+  TextInput,
+} from '../ui.tsx';
 
 const MODES: Array<{ value: CeoMode; label: string }> = [
   { value: 'decide', label: 'Decide' },
@@ -126,6 +137,18 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
 
   return (
     <div className="flex flex-col gap-4" data-testid="ceo-authority">
+      <Callout
+        tone="info"
+        role="note"
+        data-testid="ceo-authority-involvement"
+        actions={
+          <ButtonLink to="/settings/ada" size="sm">
+            {INVOLVEMENT_EXTRA.authorityLink}
+          </ButtonLink>
+        }
+      >
+        {INVOLVEMENT_EXTRA.authorityPointer}
+      </Callout>
       {!canEdit && (
         <Callout tone="info" role="note" data-testid="ceo-authority-readonly">
           Only the Owner can change the CEO's authority. You can read it here.
