@@ -91,7 +91,7 @@ import { cleanAgentTmp, ensureSandbox, holdAgentTmp, type Sandbox, sandboxEnv } 
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { agentPath, type ToolchainRegistry, toolchainRpc } from '../toolchain/registry.ts';
-import { readVaultContext } from '../vaults/context.ts';
+import { chatVaultsOf, mergeVaultContexts, readVaultContexts } from '../vaults/context.ts';
 import { withResumeFallback } from './resume-fallback.ts';
 
 type ChatStartMsg = ServerToRunnerOf<'chat.start'>;
@@ -1522,19 +1522,17 @@ export class ChatManager {
             runnerRoot: paths.root,
           })
         : [];
-    // The knowledge vault of this chat (read-only): its clone is a read-only folder like a reference repository (secret
-    // files blocked); no clone here: the instructions say so. The DevOps engineer reads anywhere anyway.
-    const vaultCtx =
-      !devops && msg.context.vault ? await readVaultContext(paths.vaults, msg.context.vault) : null;
-    const vaultFolder: ReadableFolder[] = vaultCtx
-      ? [
-          {
-            name: msg.context.vault?.kind === 'org' ? 'organization' : 'project',
-            path: vaultCtx.addDir,
-            kind: 'vault',
-          },
-        ]
-      : [];
+    // The knowledge vaults of this chat (read-only): every one the server named (`vaults`; an older server sends only
+    // `vault`). Each clone is a read-only folder like a reference repository (secret files blocked); no clone here: the
+    // instructions say so. The DevOps engineer reads anywhere anyway.
+    const chatVaults = devops ? [] : chatVaultsOf(msg.context);
+    const vaultCtxs = chatVaults.length ? await readVaultContexts(paths.vaults, chatVaults) : [];
+    const vaultCtx = mergeVaultContexts(vaultCtxs);
+    const vaultFolder: ReadableFolder[] = vaultCtxs.map((c) => ({
+      name: c.kind === 'org' ? 'organization' : 'project',
+      path: c.addDir,
+      kind: 'vault',
+    }));
     const folders = mergeReadFolders(mergeReadFolders(registered, fromFolder), vaultFolder);
 
     const signIn = devops ? '' : (this.deps.mcpSignInNote?.(msg.context.mcpServers) ?? '');
@@ -1583,7 +1581,7 @@ export class ChatManager {
         readFolders: folders,
         // gate-fixes-2 F7b: a work mention is told it may change the card's folder, not "scratch only"
         ...(work && wt ? { work: { folder: wt } } : {}),
-        ...(!devops && msg.context.vault
+        ...(chatVaults.length
           ? {
               vault: vaultCtx
                 ? { projectDoc: vaultCtx.projectDoc, standingOrders: vaultCtx.standingOrders }
