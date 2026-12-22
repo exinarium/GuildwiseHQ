@@ -9,6 +9,7 @@ import {
   devopsGuaranteeProblem,
   devopsRuntimeProblem,
   devopsUnboxedProblem,
+  devopsWorkProblem,
   HARNESS_REFUSED_ROLES,
   RUNTIME_GUARANTEES,
   runtimeRoleProblem,
@@ -126,12 +127,26 @@ describe('DevOps on a Claude Code backend', () => {
     }
   });
 
-  it('runs on a gateway (a local model too): the box carries its model calls', () => {
-    expect(DEVOPS_BOX_BACKENDS).toEqual(['gateway']);
+  it('runs on a gateway (a local model too) and on Bedrock: the box carries their model calls', () => {
+    expect(DEVOPS_BOX_BACKENDS).toEqual(['gateway', 'bedrock']);
     expect(claudeBackendRoleProblem('gateway:qwen3-coder', devops)).toBeNull();
     expect(claudeBackendRoleProblem('gateway:llama3.3:70b', { roleKey: 'devops' })).toBeNull();
-    for (const model of ['bedrock:m', 'vertex:m'])
-      expect(claudeBackendRoleProblem(model, devops)).toMatch(/cannot carry a (bedrock|vertex) credential/);
+    expect(claudeBackendRoleProblem('bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0', devops)).toBeNull();
+    expect(claudeBackendRoleProblem('bedrock:m', { roleKey: 'devops' })).toBeNull();
+    expect(claudeBackendRoleProblem('vertex:m', devops)).toMatch(/cannot carry a vertex credential/);
+  });
+
+  it('on Bedrock: the inner and the outer box run, scans and release prep stay refused (as on a gateway)', () => {
+    for (const work of ['box', 'outer'] as const) {
+      expect(devopsWorkProblem('claude-code', 'bedrock:m', work)).toBeNull();
+      expect(devopsWorkProblem('claude-code', 'gateway:m', work)).toBeNull();
+      expect(devopsWorkProblem('claude-code', 'vertex:m', work)).toMatch(/cannot carry a vertex credential/);
+    }
+    for (const work of ['scan', 'prep'] as const) {
+      const p = devopsWorkProblem('claude-code', 'bedrock:m', work);
+      expect(p).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders/);
+      expect(p).toBe(devopsWorkProblem('claude-code', 'gateway:m', work));
+    }
   });
 
   it('lets the CEO (GWP-444) and other roles through', () => {
