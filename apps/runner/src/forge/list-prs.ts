@@ -27,6 +27,8 @@ export async function listOpenPrs(input: {
   if (!hit?.forge.listOpenChanges) return { ok: false, reason: 'unsupported' };
   try {
     const { changes, complete } = await hit.forge.listOpenChanges(hit.repo, PR_LIST_LIMIT);
+    // the base repository's visibility decides which forks may be linked to a card; a failed read never fails the list
+    const visibility = await hit.forge.repoVisibility?.(hit.repo).catch(() => null);
     const branches: BranchHead[] = [];
     const branchHead = hit.forge.branchHead?.bind(hit.forge);
     if (payload.branches?.length && branchHead)
@@ -40,6 +42,7 @@ export async function listOpenPrs(input: {
       complete,
       changes: changes.slice(0, PR_LIST_LIMIT),
       ...(payload.branches ? { branches } : {}),
+      ...(visibility ? { visibility } : {}),
     };
   } catch (err) {
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 400);

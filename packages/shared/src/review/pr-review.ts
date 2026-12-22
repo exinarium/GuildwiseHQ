@@ -71,6 +71,13 @@ export const BranchHeadSchema = z.object({
 });
 export type BranchHead = z.infer<typeof BranchHeadSchema>;
 
+/**
+ * The visibility of a repository as its git host reports it. `internal` (readable across an enterprise) is not
+ * `private`: a fork pull request there is treated like one on a public repository.
+ */
+export const PrRepoVisibilitySchema = z.enum(['public', 'private', 'internal']);
+export type PrRepoVisibility = z.infer<typeof PrRepoVisibilitySchema>;
+
 /** `command.result` of `repo.list_prs`. `complete: false`: there were more open pull requests than listed. */
 export const RepoListPrsResultSchema = z.discriminatedUnion('ok', [
   z.object({
@@ -79,6 +86,8 @@ export const RepoListPrsResultSchema = z.discriminatedUnion('ok', [
     changes: z.array(OpenChangeSchema).max(PR_LIST_LIMIT),
     /** The heads of the branches asked for (`pr-list:2` runners); a branch that could not be read is left out. */
     branches: z.array(BranchHeadSchema).max(10).optional(),
+    /** The base repository's visibility; absent when the runner could not read it (treated as public). */
+    visibility: PrRepoVisibilitySchema.optional(),
   }),
   z.object({
     ok: z.literal(false),

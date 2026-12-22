@@ -1,5 +1,5 @@
-import type { GitConnection, MergedChange, OpenChange, RepoRef } from '@aom/shared';
-import { normalizeRemoteUrl } from '@aom/shared';
+import type { GitConnection, MergedChange, OpenChange, PrRepoVisibility, RepoRef } from '@aom/shared';
+import { normalizeRemoteUrl, PrRepoVisibilitySchema } from '@aom/shared';
 import { AppIdentityError, appIdentityWire, inContext } from '../git/identity.ts';
 import { githubApiBase } from '../review/review-poster.ts';
 import { APP_GIT_MARKER } from './app-repos.ts';
@@ -552,6 +552,21 @@ export class GitHubForge implements Forge {
     if (r.exitCode !== 0) return null;
     const sha = r.stdout.trim();
     return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  }
+
+  /**
+   * The visibility of the repository (`gh repo view --json visibility`), lower-cased. Null when gh fails or the answer is
+   * not one of public, private or internal (read-only; PR-only review).
+   */
+  async repoVisibility(repo: RemoteRepo): Promise<PrRepoVisibility | null> {
+    const r = await this.gh(
+      ['repo', 'view', repo.fullName, '--json', 'visibility', '--jq', '.visibility'],
+      undefined,
+      repo.fullName,
+    );
+    if (r.exitCode !== 0) return null;
+    const parsed = PrRepoVisibilitySchema.safeParse(r.stdout.trim().toLowerCase());
+    return parsed.success ? parsed.data : null;
   }
 
   /**
