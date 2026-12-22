@@ -13,7 +13,6 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { keepTriagedItem } from './backlog-triage.ts';
 import { undoCeoAction } from './commands.ts';
 import { acceptCompensation } from './compensation.ts';
 import { decisionById, decisionOfAction, parseTriageDecisionRef } from './decision-memory.ts';
@@ -202,6 +201,8 @@ export async function recordCorrection(
   } else if (req.remedy === 'undo' && triage && memory) {
     // A park or next batch changed nothing on the item: its undo keeps the item open as the owner's.
     try {
+      // Loaded here: the triage module reaches the action registry, which imports this module.
+      const { keepTriagedItem } = await import('./backlog-triage.ts');
       remedyResult = await keepTriagedItem(ctx, user, triage.runKey, triage.itemId);
       if (remedyResult.startsWith('Kept open')) await onTriageUndo(ctx, orgId, user.id, memory);
     } catch (err) {

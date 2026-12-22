@@ -25,7 +25,6 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { truncate } from './actions.ts';
 import { defaultSituation, recordDecisionIn, triageDecisionRef } from './decision-memory.ts';
 import { actAsAda } from './operator.ts';
 import type { CeoState } from './state.ts';
@@ -64,6 +63,12 @@ const BA_TEXT = 'Hire a BA: release now needs one';
  * rebuilds and wipes. Without the row no release starts a triage.
  */
 export const TRIAGE_INSTALL_MIGRATION = '3066_backlog_triage.sql';
+
+/** One line of at most `n` characters, as the backlog actions label their subject. */
+const truncate = (s: string, n: number): string => {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
 
 // ------------------------------------------------------------------------------------------------ detection
 
