@@ -42,7 +42,8 @@ describe('rebase conflict', () => {
       detail: 'rebase conflict in src/a.ts, src/b.ts',
       conflictedFiles: ['src/a.ts', 'src/b.ts'],
     });
-    expect(start.prepare.rebase).toBe(true);
+    // a reviewed classic card keeps its reviewed commit: no rebase before Test
+    expect(start.prepare.rebase).toBe(false);
 
     expect(await cardRow(card.id)).toMatchObject({
       stage: 'build',
