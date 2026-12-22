@@ -11,6 +11,10 @@ The **CEO** is built into every organization: you do not hire or appoint it, and
 
 When **you** talk to the CEO it is a real Claude Code session on your workstation: your own settings, skills and tools, your home directory and no Guildwise sandbox. This is enabled only after you run `guildwise-runner ceo full-power on` on that machine (the Overview says "Full power is off on <workstation>" until then). Events, other agents and your team can never start such a turn; the CEO's background work stays restricted. Where the runtime needs a permission it does not have, you or an Admin get a desk question, **Authorize this execution**: authorize once, for this turn, or deny; no answer in 10 minutes is a deny. A phone notification only points to that desk item.
 
+## On other runtimes and models {#runtimes}
+
+The CEO can run on every runtime: Claude Code on a Claude model or through a gateway (a local model too), Bedrock or Vertex AI, opencode, the Gemini CLI, Codex in the runner's sandbox, and direct API models. Everywhere it acts only through `aom ceo ...` (on a direct model, its `aom` tool), so Guildwise checks each action exactly as it does on Claude Code. Its restricted profile is the same everywhere: it reads its own folder and the vault, its shell runs only `aom`, and it has no web or external tools. **Full power needs Claude Code on a Claude model**: elsewhere a message of yours runs restricted and says so, and an order turn is refused, naming the full-power profile. The one place it cannot run is Codex in its own sandbox (macOS), which cannot limit the shell to aom. Moving the CEO to another runtime moves its wake, review, chat and handover models with it.
+
 ## Looking at what is running {#diagnostics}
 
 In your own chat the CEO can read this workstation's runner status and logs (`aom runner status`, `aom runner logs`) and, with `aom ceo diag`, the status and logs of your other workstations and of the server. Tokens and passwords are hidden. So you can ask it "why is the runner not picking up work?" and it looks. It needs runner 0.1.65 or newer.

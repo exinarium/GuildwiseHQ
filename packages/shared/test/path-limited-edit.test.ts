@@ -77,7 +77,8 @@ describe('path-limited edit on every runtime', () => {
         expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(
           /approval ceiling, worktree protection, grant folders/,
         );
-      expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
+      // GWP-444: the CEO runs its restricted profile (aom-only shell) on every harness runtime
+      expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
           roleKey: 'tester',

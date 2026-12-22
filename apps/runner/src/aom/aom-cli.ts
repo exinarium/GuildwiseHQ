@@ -3541,7 +3541,15 @@ export async function runAom(argv: string[], ctx: AomContext): Promise<number> {
   }
 }
 
+/**
+ * Build-time flag (tsup.config.ts): `false` in the runner bundle, which inlines this module (the direct-model `aom` tool
+ * calls `runAom` in-process). There `import.meta.url` is the runner's own file, so the URL check below would be true and
+ * the runner binary would start as `aom`. Undefined from source and in the `aom` bundle.
+ */
+declare const __AOM_CLI_ENTRY__: boolean | undefined;
+
 const isEntry = (() => {
+  if (typeof __AOM_CLI_ENTRY__ === 'boolean' && !__AOM_CLI_ENTRY__) return false;
   try {
     return (
       process.argv[1] !== undefined && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href

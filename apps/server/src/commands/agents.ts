@@ -2,17 +2,21 @@ import { randomUUID } from 'node:crypto';
 import {
   type AgentChanges,
   type AgentPermissions,
+  CEO_EFFECTIVE_PERMISSIONS,
   canHireAgentInOrg,
   canManageAgentInOrg,
   canWidenPermissions,
+  ceoModelsOnAgentModel,
   checkPermissions,
   claudeBackendRoleProblem,
   DEFAULT_AVATAR_STYLE,
   DEVOPS_ROLE_KEY,
   DIRECT_RUNTIME,
   directModelId,
+  directRuntimeRoleProblem,
   type HireAgentRequest,
   isBusinessRoleKey,
+  isCeoRole,
   isOrgManager,
   officeRefusal,
   type PackPersonaRef,
@@ -20,6 +24,7 @@ import {
   RUNTIME_GUARANTEES,
   randomAvatarSeed,
   runtimeRoleProblem,
+  splitBackendModel,
   splitDirectModel,
   streamId,
   type UnsandboxedAck,
@@ -29,6 +34,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { qualifiedSkillKeys } from '../capabilities/agent-skills.ts';
 import { isOthersPrivateRole, loadRole } from '../catalogue/loader.ts';
+import { loadCeo } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -213,9 +219,6 @@ export function nextFreeName(taken: Set<string>, pool: string[] = NAMES.default 
   }
 }
 
-/** Roles a role-less check still knows to be refused (the DevOps engineer, the CEO): no permissions needed. */
-const NO_SHELL_NEEDED = { allowedTools: ['shell'], writableGlobs: null, browser: false };
-
 /**
  * Throws `runtime_not_for_role` when this role cannot run on this runtime (or on a Claude Code backend model): the one rule hiring,
  * moving an agent, re-homing and the CEO's raise-model action share. A runtime without restrictions (Claude Code, the mock) passes.
@@ -226,12 +229,10 @@ export function assertRuntimeFitsRole(
 ): void {
   const g = RUNTIME_GUARANTEES[runtimeId];
   if (g) {
-    const refusedWithoutPermissions = role.isDevops || role.roleKey === 'devops' || role.roleKey === 'ceo';
-    const problem = role.permissions
-      ? runtimeRoleProblem(runtimeId, { ...role, permissions: role.permissions })
-      : refusedWithoutPermissions
-        ? runtimeRoleProblem(runtimeId, { ...role, permissions: NO_SHELL_NEEDED })
-        : null;
+    // the DevOps and CEO branches of the shared rule return before the permission checks: their fixed profile stands in
+    const fixed = role.isDevops || role.roleKey === 'devops' || isCeoRole(role);
+    const permissions = role.permissions ?? (fixed ? CEO_EFFECTIVE_PERMISSIONS : undefined);
+    const problem = permissions ? runtimeRoleProblem(runtimeId, { ...role, permissions }) : null;
     if (problem) throw badRequest('runtime_not_for_role', `${g.label} cannot run this agent: ${problem}`);
   }
   if (runtimeId === 'claude-code' && role.model) {
@@ -288,13 +289,16 @@ export async function sandboxGate(
       );
     return undefined;
   }
-  // Agents work cards and shifts with a shell and edit tools. The direct API models (conversation only) are for session
-  // turns, and for business agents, whose office work needs neither.
-  if (runtimeId === DIRECT_RUNTIME && !business)
-    throw badRequest(
-      'runtime_not_for_agents',
-      'the direct API models have no shell or edit tools, so an agent cannot run on them: pick them for a Discovery or Boardroom seat instead',
-    );
+  // Agents work cards and shifts with a shell and edit tools. The direct API models are for session turns, business agents
+  // (office work needs neither) and the CEO (its actions are the typed aom tool): the shared rule.
+  if (runtimeId === DIRECT_RUNTIME) {
+    const problem = directRuntimeRoleProblem({
+      roleKey: role?.roleKey ?? '',
+      isDevops: role?.isDevops,
+      business,
+    });
+    if (problem) throw badRequest('runtime_not_for_agents', problem);
+  }
   if (runtimeId === DIRECT_RUNTIME) return undefined;
   if (role) assertRuntimeFitsRole(runtimeId, role);
   const rt = (
@@ -614,10 +618,39 @@ export async function patchAgent(
           actor: userActor(user.id),
           scope: agentScope(a),
         },
+        ...(await ceoModelsMove(tx, user.id, a, next)),
       ],
       { tx },
     );
   });
+}
+
+/**
+ * GWP-444: the CEO moved to another runtime, or onto another model family (a backend model): its settings' models follow, in
+ * the same transaction, so its wakes, reviews and chats run on the new runtime instead of a model it cannot run.
+ */
+async function ceoModelsMove(tx: Tx, userId: string, a: Row, next: AgentChanges): Promise<AppendInput[]> {
+  if (a.role_key !== 'ceo' || !next.model) return [];
+  const runtimeMoved = !!next.runtime && next.runtime !== a.runtime;
+  const familyMoved = splitBackendModel(next.model)?.backend !== splitBackendModel(a.model ?? '')?.backend;
+  if (!runtimeMoved && !familyMoved) return [];
+  const ceo = await loadCeo(tx, a.org_id);
+  if (!ceo || ceo.agentId !== a.id) return [];
+  return [
+    {
+      streamId: streamId.ceo(a.org_id),
+      event: {
+        type: 'CeoSettingsChanged',
+        payload: {
+          orgId: a.org_id,
+          settings: { ...ceo.settings, models: ceoModelsOnAgentModel(ceo.settings.models, next.model) },
+          by: userId,
+        },
+      },
+      actor: userActor(userId),
+      scope: orgScope(a.org_id),
+    },
+  ];
 }
 
 /**

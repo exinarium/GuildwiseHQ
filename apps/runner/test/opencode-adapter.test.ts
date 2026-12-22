@@ -693,13 +693,14 @@ describe('the opencode adapter (fake binary)', () => {
     },
   );
 
-  it('refuses the roles its sandbox cannot confine, and DevOps, CEO and intake', async () => {
+  it('refuses the roles its sandbox cannot confine, and DevOps outside its box, a CEO card shift and intake', async () => {
     const w = await world([{ id: 'openai', key: 'k' }]);
     // the tester runs: its browser is the runner's (aom browser), not the CLI sandbox's
     expect(
       (await w.start({ agent: { roleKey: 'tester', permissions: { ...PERMS, browser: true } } })).ev.length,
     ).toBeGreaterThan(0);
-    await expect(w.start({ agent: { roleKey: 'ceo' } })).rejects.toThrow(/guard/);
+    // GWP-444: the CEO runs CEO shifts only (its profile below)
+    await expect(w.start({ agent: { roleKey: 'ceo' } })).rejects.toThrow(/CEO shifts and chats only/);
     await expect(w.start({ kind: 'devops' })).rejects.toThrow(
       /approval ceiling, worktree protection, grant folders/,
     );
@@ -990,5 +991,76 @@ describe('opencode: overlapping sessions of one agent keep their own instruction
       } as never),
     ).rejects.toThrow('launch failed');
     expect(own(w)).toEqual([]);
+  });
+});
+
+describe('GWP-444: the CEO on opencode', () => {
+  const ceoAgent = { roleKey: 'ceo', permissions: { ...PERMS, allowedTools: ['read', 'shell', 'web'] } };
+  const env = (w: { sb: { home: string } }) => ({
+    PATH: '/usr/bin',
+    HOME: w.sb.home,
+    AOM_SHIFT_TOKEN: 'tok',
+    AOM_IPC_SOCKET: '/run/ipc.sock',
+  });
+
+  it('runs a CEO shift in its scratch with the aom-only shell, no web tool and no extra host', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const s = await w.adapter.start({
+      shiftId: 's-ceo',
+      prompt: 'wake',
+      instructionsMarkdown: '',
+      cwd: w.sb.scratch,
+      sandbox: w.sb,
+      env: env(w),
+      maxShiftMinutes: 5,
+      agent: w.agent(ceoAgent),
+      orgId: ORG,
+      kind: 'ceo',
+    } as never);
+    for await (const _ of s.events());
+    const cfg = JSON.parse(w.fake.calls().at(-1).env.OPENCODE_CONFIG_CONTENT);
+    // never the stored shell: aom only
+    expect(cfg.permission.bash).toMatchObject({ '*': 'deny', aom: 'allow', 'aom *': 'allow' });
+    expect(cfg.permission.webfetch).toBe('deny');
+    expect(cfg.permission.websearch).toBe('deny');
+    expect(cfg.permission.edit).toBe('allow');
+    const launch = w.launches.at(-1) as HarnessLaunch;
+    expect(launch.extraHosts).toEqual([]);
+    expect(launch.sandbox.cwd).toBe(w.sb.scratch);
+    expect(launch.sandbox.readOnlyCwd).toBe(false);
+    expect(launch.testServices).toBeUndefined();
+  });
+
+  it('refuses a CEO shift outside its scratch, and a CEO shift for another role', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    await expect(w.start({ kind: 'ceo', agent: ceoAgent })).rejects.toThrow(/its own scratch folder/);
+    await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/only the CEO runs CEO shifts/);
+  });
+
+  it("runs the CEO's chat read-only with the aom-only shell and no extra host", async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const s = await w.adapter.startChat({
+      chatId: 'c',
+      message: 'hello',
+      cwd: w.sb.scratch,
+      sandbox: w.sb,
+      agent: w.agent(ceoAgent),
+      env: env(w),
+      readOnly: true,
+    } as never);
+    for await (const _ of s.events());
+    const cfg = JSON.parse(w.fake.calls().at(-1).env.OPENCODE_CONFIG_CONTENT);
+    expect(cfg.permission.bash['*']).toBe('deny');
+    expect(cfg.permission.edit).toBe('deny');
+    expect(cfg.permission.webfetch).toBe('deny');
+    expect((w.launches.at(-1) as HarnessLaunch).extraHosts).toEqual([]);
+  });
+
+  it('keeps a builder on the workstation hosts (no change for other roles)', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    await w.start();
+    expect((w.launches.at(-1) as HarnessLaunch).extraHosts).toEqual(
+      OpencodeRuntimeConfigSchema.parse({ bin: 'x' }).extraAllowedDomains,
+    );
   });
 });

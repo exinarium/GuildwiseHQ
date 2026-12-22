@@ -6,6 +6,7 @@ import {
   type SessionToolDef,
 } from '@aom/shared';
 import { type ToolSet, tool } from 'ai';
+import { runAom } from '../aom/aom-cli.ts';
 import { redact } from '../secrets/redact.ts';
 
 /** A tool call the server (or the runner's IPC handler) refused: the model is told why and the turn goes on. */
@@ -74,6 +75,65 @@ export function capToolResult(text: string, max = TOOL_RESULT_MAX_CHARS): string
     : text;
 }
 
+/** The text the `aom` tool gives for a file flag: the direct-model runtime has no files. */
+export const NO_FILES_TEXT = 'files are not available on the direct-model runtime: pass the text inline';
+
+/**
+ * Runs one `aom` command line in-process (a `via: 'cli'` tool, the CEO's actions): the `aom` CLI's own parser and rpc builder
+ * with an injected context (the turn's IPC credential, the IPC fetch with the abort signal, captured output, no files, no
+ * process environment), so the rpc body is the one `aom ceo ...` sends from a shell and it reaches the same IPC handler.
+ * Exit 0 returns what `aom` printed; any other exit is a refusal with what it printed on stderr.
+ */
+export async function runAomTool(
+  input: { verb: string; args: readonly string[] },
+  ipc: IpcTarget,
+  signal?: AbortSignal,
+): Promise<string> {
+  // the hook verbs and the DevOps-only probe are never the model's to call
+  if (input.args[0] === 'guard')
+    throw new ToolRefused('aom guard is run by the runner, not called as a tool');
+  if (input.verb === 'deploy' && input.args[0] === 'probe')
+    throw new ToolRefused('aom deploy probe is for the DevOps engineer');
+  let out = '';
+  let err = '';
+  const base = ipc.fetch ?? fetch;
+  const env: Record<string, string | undefined> = { AOM_IPC_URL: ipc.url, AOM_SHIFT_TOKEN: ipc.token };
+  const code = await runAom([input.verb, ...input.args], {
+    env,
+    io: {
+      out: (t) => {
+        out += t;
+      },
+      err: (t) => {
+        err += t;
+      },
+    },
+    fetch: ((url: string | URL | Request, init?: RequestInit) =>
+      base(url, { ...(init ?? {}), ...(signal ? { signal } : {}) })) as typeof fetch,
+    readFile: () => {
+      throw new Error(NO_FILES_TEXT);
+    },
+    // no credential retry from files: the token is the turn's own
+    credentialRetried: true,
+    resolveEnv: () => ({ env: env as NodeJS.ProcessEnv, attempts: [] }),
+    sleep: (ms) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) return reject(new Error('the turn was stopped'));
+        const t = setTimeout(resolve, ms);
+        signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(t);
+            reject(new Error('the turn was stopped'));
+          },
+          { once: true },
+        );
+      }),
+  });
+  if (code !== 0) throw new ToolRefused(redact(err.trim() || `aom ${input.verb} failed (exit ${code})`));
+  return capToolResult(redact(out.replace(/\n*$/, '') || 'Done.'));
+}
+
 /** The AI SDK tool set for a turn: one tool per allowed verb, each a typed call of the same rpc `aom` would make. */
 export function buildToolSet(defs: readonly SessionToolDef[], ipc: IpcTarget, signal?: AbortSignal): ToolSet {
   const out: ToolSet = {};
@@ -84,6 +144,8 @@ export function buildToolSet(defs: readonly SessionToolDef[], ipc: IpcTarget, si
       execute: async (input: unknown) => {
         const params = { ...((input ?? {}) as Record<string, unknown>), ...(def.fixed ?? {}) };
         try {
+          if (def.via === 'cli')
+            return await runAomTool(params as { verb: string; args: string[] }, ipc, signal);
           return capToolResult(resultText(await callRpc(ipc, def.rpc, params, signal)));
         } catch (err) {
           // Whatever the server said, with any key-shaped text removed: the model sees it, a log may keep it.

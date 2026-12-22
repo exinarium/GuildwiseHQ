@@ -1387,6 +1387,28 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     expect(r.launches).toHaveLength(3);
   });
 
+  it('GWP-444: runs a CEO shift in the harness box with the aom-only shim, in its scratch, no extra host', async () => {
+    const r = harnessRig();
+    await drain(
+      await r.adapter.start({
+        ...shiftInput(r, {
+          roleKey: 'ceo',
+          permissions: { ...PERMS, allowedTools: ['read', 'shell', 'web'] },
+        }),
+        kind: 'ceo',
+        cwd: r.sandbox.scratch,
+      }),
+    );
+    const l = r.launches.at(-1) as HarnessLaunch;
+    expect(l.aomOnlyShell).toBe(true);
+    expect(l.extraHosts).toEqual([]);
+    expect(l.sandbox.cwd).toBe(r.sandbox.scratch);
+    // outside its scratch it does not start
+    await expect(r.adapter.start({ ...shiftInput(r, { roleKey: 'ceo' }), kind: 'ceo' })).rejects.toThrow(
+      /codex_role_refused: a CEO session works in its own scratch folder/,
+    );
+  });
+
   it('path-limited edit: a writer runs in the harness box with a write scope; the native profile is refused', async () => {
     const r = harnessRig();
     await drain(

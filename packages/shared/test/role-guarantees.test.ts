@@ -25,7 +25,9 @@ function oldRefused(runtime: string, role: RoleForRuntimeCheck, env: RuntimeEnvi
   if (!CLI_HARNESS_RUNTIMES.includes(runtime)) return false;
   // DevOps runs in the runner's safety box on opencode (GWP-443)
   if ((role.isDevops || role.roleKey === 'devops') && runtime === 'opencode') return false;
-  if (role.isDevops || ['devops', 'ceo'].includes(role.roleKey)) return true;
+  // the CEO runs its restricted profile where the shell can be limited to aom (GWP-444)
+  if (role.roleKey === 'ceo') return runtime === 'codex' && env.harness === false;
+  if (role.isDevops || role.roleKey === 'devops') return true;
   const p = role.permissions;
   if (!p.allowedTools.includes('shell') && runtime === 'codex' && env.harness === false) return true;
   if (p.browser && !OLD_SHELL_BROWSER[runtime]) return true;
@@ -66,17 +68,17 @@ describe('role guarantees: the tester on every runtime', () => {
     expect(codexRoleProblem(roleOf(tester), { harness: false })).toBeNull();
   });
 
-  it('accepts the tester on a gateway, Bedrock or Vertex model; DevOps and the CEO stay refused', () => {
+  it('accepts the tester on a gateway, Bedrock or Vertex model; DevOps on Bedrock and Vertex stays refused, the CEO runs', () => {
     for (const m of ['gateway:qwen3-coder', 'bedrock:us.anthropic.claude', 'vertex:claude-x@1']) {
       expect(claudeBackendRoleProblem(m, { roleKey: 'tester' })).toBeNull();
       // DevOps runs in the runner's box on a gateway; Bedrock and Vertex are refused, naming the three guarantees
       const devops = claudeBackendRoleProblem(m, { roleKey: 'devops', isDevops: true });
       if (m.startsWith('gateway:')) expect(devops).toBeNull();
       else expect(devops).toContain('approval ceiling, worktree protection, grant folders');
-      expect(claudeBackendRoleProblem(m, { roleKey: 'ceo' })).toContain(ROLE_GUARANTEE_TEXT.own_guard);
+      expect(claudeBackendRoleProblem(m, { roleKey: 'ceo' })).toBeNull();
     }
     expect(claudeBackendRoleProblem('sonnet', { roleKey: 'ceo' })).toBeNull();
-    expect(backendRoleRefusal({ roleKey: 'ceo' })?.guarantee).toBe('own_guard');
+    expect(backendRoleRefusal({ roleKey: 'ceo' })).toBeNull();
   });
 });
 
@@ -89,7 +91,7 @@ describe('role guarantees: refusals name the guarantee', () => {
   });
   const cases: Array<[string, RoleForRuntimeCheck, RuntimeEnvironment, string]> = [
     ['gemini', { roleKey: 'devops', isDevops: true, permissions: p() }, {}, 'own_guard'],
-    ['opencode', { roleKey: 'ceo', permissions: p() }, {}, 'own_guard'],
+    ['codex', { roleKey: 'ceo', permissions: p() }, { harness: false }, 'aom_only_shell'],
     [
       'codex',
       { roleKey: 'analyst', permissions: p({ allowedTools: ['read'] }) },

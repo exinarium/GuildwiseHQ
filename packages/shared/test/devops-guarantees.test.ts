@@ -25,8 +25,8 @@ describe('DevOps guarantees', () => {
     );
   });
 
-  it('refuses only the CEO by role name on another harness', () => {
-    expect(HARNESS_REFUSED_ROLES).toEqual(['ceo']);
+  it('refuses no role by name on another harness (the CEO runs its restricted profile, GWP-444)', () => {
+    expect(HARNESS_REFUSED_ROLES).toEqual([]);
   });
 
   it('every DevOps refusal on a harness runtime names a guarantee, none is generic', () => {
@@ -84,8 +84,10 @@ describe('DevOps guarantees', () => {
       const own = runtimeRoleProblem(fake, devops, { harness: false });
       expect(own).toMatch(/DevOps needs its worktree protection, grant folders/);
       expect(own).toMatch(/own sandbox/);
-      // the CEO is unchanged
-      expect(runtimeRoleProblem(fake, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
+      // the CEO needs a shell limited to aom, which this runtime does not give (GWP-444)
+      expect(runtimeRoleProblem(fake, { roleKey: 'ceo', permissions: perms() })).toMatch(
+        /a shell limited to aom/,
+      );
     } finally {
       delete (RUNTIME_GUARANTEES as Record<string, unknown>)[fake];
     }
@@ -132,8 +134,8 @@ describe('DevOps on a Claude Code backend', () => {
       expect(claudeBackendRoleProblem(model, devops)).toMatch(/cannot carry a (bedrock|vertex) credential/);
   });
 
-  it('keeps the CEO refusal and lets other roles through', () => {
-    expect(claudeBackendRoleProblem('bedrock:m', { roleKey: 'ceo' })).toMatch(/own Claude login/);
+  it('lets the CEO (GWP-444) and other roles through', () => {
+    expect(claudeBackendRoleProblem('bedrock:m', { roleKey: 'ceo' })).toBeNull();
     expect(claudeBackendRoleProblem('gateway:m', { roleKey: 'builder' })).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import {
   type ChatContext,
   type ChatSegment,
   capChatSegments,
+  ceoFullPowerProblem,
   chatSegmentsText,
   chatToolsFor,
   DEFAULT_DEVOPS_ACCESS,
@@ -25,6 +26,7 @@ import {
   renderDirectSystemPrompt,
   renderSessionTurnInstructions,
   type ServerToRunnerOf,
+  type SessionToolDef,
   sessionToolsFor,
   splitBackendModel,
   summarizeCommandTexts,
@@ -1388,7 +1390,7 @@ export class ChatManager {
    * and ledger tools. No repositories, no vault, no worktree, no shell: the instructions say so. The CEO's full-power owner turns
    * are never run here (they need Claude Code): a CEO chat on a direct model is a restricted conversation.
    */
-  private async runDirectChat(chat: ActiveChat, adapter: RuntimeAdapter): Promise<void> {
+  private async runDirectChat(chat: ActiveChat, adapter: RuntimeAdapter, degraded?: string): Promise<void> {
     const { msg } = chat;
     const { paths } = this.deps;
     const caps = await adapter.capabilities();
@@ -1411,10 +1413,7 @@ export class ChatManager {
       ) ?? '';
     const instructions = renderDirectSystemPrompt({
       chat: { agent: msg.agent, context: msg.context },
-      tools: chatToolsFor({
-        playbook: !!msg.playbookGrants?.length,
-        delegate: !!msg.delegation?.targets.length && this.mayDelegate(msg),
-      }),
+      tools: directChatTools(msg, this.mayDelegate(msg)),
       capabilityIndex: `${capIndex}${this.mayDelegate(msg) && delegateNote(msg.delegation) ? `\n\n${delegateNote(msg.delegation)}` : ''}`,
     });
     const env = {
@@ -1439,20 +1438,28 @@ export class ChatManager {
       logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
     });
     if (chat.stopReason) void chat.session.stop(`chat.${chat.stopReason}`);
-    await this.finishTurn(chat, { fullPower: false });
+    await this.finishTurn(chat, { fullPower: false, ...(degraded ? { degraded } : {}) });
   }
 
   private async run(chat: ActiveChat): Promise<void> {
     const { msg } = chat;
     const { paths } = this.deps;
     if (msg.session) return this.runSessionTurn(chat);
-    const chosen = this.deps.adapters.get(msg.agent.runtime);
-    if (chosen?.instructionStyle === 'tools') return this.runDirectChat(chat, chosen);
+    // the profile first, on every runtime: a full-power turn where the runtime cannot hold it degrades or is refused, by text
     const profile = selectChatProfile(msg, {
       fullPower: this.deps.ceoFullPower?.() ?? false,
       ...(this.deps.takeOwnerTurn ? { takeLocalTurn: this.deps.takeOwnerTurn } : {}),
     });
-    if (profile.kind === 'refuse') return this.error(msg, profile.error);
+    if (profile.kind === 'refuse')
+      return this.error(
+        msg,
+        profile.error === 'full_power_runtime'
+          ? (ceoFullPowerProblem(msg.agent.runtime, msg.agent.model) ?? profile.error)
+          : profile.error,
+      );
+    const chosen = this.deps.adapters.get(msg.agent.runtime);
+    if (chosen?.instructionStyle === 'tools')
+      return this.runDirectChat(chat, chosen, profile.kind === 'degraded' ? profile.degraded : undefined);
     if (profile.kind === 'full') return this.runOwnerTurn(chat, profile.mode);
     this.dropFullPowerConversations(msg);
     const adapter = this.deps.adapters.get(msg.agent.runtime);
@@ -1663,4 +1670,23 @@ function chatWorktree(paths: RunnerPaths, c: ChatContext): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The tools of a plain chat on the direct-model runtime: what the system prompt lists is what `DirectModelAdapter.startChat`
+ * gives (the same `chatToolsFor` call), the CEO's `aom` tool included.
+ */
+export function directChatTools(
+  msg: {
+    agent: { roleKey: string };
+    playbookGrants?: readonly unknown[];
+    delegation?: { targets: readonly unknown[] };
+  },
+  mayDelegate: boolean,
+): SessionToolDef[] {
+  return chatToolsFor({
+    playbook: !!msg.playbookGrants?.length,
+    delegate: !!msg.delegation?.targets.length && mayDelegate,
+    ceo: msg.agent.roleKey === 'ceo',
+  });
 }

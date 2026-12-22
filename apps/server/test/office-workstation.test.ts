@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { OFFICE_ONLY_CAPABILITY } from '@aom/shared';
+import {
+  agentPlacementProblem,
+  BUILTIN_ROLES,
+  CEO_EFFECTIVE_PERMISSIONS,
+  OFFICE_ONLY_CAPABILITY,
+} from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { directCardProblemFor } from '../src/ceo/actions6.ts';
-import { officeDefaultModel } from '../src/commands/agents.ts';
+import { orderTurnProblem, resolveTurnModel } from '../src/chat/ceo-turns.ts';
+import { assertRuntimeFitsRole, officeDefaultModel } from '../src/commands/agents.ts';
 import { officeFromHello, syncWorkstationMode } from '../src/commands/workstations.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { FakeRunner } from './helpers/fake-runner.ts';
@@ -282,5 +288,62 @@ describe('the CEO running a card on the model-only runtime', () => {
     expect(directCardProblemFor(prepare, [{ name: 'Dev', roleKey: 'front_desk', isDevops: true }])).toContain(
       'Dev is not',
     );
+  });
+});
+
+describe('the CEO and the other roles on every runtime and Claude Code backend (the shared rule)', () => {
+  const RUNTIMES = ['claude-code', 'opencode', 'gemini', 'codex', 'mock'];
+  const MODELS = ['sonnet', 'gateway:qwen3-coder', 'bedrock:us.anthropic.claude', 'vertex:claude-x@1'];
+  const ROLES = BUILTIN_ROLES.map((r) => ({
+    roleKey: r.key,
+    isDevops: r.key === 'devops',
+    permissions: r.key === 'ceo' ? { ...r.permissions, ...CEO_EFFECTIVE_PERMISSIONS } : r.permissions,
+  }));
+
+  it('hires and moves an agent where the shared rule allows it, for every role x runtime x backend', () => {
+    for (const role of ROLES)
+      for (const runtime of RUNTIMES)
+        for (const model of runtime === 'claude-code' ? MODELS : [undefined]) {
+          const shared = agentPlacementProblem(runtime, model, role);
+          const call = () => assertRuntimeFitsRole(runtime, { ...role, ...(model ? { model } : {}) });
+          if (shared === null) expect(call, `${role.roleKey} on ${runtime} ${model ?? ''}`).not.toThrow();
+          else expect(call, `${role.roleKey} on ${runtime} ${model ?? ''}`).toThrow(shared);
+        }
+  });
+
+  it('lets the CEO be hired on opencode, the Gemini CLI and Claude Code on every backend', () => {
+    for (const runtime of ['opencode', 'gemini', 'claude-code'])
+      expect(() => assertRuntimeFitsRole(runtime, { roleKey: 'ceo' })).not.toThrow();
+    for (const model of MODELS)
+      expect(() => assertRuntimeFitsRole('claude-code', { roleKey: 'ceo', model })).not.toThrow();
+  });
+
+  it("takes the CEO chat's model on opencode, a direct model and a gateway model", () => {
+    const agent = { id: 'a', runtime: 'claude-code', model: 'sonnet', effort: 'medium' };
+    const chat = { model: 'sonnet', effort: 'medium' };
+    for (const choice of [
+      { runtime: 'direct-model', model: 'openai:gpt-5' },
+      { runtime: 'claude-code', model: 'gateway:qwen3-coder' },
+      { runtime: 'claude-code', model: 'bedrock:us.anthropic.claude' },
+    ])
+      expect(resolveTurnModel(agent, {}, chat, choice)?.source, choice.model).toBe('message');
+    const onOpencode = { id: 'a', runtime: 'opencode', model: 'ollama/qwen3', effort: 'medium' };
+    expect(resolveTurnModel(onOpencode, {}, { model: 'ollama/qwen3', effort: 'medium' })?.source).toBe(
+      'default',
+    );
+  });
+
+  it('refuses an order turn off Claude Code on a Claude model, naming the guarantee; an owner turn always starts', () => {
+    expect(orderTurnProblem('order', { runtime: 'claude-code', model: 'sonnet' })).toBeNull();
+    expect(orderTurnProblem('order', { runtime: 'mock', model: 'mock' })).toBeNull();
+    for (const model of [
+      { runtime: 'opencode', model: 'ollama/qwen3' },
+      { runtime: 'direct-model', model: 'openai:gpt-5' },
+      { runtime: 'claude-code', model: 'gateway:qwen3-coder' },
+    ]) {
+      expect(orderTurnProblem('order', model), model.model).toContain('the full-power profile');
+      expect(orderTurnProblem('order', model)).toContain('is not available');
+      expect(orderTurnProblem('owner', model)).toBeNull();
+    }
   });
 });

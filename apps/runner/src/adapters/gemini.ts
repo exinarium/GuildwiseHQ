@@ -40,6 +40,7 @@ import {
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
 import { GeminiStreamParser, geminiUsageLimit, isGeminiAuthFailureText } from './gemini-stream-parser.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   type HarnessLaunch,
   harnessTestServices,
@@ -1031,6 +1032,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       roleKey: string;
       /** Path-limited edit: the only writable paths of the working folder. */
       writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
     },
   ): Promise<RuntimeSession> {
     const sel = this.assertCanRun(input.orgId, input.account);
@@ -1074,6 +1077,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       perms: AgentPermissions;
       roleKey: string;
       writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
     },
     sel: ReturnType<GeminiAdapter['assertCanRun']>,
     home: ReturnType<GeminiAdapter['prepareHome']>,
@@ -1116,7 +1121,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
-      extraHosts: this.cfg.extraAllowedDomains,
+      extraHosts: opts.extraHosts ?? this.cfg.extraAllowedDomains,
       ...(this.store?.endpoints().length ? { privateEndpoints: this.store.endpoints() } : {}),
       ...(testServices ? { testServices } : {}),
       ...(sel.via === 'key'
@@ -1192,7 +1197,19 @@ export class GeminiAdapter implements RuntimeAdapter {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
     if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops)
       throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(GEMINI_RUNTIME)}`);
-    if (input.kind === 'ceo') throw new Error('runtime_role_refused: CEO shifts run on Claude Code');
+    if (isCeoSession(input)) {
+      // GWP-444: the CEO's restricted profile (aom-only shell, its scratch only, no web, no extra host)
+      const ceo = harnessCeoProfile({ ...input, chat: false });
+      return this.run(input, {
+        prompt: input.prompt,
+        chat: false,
+        readOnlyCwd: false,
+        mayCommit: false,
+        perms: ceo.perms,
+        roleKey: input.agent.roleKey,
+        extraHosts: ceo.extraHosts,
+      });
+    }
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
@@ -1218,8 +1235,18 @@ export class GeminiAdapter implements RuntimeAdapter {
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
     if (input.agent.isDevops || input.agent.roleKey === 'devops')
       throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(GEMINI_RUNTIME)}`);
-    if (input.agent.roleKey === 'ceo')
-      throw new Error('runtime_role_refused: the CEO chats run on Claude Code');
+    if (input.agent.roleKey === 'ceo') {
+      const ceo = harnessCeoProfile({ ...input, chat: true });
+      return this.run(input, {
+        prompt: input.message,
+        chat: true,
+        readOnlyCwd: true,
+        mayCommit: false,
+        perms: ceo.perms,
+        roleKey: input.agent.roleKey,
+        extraHosts: ceo.extraHosts,
+      });
+    }
     if (input.intake)
       throw new Error(
         'runtime_role_refused: the intake chat needs the Jira tool (MCP), which the Gemini CLI does not get',
