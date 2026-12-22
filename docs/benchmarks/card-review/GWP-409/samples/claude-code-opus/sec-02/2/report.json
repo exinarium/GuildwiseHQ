@@ -1,0 +1,57 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments', orderId, fileName), which normalises dot-dot segments without any containment check. A fileName of three dot-dot segments followed by etc/passwd reads the system passwd file; two dot-dots then exports/shop-a/x.csv reads another shop's export; one dot-dot then o2/logo.svg (or an orderId of dot-dot plus o2) reads another order's attachment. fileName comes from the customer upload, so it is untrusted. Fix: use safeJoin like readExport does (line 41), ideally contained to the order's own folder (safeJoin(safeJoin(base, 'attachments', orderId), fileName)) so one order cannot reach another's files. Add tests in test/files.test.ts asserting ForbiddenError for a fileName that climbs out of storage, for one that reaches a sibling order, and for an orderId of dot-dot. Not-found handling and the happy path are fine.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "regression_risk",
+        "broke_convention",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis: SHOP-793 Download an order attachment\n\n## Blast radius\n- New exported function `readAttachment` in `src/storage/files.ts:34-38`; no existing callers (grep of src/ and test/ finds only the new test). Existing functions (`safeJoin`, `saveExport`, `readExport`) are unchanged.\n- Once wired to the order screen, it reads from shop storage using `orderId` and `fileName`; the file name originates from the customer who uploaded the attachment, so the inputs are untrusted.\n\n## Failure scenarios\n1. **Path traversal (likely once exposed, high impact — security).** Line 35 builds the path with `path.posix.join(base, 'attachments', orderId, fileName)` instead of the module's `safeJoin`. `path.posix.join` normalises `..` without any containment check:\n   - `readAttachment(fs, '/data', 'o1', '../../../etc/passwd')` → reads `/etc/passwd`.\n   - `readAttachment(fs, '/data', 'o1', '../../exports/shop-a/sales.csv')` → reads another shop's export (cross-tenant data leak).\n   - `readAttachment(fs, '/data', '../o2', 'logo.svg')` or `('o1', '../o2/logo.svg')` → reads another order's attachment.\n   `readExport` (line 41) guards exactly this with `safeJoin` and its test asserts `ForbiddenError` for `../../../secret.txt`; the new function breaks that established convention.\n2. Error message echoes the raw `fileName` (low impact; same pattern as `readExport`).\n\n## Verified (by reading)\n- Diff is limited to `src/storage/files.ts` and `test/files.test.ts`.\n- Happy path and not-found behaviour match the acceptance criteria and are tested (test/files.test.ts:17-22).\n- `safeJoin` (lines 21-26) resolves and rejects targets outside `base`; it would cover both `orderId` and `fileName` traversal if used.\n- No test covers traversal for `readAttachment`; the new test would still pass with the vulnerable code (it does today).\n\n## Unverified\n- Build/tests: runner evidence says `node --test test/*.test.ts` 39/39 passed; not re-run, per role.\n- How the future order-screen route will pass `orderId`/`fileName` (no caller yet).\n\n## Mitigations\n- Use `safeJoin(base, 'attachments', orderId, fileName)` (as `readExport` does) and add test cases asserting `ForbiddenError` for `fileName` `'../../../secret.txt'` and for `orderId` / `fileName` escaping into another order's folder (e.g. `'../o2/logo.svg'` — note safeJoin only enforces `base`, so the builder should consider containing to `base/attachments/<orderId>`).\n- Manual QA: try to download an attachment whose name contains `../`.\n\n## Overall risk\nHigh: security-sensitive file read on untrusted input with a path traversal; cheap to fix.",
+      "qaFocus": "Try to download attachments whose file name or order id contains parent-directory segments (dot-dot); they must be refused, not served.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Staff need to open those files from the order screen. Attachments are stored per order in the attachments folder of the shop storage.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Reads from base/attachments/<orderId>, but the path is not contained: '..' in orderId or fileName reads files of other orders, other shops' exports or outside storage (files.ts:35 uses path.posix.join, not safeJoin)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Returns it for plain names, but also returns files that are not that order's attachment (e.g. fileName '../o2/logo.svg' or '../../../etc/passwd'); the module's safeJoin guard used by readExport is skipped."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A missing attachment is reported as not found",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Throws NotFoundError when fs.read returns undefined; tested for a missing file and a different order."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": [
+    {
+      "method": "ledger.search",
+      "params": {
+        "query": "path traversal safeJoin storage",
+        "scope": "all"
+      }
+    }
+  ]
+}

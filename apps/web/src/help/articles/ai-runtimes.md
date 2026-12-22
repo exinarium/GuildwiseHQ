@@ -1,7 +1,7 @@
 ---
 title: AI runtimes and accounts
 summary: Sign in to Claude Code, Codex and the Gemini CLI, set API keys, and give a project its own account.
-keywords: [ai runtime, accounts, codex, gemini, claude, api key, openai, anthropic, bedrock, vertex, sign in, main account]
+keywords: [ai runtime, accounts, codex, gemini, claude, api key, openai, anthropic, bedrock, vertex, gateway, local model, sign in, main account]
 order: 28
 ---
 
@@ -35,6 +35,14 @@ A sign-in that was cancelled or expired shows why, with **Try again**. The old w
 ## Keys {#keys}
 
 **Set key** encrypts the key in your browser for that workstation's runner, which keeps it. This needs HTTPS or localhost. A named account is your own key, so it is not capped. Organization keys and their monthly caps stay under **Settings, Model providers**: a project can also choose the organization's key as its account, and the cap still applies.
+
+## Connecting a local gateway {#local-gateway}
+
+To run Claude Code against a model on your own computer or network (llama-server, Ollama, LM Studio, LiteLLM), open **Model providers** and add an **Anthropic-compatible gateway**:
+
+- **Gateway URL** without `/v1`, for example `http://localhost:8080`. Claude Code adds `/v1/messages` itself; a `/v1` at the end is removed when you save, and the form says so.
+- **Gateway key** is optional: leave it empty for a server that needs none. Guildwise then starts Claude Code with a placeholder token so it does not ask you to log in; the placeholder is not a saved key.
+- Add the address (`localhost:8080`) to the workstation's private endpoints if the runner asks for it, and enter the model ids the server serves.
 
 ## Sharing {#sharing}
 

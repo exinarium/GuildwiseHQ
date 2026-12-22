@@ -1,11 +1,13 @@
 import { maskSecrets, type RepoSyncStatus, RepoSyncStatusSchema } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
-import { exec, one, rows } from '../db/sql.ts';
+import { exec, one, type Queryable, rows } from '../db/sql.ts';
+import { withAppendTx } from '../db/tx.ts';
 import { notFound } from '../errors.ts';
 import { requestReleaseFacts } from '../release/facts.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
+import { deliver, firstBranchEvents, hasOpenEmptyRepoItem } from './workstation-setup.ts';
 
 /**
  * The local working branch against origin (backlog #57). The runner fetches, fast-forwards when that is safe and
@@ -25,8 +27,34 @@ export async function applyRepoSyncStatus(ctx: Ctx, workstationId: string, raw: 
   const s: RepoSyncStatus = p.data;
   const repo = await one(ctx.pool, 'SELECT 1 FROM project_repos WHERE id=$1', [s.repoId]);
   if (!repo) return;
+  // GWP-458: the first branch of a repository reported empty re-runs the environment check of its projects. The cheap
+  // read keeps the global append lock off the periodic heartbeat; the read under the lock is the one that counts.
+  if (branchOnOrigin(s) && (await hasOpenEmptyRepoItem(ctx.pool, s.repoId))) {
+    const asked = await withAppendTx(ctx.pool, async (tx) => {
+      await writeSyncStatus(tx, workstationId, s);
+      const { events, workstationIds } = await firstBranchEvents(ctx, tx, s.repoId, s.workingBranch);
+      if (events.length) await ctx.store.append(events, { tx });
+      return workstationIds;
+    });
+    if (asked.length) deliver(ctx, asked);
+    ctx.services.dispatcher.trigger();
+  } else await writeSyncStatus(ctx.pool, workstationId, s);
+  // The heartbeat doubles as the "working branch ahead of main" trigger (throttled to 30 minutes per repository).
+  await requestReleaseFacts(ctx, s.repoId, 'sync', { workstationId }).catch((err) =>
+    ctx.log.error({ err }, 'release facts request failed'),
+  );
+}
+
+/**
+ * States the runner reports only after it found the working branch on origin (every state but `error` and
+ * `no_remote`): proof that a repository reported empty has its first branch now.
+ */
+const branchOnOrigin = (s: RepoSyncStatus): boolean => s.state !== 'error' && s.state !== 'no_remote';
+
+/** Stores the latest report of one clone. */
+async function writeSyncStatus(db: Queryable, workstationId: string, s: RepoSyncStatus): Promise<void> {
   await exec(
-    ctx.pool,
+    db,
     `INSERT INTO repo_sync_status (workstation_id, project_repo_id, working_branch, state, ahead, behind, dirty,
                                    on_branch, checked_out_branch, detail, checked_at, reason, reason_message)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
@@ -49,10 +77,6 @@ export async function applyRepoSyncStatus(ctx: Ctx, workstationId: string, raw: 
       s.reason ?? null,
       s.reasonMessage ? maskSecrets(s.reasonMessage) : null,
     ],
-  );
-  // The heartbeat doubles as the "working branch ahead of main" trigger (throttled to 30 minutes per repository).
-  await requestReleaseFacts(ctx, s.repoId, 'sync', { workstationId }).catch((err) =>
-    ctx.log.error({ err }, 'release facts request failed'),
   );
 }
 

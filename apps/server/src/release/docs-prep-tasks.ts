@@ -37,6 +37,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import { accountForAgent, loadProjectAccounts } from '../dispatcher/accounts.ts';
+import { type EndpointGate, NO_ENDPOINT_GATE } from '../dispatcher/endpoint-load.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
 import { accountOf, agentSpecFor, briefAgent } from '../runner-gateway/brief.ts';
@@ -318,6 +319,8 @@ export async function releasePrepTaskPass(
   ctx: Ctx,
   skipAgent: (agentId: string) => boolean = () => false,
   workstationFull: (workstationId: string) => boolean = () => false,
+  /** The local model endpoint limit (default: never held). */
+  endpoints: EndpointGate = NO_ENDPOINT_GATE,
 ): Promise<ReleasePrepDispatch[]> {
   await closeTasksOfEndedRuns(ctx);
   const now = ctx.clock.now();
@@ -417,6 +420,11 @@ export async function releasePrepTaskPass(
         lastWhy.set(t.id, 'every writer was busy');
         continue;
       }
+      const ident = { runtime: a.runtime, model: a.model, accountKey: account?.key ?? null, orgId: t.org_id };
+      if (endpoints.held(a.ws_id, ident)) {
+        lastWhy.set(t.id, "the writer's local model endpoint runs as many shifts as its limit allows");
+        continue;
+      }
       const conn = ctx.services.runners.get(a.ws_id);
       if (!conn || !conn.reconciled) {
         lastWhy.set(t.id, 'the runner is offline');
@@ -462,6 +470,7 @@ export async function releasePrepTaskPass(
       if (!ok) continue;
       lastWhy.delete(t.id);
       started.push({ taskId: t.id, shiftId, agentId: a.id, workstationId: a.ws_id });
+      endpoints.add(a.ws_id, ident);
       const built = await buildReleasePrepShiftStart(ctx, t.id, shiftId);
       if (built) await sendShiftStartMessage(ctx, a.ws_id, built, ctx.clock.now());
       break;

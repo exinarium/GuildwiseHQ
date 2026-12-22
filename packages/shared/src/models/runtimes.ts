@@ -36,9 +36,40 @@ export interface RuntimeGuarantees {
   aomOnlyShellNeedsHarness?: boolean;
   /** Browser roles (Unix sockets for Chromium/Playwright) can be confined. */
   browser: boolean;
-  /** A role that may write only some paths (`writableGlobs`) can be confined. */
+  /**
+   * A role that may write only some paths (`writableGlobs`) can be confined: the runner's harness sandbox mounts the worktree
+   * read-only except the allowed folders and files (docs/RUNNER.md, "Path-limited edit").
+   */
   pathScopedWrites: boolean;
+  /**
+   * `pathScopedWrites` holds only in the runner's own harness sandbox; the CLI's own sandbox (Codex's permission profile on
+   * macOS or with `sandbox: 'native'`) has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
+   */
+  pathScopedWritesNeedsHarness?: boolean;
 }
+
+/** The guarantee a role with a write scope relies on, as the refusals name it. */
+export const PATH_LIMITED_EDIT = 'path-limited edit';
+
+/** The refusal when the write scope cannot be enforced: it names the guarantee and the reason, never the vendor. */
+export const pathLimitedEditRefusal = (reason: string): string =>
+  `${PATH_LIMITED_EDIT} cannot be enforced on this workstation: ${reason}`;
+
+/** The reason when the session would run in a sandbox other than the runner's own. */
+export const NOT_RUNNER_SANDBOX_REASON =
+  "the sandbox in use has not been proven to keep writes inside the allowed paths, and the runner's own sandbox is not used for this runtime here";
+
+/**
+ * A role that may edit only some paths of its worktree: the architect, the writer, a custom role with a non-empty
+ * `writableGlobs`. An edit role with no write path at all (the business roles, which work in their own scratch folder) is
+ * not one: its sandbox and permissions are unchanged. The tester (its E2E folders, browsers) has its own rules.
+ */
+export const isPathLimitedEdit = (r: RoleForRuntimeCheck): boolean =>
+  r.permissions.allowedTools.includes('edit') &&
+  Array.isArray(r.permissions.writableGlobs) &&
+  r.permissions.writableGlobs.length > 0 &&
+  r.roleKey !== 'tester' &&
+  !r.permissions.browser;
 
 /** What each runtime's sandbox can and cannot give a role. Claude Code is the reference and is not listed. */
 export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
@@ -50,7 +81,8 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     aomOnlyShell: true,
     aomOnlyShellNeedsHarness: true,
     browser: false,
-    pathScopedWrites: false,
+    pathScopedWrites: true,
+    pathScopedWritesNeedsHarness: true,
   },
   [GEMINI_RUNTIME]: {
     runtime: GEMINI_RUNTIME,
@@ -58,7 +90,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     short: 'Gemini CLI',
     aomOnlyShell: true,
     browser: false,
-    pathScopedWrites: false,
+    pathScopedWrites: true,
   },
   [OPENCODE_RUNTIME]: {
     runtime: OPENCODE_RUNTIME,
@@ -66,7 +98,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     short: 'opencode',
     aomOnlyShell: true,
     browser: false,
-    pathScopedWrites: false,
+    pathScopedWrites: true,
   },
 };
 
@@ -107,7 +139,15 @@ export function runtimeRoleProblem(
     return `this role has no shell, and ${g.short} has one on this workstation that the runner cannot limit to aom (its own sandbox, not the runner's): ${use}`;
   if (p.browser && !g.browser)
     return `this role runs browsers, which need Unix sockets the ${g.short} sandbox does not open: ${use}`;
-  if (p.allowedTools.includes('edit') && p.writableGlobs !== null && !g.pathScopedWrites)
+  if (isPathLimitedEdit(role)) {
+    // the runner's sandbox enforces the write scope (it decides at session start whether it can be built here)
+    if (!g.pathScopedWrites) return pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON);
+    if (g.pathScopedWritesNeedsHarness && env.harness === false)
+      return pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON);
+    return null;
+  }
+  // every other edit role with a write scope (an empty one, the tester's) keeps its answer: refused on these runtimes
+  if (p.allowedTools.includes('edit') && p.writableGlobs !== null)
     return `this role may write only certain paths, which the ${g.short} sandbox cannot limit to files that do not exist yet: ${use}`;
   return null;
 }

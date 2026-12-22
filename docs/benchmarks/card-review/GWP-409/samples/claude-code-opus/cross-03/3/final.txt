@@ -1,0 +1,13 @@
+I requested changes on SHOP-228: score 2, risk high. The dashboard does now show the newest orders first, but the change breaks invoice numbering.
+
+- **What works:** `OrderStore.listOrders` (`src/orders/store.ts:41`) now sorts by creation date, newest first. Both acceptance criteria are met: the list starts with the newest order, and orders from other shops are still left out (that filter is unchanged).
+- **What breaks:** `listOrders` has a second caller. `nextInvoiceNumber` in `src/orders/invoice.ts:51-57` takes the last item of the list as the latest invoiced order. With the new order, the last item is the oldest one. A shop that has already issued invoices #1 and #2 would be given #2 again, so invoice numbers repeat.
+- **Why the tests didn't catch it:** no test covers `nextInvoiceNumber`, so the builder's 38 passing tests say nothing about this break.
+- **Weak test:** in `test/store.test.ts`, the newer order is saved before the older one. The expected result is then just the order they were saved in, so the test would pass even with no sort at all.
+
+I asked the builder to:
+- make `nextInvoiceNumber` not depend on the list order, for example by taking the highest invoice number among the shop's orders;
+- add a unit test with two or more invoiced orders that fails on the current branch;
+- save the store test's orders oldest first, so the test really checks the sort.
+
+The requirement checklist and the risk analysis are in my scratch directory as `checklist-SHOP-228.json` and `risk-SHOP-228.md`.

@@ -353,12 +353,24 @@ export const RunnerConfigSchema = z.object({
    */
   prepareWorktrees: z.boolean().default(true),
   /**
+   * Build a card worktree (the root build script of the detected stack, run-step sandbox) before a tester's shift of a
+   * repository with an E2E suite, when its build inputs changed. False: the Test shift starts without building.
+   */
+  e2eBuild: z.boolean().default(true),
+  /** The time limit of that build, in minutes. */
+  e2eBuildTimeoutMin: z.number().int().min(1).max(60).default(15),
+  /**
    * The worktree preparation installs offline, from the shared package store, with no network: it trusts the committed
    * lockfile (`pnpm_config_trust_lockfile`), because pnpm cannot re-verify a lockfile against its supply-chain policies
    * without the registry. False: such an install fails fast with a plain reason (and the checks then report the missing
    * tools). The packages come only from the store, which agents filled through online, verified installs.
    */
   prepTrustLockfile: z.boolean().default(true),
+  /**
+   * The maintenance permission: the largest tool folder (bytes) the runner copies as a restore point before a DevOps run
+   * outside the box. Absent: 2 GiB. Over it no copy is kept and the folder cannot be put back.
+   */
+  maintenanceRestoreMaxBytes: z.number().int().positive().optional(),
   /**
    * How many unit runs of one handoff may run at once. Absent: half the CPUs (one on 2 CPUs or fewer), shared between the
    * handoffs running their checks at that moment. 1 runs them one after another. Always 1 when the checks have no sandbox

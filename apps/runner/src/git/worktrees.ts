@@ -394,11 +394,15 @@ export async function removeWorktree(input: {
     const common = r.stdout.trim();
     return /[\\/]\.git$/.test(common) ? common.slice(0, -5) : common;
   };
-  const clone = await repoOf();
-  // Serialized with the other changes to that clone (worktree add, branch create).
-  return clone
-    ? withRepoLock(clone, () => removeWorktreeLocked(input, path))
-    : removeWorktreeLocked(input, path);
+  // Held from before the lock wait to the end: the DevOps card fence takes a removal by the runner for the runner's own
+  // work, never for a worktree the DevOps engineer deleted.
+  return withWorktreeHeld(path, 'remove', async () => {
+    const clone = await repoOf();
+    // Serialized with the other changes to that clone (worktree add, branch create).
+    return clone
+      ? withRepoLock(clone, () => removeWorktreeLocked(input, path))
+      : removeWorktreeLocked(input, path);
+  });
 }
 
 async function removeWorktreeLocked(
@@ -521,11 +525,16 @@ async function readOnlyCheckoutHeld(input: {
   });
 }
 
-/** Removes a read-only checkout (its registration in the clone and the directory). Never throws. */
+/**
+ * Removes a read-only checkout (its registration in the clone and the directory). Never throws. The path is held while
+ * it goes, so the DevOps card fence never takes this clean-up for a change by the DevOps engineer.
+ */
 export async function removeReadOnlyCheckout(repoPath: string, path: string): Promise<void> {
-  await withRepoLock(repoPath, async () => {
-    await git(repoPath, ['worktree', 'remove', '--force', '--', path]).catch(() => undefined);
-    await rm(path, { recursive: true, force: true }).catch(() => undefined);
-    await git(repoPath, ['worktree', 'prune']).catch(() => undefined);
-  });
+  await withWorktreeHeld(path, 'remove-readonly', () =>
+    withRepoLock(repoPath, async () => {
+      await git(repoPath, ['worktree', 'remove', '--force', '--', path]).catch(() => undefined);
+      await rm(path, { recursive: true, force: true }).catch(() => undefined);
+      await git(repoPath, ['worktree', 'prune']).catch(() => undefined);
+    }),
+  );
 }
