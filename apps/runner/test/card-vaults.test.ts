@@ -178,9 +178,15 @@ describe('shiftVaultsOf: which vaults a shift reads', () => {
     expect(shiftVaultsOf({ kind: 'card', vault: ORG })).toEqual([ORG]);
     expect(shiftVaultsOf({ kind: 'card', vault: null })).toEqual([]);
   });
-  it('question, BA task and CEO keep their single vault, even if a list is present; devops reads none', () => {
-    for (const kind of ['question', 'ba_task', 'ceo'])
-      expect(shiftVaultsOf({ kind, vault: PRJ, vaults: [PRJ, ORG] })).toEqual([PRJ]);
+  it('question and BA task: every named vault, like a card; an older message falls back to its single vault', () => {
+    for (const kind of ['question', 'ba_task']) {
+      expect(shiftVaultsOf({ kind, vault: ORG, vaults: [ORG, PRJ] })).toEqual([ORG, PRJ]);
+      expect(shiftVaultsOf({ kind, vault: PRJ })).toEqual([PRJ]);
+      expect(shiftVaultsOf({ kind, vault: null })).toEqual([]);
+    }
+  });
+  it('CEO keeps its single vault, even if a list is present; devops reads none', () => {
+    expect(shiftVaultsOf({ kind: 'ceo', vault: PRJ, vaults: [PRJ, ORG] })).toEqual([PRJ]);
     expect(shiftVaultsOf({ kind: 'devops', vault: PRJ })).toEqual([]);
   });
 });

@@ -876,6 +876,12 @@ export const ChatContextSchema = z.object({
   mcpServers: z.array(z.string()).optional(),
   /** The knowledge vault this chat may read (read-only; absent: none for this workstation). */
   vault: ChatVaultSchema.optional(),
+  /**
+   * Every knowledge vault this chat may read (read-only): for a project, the set a card shift of the project reads (its
+   * own vault and, on an Owner's or Admin's workstation, the organization vault). `vault` stays the first and the one
+   * writes go to. Absent (an older server): the runner reads `[vault]`.
+   */
+  vaults: z.array(ChatVaultSchema).max(4).optional(),
   /** The project's code graph for this conversation (read-only `aom graph` verbs). Absent: none. */
   graph: GraphScopeSchema.optional(),
   /** Set for the owner's chat with the CEO: persona, standing instructions, rules and the policy in words. */

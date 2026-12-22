@@ -19,7 +19,7 @@ import { buildSpecCardTask } from '../commands/spec-card.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
-import { accountOf, agentSpecFor, briefAgent, shiftVault } from './brief.ts';
+import { accountOf, agentSpecFor, briefAgent, shiftVaults } from './brief.ts';
 import { projectReadRepos } from './read-repos.ts';
 
 type ShiftStartPayload = Omit<ServerToRunnerOf<'shift.start'>, 'v' | 'id' | 'type' | 'ts'>;
@@ -222,7 +222,8 @@ export async function buildBaTaskShiftStart(
       await one(ctx.pool, 'SELECT account_key FROM shifts WHERE id=$1', [shiftId]).then((s) => s ?? {}),
     ),
     baTask,
-    vault: await shiftVault(ctx, agent, project.id),
+    // The vaults a card shift of this project reads on this workstation (read-only); `vault` stays the write target.
+    ...(await shiftVaults(ctx, agent, project.id)),
     // Repository scoping given to an architect (the fallback): it reads the project's repositories, read-only. The BA never
     // gets them: it works from the code graph and the vault (it reads no source).
     ...(specTask?.chooseRepo && specTask.by === 'architect' && agent.permissions?.readOrgRepos === true
