@@ -90,8 +90,16 @@ import {
   unfinishedOnly,
   uuidv7,
   type VaultWriteCommand,
+  RUNTIME_GUARANTEES,
   WRITE_PLACES_NOTE,
 } from '@aom/shared';
+import {
+  type BrowserToolState,
+  browserNote,
+  noBrowserProgress,
+  type ShellBrowserState,
+  shellBrowserReason,
+} from '../browser/note.ts';
 import {
   isReadOnlyWorktreeRole,
   READ_ONLY_WORKTREE_NOTE,
@@ -375,7 +383,6 @@ import {
   TEST_SERVICE_ROLES,
   type TestServiceDecision,
   type TestServicesSeen,
-  testerBrowserNote,
   testerScratchNote,
   testerShiftEnv,
   testServiceDomains,
@@ -713,6 +720,11 @@ export interface SupervisorDeps {
   beforeAuthReject?: () => Promise<void>;
   /** Text for the agent's instructions about granted MCP servers that need a sign-in here (empty: none). */
   mcpSignInNote?: (granted: readonly string[] | undefined) => string;
+  /**
+   * The runner's browser tool for a browser role's card shift (`aom browser`, docs/RUNNER.md "Runner browser tool"): available
+   * with what it reaches, or the reason it is not. Absent: the tool is not provided, and the shift is told so at start.
+   */
+  browserTool?: (msg: ShiftStartMsg) => BrowserToolState;
   /** Test/dev override of `maxShiftMinutes` (milliseconds). */
   maxShiftMsOverride?: number;
   /** How long a report waits for `shift.report.result` before being treated as queued. Default 120 s. */
@@ -2790,7 +2802,27 @@ export class ShiftSupervisor {
       mkdirSync(testerEnv.AOM_AGENT_TMP_ROOT, { recursive: true, mode: 0o700 });
       mkdirSync(testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR, { recursive: true });
       texts.instructions += `\n${testerScratchNote(testerEnv.AOM_E2E_DIR)}\n`;
-      if (browsersPath) texts.instructions += `\n${testerBrowserNote(browsersPath)}\n`;
+    }
+    // A browser role's card shift is always told about the browser: the runner's tool and the in-shell browser, or why not.
+    if (msg.kind === 'card' && !msg.agent.isDevops && msg.agent.permissions.browser === true) {
+      const tool = this.deps.browserTool?.(msg) ?? {
+        available: false as const,
+        reason: 'this runner does not provide the browser tool',
+      };
+      const g = RUNTIME_GUARANTEES[msg.agent.runtime];
+      const harnessBox = this.deps.adapters.get(msg.agent.runtime)?.usesEgressProxy?.() === true;
+      const shellReason = shellBrowserReason(g, harnessBox);
+      const shell: ShellBrowserState =
+        shellReason === null && browsersPath
+          ? { available: true, browsersPath }
+          : {
+              available: false,
+              reason:
+                shellReason ??
+                'the shared Playwright browser cache is not installed or not readable by this shift (the Development environment check installs it)',
+            };
+      texts.instructions += `\n${browserNote({ tool, shell })}\n`;
+      if (!tool.available) this.addProgress(s, 'status', noBrowserProgress(tool.reason));
     }
     // A suite card whose suite already ran as a runner job: the tester reads the results and never reruns the suite.
     if (isTester && msg.brief.suiteJob) {
