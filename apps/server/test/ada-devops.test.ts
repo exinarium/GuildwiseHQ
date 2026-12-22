@@ -126,6 +126,8 @@ describe('Ada is told when her request ends', () => {
       const v = (
         await q(`SELECT * FROM ceo_wakes WHERE reason='devops_result' AND subject_id=$1`, [requestId])
       )[0];
+      // The result text comes from the DevOps helper: the wake is outside data.
+      if (v) expect(v.untrusted).toBe(true);
       return v;
     }, `wake of ${requestId}`)) as any;
   const wakeOfOld = async (requestId: string) =>

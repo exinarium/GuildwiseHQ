@@ -196,16 +196,17 @@ export function scheduledBriefsSection(wakes: Row[]): string | null {
  */
 export function devopsResultsSection(wakes: Row[]): string | null {
   type R = { status?: string; summary?: string; commands?: string[]; reason?: string; cardRef?: string };
-  const items: Array<{ id: string; r: R }> = [];
+  const items: Array<{ id: string; r: R; task?: boolean }> = [];
   for (const w of wakes) {
     const d = (w.detail ?? {}) as { result?: R } & R;
     if (w.reason === 'devops_result') items.push({ id: String(w.subject_id), r: d });
-    else if (w.reason === 'task_follow_up' && d.result) items.push({ id: String(w.subject_id), r: d.result });
+    else if (w.reason === 'task_follow_up' && d.result)
+      items.push({ id: String(w.subject_id), r: d.result, task: true });
   }
   if (items.length === 0) return null;
-  const fmt = ({ id, r }: { id: string; r: R }) =>
+  const fmt = ({ id, r, task }: { id: string; r: R; task?: boolean }) =>
     [
-      `devops request ${id.slice(0, 8)}${r.cardRef ? ` (card ${r.cardRef})` : ''}: ${r.status ?? 'ended'}`,
+      `${task ? 'task' : 'devops request'} ${id.slice(0, 8)}${r.cardRef ? ` (card ${r.cardRef})` : ''}: ${r.status ?? 'ended'}`,
       `summary: ${String(r.summary ?? '').slice(0, 1500)}`,
       r.reason ? `reason: ${String(r.reason).slice(0, 500)}` : '',
       r.commands?.length

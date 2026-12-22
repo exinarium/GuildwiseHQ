@@ -461,6 +461,8 @@ export function registerCeoWakes(ctx: Ctx): () => void {
                 ...(split ? { cause: 'split', children: split.refs } : {}),
               },
               eventSeq: e.seq,
+              // The result text was written by the DevOps helper: outside data, never trusted.
+              untrusted: adaResult ? true : undefined,
             },
             now,
           );
@@ -478,6 +480,7 @@ export function registerCeoWakes(ctx: Ctx): () => void {
               detail: adaResult,
               eventSeq: e.seq,
               dedupe: { key: `devops:${id}:result`, state: adaResult.status },
+              untrusted: true,
             },
             now,
           );
