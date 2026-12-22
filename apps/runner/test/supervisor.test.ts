@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sandboxFor } from '../src/sandbox/sandbox.ts';
+import { agentTmpHeld, holdAgentTmp, sandboxFor } from '../src/sandbox/sandbox.ts';
 import { extractFallbackReport } from '../src/shifts/supervisor.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { type Harness, startHarness, worktreeOf } from './harness.ts';
@@ -985,6 +985,69 @@ describe('supervisor', () => {
       expect(s[0]?.summary).toContain('config (9 bytes)');
       expect(s[0]?.summary).not.toContain('TOPSECRET');
       expect(logs.filter((l) => l.includes('holds real content and was left alone'))).toHaveLength(1);
+    });
+
+    // a chat (chat.ts) and a delegate (delegate.ts, caller.agentTmp) both hold the agent TMPDIR this way
+    it.each(['chat', 'delegate'])(
+      'leaves the .git and the folder alone while a live %s of the agent holds its folder',
+      async () => {
+        await startWith();
+        const sc = scratchOf(A);
+        mkdirSync(sc, { recursive: true });
+        stub(sc);
+        writeFileSync(join(sc, 'notes.txt'), 'in use');
+        const release = holdAgentTmp(sandboxFor(h!.runner.paths, A));
+        try {
+          await h!.runShift({ stage: 'build', agentId: A });
+          expect(existsSync(join(sc, '.git', 'commondir'))).toBe(true);
+          expect(readFileSync(join(sc, 'notes.txt'), 'utf8')).toBe('in use');
+          expect(
+            logs.some((l) => l.includes('left alone') && l.includes('a chat or delegate') && l.includes(A)),
+          ).toBe(true);
+          // the shift released only its own hold: the holder still has the folder
+          expect(agentTmpHeld(sandboxFor(h!.runner.paths, A).tmp)).toBe(true);
+        } finally {
+          release();
+        }
+        // once nothing holds it, the next shift start removes the stub as before
+        await h!.runShift({ stage: 'build', agentId: A });
+        expect(existsSync(join(sc, '.git'))).toBe(false);
+      },
+    );
+
+    it('a hold on another agent does not keep this agent from cleaning its stub', async () => {
+      await startWith();
+      const sc = scratchOf(A);
+      mkdirSync(sc, { recursive: true });
+      stub(sc);
+      const release = holdAgentTmp(sandboxFor(h!.runner.paths, B));
+      try {
+        await h!.runShift({ stage: 'build', agentId: A });
+      } finally {
+        release();
+      }
+      expect(existsSync(join(sc, '.git'))).toBe(false);
+    });
+
+    it('clears the step once the .git is gone, and raises it again when the same content comes back', async () => {
+      await startWith();
+      const sc = scratchOf(A);
+      mkdirSync(sc, { recursive: true });
+      const real = () => {
+        stub(sc);
+        writeFileSync(join(sc, '.git', 'config'), 'TOPSECRET');
+      };
+      real();
+      await h!.runShift({ stage: 'build', agentId: A });
+      expect(steps()).toHaveLength(1);
+      rmSync(join(sc, '.git'), { recursive: true, force: true }); // the owner deletes it
+      await h!.runShift({ stage: 'build', agentId: A });
+      expect(steps()).toHaveLength(0);
+      real();
+      await h!.runShift({ stage: 'build', agentId: A });
+      expect(steps()).toHaveLength(1);
+      // the dedup was reset: the same content is warned about again
+      expect(logs.filter((l) => l.includes('holds real content and was left alone'))).toHaveLength(2);
     });
 
     it.skipIf(process.getuid?.() === 0)(

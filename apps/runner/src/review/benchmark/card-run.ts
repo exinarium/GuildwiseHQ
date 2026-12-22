@@ -119,7 +119,10 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
   let session: RuntimeSession | undefined;
   let timedOut = false;
   let failure: string | null = null;
-  const sb = await ensureSandbox(i.paths, agentId, 'reviewer', BENCH_CARD_IDENTITY);
+  // a fresh agent id per run: no one else uses its scratch
+  const sb = await ensureSandbox(i.paths, agentId, 'reviewer', BENCH_CARD_IDENTITY, undefined, {
+    keepScratchGit: false,
+  });
   const cred = issueShiftCredential(
     { ipc: i.ipc, runnerRoot: i.paths.root },
     {

@@ -89,7 +89,15 @@ import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import type { RestartAfterReply } from '../restart-after-reply.ts';
-import { cleanAgentTmp, ensureSandbox, holdAgentTmp, type Sandbox, sandboxEnv } from '../sandbox/sandbox.ts';
+import {
+  agentTmpDir,
+  agentTmpHeld,
+  cleanAgentTmp,
+  ensureSandbox,
+  holdAgentTmp,
+  type Sandbox,
+  sandboxEnv,
+} from '../sandbox/sandbox.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { agentPath, type ToolchainRegistry, toolchainRpc } from '../toolchain/registry.ts';
@@ -458,7 +466,28 @@ export class ChatManager {
       delegation: this.mayDelegate(msg) ? this.delegationOf(msg) : undefined,
       ...(msg.agent.packScriptsGated ? { packScriptsGated: true } : {}),
       ...(chat.delegateWork ? { work: chat.delegateWork } : {}),
+      ...(chat.sandbox ? { agentTmp: chat.sandbox.tmp } : {}),
     };
+  }
+
+  /**
+   * The agent's sandbox for a chat. While a live shift, chat or delegate of the agent holds its TMPDIR, the scratch
+   * `.git` is theirs and left alone; otherwise a broken one is repaired as before. Read before this chat's own hold.
+   */
+  private async chatSandbox(msg: ChatStartMsg): Promise<Sandbox> {
+    const { paths } = this.deps;
+    const keepScratchGit = agentTmpHeld(agentTmpDir(paths, msg.agent.agentId));
+    return ensureSandbox(
+      paths,
+      msg.agent.agentId,
+      msg.agent.name,
+      await resolveCommitIdentity(paths.root),
+      undefined,
+      {
+        log: this.log,
+        keepScratchGit,
+      },
+    );
   }
 
   async handleCancel(chatId: string): Promise<void> {
@@ -1308,12 +1337,7 @@ export class ChatManager {
         ...(session.speaker.voice || !stored ? {} : { voice: stored.meta.voice }),
       },
     };
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      await resolveCommitIdentity(paths.root),
-    );
+    const sandbox = await this.chatSandbox(msg);
     chat.sandbox = sandbox;
     chat.releaseTmp = holdAgentTmp(sandbox);
     const capIndex =
@@ -1396,12 +1420,7 @@ export class ChatManager {
     const caps = await adapter.capabilities();
     if (!adapter.startChat || !caps.available)
       return this.error(msg, `runtime ${msg.agent.runtime} is not available for chat on this workstation`);
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      await resolveCommitIdentity(paths.root),
-    );
+    const sandbox = await this.chatSandbox(msg);
     chat.sandbox = sandbox;
     chat.releaseTmp = holdAgentTmp(sandbox);
     const capIndex =
@@ -1472,12 +1491,7 @@ export class ChatManager {
       this.error(msg, `runtime ${msg.agent.runtime} is not available for chat on this workstation`);
       return;
     }
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      await resolveCommitIdentity(paths.root),
-    );
+    const sandbox = await this.chatSandbox(msg);
     chat.sandbox = sandbox;
     chat.releaseTmp = holdAgentTmp(sandbox);
     const attachDir = cardAttachmentsDir(sandbox.tmp);
