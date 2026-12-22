@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type BackendId, normalizeGatewayBaseUrl, splitBackendModel, type Usage } from '@aom/shared';
+import {
+  type BackendId,
+  backendRoleRefusal,
+  normalizeGatewayBaseUrl,
+  splitBackendModel,
+  type Usage,
+} from '@aom/shared';
 import type { BackendConfig } from '../direct/store.ts';
 
 /**
