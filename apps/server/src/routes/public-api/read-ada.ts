@@ -4,18 +4,17 @@ import {
   opOf,
   PUBLIC_REPORT_BODY_MAX,
   type PublicAdaReport,
-  type PublicThreadMessage,
   pageLimit,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticateOrgKey, type OrgKeyAuth } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
-import { iso, one, type Queryable, rows } from '../../db/sql.ts';
+import { iso, one, rows } from '../../db/sql.ts';
 import { HttpError, notFound } from '../../errors.ts';
 import { listActions, toActionDto } from '../../queries/ceo.ts';
 import { typed } from '../util.ts';
-import { filterHash, pageOf, readCursor, uuidAt } from './paging.ts';
+import { filterHash, readCursor, uuidAt } from './paging.ts';
 import { cut, toDecision } from './project-dto.ts';
 import { ListQuery } from './read-projects.ts';
 
@@ -39,21 +38,6 @@ async function assertAllProjects(ctx: Ctx, key: OrgKeyAuth): Promise<void> {
         reason: 'ada_read_needs_all_projects',
       },
     );
-}
-
-/** The thread of the key's own chat with Ada (created by the chat card); null while there is none. */
-export async function findKeyAdaThread(
-  db: Queryable,
-  orgId: string,
-  operatorUserId: string,
-): Promise<string | null> {
-  const t = await one(
-    db,
-    `SELECT id FROM threads WHERE org_id=$1 AND created_by=$2 AND kind='persona_chat' AND deleted_at IS NULL
-      ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [orgId, operatorUserId],
-  );
-  return (t?.id as string | undefined) ?? null;
 }
 
 const ReportQuery = z.object({
@@ -132,43 +116,6 @@ export function readAdaRoutes(ctx: Ctx) {
       const data = res.actions.map(toDecision);
       const last = data[data.length - 1];
       return { data, nextCursor: res.next && last ? encodeCursor([last.id, filterHash(filters)]) : null };
-    });
-
-    app.get('/api/v1/ada/messages', { schema: { querystring: ListQuery } }, async (req, reply) => {
-      const key = await authenticateOrgKey(ctx, req, reply, opOf('ada.messages'));
-      const filters = {};
-      const after = readCursor(req.query.cursor, filters, 1);
-      const limit = pageLimit(req.query.limit);
-      const threadId = await findKeyAdaThread(ctx.pool, key.orgId, key.operatorUserId);
-      if (!threadId) return { data: [], nextCursor: null };
-      const list = await rows(
-        ctx.pool,
-        `SELECT m.*, u.display_name AS user_name, a.name AS agent_name FROM thread_messages m
-           LEFT JOIN users u ON u.id = m.author_user_id LEFT JOIN agents a ON a.id = m.author_agent_id
-          WHERE m.thread_id=$1
-            AND ($2::uuid IS NULL OR (m.created_at, m.event_seq, m.id) > (
-                  SELECT c.created_at, c.event_seq, c.id FROM thread_messages c WHERE c.id=$2 AND c.thread_id=$1))
-          ORDER BY m.created_at, m.event_seq, m.id LIMIT $3`,
-        [threadId, after ? uuidAt(after, 0) : null, limit + 1],
-      );
-      return pageOf(
-        list.map((m): PublicThreadMessage => {
-          const b = cut(String(m.body ?? ''), 20_000);
-          return {
-            id: m.id,
-            kind: m.kind,
-            authorKind: m.author_kind,
-            authorName: m.user_name ?? m.agent_name ?? null,
-            body: b.text,
-            createdAt: iso(m.created_at) as string,
-            outside: m.author_user_id === key.operatorUserId,
-            ...(b.cut ? { truncated: true as const, bodyLength: String(m.body).length } : {}),
-          };
-        }),
-        limit,
-        (m) => [m.id],
-        filters,
-      );
     });
   };
 }

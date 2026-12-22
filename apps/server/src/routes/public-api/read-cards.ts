@@ -5,9 +5,9 @@ import {
   PUBLIC_BODY_MAX,
   type PublicBoard,
   type PublicCard,
+  type PublicCardThreadMessage,
   type PublicDiff,
   type PublicHandoff,
-  type PublicThreadMessage,
   pageLimit,
   type ThreadMessagesQuery,
 } from '@aom/shared';
@@ -204,7 +204,7 @@ export function readCardRoutes(ctx: Ctx) {
             ])
           ).map((r) => r.id as string),
         );
-        const data: PublicThreadMessage[] = res.messages.map((m) => {
+        const data: PublicCardThreadMessage[] = res.messages.map((m) => {
           const b = cut(m.body, PUBLIC_BODY_MAX);
           return {
             id: m.id,

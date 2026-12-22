@@ -57,7 +57,7 @@ export interface PublicCard extends PublicCardSummary {
   outsideContent: { fields: boolean; title: boolean };
 }
 
-export interface PublicThreadMessage {
+export interface PublicCardThreadMessage {
   id: string;
   kind: string;
   authorKind: string;

@@ -502,7 +502,5 @@ describe('public API reads: desk, backlog, delivery, Ada', () => {
     expect(denied.body.error.details.reason).toBe('ada_read_needs_all_projects');
     expect((await get(adaKey, '/api/v1/ada/report')).body.error.code).toBe('report_not_found');
     expect((await get(adaKey, '/api/v1/ada/decided-for-you')).body).toEqual({ data: [], nextCursor: null });
-    const chat = await key(a, ['ada:chat'], [a.projectId]);
-    expect((await get(chat, '/api/v1/ada/messages')).body).toEqual({ data: [], nextCursor: null });
   });
 });
