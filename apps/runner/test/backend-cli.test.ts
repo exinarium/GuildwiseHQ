@@ -79,7 +79,10 @@ describe('listGatewayModels', () => {
 
   it('returns [] when the endpoint has no list or cannot be reached', async () => {
     expect(
-      await listGatewayModels({ baseUrl: 'http://h', token: '' }, { fetch: async () => new Response('', { status: 404 }) }),
+      await listGatewayModels(
+        { baseUrl: 'http://h', token: '' },
+        { fetch: async () => new Response('', { status: 404 }) },
+      ),
     ).toEqual([]);
     expect(
       await listGatewayModels(

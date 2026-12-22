@@ -45,7 +45,11 @@ export async function setGatewayBackend(
   // normalised first: the clean URL is the one that is validated, sealed, stored and reported
   const { url, removedV1 } = normalizeGatewayBaseUrl(input.baseUrl);
   const authStyle = (input.authStyle ?? '').trim();
-  const fields: Record<string, string> = { baseUrl: url, authToken: token, ...(authStyle ? { authStyle } : {}) };
+  const fields: Record<string, string> = {
+    baseUrl: url,
+    authToken: token,
+    ...(authStyle ? { authStyle } : {}),
+  };
   const bad = validateBackendFields('gateway', fields, { endpoints: deps.store.endpoints() });
   if (bad) return { ok: false, error: bad };
   if (!deps.publicKey.publicKey) return { ok: false, error: 'this runner cannot seal keys: update it' };
@@ -98,7 +102,8 @@ export async function listGatewayModels(
     const list = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : [];
     const ids: string[] = [];
     for (const m of list) {
-      const id = (m as { id?: unknown; model?: unknown; name?: unknown })?.id ?? (m as { model?: unknown })?.model;
+      const id =
+        (m as { id?: unknown; model?: unknown; name?: unknown })?.id ?? (m as { model?: unknown })?.model;
       if (typeof id === 'string' && id.trim() && id.length <= 200 && !ids.includes(id.trim()))
         ids.push(id.trim());
     }

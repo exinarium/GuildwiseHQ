@@ -18,7 +18,8 @@ const GW = { backend: 'gateway', model: 'qwen3-coder' };
 const put = (body: unknown, cookie = w.owner.cookie) =>
   w.t.req('PUT', `/api/workstations/${w.workstationId}/model-override`, { cookie, body });
 const stored = async () =>
-  (await q('SELECT model_override FROM workstations WHERE id=$1', [w.workstationId]))[0]?.model_override ?? null;
+  (await q('SELECT model_override FROM workstations WHERE id=$1', [w.workstationId]))[0]?.model_override ??
+  null;
 const agentRows = () =>
   q('SELECT id, runtime, model, effort FROM agents WHERE workstation_id=$1 ORDER BY id', [w.workstationId]);
 
@@ -73,7 +74,10 @@ describe('the installer request (workstation.override.local)', () => {
     expect(await stored()).toMatchObject(GW);
 
     // a second request does not replace a switch already set
-    r.send('workstation.override.local', { override: { backend: 'gateway', model: 'other' }, requestId: 'req-2' });
+    r.send('workstation.override.local', {
+      override: { backend: 'gateway', model: 'other' },
+      requestId: 'req-2',
+    });
     await w.t.app.ctx.notifier.flush();
     await new Promise((res) => setTimeout(res, 300));
     expect(await stored()).toMatchObject(GW);

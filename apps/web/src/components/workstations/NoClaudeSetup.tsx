@@ -38,8 +38,8 @@ export function NoClaudeSetup({ w, canEdit }: { w: WorkstationDto; canEdit: bool
   return (
     <div className="mt-3" data-testid="no-claude-callout">
       <Callout tone="info">
-        No Claude account on this workstation. Your agents can run on another provider or on a model server of your
-        own instead.{' '}
+        No Claude account on this workstation. Your agents can run on another provider or on a model server of
+        your own instead.{' '}
         {!open && (
           <Button size="sm" data-testid="no-claude-open" onClick={() => setOpen(true)}>
             Use another provider
@@ -88,7 +88,10 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
     );
   };
   return (
-    <div className="mt-2 flex flex-col gap-2 rounded-control border border-line p-3" data-testid="no-claude-dialog">
+    <div
+      className="mt-2 flex flex-col gap-2 rounded-control border border-line p-3"
+      data-testid="no-claude-dialog"
+    >
       <fieldset className="flex flex-col gap-1 text-sm">
         <legend className="mb-1 text-xs font-medium text-subtle">Which AI should your agents use?</legend>
         <label className="flex items-center gap-2">
@@ -99,8 +102,8 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
             onChange={() => setChoice('api-key')}
             data-testid="no-claude-choice-api-key"
           />
-          Another provider with an API key (an Anthropic-compatible service: OpenRouter, LiteLLM, your company's
-          gateway)
+          Another provider with an API key (an Anthropic-compatible service: OpenRouter, LiteLLM, your
+          company's gateway)
         </label>
         <label className="flex items-center gap-2">
           <input
@@ -110,14 +113,16 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
             onChange={() => setChoice('local')}
             data-testid="no-claude-choice-local"
           />
-          A model server on this computer or your network, no account needed (llama-server, Ollama, vLLM, LM Studio)
+          A model server on this computer or your network, no account needed (llama-server, Ollama, vLLM, LM
+          Studio)
         </label>
       </fieldset>
       <SecureContextNotice />
       <CredentialFields id="gateway" draft={draft} onChange={setDraft} testPrefix="no-claude" />
       <p className="text-xs text-muted">
-        The first model id is the one the agents run on. Every agent on this workstation, the CEO and the DevOps engineer included, then runs on this model. Each
-        agent's own model is kept and comes back when you turn the switch off.
+        The first model id is the one the agents run on. Every agent on this workstation, the CEO and the
+        DevOps engineer included, then runs on this model. Each agent's own model is kept and comes back when
+        you turn the switch off.
       </p>
       <div className="flex gap-2">
         <Button

@@ -38,6 +38,8 @@ import {
 import { loadConfig, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { requestRotatedToken } from './connection/rotate.ts';
+import { listGatewayModels, setGatewayBackend, writeOverrideRequest } from './direct/backend-cli.ts';
+import { ProviderStore } from './direct/store.ts';
 import { realDoctorProbes } from './doctor/probes.ts';
 import {
   buildReport,
@@ -113,8 +115,6 @@ import { DEFAULT_SET as DEFAULT_BENCHMARK_SET } from './review/benchmark/default
 import { loadReviewBenchmark } from './review/benchmark/load.ts';
 import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-token-cli.ts';
 import { FileReviewerTokenStore } from './review/reviewer-tokens.ts';
-import { listGatewayModels, setGatewayBackend, writeOverrideRequest } from './direct/backend-cli.ts';
-import { ProviderStore } from './direct/store.ts';
 import { fileKeyOf, RunnerKeys } from './secrets/keys.ts';
 import { legacyDockerNote, removeLegacySudoVault } from './secrets/legacy-sudo.ts';
 import { registerSecret } from './secrets/redact.ts';
@@ -2387,7 +2387,10 @@ export function buildProgram(): Command {
     .option('--token-stdin', 'read the key from stdin (leave out for a server that needs none)')
     .option('--model <id>', 'the model the agents run on')
     .option('--list-models', 'print the models the gateway lists, one per line, and store nothing')
-    .option('--request-override', 'ask the server to run every agent of this workstation on this gateway and model')
+    .option(
+      '--request-override',
+      'ask the server to run every agent of this workstation on this gateway and model',
+    )
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(backendSet);
@@ -2399,7 +2402,9 @@ async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(Buffer.from(c as Uint8Array));
-  return Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '');
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
 }
 
 async function backendSet(
@@ -2415,7 +2420,8 @@ async function backendSet(
     pairing?: string;
   },
 ): Promise<void> {
-  if (id !== 'gateway') throw new Error('Only "gateway" can be set here; set Bedrock or Vertex AI in the web app.');
+  if (id !== 'gateway')
+    throw new Error('Only "gateway" can be set here; set Bedrock or Vertex AI in the web app.');
   const token = o.tokenStdin ? await readStdin() : '';
   if (o.listModels) {
     for (const m of await listGatewayModels({ baseUrl: o.baseUrl, token, authStyle: o.authStyle }))
@@ -2426,18 +2432,23 @@ async function backendSet(
   const paths = pairingPaths(o);
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
-  const r = await setGatewayBackend({ store, publicKey: keys.publicKey }, {
-    baseUrl: o.baseUrl,
-    token,
-    ...(o.authStyle ? { authStyle: o.authStyle } : {}),
-    ...(o.model ? { model: o.model } : {}),
-  });
+  const r = await setGatewayBackend(
+    { store, publicKey: keys.publicKey },
+    {
+      baseUrl: o.baseUrl,
+      token,
+      ...(o.authStyle ? { authStyle: o.authStyle } : {}),
+      ...(o.model ? { model: o.model } : {}),
+    },
+  );
   if (!r.ok) throw new Error(`The gateway was not stored: ${r.error}`);
   if (r.note) console.log(`${r.note} Using ${r.url}`);
   console.log(`Gateway stored: ${r.url}`);
   if (o.requestOverride && o.model) {
     writeOverrideRequest(paths.root, { backend: 'gateway', model: o.model.trim() });
-    console.log(`Every agent of this workstation will run on ${o.model.trim()} once the runner reports to the server.`);
+    console.log(
+      `Every agent of this workstation will run on ${o.model.trim()} once the runner reports to the server.`,
+    );
   }
 }
 

@@ -61,6 +61,12 @@ describe('routeSpec', () => {
     );
   });
 
+  it('switch on: a card naming a backend this workstation reports wins over the switch', () => {
+    const out = routeSpec(spec, { model: 'gateway:other' }, { override, runtimes: noClaude }, now);
+    expect(out.model).toBe('gateway:other');
+    expect(out.workstationOverride).toBeUndefined();
+  });
+
   it('the CEO own route is replaced too', () => {
     const ceo = { ...spec, roleKey: 'ceo' } as AgentRuntimeSpec;
     expect(

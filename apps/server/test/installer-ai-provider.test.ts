@@ -45,14 +45,18 @@ describe('choose_ai_provider', () => {
 
   it('unattended GUILDWISE_AI=gateway registers the gateway with the token on stdin only', () => {
     setup = shHome();
-    const r = runSh(setup, `${stubRunner}\ninteractive() { return 1; }\n${result}\ncat "$STUB_HOME/.set-stdin"; echo`, {
-      env: {
-        GUILDWISE_AI: 'gateway',
-        GUILDWISE_GATEWAY_URL: 'http://localhost:8080',
-        GUILDWISE_GATEWAY_MODEL: 'qwen3-coder',
-        GUILDWISE_GATEWAY_TOKEN: TOKEN,
+    const r = runSh(
+      setup,
+      `${stubRunner}\ninteractive() { return 1; }\n${result}\ncat "$STUB_HOME/.set-stdin"; echo`,
+      {
+        env: {
+          GUILDWISE_AI: 'gateway',
+          GUILDWISE_GATEWAY_URL: 'http://localhost:8080',
+          GUILDWISE_GATEWAY_MODEL: 'qwen3-coder',
+          GUILDWISE_GATEWAY_TOKEN: TOKEN,
+        },
       },
-    });
+    );
     expect(r.stdout).toContain('CHOSEN=other');
     expect(r.log).toContain(
       'runner backend set gateway --base-url http://localhost:8080 --model qwen3-coder --token-stdin --request-override',
@@ -84,10 +88,7 @@ describe('choose_ai_provider', () => {
 
   it('choice 1 goes on with Claude', () => {
     setup = shHome();
-    const r = runSh(
-      setup,
-      `${stubRunner}\ninteractive() { return 0; }\nask_text() { printf 1; }\n${result}`,
-    );
+    const r = runSh(setup, `${stubRunner}\ninteractive() { return 0; }\nask_text() { printf 1; }\n${result}`);
     expect(r.stdout).toContain('CHOSEN=claude');
     expect(r.log).not.toContain('backend set');
   });
