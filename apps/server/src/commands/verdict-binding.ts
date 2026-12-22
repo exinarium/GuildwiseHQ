@@ -111,6 +111,8 @@ export const POST_REVIEW_STAGES: ReadonlySet<string> = new Set(['test', 'docs', 
 /** Is the card on a classic workflow whose verdicts are bound to a commit (code v1 to v5 and variants on them)? */
 export async function classicBound(db: Queryable, card: Row): Promise<boolean> {
   if (!card.workflow_version_id) return false;
+  // An investigation-only card has a report, never a review commit: there is nothing to bind a landing to.
+  if (card.investigation_only === true) return false;
   const wf = await loadWorkflowById(db, card.workflow_version_id as string);
   return !!wf && isClassicVerdictWorkflow(wf.definition);
 }

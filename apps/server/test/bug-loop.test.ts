@@ -44,7 +44,8 @@ describe('tester fail -> rework to Build -> review -> Test (GWP-214)', () => {
 
     const { start: tstart } = await p.run('Tess', testFail());
     expect(tstart.brief.shift.stage).toBe('test');
-    expect(tstart.prepare.rebase).toBe(true);
+    // a reviewed classic card keeps its reviewed commit: no rebase before Test
+    expect(tstart.prepare.rebase).toBe(false);
 
     expect(await cardRow(card.id)).toMatchObject({
       stage: 'build',
