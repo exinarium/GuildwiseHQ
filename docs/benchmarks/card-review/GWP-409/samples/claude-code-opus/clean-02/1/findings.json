@@ -1,0 +1,100 @@
+[
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "searchProducts now ORs a case-insensitive SKU prefix match with the name match; empty query short-circuit and active fil",
+    "body": "searchProducts now ORs a case-insensitive SKU prefix match with the name match; empty query short-circuit and active filter unchanged. New test covers lowercase and uppercase/whitespace queries and rejects a non-prefix SKU substring, so it would catch contains-vs-prefix and case regressions. No other callers in src; builder evidence 39/39 pass."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": null,
+    "severity": "low",
+    "title": "One line of logic in `src/catalog/search.ts` (`searchProducts` filter) plus its doc comment.",
+    "body": "- One line of logic in `src/catalog/search.ts` (`searchProducts` filter) plus its doc comment."
+  },
+  {
+    "path": "test/catalog.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`searchProducts` has no callers in `src/` (grep); only `test/catalog.test.ts` uses it.",
+    "body": "- `searchProducts` has no callers in `src/` (grep); only `test/catalog.test.ts` uses it. No API, persisted data, schema or config touched."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Search results can only grow (an extra OR); nothing previously matched stops matching.",
+    "body": "- Search results can only grow (an extra OR); nothing previously matched stops matching."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "A name-only search now also returns products whose SKU starts with the query (e.g.",
+    "body": "- A name-only search now also returns products whose SKU starts with the query (e.g. \"mug\" matches SKU \"MUG-01\"). Intended by the card; likelihood high, impact negligible."
+  },
+  {
+    "path": "src/catalog/products.ts",
+    "line": 4,
+    "severity": "low",
+    "title": "`p.sku` undefined/null would throw: `Product.sku` is a required `string` (products.ts:4) and the catalog indexes by it, ",
+    "body": "- `p.sku` undefined/null would throw: `Product.sku` is a required `string` (products.ts:4) and the catalog indexes by it, so unlikely."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Sort order stays by name, so SKU hits are ordered by name, not SKU; matches the documented behaviour (\"sorted by name\").",
+    "body": "- Sort order stays by name, so SKU hits are ordered by name, not SKU; matches the documented behaviour (\"sorted by name\"). Low impact."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff against base 2eca5d2: only search.ts and catalog.test.ts change.",
+    "body": "- Diff against base 2eca5d2: only search.ts and catalog.test.ts change."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Query is trimmed and lowercased once; SKU lowercased per product: case-insensitive both ways.",
+    "body": "- Query is trimmed and lowercased once; SKU lowercased per product: case-insensitive both ways."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Empty/whitespace query short-circuits before the SKU check; active filter unchanged.",
+    "body": "- Empty/whitespace query short-circuits before the SKU check; active filter unchanged."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "New test would fail if prefix were replaced by contains (`'-01'` → `[]`), if case-folding were dropped (`'tea-01'`, `' T",
+    "body": "- New test would fail if prefix were replaced by contains (`'-01'` → `[]`), if case-folding were dropped (`'tea-01'`, `' TEA-'`), or if trimming broke."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Existing tests unchanged.",
+    "body": "- Existing tests unchanged."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test run itself: relying on the builder's evidence (39/39 pass at 0d16bde).",
+    "body": "- Test run itself: relying on the builder's evidence (39/39 pass at 0d16bde)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "None needed beyond the unit tests.",
+    "body": "- None needed beyond the unit tests. Linear scan per query is unchanged in complexity."
+  }
+]

@@ -566,6 +566,70 @@ describe('supervisor', () => {
     expect(h!.server.invalid).toEqual([]);
   });
 
+  describe('the E2E build before a tester shift', () => {
+    const testerStart = () => {
+      const tester = BUILTIN_ROLES.find((r) => r.key === 'tester')!;
+      const base = makeShiftStart({ stage: 'build', remoteNormalized: h!.repo.remoteNormalized }) as {
+        agent: Record<string, unknown>;
+      };
+      // a tests-only card's tester works the build stage (a new worktree)
+      return makeShiftStart({
+        stage: 'build',
+        remoteNormalized: h!.repo.remoteNormalized,
+        startExtra: { agent: { ...base.agent, roleKey: 'tester', permissions: tester.permissions } },
+      });
+    };
+
+    it('a failed build rejects the shift as a worktree problem and starts no session', async () => {
+      let sessions = 0;
+      await start(
+        async () => {
+          sessions++;
+        },
+        {},
+        {
+          prepareWorktree: async () => ({ ok: true, steps: [] }),
+          ensureWorktreeBuild: async () => ({
+            state: 'failed',
+            step: 'pnpm run build',
+            detail: '`pnpm run build` exit 2: TS2322 in apps/web',
+            command: 'pnpm run build',
+            prep: { ok: false, steps: [] },
+          }),
+        },
+      );
+      const msg = testerStart();
+      h!.server.send('shift.start', msg);
+      const rej = await h!.server.waitFor('shift.rejected', (m) => m.shiftId === msg.shiftId, 60_000);
+      expect(rej.reason).toBe('worktree_failed');
+      expect(rej.detail).toContain('exit 2: TS2322 in apps/web');
+      expect(rej.detail).toContain('not a test result');
+      expect(sessions).toBe(0);
+    });
+
+    it('an up-to-date build says so with the commit and the shift starts; a builder shift does not build', async () => {
+      const builds: boolean[] = [];
+      await start(
+        async () => {},
+        {},
+        {
+          ensureWorktreeBuild: async (i) => {
+            builds.push(i.fresh);
+            return { state: 'up_to_date', commit: 'abcdef0123456789' };
+          },
+        },
+      );
+      const msg = testerStart();
+      h!.server.send('shift.start', msg);
+      await h!.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+      const progress = h!.server.of('shift.progress').flatMap((m) => m.items.map((x: any) => x.text));
+      expect(progress).toContain('Build up to date at abcdef0');
+      expect(builds).toHaveLength(1);
+      await h!.runShift({ stage: 'build', mode: 'reuse' });
+      expect(builds).toHaveLength(1);
+    });
+  });
+
   it("fills a card worktree's submodules after the accept, fresh or reopened; a failure is told and the shift still starts", async () => {
     let instructions = '';
     const fills: string[] = [];

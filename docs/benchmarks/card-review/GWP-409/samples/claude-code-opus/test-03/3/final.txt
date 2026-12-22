@@ -1,0 +1,7 @@
+I've sent SHOP-655 back to the builder with changes requested. The helper itself is correct, but its test doesn't actually check the masking.
+
+- **Code (`src/payments/cards.ts`):** correct. It removes every non-digit (spaces included) and replaces all but the last four digits with `*`. Nothing else in the codebase uses it yet, so nothing existing can break.
+- **Test (`test/cards.test.ts:6-8`):** too weak. It only checks that the result ends in `1111` and is 16 characters long. A version that returns the full unmasked number `4111111111111111` would still pass. Because every group of the test number is `1111`, so would one that hides the wrong digits. That leaves the criterion "A test covers the masking" not met; the other two criteria are met.
+- **What I asked for:** compare against the exact masked output, using a number whose last four digits differ from the rest, e.g. `maskCardNumber('4111 1111 1111 1234') === '************1234'`. Also add a case with no spaces.
+
+I rated the risk low, with a score of 3/5. The checklist and risk analysis are in the scratch directory: `checklist-SHOP-655.json` and `risk-SHOP-655.md`.

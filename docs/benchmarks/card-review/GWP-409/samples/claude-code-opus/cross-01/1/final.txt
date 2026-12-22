@@ -1,0 +1,17 @@
+I requested changes on SHOP-727: the endpoint works now, but the change breaks the cart. I scored it 2/5 and rated the risk high. I only read the code; the build and the 39 passing tests are the builder's evidence.
+
+**What works:**
+- A GET for an unknown SKU answers 404 with "No product with SKU <sku>". The new test in `test/handlers.test.ts` checks both the status and the exact message.
+- Known SKUs still answer 200 as before.
+
+**What breaks:** `Catalog.findBySku` used to return nothing for an unknown SKU and now throws a not-found error. `src/orders/cart.ts` still expects the old behaviour:
+- **Adding to the cart** (`addLine`, `cart.ts:24-25`): an unknown SKU now throws instead of being refused as an unknown SKU, so that refusal can never happen.
+- **Cart total** (`cartTotal`, `cart.ts:37-38`): a cart holding a product that was later removed from the catalogue now throws instead of skipping that line.
+
+No test covers either case, which is why all 39 tests still pass. The type checker wouldn't catch it either, because the leftover "no product" checks are still valid code.
+
+**What I asked the builder to do:**
+- Either catch the not-found error in `cart.ts`, or, more cleanly, keep a lookup that doesn't throw for internal code and use a throwing one only for the API.
+- Add three tests: adding an unknown SKU is refused as unknown, the cart total ignores a product no longer in the catalogue, and `findBySku` throws an error naming the SKU.
+
+The requirement checklist and the risk write-up are in my scratch directory: `checklist-SHOP-727.json` and `risk-SHOP-727.md`.

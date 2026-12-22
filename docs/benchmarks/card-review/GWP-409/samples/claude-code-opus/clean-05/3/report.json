@@ -1,0 +1,40 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "cartItemCount (src/orders/cart.ts:34-36) sums line quantities with reduce seeded at 0, so it meets both criteria; the new test asserts 0 on an empty cart and 3 after adding 2+1. The change only adds code and has no callers yet. Minor gap: both addLine calls use MUG-01 and merge into one line, so no test covers more than one distinct line. A second active EUR product in the test catalog would pin this down. The build evidence is only the builder's own note (39/39 pass) with no runner check output, so the test run is taken on their word.",
+    "data": {
+      "score": 4,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-343 cartItemCount\n\n## Blast radius\n- Additive only: one new exported pure function `cartItemCount` in `src/orders/cart.ts` (lines 34-36) and one new test in `test/cart.test.ts`.\n- No existing function, type, route, data shape or persisted format changed. No callers yet (grep: only the test uses it), so nothing existing can regress.\n- No auth, permissions, secrets, data/migrations, tenancy or billing paths touched.\n\n## Failure scenarios\n- Test does not exercise more than one cart line: both `addLine` calls use `MUG-01`, which `addLine` merges into a single line, so a wrong implementation such as `cart.lines[0]?.quantity ?? 0` would still pass. Likelihood of a real bug now: very low (the reduce is plainly correct); impact: a future refactor could break multi-line counting unnoticed. Low.\n- Quantities: `addLine` only accepts positive integers, so the sum is a non-negative integer for carts built through the API. A cart built by hand with bad quantities (NaN, negatives) would yield a bad count, the same as `cartTotal` would; outside the card. Very low.\n- Overflow / large input: integer sums far below Number.MAX_SAFE_INTEGER for any realistic till cart. Negligible.\n\n## Verified (by reading)\n- Diff vs base 2eca5d2: 2 files, +13/-1; the only test edit is the import line and a new test, no existing test modified (no out-of-scope test change).\n- Implementation matches existing style (`reduce` with `acc` as in money.ts and invoice.ts), placed beside `cartTotal`, named as the card asks.\n- Empty cart returns 0 (reduce seed 0) and the test asserts it.\n- Grepped src/ and test/ for the symbol and other item counting: no duplicate helper exists.\n\n## Unverified\n- Build evidence lists only the builder's own note (`node --test test/*.test.ts`: 39 pass, 0 fail); no runner check output is attached. Type-check and test run are therefore taken on the builder's word. Given the 3-line pure function, the chance of a compile or test failure is minimal.\n\n## Mitigations\n- Follow-up (optional): add a second active EUR product to the test catalog and assert the count across two distinct lines, so the \"all lines\" criterion is pinned by a test.\n- No feature flag or staged rollout needed; nothing consumes the helper yet.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "The cart icon in the till shows how many items are in the cart. Add a helper for it.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "cartItemCount(cart) added and exported from src/orders/cart.ts:34-36, next to cartTotal; the card asks for the helper only, not UI wiring."
+          },
+          {
+            "kind": "acceptance",
+            "text": "cartItemCount adds up the quantities of all lines",
+            "class": "required",
+            "verdict": "met",
+            "reason": "cart.lines.reduce((acc, line) => acc + line.quantity, 0) sums quantity over every line; test asserts 3 after adding 2+1 (cart.test.ts:28-34), though only one merged line is exercised."
+          },
+          {
+            "kind": "acceptance",
+            "text": "An empty cart has 0 items",
+            "class": "required",
+            "verdict": "met",
+            "reason": "reduce initial value 0 returns 0 for empty lines; asserted in cart.test.ts:30 on a fresh createCart('EUR')."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

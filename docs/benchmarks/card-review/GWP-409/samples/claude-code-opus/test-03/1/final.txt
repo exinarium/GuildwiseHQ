@@ -1,0 +1,7 @@
+I've sent SHOP-655 back for changes because its test doesn't check the masking. I scored it 3/5 and rated the risk low. Per the reviewer role I read the code and didn't run anything; the builder reports all 39 tests passing.
+
+- **The function is correct.** `maskCardNumber` in `src/payments/cards.ts` strips spaces and replaces every digit except the last four with `*`. Input of four digits or fewer comes back unchanged, since there's nothing left to hide. Nothing calls the function yet, so existing behaviour can't break.
+- **The test is the problem.** `test/cards.test.ts:6-8` only checks that the result ends in `1111` and is 16 characters long. A version that removed the spaces and masked nothing (`4111111111111111`) would also pass. So "A test covers the masking" is not met, and a later change could expose full card numbers without the test failing.
+- **What I asked for:** assert the exact output, using a number whose last four digits differ from the rest. For example, `maskCardNumber('4242 4242 4242 1234')` should equal `'************1234'`. I also asked for a case without spaces so "spaces are ignored" is actually checked.
+
+The checklist and risk analysis are in my scratch directory as `checklist-SHOP-655.json` and `risk-SHOP-655.md`.
