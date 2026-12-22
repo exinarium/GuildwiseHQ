@@ -1,15 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { PR_LIST_CAPABILITY, type PrReviewProblem, RepoListPrsResultSchema, streamId } from '@aom/shared';
+import {
+  PR_LIST_CAPABILITY,
+  type PrReviewPickup,
+  type PrReviewProblem,
+  RepoListPrsResultSchema,
+  streamId,
+} from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound } from '../errors.ts';
+import { type ReviewRequestInput, requestReview } from '../review/requests.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { isLocalRepo, LOCAL_REPO_REFUSAL } from './local-repo.ts';
+import { previousRound } from './pr-review-rounds.ts';
 import { evaluateRepoSizes, resolveTimedOutTwice, writeOpenChangeSnapshot } from './pr-size-check.ts';
 import { evaluateSizeStatuses, SIZE_POLL_SQL } from './pr-size-status.ts';
 import { withdrawSizeExceptionOnClose } from './size-exception.ts';
@@ -253,8 +261,28 @@ export async function applyPrListResult(
     );
     const scope = projectScope(repo.org_id as string, projectId);
     const events = [];
+    const pickup: PrReviewPickup = 'poll';
+    const opened: ReviewRequestInput[] = [];
+    const updated: { prReviewId: string; input: ReviewRequestInput }[] = [];
     for (const c of r.changes) {
       const k = known.get(c.id);
+      const prNumber = Number(c.id);
+      const pr =
+        Number.isInteger(prNumber) && prNumber > 0 && c.headSha ? { prNumber, headSha: c.headSha } : null;
+      if (k && !k.closed_at && pr)
+        updated.push({
+          prReviewId: k.id as string,
+          input: {
+            projectId,
+            repoId,
+            prReviewId: k.id as string,
+            target: { kind: 'pull_request', ...pr },
+            source: 'pr_updated',
+            pickup,
+            baseBranch: c.base,
+            followUp: true,
+          },
+        });
       if (k) {
         // the size of a known open pull request follows the forge (new commits change it)
         const size = c.changedLines ?? null;
@@ -271,6 +299,17 @@ export async function applyPrListResult(
         continue;
       }
       if (new Date(c.createdAt).getTime() < since) continue;
+      const prReviewId = randomUUID();
+      if (pr)
+        opened.push({
+          projectId,
+          repoId,
+          prReviewId,
+          target: { kind: 'pull_request', ...pr },
+          source: 'pr_opened',
+          pickup,
+          baseBranch: c.base,
+        });
       events.push({
         streamId: streamId.project(projectId),
         event: {
@@ -278,7 +317,7 @@ export async function applyPrListResult(
           payload: {
             projectId,
             repoId,
-            prReviewId: randomUUID(),
+            prReviewId,
             changeId: c.id,
             url: c.url,
             title: c.title,
@@ -310,6 +349,15 @@ export async function applyPrListResult(
       }
     }
     if (events.length) await ctx.store.append(events, { tx });
+    // Review requests, after the pull requests are recorded. One per pull request and head (the dedupe key): a webhook
+    // hint and the poll of the same head give one request. An updated pull request is a follow-up round, and only after
+    // a posted round on an older head; a pull request never reviewed is still covered by its opened request.
+    for (const input of opened) await requestReview(tx, input, now);
+    for (const u of updated) {
+      const last = await previousRound(tx, u.prReviewId);
+      if (!last || u.input.target.headSha === last.headSha) continue;
+      await requestReview(tx, u.input, now);
+    }
     // The size check, after the pull requests are recorded and in the same transaction: the open list is stored as the
     // chain's source, a closed pull request stops waiting for the owner, and over-budget chains are sent back.
     await writeOpenChangeSnapshot(tx, repoId, r.changes, r.complete, now);

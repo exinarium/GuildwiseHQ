@@ -88,6 +88,7 @@ export * from './review/repo-settings.ts';
 export * from './review/reviewer-run.ts';
 export * from './review/second-opinion.ts';
 export * from './review/summary.ts';
+export * from './review/triggers.ts';
 export * from './roles/index.ts';
 export * from './runs/index.ts';
 export * from './safe.ts';
