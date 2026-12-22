@@ -227,6 +227,11 @@ The change is split by who may edit what. Builders do not edit `e2e/**` (end-to-
    for the same shift, and give the time between them and the heartbeat interval.
 4. No change to `apps/runner/src/policy/integrity.ts` or its callers. `apps/runner/dist` is rebuilt by the runner
    before the test shift.
+5. `e2e/package.json` and `e2e/README.md` are not E2E spec files for this project, so the builder changes them:
+   - In package.json: `"outside-shift": "node scripts/outside-shift.ts"`.
+   - In the README: Tester item 11.
+
+   The tester writes `scripts/outside-shift.ts`. Agree the file name through the card thread if it changes.
 
 ### Tester (e2e/**)
 
