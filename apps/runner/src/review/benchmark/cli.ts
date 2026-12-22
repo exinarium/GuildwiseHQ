@@ -67,11 +67,22 @@ export interface RunDeps {
   cwd?: string;
   /** Test-only. */
   timeoutMs?: number;
+  /** Where SIGINT/SIGTERM are heard during a card-review run (default: the process). */
+  signals?: Pick<NodeJS.EventEmitter, 'on' | 'removeListener'>;
+  /** Quits at once on a second signal (default: process.exit). */
+  exit?: (code: number) => void;
 }
 
 export class BenchmarkRefusal extends Error {
   override name = 'BenchmarkRefusal';
 }
+
+/** A card-review run stopped by Ctrl-C or SIGTERM. */
+export class BenchmarkInterrupted extends BenchmarkRefusal {
+  override name = 'BenchmarkInterrupted';
+}
+
+const INTERRUPT_SIGNALS = { SIGINT: 130, SIGTERM: 143 } as const;
 
 const stamp = (d: Date) => d.toISOString().replace(/[:.]/g, '-');
 
@@ -147,21 +158,52 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
   }
   const now = deps.now ?? (() => new Date());
   const out = resolve(args.out ?? defaultOutDir(set.root, now()));
-  await runBenchmark({
-    set,
-    models: specs,
-    samples,
-    out,
-    paths: rt.paths,
-    adapters: rt.adapters,
-    sandboxState: rt.sandboxState,
-    log: deps.print,
-    timeoutMs,
-    partial: !!caseIds?.length,
-    prompt,
-    now,
-    ...(card ? { target } : {}),
-  });
+  // card-review only: the first signal stops the running review so the run removes its checkouts; a second quits
+  const ac = card ? new AbortController() : null;
+  const signals = deps.signals ?? process;
+  const exit = deps.exit ?? ((code: number) => process.exit(code));
+  const handlers = ac
+    ? (Object.keys(INTERRUPT_SIGNALS) as (keyof typeof INTERRUPT_SIGNALS)[]).map((name) => {
+        const handler = () => {
+          if (ac.signal.aborted) {
+            exit(INTERRUPT_SIGNALS[name]);
+            return;
+          }
+          deps.print(
+            "Interrupted: stopping the running review and removing this run's checkouts (press Ctrl-C again to quit at once)",
+          );
+          ac.abort();
+        };
+        signals.on(name, handler);
+        return { name, handler };
+      })
+    : [];
+  try {
+    await runBenchmark({
+      set,
+      models: specs,
+      samples,
+      out,
+      paths: rt.paths,
+      adapters: rt.adapters,
+      sandboxState: rt.sandboxState,
+      log: deps.print,
+      timeoutMs,
+      partial: !!caseIds?.length,
+      prompt,
+      now,
+      ...(card ? { target } : {}),
+      ...(ac ? { signal: ac.signal } : {}),
+    });
+  } catch (err) {
+    if (ac?.signal.aborted)
+      throw new BenchmarkInterrupted(
+        `interrupted: no result.json written; sample folders written so far are kept in ${out}`,
+      );
+    throw err;
+  } finally {
+    for (const h of handlers) signals.removeListener(h.name, h.handler);
+  }
   deps.print(`Wrote ${join(out, 'result.json')} and ${join(out, 'report.md')}`);
   return out;
 }

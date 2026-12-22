@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { INVOLVEMENT_KIND_WORDS } from './involvement-words.ts';
 
 /**
  * How involved the owner wants to be (GW2-07 section 1, 2 and 7.1). Kept apart from `policy.ts` so the policy schema can
@@ -32,19 +33,10 @@ export const INVOLVEMENT_KINDS = [
 export const InvolvementKind = z.enum(INVOLVEMENT_KINDS);
 export type InvolvementKind = z.infer<typeof InvolvementKind>;
 
-export const INVOLVEMENT_KIND_LABEL: Record<InvolvementKind, string> = {
-  design_approval: 'Design approval',
-  finish_without: 'Finishing a card without a requirement',
-  budget_extension: 'Extra passes when a card hits its cap',
-  environment_problem: 'Environment problems',
-  card_cancel: 'Cancelling a card',
-  hiring: 'New roles and hiring',
-  devops_outside: 'DevOps actions outside a card',
-  recipe_approval: 'Release steps (recipes)',
-  release_test: 'Release to test',
-  release_production: 'Release to production',
-  sensitive_code: 'Changes to sensitive code',
-};
+/** The screen words of each kind (GW2-07 section 2), so the server's messages and the Settings screen agree. */
+export const INVOLVEMENT_KIND_LABEL: Record<InvolvementKind, string> = Object.fromEntries(
+  INVOLVEMENT_KINDS.map((k) => [k, INVOLVEMENT_KIND_WORDS[k].label]),
+) as Record<InvolvementKind, string>;
 
 export const SwitchValue = z.enum(['ada', 'owner']);
 export type SwitchValue = z.infer<typeof SwitchValue>;
@@ -112,6 +104,8 @@ export const InvolvementSchema = z.preprocess(
       goWithRecommendations: z.boolean().default(false),
       /** False only in the policy a new organization is created with: nobody has answered "How involved do you want to be?" yet. */
       chosen: z.boolean().default(true),
+      /** The owner set "Go with your recommendations" by hand, so a level change keeps it (GW2-07 7.2). */
+      goWithRecommendationsSet: z.boolean().optional(),
     })
     .superRefine((v, ctx) => {
       if (v.kinds.release_production === 'ada')
@@ -130,6 +124,7 @@ export interface Involvement {
   handSet: InvolvementKind[];
   goWithRecommendations: boolean;
   chosen: boolean;
+  goWithRecommendationsSet?: boolean;
 }
 
 export const involvementPreset = (

@@ -1420,6 +1420,29 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'tools',
   },
+  '/settings/ada': {
+    title: 'Ada',
+    intro: 'How involved you want to be: what Ada decides on her own and what she asks you first.',
+    controls: [
+      {
+        name: 'How involved do you want to be?',
+        text: 'Hands-off, Check-ins or Hands-on. Choosing one sets every switch below; a sheet shows what changes first.',
+      },
+      {
+        name: 'What comes to you',
+        text: 'Each kind of decision is Ada decides or Ask me. A switch you change yourself shows Changed by you and stays when you change the level to a less involved one.',
+      },
+      {
+        name: 'Go with your recommendations',
+        text: "Ada does what she would only have suggested, except what can't be undone and what you keep.",
+      },
+      {
+        name: 'Always yours',
+        text: 'What no level or switch can hand to Ada. Release to production changes only when you hand it to Ada yourself.',
+      },
+    ],
+    article: 'your-ceo#involvement',
+  },
   '/settings/devices': {
     title: 'Phones and watches',
     intro: 'Where decisions reach you, and what each device may decide.',

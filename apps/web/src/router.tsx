@@ -94,6 +94,7 @@ import { SetupHub } from './pages/SetupHub.tsx';
 import { SetupInvolvement } from './pages/SetupInvolvement.tsx';
 import { StartDevices } from './pages/StartDevices.tsx';
 import { Devices } from './pages/settings/Devices.tsx';
+import { SettingsAda } from './pages/settings/SettingsAda.tsx';
 import { SettingsComputers } from './pages/settings/SettingsComputers.tsx';
 import { SettingsLayout } from './pages/settings/SettingsLayout.tsx';
 import { SettingsOverview } from './pages/settings/SettingsOverview.tsx';
@@ -223,6 +224,7 @@ export const routes = [
           { path: '/settings/code', element: <SettingsCode /> },
           { path: '/settings/tools', element: <SettingsTools /> },
           { path: '/settings/devices', element: <Devices /> },
+          { path: '/settings/ada', element: <SettingsAda /> },
           { path: '/settings/org', element: <SettingsOrg /> },
           { path: '/settings/account', element: <Settings /> },
           { path: '/settings/more', element: <SettingsMore /> },

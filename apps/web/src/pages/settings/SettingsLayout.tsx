@@ -6,12 +6,14 @@ import {
   Laptop,
   LayoutGrid,
   Sparkles,
+  UserCog,
   Watch,
   Wrench,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { cx } from '../../components/ui.tsx';
+import { useActiveOrgRole } from '../../lib/orgRole.ts';
 
 /** The Settings sub-navigation (board s-01; pills on a phone, p-12), in the drawn order. */
 export const SETTINGS_NAV: Array<{ to: string; label: string; icon: ReactNode; end?: boolean }> = [
@@ -25,6 +27,7 @@ export const SETTINGS_NAV: Array<{ to: string; label: string; icon: ReactNode; e
     label: 'Phones and watches',
     icon: <Watch className="size-4" aria-hidden="true" />,
   },
+  { to: '/settings/ada', label: 'Ada', icon: <UserCog className="size-4" aria-hidden="true" /> },
   { to: '/settings/org', label: 'Organization', icon: <Building2 className="size-4" aria-hidden="true" /> },
 ];
 /** Not drawn: below a divider (pending the owner's words). */
@@ -50,6 +53,9 @@ const pillCls = ({ isActive }: { isActive: boolean }) =>
 
 /** Settings: the section navigation, with the section's page beside it (below it on a phone). */
 export function SettingsLayout() {
+  // Ada's settings are for owners and admins (GW2-06 ada-18): members do not see the entry.
+  const role = useActiveOrgRole();
+  const nav = role === 'member' ? SETTINGS_NAV.filter((n) => n.to !== '/settings/ada') : SETTINGS_NAV;
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 md:flex-row md:items-start">
       <nav
@@ -57,7 +63,7 @@ export function SettingsLayout() {
         className="hidden w-[220px] shrink-0 rounded-[10px] border border-line p-2 md:block"
       >
         <ul className="flex flex-col gap-0.5">
-          {SETTINGS_NAV.map((n) => (
+          {nav.map((n) => (
             <li key={n.to}>
               <NavLink to={n.to} end={n.end} className={linkCls}>
                 {n.icon}
@@ -82,7 +88,7 @@ export function SettingsLayout() {
         aria-label="Settings sections on a phone"
         className="-mx-1 flex gap-2 overflow-x-auto px-1 md:hidden"
       >
-        {[...SETTINGS_NAV, ...SETTINGS_NAV_MORE].map((n) => (
+        {[...nav, ...SETTINGS_NAV_MORE].map((n) => (
           <NavLink key={n.to} to={n.to} end={'end' in n ? n.end : false} className={pillCls}>
             {n.label}
           </NavLink>

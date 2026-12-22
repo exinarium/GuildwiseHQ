@@ -6,7 +6,12 @@ import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
 import type { ParsedCard } from '../src/review/benchmark/card-brief.ts';
 import { runCardReviewSample } from '../src/review/benchmark/card-run.ts';
-import { type CardStagedCase, cardCheckoutPath, cardRemoteOf } from '../src/review/benchmark/card-stage.ts';
+import {
+  type CardStagedCase,
+  cardCheckoutPath,
+  cardRemoteOf,
+  createCheckoutRoot,
+} from '../src/review/benchmark/card-stage.ts';
 import { CHECKLIST_REQUIRED } from '../src/shifts/review-report-rules.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
@@ -78,8 +83,10 @@ describe('runCardReviewSample with a scripted reviewer', () => {
   const sample = async (
     script: (input: Parameters<ScriptedAdapter['start']>[0], ctl: Ctl) => Promise<unknown>,
     timeoutMs?: number,
+    signal?: AbortSignal,
   ) => {
     const paths = runnerPaths(tmp('aom-card-data-'));
+    const checkoutRoot = createCheckoutRoot(paths.root);
     const dir = tmp('aom-card-out-');
     const adapter = new ScriptedAdapter(script);
     const out = await runCardReviewSample({
@@ -92,16 +99,18 @@ describe('runCardReviewSample with a scripted reviewer', () => {
       staged,
       opaque: OPAQUE,
       dir,
+      checkoutRoot,
+      ...(signal ? { signal } : {}),
       ...(timeoutMs ? { timeoutMs } : {}),
       now: () => new Date('2026-12-20T10:00:00Z'),
       log: () => {},
     });
-    return { out, adapter, dir, paths };
+    return { out, adapter, dir, paths, checkoutRoot };
   };
 
   it('runs the reviewer on a checkout of the card branch and scores its verdict', async () => {
     const seen: { cwd?: string; head?: string; remote?: string; rpc?: Record<string, any> } = {};
-    const { out, adapter, dir, paths } = await sample(async (input, ctl) => {
+    const { out, adapter, dir, paths, checkoutRoot } = await sample(async (input, ctl) => {
       seen.cwd = input.cwd;
       seen.head = git(input.cwd, ['rev-parse', 'HEAD']).trim();
       seen.remote = git(input.cwd, ['remote', 'get-url', 'origin']).trim();
@@ -125,7 +134,8 @@ describe('runCardReviewSample with a scripted reviewer', () => {
     expect(input?.prompt).toContain(CARD.criteria[0]);
     expect(adapter.instructions[0]).toBe(input?.instructionsMarkdown);
     // a folder of the benchmark's own, never the runner's live worktrees folder (its guard watches that one)
-    expect(seen.cwd).toBe(cardCheckoutPath(paths.root, staged.ref));
+    expect(seen.cwd).toBe(cardCheckoutPath(checkoutRoot, staged.ref));
+    expect(seen.cwd?.startsWith(join(paths.root, 'review-checkouts'))).toBe(true);
     expect(seen.cwd?.startsWith(paths.worktrees)).toBe(false);
     expect(relative(paths.root, seen.cwd as string)).not.toMatch(/bench|defect|seed/i);
     expect(existsSync(paths.worktrees)).toBe(false);
@@ -207,6 +217,38 @@ describe('runCardReviewSample with a scripted reviewer', () => {
     );
     expect(out.result.outcome).toBe('timeout');
     expect(out.decision).toBeNull();
+  });
+
+  it('stops the shift when the run is aborted mid-review and removes the checkout', async () => {
+    const ac = new AbortController();
+    const seen: { cwd?: string; stopped?: boolean } = {};
+    const { out } = await sample(
+      (input, ctl) =>
+        new Promise((resolve) => {
+          seen.cwd = input.cwd;
+          ctl.signal.addEventListener('abort', () => {
+            seen.stopped = true;
+            resolve({});
+          });
+          ac.abort();
+        }),
+      undefined,
+      ac.signal,
+    );
+    expect(seen.stopped).toBe(true);
+    expect(out.decision).toBeNull();
+    expect(out.noVerdict).toBe('error');
+    expect(out.result.outcome).toBe('failed');
+    expect(existsSync(seen.cwd as string)).toBe(false);
+  });
+
+  it('does not start a shift when the run was aborted before the sample', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const { out, adapter, checkoutRoot } = await sample(async () => ({}), undefined, ac.signal);
+    expect(adapter.inputs).toHaveLength(0);
+    expect(out.noVerdict).toBe('error');
+    expect(existsSync(cardCheckoutPath(checkoutRoot, staged.ref))).toBe(false);
   });
 
   it('refuses an outcome the Review stage does not have', async () => {
