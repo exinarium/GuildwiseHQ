@@ -91,10 +91,10 @@ test('desk list, closed walk and history match the web Desk and stay within the 
   const seen: string[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < 30; i++) {
-    const url = `/api/v1/desk?status=closed&limit=10${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const r = await api.get(url);
+    const qs: string = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
+    const r = await api.get(`/api/v1/desk?status=closed&limit=10${qs}`);
     expect(r.status(), await r.text()).toBe(200);
-    const page = await r.json();
+    const page: { data: { id: string }[]; nextCursor: string | null } = await r.json();
     expect(page.data.length).toBeLessThanOrEqual(10);
     seen.push(...page.data.map((d: { id: string }) => d.id));
     cursor = page.nextCursor;
