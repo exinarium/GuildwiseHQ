@@ -547,7 +547,8 @@ function composeUpCustom(i: number, env: SetupEnv): string[] {
 
 // ------------------------------------------------------------------------------------------------ this computer
 
-function localScript(setup: DeliverySetup, env: SetupEnv): string {
+function localScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}): string {
+  const upStep = opts.noCompanions ? undefined : upStepOf(env);
   const a = env.app;
   const custom = hasBuildSettings(env);
   const extra = custom ? buildUnits(env).slice(1) : [];
@@ -637,10 +638,10 @@ function localScript(setup: DeliverySetup, env: SetupEnv): string {
     '',
     ...localGuard(env),
     '',
-    ...(upStepOf(env) ? [...companionFunctions(env, upStepOf(env) ?? {}), ''] : []),
+    ...(upStep ? [...companionFunctions(env, upStep), ''] : []),
     extra.length
-      ? `if [ "$PREVIOUS" = "$TAG" ]${extra.map((u) => ` && [ "$${u.prev}" = "$${u.tag}" ]`).join('')} && healthy${upStepOf(env) ? ' && no_companion_missing' : ''}; then`
-      : `if [ "$PREVIOUS" = "$TAG" ] && healthy${upStepOf(env) ? ' && no_companion_missing' : ''}; then`,
+      ? `if [ "$PREVIOUS" = "$TAG" ]${extra.map((u) => ` && [ "$${u.prev}" = "$${u.tag}" ]`).join('')} && healthy${upStep ? ' && no_companion_missing' : ''}; then`
+      : `if [ "$PREVIOUS" = "$TAG" ] && healthy${upStep ? ' && no_companion_missing' : ''}; then`,
     '  say "already deployed: $TAG is running and healthy"',
     '  done_line',
     '  exit 0',
@@ -651,7 +652,7 @@ function localScript(setup: DeliverySetup, env: SetupEnv): string {
   env.steps.forEach((s, i) => {
     out.push(...localStep(s, i, env));
   });
-  out.push(...localTail(env));
+  out.push(...localTail(env, !upStep));
   return lines(out);
 }
 
@@ -901,12 +902,10 @@ const upStepOf = (env: SetupEnv) =>
     (x): x is Extract<DeployStep, { kind: 'compose_up_local' }> => x.kind === 'compose_up_local',
   );
 
-function localTail(env: SetupEnv): string[] {
+function localTail(env: SetupEnv, noCompanions = false): string[] {
   const out: string[] = ['', '# the end: check, go back if needed, tidy up'];
   const extra = env.app.alsoRebuild ? buildUnits(env).slice(1) : [];
-  const upStep = env.steps.find(
-    (x): x is Extract<DeployStep, { kind: 'compose_up_local' }> => x.kind === 'compose_up_local',
-  );
+  const upStep = noCompanions ? undefined : upStepOf(env);
   out.push(
     'if [ "$DRY_RUN" = 1 ]; then',
     env.health.kind === 'http'
@@ -1476,6 +1475,8 @@ function sshEnvManyFunctions(): string[] {
 /** Internal: write the script as an earlier release of this generator did (see `earlierScriptsOf`). */
 interface ScriptVariant {
   exportedBuildArgs?: boolean;
+  /** The this-computer script before companion services were started. */
+  noCompanions?: boolean;
 }
 
 function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}): string {
@@ -2568,7 +2569,13 @@ export function compileEnvScript(setup: DeliverySetup, env: SetupEnv): string {
  */
 export function earlierScriptsOf(setup: DeliverySetup, env: SetupEnv): string[] {
   if (env.mode !== 'guided' || env.runtime === 'direct' || env.ownScript) return [];
-  if (env.hosting !== 'ssh' || !env.app.build) return [];
+  if (env.hosting !== 'ssh') {
+    // companion starting came with the current local script; an environment that lists companions never had an earlier one
+    const up = upStepOf(env);
+    if (!up || up.companions) return [];
+    return [localScript(setup, env, { noCompanions: true })];
+  }
+  if (!env.app.build) return [];
   // the release copy came with the current script, so an environment that has it never had an earlier one
   if (env.steps.some((s) => s.kind === 'copy_runner_release')) return [];
   // build settings on the server came with the current script, so it never had an earlier one
