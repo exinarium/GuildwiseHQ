@@ -9,6 +9,7 @@ export const RELAY_KIND_LABEL: Record<RelayKind, string> = {
   webhook_in: 'Incoming webhook',
   calendar_push: 'Calendar push',
   generic: 'Generic',
+  github_webhook: 'GitHub webhook (PR review pick-up)',
 };
 
 export const RELAY_OUTCOME_LABEL: Record<string, string> = {

@@ -2982,6 +2982,22 @@ export const RelayResponseSchema = msg('relay.response', {
     .optional(),
 });
 
+/**
+ * Runner to server: a git host delivery arrived at a `github_webhook` integration. Only a wake-up: the server maps the
+ * repository name to its own configured repositories and lists their pull requests now; it never trusts the delivery's
+ * content (no number, head or range is taken from it).
+ */
+export const RelayForgeHintSchema = msg('relay.forge_hint', {
+  integrationId: z.uuid(),
+  provider: z.literal('github'),
+  event: z.enum(['pull_request', 'push', 'ping']),
+  /** `owner/name` exactly as the delivery says. */
+  repo: z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/),
+  /** push only: the branch (refs/heads/ stripped). */
+  branch: z.string().min(1).max(255).optional(),
+  deliveryId: z.string().max(80).optional(),
+});
+
 // ---------------------------------------------------------------- deploy commit probe
 /**
  * Server to runner: read a commit of a deploy repository from the clone on this workstation. Live and in memory (nothing
@@ -3330,6 +3346,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,
+  RelayForgeHintSchema,
   RepoCommitProbeResultSchema,
   RepoCiReadResultSchema,
   CiLogFetchResultSchema,

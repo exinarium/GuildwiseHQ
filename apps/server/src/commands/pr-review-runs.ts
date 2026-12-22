@@ -52,6 +52,7 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
 import { ownerPendingOf } from './owner-pending.ts';
+import { PR_REVIEW_POLL_SQL } from './pr-only.ts';
 import { applyReplayRunResult, timeOutReplayRun } from './pr-replays.ts';
 import { autoReviewsUsed, prReviewQueue, requireSpendOwner, reviewDayFor } from './pr-review-cap.ts';
 import { RUN_GRACE_MS, type StartResult, startPrReviewRound } from './pr-review-rounds.ts';
@@ -92,7 +93,7 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
     ctx.pool,
     `SELECT DISTINCT p.id FROM project_repos r JOIN projects p ON p.id = r.project_id
        JOIN organizations o ON o.id = p.org_id
-      WHERE (r.pr_only OR EXISTS (SELECT 1 FROM pr_review_requests q
+      WHERE (r.pr_only OR ${PR_REVIEW_POLL_SQL} OR EXISTS (SELECT 1 FROM pr_review_requests q
                                    WHERE q.project_repo_id = r.id AND q.state IN ('queued','started')))
         AND r.removed_at IS NULL AND p.status='active' AND NOT COALESCE(o.simulation, false)`,
   );
@@ -107,6 +108,20 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
       void Promise.resolve(ctx.services.gateway.deliverPending(target)).catch(() => undefined);
   }
   return started;
+}
+
+/**
+ * The same pass for one project, now (a webhook-driven list, a step or a schedule asked for a review): the review starts
+ * within seconds instead of on the next tick. The tick stays as the safety net. Returns the rounds started.
+ */
+export async function dispatchProjectNow(ctx: Ctx, projectId: string): Promise<number> {
+  const targets = await dispatchProject(ctx, projectId).catch((err) => {
+    ctx.log.error({ err, projectId }, 'starting pull request reviews failed');
+    return [] as string[];
+  });
+  for (const target of new Set(targets))
+    void Promise.resolve(ctx.services.gateway.deliverPending(target)).catch(() => undefined);
+  return targets.length;
 }
 
 /** One project, one transaction: the project row lock keeps two passes (or a pass and a manual trigger) from both using the last slot. */

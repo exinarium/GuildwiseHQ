@@ -508,11 +508,17 @@ export const projectProjectors: Record<string, Projector> = {
   },
   ProjectRepoPrReviewSettingsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectRepoPrReviewSettingsSet'>).payload;
-    await exec(tx, 'UPDATE project_repos SET pr_review_settings=$3::jsonb WHERE id=$2 AND project_id=$1', [
-      p.projectId,
-      p.repoId,
-      p.settings === null ? null : JSON.stringify(p.settings),
-    ]);
+    // the first time the pull request or merge trigger is on, pick-up starts from now: older pull requests are not reviewed
+    const triggers = (p.settings as { triggers?: { pullRequest?: unknown; merge?: unknown } } | null)
+      ?.triggers;
+    const on = triggers?.pullRequest === true || triggers?.merge === true;
+    await exec(
+      tx,
+      `UPDATE project_repos SET pr_review_settings=$3::jsonb,
+              pr_review_since = CASE WHEN $4 THEN COALESCE(pr_review_since, $5) ELSE NULL END
+        WHERE id=$2 AND project_id=$1`,
+      [p.projectId, p.repoId, p.settings === null ? null : JSON.stringify(p.settings), on, e.createdAt],
+    );
   },
   ProjectPrReviewCapSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectPrReviewCapSet'>).payload;

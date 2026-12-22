@@ -108,6 +108,7 @@ import {
   READONLY_DESIGN_CAPABILITY,
   RECIPE_FILES_CAPABILITY,
   RELAY_FEATURE,
+  RELAY_FORGE_HINT_FEATURE,
   RELEASE_DOCS_PREP_ASSISTANT_PACK_CAPABILITY,
   RELEASE_DOCS_PREP_CAPABILITY,
   RELEASE_DOCS_PREP_CHANGELOG_CAPABILITY,
@@ -421,6 +422,7 @@ import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
+import { githubWebhookHandler, readGithubWebhookSecret } from './relay/github.ts';
 import { noopIntake, whatsAppHandler } from './relay/whatsapp/handler.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
@@ -1040,6 +1042,17 @@ export class Runner {
     const sinkDir = opts.config.relay.sinkDir ?? join(this.paths.relay, 'inbox');
     const relaySink = new FileRelaySink(sinkDir);
     this.relay.register('generic', genericHandler(relaySink));
+    const githubSecrets = join(this.paths.secrets, 'relay-github.json');
+    this.relay.register(
+      'github_webhook',
+      githubWebhookHandler({
+        secretFor: (id) => readGithubWebhookSecret(githubSecrets, id),
+        send: (hint) => {
+          // an older server does not take the hint: its 5-minute poll still picks the pull request up
+          if (this.serverFeatures.has(RELAY_FORGE_HINT_FEATURE)) this.client.send('relay.forge_hint', hint);
+        },
+      }),
+    );
     this.outbox = new Outbox(this.paths.outbox);
     this.serverHttp = new ServerHttp({
       base: () => opts.config.serverUrl,

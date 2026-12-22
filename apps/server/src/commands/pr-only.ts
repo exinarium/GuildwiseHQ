@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  configuredForPrReview,
   PR_LIST_CAPABILITY,
   type PrReviewPickup,
   type PrReviewProblem,
@@ -12,12 +13,14 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound } from '../errors.ts';
+import { parseStoredPrReviewSettings } from '../review/repo-settings.ts';
 import { type ReviewRequestInput, requestReview } from '../review/requests.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { isLocalRepo, LOCAL_REPO_REFUSAL } from './local-repo.ts';
 import { previousRound } from './pr-review-rounds.ts';
+import { dispatchProjectNow } from './pr-review-runs.ts';
 import { evaluateRepoSizes, resolveTimedOutTwice, writeOpenChangeSnapshot } from './pr-size-check.ts';
 import { evaluateSizeStatuses, SIZE_POLL_SQL } from './pr-size-status.ts';
 import { withdrawSizeExceptionOnClose } from './size-exception.ts';
@@ -33,6 +36,9 @@ import { withdrawSizeExceptionOnClose } from './size-exception.ts';
 export const PR_POLL_MS = 5 * 60_000;
 /** A request still waiting for an answer is not repeated within this time. */
 export const PENDING_MS = 2 * 60_000;
+/** A repository whose PR review settings turn on the pull request or merge trigger is polled too (SQL over `r`). */
+export const PR_REVIEW_POLL_SQL = `(r.pr_review_settings->'triggers'->>'pullRequest' = 'true'
+  OR r.pr_review_settings->'triggers'->>'merge' = 'true')`;
 
 /**
  * The owner turns PR-only review on or off for a repository. Only the project owner may; nothing is recorded when the
@@ -89,14 +95,15 @@ export type RequestPrListOutcome =
 export async function requestPrList(
   ctx: Ctx,
   repoId: string,
-  opts: { userId?: string; force?: boolean } = {},
+  opts: { userId?: string; force?: boolean; reason?: 'webhook' | 'poll' } = {},
 ): Promise<RequestPrListOutcome> {
   const now = ctx.clock.now();
   const repo = await one(
     ctx.pool,
     `SELECT r.id, r.project_id, r.remote_url_normalized, r.forge_kind, p.org_id
        FROM project_repos r JOIN projects p ON p.id = r.project_id
-      WHERE r.id=$1 AND r.removed_at IS NULL AND (r.pr_only OR ${SIZE_POLL_SQL}) AND p.status='active'`,
+      WHERE r.id=$1 AND r.removed_at IS NULL AND (r.pr_only OR ${SIZE_POLL_SQL} OR ${PR_REVIEW_POLL_SQL})
+        AND p.status='active'`,
     [repoId],
   );
   if (!repo) return { queued: false, reason: 'skipped' };
@@ -140,11 +147,11 @@ export async function requestPrList(
 
   await exec(
     ctx.pool,
-    `INSERT INTO pr_review_polls (project_repo_id, request_id, workstation_id, state, detail, requested_at, checked_at)
-     VALUES ($1,$2,$3,'pending',NULL,$4,NULL)
+    `INSERT INTO pr_review_polls (project_repo_id, request_id, workstation_id, state, detail, requested_at, checked_at, reason)
+     VALUES ($1,$2,$3,'pending',NULL,$4,NULL,$5)
      ON CONFLICT (project_repo_id) DO UPDATE SET request_id=EXCLUDED.request_id, workstation_id=EXCLUDED.workstation_id,
-       state='pending', requested_at=EXCLUDED.requested_at`,
-    [repoId, requestId, ws.id, now],
+       state='pending', requested_at=EXCLUDED.requested_at, reason=EXCLUDED.reason`,
+    [repoId, requestId, ws.id, now, opts.reason ?? 'poll'],
   );
   // Only the newest request counts (older answers are dropped), so a request still waiting on any workstation is
   // replaced, and each one expires with its pending window: an offline workstation never collects a backlog.
@@ -178,7 +185,7 @@ export async function pollPrOnlyRepos(ctx: Ctx): Promise<void> {
     `SELECT r.id,
             (SELECT m.user_id FROM project_members m WHERE m.project_id = p.id AND m.role='owner' AND m.user_id NOT IN (SELECT id FROM users WHERE kind='operator') LIMIT 1) AS owner_id
        FROM project_repos r JOIN projects p ON p.id = r.project_id
-      WHERE (r.pr_only OR ${SIZE_POLL_SQL}) AND r.removed_at IS NULL AND p.status='active'`,
+      WHERE (r.pr_only OR ${SIZE_POLL_SQL} OR ${PR_REVIEW_POLL_SQL}) AND r.removed_at IS NULL AND p.status='active'`,
   );
   for (const r of repos) {
     await requestPrList(ctx, r.id as string, { userId: (r.owner_id as string | null) ?? undefined }).catch(
@@ -204,10 +211,12 @@ export async function applyPrListResult(
   const repoId = String(payload.repoId ?? '');
   const parsed = RepoListPrsResultSchema.safeParse(result);
   const now = ctx.clock.now();
+  let requested = 0;
+  let projectOf: string | undefined;
   await withAppendTx(ctx.pool, async (tx) => {
     const poll = await one(
       tx,
-      'SELECT 1 FROM pr_review_polls WHERE project_repo_id=$1 AND request_id=$2 FOR UPDATE',
+      'SELECT reason FROM pr_review_polls WHERE project_repo_id=$1 AND request_id=$2 FOR UPDATE',
       [repoId, requestId],
     );
     if (!poll) return; // a newer request replaced this one
@@ -235,21 +244,26 @@ export async function applyPrListResult(
     );
     const repo = await one(
       tx,
-      `SELECT r.id, r.project_id, r.pr_only, r.pr_only_since, p.org_id
+      `SELECT r.id, r.project_id, r.pr_only, r.pr_only_since, r.pr_review_since, r.pr_review_settings, p.org_id
          FROM project_repos r JOIN projects p ON p.id = r.project_id
         WHERE r.id=$1 AND r.removed_at IS NULL FOR UPDATE OF r`,
       [repoId],
     );
     if (!repo) return;
     const projectId = repo.project_id as string;
-    // Off means off: an answer that arrives after PR-only was turned off records no pull request for review. The open
-    // list and the hard size check still follow (they need no PR-only switch).
-    if (!repo.pr_only || !repo.pr_only_since) {
+    // Off means off: an answer that arrives after PR-only (and the PR review pull request or merge trigger) was turned
+    // off records no pull request for review. The open list and the hard size check still follow (they need no switch).
+    const sinceAt = repo.pr_only && repo.pr_only_since ? repo.pr_only_since : repo.pr_review_since;
+    const configured = configuredForPrReview(
+      repo.pr_only === true,
+      parseStoredPrReviewSettings(repo.pr_review_settings),
+    );
+    if (!configured || !sinceAt) {
       await writeOpenChangeSnapshot(tx, repoId, r.changes, r.complete, now);
       await evaluateSizeStatuses(ctx, tx, projectId, repoId, now);
       return;
     }
-    const since = new Date(repo.pr_only_since).getTime();
+    const since = new Date(sinceAt).getTime();
     const known = new Map(
       (
         await rows(
@@ -261,7 +275,8 @@ export async function applyPrListResult(
     );
     const scope = projectScope(repo.org_id as string, projectId);
     const events = [];
-    const pickup: PrReviewPickup = 'poll';
+    // a list a webhook hint asked for: its requests are webhook pick-ups
+    const pickup: PrReviewPickup = poll.reason === 'webhook' ? 'webhook' : 'poll';
     const opened: ReviewRequestInput[] = [];
     const updated: { prReviewId: string; input: ReviewRequestInput }[] = [];
     for (const c of r.changes) {
@@ -365,12 +380,13 @@ export async function applyPrListResult(
     // hint and the poll of the same head give one request. An updated pull request is a follow-up round, and only after
     // a posted round on an older head. A reviewed pull request with no posted round (its round failed or timed out) is
     // left to a review by hand, as before: there is nothing to follow up, and automatic runs never restart by themselves.
-    for (const input of opened) await requestReview(tx, input, now);
+    for (const input of opened) if ((await requestReview(tx, input, now)).kind === 'created') requested++;
     for (const u of updated) {
       const last = await previousRound(tx, u.prReviewId);
       if (!last || u.input.target.headSha === last.headSha) continue;
-      await requestReview(tx, u.input, now);
+      if ((await requestReview(tx, u.input, now)).kind === 'created') requested++;
     }
+    if (pickup === 'webhook') projectOf = projectId;
     // The size check, after the pull requests are recorded and in the same transaction: the open list is stored as the
     // chain's source, a closed pull request stops waiting for the owner, and over-budget chains are sent back.
     await writeOpenChangeSnapshot(tx, repoId, r.changes, r.complete, now);
@@ -383,6 +399,8 @@ export async function applyPrListResult(
     // The hard size check last, so an exception withdrawn above is seen.
     await evaluateSizeStatuses(ctx, tx, projectId, repoId, now);
   });
+  // a webhook pick-up starts its review now, not on the next scheduler tick
+  if (projectOf && requested > 0) await dispatchProjectNow(ctx, projectOf);
 }
 
 export type ReviewEligiblePr = {
@@ -409,7 +427,7 @@ export async function listReviewEligiblePrs(db: Queryable, projectId: string): P
             pr.opened_at, pr.changed_lines
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id
       WHERE pr.project_id=$1 AND pr.closed_at IS NULL AND pr.review_state='not_reviewed'
-        AND r.pr_only AND r.removed_at IS NULL
+        AND (r.pr_only OR ${PR_REVIEW_POLL_SQL}) AND r.removed_at IS NULL
       ORDER BY pr.opened_at, pr.change_id`,
     [projectId],
   );
