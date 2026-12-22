@@ -376,6 +376,20 @@ describe('grace before the process is killed once the claim is released', () => 
     const ended = await h!.server.waitFor('shift.ended', (m) => m.shiftId === shiftId, 20_000);
     expect(ended.outcome).toBe('stopped');
   });
+
+  it('a hung shift stopped for its agent and then told its claim is lost ends as stopped, not reported', async () => {
+    await start(async (_i, ctl) => {
+      await new Promise<void>((r) => ctl.signal.addEventListener('abort', () => r()));
+    });
+    const shiftId = send();
+    await h!.server.waitFor('shift.started', (m) => m.shiftId === shiftId, 20_000);
+    // the member-removal stop, then a heartbeat's claim_lost while the shift is still stopping
+    h!.server.send('shift.stop', { shiftId, reason: 'agent_retired' });
+    h!.server.send('shift.stop', { shiftId, reason: 'claim_lost' });
+    const ended = await h!.server.waitFor('shift.ended', (m) => m.shiftId === shiftId, 20_000);
+    expect(ended.outcome).toBe('stopped');
+    expect(h!.server.of('shift.report').filter((m) => m.shiftId === shiftId)).toHaveLength(0);
+  });
 });
 
 describe('login expiry is caught before the shift starts', () => {

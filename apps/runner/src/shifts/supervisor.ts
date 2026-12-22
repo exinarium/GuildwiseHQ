@@ -1097,6 +1097,11 @@ interface ActiveShift {
   releaseWriter?: () => Promise<void>;
   /** The server accepted a terminal report of this shift (as opposed to `reportState`, which a lost claim also sets). */
   reportAccepted?: boolean;
+  /**
+   * The server said this shift's claim is gone (`claim_lost`): a report it sent was never accepted. Kept apart from
+   * `stopReason`, which keeps the first stop's reason (a member-removal stop followed by a heartbeat's `claim_lost`).
+   */
+  claimLost?: boolean;
   /** Resolves when the agent's event stream has ended (the process is gone and its result line was read). */
   streamEnded?: Promise<void>;
   /** Settled when the verdict of a terminal report in flight is applied (or timed out); undefined without one. */
@@ -1799,6 +1804,7 @@ export class ShiftSupervisor {
     s.prepAbort?.abort();
     s.stopAbort.abort();
     if (reason === 'claim_lost') {
+      s.claimLost = true;
       s.reportState = 'accepted'; // no further reports for a shift the server no longer holds
       this.deps.outbox.discard((e) => e.type === 'shift.report' && e.frame.shiftId === shiftId);
       for (const [id, cb] of s.pendingReports) {
@@ -3542,7 +3548,8 @@ export class ShiftSupervisor {
     }
 
     let outcome: 'reported' | 'no_report' | 'stopped' | 'crashed' | 'timeout';
-    if ((s.reportState !== 'none' && s.stopReason !== 'claim_lost') || s.reportAccepted) outcome = 'reported';
+    // `reportState` is also 'accepted' after a lost claim (no more reports); only a report the server took counts then
+    if ((s.reportState !== 'none' && !s.claimLost) || s.reportAccepted) outcome = 'reported';
     else if (s.stopReason === 'timeout' || s.stopReason === 'idle') outcome = 'timeout';
     else if (s.stopReason) outcome = 'stopped';
     else if (exit.code !== 0) outcome = 'crashed';
