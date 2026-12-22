@@ -131,7 +131,9 @@ describe('DevOps on a Claude Code backend', () => {
     expect(DEVOPS_BOX_BACKENDS).toEqual(['gateway', 'bedrock']);
     expect(claudeBackendRoleProblem('gateway:qwen3-coder', devops)).toBeNull();
     expect(claudeBackendRoleProblem('gateway:llama3.3:70b', { roleKey: 'devops' })).toBeNull();
-    expect(claudeBackendRoleProblem('bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0', devops)).toBeNull();
+    expect(
+      claudeBackendRoleProblem('bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0', devops),
+    ).toBeNull();
     expect(claudeBackendRoleProblem('bedrock:m', { roleKey: 'devops' })).toBeNull();
     expect(claudeBackendRoleProblem('vertex:m', devops)).toMatch(/cannot carry a vertex credential/);
   });

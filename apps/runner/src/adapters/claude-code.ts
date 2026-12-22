@@ -18,6 +18,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   CARD_ATTACHMENTS_DIR,
   type ClaudeAccountInfo,
+  DEVOPS_BOX_BACKENDS,
   devopsGuaranteeProblem,
   isPathLimitedEdit,
   MAIN_ACCOUNT,
@@ -45,6 +46,7 @@ import {
 } from '../box/folder-check.ts';
 import {
   type BoxPlanInput,
+  bedrockModelCredential,
   boundDirsOf,
   boxedBackendEnv,
   boxedClaudeEnv,
@@ -53,6 +55,7 @@ import {
   gatewayModelCredential,
   MODEL_UPSTREAM,
   type ModelCredential,
+  type ModelProxyPlan,
   modelProxyPlan,
 } from '../box/launch.ts';
 import { launchMacBox, macBoxMissing } from '../box/macos-launch.ts';
@@ -64,7 +67,7 @@ import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
 import { alwaysPathRefusal, deleteRootsFor, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
-import type { ProviderStore } from '../direct/store.ts';
+import type { BackendConfig, ProviderStore } from '../direct/store.ts';
 import { guardGitHubLimit } from '../forge/repo-limit.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
@@ -108,6 +111,43 @@ function boxedBackendSessionEnv(
 ): Record<string, string> {
   delete env.ANTHROPIC_AUTH_TOKEN;
   return boxedBackendEnv(bk.env);
+}
+
+/**
+ * Cloud credential variables that never enter a box (GWP-521, defence in depth: none is ever put there). `AWS_CONTAINER_*` by
+ * prefix.
+ */
+const BOX_CLOUD_CREDENTIAL_ENV = [
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  'AWS_PROFILE',
+  'AWS_SHARED_CREDENTIALS_FILE',
+  'AWS_CONFIG_FILE',
+  'AWS_WEB_IDENTITY_TOKEN_FILE',
+];
+
+/**
+ * The environment of a boxed Claude Code (the Linux and the macOS box alike): the command's, the model through the route
+ * (`boxedClaudeEnv`), `extra` (the Docker gatekeeper), no Claude credential, a backend session's model pins, the plan's own
+ * variables last, and no cloud credential whatever came before.
+ */
+export function boxedModelEnv(
+  cmdEnv: Record<string, string>,
+  plan: ModelProxyPlan,
+  port: number,
+  bk?: { env: Record<string, string> },
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const env: Record<string, string> = { ...cmdEnv, ...boxedClaudeEnv(plan, port), ...extra };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  if (bk) Object.assign(env, boxedBackendSessionEnv(env, bk));
+  Object.assign(env, plan.env);
+  for (const k of Object.keys(env))
+    if (BOX_CLOUD_CREDENTIAL_ENV.includes(k) || k.startsWith('AWS_CONTAINER_')) delete env[k];
+  return env;
 }
 
 /** GWP-443: the refusal of a DevOps session on a backend model that would not run in the runner-built box. */
@@ -967,8 +1007,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   private boxModelMissing(agent?: BoxAgent): string | null {
     const b = agent ? backendOfModel(agent.model) : null;
     if (!b) return this.modelCredential() ? null : NEEDS_API_KEY;
-    if (b.backend !== 'gateway')
+    if (!DEVOPS_BOX_BACKENDS.includes(b.backend))
       return `the safety box cannot carry a ${b.backend} credential yet (it never enters the box)`;
+    // an ARN (an application inference profile) has a `/` the route's path check refuses
+    if (b.backend === 'bedrock' && b.model.includes('/'))
+      return 'the safety box carries Bedrock model and inference profile ids, not ARNs, for now';
     return this.host.providers?.getBackend(b.backend, agent?.orgId, agent?.account)
       ? null
       : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers`;
@@ -1646,6 +1689,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         backend: NonNullable<ReturnType<typeof backendOfModel>>['backend'];
         source: 'org' | 'workstation';
         env: Record<string, string>;
+        /** The credential at session start (the region and endpoint of a boxed Bedrock route come from it). */
+        config: BackendConfig;
         cleanup: () => void;
       }
     | undefined {
@@ -1672,6 +1717,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       backend: b.backend,
       source: cred.source,
       env: backendProcessEnv(cred, b.model, vertexKeyFile ? { vertexKeyFile } : {}),
+      config: cred,
       cleanup: () => removeVertexKey(vertexKeyFile),
     };
   }
@@ -1682,6 +1728,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    */
   private boxCredential(input: ShiftStartInput, bk?: BackendSession): ModelCredential {
     if (bk) {
+      // GWP-521: the key material is read again from the store for each request (temporary credentials)
+      if (bk.backend === 'bedrock')
+        return bedrockModelCredential(bk.config, bk.model, () =>
+          this.host.providers?.getBackend('bedrock', input.orgId, input.account),
+        );
       const gw = bk.backend === 'gateway' ? gatewayModelCredential(bk.env, bk.source) : null;
       if (!gw)
         throw new Error(
@@ -2118,15 +2169,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         this.noClaudeToken(this.liveFor(account)),
         launchFile ? { launchSettings: launchFile } : {},
       );
-      const env: Record<string, string> = {
-        ...cmd.env,
-        ...boxedClaudeEnv(plan, BRIDGE_PORT),
-        ...(docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {}),
-      };
-      delete env.ANTHROPIC_API_KEY;
-      delete env.CLAUDE_CODE_OAUTH_TOKEN;
-      if (bk) Object.assign(env, boxedBackendSessionEnv(env, bk));
-      Object.assign(env, plan.env);
+      const env = boxedModelEnv(
+        cmd.env,
+        plan,
+        BRIDGE_PORT,
+        bk,
+        docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {},
+      );
       // REVIEW S3: git over ssh goes through the egress proxy too (only to the project's own remotes and deploy targets)
       if (level === 'outer') env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
       launch = await launchInHarnessSandbox({
@@ -2397,15 +2446,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       allowedHosts: [...this.cfg.extraAllowedDomains],
       cmd: { bin: bin.real, args: cmd.args, env: cmd.env },
     });
-    const env: Record<string, string> = {
-      ...launch.command.env,
-      ...boxedClaudeEnv(plan, launch.port),
-      ...(docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {}),
-    };
-    delete env.ANTHROPIC_API_KEY;
-    delete env.CLAUDE_CODE_OAUTH_TOKEN;
-    if (bk) Object.assign(env, boxedBackendSessionEnv(env, bk));
-    Object.assign(env, plan.env);
+    const env = boxedModelEnv(
+      launch.command.env,
+      plan,
+      launch.port,
+      bk,
+      docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {},
+    );
     const parser = new ClaudeStreamParser();
     const session = spawnSession({
       bin: launch.command.bin,

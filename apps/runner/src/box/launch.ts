@@ -1,10 +1,12 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { HarnessLaunch } from '../adapters/harness-session.ts';
+import type { BackendConfig } from '../direct/store.ts';
 import { folderRefFence } from '../git/harden.ts';
 import type { EgressRoute, RouteObserver } from '../sandbox/egress-proxy.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { signV4, uriEncode } from '../storage/s3-sign.ts';
 import type { BoxLevel } from './config-dir.ts';
 import { anthropicRequestFilter, type ModelCapture, type ServerTools } from './model-filter.ts';
 
@@ -76,7 +78,98 @@ export type ModelCredential =
       token: string;
       authStyle: 'bearer' | 'x-api-key';
       source: 'org' | 'workstation';
+    }
+  /**
+   * GWP-521: Amazon Bedrock. The region (it names the host and the signing scope) and an optional endpoint are fixed for the
+   * session; the key material is read again for every request, so a key or session token saved during the shift is used at
+   * once (temporary credentials). The route signs each request outside the box; the box gets a per-session bearer only.
+   */
+  | {
+      kind: 'bedrock';
+      region: string;
+      /** A VPC endpoint or a Bedrock-compatible gateway; else `https://bedrock-runtime.<region>.amazonaws.com`. */
+      baseUrl?: string;
+      /** The plain model id (`bk.model`): it limits the route's paths. */
+      model: string;
+      source: 'org' | 'workstation';
+      /** Re-read on every request; null: no credential here (the request gets 503). */
+      keys: () => BedrockKeys | null;
     };
+
+/** AWS key material for Bedrock, read by the runner per request (never put into a box). */
+export type BedrockKeys =
+  | { bearerToken: string }
+  | { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
+
+/** The route of a Bedrock model. */
+export const BEDROCK_MODEL_ROUTE = '/bedrock';
+
+/** The key material of a stored Bedrock credential: the Bedrock API key, else the access key pair; null when neither is set. */
+export function bedrockKeysOf(cfg: BackendConfig | undefined): BedrockKeys | null {
+  if (!cfg) return null;
+  const f = (k: string): string => (cfg.fields[k] ?? '').trim();
+  if (f('bearerToken')) return { bearerToken: f('bearerToken') };
+  if (!f('accessKeyId') || !f('secretAccessKey')) return null;
+  return {
+    accessKeyId: f('accessKeyId'),
+    secretAccessKey: f('secretAccessKey'),
+    ...(f('sessionToken') ? { sessionToken: f('sessionToken') } : {}),
+  };
+}
+
+/**
+ * GWP-521: the model credential of a Bedrock backend session. Region and endpoint come from the credential at session start
+ * (a change needs a new shift); `keys` calls `reread` (the credential store) on every request.
+ */
+export function bedrockModelCredential(
+  cfg: BackendConfig,
+  model: string,
+  reread: () => BackendConfig | undefined,
+): Extract<ModelCredential, { kind: 'bedrock' }> {
+  const baseUrl = (cfg.fields.baseUrl ?? '').trim();
+  return {
+    kind: 'bedrock',
+    region: (cfg.fields.region ?? '').trim(),
+    ...(baseUrl ? { baseUrl } : {}),
+    model,
+    source: cfg.source === 'org' ? 'org' : 'workstation',
+    keys: () => bedrockKeysOf(reread()),
+  };
+}
+
+/**
+ * GWP-521: the signer of the Bedrock route, over the exact request sent (after the filter). A Bedrock API key goes in as a
+ * bearer; an access key pair signs with AWS SigV4 (service `bedrock`), signing only `host` and the `x-amz-*` headers so the
+ * client's other headers cannot break it. The canonical URI encodes the wire path once more (`%3A` -> `%253A`), as every AWS
+ * service but S3 wants.
+ */
+export function bedrockSigner(
+  cred: Extract<ModelCredential, { kind: 'bedrock' }>,
+  now: () => Date = () => new Date(),
+): NonNullable<EgressRoute['signRequest']> {
+  return (r) => {
+    const k = cred.keys();
+    if (!k) return null;
+    if ('bearerToken' in k) return { authorization: `Bearer ${k.bearerToken}` };
+    const signed = signV4({
+      method: r.method,
+      host: r.url.host,
+      path: uriEncode(r.url.pathname, true),
+      query: Object.fromEntries(r.url.searchParams),
+      payloadHash: createHash('sha256').update(r.body).digest('hex'),
+      region: cred.region,
+      service: 'bedrock',
+      accessKeyId: k.accessKeyId,
+      secretAccessKey: k.secretAccessKey,
+      ...(k.sessionToken ? { sessionToken: k.sessionToken } : {}),
+      now: now(),
+    });
+    const out: Record<string, string> = {};
+    for (const h of ['authorization', 'x-amz-date', 'x-amz-content-sha256', 'x-amz-security-token'])
+      if (signed[h] !== undefined) out[h] = signed[h];
+    return out;
+  };
+}
 
 /** The route of a gateway model (a separate prefix from the Anthropic route, as the path-limited box uses). */
 export const GATEWAY_MODEL_ROUTE = '/gateway';
@@ -122,6 +215,8 @@ export interface ModelProxyPlan {
   /** What the box's Claude Code gets instead of a credential. */
   env: Record<string, string>;
   bearer: string;
+  /** The variables `boxedClaudeEnv` sets to the route's address (default `ANTHROPIC_BASE_URL` only). */
+  baseUrlEnv?: readonly string[];
 }
 
 /** The access token of a Claude login file, or null (missing, unreadable, expired by its own clock). */
@@ -161,6 +256,7 @@ export function modelProxyPlan(
 ): ModelProxyPlan {
   const nonce = randomBytes(24).toString('base64url');
   if (cred.kind === 'gateway') return gatewayProxyPlan(cred, nonce, o);
+  if (cred.kind === 'bedrock') return bedrockProxyPlan(cred, nonce, o);
   const base = {
     prefix: MODEL_ROUTE,
     upstream,
@@ -252,11 +348,72 @@ function gatewayProxyPlan(
   };
 }
 
+/**
+ * GWP-521: the Bedrock route. Only the two invoke paths of the session's model under the endpoint (count-tokens is not
+ * forwarded: its body wraps the request in a string the filter would have to unwrap, and Claude Code estimates locally), the
+ * Bedrock dialect of the request filter, and the signer added last. The box skips its own Bedrock auth and sends the session's
+ * bearer as `x-api-key`; it gets the region and no credential.
+ */
+function bedrockProxyPlan(
+  cred: Extract<ModelCredential, { kind: 'bedrock' }>,
+  nonce: string,
+  o: ModelRouteOptions,
+): ModelProxyPlan {
+  if (!/^[a-z0-9-]+$/.test(cred.region)) throw new Error('the Bedrock credential has no valid region');
+  const upstream = (cred.baseUrl?.trim() || `https://bedrock-runtime.${cred.region}.amazonaws.com`).replace(
+    /\/+$/,
+    '',
+  );
+  let base: URL;
+  try {
+    base = new URL(upstream);
+  } catch {
+    throw new Error('the Bedrock endpoint has no valid address');
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:')
+    throw new Error('the Bedrock endpoint must be http or https');
+  const basePath = base.pathname.replace(/\/+$/, '');
+  // exactly what Claude Code's Bedrock client puts in the path (':' -> %3A)
+  const id = encodeURIComponent(cred.model);
+  const bearer = `sk-ant-br-box-${nonce}`;
+  return {
+    bearer,
+    route: {
+      prefix: BEDROCK_MODEL_ROUTE,
+      upstream,
+      allowPaths: [`${basePath}/model/${id}/invoke`, `${basePath}/model/${id}/invoke-with-response-stream`],
+      requestFilter: anthropicRequestFilter({
+        serverTools: o.serverTools ?? 'none',
+        dialect: 'bedrock',
+        ...(o.capture ? { capture: o.capture } : {}),
+      }),
+      ...(o.observe ? { observe: o.observe } : {}),
+      headers: {},
+      bearer,
+      signRequest: bedrockSigner(cred),
+      // the AWS host is public https; a workstation's own endpoint may be private, an organization's may not
+      ...(cred.source === 'org' ? { orgSourced: true } : cred.baseUrl ? { allowPrivateUpstream: true } : {}),
+    },
+    env: {
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_CODE_SKIP_BEDROCK_AUTH: '1',
+      AWS_REGION: cred.region,
+      AWS_EC2_METADATA_DISABLED: 'true',
+      // the route admits only this session's bearer; Bedrock auth is skipped, so the box sends it as a custom header
+      ANTHROPIC_CUSTOM_HEADERS: `x-api-key: ${bearer}`,
+    },
+    baseUrlEnv: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_BEDROCK_BASE_URL'],
+  };
+}
+
 /** The environment every boxed Claude Code gets on top of its session's: the model through the proxy, nothing else. */
 export function boxedClaudeEnv(plan: ModelProxyPlan, bridgePort: number): Record<string, string> {
+  const url = `http://127.0.0.1:${bridgePort}${plan.route.prefix}`;
+  const urls: Record<string, string> = {};
+  for (const k of plan.baseUrlEnv ?? ['ANTHROPIC_BASE_URL']) urls[k] = url;
   return {
     ...plan.env,
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${bridgePort}${plan.route.prefix}`,
+    ...urls,
     // spike (day 1, Claude Code 2.1.331): with this set it calls only the base URL; otherwise api.anthropic.com too
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
