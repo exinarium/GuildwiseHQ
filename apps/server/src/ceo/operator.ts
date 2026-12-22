@@ -272,7 +272,7 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
     db,
     `SELECT c.id, c.ref, c.title, c.claim_id, c.project_id FROM cards c JOIN projects p ON p.id = c.project_id
       WHERE p.org_id=$1 AND c.status='claimed' AND c.claim_id IS NOT NULL AND c.claimed_at < $2 AND p.status='active'
-        AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.card_id = c.id AND (s.status IN ('starting','running') OR s.started_at > $2))`,
+        AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.card_id = c.id AND (s.status IN ('starting','running') OR s.started_at > $2 OR s.ended_at > $2))`,
     [orgId, new Date(now.getTime() - OPERATOR.claimIdleHours * 3_600_000)],
   ))
     out.push({
@@ -348,6 +348,27 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
         params: { card: d.ref },
         reason: 'The draft has every required field and nobody is holding it: specified so it is built.',
       },
+    });
+  }
+
+  // The backlog after a release: a release that went out since the last pass in a project with open backlog items.
+  for (const r of await rows(
+    db,
+    `SELECT DISTINCT ON (r.project_id) r.project_id, r.version, p.key,
+            (SELECT count(*) FROM backlog_items b WHERE b.project_id = r.project_id AND b.status='open')::int AS open_items
+       FROM release_ships r JOIN projects p ON p.id = r.project_id
+      WHERE p.org_id=$1 AND p.status='active' AND r.status IN ('committed','tagged') AND r.updated_at > $2
+      ORDER BY r.project_id, r.updated_at DESC`,
+    [orgId, new Date(now.getTime() - OPERATOR.cooldownHours * 3_600_000)],
+  )) {
+    if (!r.open_items) continue;
+    out.push({
+      key: `backlog:${r.project_id}:${r.version}`,
+      kind: 'release_backlog',
+      projectId: r.project_id,
+      saw: `release ${r.version} of ${r.key} went out and ${r.open_items} backlog items are open`,
+      subject: { kind: 'project', id: r.project_id, label: `${r.key} backlog` },
+      cls: 'card.specify',
     });
   }
   return out;
@@ -436,6 +457,12 @@ async function carryOut(
   }
   if (!f.act) return { ...base, verdict: 'report', outcome: 'reported', did: 'No action taken.' };
   const r = await actAsAda(ctx, ceo, f);
+  if (r.status === 'duplicate') {
+    // The same action was already taken (or recommended) under this key: the row keeps what it was.
+    const kept = await openRow(ctx.pool, ceo.orgId, f.key);
+    if (kept && kept.outcome !== 'acted')
+      return { ...base, verdict: kept.verdict, outcome: kept.outcome, did: r.message, why: f.act.reason };
+  }
   if (r.status === 'executed' || r.status === 'duplicate') {
     const label = (r.result?.cards as Array<{ ref: string }> | undefined)?.[0]?.ref;
     return {

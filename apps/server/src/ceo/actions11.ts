@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { agentActor, userActor } from '../commands/common.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { ciBlockedKey } from '../delivery/ci-gate.ts';
 import { createCiFixCardIn } from '../delivery/ci-manual.ts';
 import { envRepo } from '../delivery/runs.ts';
 import { requestSubmodulePin } from '../delivery/submodule-pin.ts';
@@ -48,6 +49,33 @@ const ciFixCard: ActionDef<z.infer<typeof CiFixP>> = {
       createCiFixCardIn(env.ctx, tx, env.owner, project, p.env, 'one', { actor: agentActor(env.agentId) }),
     );
     const refs = res.cards.map((c) => c.ref).join(', ');
+    // The "CI is blocked" alert the owner's level held for Ada is answered by the fix card: it must not reach the Desk later.
+    const alert = await one(
+      env.ctx.pool,
+      `SELECT * FROM desk_items WHERE org_id=$1 AND status='open' AND subject_key=$2 AND held_for IS NOT NULL AND triage='pending'`,
+      [env.orgId, ciBlockedKey(project.id as string, p.env)],
+    );
+    if (alert)
+      await appendLocked(
+        env,
+        [
+          {
+            streamId: streamId.desk(alert.id),
+            event: {
+              type: 'DeskItemResolved',
+              payload: {
+                deskItemId: alert.id,
+                resolution: 'acknowledged',
+                note: `Fix card ${refs} filed by Ada`,
+                by: ceoBy(env),
+              },
+            },
+            actor: userActor(env.owner.id),
+            scope: itemScope(alert),
+          },
+        ],
+        alert.id,
+      );
     return {
       message: res.created ? `Filed ${refs} for the failing CI of ${p.env}.` : `${refs} already exists.`,
       result: { created: res.created, cards: res.cards, streakId: pr.data?.streakId },
