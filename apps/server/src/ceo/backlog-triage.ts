@@ -55,6 +55,14 @@ export interface TriageRunResult {
 
 const BA_TEXT = 'Hire a BA: release now needs one';
 
+/**
+ * The migration that installed backlog triage on this database. Only a release tagged or published after it was applied
+ * can start a release triage: releases a project already had when the feature arrived never do, on the first operator
+ * pass or later. Its `schema_migrations.applied_at` is written once per database and survives restarts, projection
+ * rebuilds and wipes. Without the row no release starts a triage.
+ */
+export const TRIAGE_INSTALL_MIGRATION = '3066_backlog_triage.sql';
+
 // ------------------------------------------------------------------------------------------------ detection
 
 /** Every run still open, a new run after a release (30 minutes quiet), and a sweep of an untriaged backlog. */
@@ -93,8 +101,9 @@ export async function detectTriageNeeds(db: Queryable, orgId: string, now: Date)
        FROM release_ships r JOIN projects p ON p.id = r.project_id
       WHERE p.org_id=$1 AND p.status='active' AND r.status IN ('tagged','published')
         AND COALESCE(r.tagged_at, r.published_at) IS NOT NULL
+        AND COALESCE(r.tagged_at, r.published_at) > (SELECT applied_at FROM schema_migrations WHERE version=$2)
       GROUP BY r.project_id, p.key`,
-    [orgId],
+    [orgId, TRIAGE_INSTALL_MIGRATION],
   )) {
     if (taken.has(r.project_id) || !r.open_items) continue;
     if (new Date(r.at) > quiet) continue;
