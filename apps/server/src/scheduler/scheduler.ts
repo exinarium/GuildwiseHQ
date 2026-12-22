@@ -40,8 +40,8 @@ import { journeyTick } from '../journeys/tick.ts';
 import { pruneMail } from '../mail/inbound/prune.ts';
 import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
 import {
-  fanOutWebhooks,
   disableQuietFailingWebhooks,
+  fanOutWebhooks,
   kickWebhookSender,
   pruneApiWebhookDeliveries,
 } from '../public-api/events/webhook-delivery-jobs.ts';

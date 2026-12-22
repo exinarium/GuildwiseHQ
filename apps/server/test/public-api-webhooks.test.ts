@@ -1,8 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { createServer, get as httpGet, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PUBLIC_WEBHOOK_MAX_ATTEMPTS } from '@aom/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   disableQuietFailingWebhooks,
   fanOutWebhooks,

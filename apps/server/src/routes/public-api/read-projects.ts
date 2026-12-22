@@ -4,10 +4,10 @@ import { z } from 'zod';
 import { authenticateOrgKey } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
 import { iso, rows } from '../../db/sql.ts';
+import { byPosition, pageSorted } from '../../public-api/keyset.ts';
 import { getBoard } from '../../queries/cards.ts';
 import { getProjectDetail, listProjects } from '../../queries/misc.ts';
 import { typed } from '../util.ts';
-import { byPosition, pageSorted } from '../../public-api/keyset.ts';
 import { toProjectSummary } from './project-dto.ts';
 import { projectSubject } from './resolve.ts';
 

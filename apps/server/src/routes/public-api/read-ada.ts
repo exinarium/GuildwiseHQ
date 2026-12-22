@@ -12,9 +12,9 @@ import { authenticateOrgKey, type OrgKeyAuth } from '../../commands/org-keys.ts'
 import type { Ctx } from '../../context.ts';
 import { iso, one, rows } from '../../db/sql.ts';
 import { HttpError, notFound } from '../../errors.ts';
+import { filterHash, readCursor, uuidAt } from '../../public-api/keyset.ts';
 import { listActions, toActionDto } from '../../queries/ceo.ts';
 import { typed } from '../util.ts';
-import { filterHash, readCursor, uuidAt } from '../../public-api/keyset.ts';
 import { cut, toDecision } from './project-dto.ts';
 import { ListQuery } from './read-projects.ts';
 
