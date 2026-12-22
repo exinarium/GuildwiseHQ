@@ -33,6 +33,7 @@ import {
   isCodexAuthFailureText,
 } from '../src/adapters/codex-stream-parser.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
+import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { ChatStartInput, RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
 import { RunnerConfigSchema } from '../src/config.ts';
@@ -1433,6 +1434,65 @@ describe('codex in the runner harness sandbox: the adapter', () => {
       ),
     ).rejects.toThrow(/path-limited edit cannot be enforced on this workstation/);
     expect(n.fake.calls()).toHaveLength(0);
+  });
+
+  it('macOS path-limited edit: the runner Seatbelt box with a key; a login or a box that cannot start is refused', async () => {
+    const writer = { roleKey: 'writer', permissions: { ...PERMS, writableGlobs: ['docs/**'] } };
+    const mac = (seatbeltOk: boolean, auth: { authMode: 'login' | 'api_key'; apiKey?: string }) => {
+      const macLaunches: MacScopedLaunch[] = [];
+      const r = rig({
+        ...auth,
+        host: {
+          platform: 'darwin',
+          seatbeltProbe: () =>
+            seatbeltOk ? { ok: true, reason: 'test' } : { ok: false, reason: 'sandbox-exec is missing (macOS only)' },
+          sandboxProbe: async () => {
+            throw new Error("Codex's own sandbox must not be probed for a path-limited session");
+          },
+          macLaunch: async (l) => {
+            macLaunches.push(l);
+            const c = l.cmd(45678);
+            return {
+              command: c,
+              proxy: { close: async () => undefined, denied: () => [], asked: () => [] } as never,
+              cleanup: async () => undefined,
+            };
+          },
+        },
+      });
+      return { r, macLaunches };
+    };
+    const k = mac(true, { authMode: 'api_key', apiKey: 'sk-openai-real' });
+    await drain(await k.r.adapter.start(shiftInput(k.r, writer)));
+    const l = k.macLaunches.at(-1) as MacScopedLaunch;
+    expect(l.sandbox.writeScope?.dirs[0]).toMatch(/\/docs$/);
+    expect(l.hiddenFromShell).toBeUndefined();
+    expect(l.replaceShell).toBeUndefined();
+    expect(l.aomOnlyShell).toBeUndefined();
+    const route = l.routes?.[0];
+    expect(route?.headers).toEqual({ authorization: 'Bearer sk-openai-real' });
+    const c = l.cmd(45678);
+    // Codex's own sandbox off (never nested), the model through the bridge port, the box's key is the route's stand-in
+    expect(configs(c.args)).toContain('sandbox_mode="danger-full-access"');
+    expect(configs(c.args)).toContain('openai_base_url="http://127.0.0.1:45678/openai/v1"');
+    expect(route?.bearer).toMatch(/^aom-codex-box-/);
+    expect(c.env.CODEX_API_KEY).toBe(route?.bearer);
+    expect(JSON.stringify(c)).not.toContain('sk-openai-real');
+    expect(k.r.fake.calls()).toHaveLength(1);
+
+    const login = mac(true, { authMode: 'login' });
+    await expect(login.r.adapter.start(shiftInput(login.r, writer))).rejects.toThrow(
+      /runtime_role_refused: path-limited edit cannot be enforced on this workstation: the login file cannot be kept/,
+    );
+    expect(login.macLaunches).toEqual([]);
+    expect(login.r.fake.calls()).toHaveLength(0);
+
+    const down = mac(false, { authMode: 'api_key', apiKey: 'sk-openai-real' });
+    await expect(down.r.adapter.start(shiftInput(down.r, writer))).rejects.toThrow(
+      /codex_role_refused: path-limited edit cannot be enforced on this workstation: the runner's operating-system write limit/,
+    );
+    expect(down.macLaunches).toEqual([]);
+    expect(down.r.fake.calls()).toHaveLength(0);
   });
 
   it('Q68: Codex in its own (native) sandbox still refuses a role without a shell', async () => {

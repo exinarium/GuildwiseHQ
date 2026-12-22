@@ -209,7 +209,7 @@ describe('probeMacScopedBox: fail closed', () => {
       'darwin',
       Date.now,
       (bin, args, cwd) => {
-        calls.push({ bin, args, cwd, profile: readFileSync(args[1], 'utf8') });
+        calls.push({ bin, args, cwd, profile: readFileSync(args[1] as string, 'utf8') });
         return { status: 0, stderr: '' };
       },
       () => true,
@@ -270,7 +270,7 @@ describe('launchMacScopedBox: fail closed', () => {
       expect(seen).toBeGreaterThan(0);
       expect(l.command.env.A).toBe(`http://127.0.0.1:${seen}/x`);
       expect(l.command.env.HTTPS_PROXY).toBe(`http://127.0.0.1:${seen}`);
-      const profile = readFileSync(l.command.args[1], 'utf8') as string;
+      const profile = readFileSync(l.command.args[1] as string, 'utf8') as string;
       expect(profile).toContain(`(allow network-outbound (remote ip "localhost:${seen}"))`);
       expect(profile).toContain(`(deny file-write* (subpath ${JSON.stringify(w.wt)}))`);
     } finally {
