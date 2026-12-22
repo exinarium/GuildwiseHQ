@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
   configuredForPrReview,
+  effectivePrReviewRepoSettings,
   PR_LIST_CAPABILITY,
   type PrReviewPickup,
   type PrReviewProblem,
   RepoListPrsResultSchema,
   streamId,
+  triggerMatches,
   watchedBranches,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -437,13 +439,20 @@ export type ReviewEligiblePr = {
 
 /**
  * The open pull requests that wait for review: recorded `not_reviewed`, not closed, on a repository that is PR-only
- * now. The single place reviewer work is picked from; a repository switched off contributes nothing.
+ * now, and either opened on a branch whose pull requests the repository's settings review (`triggerMatches`: the pull
+ * request trigger on, the base branch inside the branch filter) or asked for explicitly (a queued request: a journey or
+ * workflow step, a manual run). A pull request into a filtered branch, or on a repository whose pull request trigger
+ * is off (merge or schedule only), never starts here by itself. The single place reviewer work is picked from; a
+ * repository switched off contributes nothing.
  */
 export async function listReviewEligiblePrs(db: Queryable, projectId: string): Promise<ReviewEligiblePr[]> {
   const list = await rows(
     db,
     `SELECT pr.id, pr.project_repo_id, pr.change_id, pr.url, pr.title, pr.author, pr.head_branch, pr.base_branch,
-            pr.opened_at, pr.changed_lines
+            pr.opened_at, pr.changed_lines, r.main_branch, r.pr_review_settings,
+            EXISTS (SELECT 1 FROM pr_review_requests q
+                     WHERE q.pr_review_id = pr.id AND q.state = 'queued'
+                       AND q.source NOT IN ('pr_opened','pr_updated')) AS asked
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id
       WHERE pr.project_id=$1 AND pr.closed_at IS NULL AND pr.review_state='not_reviewed'
         AND pr.subject_kind='pull_request'
@@ -451,7 +460,7 @@ export async function listReviewEligiblePrs(db: Queryable, projectId: string): P
       ORDER BY pr.opened_at, pr.change_id`,
     [projectId],
   );
-  return list.map((p) => ({
+  return list.filter(prTriggerAllows).map((p) => ({
     id: p.id as string,
     repoId: p.project_repo_id as string,
     changeId: p.change_id as string,
@@ -463,6 +472,20 @@ export async function listReviewEligiblePrs(db: Queryable, projectId: string): P
     openedAt: new Date(p.opened_at),
     changedLines: p.changed_lines === null || p.changed_lines === undefined ? null : Number(p.changed_lines),
   }));
+}
+
+/**
+ * May this recorded pull request start a review by itself: asked for explicitly (a step or manual request), or a pull
+ * request the repository's settings enable (the same `triggerMatches` the requests use, as an opened pull request).
+ */
+export function prTriggerAllows(p: Record<string, unknown>): boolean {
+  if (p.asked === true) return true;
+  const settings = effectivePrReviewRepoSettings(parseStoredPrReviewSettings(p.pr_review_settings));
+  return triggerMatches(
+    settings,
+    { source: 'pr_opened', baseBranch: p.base_branch as string },
+    (p.main_branch as string | null) ?? null,
+  );
 }
 
 /** The PR-only status per repository of a project, for the repository DTO (`prReview`). */

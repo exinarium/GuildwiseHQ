@@ -142,14 +142,24 @@ export async function enterPrReviewStep(
     else if (out.kind === 'trigger_off') failure = 'the repository is not configured for PR review';
     else {
       requestId = out.requestId;
-      // the same review was already requested (a webhook, a poll): this visit waits on that request
-      if (out.kind === 'existing')
-        await exec(
-          tx,
-          `UPDATE pr_review_requests SET journey_instance_id=$2, journey_visit=$3
-            WHERE id=$1 AND journey_instance_id IS NULL`,
-          [requestId, inst.id, run.visit],
+      // every visit waits on its own row, so one request (a webhook's, a poll's, another visit's) can answer several
+      await exec(
+        tx,
+        `INSERT INTO pr_review_step_waits (instance_id, visit, request_id, project_id, created_at)
+         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (instance_id, visit) DO NOTHING`,
+        [inst.id, run.visit, requestId, inst.project_id, now],
+      );
+      // the same review already ended (an earlier visit, another journey): this visit takes its outcome at once
+      const ended = out.kind === 'existing' ? stepOutcomeOf(out.state) : null;
+      if (ended) {
+        if (ended === 'done') await advanceIn(ctx, tx, inst, def, run, 'done', null);
+        else await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed');
+        ctx.log.info(
+          { instanceId: inst.id, visit: run.visit, requestId },
+          'review step took an ended review',
         );
+        return [];
+      }
     }
   }
   if (failure) {
@@ -175,10 +185,11 @@ export function stepOutcomeOf(state: string): 'done' | 'failed' | null {
 export async function settleJourneyReviewSteps(ctx: Ctx, projectId: string | null = null): Promise<number> {
   const ended = await rows(
     ctx.pool,
-    `SELECT q.journey_instance_id AS instance_id, q.journey_visit AS visit, q.state
-       FROM pr_review_requests q JOIN journey_instances i ON i.id = q.journey_instance_id
-      WHERE q.state IN ('posted','failed','skipped') AND i.status='waiting' AND i.current_visit = q.journey_visit
-        AND ($1::uuid IS NULL OR q.project_id = $1) LIMIT 100`,
+    `SELECT w.instance_id, w.visit, q.state
+       FROM pr_review_step_waits w JOIN pr_review_requests q ON q.id = w.request_id
+       JOIN journey_instances i ON i.id = w.instance_id
+      WHERE q.state IN ('posted','failed','skipped') AND i.status='waiting' AND i.current_visit = w.visit
+        AND ($1::uuid IS NULL OR w.project_id = $1) LIMIT 100`,
     [projectId],
   );
   let n = 0;

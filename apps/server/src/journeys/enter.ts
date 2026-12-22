@@ -37,11 +37,10 @@ export async function enterServerStep(ctx: Ctx, instanceId: string, visit: numbe
         instanceId,
         visit,
       ])) ||
-      (await one(
-        tx,
-        'SELECT 1 AS x FROM pr_review_requests WHERE journey_instance_id=$1 AND journey_visit=$2',
-        [instanceId, visit],
-      ));
+      (await one(tx, 'SELECT 1 AS x FROM pr_review_step_waits WHERE instance_id=$1 AND visit=$2', [
+        instanceId,
+        visit,
+      ]));
     if (has) return false;
     const def = await loadDefinition(tx, inst.journey_id, inst.journey_version);
     const step = def.steps.find((s) => s.id === run.step_id);

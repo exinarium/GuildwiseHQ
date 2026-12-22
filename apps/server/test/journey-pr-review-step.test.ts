@@ -42,13 +42,14 @@ const handoffs = (from: string) => [
   { id: 'h1', from, on: 'done', to: 'after' },
   { id: 'h2', from, on: 'failed', to: 'failed' },
 ];
-const linkRequest = async (instanceId: string, state: string) =>
-  q(
+const linkRequest = async (instanceId: string, state: string) => {
+  const id = randomUUID();
+  await q(
     `INSERT INTO pr_review_requests (id, project_id, project_repo_id, dedupe_key, source, pickup, cap_class, target,
        state, journey_instance_id, journey_visit, requested_at, ended_at)
      VALUES ($1,$2,$3,$4,'journey_step','direct','auto',$5,$6,$7,1,now(),now())`,
     [
-      randomUUID(),
+      id,
       w.projectId,
       w.repoId,
       `${w.repoId}:range:main:${randomUUID()}`,
@@ -63,6 +64,18 @@ const linkRequest = async (instanceId: string, state: string) =>
       instanceId,
     ],
   );
+  await q(
+    `INSERT INTO pr_review_step_waits (instance_id, visit, request_id, project_id, created_at)
+     VALUES ($1,1,$2,$3,now())`,
+    [instanceId, id, w.projectId],
+  );
+};
+const reviewStep = (id: string) => ({
+  kind: 'pr_review',
+  id,
+  label: 'Review',
+  source: { from: 'branch', repoId: w.repoId, branch: 'main' },
+});
 
 beforeAll(async () => {
   w = await createWorld();
@@ -129,5 +142,52 @@ describe('Review on GitHub step', () => {
     expect((await inst(queued)).current_step_id).toBe('a');
     // a second pass moves nothing twice
     expect(await settleJourneyReviewSteps(ctx(), w.projectId)).toBe(0);
+  });
+
+  it('several visits on the same change wait on one request; a visit after it ended takes its outcome at once', async () => {
+    // runs after the 'cannot be reviewed' case: from here on the head of main is known
+    await q(
+      `INSERT INTO pr_review_branch_heads (project_repo_id, branch, head_sha, seen_at) VALUES ($1,'main',$2,now())
+       ON CONFLICT (project_repo_id, branch) DO UPDATE SET head_sha=EXCLUDED.head_sha`,
+      [w.repoId, 'b'.repeat(40)],
+    );
+    const j = await create('r', [reviewStep('r'), manual('after'), manual('failed')], handoffs('r'));
+    const first = await start(j);
+    const second = await start(j);
+    await tick();
+    const requests = (await q(
+      `SELECT id, journey_instance_id FROM pr_review_requests WHERE dedupe_key LIKE $1`,
+      [`%${'b'.repeat(40)}`],
+    )) as any[];
+    expect(requests).toHaveLength(1);
+    const waits = (await q('SELECT instance_id, request_id FROM pr_review_step_waits WHERE request_id=$1', [
+      requests[0].id,
+    ])) as any[];
+    expect(waits.map((x) => x.instance_id).sort()).toEqual([first, second].sort());
+    // both still wait, and a further tick does not enter the step again
+    await tick();
+    expect((await inst(first)).current_step_id).toBe('r');
+    expect((await inst(second)).current_step_id).toBe('r');
+    expect(
+      await q('SELECT 1 FROM pr_review_requests WHERE dedupe_key LIKE $1', [`%${'b'.repeat(40)}`]),
+    ).toHaveLength(1);
+
+    await q(`UPDATE pr_review_requests SET state='posted', ended_at=now() WHERE id=$1`, [requests[0].id]);
+    expect(await settleJourneyReviewSteps(ctx(), w.projectId)).toBe(2);
+    expect((await inst(first)).current_step_id).toBe('after');
+    expect((await inst(second)).current_step_id).toBe('after');
+
+    // a later visit on the same head: the review already ended, so the step continues with its outcome
+    const late = await start(j);
+    await tick();
+    expect((await inst(late)).current_step_id).toBe('after');
+
+    // an ended failed request fails a later visit at once
+    await q(`UPDATE pr_review_requests SET state='failed', reason='post failed' WHERE id=$1`, [
+      requests[0].id,
+    ]);
+    const lateFailed = await start(j);
+    await tick();
+    expect((await inst(lateFailed)).current_step_id).toBe('failed');
   });
 });
