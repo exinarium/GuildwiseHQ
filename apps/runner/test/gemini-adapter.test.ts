@@ -41,6 +41,7 @@ import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { binHome } from './bin-home.ts';
 import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
+import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 cleanupTmp();
@@ -969,6 +970,9 @@ describe('the Gemini adapter (fake binary)', () => {
       expect(sb.writeScope).toEqual({ dirs: [join(w.cwd, 'docs')], files: [join(w.cwd, 'README.md')] });
       // the allowed folder exists before the launch (every bind target must)
       expect(existsSync(join(w.cwd, 'docs'))).toBe(true);
+      // real bubblewrap (where it runs): in-scope writes succeed, the rest of the worktree and other folders fail
+      if (realBwrap)
+        expectScopedWrites(sb, { allowedFile: 'README.md', blockedFile: 'package.json', outside: binHome() });
       // a builder keeps today's launch: no write scope
       await w.start();
       expect((w.launches.at(-1) as HarnessLaunch).sandbox.writeScope).toBeUndefined();

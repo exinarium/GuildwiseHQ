@@ -44,6 +44,7 @@ import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { binHome } from './bin-home.ts';
 import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
+import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg } from './seal-helpers.ts';
 
 cleanupTmp();
@@ -1395,6 +1396,13 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     const sb = (r.launches.at(-1) as HarnessLaunch).sandbox;
     expect(sb.writeScope?.dirs).toHaveLength(1);
     expect(sb.writeScope?.dirs[0]).toMatch(/\/docs$/);
+    // real bubblewrap (where it runs): in-scope writes succeed, the rest of the worktree and other folders fail
+    if (realBwrap)
+      expectScopedWrites(sb, {
+        allowedFile: 'docs/other.md',
+        blockedFile: 'package.json',
+        outside: binHome(),
+      });
     const n = rig({ sandbox: 'native' });
     await expect(
       n.adapter.start(

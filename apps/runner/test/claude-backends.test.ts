@@ -259,6 +259,9 @@ describe('the environment of a backend session', () => {
     expect(backendOfModel('bedrock:us.anthropic.claude-opus-5-5')?.backend).toBe('bedrock');
     expect(backendOfModel('opus')).toBeNull();
     expect(backendRoleProblem({ roleKey: 'builder' })).toBeNull();
+    // path-limited edit is enforced by the runner's sandbox, never refused by the backend
+    expect(backendRoleProblem({ roleKey: 'architect' })).toBeNull();
+    expect(backendRoleProblem({ roleKey: 'writer' })).toBeNull();
     expect(backendRoleProblem({ roleKey: 'ceo' })).toMatch(/own Claude login/);
     expect(backendRoleProblem({ roleKey: 'x', isDevops: true })).not.toBeNull();
   });

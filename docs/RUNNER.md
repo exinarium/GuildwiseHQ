@@ -1994,7 +1994,7 @@ Gaps, said plainly: the Gemini login files must exist inside the box for the CLI
 | Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes |
 | Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes in the harness sandbox (Linux, WSL2: shell limited to `aom` by the box); no on macOS | yes (shell restricted to `aom`) | yes (same) |
 | Tester (browser) | yes | no | no | no |
-| Writer, architect (path-limited edit) | yes (Edit globs + end-of-shift guard; the runner's box for Claude Code is a follow-up) | yes in the harness sandbox (Linux, WSL2); no on macOS | yes (Linux, WSL2) | yes (Linux, WSL2) |
+| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2; direct, gateway incl. local models, Bedrock, Vertex); no on macOS | yes in the harness sandbox (Linux, WSL2); no on macOS | yes (Linux, WSL2) | yes (Linux, WSL2) |
 | DevOps, CEO | yes on subscription; **no** on Bedrock, Vertex or a gateway | no | no | no |
 
 **Verified against real binaries and what was only faked.** gemini 0.65.0 and opencode 1.19.4 were installed and run in the real sandbox against fake local model APIs (`gemini-real.test.ts`, `opencode-real.test.ts`, opt-in with `AOM_GEMINI_REAL_BIN` / `AOM_OPENCODE_REAL_BIN`): argv, event format, policy enforcement (denied commands, hidden login files, no network except the proxy, key not visible), session resume. Real Google and provider accounts, real quota messages and the Google login flow were **not** exercised (a faked login file and a faked API only); Bedrock and Vertex were not called.
@@ -2029,8 +2029,16 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   the runner decides at session start. Claude Code backends (Bedrock, Vertex, a gateway with any model, local ones included)
   never refused them.
 - **Second layer.** The end-of-shift guard (`outOfScope`) stays: the OS layer cannot see git's index (`git update-index`).
-- **Claude Code.** Claude Code sessions keep today's enforcement (Edit glob rules and the guard) until the claude process runs
-  in the runner's box (follow-up); on macOS the runner's sandbox is not available.
+- **Claude Code.** On Linux and WSL2 the whole claude process of an architect or writer card shift runs in the runner's box
+  with the write scope (`claude-scoped-box.ts`), Claude Code's own sandbox off (never nested), the Edit glob rules kept as
+  defence in depth. The login never enters the box: direct Anthropic goes through the model route (`/anthropic`, the
+  credential added outside), a gateway through a `/gateway` route (its token added outside; a workstation's local or LAN
+  endpoint is allowed as the upstream, an organization's must be public https), Bedrock and Vertex by their own hosts with the
+  credential removed from every command claude starts and the Vertex key file hidden from the shell. Inside the box `WebFetch`
+  reaches only the allowed hosts. On macOS the architect and the writer on Claude Code are refused with the guarantee-based
+  message (the runner's sandbox is Linux-only; owner decision on this card).
+- **Merges.** A merge that conflicts in files outside the scope cannot be resolved inside the box (the write fails); the guard
+  still rejects out-of-scope changes at the shift end. Aborting such a merge automatically is a follow-up.
 
 ### Provider keys: workstation and organization
 
