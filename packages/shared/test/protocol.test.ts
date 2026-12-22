@@ -317,6 +317,11 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   'vault.status': { ...env('vault.status'), vaultId: 'v1', lastPullAt: TS, lastPushAt: null, error: 'x' },
   'vault.conflict': { ...env('vault.conflict'), vaultId: 'v1', files: ['standing-orders.md'] },
   'devops.install.local': { ...env('devops.install.local'), on: true },
+  'workstation.override.local': {
+    ...env('workstation.override.local'),
+    override: { backend: 'gateway', model: 'qwen3-coder' },
+    requestId: 'req-1',
+  },
   'devops.state': { ...env('devops.state'), grants: [], boxes: [] },
   'safety.state': {
     ...env('safety.state'),
