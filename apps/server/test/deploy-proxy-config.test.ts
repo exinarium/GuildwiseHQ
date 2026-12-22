@@ -123,6 +123,8 @@ describe('deploy/Caddyfile log filter', () => {
       '/x?a=1&exp=FAKE',
       '/install/FAKEINSTALLTOKEN1/install.sh',
       '/x?pairing-code=FAKE',
+      '/x?%73ig=FAKE',
+      '/x?next=%2Fy%3Fexp%3DFAKE',
     ];
     for (const s of samples) {
       expect(redactUrl(s)).not.toContain('FAKE');
@@ -204,6 +206,34 @@ describe('deploy/Caddyfile log filter', () => {
     ['/install/aFAKEINSTALLTOKEN/x', '/install/[redacted]/x'],
     ['/install/FAKEINSTALLTOKEN1?token=FAKE2', '/install/[redacted]?token=[redacted]'],
     ['/install/app', '/install/[redacted]'],
+    // sig= and exp= with percent-encoded keys, values and separators
+    ['/x?%73ig=FAKESIG&%65xp=FAKEEXP', '/x?%73ig=[redacted]&%65xp=[redacted]'],
+    ['/x?s%69g=FAKESIG&e%78p=FAKEEXP', '/x?s%69g=[redacted]&e%78p=[redacted]'],
+    ['/x?si%67=FAKESIG&ex%70=FAKEEXP', '/x?si%67=[redacted]&ex%70=[redacted]'],
+    ['/x?%53%49%47=FAKESIG&%45%58%50=FAKEEXP', '/x?%53%49%47=[redacted]&%45%58%50=[redacted]'],
+    ['/x?sig=FAKE%2BSIG%3D%3D&exp=FAKE%31', '/x?sig=[redacted]&exp=[redacted]'],
+    ['/x?sig%3DFAKESIG', '/x?sig%3D[redacted]'],
+    ['/login?next=%2Fr%3Fsig%3DFAKESIG', '/login?next=%2Fr%3Fsig%3D[redacted]'],
+    [
+      '/login?next=%2Fapi%2Frender%2Fo.mp4%3Fattempt%3D1%26exp%3DFAKEEXP%26sig%3DFAKESIG&a=b',
+      '/login?next=%2Fapi%2Frender%2Fo.mp4%3Fattempt%3D1%26exp%3D[redacted]&a=b',
+    ],
+    [
+      '/login?next=%252Fr%253Fsig%253DFAKESIG%2526x%253D1&a=b',
+      '/login?next=%252Fr%253Fsig%253D[redacted]&a=b',
+    ],
+    ['/x?next=%2Fr%3F%2573ig%3DFAKESIG', '/x?next=%2Fr%3F%2573ig%3D[redacted]'],
+    ['/login?next=%2Fpair%3Fcode%3DFAKE', '/login?next=%2Fpair%3Fcode%3D[redacted]'],
+    ['/x?sig=A%26token%3DFAKE', '/x?sig=[redacted]'],
+    ['/x?token=FAKE%26sig%3DFAKE', '/x?token=[redacted]'],
+    ['/api/hooks/abc/FAKE%26sig%3DFAKE2', '/api/hooks/abc/[redacted]'],
+    // /install/app/<file>: the file name stays, secret query values go
+    ['/install/app/linux.sh?sig=FAKESIG&exp=FAKEEXP', '/install/app/linux.sh?sig=[redacted]&exp=[redacted]'],
+    [
+      '/install/app/Guildwise-Setup-2.0.0.exe?token=FAKE&v=2',
+      '/install/app/Guildwise-Setup-2.0.0.exe?token=[redacted]&v=2',
+    ],
+    ['/install/app/x.dmg?%73ig=FAKESIG', '/install/app/x.dmg?%73ig=[redacted]'],
     // unchanged in both
     ['/install/app/linux.sh', '/install/app/linux.sh'],
     ['/install/app/x?y=1', '/install/app/x?y=1'],
@@ -211,6 +241,13 @@ describe('deploy/Caddyfile log filter', () => {
     ['/assets/x.js?v=1&lang=en', '/assets/x.js?v=1&lang=en'],
     ['/projects?page=2&sort=name', '/projects?page=2&sort=name'],
     ['/x?expires=1&signal=2', '/x?expires=1&signal=2'],
+    ['/install/app/Guildwise-2.0.0.AppImage', '/install/app/Guildwise-2.0.0.AppImage'],
+    ['/install/app/x%20y.deb', '/install/app/x%20y.deb'],
+    ['/x?%65xpires=1&%73ignal=2', '/x?%65xpires=1&%73ignal=2'],
+    ['/x?a=%26design%3D1', '/x?a=%26design%3D1'],
+    ['/x?q=%3Fexpo%3D1', '/x?q=%3Fexpo%3D1'],
+    ['/x?q=100%25', '/x?q=100%25'],
+    ['/x?q=%2', '/x?q=%2'],
   ];
 
   it('gives exactly the redactUrl result for every case in the shared list', async () => {
