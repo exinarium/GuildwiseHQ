@@ -11,6 +11,7 @@ import { orgScope, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { decisionOfAction } from './decision-memory.ts';
 import { addMemoryIn, textHash } from './memory.ts';
 import { loadCeo } from './state.ts';
 
@@ -39,6 +40,8 @@ async function observe(
     source: 'owner_desk_answer' | 'owner_override' | 'owner_undo' | 'owner_training';
     sourceRef: string;
     kind: 'decision_pattern' | 'correction';
+    /** The decision memory the candidate is about (set only when a new candidate is created). */
+    about?: string | undefined;
   },
 ): Promise<void> {
   const hash = textHash(o.text);
@@ -81,6 +84,7 @@ async function observe(
       status: 'candidate',
       text: o.text,
       cls: o.cls,
+      ...(o.about ? { about: o.about } : {}),
       ...(userId ? { byUserId: userId } : {}),
     });
   });
@@ -175,7 +179,9 @@ async function bump(ctx: Ctx, orgId: string, memoryId: string, delta: number, re
 /** An undo of a CEO decision: a correction candidate, and the memories it cited lose confidence. */
 export async function onUndo(ctx: Ctx, orgId: string, userId: string, a: Row): Promise<void> {
   for (const id of citedMemories(a.evidence)) await bump(ctx, orgId, id, -0.2, 'the decision was undone');
+  const about = await decisionOfAction(ctx.pool, orgId, String(a.id));
   await observe(ctx, orgId, userId, {
+    ...(about ? { about: about.id as string } : {}),
     cls: a.class,
     scope: `${a.subject_kind}:${a.class}`,
     text: `Correction: the owner undid "${label(a.class)}" on "${String(a.subject_label).slice(0, 120)}". The CEO's reason was: ${String(a.reason).slice(0, 200)}`,

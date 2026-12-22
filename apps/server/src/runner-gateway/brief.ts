@@ -292,6 +292,43 @@ export function capThread<T extends { body?: unknown }>(oldestFirst: T[], full =
   return out;
 }
 
+/** The label of an untrusted block for card text written through an API key. */
+export const apiKeyLabel = (name: unknown): string =>
+  typeof name === 'string' && name.trim() ? `API key "${name.trim().slice(0, 100)}"` : 'API key';
+
+/**
+ * The outside mark of a card (webhook payload or API key text): which fields and whether the title, with the label its
+ * untrusted block gets. Undefined: the card has no outside text of this kind.
+ */
+export async function cardUntrustedOf(
+  ctx: Ctx,
+  cardId: string,
+  orgId: string,
+): Promise<{ source: string; fields: string[]; title: boolean; label: string } | undefined> {
+  const r = await one(
+    ctx.pool,
+    `SELECT u.source, u.fields, u.title, k.name AS key_name FROM card_untrusted u
+       LEFT JOIN org_api_keys k ON k.id = u.key_id WHERE u.card_id=$1 AND u.org_id=$2`,
+    [cardId, orgId],
+  );
+  if (!r) return undefined;
+  const source = String(r.source);
+  return {
+    source,
+    fields: (r.fields ?? []) as string[],
+    title: Boolean(r.title),
+    label: source === 'api_key' ? apiKeyLabel(r.key_name) : 'Webhook',
+  };
+}
+
+/** The untrusted label of a thread message whose text came from outside, or null when it did not. */
+export function outsideLabelOf(data: unknown): string | null {
+  const d = data as { source?: unknown; outside?: { source?: unknown } } | null | undefined;
+  if (d?.source === 'email') return 'E-mail reply';
+  if (d?.outside?.source === 'api_key') return 'API key comment';
+  return null;
+}
+
 /** Brief for one card shift: what the agent sees (docs/ARCHITECTURE.md section 11.2, ShiftBrief). */
 export async function buildBrief(
   ctx: Ctx,
@@ -344,13 +381,8 @@ export async function buildBrief(
        FROM mail_threads t WHERE t.card_id=$1 AND t.org_id=$2`,
     [card.id, card.org_id],
   );
-  // A card made from an incoming webhook (#14): same treatment, from the payload.
-  const hookLink = mailLink
-    ? undefined
-    : await one(ctx.pool, 'SELECT fields, title FROM card_untrusted WHERE card_id=$1 AND org_id=$2', [
-        card.id,
-        card.org_id,
-      ]);
+  // A card made from an incoming webhook (#14), or written through an API key: same treatment.
+  const hookLink = mailLink ? undefined : await cardUntrustedOf(ctx, card.id, card.org_id);
   const extension = ext?.extensions as
     | { instructions?: string; skills?: string[]; standingOrders?: string[] }
     | undefined;
@@ -409,7 +441,8 @@ export async function buildBrief(
         ? {
             untrusted: {
               source: 'email' as const,
-              kind: 'webhook' as const,
+              // An API key's text has no kind of its own (an older runner would refuse it): it carries a label.
+              ...(hookLink.source === 'api_key' ? { label: hookLink.label } : { kind: 'webhook' as const }),
               fields: (hookLink.fields ?? []) as string[],
               title: Boolean(hookLink.title),
             },
@@ -480,10 +513,12 @@ export async function buildBrief(
       await lastTestRework(ctx.pool, card.id),
     ),
     thread: capThread(thread.reverse(), opts.fullThread).map((m) => {
-      // Replies that came in by e-mail are outside text: their name is not the sender's to choose either.
-      const outside = m.data?.source === 'email';
+      // Replies that came in by e-mail are outside text: their name is not the sender's to choose either. A key's
+      // comment is outside text too; its author is the key's operator, named by the owner.
+      const label = outsideLabelOf(m.data);
+      const outside = label !== null;
       return {
-        authorName: outside ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
+        authorName: m.data?.source === 'email' ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
         kind: m.kind,
         body: m.body,
         at: iso(m.created_at) as string,
@@ -1227,15 +1262,10 @@ export async function devopsCardBrief(
     'SELECT untrusted_fields, untrusted_title FROM mail_threads WHERE card_id=$1 AND org_id=$2',
     [card.id, orgId],
   );
-  const hook = mail
-    ? undefined
-    : await one(ctx.pool, 'SELECT fields, title FROM card_untrusted WHERE card_id=$1 AND org_id=$2', [
-        card.id,
-        orgId,
-      ]);
+  const hook = mail ? undefined : await cardUntrustedOf(ctx, card.id, orgId);
   const outsideFields = (mail ? mail.untrusted_fields : hook?.fields) ?? [];
   const outsideTitle = Boolean(mail ? mail.untrusted_title : hook?.title);
-  const what = mail ? 'E-mail' : 'Webhook';
+  const what = mail ? 'E-mail' : (hook?.label ?? 'Webhook');
   const fields = { ...((card.fields ?? {}) as Record<string, unknown>) };
   for (const key of outsideFields as string[]) {
     const v = fields[key];
@@ -1259,7 +1289,7 @@ export async function devopsCardBrief(
     comments: comments.reverse().map((m) => ({
       authorName: m.user_name ?? m.agent_name ?? 'system',
       kind: m.kind,
-      body: m.data?.source === 'email' ? renderUntrusted('E-mail reply', m.body) : m.body,
+      body: outsideLabelOf(m.data) ? renderUntrusted(outsideLabelOf(m.data) as string, m.body) : m.body,
       at: iso(m.created_at) as string,
     })),
   };

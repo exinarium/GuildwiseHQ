@@ -387,7 +387,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   const mail = card.untrusted;
   const outside = new Set(mail?.fields ?? []);
   const from = mail?.from ? ` from ${mail.from}` : '';
-  const what = mail?.kind === 'webhook' ? 'Webhook' : 'E-mail';
+  const what = mail?.label ?? (mail?.kind === 'webhook' ? 'Webhook' : 'E-mail');
   /**
    * A text field that came from an outside e-mail goes inside the untrusted block; every other field was written by
    * people or agents of the organisation and goes inside an ORG TEXT block (1.10.0, R18-T).

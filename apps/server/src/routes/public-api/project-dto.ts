@@ -1,22 +1,107 @@
-import type { BacklogItemDto, BoardCard, CeoActionDto, DeskItemDto, NeverReason } from '@aom/shared';
+import type {
+  BacklogItemDto,
+  BoardCard,
+  CeoActionDto,
+  DeskItemDto,
+  NeverReason,
+  ThreadMessageDto,
+} from '@aom/shared';
 import {
   NEVER_REASON_TEXT,
+  NOT_PUBLIC_FIELDS,
   PUBLIC_BODY_MAX,
   type PublicBacklogItem,
+  type PublicCard,
   type PublicCardSummary,
+  type PublicCardThreadMessage,
   type PublicDecision,
   type PublicDeployRun,
   type PublicDeskItem,
   type PublicProjectSummary,
 } from '@aom/shared';
-import type { Row } from '../../db/sql.ts';
+import type { Ctx } from '../../context.ts';
+import { one, type Row } from '../../db/sql.ts';
 import { toRunDto } from '../../delivery/queries.ts';
-import type { getCardDetail } from '../../queries/cards.ts';
+import { getCardDetail } from '../../queries/cards.ts';
 
 /** Projections of the web DTOs into the public ones: explicit picks, so an internal field never leaks into v1. */
 
 export const cut = (s: string, max: number): { text: string; cut: boolean } =>
   s.length > max ? { text: s.slice(0, max), cut: true } : { text: s, cut: false };
+
+/** One card as the key's operator sees it (`GET /api/v1/cards/{card}` and the card writes). */
+export async function toPublicCard(ctx: Ctx, operatorUserId: string, cardId: string): Promise<PublicCard> {
+  const detail = await getCardDetail(ctx, operatorUserId, cardId);
+  const c = detail.card;
+  const f = (c.fields ?? {}) as Record<string, unknown>;
+  const str = (k: string): string | null => (typeof f[k] === 'string' ? (f[k] as string) : null);
+  const row = await one(
+    ctx.pool,
+    `SELECT c.finalize_result, u.fields AS untrusted_fields, u.title AS untrusted_title
+       FROM cards c LEFT JOIN card_untrusted u ON u.card_id = c.id WHERE c.id=$1`,
+    [cardId],
+  );
+  const prUrl = (row?.finalize_result as { prUrl?: unknown } | null)?.prUrl;
+  return {
+    id: c.id,
+    ref: c.ref,
+    title: c.title,
+    status: c.status,
+    stage: c.stage,
+    priority: c.priority,
+    repoId: c.repoId,
+    assignee: c.claimedByAgentId ? { agentId: c.claimedByAgentId, name: c.claimedByAgentName ?? '' } : null,
+    blocked: c.status === 'blocked',
+    updatedAt: c.updatedAt,
+    description: str('context'),
+    requirements: str('requirements'),
+    acceptanceCriteria: Array.isArray(f.acceptanceCriteria) ? (f.acceptanceCriteria as string[]) : [],
+    affectedAreas: str('affectedAreas'),
+    constraints: str('constraints'),
+    testPlan: str('testPlan'),
+    type: c.cardType,
+    riskTier: c.riskTier,
+    completionAction: c.completionAction,
+    groupId: c.lean?.groupId ?? null,
+    dependencies: c.dependencies.map((d) => ({
+      cardId: d.cardId,
+      ref: d.ref,
+      title: d.title,
+      status: d.status,
+    })),
+    blockers: detail.blockers?.map((b) => ({ deskItemId: b.deskItemId, title: b.title })) ?? [],
+    branch: c.branchName,
+    pullRequestUrl: typeof prUrl === 'string' ? prUrl : null,
+    createdBy: c.ownerUserId,
+    createdAt: c.createdAt,
+    outsideContent: {
+      fields: ((row?.untrusted_fields as string[] | null | undefined) ?? []).length > 0,
+      title: row?.untrusted_title === true,
+    },
+    fields: Object.fromEntries(Object.entries(f).filter(([k]) => !NOT_PUBLIC_FIELDS.has(k))),
+    docsNeeded: c.docsNeeded === true,
+    designNeeded: c.designNeeded === true,
+    investigationOnly: c.investigationOnly === true,
+    mergeMainFirst: c.mergeMainFirst ?? null,
+    integrationTests: typeof f.integrationTests === 'boolean' ? f.integrationTests : null,
+  };
+}
+
+/** One thread message of a card; `outside` when a key's operator wrote it or it is marked as outside text. */
+export function toPublicCardMessage(m: ThreadMessageDto, byOperator: boolean): PublicCardThreadMessage {
+  const b = cut(m.body, PUBLIC_BODY_MAX);
+  const data = (m.data ?? null) as { untrusted?: unknown; outside?: { source?: unknown } } | null;
+  return {
+    id: m.id,
+    kind: m.kind,
+    authorKind: m.authorKind,
+    authorName: m.authorName ?? null,
+    body: b.text,
+    createdAt: m.createdAt,
+    outside: byOperator || data?.untrusted === true || data?.outside?.source === 'api_key',
+    ...(b.cut ? { truncated: true as const, bodyLength: m.body.length } : {}),
+  };
+}
 
 export function toProjectSummary(
   p: { id: string; key: string; name: string; status: string; workingBranch: string | null },

@@ -9,6 +9,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { undoCeoAction } from './commands.ts';
+import { decisionOfAction } from './decision-memory.ts';
 import { citedBy } from './decisions.ts';
 import { makeEnv, ownerPrincipal, runAction } from './engine.ts';
 import { addMemoryIn, editMemoryTextIn } from './memory.ts';
@@ -91,7 +92,10 @@ export async function recordCorrection(
   const outcome = await withAppendTx(ctx.pool, async (tx: Tx) => {
     let memoryId: string | undefined;
     if (req.makeRule) {
+      // The correction is stored next to the decision it is about (Ada's own decision memory of that action).
+      const about = req.actionId ? await decisionOfAction(tx, orgId, req.actionId) : undefined;
       memoryId = await addMemoryIn(ctx, tx, {
+        ...(about ? { about: about.id as string } : {}),
         orgId,
         kind: 'correction',
         scope: subject.cls

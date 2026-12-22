@@ -395,8 +395,10 @@ export const ceoProjectors: Record<string, Projector> = {
     const p = ev<'CeoMemoryAdded'>(e).payload;
     await exec(
       tx,
-      `INSERT INTO ceo_memories (id, org_id, kind, scope, source, source_ref, confidence, status, class, text_hash, created_at, last_confirmed_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,CASE WHEN $8::text='active' THEN $11::timestamptz ELSE NULL END)
+      `INSERT INTO ceo_memories (id, org_id, kind, scope, source, source_ref, confidence, status, class, text_hash, created_at, last_confirmed_at,
+                                 action_id, subject_kind, subject_id, situation, refs, involvement_level, about_memory_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,CASE WHEN $8::text='active' THEN $11::timestamptz ELSE NULL END,
+               $12,$13,$14,$15,$16::text[],$17,$18)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.memoryId,
@@ -410,6 +412,13 @@ export const ceoProjectors: Record<string, Projector> = {
         p.class ?? null,
         p.textHash,
         e.createdAt,
+        p.decision?.actionId ?? null,
+        p.decision?.subjectKind ?? null,
+        p.decision?.subjectId ?? null,
+        p.decision?.situation ?? null,
+        p.decision?.refs ?? [],
+        p.decision?.level ?? null,
+        p.about ?? null,
       ],
     );
   },

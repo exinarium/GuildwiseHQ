@@ -12,7 +12,6 @@ import { requireStepUp } from '../auth/step-up.ts';
 import {
   addBacklogItemAsKey,
   answerDeskAsKey,
-  commentAsKey,
   dismissDeskAsKey,
   resolveDeskAsKey,
 } from '../commands/org-key-actions.ts';
@@ -31,6 +30,7 @@ import { readCardRoutes } from './public-api/read-cards.ts';
 import { readDeliveryRoutes } from './public-api/read-delivery.ts';
 import { readDeskRoutes } from './public-api/read-desk.ts';
 import { readProjectRoutes } from './public-api/read-projects.ts';
+import { writeCardRoutes } from './public-api/write-cards.ts';
 import { eventRoutes } from './public-api-events.ts';
 import { typed } from './util.ts';
 
@@ -91,6 +91,7 @@ export function publicApiRoutes(ctx: Ctx) {
     await fastify.register(readBacklogRoutes(ctx));
     await fastify.register(readDeliveryRoutes(ctx));
     await fastify.register(readAdaRoutes(ctx));
+    await fastify.register(writeCardRoutes(ctx));
 
     app.get('/api/v1/me', async (req, reply) => {
       const key = await authenticateOrgKey(ctx, req, reply, {
@@ -118,24 +119,8 @@ export function publicApiRoutes(ctx: Ctx) {
       };
     });
 
-    const CardParams = z.object({ card: z.string().min(1).max(100) });
     const ItemParams = z.object({ itemId: z.string().uuid() });
     const ProjectParams = z.object({ projectId: z.string().uuid() });
-
-    app.post(
-      '/api/v1/cards/:card/comments',
-      { schema: { params: CardParams, body: z.object({ body: z.string().min(1).max(20000) }).strict() } },
-      async (req, reply) => {
-        const key = await authenticateOrgKey(ctx, req, reply, {
-          operation: 'card.comment',
-          scope: 'cards:comment',
-          rateClass: 'write',
-        });
-        const out = await commentAsKey(ctx, key, req.params.card, req.body.body);
-        reply.code(201);
-        return { id: out.messageId, cardId: out.cardId };
-      },
-    );
 
     app.post(
       '/api/v1/projects/:projectId/backlog',

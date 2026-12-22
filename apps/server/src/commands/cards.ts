@@ -188,6 +188,29 @@ export interface CardActing {
   actor?: AppendInput['actor'];
   /** The card that causes this one (a sub-workflow child): `parent_card_id`. */
   parentCardId?: string;
+  /** The text came from outside (an API key): the written fields are marked in `card_untrusted` in the same transaction. */
+  outside?: OutsideMark;
+}
+
+/** Which card text an outside writer set. A mark is only ever widened, never removed. */
+export interface OutsideMark {
+  source: 'api_key';
+  keyId: string;
+  fields: string[];
+  title: boolean;
+}
+
+async function markOutside(tx: Tx, orgId: string, cardId: string, m: OutsideMark): Promise<void> {
+  if (m.fields.length === 0 && !m.title) return;
+  await tx.query(
+    `INSERT INTO card_untrusted (card_id, org_id, source, key_id, fields, title, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, now())
+     ON CONFLICT (card_id) DO UPDATE SET
+       fields = ARRAY(SELECT DISTINCT unnest(card_untrusted.fields || EXCLUDED.fields) ORDER BY 1),
+       title = card_untrusted.title OR EXCLUDED.title,
+       key_id = COALESCE(card_untrusted.key_id, EXCLUDED.key_id)`,
+    [cardId, orgId, m.source, m.keyId, m.fields, m.title],
+  );
 }
 
 /**
@@ -228,9 +251,10 @@ export async function createCard(
   ctx: Ctx,
   user: AuthSession['user'],
   req: CreateCardRequest,
+  acting: CardActing = {},
 ): Promise<{ cardId: string; missing?: string[]; scoping?: { queued: boolean; text: string } }> {
   return withAppendTx(ctx.pool, async (tx) => {
-    const created = await createCardIn(ctx, tx, user, req);
+    const created = await createCardIn(ctx, tx, user, req, acting);
     // "Not sure which repository": the card has none and the project has several; the BA finds out (a `spec_card` task).
     if (req.findRepo && req.specify && created.missing?.includes('repoId')) {
       const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [created.cardId])) as Row;
@@ -367,6 +391,7 @@ export async function createCardIn(
     }
   }
   await ctx.store.append(events, { tx });
+  if (acting.outside) await markOutside(tx, project.org_id, cardId, acting.outside);
   return { cardId, ref: cardRef(project.key, number), missing };
 }
 
@@ -473,6 +498,7 @@ export async function patchCard(
   user: AuthSession['user'],
   idOrRef: string,
   patch: PatchCardRequest,
+  acting: CardActing = {},
 ): Promise<string> {
   return withAppendTx(ctx.pool, async (tx) => {
     const card = await loadManageable(tx, user, idOrRef);
@@ -480,7 +506,7 @@ export async function patchCard(
       throw unprocessable('reason_required', 'a reason is required to override the risk tier');
     const refusal = editRefusal(card, patch);
     if (refusal) throw conflict(refusal.code, refusal.message);
-    return patchCardIn(ctx, tx, user, idOrRef, patch);
+    return patchCardIn(ctx, tx, user, idOrRef, patch, acting);
   });
 }
 
@@ -584,6 +610,19 @@ export async function patchCardIn(
     ],
     { tx },
   );
+  if (acting.outside) {
+    // Only what actually changed is outside text now: a field sent with its current value stays as it was.
+    const before = (card.fields ?? {}) as Record<string, unknown>;
+    const after = (changes.fields ?? {}) as Record<string, unknown>;
+    const fields = changes.fields
+      ? acting.outside.fields.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
+      : [];
+    await markOutside(tx, card.org_id, card.id, {
+      ...acting.outside,
+      fields,
+      title: acting.outside.title && changes.title !== undefined,
+    });
+  }
   return card.id as string;
 }
 
@@ -635,10 +674,16 @@ export async function specifyCardIn(
   return card.id as string;
 }
 
-export async function commentOnCard(ctx: Ctx, user: AuthSession['user'], idOrRef: string, body: string) {
+export async function commentOnCard(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  idOrRef: string,
+  body: string,
+  data: Record<string, unknown> = {},
+) {
   return withAppendTx(ctx.pool, async (tx) => {
     const { card } = await loadVisibleCard(tx, user.id, idOrRef);
-    const msg = cardMessage(card, { kind: 'user', userId: user.id }, 'comment', body);
+    const msg = cardMessage(card, { kind: 'user', userId: user.id }, 'comment', body, data);
     await ctx.store.append([msg], { tx });
     return { cardId: card.id as string, messageId: (msg.event.payload as { messageId: string }).messageId };
   });

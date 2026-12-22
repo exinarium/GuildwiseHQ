@@ -1,5 +1,5 @@
 import { ADA_AUTHORITY_FIELDS } from './ada.ts';
-import type { NeverByKeyCode } from './never-list.ts';
+import { CARD_GOVERNANCE_FIELDS, type NeverByKeyCode } from './never-list.ts';
 import type { ApiScope } from './scopes.ts';
 
 /**
@@ -62,6 +62,40 @@ export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>>
   'cards.list': read('cards.list', '/api/v1/projects/{projectId}/cards', 'board:read'),
   'cards.get': read('cards.get', '/api/v1/cards/{card}', 'board:read'),
   'cards.thread': read('cards.thread', '/api/v1/cards/{card}/thread', 'board:read'),
+  'cards.create': {
+    id: 'cards.create',
+    method: 'POST',
+    path: '/api/v1/cards',
+    scope: 'cards:write',
+    rateClass: 'write',
+    action: 'cards.create',
+    never: {
+      forbiddenFields: CARD_GOVERNANCE_FIELDS,
+      targetCodes: ['card_governance'],
+      where: 'in Guildwise',
+    },
+  },
+  'cards.update': {
+    id: 'cards.update',
+    method: 'PATCH',
+    path: '/api/v1/cards/{card}',
+    scope: 'cards:write',
+    rateClass: 'write',
+    action: 'cards.update',
+    never: {
+      forbiddenFields: CARD_GOVERNANCE_FIELDS,
+      targetCodes: ['card_governance'],
+      where: 'in Guildwise',
+    },
+  },
+  'cards.comment': {
+    id: 'cards.comment',
+    method: 'POST',
+    path: '/api/v1/cards/{card}/comments',
+    scope: 'cards:comment',
+    rateClass: 'write',
+    action: 'cards.comment',
+  },
   'cards.handoffs': read('cards.handoffs', '/api/v1/cards/{card}/handoffs', 'board:read'),
   'cards.diff': read('cards.diff', '/api/v1/cards/{card}/diff', 'board:read'),
   'desk.list': read('desk.list', '/api/v1/desk', 'desk:read'),
