@@ -339,7 +339,14 @@ import {
 import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
-import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import {
+  recoverActiveClones,
+  rekeyWorktreeRecords,
+  seedOnce,
+  setTipStore,
+  TipStore,
+  tipStore,
+} from './git/pushable-tips.ts';
 import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
@@ -2428,6 +2435,8 @@ export class Runner {
         await recoverActiveClones(store, (m) => this.log.warn(m)).catch((err) =>
           this.log.warn(`push records: recovery failed: ${String(err)}`),
         );
+        // GWP-498: records an earlier version keyed by a worktree path of a clone without an origin move to the clone
+        await rekeyWorktreeRecords(store, (m) => this.log.info(m));
         await seedOnce(
           store,
           this.catalog.map((r) => r.localPath),
