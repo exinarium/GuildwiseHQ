@@ -23,6 +23,8 @@ const OLD_PATH_WRITES: Record<string, { ok: boolean; needsHarness?: boolean }> =
 };
 function oldRefused(runtime: string, role: RoleForRuntimeCheck, env: RuntimeEnvironment): boolean {
   if (!CLI_HARNESS_RUNTIMES.includes(runtime)) return false;
+  // DevOps runs in the runner's safety box on opencode (GWP-443)
+  if ((role.isDevops || role.roleKey === 'devops') && runtime === 'opencode') return false;
   if (role.isDevops || ['devops', 'ceo'].includes(role.roleKey)) return true;
   const p = role.permissions;
   if (!p.allowedTools.includes('shell') && runtime === 'codex' && env.harness === false) return true;
@@ -67,9 +69,10 @@ describe('role guarantees: the tester on every runtime', () => {
   it('accepts the tester on a gateway, Bedrock or Vertex model; DevOps and the CEO stay refused', () => {
     for (const m of ['gateway:qwen3-coder', 'bedrock:us.anthropic.claude', 'vertex:claude-x@1']) {
       expect(claudeBackendRoleProblem(m, { roleKey: 'tester' })).toBeNull();
-      expect(claudeBackendRoleProblem(m, { roleKey: 'devops', isDevops: true })).toContain(
-        ROLE_GUARANTEE_TEXT.own_guard,
-      );
+      // DevOps runs in the runner's box on a gateway; Bedrock and Vertex are refused, naming the three guarantees
+      const devops = claudeBackendRoleProblem(m, { roleKey: 'devops', isDevops: true });
+      if (m.startsWith('gateway:')) expect(devops).toBeNull();
+      else expect(devops).toContain('approval ceiling, worktree protection, grant folders');
       expect(claudeBackendRoleProblem(m, { roleKey: 'ceo' })).toContain(ROLE_GUARANTEE_TEXT.own_guard);
     }
     expect(claudeBackendRoleProblem('sonnet', { roleKey: 'ceo' })).toBeNull();
@@ -106,8 +109,10 @@ describe('role guarantees: refusals name the guarantee', () => {
       const r = runtimeRoleRefusal(runtime, role, env);
       expect(r?.guarantee).toBe(guarantee);
       expect(runtimeRoleProblem(runtime, role, env)).toBe(r?.message);
-      expect(r?.message).not.toMatch(/Claude Code/);
-      if (guarantee !== 'path_scoped_writes' || role.permissions.writableGlobs?.length === 0)
+      const devops = role.roleKey === 'devops';
+      if (!devops) expect(r?.message).not.toMatch(/Claude Code/);
+      if (devops) expect(r?.message).toContain('approval ceiling, worktree protection, grant folders');
+      else if (guarantee !== 'path_scoped_writes' || role.permissions.writableGlobs?.length === 0)
         expect(r?.message).toContain(ROLE_GUARANTEE_TEXT[guarantee as keyof typeof ROLE_GUARANTEE_TEXT]);
       else expect(r?.message).toMatch(/^path-limited edit cannot be enforced/);
     });
