@@ -414,7 +414,7 @@ Each needs an owner decision first.
 | `docs/guide/guide.html:901` | the same sentence | the same change (the HTML guide mirrors the user guide) |
 | `docs/USER-GUIDE.md:2197` | the CEO chat chip lists direct models as "Conversation only" | the CEO acts on direct models through its typed tools (GWP-444) |
 | `docs/USER-GUIDE.md:2205` | Bedrock/Vertex/gateway: "except the DevOps engineer and the CEO, which need your own Claude login" | remove the exception (GWP-443, GWP-444); keep the gateway caution |
-| `docs/USER-GUIDE.md:2207` | Gemini CLI and opencode "cannot take testers (browser), writers and architects (limited paths), DevOps or the CEO" | the matrix of section 5, with the Linux-only note |
+| `docs/USER-GUIDE.md:2206` | Gemini CLI and opencode "cannot take testers (browser), writers and architects (limited paths), DevOps or the CEO" | the matrix of section 5, with the Linux-only note |
 | `docs/USER-GUIDE.md:1707` | CEO full power "is a real Claude Code session" | still true; add that on other runtimes owner turns run restricted |
 | `docs/guide/guide.html:902, 905` | mirrors of 2197 and 2205 | as above |
 | `docs/RUNNER.md:1876, 1881, 1896` | Codex parity rows and "Restrictions chosen ... the role stays on Claude Code" | per GWP-441 to GWP-444 |
