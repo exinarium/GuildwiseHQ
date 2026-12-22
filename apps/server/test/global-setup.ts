@@ -4,11 +4,14 @@ import { join } from 'node:path';
 import { migrate } from '../src/db/migrate.ts';
 import {
   createRunDatabase,
+  dropMarkedDatabases,
   dropRunDatabase,
   quoteIdent,
   STALE_MS,
   sweepStaleRunDatabases,
+  sweepStaleWorkerDatabases,
   withAdmin,
+  workerPattern,
 } from './helpers/run-database.ts';
 
 const ROOT_PREFIX = 'aom-vt-server-';
@@ -65,6 +68,38 @@ async function ensureDatabase(url: string, name: string, perRun: boolean): Promi
   });
 }
 
+/**
+ * The run database is the template the workers clone theirs from (test/worker-database.ts). Before the workers start: drop
+ * this base's worker databases left by a killed run (any age: only one run per base at a time), and those of other bases
+ * that are marked, older than WORKER_STALE_MS and have nobody connected.
+ */
+async function prepareWorkerDatabases(url: string, base: string): Promise<void> {
+  const { dropped, swept } = await withAdmin(url, async (c) => ({
+    dropped: await dropMarkedDatabases(c, workerPattern(base)),
+    swept: await sweepStaleWorkerDatabases(c, {
+      pattern: /^aom_test(_[a-z0-9]+)?_w\d{1,3}$/,
+      keepPrefix: `${base}_w`,
+    }),
+  }));
+  if (dropped.length) log(`dropped worker databases left by an earlier run: ${dropped.join(', ')}`);
+  if (swept.length) log(`dropped stale worker databases of other runs: ${swept.join(', ')}`);
+  const workers = process.env.AOM_TEST_WORKERS?.trim() || 'default';
+  log(`test databases: template ${base}, one per worker ${base}_w1..w<N> (AOM_TEST_WORKERS=${workers})`);
+}
+
+async function dropWorkerDatabases(url: string, base: string): Promise<void> {
+  try {
+    const dropped = await withAdmin(url, (c) => dropMarkedDatabases(c, workerPattern(base)));
+    log(`dropped worker databases: ${dropped.join(', ') || 'none'}`);
+  } catch {
+    /* the next run on this base, or the stale sweep, removes them */
+  }
+}
+
+const log = (line: string): void => {
+  process.stdout.write(`${line}\n`);
+};
+
 export default async function setup() {
   const url = process.env.DATABASE_URL ?? '';
   const m = /\/(aom_test(?:_[a-z0-9]+)?)$/.exec(url);
@@ -77,6 +112,7 @@ export default async function setup() {
     ? await ensureDatabase(url, dbName, true)
     : await ensureDatabase(url, dbName, false).catch(() => false);
   await migrate(url);
+  await prepareWorkerDatabases(url, dbName);
 
   // One temp root per run: the test workers (forked after this) inherit TMPDIR, so every tmpdir() dir a test makes lands
   // here and goes at the end of the run, also when tests fail or the run is interrupted. AOM_AGENT_TMP_ROOT does the same
@@ -92,7 +128,8 @@ export default async function setup() {
   return async () => {
     process.off('exit', onExit);
     removeTree(root);
-    // A killed run (SIGTERM, a timeout) skips this: its marked database goes with a later run's stale sweep.
+    // A killed run (SIGTERM, a timeout) skips this: its marked databases go with a later run's sweep.
+    await dropWorkerDatabases(url, dbName);
     if (created) await dropRunDatabase(url, dbName);
     for (const k of VARS) {
       if (saved[k] === undefined) delete process.env[k];
