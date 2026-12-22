@@ -124,6 +124,41 @@ const involvementLabel = (k: string): string =>
 const POLICY_DELEGATION_RISK =
   'Delegating an owner-reserved matter lets the CEO decide it without asking you.';
 
+/** The one place a new CEO policy version is appended (audit, versioning and history stay on one path). */
+export async function appendPolicyVersion(
+  ctx: Ctx,
+  tx: Tx,
+  orgId: string,
+  previousVersion: number,
+  next: CeoPolicy,
+  by: string,
+  opts: { note?: string; confirmedDelegation?: CeoPolicy['delegated']; confirmedInvolvement?: string[] } = {},
+): Promise<void> {
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.ceo(orgId),
+        event: {
+          type: 'CeoPolicyChanged',
+          payload: {
+            orgId,
+            version: next.version,
+            previousVersion,
+            policy: next,
+            by,
+            ...(opts.note ? { note: opts.note } : {}),
+            ...(opts.confirmedDelegation?.length ? { confirmedDelegation: opts.confirmedDelegation } : {}),
+            ...(opts.confirmedInvolvement?.length ? { confirmedInvolvement: opts.confirmedInvolvement } : {}),
+          },
+        },
+        actor: userActor(by),
+        scope: orgScope(orgId),
+      },
+    ],
+    { tx },
+  );
+}
+
 /** The owner saves the policy: a new version, validated; delegations need the explicit confirmation. */
 export async function updateCeoPolicy(
   ctx: Ctx,
@@ -160,29 +195,11 @@ export async function updateCeoPolicy(
         'delegation_unconfirmed',
         `${POLICY_DELEGATION_RISK} Confirm to delegate: ${added.join(', ')}.`,
       );
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.ceo(orgId),
-          event: {
-            type: 'CeoPolicyChanged',
-            payload: {
-              orgId,
-              version: next.version,
-              previousVersion: ceo.policyVersion,
-              policy: next,
-              by: user.id,
-              ...(opts.note ? { note: opts.note } : {}),
-              ...(added.length ? { confirmedDelegation: added } : {}),
-              ...(loosened.length ? { confirmedInvolvement: loosened } : {}),
-            },
-          },
-          actor: userActor(user.id),
-          scope: orgScope(orgId),
-        },
-      ],
-      { tx },
-    );
+    await appendPolicyVersion(ctx, tx, orgId, ceo.policyVersion, next, user.id, {
+      note: opts.note,
+      confirmedDelegation: added,
+      confirmedInvolvement: loosened,
+    });
     return next;
   });
 }

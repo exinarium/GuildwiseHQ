@@ -91,6 +91,7 @@ import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { SettingsTools } from './pages/SettingsTools.tsx';
 import { SetupHub } from './pages/SetupHub.tsx';
+import { SetupInvolvement } from './pages/SetupInvolvement.tsx';
 import { StartDevices } from './pages/StartDevices.tsx';
 import { Devices } from './pages/settings/Devices.tsx';
 import { SettingsComputers } from './pages/settings/SettingsComputers.tsx';
@@ -276,6 +277,7 @@ export const routes = [
     errorElement: <RouteError />,
     children: [
       { path: '/start', element: <SetupHub /> },
+      { path: '/start/involvement', element: <SetupInvolvement /> },
       { path: '/copy-access', element: <CopyAccess /> },
     ],
   },

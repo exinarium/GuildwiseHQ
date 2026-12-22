@@ -357,3 +357,34 @@ describe('setup hub helpers', () => {
     expect(gitBrief(null)).toEqual([]);
   });
 });
+
+describe('the involvement step', () => {
+  const ids = (h: ReturnType<typeof buildSetupHub>) => h.steps.map((x) => x.id);
+  it('is left out when the facts carry no involvement (non-owners)', () => {
+    expect(ids(buildSetupHub(facts(), viewer))).not.toContain('involvement');
+  });
+  it('is an optional todo while nobody has chosen, placed after project and before devices', () => {
+    const hub = buildSetupHub(facts({ involvement: { level: 'check_ins', chosen: false } }), viewer);
+    expect(ids(hub)).toEqual(['computer', 'ai', 'code', 'project', 'involvement', 'devices']);
+    expect(step(hub, 'involvement')).toMatchObject({
+      optional: true,
+      state: 'todo',
+      link: '/start/involvement',
+    });
+    expect(hub.requiredCount).toBe(4);
+    expect(SetupHubSchema.parse(hub)).toEqual(hub);
+  });
+  it('is done with the level once chosen, and resumeAt moves on to devices', () => {
+    const done = {
+      computers: [computer()],
+      project: { name: 'P', key: 'P' },
+      involvement: { level: 'hands_off' as const, chosen: true },
+    };
+    const hub = buildSetupHub(facts(done), viewer);
+    expect(step(hub, 'involvement')).toMatchObject({
+      state: 'done',
+      values: { involvementLevel: 'hands_off' },
+    });
+    expect(hub.steps.find((x) => x.optional && x.state !== 'done')?.id).toBe('devices');
+  });
+});

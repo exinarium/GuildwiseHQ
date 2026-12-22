@@ -1,6 +1,7 @@
 export * from './diagnostics.ts';
 export * from './involvement.ts';
 export * from './involvement-schema.ts';
+export * from './involvement-words.ts';
 export * from './ipc.ts';
 export * from './policy.ts';
 export * from './review.ts';

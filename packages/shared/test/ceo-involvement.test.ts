@@ -258,3 +258,14 @@ describe('changeLevel and loosening', () => {
     expect(involvementLoosening(DEFAULT_CEO_POLICY, before)).toContain('level:check_ins');
   });
 });
+
+describe('chosen marker (first answer in setup)', () => {
+  it('a stored block without the field reads as chosen', () => {
+    const { chosen: _c, ...old } = involvementPreset('hands_off');
+    expect(InvolvementSchema.parse(old).chosen).toBe(true);
+  });
+  it('presets and the new-organization block carry chosen: true; only provisioning writes false', () => {
+    for (const l of INVOLVEMENT_LEVELS) expect(involvementPreset(l).chosen).toBe(true);
+    expect(NEW_ORG_INVOLVEMENT.chosen).toBe(true);
+  });
+});

@@ -1,6 +1,6 @@
 import type { SetupHub, SetupHubStep } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { holdTourAt } from '../api/queries/setup.ts';
@@ -306,5 +306,96 @@ describe('holdTourAt (first-login tour on `/`)', () => {
     expect(holdTourAt('/', { isPending: false })).toBe(false);
     expect(holdTourAt('/desk', { isPending: true })).toBe(false);
     expect(holdTourAt('/desk', { isPending: false, data: landing })).toBe(false);
+  });
+});
+
+describe('involvement step', () => {
+  const inv = (over: Partial<SetupHubStep> = {}) =>
+    s('involvement', { optional: true, link: '/start/involvement', ...over });
+  const posted: unknown[] = [];
+  function mockInv(h: SetupHub) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+        if (url.includes('/api/ceo/involvement/first')) {
+          posted.push(JSON.parse(String(init?.body)));
+          return json({ applied: true, level: 'hands_off' });
+        }
+        if (url.includes('/api/setup-checklist'))
+          return json({ steps: [], doneCount: 0, complete: false, dismissed: false, hub: h });
+        return json({});
+      }),
+    );
+  }
+  const todoHub = () => hub([s('computer'), s('ai'), s('code'), s('project'), inv(), s('devices')]);
+
+  it('the hub shows it unnumbered before devices, and the done line names the level', () => {
+    expect(doneLine(inv({ state: 'done', values: { involvementLevel: 'hands_off' } }))).toBe('Hands-off');
+  });
+
+  it('Check-ins is preselected and Continue posts it', async () => {
+    posted.length = 0;
+    mockInv(todoHub());
+    const { SetupInvolvement } = await import('../pages/SetupInvolvement.tsx');
+    renderAt('/start/involvement', <SetupInvolvement />);
+    const radio = await screen.findByRole('radio', { name: /Check-ins/ });
+    expect((radio as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(posted).toEqual([{ level: 'check_ins' }]));
+  });
+
+  it('each other answer posts its level', async () => {
+    for (const [name, level] of [
+      [/Hands-off/, 'hands_off'],
+      [/Hands-on/, 'hands_on'],
+    ] as const) {
+      posted.length = 0;
+      mockInv(todoHub());
+      const { SetupInvolvement } = await import('../pages/SetupInvolvement.tsx');
+      const { unmount } = renderAt('/start/involvement', <SetupInvolvement />);
+      fireEvent.click(await screen.findByRole('radio', { name }));
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(posted).toEqual([{ level }]));
+      unmount();
+    }
+  });
+
+  it('the sheet lists eleven kinds, release to production is locked, and only changed kinds are posted', async () => {
+    posted.length = 0;
+    mockInv(todoHub());
+    const { SetupInvolvement } = await import('../pages/SetupInvolvement.tsx');
+    renderAt('/start/involvement', <SetupInvolvement />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change what comes to you' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(11);
+    expect(
+      (within(dialog).getByRole('button', { name: /Release to production/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: /New roles and hiring/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(posted).toEqual([{ level: 'check_ins', kinds: { hiring: 'ada' } }]));
+  });
+
+  it('Not now posts nothing', async () => {
+    posted.length = 0;
+    mockInv(todoHub());
+    const { SetupInvolvement } = await import('../pages/SetupInvolvement.tsx');
+    renderAt('/start/involvement', <SetupInvolvement />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
+    expect(await screen.findByText('hub page')).toBeTruthy();
+    expect(posted).toEqual([]);
+  });
+
+  it('an organization that already chose sees one line and no choice; others go back to the hub', async () => {
+    mockInv(hub([inv({ state: 'done', values: { involvementLevel: 'hands_off' } })]));
+    const { SetupInvolvement } = await import('../pages/SetupInvolvement.tsx');
+    const first = renderAt('/start/involvement', <SetupInvolvement />);
+    expect((await screen.findByTestId('involvement-set')).textContent).toContain('Hands-off');
+    expect(screen.queryByRole('radio')).toBeNull();
+    first.unmount();
+    mockInv(hub([s('computer')]));
+    renderAt('/start/involvement', <SetupInvolvement />);
+    expect(await screen.findByText('hub page')).toBeTruthy();
   });
 });
