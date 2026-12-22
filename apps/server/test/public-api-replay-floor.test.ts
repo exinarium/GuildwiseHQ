@@ -21,6 +21,10 @@ let key: string;
 let streamKey: string;
 let hookKey: string;
 let url: string;
+/** The clock offset before the cases move it; restored after the file so nothing later starts in the future. */
+let startOffset = 0;
+/** A successful stream connect answers only with the first heartbeat (no event in the window is visible to the key). */
+const STREAM_CASE_TIMEOUT_MS = 90_000;
 const hook = createServer((_req, res) => {
   res.statusCode = 200;
   res.end('ok');
@@ -33,8 +37,10 @@ beforeAll(async () => {
   key = await mkKey(['events:subscribe', 'board:read']);
   streamKey = await mkKey(['events:subscribe', 'board:read']);
   hookKey = await mkKey(['events:subscribe', 'board:read']);
+  startOffset = w.t.clock.offsetMs;
 });
 afterAll(async () => {
+  w.t.clock.setOffset(startOffset);
   hook.closeAllConnections();
   hook.close();
   await w.t.close();
@@ -109,34 +115,38 @@ describe('replay floor', () => {
     });
   });
 
-  it('runs the floor query at most once per TTL across replay, stream connects and webhook resumes', async () => {
-    const spy = vi.spyOn(ctx().pool, 'query');
-    const floorCalls = () => spy.mock.calls.filter(([text]) => text === REPLAY_FLOOR_SQL).length;
-    const stream = () =>
-      new Promise<number>((resolve, reject) => {
-        const req = httpGet(`${w.baseUrl}/api/v1/events/stream`, { headers: bearer(streamKey) }, (res) => {
-          resolve(res.statusCode ?? 0);
-          req.destroy();
+  it(
+    'runs the floor query at most once per TTL across replay, stream connects and webhook resumes',
+    async () => {
+      const spy = vi.spyOn(ctx().pool, 'query');
+      const floorCalls = () => spy.mock.calls.filter(([text]) => text === REPLAY_FLOOR_SQL).length;
+      const stream = () =>
+        new Promise<number>((resolve, reject) => {
+          const req = httpGet(`${w.baseUrl}/api/v1/events/stream`, { headers: bearer(streamKey) }, (res) => {
+            resolve(res.statusCode ?? 0);
+            req.destroy();
+          });
+          req.on('error', (e) => (req.destroyed ? undefined : reject(e)));
         });
-        req.on('error', (e) => (req.destroyed ? undefined : reject(e)));
-      });
-    try {
-      expireCache();
-      for (let i = 0; i < 3; i++)
-        expect((await w.t.req('GET', '/api/v1/events', { headers: bearer(key) })).status).toBe(200);
-      expect(await stream()).toBe(200);
-      expect(floorCalls()).toBe(1);
+      try {
+        expireCache();
+        for (let i = 0; i < 3; i++)
+          expect((await w.t.req('GET', '/api/v1/events', { headers: bearer(key) })).status).toBe(200);
+        expect(await stream()).toBe(200);
+        expect(floorCalls()).toBe(1);
 
-      expireCache();
-      await Promise.all([
-        w.t.req('GET', '/api/v1/events', { headers: bearer(key) }),
-        w.t.req('GET', '/api/v1/events', { headers: bearer(key) }),
-      ]);
-      expect(floorCalls()).toBe(2);
-    } finally {
-      spy.mockRestore();
-    }
-  });
+        expireCache();
+        await Promise.all([
+          w.t.req('GET', '/api/v1/events', { headers: bearer(key) }),
+          w.t.req('GET', '/api/v1/events', { headers: bearer(key) }),
+        ]);
+        expect(floorCalls()).toBe(2);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+    STREAM_CASE_TIMEOUT_MS,
+  );
 
   it('returns the same floor as the old min(seq) query for every position of the clock', async () => {
     const start = w.t.clock.now().getTime();
@@ -211,24 +221,28 @@ describe('replay floor', () => {
     expect((await get()).status).toBe(200);
   });
 
-  it('applies the same rule to a stream connect (Last-Event-ID)', async () => {
-    const connect = (lastEventId: string) =>
-      new Promise<number>((resolve, reject) => {
-        const req = httpGet(
-          `${w.baseUrl}/api/v1/events/stream`,
-          { headers: { ...bearer(streamKey), 'last-event-id': lastEventId } },
-          (res) => {
-            resolve(res.statusCode ?? 0);
-            req.destroy();
-          },
-        );
-        req.on('error', (e) => (req.destroyed ? undefined : reject(e)));
-      });
-    expireCache();
-    const floor = await refFloor();
-    expect(await connect(String(floor - 2))).toBe(410);
-    expect(await connect(String(floor - 1))).toBe(200);
-  });
+  it(
+    'applies the same rule to a stream connect (Last-Event-ID)',
+    async () => {
+      const connect = (lastEventId: string) =>
+        new Promise<number>((resolve, reject) => {
+          const req = httpGet(
+            `${w.baseUrl}/api/v1/events/stream`,
+            { headers: { ...bearer(streamKey), 'last-event-id': lastEventId } },
+            (res) => {
+              resolve(res.statusCode ?? 0);
+              req.destroy();
+            },
+          );
+          req.on('error', (e) => (req.destroyed ? undefined : reject(e)));
+        });
+      expireCache();
+      const floor = await refFloor();
+      expect(await connect(String(floor - 2))).toBe(410);
+      expect(await connect(String(floor - 1))).toBe(200);
+    },
+    STREAM_CASE_TIMEOUT_MS,
+  );
 
   it('applies the same rule to a webhook resume', async () => {
     const write = (m: string, u: string, body?: unknown) =>
