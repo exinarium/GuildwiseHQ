@@ -83,14 +83,14 @@ describe('path-limited edit on every runtime', () => {
           roleKey: 'tester',
           permissions: perms({ writableGlobs: ['e2e/**'], browser: true }),
         }),
-      ).toMatch(/browsers/);
+      ).toBeNull();
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
     }
-    // a tester without a browser and the business roles (edit, no write path) keep the old write-scope refusal
+    // the tester's E2E scope is held by the commit guard; the business roles (edit, no write path) keep the refusal
     for (const runtime of [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
       expect(
         runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ writableGlobs: ['e2e/**'] }) }),
-      ).toMatch(/may write only certain paths/);
+      ).toBeNull();
       expect(runtimeRoleProblem(runtime, business)).toMatch(/may write only certain paths/);
       expect(runtimeRoleProblem(runtime, business, { harness: true })).toMatch(
         /may write only certain paths/,

@@ -552,23 +552,45 @@ export async function vaultsForCard(
 export async function vaultForConversation(
   db: Queryable,
   scope: { orgId: string; projectId?: string | null; workstationId?: string | null },
-): Promise<{ vaultId: string; kind: 'org' | 'project'; folder?: string } | null> {
-  if (!scope.workstationId) return null;
+): Promise<ConversationVault | null> {
+  return (await vaultsForConversation(db, scope)).primary;
+}
+
+export interface ConversationVault {
+  vaultId: string;
+  kind: 'org' | 'project';
+  folder?: string;
+}
+
+/**
+ * Every vault a conversation of `orgId` may read, read-only, on `workstationId`. `primary` is `vaultForConversation`
+ * (for a project: `vaultForProject`, the vault writes go to); for a project, `all` is the set a card shift of the project
+ * reads (`vaultsForCard`: the project's own vault and, for the organization's Owner and Admins, the organization vault),
+ * primary first. Without a project `all` holds the primary only. A project of another organization never matches.
+ */
+export async function vaultsForConversation(
+  db: Queryable,
+  scope: { orgId: string; projectId?: string | null; workstationId?: string | null },
+): Promise<{ primary: ConversationVault | null; all: ConversationVault[] }> {
+  const none = { primary: null, all: [] };
+  if (!scope.workstationId) return none;
   const ws = await one(db, 'SELECT user_id FROM workstations WHERE id=$1', [scope.workstationId]);
-  if (!ws) return null;
+  if (!ws) return none;
   if (scope.projectId) {
     const p = await one(db, 'SELECT org_id FROM projects WHERE id=$1', [scope.projectId]);
-    if (!p || p.org_id !== scope.orgId) return null;
-    const v = await vaultForProject(db, scope.projectId, ws.user_id);
-    return v ? { vaultId: v.id, kind: v.kind, folder: v.folder } : null;
+    if (!p || p.org_id !== scope.orgId) return none;
+    const { primary, all } = await vaultsForCard(db, scope.projectId, ws.user_id);
+    const out = (v: CardVault): ConversationVault => ({ vaultId: v.id, kind: v.kind, folder: v.folder });
+    return { primary: primary ? out(primary) : null, all: all.map(out) };
   }
-  if (!isOrgManager({ orgRole: await orgRoleOf(db, ws.user_id, scope.orgId) })) return null;
+  if (!isOrgManager({ orgRole: await orgRoleOf(db, ws.user_id, scope.orgId) })) return none;
   const v = await one(
     db,
     `SELECT id, kind FROM vaults WHERE org_id=$1 AND kind='org' AND project_id IS NULL`,
     [scope.orgId],
   );
-  return v ? { vaultId: v.id, kind: v.kind } : null;
+  const primary: ConversationVault | null = v ? { vaultId: v.id, kind: v.kind } : null;
+  return { primary, all: primary ? [primary] : [] };
 }
 
 // ------------------------------------------------------------------------------------- vault.write

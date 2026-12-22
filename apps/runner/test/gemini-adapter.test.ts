@@ -981,13 +981,14 @@ describe('the Gemini adapter (fake binary)', () => {
 
   it('refuses the roles its sandbox cannot confine, DevOps and CEO shifts and the intake chat', async () => {
     const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
-    await expect(
-      w.start({ agent: { roleKey: 'tester', permissions: { ...PERMS, browser: true } } }),
-    ).rejects.toThrow(/runtime_role_refused.*browsers/);
+    // the tester runs: its browser is the runner's (aom browser), not the CLI sandbox's
+    expect(
+      (await w.start({ agent: { roleKey: 'tester', permissions: { ...PERMS, browser: true } } })).ev.length,
+    ).toBeGreaterThan(0);
     await expect(w.start({ agent: { roleKey: 'devops', isDevops: true } })).rejects.toThrow(
       /runtime_role_refused: DevOps needs its approval ceiling, worktree protection, grant folders/,
     );
-    await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/CEO shifts run on Claude Code/);
+    await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/DevOps and CEO/);
     await expect(
       w.adapter.startChat({
         chatId: 'c',

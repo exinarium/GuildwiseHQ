@@ -695,9 +695,10 @@ describe('the opencode adapter (fake binary)', () => {
 
   it('refuses the roles its sandbox cannot confine, and DevOps, CEO and intake', async () => {
     const w = await world([{ id: 'openai', key: 'k' }]);
-    await expect(
-      w.start({ agent: { roleKey: 'tester', permissions: { ...PERMS, browser: true } } }),
-    ).rejects.toThrow(/runtime_role_refused.*browsers/);
+    // the tester runs: its browser is the runner's (aom browser), not the CLI sandbox's
+    expect(
+      (await w.start({ agent: { roleKey: 'tester', permissions: { ...PERMS, browser: true } } })).ev.length,
+    ).toBeGreaterThan(0);
     await expect(w.start({ agent: { roleKey: 'ceo' } })).rejects.toThrow(/guard/);
     await expect(w.start({ kind: 'devops' })).rejects.toThrow(
       /approval ceiling, worktree protection, grant folders/,

@@ -228,6 +228,8 @@ import {
   toolchainWriteDir,
   withNoToolchainWriter,
 } from './box/tool-box.ts';
+import { BrowserService } from './browser/service.ts';
+import { browserBoxTools, browserToolStatus, resolveRunnerBrowser } from './browser/status.ts';
 import { PackCredentialStore } from './capabilities/pack-credentials.ts';
 import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
@@ -799,6 +801,8 @@ export class Runner {
   readonly integrations: IntegrationService;
   readonly storage: StorageService;
   private readonly pdf: PdfRenderer;
+  /** The runner's browser tool (`aom browser`) for browser roles' card shifts. */
+  private readonly browser: BrowserService;
   private pdfRepairRun?: { abort: AbortController; done: Promise<void> };
   readonly claudeStore: ClaudeCredentialStore;
   /** Tools agents may use: detected, configured and registered by the DevOps engineer (`aom toolchain`). */
@@ -1223,6 +1227,21 @@ export class Runner {
             ? null
             : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
       });
+    const browserBox = browserBoxTools();
+    this.browser = new BrowserService({
+      status: () =>
+        browserToolStatus(
+          resolveRunnerBrowser({
+            toolchainsRoot: tcRoot,
+            untrusted: () =>
+              this.sharedBrowsersUsable(tcRoot)
+                ? null
+                : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
+          }),
+          browserBox,
+        ),
+      log: this.log,
+    });
     this.storage = new StorageService({
       secretsDir: this.paths.secrets,
       spoolDir: join(this.paths.root, 'tmp', 'storage'),
@@ -1421,6 +1440,7 @@ export class Runner {
         this.noteAskedCommands(msg, data, mode);
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      browser: this.browser,
       onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
@@ -2568,6 +2588,7 @@ export class Runner {
         this.pdfRepairRun.done,
         new Promise((r) => setTimeout(r, this.opts.exitGraceMs ?? 10_000).unref()),
       ]);
+    await this.browser.closeAll().catch(() => undefined);
     await this.pdf.close();
     await this.ipc.stop();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
