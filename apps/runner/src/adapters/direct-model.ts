@@ -254,7 +254,7 @@ export class DirectModelAdapter implements RuntimeAdapter {
    * handling applies and the card is never left stuck.
    */
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
-    if (input.kind === 'ceo' || input.agent.roleKey === 'ceo') return this.startCeo(input);
+    if (input.kind === 'ceo' || input.agent?.roleKey === 'ceo') return this.startCeo(input);
     if ((input.kind && input.kind !== 'card') || input.devopsGuard || input.devopsBox)
       throw new Error('the direct-model runtime has no shell or edit tools: it cannot work cards');
     const ipcUrl = input.env?.AOM_IPC_URL;
