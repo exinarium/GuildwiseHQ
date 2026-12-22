@@ -71,6 +71,10 @@ describe('T5: the read-only scan guard and the file form of devops-done', () => 
       run(`aom devops-done --summary-file ${scratch}/s.md --commands-file ${scratch}/c.txt`).decision,
     ).toBe('allowed');
   });
+  it('refuses a *-file value outside the scratch folder, even a non-secret one', () => {
+    expect(run('aom devops-done --summary-file /etc/hosts').decision).not.toBe('allowed');
+    expect(run('aom devops-done --commands-file=/etc/hosts').decision).not.toBe('allowed');
+  });
   it('refuses a *-file value that is a secret path', () => {
     expect(run('aom devops-done --summary-file ~/.ssh/id_rsa').decision).not.toBe('allowed');
   });

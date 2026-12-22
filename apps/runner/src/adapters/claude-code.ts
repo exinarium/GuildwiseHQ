@@ -1085,6 +1085,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       protectedBranches: guard.protectedBranches ?? [],
       approvedCommands: guard.approvedCommands ?? [],
       ...(guard.readOnlyScan ? { readOnlyScan: true } : {}),
+      ...(guard.readOnlyScan && sandbox ? { scratch: sandbox.scratch } : {}),
       ...(guard.shiftKind ? { shiftKind: guard.shiftKind } : {}),
       frozenBranches: guard.frozenBranches ?? [],
       ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
