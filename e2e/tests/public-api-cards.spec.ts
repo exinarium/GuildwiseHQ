@@ -40,7 +40,7 @@ async function addRepo(project: string, name: string) {
   });
   expect(add.status(), await add.text()).toBe(201);
   const repos = (await add.json()).repos as { id: string; name: string }[];
-  return repos.find((r) => r.name === name)?.id ?? repos[0].id;
+  return repos.find((r) => r.name === name)?.id ?? (repos[0]?.id as string);
 }
 
 test.beforeAll(async () => {
@@ -189,21 +189,38 @@ test('a key without the write scopes is refused', async () => {
   expect((await c.json()).error.code).toBe('insufficient_scope');
   const p = await noWrite.patch(`/api/v1/cards/${cardRef}`, { headers: idem(), data: { title: 'nope' } });
   expect(p.status()).toBe(403);
-  const m = await noWrite.post(`/api/v1/cards/${cardRef}/comments`, { headers: idem(), data: { body: 'nope' } });
+  const m = await noWrite.post(`/api/v1/cards/${cardRef}/comments`, {
+    headers: idem(),
+    data: { body: 'nope' },
+  });
   expect(m.status()).toBe(403);
 });
 
 test('never-list: governance keys are refused at the top level and inside fields', async () => {
-  const keys = ['completionAction', 'decisionPolicy', 'designGate', 'ownerUserId', 'riskTier', 'riskTierOverridden', 'manualQa'];
+  const keys = [
+    'completionAction',
+    'decisionPolicy',
+    'designGate',
+    'ownerUserId',
+    'riskTier',
+    'riskTierOverridden',
+    'manualQa',
+  ];
   for (const k of keys) {
     const top = await api.patch(`/api/v1/cards/${cardRef}`, { headers: idem(), data: { [k]: 'x' } });
     expect(top.status(), k).toBe(403);
     expect((await top.json()).error.code).toBe('never_by_key');
-    const inner = await api.patch(`/api/v1/cards/${cardRef}`, { headers: idem(), data: { fields: { [k]: 'x' } } });
+    const inner = await api.patch(`/api/v1/cards/${cardRef}`, {
+      headers: idem(),
+      data: { fields: { [k]: 'x' } },
+    });
     expect(inner.status(), `fields.${k}`).toBe(403);
     expect((await inner.json()).error.code).toBe('never_by_key');
   }
-  const create = await api.post('/api/v1/cards', { headers: idem(), data: { projectId, title: 'gov', riskTier: 'large' } });
+  const create = await api.post('/api/v1/cards', {
+    headers: idem(),
+    data: { projectId, title: 'gov', riskTier: 'large' },
+  });
   expect(create.status()).toBe(403);
   const move = await api.post(`/api/v1/cards/${cardRef}/move`, { headers: idem(), data: { stage: 'done' } });
   expect([403, 404, 405]).toContain(move.status());
@@ -211,7 +228,11 @@ test('never-list: governance keys are refused at the top level and inside fields
 
 test('cards of a project outside the key are 404', async () => {
   const k = await admin.post('/api/org/api-keys', {
-    data: { name: 'e2e-scoped', scopes: ['cards:write', 'cards:comment', 'board:read'], projectIds: [otherProjectId] },
+    data: {
+      name: 'e2e-scoped',
+      scopes: ['cards:write', 'cards:comment', 'board:read'],
+      projectIds: [otherProjectId],
+    },
   });
   const body = await k.json();
   const scoped = await request.newContext({
@@ -219,8 +240,12 @@ test('cards of a project outside the key are 404', async () => {
     extraHTTPHeaders: { Authorization: `Bearer ${body.secret ?? body.key?.secret ?? body.token}` },
   });
   try {
-    expect((await scoped.post('/api/v1/cards', { headers: idem(), data: { projectId, title: 'x' } })).status()).toBe(404);
-    expect((await scoped.patch(`/api/v1/cards/${cardRef}`, { headers: idem(), data: { title: 'x' } })).status()).toBe(404);
+    expect(
+      (await scoped.post('/api/v1/cards', { headers: idem(), data: { projectId, title: 'x' } })).status(),
+    ).toBe(404);
+    expect(
+      (await scoped.patch(`/api/v1/cards/${cardRef}`, { headers: idem(), data: { title: 'x' } })).status(),
+    ).toBe(404);
   } finally {
     await admin.post(`/api/org/api-keys/${body.key?.id ?? body.id}/revoke`).catch(() => undefined);
     await scoped.dispose();
