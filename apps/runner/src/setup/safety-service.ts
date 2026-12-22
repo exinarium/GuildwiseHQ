@@ -35,6 +35,8 @@ export interface SafetyServiceDeps {
   store: PolicyStore;
   inputs: () => SafetyInputs;
   log?: (line: string) => void;
+  /** The uid the first-choice tickets must belong to: root, always, outside tests. */
+  ticketOwner?: number;
 }
 
 /** What the involvement step needs of the row-2 offer (GW2-07 8.1): its state, the 12 rows, and the one answer. */
@@ -51,6 +53,7 @@ const firstDeps = (d: SafetyServiceDeps): FirstChoiceDeps => ({
   inputs: d.inputs,
   localPasskeys: () => new LocalPasskeyStore(d.store.dir).list().length,
   audit: (event, detail) => d.log?.(`audit ${event} ${JSON.stringify(detail)}`),
+  ...(d.ticketOwner === undefined ? {} : { ticketOwner: d.ticketOwner }),
 });
 
 export function devopsOfferService(d: SafetyServiceDeps): DevopsOfferService {

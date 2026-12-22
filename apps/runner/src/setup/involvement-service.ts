@@ -26,7 +26,11 @@ export function involvementService(d: InvolvementServiceDeps) {
       const st = involvementStateOf(d.pairingDirs(), d.policyDir());
       const offer = st.state === 'ask' ? (d.devopsOffer?.state() ?? null) : null;
       if (!offer || !d.devopsOffer) return st;
-      return { ...st, devopsOffer: offer, ...(offer === 'offer' ? { rows: d.devopsOffer.rows().slice(0, 12) } : {}) };
+      return {
+        ...st,
+        devopsOffer: offer,
+        ...(offer === 'offer' ? { rows: d.devopsOffer.rows().slice(0, 12) } : {}),
+      };
     },
     involvementChoose: (body: unknown): { status: number; body: unknown } => {
       const parsed = BodySchema.safeParse(body);
@@ -49,7 +53,10 @@ export function involvementService(d: InvolvementServiceDeps) {
           offer = r.ok ? r.devopsRequests : 'closed';
           d.log?.(`audit involvement.devops_offer ${JSON.stringify({ orgId: rec.orgId, result: offer })}`);
         } else if (devopsRequests === 'auto') offer = 'closed';
-        return { status: 202, body: { state: 'saving', level: rec.level, ...(offer ? { devopsOffer: offer } : {}) } };
+        return {
+          status: 202,
+          body: { state: 'saving', level: rec.level, ...(offer ? { devopsOffer: offer } : {}) },
+        };
       } catch (err) {
         return {
           status: 500,
