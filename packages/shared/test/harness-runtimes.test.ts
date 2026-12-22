@@ -45,11 +45,11 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
         { roleKey: 'ceo', permissions: perms({ allowedTools: ['read'] }) },
         { harness: true },
       ),
-    ).toMatch(/guard/);
+    ).toBeNull();
   });
 
   for (const runtime of [GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-    it(`${runtime}: builder, reviewer, architect and writer run; the tester too (the runner's browser); DevOps/CEO do not`, () => {
+    it(`${runtime}: builder, reviewer, architect and writer run; the tester too (the runner's browser); the CEO too; DevOps not`, () => {
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
@@ -64,7 +64,7 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
         expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(
           /DevOps needs its approval ceiling, worktree protection, grant folders/,
         );
-      expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
+      expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ browser: true }) }),
       ).toBeNull();
