@@ -1,4 +1,5 @@
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { forwardDir } from '../runs/forward.ts';
 
 /**
  * The runner's browser box (docs/RUNNER.md, "Runner browser tool"): Chromium in bubblewrap with the harness box's namespace
@@ -15,8 +16,10 @@ export interface BrowserBoxInput {
   executable: string;
   /** The browser's own egress proxy socket, inside `sessionDir`. */
   proxySocket: string;
-  /** Loopback ports forwarded into the box from `<sessionDir>/fwd/<port>.sock`. */
+  /** Loopback ports of the environment, forwarded into the box from `<sessionDir>/env/<port>.sock` (startForwards). */
   ports: number[];
+  /** Loopback ports of allowed test services, reached through the browser's own egress proxy (its testServices list). */
+  servicePorts?: number[];
 }
 
 /** System folders the browser needs to start (read-only); the same base as the harness box. */
@@ -89,8 +92,14 @@ export function chromeLauncherScript(
     `${q(bins.socat)} TCP-LISTEN:${BROWSER_PROXY_PORT},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:${q(i.proxySocket)} 3>&- 4>&- &`,
     ...i.ports.map(
       (p) =>
-        `${q(bins.socat)} TCP-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:${q(join(i.sessionDir, 'fwd', `${p}.sock`))} 3>&- 4>&- &`,
+        `${q(bins.socat)} TCP-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:${q(join(forwardDir(i.sessionDir), `${p}.sock`))} 3>&- 4>&- &`,
     ),
+    ...(i.servicePorts ?? [])
+      .filter((p) => !i.ports.includes(p))
+      .map(
+        (p) =>
+          `${q(bins.socat)} TCP-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr PROXY:127.0.0.1:127.0.0.1:${p},proxyport=${BROWSER_PROXY_PORT} 3>&- 4>&- &`,
+      ),
     `exec ${q(i.executable)} "$@"`,
   ].join('\n');
   return [
