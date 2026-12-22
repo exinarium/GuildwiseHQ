@@ -35,8 +35,8 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { NO_PROJECT_VAULT, projectVault } from '../delivery/recipes.ts';
 import { conflict, notFound } from '../errors.ts';
-import { designHoldsKeptForAda } from './design-hold.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { designHoldsKeptForAda } from './design-hold.ts';
 import type { ActionDef, ActionEnv, Prepared } from './types.ts';
 
 export const itemScope = (item: Row) =>
