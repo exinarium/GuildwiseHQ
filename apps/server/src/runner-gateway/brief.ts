@@ -75,7 +75,7 @@ import { runBriefFor } from '../commands/runs.ts';
 import { scanBriefFor } from '../commands/setup-proposals.ts';
 import { finalSuiteJobOf } from '../commands/suite-jobs.ts';
 import { shiftEnvironmentFor } from '../commands/test-environments.ts';
-import { type CardVault, projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
+import { projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { ClaimResult } from '../dispatcher/claim.ts';
@@ -966,27 +966,6 @@ export async function shiftVault(
     : undefined;
   const v = ws ? await vaultForProject(ctx.pool, projectId, ws.user_id) : null;
   return v ? { vaultId: v.id, kind: v.kind, folder: v.folder } : null;
-}
-
-type ShiftVaultRef = { vaultId: string; kind: 'org' | 'project'; folder: string };
-
-/**
- * The vaults a question or BA task shift of `projectId` reads (read-only) on the agent's workstation: the same set a card
- * shift of the project gets (`vaultsForCard`). `vault` stays the one vault writes go to (`vaultForProject`, exactly what
- * `shiftVault` returns), so a runner that reads only `vault` behaves as before; `vaults` is absent when there is none.
- */
-export async function shiftVaults(
-  ctx: Ctx,
-  agent: { workstation_id?: string | null },
-  projectId: string,
-): Promise<{ vault: ShiftVaultRef | null; vaults?: ShiftVaultRef[] }> {
-  const ws = agent.workstation_id
-    ? await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [agent.workstation_id])
-    : undefined;
-  if (!ws) return { vault: null };
-  const { primary, all } = await vaultsForCard(ctx.pool, projectId, ws.user_id);
-  const out = (v: CardVault): ShiftVaultRef => ({ vaultId: v.id, kind: v.kind, folder: v.folder });
-  return { vault: primary ? out(primary) : null, ...(all.length > 0 ? { vaults: all.map(out) } : {}) };
 }
 
 /** The `shift.start` payload for a fresh claim. */
