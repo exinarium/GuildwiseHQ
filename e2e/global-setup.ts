@@ -70,7 +70,9 @@ function makeToyRepo(): void {
   g('push', '-u', 'origin', 'main');
 }
 
-async function waitHealthy(timeoutMs = Number(process.env.AOM_E2E_HEALTH_TIMEOUT_MS) || 30_000): Promise<void> {
+async function waitHealthy(
+  timeoutMs = Number(process.env.AOM_E2E_HEALTH_TIMEOUT_MS) || 30_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
