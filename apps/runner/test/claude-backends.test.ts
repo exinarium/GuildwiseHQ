@@ -12,7 +12,6 @@ import {
   BUILTIN_ROLES,
   backendRoleRefusal,
   type ProviderKeyId,
-  ROLE_GUARANTEE_TEXT,
   sealLarge,
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -362,23 +361,20 @@ describe('the environment of a backend session', () => {
     });
   });
 
-  it('knows a backend model and refuses DevOps and the CEO', () => {
+  it('knows a backend model, refuses DevOps on Bedrock and Vertex and takes the CEO', () => {
     expect(backendOfModel('bedrock:us.anthropic.claude-opus-5-5')?.backend).toBe('bedrock');
     expect(backendOfModel('opus')).toBeNull();
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'builder' })).toBeNull();
     // path-limited edit is enforced by the runner's sandbox, never refused by the backend
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'architect' })).toBeNull();
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'writer' })).toBeNull();
-    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toMatch(/own Claude login/);
+    // GWP-444: the CEO takes every backend (its restricted profile is the same settings as on a subscription)
+    for (const model of ['bedrock:m', 'vertex:m', 'gateway:qwen3-coder'])
+      expect(backendRoleProblem({ model, roleKey: 'ceo' })).toBeNull();
     expect(backendRoleProblem({ model: 'opus', roleKey: 'ceo' })).toBeNull();
     // the tester takes a gateway model (a local one); the text is the shared one, naming the guarantee
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'tester' })).toBeNull();
-    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toBe(
-      backendRoleRefusal({ roleKey: 'ceo' })?.message,
-    );
-    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toContain(
-      ROLE_GUARANTEE_TEXT.own_guard,
-    );
+    expect(backendRoleRefusal({ roleKey: 'ceo' })).toBeNull();
     for (const model of ['bedrock:m', 'vertex:m']) {
       const p = backendRoleProblem({ model, roleKey: 'x', isDevops: true });
       expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);

@@ -959,7 +959,13 @@ export class CodexAdapter implements RuntimeAdapter {
     );
     if (problem || !harness)
       throw new Error(`codex_role_refused: ${problem ?? 'the CEO needs the runner sandbox here'}`);
-    const ceo = harnessCeoProfile({ ...input, chat });
+    let ceo: ReturnType<typeof harnessCeoProfile>;
+    try {
+      ceo = harnessCeoProfile({ ...input, chat });
+    } catch (err) {
+      // the adapter's own prefix, as for its other refusals
+      throw new Error(String((err as Error).message).replace(/^runtime_role_refused:/, 'codex_role_refused:'));
+    }
     return this.runHarness(input, {
       prompt: 'message' in input ? input.message : input.prompt,
       chat,

@@ -988,7 +988,8 @@ describe('the Gemini adapter (fake binary)', () => {
     await expect(w.start({ agent: { roleKey: 'devops', isDevops: true } })).rejects.toThrow(
       /runtime_role_refused: DevOps needs its approval ceiling, worktree protection, grant folders/,
     );
-    await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/CEO shifts run on Claude Code/);
+    // GWP-444: a CEO shift is the CEO's only (its profile: aom-only shell in its scratch)
+    await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/only the CEO runs CEO shifts/);
     await expect(
       w.adapter.startChat({
         chatId: 'c',
