@@ -412,6 +412,15 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     status: 200,
     body: 'MTIz',
   },
+  'relay.forge_hint': {
+    ...env('relay.forge_hint'),
+    integrationId: '11111111-1111-4111-8111-111111111111',
+    provider: 'github',
+    event: 'push',
+    repo: 'acme/web',
+    branch: 'main',
+    deliveryId: 'd-1',
+  },
   'repo.commit.probe.result': {
     ...env('repo.commit.probe.result'),
     requestId: '11111111-1111-4111-8111-111111111111',
