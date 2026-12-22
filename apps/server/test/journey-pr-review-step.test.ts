@@ -144,13 +144,37 @@ describe('Review on GitHub step', () => {
     expect(await settleJourneyReviewSteps(ctx(), w.projectId)).toBe(0);
   });
 
-  it('several visits on the same change wait on one request; a visit after it ended takes its outcome at once', async () => {
+  it('a repository not configured for PR review fails the step with the reason instead of waiting', async () => {
     // runs after the 'cannot be reviewed' case: from here on the head of main is known
     await q(
       `INSERT INTO pr_review_branch_heads (project_repo_id, branch, head_sha, seen_at) VALUES ($1,'main',$2,now())
        ON CONFLICT (project_repo_id, branch) DO UPDATE SET head_sha=EXCLUDED.head_sha`,
       [w.repoId, 'b'.repeat(40)],
     );
+    // the default for a board-managed repository: not PR-only, no PR review settings
+    await q('UPDATE project_repos SET pr_only=false, pr_review_settings=NULL WHERE id=$1', [w.repoId]);
+    const id = await start(
+      await create('r', [reviewStep('r'), manual('after'), manual('failed')], handoffs('r')),
+    );
+    await tick();
+    expect((await inst(id)).current_step_id).toBe('failed');
+    const completed = (await q(
+      `SELECT payload FROM events WHERE type='JourneyStepCompleted' AND payload->>'instanceId'=$1`,
+      [id],
+    )) as any[];
+    expect(completed[0].payload).toMatchObject({ result: 'cancelled', outcome: 'failed' });
+    expect(completed[0].payload.reason).toContain('not configured for PR review');
+    expect(await q('SELECT 1 FROM pr_review_requests WHERE journey_instance_id=$1', [id])).toEqual([]);
+    expect(await q('SELECT 1 FROM pr_review_step_waits WHERE instance_id=$1', [id])).toEqual([]);
+  });
+
+  it('several visits on the same change wait on one request; a visit after it ended takes its outcome at once', async () => {
+    await q(
+      `INSERT INTO pr_review_branch_heads (project_repo_id, branch, head_sha, seen_at) VALUES ($1,'main',$2,now())
+       ON CONFLICT (project_repo_id, branch) DO UPDATE SET head_sha=EXCLUDED.head_sha`,
+      [w.repoId, 'b'.repeat(40)],
+    );
+    await q('UPDATE project_repos SET pr_only=true WHERE id=$1', [w.repoId]);
     const j = await create('r', [reviewStep('r'), manual('after'), manual('failed')], handoffs('r'));
     const first = await start(j);
     const second = await start(j);
@@ -189,5 +213,11 @@ describe('Review on GitHub step', () => {
     const lateFailed = await start(j);
     await tick();
     expect((await inst(lateFailed)).current_step_id).toBe('failed');
+    const failedPayload = (
+      (await q(`SELECT payload FROM events WHERE type='JourneyStepCompleted' AND payload->>'instanceId'=$1`, [
+        lateFailed,
+      ])) as any[]
+    )[0].payload;
+    expect(failedPayload.reason).toContain('post failed');
   });
 });

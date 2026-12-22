@@ -103,6 +103,8 @@ export const journeyEvents = [
       result: z.enum(['done', 'cancelled', 'skipped']),
       outcome: z.enum(['approved', 'rejected', 'failed']).optional(),
       cardId: Id.optional(),
+      /** Why the step failed, when the step knows (a review that could not run or post). */
+      reason: z.string().max(500).optional(),
     }),
   ),
   defineEvent(

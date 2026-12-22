@@ -107,7 +107,19 @@ export async function prReviewStagePass(ctx: Ctx): Promise<number> {
         if (out.kind === 'no_repo')
           return complete('not_posted', 'Review on GitHub: the repository is no longer in the project.');
         if (out.kind === 'trigger_off')
-          return complete('not_posted', 'Review on GitHub: the repository is not configured for PR review.');
+          return complete(
+            'not_posted',
+            'Review on GitHub: the repository is not configured for PR review (make it PR-only or turn on its pull request, merge or schedule trigger). This never blocks the change.',
+          );
+        // the same review already ended (another card, a journey): this card takes its outcome at once
+        const ended = out.kind === 'existing' ? stageOutcomeOf(out.state) : null;
+        if (ended)
+          return complete(
+            ended,
+            ended === 'posted'
+              ? 'Review on GitHub: the review was posted.'
+              : 'Review on GitHub: the review could not be posted. This never blocks the change.',
+          );
         // the same review was already requested (a webhook, a poll, a journey): this card waits on that request
         if (out.kind === 'existing')
           await exec(tx, 'UPDATE pr_review_requests SET card_id=$2 WHERE id=$1 AND card_id IS NULL', [

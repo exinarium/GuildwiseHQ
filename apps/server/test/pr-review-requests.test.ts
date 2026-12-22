@@ -37,6 +37,8 @@ describe('requestReview', () => {
       s === null ? null : JSON.stringify(s),
       main,
     ]);
+  const setPrOnly = async (on: boolean) =>
+    db().query('UPDATE project_repos SET pr_only=$2 WHERE id=$1', [w.repoId, on]);
   const pr = (headSha = A, prNumber = 7) => ({ kind: 'pull_request' as const, prNumber, headSha });
   const base = () => ({ projectId: w.projectId, repoId: w.repoId });
 
@@ -46,6 +48,7 @@ describe('requestReview', () => {
   beforeEach(async () => {
     await db().query('DELETE FROM pr_review_requests WHERE project_repo_id=$1', [w.repoId]);
     await setSettings(null);
+    await setPrOnly(false);
   });
   afterAll(async () => {
     await w?.t.close();
@@ -99,6 +102,7 @@ describe('requestReview', () => {
   });
 
   it('a manual request is outside the cap; a step request counts', async () => {
+    await setPrOnly(true);
     await requestReview(db(), { ...base(), target: pr(A), source: 'manual', pickup: 'direct' }, now);
     await requestReview(db(), { ...base(), target: pr(B), source: 'journey_step', pickup: 'direct' }, later);
     const caps = (await listQueuedRequests(db(), w.projectId)).map((q) => [q.source, q.capClass]);
@@ -144,6 +148,30 @@ describe('requestReview', () => {
       now,
     );
     expect(ok.kind).toBe('created');
+  });
+
+  it('a step on a repository not configured for PR review is refused at once, never queued', async () => {
+    const step = (source: 'journey_step' | 'workflow_step', headSha: string) =>
+      requestReview(db(), { ...base(), target: pr(headSha), source, pickup: 'direct' }, now);
+    // no settings and not PR-only: the reviewer gate would never start the round
+    expect(await step('journey_step', A)).toEqual({ kind: 'trigger_off' });
+    expect(await step('workflow_step', A)).toEqual({ kind: 'trigger_off' });
+    // settings with every automatic trigger off (manual only): still not configured
+    await setSettings({
+      ...PR_REVIEW_REPO_SETTINGS_TODAY,
+      triggers: { pullRequest: false, merge: false, schedule: false, manual: true },
+    });
+    expect(await step('journey_step', A)).toEqual({ kind: 'trigger_off' });
+    expect(await listQueuedRequests(db(), w.projectId)).toEqual([]);
+    // PR-only, or an automatic trigger on: the step's request is recorded
+    await setPrOnly(true);
+    expect((await step('journey_step', A)).kind).toBe('created');
+    await setPrOnly(false);
+    await setSettings({
+      ...PR_REVIEW_REPO_SETTINGS_TODAY,
+      triggers: { pullRequest: false, merge: true, schedule: false, manual: false },
+    });
+    expect((await step('workflow_step', B)).kind).toBe('created');
   });
 
   it('a merge into the configured branch records one request per head', async () => {
@@ -327,6 +355,7 @@ describe('requestReview', () => {
   });
 
   it('a merge range gets its own subject, kept out of the pull request list, and waits under the cap', async () => {
+    await setPrOnly(true);
     const C = 'c'.repeat(40);
     const r = await requestReview(
       db(),
@@ -375,6 +404,7 @@ describe('requestReview', () => {
   });
 
   it('a merge from a recorded open pull request is reviewed as that pull request', async () => {
+    await setPrOnly(true);
     const prId = await addPr(304);
     const D = 'd'.repeat(40);
     const r = await requestReview(

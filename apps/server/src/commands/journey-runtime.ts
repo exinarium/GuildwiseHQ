@@ -130,6 +130,8 @@ export async function advanceIn(
   result: 'done' | 'cancelled' | 'skipped',
   card: Row | null,
   outcome?: 'approved' | 'rejected' | 'failed',
+  /** Why a step failed (kept on the event; a 'Review on GitHub' step that could not run or post). */
+  reason?: string,
 ): Promise<void> {
   const record = (await one(tx, 'SELECT * FROM journey_records WHERE id=$1', [inst.record_id])) as Row;
   const visits = Number(
@@ -149,6 +151,7 @@ export async function advanceIn(
         result,
         ...(outcome ? { outcome } : {}),
         ...(card ? { cardId: card.id } : {}),
+        ...(reason ? { reason: reason.slice(0, 500) } : {}),
       },
     }),
   ];

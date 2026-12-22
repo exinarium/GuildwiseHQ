@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   capClassOf,
+  configuredForPrReview,
   effectivePrReviewRepoSettings,
   type PrReviewPickup,
   type PrReviewRequestState,
@@ -50,12 +51,19 @@ export async function requestReview(
   const target = PrReviewTargetSchema.parse(input.target);
   const repo = await one(
     tx,
-    `SELECT id, main_branch, pr_review_settings FROM project_repos
+    `SELECT id, main_branch, pr_only, pr_review_settings FROM project_repos
       WHERE id=$1 AND project_id=$2 AND removed_at IS NULL`,
     [input.repoId, input.projectId],
   );
   if (!repo) return { kind: 'no_repo' };
-  const settings = effectivePrReviewRepoSettings(parseStoredPrReviewSettings(repo.pr_review_settings));
+  const stored = parseStoredPrReviewSettings(repo.pr_review_settings);
+  // A step's request on a repository the reviewer gate refuses would wait for ever: say so now instead.
+  if (
+    (input.source === 'journey_step' || input.source === 'workflow_step') &&
+    !configuredForPrReview(repo.pr_only === true, stored)
+  )
+    return { kind: 'trigger_off' };
+  const settings = effectivePrReviewRepoSettings(stored);
   const event = {
     source: input.source,
     baseBranch: input.baseBranch,

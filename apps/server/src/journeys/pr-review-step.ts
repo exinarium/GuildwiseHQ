@@ -139,7 +139,9 @@ export async function enterPrReviewStep(
       now,
     );
     if (out.kind === 'no_repo') failure = 'the repository is no longer in the project';
-    else if (out.kind === 'trigger_off') failure = 'the repository is not configured for PR review';
+    else if (out.kind === 'trigger_off')
+      failure =
+        'the repository is not configured for PR review (make it PR-only or turn on its pull request, merge or schedule trigger)';
     else {
       requestId = out.requestId;
       // every visit waits on its own row, so one request (a webhook's, a poll's, another visit's) can answer several
@@ -153,7 +155,10 @@ export async function enterPrReviewStep(
       const ended = out.kind === 'existing' ? stepOutcomeOf(out.state) : null;
       if (ended) {
         if (ended === 'done') await advanceIn(ctx, tx, inst, def, run, 'done', null);
-        else await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed');
+        else {
+          const r = await one(tx, 'SELECT reason FROM pr_review_requests WHERE id=$1', [requestId]);
+          await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed', failedReason(r?.reason));
+        }
         ctx.log.info(
           { instanceId: inst.id, visit: run.visit, requestId },
           'review step took an ended review',
@@ -163,12 +168,17 @@ export async function enterPrReviewStep(
     }
   }
   if (failure) {
-    await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed');
+    await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed', failure);
     ctx.log.info({ instanceId: inst.id, visit: run.visit, reason: failure }, 'review step could not start');
     return [];
   }
   ctx.log.info({ instanceId: inst.id, visit: run.visit, requestId }, 'review step requested a review');
   return [];
+}
+
+/** The reason a failed or skipped review request gives the step. */
+function failedReason(reason: unknown): string {
+  return `the review could not run or be posted (${typeof reason === 'string' && reason ? reason : 'unknown reason'})`;
 }
 
 /** The step outcome of a review request state: posted (also unchanged) continues `done`; anything else `failed`. */
@@ -185,7 +195,7 @@ export function stepOutcomeOf(state: string): 'done' | 'failed' | null {
 export async function settleJourneyReviewSteps(ctx: Ctx, projectId: string | null = null): Promise<number> {
   const ended = await rows(
     ctx.pool,
-    `SELECT w.instance_id, w.visit, q.state
+    `SELECT w.instance_id, w.visit, q.state, q.reason
        FROM pr_review_step_waits w JOIN pr_review_requests q ON q.id = w.request_id
        JOIN journey_instances i ON i.id = w.instance_id
       WHERE q.state IN ('posted','failed','skipped') AND i.status='waiting' AND i.current_visit = w.visit
@@ -206,7 +216,7 @@ export async function settleJourneyReviewSteps(ctx: Ctx, projectId: string | nul
       if (!run || run.status !== 'waiting') return false;
       const def = await loadDefinition(tx, inst.journey_id, inst.journey_version);
       if (outcome === 'done') await advanceIn(ctx, tx, inst, def, run, 'done', null);
-      else await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed');
+      else await advanceIn(ctx, tx, inst, def, run, 'cancelled', null, 'failed', failedReason(e.reason));
       return true;
     });
     if (moved) n++;
