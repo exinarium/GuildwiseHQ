@@ -265,14 +265,21 @@ function webDistDir(config: Config): string | null {
   return candidates.find((c) => existsSync(join(c, 'index.html'))) ?? null;
 }
 
-/** `/m/desk/<token>` as it appears in a path, or percent-encoded (once or twice) inside a `next=` parameter. */
+/**
+ * `/m/desk/<token>` and `/m/desk/undo/<token>` as they appear in a path, or percent-encoded (at any depth) inside a
+ * `next=` parameter. The fixed routes `undo` and `not-now` without a token stay readable.
+ */
 const DESK_LINK_TOKEN =
-  /((?:\/|%2F|%252F)m(?:\/|%2F|%252F)desk(?:\/|%2F|%252F))(?:[A-Za-z0-9_\-.~]|%(?!25?2F)[0-9A-Fa-f]{2})+/gi;
+  /((?:\/|%(?:25)*2F)m(?:\/|%(?:25)*2F)desk(?:\/|%(?:25)*2F)(?:undo(?:\/|%(?:25)*2F))?)(?!(?:undo|not-now)(?:[/?#&\s]|%(?:25)*2F|$))(?:[A-Za-z0-9_\-.~]|%(?!(?:25)*2F)[0-9A-Fa-f]{2})+/gi;
+
+/** An invitation link percent-encoded (at any depth) inside a `next=` value: the token, up to the next encoded `/ ? # &`. */
+const ENCODED_INVITATION_TOKEN =
+  /(%(?:25)*2F(?:api%(?:25)*2Finvitations|invite)%(?:25)*2F)(?:[^%/?#&\s]|%(?!(?:25)*(?:2F|3F|23|26))[0-9A-Fa-f]{2})+/gi;
 
 /**
- * Secrets that travel in URLs: invitation tokens (`/api/invitations/<t>`, `/invite/<t>`), pairing codes and the one-time
- * desk links of push notifications (`/api/m/desk/<t>`, `/api/m/desk/<t>/apply`, `/m/desk/<t>`, also inside a login `next=`)
- * and the secret of a journey hook called in the path form (`/api/hooks/<id>/<secret>`). Password-reset and email
+ * Secrets that travel in URLs: invitation tokens (`/api/invitations/<t>`, `/invite/<t>`, also percent-encoded inside a
+ * `next=`), pairing codes, the one-time desk links of push notifications (`/api/m/desk/<t>`, `/api/m/desk/<t>/apply`,
+ * `/m/desk/<t>`, also inside a login `next=`) and their undo links (`/api/m/desk/undo/<t>`), and the secret of a journey hook called in the path form (`/api/hooks/<id>/<secret>`). Password-reset and email
  * verification links (`/api/auth/password-reset/<t>`, `/reset-password/<t>`, `/verify-email/<t>`, R13) too.
  */
 export function redactUrl(url: string): string {
@@ -285,6 +292,7 @@ export function redactUrl(url: string): string {
       .replace(/(\/api\/public\/forms\/)[^/?#\s]+/gi, '$1[redacted]')
       .replace(DESK_LINK_TOKEN, '$1[redacted]')
       .replace(/(\/(?:api\/invitations|invite)\/)[^/?#\s]+/gi, '$1[redacted]')
+      .replace(ENCODED_INVITATION_TOKEN, '$1[redacted]')
       // reset and verification links (R13): the token segment, not the fixed `request`/`confirm` endpoints
       .replace(
         /(\/api\/auth\/password-reset\/)(?!(?:request|confirm)(?:[/?#\s]|$))[^/?#\s]+/gi,
