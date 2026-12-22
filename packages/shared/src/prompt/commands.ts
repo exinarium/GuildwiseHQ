@@ -12,6 +12,13 @@ export const AOM_NO_PIPES_NOTE =
 
 /** The exact `aom` command line an agent runs to report `outcome` (docs/ARCHITECTURE.md section 13.4). */
 export function commandForOutcome(outcome: BriefOutcome): string {
+  // A design review (code v9) shares the ids `approve` and `send_back` with the code review and the approval steps.
+  if (outcome.data === 'designReview') {
+    if (outcome.id === 'approve')
+      return 'aom design-review approve --note "<why the design meets the card>" --checklist-file <criteria.json>   # [{ "criterion", "verdict": "addressed|missing|unclear", "note" }], one per acceptance criterion';
+    if (outcome.id === 'send_back')
+      return 'aom design-review send-back --reason "<what is missing or wrong>" [--reason "<another gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]';
+  }
   switch (outcome.id) {
     case 'planned':
       return 'aom plan --note "<planning note for the architect: affected areas and files, relevant docs, overlaps with other cards, what you grouped and why>"';

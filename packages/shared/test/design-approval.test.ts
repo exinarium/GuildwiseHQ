@@ -306,3 +306,15 @@ describe('design review brief block', () => {
     expect(b.previousSendBacks).toEqual([]);
   });
 });
+
+describe('design review prompt commands', () => {
+  it('a design review outcome gives aom design-review, the code review keeps aom review', async () => {
+    const { commandForOutcome } = await import('../src/index.ts');
+    const o = (id: string, data?: string) => ({ id, label: id, kind: 'success', data }) as never;
+    expect(commandForOutcome(o('approve', 'designReview'))).toMatch(/^aom design-review approve /);
+    expect(commandForOutcome(o('send_back', 'designReview'))).toMatch(
+      /^aom design-review send-back --reason /,
+    );
+    expect(commandForOutcome(o('approve'))).toMatch(/^aom review approve /);
+  });
+});
