@@ -34,9 +34,10 @@ describe('operatorGate', () => {
     expect(operatorGate(base({ reservedKey: 'finalize_merge', reservedDelegated: true })).do).toBe('act');
   });
 
-  it('the backlog is only reported, whatever the level', () => {
+  it('the backlog triage runs at every level (it gates each item itself), after hard-never and reserved', () => {
     for (const level of ['hands_on', 'check_ins', 'hands_off'] as InvolvementLevel[])
-      expect(operatorGate(base({ kind: 'release_backlog', level })).do).toBe('report');
+      expect(operatorGate(base({ kind: 'release_backlog', level })).do).toBe('act');
+    expect(operatorGate(base({ kind: 'release_backlog', hardNever: true })).do).toBe('desk');
   });
 
   it('Hands-on gets no new action', () => {

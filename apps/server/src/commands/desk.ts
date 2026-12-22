@@ -27,6 +27,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { acceptRecommendation, rejectRecommendation } from '../ceo/accept.ts';
+import { applyOwnersAnswer, backlogTriageAnswered } from '../ceo/backlog-triage.ts';
 import { onOwnerAnswer, onOwnerDecided } from '../ceo/learning.ts';
 import { rememberFromDeskAnswer } from '../ceo/memory.ts';
 import { resolveCeoPermissionItem } from '../ceo/permissions.ts';
@@ -122,6 +123,7 @@ export async function answerDeskItem(
     hygieneRepo?: string;
     batchQueued?: boolean;
     item?: Row;
+    backlogTriage?: Awaited<ReturnType<typeof backlogTriageAnswered>>;
   } = {};
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
@@ -290,6 +292,8 @@ export async function answerDeskItem(
       actor: userActor(user.id),
       name: user.displayName,
     });
+    const triageAnswer = await backlogTriageAnswered(ctx, tx, item, req.optionId, user);
+    if (triageAnswer) after.backlogTriage = triageAnswer;
     // An environment problem: "Let DevOps fix it" files the one request; any other answer withdraws the open ones.
     await environmentQuestionAnswered(
       ctx,
@@ -304,6 +308,7 @@ export async function answerDeskItem(
     if (hooks.withinTx) await hooks.withinTx(tx);
     return { ledgerEntryId: entryId, unblockedCardIds: blocked.map((b) => b.card_id) };
   });
+  if (after.backlogTriage) await applyOwnersAnswer(ctx, user, after.backlogTriage);
   if (after.mapped) continueIntake(ctx, after.mapped.intake, after.mapped.projectKey);
   if (after.batchQueued) ctx.services.dispatcher.trigger();
   if (after.hygieneRepo) await runHygieneForConfirmedRepo(ctx, after.hygieneRepo);

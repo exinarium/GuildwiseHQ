@@ -89,6 +89,8 @@ export const ProbeComposeServiceSchema = z.object({
   vars: z.array(z.string().max(80)).max(40).default([]),
   /** The service looks like a database (postgres, mysql, mariadb, mongo, redis image). */
   database: z.enum(['postgres', 'mysql', 'mongo', 'redis', 'other']).optional(),
+  /** The `profiles:` of the service; non-empty means it does not start by default. */
+  profiles: z.array(Name).max(20).optional(),
 });
 export type ProbeComposeService = z.infer<typeof ProbeComposeServiceSchema>;
 
