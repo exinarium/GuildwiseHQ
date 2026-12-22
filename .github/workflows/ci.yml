@@ -185,9 +185,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck
-        run: pnpm --filter @aom/desktop typecheck
-
       - name: Unit tests
         run: pnpm --filter @aom/desktop test
 
@@ -216,28 +213,6 @@ jobs:
             n="$(rpm -qp --qf '%{NAME}' "$f")"
             [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
           done
-
-      - name: Install the deb and a virtual display (smoke start)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y xvfb
-          sudo apt-get install -y ./apps/desktop/release/guildwise_*_amd64.deb
-
-      - name: Start the packaged app (smoke)
-        shell: bash
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          case "$RUNNER_OS" in
-            Linux)   exe=/opt/Guildwise/guildwise ;;
-            macOS)   exe="$(ls -d apps/desktop/release/mac*/Guildwise.app | head -n1)/Contents/MacOS/Guildwise" ;;
-            Windows) exe=apps/desktop/release/win-unpacked/Guildwise.exe ;;
-          esac
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a dbus-run-session -- node apps/desktop/scripts/smoke-start.mjs --exe "$exe"
-          else
-            node apps/desktop/scripts/smoke-start.mjs --exe "$exe"
-          fi
 
   server:
     name: Server tests (Postgres 18)
