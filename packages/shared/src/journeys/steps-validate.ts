@@ -20,6 +20,7 @@ export function allowedOn(kind: JourneyStep['kind']): readonly string[] {
     case 'gate':
       return ['approved', 'rejected', 'done', 'cancelled', 'any'];
     case 'webhook_call':
+    case 'pr_review':
       return ['done', 'failed', 'cancelled', 'any'];
   }
 }
@@ -139,6 +140,30 @@ export function validateJourneyWaitsAndGates(
     }
   }
 
+  // Review on GitHub: a branch needs its repository and branch; the previous card needs a workflow step before it.
+  for (const s of def.steps) {
+    if (s.kind !== 'pr_review') continue;
+    const leaving = def.handoffs.filter((h) => h.from === s.id);
+    if (s.source.from === 'branch') {
+      if (!s.source.repoId) err('no_repo', `Step "${s.label}" needs the repository to review.`, s.id);
+      if (!s.source.branch) err('no_branch', `Step "${s.label}" needs the branch whose merge it reviews.`, s.id);
+    } else if (!workflowBefore(def, s.id)) {
+      err(
+        'no_previous_card',
+        `Step "${s.label}" reviews the change of the previous card: put a workflow step before it.`,
+        s.id,
+      );
+    }
+    if (!leaving.some((h) => h.on === 'done' || h.on === 'any') && leaving.length > 0)
+      err('no_done_handoff', `Step "${s.label}" needs a handoff for when the review was posted.`, s.id);
+    if (!leaving.some((h) => h.on === 'failed' || h.on === 'cancelled' || h.on === 'any'))
+      warnings.push({
+        code: 'no_failed_handoff',
+        message: `Step "${s.label}" has no handoff for a review that could not run or post: the journey would stop there.`,
+        stepId: s.id,
+      });
+  }
+
   // {wait.link} only after a form wait that sends through a webhook step.
   for (const s of def.steps) {
     if (s.kind !== 'webhook_call' || !/\{wait\.link\}/.test(s.body)) continue;
@@ -192,4 +217,21 @@ export function serverStepCycle(def: JourneyDefinition): string | null {
   };
   for (const id of server) if (!color.get(id) && !found) visit(id);
   return found;
+}
+
+/** Is there a workflow step from which `stepId` can be reached (walking the handoffs backwards)? */
+function workflowBefore(def: JourneyDefinition, stepId: string): boolean {
+  const kinds = new Map(def.steps.map((s) => [s.id, s.kind] as const));
+  const seen = new Set<string>();
+  const queue = [stepId];
+  while (queue.length) {
+    const cur = queue.pop() as string;
+    for (const h of def.handoffs)
+      if (h.to === cur && !seen.has(h.from)) {
+        if (kinds.get(h.from) === 'workflow') return true;
+        seen.add(h.from);
+        queue.push(h.from);
+      }
+  }
+  return false;
 }

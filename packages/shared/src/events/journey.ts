@@ -63,7 +63,7 @@ export const journeyEvents = [
       visit: Visit,
       stepId: z.string().min(1),
       /** `workflow`: a card will be started; otherwise a placeholder that waits for 'Continue'. */
-      kind: z.enum(['workflow', 'wait', 'gate', 'webhook_call']).default('workflow'),
+      kind: z.enum(['workflow', 'wait', 'gate', 'webhook_call', 'pr_review']).default('workflow'),
       fromVisit: Visit.optional(),
       handoffId: z.string().optional(),
     }),
