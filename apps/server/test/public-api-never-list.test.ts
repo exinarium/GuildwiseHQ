@@ -149,7 +149,9 @@ describe('the /api/v1 write guard', () => {
     expect(() => checkApiV1Route({ method: 'GET', url: '/api/v1/cards/x' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/cards' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/blog/posts' })).not.toThrow();
-    expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/cards/:card/comments' })).not.toThrow();
+    expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/cards/:card/comments' })).toThrow(
+      WriteRouteError,
+    );
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/desk/:itemId/answer' })).toThrow(
       WriteRouteError,
     );
