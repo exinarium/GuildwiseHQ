@@ -399,6 +399,8 @@ export async function runPrReview(
         deps.log?.(`pr review ${payload.runId}: could not read the pull request description: ${msg(err)}`);
         return { prBody: { state: 'unavailable' }, issue: null };
       });
+    if (fetched.prBody.state === 'empty')
+      deps.log?.(`pr review ${payload.runId}: the pull request has no description`);
     const workItem: PromptWorkItem | null = payload.workItem
       ? payload.workItem
       : fetched.issue

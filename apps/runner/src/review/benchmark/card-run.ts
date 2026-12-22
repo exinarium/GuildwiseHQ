@@ -46,6 +46,10 @@ export interface CardSampleInput {
   opaque: string;
   /** The sample's output folder. */
   dir: string;
+  /** This run's own checkout root (createCheckoutRoot); the sample's checkout goes under it. */
+  checkoutRoot: string;
+  /** Aborting stops the running review (as the time limit does); the checkout is still removed. */
+  signal?: AbortSignal;
   /** The Review stage's limit (production: the stage's maxShiftMinutes). */
   timeoutMs?: number;
   now: () => Date;
@@ -111,7 +115,7 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
   const cap: Captured = { verdict: null, refused: [], comments: [], question: null, rpcs: [] };
   const events: RuntimeEvent[] = [];
   const started = Date.now();
-  const checkoutPath = cardCheckoutPath(i.paths.root, i.staged.ref);
+  const checkoutPath = cardCheckoutPath(i.checkoutRoot, i.staged.ref);
   let session: RuntimeSession | undefined;
   let timedOut = false;
   let failure: string | null = null;
@@ -167,6 +171,7 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
     },
   );
   try {
+    if (i.signal?.aborted) throw new Error('interrupted before the review started');
     await checkoutCard(i.staged, i.opaque, checkoutPath);
     await i.adapter.writeInstructions(sb, texts.instructions);
     session = await i.adapter.start({
@@ -193,11 +198,18 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
       void s.stop('time limit');
     }, timeoutMs);
     timer.unref?.();
+    const onAbort = () => {
+      void s.stop('interrupted');
+    };
+    i.signal?.addEventListener('abort', onAbort, { once: true });
+    if (i.signal?.aborted) onAbort();
     try {
       for await (const ev of s.events()) events.push(ev);
     } finally {
       clearTimeout(timer);
+      i.signal?.removeEventListener('abort', onAbort);
     }
+    if (i.signal?.aborted && !cap.verdict) failure ??= 'interrupted';
   } catch (err) {
     failure = String(err).slice(0, 400);
   } finally {
