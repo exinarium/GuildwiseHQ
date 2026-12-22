@@ -15,7 +15,7 @@ import {
 import { mkdtemp } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { type AgentPermissions, CODEX_RUNTIME, codexRoleProblem } from '@aom/shared';
+import { type AgentPermissions, CODEX_RUNTIME, codexRoleProblem, isPathLimitedEdit } from '@aom/shared';
 import { execa } from 'execa';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
@@ -23,7 +23,9 @@ import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { proxyEnv } from '../sandbox/harness-sandbox.ts';
+import { harnessWriteScope } from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { lookupBin } from './bin-lookup.ts';
@@ -1337,6 +1339,8 @@ export class CodexAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      /** Path-limited edit: the only writable paths of the working folder. */
+      writeScope?: WriteScope;
     },
   ): Promise<RuntimeSession> {
     const sb = await this.probeSandbox();
@@ -1361,6 +1365,7 @@ export class CodexAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      writeScope?: WriteScope;
     },
     sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
     codexHome: string,
@@ -1410,12 +1415,15 @@ export class CodexAdapter implements RuntimeAdapter {
             ],
           }
         : {}),
-      sandbox: this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, own.dir, [
-        ...(files.instructionsFile ? [files.instructionsFile] : []),
-        files.rulesDir,
-        // written by the runner before the launch: the next start trusts it to know which skills this session holds
-        join(own.dir, SKILLS_MANIFEST),
-      ]),
+      sandbox: {
+        ...this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, own.dir, [
+          ...(files.instructionsFile ? [files.instructionsFile] : []),
+          files.rulesDir,
+          // written by the runner before the launch: the next start trusts it to know which skills this session holds
+          join(own.dir, SKILLS_MANIFEST),
+        ]),
+        ...(o.writeScope ? { writeScope: o.writeScope } : {}),
+      },
       hiddenFromShell: sel.via === 'login' ? [authFile, join(own.dir, 'auth.json')] : [],
       unsetForShell: ['CODEX_API_KEY', 'CODEX_HOME'],
       // Codex starts `/bin/bash` by its absolute path: the masking shell is mounted over the box's bash
@@ -1448,6 +1456,22 @@ export class CodexAdapter implements RuntimeAdapter {
       throw new Error('codex_role_refused: DevOps and CEO shifts run on Claude Code');
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
+    // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee. Codex's own profile is
+    // not proven to keep writes inside the allowed paths, so it is refused here before any profile is built.
+    const pathLimited = edit && isPathLimitedEdit(input.agent);
+    const probed =
+      pathLimited && this.sandboxKind() === 'harness'
+        ? await this.probeSandbox()
+        : { ok: false, reason: 'not probed' };
+    const writeScope = harnessWriteScope({
+      pathLimited,
+      runtime: 'codex',
+      platform: this.host.platform ?? process.platform,
+      codexSandbox: this.sandboxKind(),
+      probe: () => probed,
+      cwd: input.cwd,
+      globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
+    });
     if (this.sandboxKind() === 'harness')
       return this.runHarness(input, {
         prompt: input.prompt,
@@ -1456,7 +1480,10 @@ export class CodexAdapter implements RuntimeAdapter {
         mayCommit: edit && perms.mayCommit,
         perms,
         roleKey: input.agent.roleKey,
+        ...(writeScope ? { writeScope } : {}),
       });
+    // never reached for a path-limited session (refused above), checked again: no unconfined launch
+    if (writeScope) throw new Error('codex_role_refused: path-limited edit needs the runner sandbox');
     await this.assertCanRun(input.account);
     const { codexHome, own } = this.openSession(input, perms, input.agent.roleKey, false);
     try {

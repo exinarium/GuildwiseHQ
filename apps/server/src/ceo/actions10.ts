@@ -16,6 +16,7 @@ import { resolveDevOpsApproval } from '../commands/devops.ts';
 import { isHighRisk } from '../commands/review-risk.ts';
 import { one, type Row } from '../db/sql.ts';
 import { refuse, truncate } from './actions.ts';
+import { involvementLevelOf } from './involvement.ts';
 import type { ActionDef, Prepared } from './types.ts';
 
 /**
@@ -61,6 +62,7 @@ const approveStep: ActionDef<ApproveStepParams> = {
       ...base,
       // 'recommend' when the owner keeps this kind: the engine puts the call on the Desk instead of deciding.
       deskMode: route === 'ada' ? 'decide' : 'recommend',
+      ...(route === 'ada' ? {} : { ownerKeeps: matter }),
       reservedKey: null,
       data: { cardRef: card.ref },
       involvement: {
@@ -134,6 +136,7 @@ const approveDevops: ActionDef<ApproveDevopsParams> = {
     return {
       ...base,
       deskMode: route === 'ada' ? 'decide' : 'recommend',
+      ...(route === 'ada' ? {} : { ownerKeeps: 'devops_outside' }),
       reservedKey: involvementReservedKey(stored, 'approval', 'devops', facts),
       data: { item, requestId: data.devopsRequestId },
       involvement: { matter: 'devops_outside', basis: switchBasis(stored, 'devops_outside') },
@@ -148,6 +151,8 @@ const approveDevops: ActionDef<ApproveDevopsParams> = {
       requestId,
       p.decision === 'approve' ? 'approved' : 'rejected',
       p.note,
+      undefined,
+      { level: await involvementLevelOf(env.ctx.pool, env.orgId), kind: 'devops_outside' },
     );
     return {
       message: `${p.decision === 'approve' ? 'Approved' : 'Rejected'} the DevOps request.`,

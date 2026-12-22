@@ -119,7 +119,7 @@ export const ceoEvents = [
       section: z.enum(['decided', 'handled']),
       /** The kind of decision (an involvement kind), `section3:<sub-kind>`, or an owner-reserved key. */
       matter: z.string().min(1).max(80),
-      basis: z.enum(['level', 'switch', 'go_with_recommendations', 'handover']),
+      basis: z.enum(['level', 'switch', 'go_with_recommendations', 'handover', 'policy']),
       level: z.enum(['hands_off', 'check_ins', 'hands_on']),
       what: z.string().min(1).max(300),
       why: z.string().max(1000),
@@ -137,6 +137,11 @@ export const ceoEvents = [
         .optional(),
       reversible: z.boolean().default(false),
     }),
+  ),
+  /** The daily report listed these decisions: the next report lists only newer ones. */
+  defineEvent(
+    'InvolvementDecisionsReported',
+    z.object({ orgId: Id, deskItemId: Id, decisionIds: z.array(Id).max(500) }),
   ),
   /** The standing chat thread of the owner with the CEO. */
   defineEvent('CeoChatLinked', z.object({ orgId: Id, threadId: Id })),
@@ -558,6 +563,8 @@ export const ceoEvents = [
       redo: z.object({ action: z.string().min(1), params: z.record(z.string(), z.unknown()) }).optional(),
       /** The class of the corrected action, when there is one. */
       class: z.string().max(60).optional(),
+      /** The "Decided for you" entry this correction is recorded against. */
+      involvementDecisionId: Id.optional(),
     }),
   ),
   /** The correction's rule was edited in the chat card ("Edit"). */

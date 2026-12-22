@@ -43,6 +43,8 @@ export interface GuardConfig {
   auditFile?: string;
   /** A "Scan with DevOps" shift: read-only. Commands that start, build, install, connect or write are refused (`scanVerdict`). */
   readOnlyScan?: boolean;
+  /** The shift's scratch folder: the only place `aom devops-done --summary-file/--commands-file` may name in a scan. */
+  scratch?: string;
   /** Folders a scan may not read at all (the runner's secrets and keys), besides the user's own credential folders. */
   secretRoots?: string[];
   /** For a shift: its kind, copied into every audit entry. */
@@ -2798,7 +2800,13 @@ const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = [
     },
   },
   { path: ['deploy', 'status'], spec: { valueLongs: ['project', 'run'], maxPositionals: 0 } },
-  { path: ['devops-done'], spec: { valueLongs: ['summary', 'message', 'note'], maxPositionals: 6 } },
+  {
+    path: ['devops-done'],
+    spec: {
+      valueLongs: ['summary', 'message', 'note', 'summary-file', 'commands-file', 'command'],
+      maxPositionals: 6,
+    },
+  },
   { path: ['devops-question'], spec: { valueLongs: ['question', 'message'], maxPositionals: 6 } },
 ];
 
@@ -2810,6 +2818,19 @@ function scanAom(args: string[], cwd: string, cfg: GuardConfig): GuardVerdict | 
   for (const w of p.values) {
     const bad = secretPath(w, cwd, cfg, false);
     if (bad) return refuseSecret(bad);
+  }
+  if (m.path[0] === 'devops-done') {
+    const root = resolve(cfg.scratch ?? cwd);
+    for (let i = m.path.length; i < args.length; i++) {
+      const a = args[i] as string;
+      const mm = /^--(?:summary|commands)-file(?:=(.*))?$/.exec(a);
+      if (!mm) continue;
+      const v = mm[1] ?? args[i + 1];
+      if (v === undefined) continue;
+      const abs = resolveArg(v, cwd, cfg.home);
+      if (abs === null || !(abs === root || abs.startsWith(`${root.replace(/\/+$/, '')}/`)))
+        return refuseScan(`\`aom devops-done ${a.split('=')[0]}\` with a file outside the scratch folder`);
+    }
   }
   return null;
 }

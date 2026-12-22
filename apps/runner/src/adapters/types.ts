@@ -129,6 +129,11 @@ export interface ShiftStartInput {
   instructionsMarkdown: string;
   /** Worktree path or agent scratch dir. */
   cwd: string;
+  /**
+   * Path-limited edit: the globs the session may write (the guard's `effectiveWritableGlobs`: the role's globs plus the
+   * architect's investigation folder and report path). Absent: the role's own `writableGlobs`.
+   */
+  writeScopeGlobs?: string[];
   sandbox: Pick<Sandbox, 'home' | 'configDir' | 'scratch' | 'tmp' | 'cacheRoot'>;
   agent: AgentRuntimeSpec;
   /** AOM_IPC_URL, AOM_SHIFT_TOKEN, AOM_SHIFT_ID, AOM_SHIFT_ENV_FILE, PATH prefix, plus the sandbox env. */

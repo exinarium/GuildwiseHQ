@@ -187,6 +187,8 @@ export const devopsEvents = [
       /** The server approved it by itself (a merge-conflict resolution on a project that waives merge approval). */
       auto: z.boolean().optional(),
       note: z.string().optional(),
+      /** Ada decided it because of the owner's involvement level (the level and the switch kind), not the owner. */
+      involvement: z.object({ level: z.string(), kind: z.string() }).optional(),
     }),
   ),
   /**

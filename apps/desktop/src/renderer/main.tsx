@@ -1,3 +1,4 @@
+import './zod-config.ts';
 import { createRoot } from 'react-dom/client';
 import { App, type Bridge } from './App.tsx';
 import './app.css';

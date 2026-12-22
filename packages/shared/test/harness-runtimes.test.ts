@@ -49,7 +49,7 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
   });
 
   for (const runtime of [GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-    it(`${runtime}: builder and reviewer run, DevOps/CEO/browser/path-limited writers do not`, () => {
+    it(`${runtime}: builder, reviewer, architect and writer run; DevOps/CEO/browser roles do not`, () => {
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
@@ -67,7 +67,14 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
           roleKey: 'writer',
           permissions: perms({ writableGlobs: ['docs/**'] }),
         }),
-      ).toMatch(/certain paths/);
+      ).toBeNull();
+      expect(
+        runtimeRoleProblem(
+          runtime,
+          { roleKey: 'architect', permissions: perms({ writableGlobs: ['docs/**', '**/*.md'] }) },
+          { harness: true },
+        ),
+      ).toBeNull();
     });
     it(`${runtime}: a shell-less role runs, with a shell that only runs aom`, () => {
       expect(

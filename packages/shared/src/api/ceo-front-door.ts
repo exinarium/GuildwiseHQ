@@ -97,6 +97,8 @@ export const CorrectCeoRequestSchema = z
     redo: z.object({ action: z.string().min(1), params: z.record(z.string(), z.unknown()) }).optional(),
     /** Unchecked "Make it a rule" records the correction without a memory. */
     makeRule: z.boolean().default(true),
+    /** The "Decided for you" entry this corrects: the correction is recorded against it. */
+    involvementDecisionId: z.uuid().optional(),
   })
   .refine((v) => v.actionId || v.orderTurnId || v.chatMessageId || v.deskItemId || v.text, {
     message: 'say what is corrected',

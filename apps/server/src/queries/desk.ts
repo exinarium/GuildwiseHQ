@@ -638,6 +638,8 @@ export function toDeskDto(
             actions: r.data.ceo.actions ?? [],
             ...(r.data.ceo.repeats ? { repeats: r.data.ceo.repeats } : {}),
             ...(r.data.ceo.orderTurns ? { orderTurns: r.data.ceo.orderTurns } : {}),
+            ...(r.data.ceo.decidedForYou ? { decidedForYou: r.data.ceo.decidedForYou } : {}),
+            ...(r.data.ceo.handledByTeam ? { handledByTeam: r.data.ceo.handledByTeam } : {}),
             scores: r.data.ceo.scores ?? [],
             fallback: r.data.fallback === true,
           },
