@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoPolicySchema } from '../ceo/policy.ts';
 import { type CeoSettingsSchema, UpdateCeoSettingsRequestSchema } from '../ceo/settings.ts';
 import { type CeoMemoryKind, CeoTaskStatus } from '../events/ceo.ts';
@@ -15,6 +16,20 @@ export const UpdateCeoPolicyRequestSchema = z.object({
   note: z.string().max(500).optional(),
 });
 export type UpdateCeoPolicyRequest = z.infer<typeof UpdateCeoPolicyRequestSchema>;
+
+/** The Owner's first answer to "How involved do you want to be?" (setup, GW2-07 1.1). */
+export const ChooseFirstInvolvementRequestSchema = z.object({
+  level: InvolvementLevel,
+  /** Only the kinds that differ from the level's preset need be sent. */
+  kinds: z.partialRecord(InvolvementKind, SwitchValue).optional(),
+  goWithRecommendations: z.boolean().optional(),
+});
+export type ChooseFirstInvolvementRequest = z.infer<typeof ChooseFirstInvolvementRequestSchema>;
+export const ChooseFirstInvolvementResponseSchema = z.object({
+  applied: z.boolean(),
+  level: InvolvementLevel,
+});
+export type ChooseFirstInvolvementResponse = z.infer<typeof ChooseFirstInvolvementResponseSchema>;
 
 /** The reset confirms the delegations the defaults restore; `false` refuses them as a plain update would. */
 export const ResetCeoPolicyRequestSchema = z.object({ confirmDelegation: z.boolean().optional() });

@@ -63,6 +63,7 @@ import {
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
+  INVOLVEMENT_CHOICE_FEATURE,
   type InstallableRuntime,
   type IntegrationKindId,
   type IpcRpcResponse,
@@ -456,6 +457,7 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readInvolvementChoice, recordInvolvementResult } from './setup/involvement-choice.ts';
 import { readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
@@ -1816,6 +1818,7 @@ export class Runner {
       if (!this.office) this.reportDevopsState();
       this.sentSafetyState = undefined;
       this.reportSafetyState();
+      this.sendInvolvementChoice();
       this.reportMaintenanceLog();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
@@ -2422,6 +2425,7 @@ export class Runner {
     // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
     const m = setInterval(() => {
       this.reportMcpServers(false);
+      this.sendInvolvementChoice();
       // office work only: no Claude Code, Codex or Gemini CLI here, so no login or usage to probe
       if (this.office) return;
       void this.probeAccountLogins();
@@ -4229,6 +4233,10 @@ export class Runner {
       return;
     }
     switch (msg.type) {
+      case 'involvement.choice.result':
+        // applied or not, the question is closed: the stored offer follows the server and the record goes
+        recordInvolvementResult(this.paths.root, msg);
+        break;
       case 'shift.start': {
         if (this.refusedReason) break;
         // office work only, defence in depth (the server never sends these): no code, DevOps or non-model-only shift runs here
@@ -5845,6 +5853,25 @@ export class Runner {
       policyFile,
       platform: process.platform,
     };
+  }
+
+  /**
+   * The Owner's first involvement answer given at this computer: sent to a server that announced it, and kept until the
+   * server answers (sent again on the next welcome or minute). Nothing is sent without a record this runner sealed.
+   */
+  sendInvolvementChoice(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(INVOLVEMENT_CHOICE_FEATURE)) return;
+    const rec = readInvolvementChoice(this.paths.root, this.opts.policyDir ?? policyDir());
+    if (!rec) return;
+    this.client.send('involvement.choice', {
+      choiceId: rec.choiceId,
+      orgId: rec.orgId,
+      level: rec.level,
+      ...(rec.kinds ? { kinds: rec.kinds } : {}),
+      ...(rec.goWithRecommendations === undefined
+        ? {}
+        : { goWithRecommendations: rec.goWithRecommendations }),
+    });
   }
 
   private reportSafetyState(): void {

@@ -40,6 +40,7 @@ import {
 import { PriorityScaleSchema } from '../cards/priority.ts';
 import { DiffStats, StoredCompletionAction } from '../cards/types.ts';
 import { RunnerDiagnosticsRequestSchema } from '../ceo/diagnostics.ts';
+import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoShiftSchema } from '../ceo/ipc.ts';
 import { CeoOrderSpecSchema, ToolCountsSchema } from '../ceo/turns.ts';
 import {
@@ -2690,6 +2691,25 @@ export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSch
  */
 export const DevopsInstallLocalSchema = msg('devops.install.local', { on: z.boolean() });
 /**
+ * The Owner's first answer to "How involved do you want to be?", given at a computer (the desktop app or the terminal
+ * installer) and relayed by its runner. The server applies it only while nobody has chosen, and only from an active
+ * computer serving the organization whose user is the Owner; the answer is `involvement.choice.result`.
+ */
+export const InvolvementChoiceSchema = msg('involvement.choice', {
+  choiceId: z.uuid(),
+  orgId: z.uuid(),
+  level: InvolvementLevel,
+  kinds: z.partialRecord(InvolvementKind, SwitchValue).optional(),
+  goWithRecommendations: z.boolean().optional(),
+});
+export const InvolvementChoiceResultSchema = msg('involvement.choice.result', {
+  choiceId: z.uuid(),
+  applied: z.boolean(),
+  level: InvolvementLevel,
+});
+/** Announced in `welcome.features` by a server that accepts `involvement.choice`. A runner sends it to no other. */
+export const INVOLVEMENT_CHOICE_FEATURE = 'involvement-choice:1';
+/**
  * A20: the DevOps preconditions of this workstation as the runner reads them now: the (organisation, DevOps engineer)
  * pairs that hold the grant and, per runtime, why the DevOps box cannot start here (null: it can). Sent on welcome and
  * whenever it changes; the server resumes parked DevOps work from it. Not acked.
@@ -3344,6 +3364,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   StorageDirectReportSchema,
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
+  InvolvementChoiceSchema,
   DevopsStateSchema,
   SafetyStateMsgSchema,
   ReleaseArtefactPreparedSchema,
@@ -3371,6 +3392,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   RepoCommitProbeSchema,
   RepoCiReadSchema,
   CiLogFetchSchema,
+  InvolvementChoiceResultSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,

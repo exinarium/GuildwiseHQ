@@ -20,6 +20,7 @@ import {
 } from '@aom/shared';
 import { z } from 'zod';
 import type { OsKind } from './elevate.ts';
+import { type AppInvolvement, AppInvolvementSchema } from './involvement-step.ts';
 import { type AppSafety, AppSafetySchema } from './safety-step.ts';
 
 /** Where `guildwise-admin app-link` writes the person's link file. */
@@ -128,6 +129,32 @@ export class AppApiClient {
   /** A6: the safety choice of this computer (read only). */
   safety(): Promise<AppSafety> {
     return this.call('GET', 'safety', AppSafetySchema);
+  }
+
+  /** The involvement question of this computer's organizations (read only). */
+  involvement(): Promise<AppInvolvement> {
+    return this.call('GET', 'involvement', AppInvolvementSchema);
+  }
+
+  /** The Owner's first involvement answer; the runner relays it to the server. */
+  async involvementChoose(answer: {
+    orgId: string;
+    level: string;
+    kinds?: Record<string, string>;
+    goWithRecommendations?: boolean;
+  }): Promise<{ ok: true } | { ok: false; reason?: string; detail?: string }> {
+    try {
+      await this.call('POST', 'involvement/choose', z.object({}).passthrough(), answer);
+      return { ok: true };
+    } catch (e) {
+      if (!(e instanceof AppApiError)) return { ok: false };
+      const body = e.body as { reason?: string; detail?: string } | undefined;
+      return {
+        ok: false,
+        ...(body?.reason ? { reason: body.reason } : {}),
+        ...(body?.detail ? { detail: body.detail } : {}),
+      };
+    }
   }
 
   /** A6: the first safety choice, the clicked preset only. The runner answers why when it does not save it. */

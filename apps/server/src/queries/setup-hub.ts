@@ -1,6 +1,7 @@
 import {
   FORGE_LABELS,
   type ForgeKind,
+  type InvolvementLevel,
   type SetupHub,
   type SetupHubStep,
   type SetupHubStepId,
@@ -41,6 +42,8 @@ export interface SetupHubFacts {
   /** The viewer's push subscription labels. */
   devices: string[];
   pushEnabled: boolean;
+  /** The Owner's level and whether they chose it; left out for everyone else (no step). */
+  involvement?: { level: InvolvementLevel; chosen: boolean };
 }
 
 export interface HubViewer {
@@ -60,6 +63,7 @@ export const HUB_LINKS: Record<SetupHubStepId, string> = {
   ai: '/integrations?focus=claude-code',
   code: '/integrations?focus=github',
   project: '/projects?new=1',
+  involvement: '/start/involvement',
   devices: '/settings/devices',
 };
 
@@ -208,6 +212,15 @@ export function buildSetupHub(f: SetupHubFacts, viewer: HubViewer): SetupHub {
       : { state: 'todo', reason: null, values: {} },
     { actionable: viewer.manager },
   );
+  if (f.involvement) {
+    add(
+      'involvement',
+      f.involvement.chosen
+        ? { state: 'done', reason: null, values: { involvementLevel: f.involvement.level } }
+        : { state: 'todo', reason: null, values: {} },
+      { optional: true },
+    );
+  }
   if (f.pushEnabled) {
     const devices = f.devices
       .map((d) => d.trim())
