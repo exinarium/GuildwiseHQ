@@ -110,8 +110,9 @@ export interface RuntimeGuarantees {
   /** The box exists only where the session runs in the runner's harness sandbox (Codex: not where it uses its own sandbox). */
   devopsBoxNeedsHarness?: boolean;
   /**
-   * `pathScopedWrites` holds only in the runner's own harness sandbox; the CLI's own sandbox (Codex's permission profile on
-   * macOS or with `sandbox: 'native'`) has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
+   * `pathScopedWrites` holds only in the runner's own sandbox (the harness box on Linux, the Seatbelt box on macOS:
+   * `RuntimeEnvironment.osWriteLimit`); the CLI's own sandbox (Codex's permission profile on macOS or with `sandbox: 'native'`)
+   * has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
    */
   pathScopedWritesNeedsHarness?: boolean;
 }
@@ -180,7 +181,16 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
 export interface RuntimeEnvironment {
   /** The session runs in the runner's own harness sandbox (false: the CLI's own sandbox, as Codex does on macOS). Unknown: absent. */
   harness?: boolean;
+  /**
+   * The runner's operating-system write limit for path-limited edit can start here (bubblewrap on Linux and WSL2, Seatbelt on
+   * macOS). Unknown (the server, the web): absent.
+   */
+  osWriteLimit?: boolean;
 }
+
+/** The reason when the runner's write limit for path-limited edit cannot start on this workstation. */
+export const OS_WRITE_LIMIT_MISSING_REASON =
+  "the runner's operating-system write limit (bubblewrap on Linux, Seatbelt on macOS) cannot start here";
 
 export interface RoleForRuntimeCheck {
   roleKey: string;
@@ -219,6 +229,18 @@ export function runtimeRoleRefusal(
   /** Where the runtime runs, when known (the runner knows; the server does not and passes nothing). */
   env: RuntimeEnvironment = {},
 ): RoleRefusal | null {
+  // path-limited edit on any runtime (Claude Code included): the runner's OS-level write limit must be able to start here
+  if (
+    env.osWriteLimit === false &&
+    !role.isDevops &&
+    role.roleKey !== 'devops' &&
+    !isCeoRole(role) &&
+    isPathLimitedEdit(role)
+  )
+    return {
+      guarantee: 'path_scoped_writes',
+      message: pathLimitedEditRefusal(OS_WRITE_LIMIT_MISSING_REASON),
+    };
   const g = RUNTIME_GUARANTEES[runtime];
   if (!g) return null;
   // DevOps returns before the permission checks: where the box runs it, the box fixes its tools
@@ -259,7 +281,11 @@ export function runtimeRoleRefusal(
     };
   if (isPathLimitedEdit(role)) {
     // the runner's sandbox enforces the write scope (it decides at session start whether it can be built here)
-    if (!g.pathScopedWrites || (g.pathScopedWritesNeedsHarness && env.harness === false))
+    // (Codex on macOS uses its own sandbox, but the runner's Seatbelt box replaces it for these roles where it can start)
+    if (
+      !g.pathScopedWrites ||
+      (g.pathScopedWritesNeedsHarness && env.harness === false && env.osWriteLimit !== true)
+    )
       return { guarantee: 'path_scoped_writes', message: pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON) };
     return null;
   }
