@@ -62,3 +62,77 @@ describe('CompanionServices', () => {
     expect(screen.getByTestId('out').textContent).toBe('["mailpit"]');
   });
 });
+
+function OneShotHarness({ services }: { services: Array<Record<string, unknown>> }) {
+  const [a, setA] = useState<Answers>(base());
+  return (
+    <>
+      <CompanionServices answers={a} set={(p) => setA({ ...a, ...p })} stack={{ services } as never} />
+      <output data-testid="out">{JSON.stringify(a.companions ?? null)}</output>
+    </>
+  );
+}
+
+describe('CompanionServices: one-time services', () => {
+  const checked = (name: string) => (screen.getByTestId(`companion-${name}`) as HTMLInputElement).checked;
+
+  it('a restart "no" service is unticked and marked, the proxy is ticked, and ticking it writes the list', () => {
+    render(
+      <OneShotHarness services={[{ name: 'app' }, { name: 'caddy' }, { name: 'migrate', restart: 'no' }]} />,
+    );
+    expect(checked('caddy')).toBe(true);
+    expect(checked('migrate')).toBe(false);
+    expect(screen.getByTestId('companion-services').textContent).toContain('migrate (runs once)');
+    expect(screen.getByTestId('companion-services').textContent).not.toContain('caddy (runs once)');
+    fireEvent.click(screen.getByTestId('companion-caddy'));
+    expect(screen.getByTestId('out').textContent).toBe('[]');
+    fireEvent.click(screen.getByTestId('companion-migrate'));
+    expect(screen.getByTestId('out').textContent).toBe('["migrate"]');
+  });
+
+  it('ticking a one-time service keeps the default of the others', () => {
+    render(
+      <OneShotHarness services={[{ name: 'app' }, { name: 'caddy' }, { name: 'migrate', restart: 'no' }]} />,
+    );
+    fireEvent.click(screen.getByTestId('companion-migrate'));
+    expect(screen.getByTestId('out').textContent).toBe('["caddy","migrate"]');
+  });
+
+  it('a service the app waits for until it completes is unticked; one without a restart key stays ticked', () => {
+    render(
+      <OneShotHarness
+        services={[
+          {
+            name: 'app',
+            dependsOn: [
+              { service: 'init', condition: 'service_completed_successfully' },
+              { service: 'worker', condition: 'service_started' },
+            ],
+          },
+          { name: 'init' },
+          { name: 'worker' },
+        ]}
+      />,
+    );
+    expect(checked('init')).toBe(false);
+    expect(checked('worker')).toBe(true);
+  });
+
+  it('a saved list that names a one-time service keeps it ticked', () => {
+    function Saved() {
+      const [a, setA] = useState<Answers>({ ...base(), companions: ['migrate'] });
+      return (
+        <CompanionServices
+          answers={a}
+          set={(p) => setA({ ...a, ...p })}
+          stack={
+            { services: [{ name: 'app' }, { name: 'caddy' }, { name: 'migrate', restart: 'no' }] } as never
+          }
+        />
+      );
+    }
+    render(<Saved />);
+    expect(checked('migrate')).toBe(true);
+    expect(checked('caddy')).toBe(false);
+  });
+});

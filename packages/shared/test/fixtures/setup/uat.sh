@@ -137,12 +137,62 @@ svc_running() {
   [ -n "$id" ] || return 1
   [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]
 }
+# the one-time services of the compose file: restart "no" written out, or one another service waits for with
+# condition service_completed_successfully (read from the merged configuration, as docker compose prints it)
+ONE_SHOT=" $({ { dc --profile '*' config 2>/dev/null || dc config 2>/dev/null; } | awk 'function ind(s) { match(s, /^ */); return RLENGTH }
+function key(s) { sub(/:.*$/, "", s); sub(/^- */, "", s); gsub(/["'\'']/, "", s); return s }
+{
+  if ($0 ~ /^[ \t]*(#.*)?$/) next
+  i = ind($0); l = substr($0, i + 1)
+  if (i == 0) { on = (l ~ /^services:[ ]*$/); si = -1; ki = -1; next }
+  if (!on) next
+  if (si < 0) si = i
+  if (i < si) next
+  if (i == si) { svc = key(l); dep = 0; ki = -1; next }
+  if (ki < 0) ki = i
+  if (i < ki) next
+  if (i == ki) { dep = (l ~ /^depends_on:/); di = -1; if (l ~ /^restart:[ ]*["'\'']?no["'\'']?[ ]*$/) print svc; next }
+  if (!dep) next
+  if (di < 0) di = i
+  if (i < di) next
+  if (i == di) { d = key(l); next }
+  if (l ~ /^condition:[ ]*["'\'']?service_completed_successfully["'\'']?[ ]*$/) print d
+}' | sort -u | tr '\n' ' '; } || true) "
+is_one_shot() { case "$ONE_SHOT" in *" $1 "*) return 0 ;; esac; return 1; }
+ONESHOT_TIMEOUT=300
+# "<status> <exit code>" of the newest container of a service, also a stopped one; nothing when it has none
+svc_state() {
+  local id
+  id="$({ dc --profile '*' ps -a -q "$1" 2>/dev/null || dc ps -a -q "$1" 2>/dev/null; } | head -n 1)" || id=
+  [ -n "$id" ] || return 0
+  docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$id" 2>/dev/null || true
+}
+# a companion is in place: a one-time service has finished with exit code 0, any other service runs
+companion_ok() {
+  if is_one_shot "$1"; then [ "$(svc_state "$1")" = "exited 0" ]; else svc_running "$1"; fi
+}
+# wait until a one-time service has finished; it must end with exit code 0
+wait_one_shot() {
+  local st waited=0
+  while :; do
+    st="$(svc_state "$1")"
+    case "$st" in
+      '') die "the one-time service $1 has no container after it was started" ;;
+      exited\ *|dead\ *) break ;;
+    esac
+    [ "$waited" -lt "$ONESHOT_TIMEOUT" ] || die "the one-time service $1 did not finish within ${ONESHOT_TIMEOUT}s"
+    sleep 2
+    waited=$((waited + 2))
+  done
+  [ "${st##* }" = 0 ] || die "the one-time service $1 failed with exit code ${st##* } (see: docker compose logs $1)"
+}
 find_missing_companions() {
   local s
   missing_cs=()
   for s in $(dc config --services); do
     [ "$s" != "$SERVICE" ] || continue
-    svc_running "$s" || missing_cs+=("$s")
+    ! is_one_shot "$s" || continue
+    companion_ok "$s" || missing_cs+=("$s")
   done
 }
 no_companion_missing() {
@@ -202,7 +252,9 @@ if [ "$DRY_RUN" = 1 ]; then
   would "check $HEALTH_URL answers, and put the previous version back if it does not"
   find_missing_companions
   if [ "${#missing_cs[@]}" -gt 0 ]; then
-    for s in "${missing_cs[@]}"; do would "start $s (not running)"; done
+    for s in "${missing_cs[@]}"; do
+      if is_one_shot "$s"; then would "run $s once (it has not finished successfully yet)"; else would "start $s (not running)"; fi
+    done
   else
     would "start no companion (every other service is running or not part of this setup)"
   fi
@@ -220,8 +272,13 @@ if [ "${#missing_cs[@]}" -gt 0 ]; then
     die "a companion service did not start (${missing_cs[*]}); see the compose error above"
   fi
   for s in "${missing_cs[@]}"; do
-    svc_running "$s" || die "the companion $s is not running after it was started"
-    say "started companion $s"
+    if is_one_shot "$s"; then
+      wait_one_shot "$s"
+      say "ran one-time service $s (exit code 0)"
+    else
+      svc_running "$s" || die "the companion $s is not running after it was started"
+      say "started companion $s"
+    fi
   done
 else
   say "no companion needed starting"

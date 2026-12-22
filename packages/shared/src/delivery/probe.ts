@@ -91,8 +91,30 @@ export const ProbeComposeServiceSchema = z.object({
   database: z.enum(['postgres', 'mysql', 'mongo', 'redis', 'other']).optional(),
   /** The `profiles:` of the service; non-empty means it does not start by default. */
   profiles: z.array(Name).max(20).optional(),
+  /** `restart:` as written (`no`, `always`, `on-failure[:n]`, `unless-stopped`). */
+  restart: z.string().max(40).optional(),
+  /** The services this one waits for, with the `condition:` of the long form (none for the short form). */
+  dependsOn: z
+    .array(z.object({ service: Name, condition: z.string().max(60).optional() }))
+    .max(20)
+    .optional(),
 });
 export type ProbeComposeService = z.infer<typeof ProbeComposeServiceSchema>;
+
+/**
+ * The one-time services of a compose file: `restart: "no"` written out, or a service another one waits for with
+ * `condition: service_completed_successfully`. A service without a restart key is NOT one-time.
+ */
+export function oneShotServiceNames(
+  services: ReadonlyArray<Pick<ProbeComposeService, 'name' | 'restart' | 'dependsOn'>>,
+): Set<string> {
+  const out = new Set<string>();
+  for (const s of services) if (s.restart === 'no') out.add(s.name);
+  for (const s of services)
+    for (const d of s.dependsOn ?? [])
+      if (d.condition === 'service_completed_successfully') out.add(d.service);
+  return out;
+}
 
 export const ProbeComposeFileSchema = z.object({
   path: z.string().max(300),
