@@ -21,7 +21,13 @@ import {
 } from '../src/adapters/claude-policy.ts';
 import { codexFilesystem, codexRules } from '../src/adapters/codex.ts';
 import { deniedShellPrefixes } from '../src/adapters/denied-shell.ts';
-import { gitWriteScope, materializeLooseRefs, refFence } from '../src/git/harden.ts';
+import {
+  branchRefFence,
+  gitWriteScope,
+  materializeLooseRefs,
+  refFence,
+  stableRefFence,
+} from '../src/git/harden.ts';
 import { homeTemp } from './bin-home.ts';
 import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
 
@@ -351,6 +357,8 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
       expect(fence).toContain(p);
     expect(fence).not.toContain(join(common, 'refs', 'heads', 'aom', 'toy-1-x'));
     expect(fence).not.toContain(join(common, 'refs', 'heads', 'aom'));
+    // GWP-480: the fence is the stable part plus the volatile branch part, nothing else
+    expect(fence).toEqual([...stableRefFence(card), ...branchRefFence(card)]);
     expect(gitWriteScope(card, [common])).toEqual([
       admin,
       join(common, 'objects'),
@@ -359,14 +367,30 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
     ]);
   });
 
+  it('GWP-480: the stable part holds nothing under refs/heads; the branch part holds the other branches only', () => {
+    const heads = join(common, 'refs', 'heads');
+    expect(stableRefFence(card).filter((p) => p.startsWith(heads))).toEqual([]);
+    expect(stableRefFence(card)).toEqual(
+      expect.arrayContaining([join(common, 'packed-refs'), join(common, 'refs', 'tags')]),
+    );
+    const branch = branchRefFence(card);
+    expect(branch.every((p) => p.startsWith(`${heads}/`))).toBe(true);
+    expect(branch).toEqual(expect.arrayContaining([join(heads, 'main'), join(heads, 'aom', 'toy-2-other')]));
+    expect(branch).not.toContain(join(heads, 'aom', 'toy-1-x'));
+  });
+
   it('Claude: the narrow write scope and the fence for a committing role; no git writes for a read-only role', () => {
-    const fs = (key: string) =>
-      buildShiftSettings(perms(key), policyCtx({ cwd: card, gitDirs: [common] }), POLICY_PATHS, key).sandbox
-        ?.filesystem;
+    const fs = (key: string, platform: NodeJS.Platform = 'linux') =>
+      buildShiftSettings(perms(key), policyCtx({ cwd: card, gitDirs: [common], platform }), POLICY_PATHS, key)
+        .sandbox?.filesystem;
     const b = fs('builder');
     expect(b?.allowWrite).toEqual(expect.arrayContaining(gitWriteScope(card, [common])));
     expect(b?.allowWrite).not.toContain(common);
-    expect(b?.denyWrite).toEqual(expect.arrayContaining(refFence(card)));
+    // GWP-480: on Linux only the stable part, nothing under refs/heads (a per-command bwrap would plant a deleted branch)
+    expect(b?.denyWrite).toEqual(expect.arrayContaining(stableRefFence(card)));
+    expect((b?.denyWrite ?? []).filter((p) => p.startsWith(join(common, 'refs', 'heads')))).toEqual([]);
+    // macOS Seatbelt makes no mount points: the whole fence stays
+    expect(fs('builder', 'darwin')?.denyWrite).toEqual(expect.arrayContaining(refFence(card)));
     expect(shadowedWrites(b ?? { allowWrite: [], denyWrite: [] }, card)).toEqual([]);
     const r = fs('reviewer');
     expect((r?.allowWrite ?? []).filter((p) => p.startsWith(common))).toEqual([]);
@@ -376,11 +400,36 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
       policyCtx({ cwd: card, gitDirs: [common] }),
       POLICY_PATHS,
     ).sandbox?.filesystem;
-    expect(m?.denyWrite).toEqual(expect.arrayContaining(refFence(card)));
+    expect(m?.denyWrite).toEqual(expect.arrayContaining(stableRefFence(card)));
+    expect((m?.denyWrite ?? []).filter((p) => p.startsWith(join(common, 'refs', 'heads')))).toEqual([]);
   });
 
-  it('Codex: the fence is read-only inside the writable refs', () => {
+  it('Codex: the fence is read-only inside the writable refs (on Linux the stable part only)', () => {
+    const fsOn = (platform: NodeJS.Platform) =>
+      codexFilesystem({
+        platform,
+        cwd: card,
+        readOnlyCwd: false,
+        sandbox: { home: '/r/a/home', scratch: '/r/a/scratch', tmp: '/tmp/aom-x', cacheRoot: '/r/cache' },
+        gitDirs: [common],
+        mayCommit: true,
+        readDirs: [],
+        addDirs: [],
+        toolchainReadPaths: [],
+        aomReadPaths: [],
+        codexReadPaths: [],
+      } as unknown as Parameters<typeof codexFilesystem>[0]);
+    const linux = fsOn('linux');
+    expect(linux[join(common, 'refs')]).toBe('write');
+    for (const p of stableRefFence(card)) expect(linux[p], p).toBe('read');
+    for (const p of branchRefFence(card)) expect(linux[p], p).toBeUndefined();
+    const mac = fsOn('darwin');
+    for (const p of refFence(card)) expect(mac[p], p).toBe('read');
+  });
+
+  it('Codex on macOS: the whole fence is read-only inside the writable refs', () => {
     const fs = codexFilesystem({
+      platform: 'darwin',
       cwd: card,
       readOnlyCwd: false,
       sandbox: { home: '/r/a/home', scratch: '/r/a/scratch', tmp: '/tmp/aom-x', cacheRoot: '/r/cache' },

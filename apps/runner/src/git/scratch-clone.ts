@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git } from './git.ts';
+import { cleanEmptyRefs, git } from './git.ts';
 
 /**
  * quiet-approvals phase B, S7: conflict work without git writes in a main clone. The RUNNER makes a scratch clone in the
@@ -72,6 +72,8 @@ export async function makeScratchClone(o: {
   const dir = join(o.requestDir, SCRATCH_CLONE_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   await ok(dir, ['init', '-q']);
+  // GWP-480: the source is the main clone; an empty ref file a sandbox left there breaks the fetch
+  cleanEmptyRefs(o.mainRepo);
   await ok(
     dir,
     [

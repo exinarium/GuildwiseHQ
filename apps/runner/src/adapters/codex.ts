@@ -26,7 +26,7 @@ import { execa } from 'execa';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
-import { protectedGitPaths, refFence } from '../git/harden.ts';
+import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { harnessWriteScope } from '../sandbox/path-limited.ts';
@@ -227,6 +227,12 @@ export interface CodexProfileInput {
   dotnetShmDir?: string;
   /** pnpm 12's fixed lock folders under /tmp that passed `usablePnpmLockDirs` (Linux); writable. */
   pnpmLockDirs?: string[];
+  /**
+   * The OS the profile is enforced on (default `process.platform`). On Linux Codex builds a new bubblewrap per command from
+   * this fixed table, so it gets only the stable ref fence (GWP-480: a branch deleted during the session would be re-created
+   * on the host as an empty mount point); macOS Seatbelt creates nothing and keeps the whole fence.
+   */
+  platform?: NodeJS.Platform;
 }
 
 /** `<repo>/.git/worktrees/<name>` of a linked worktree (read from its `.git` file), if `cwd` is one. */
@@ -281,9 +287,11 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
         set(p, 'write');
     }
   }
-  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win)
+  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win); on Linux only the part
+  // that never disappears during a session (GWP-480)
   if (i.gitDirs.length)
-    for (const p of refFence(i.cwd)) fs[resolve(p)] = fs[resolve(p)] === 'deny' ? 'deny' : 'read';
+    for (const p of (i.platform ?? process.platform) === 'darwin' ? refFence(i.cwd) : stableRefFence(i.cwd))
+      fs[resolve(p)] = fs[resolve(p)] === 'deny' ? 'deny' : 'read';
   // The same git paths the harness box and the claude policy keep read-only (git, run later outside the sandbox, reads them and
   // some of what they hold starts programs): the worktree's `.git` file and the admin dir's commondir, gitdir, config,
   // config.worktree and hooks. More specific than the writable admin dir / working folder above, so they win there; never
@@ -1102,6 +1110,7 @@ export class CodexAdapter implements RuntimeAdapter {
     return {
       cwd: input.cwd,
       readOnlyCwd,
+      platform: this.host.platform ?? process.platform,
       sandbox: input.sandbox,
       gitDirs: gitCommonDirs(input.cwd),
       mayCommit,

@@ -407,7 +407,31 @@ export function commonDirFence(cwd: string, gitDirs: readonly string[], mayCommi
 export function refFence(cwd: string): string[] {
   const l = linkedAdmin(cwd);
   if (!l) return [];
-  return fenceOf(l.common, l.admin);
+  return fenceOf(l.common, l.admin, 'all');
+}
+
+/**
+ * The part of the ref fence git never removes while sessions run (the writer mark, `packed-refs`, `refs/remotes`,
+ * `refs/guildwise`, `refs/tags`, `refs/replace`): safe in a list a sandbox keeps for a whole session and re-binds on
+ * every command. Nothing under `refs/heads` is in it.
+ */
+export function stableRefFence(cwd: string): string[] {
+  const l = linkedAdmin(cwd);
+  if (!l) return [];
+  return fenceOf(l.common, l.admin, 'stable');
+}
+
+/**
+ * The volatile part of the ref fence: `refs/heads/conflict` and every branch file and folder under `refs/heads` beside
+ * the path to this worktree's own branch. Git deletes these (and their emptied folders) when a branch is deleted, so
+ * they must never be in a list a sandbox re-binds per command: bubblewrap creates a missing bind target on the host as
+ * an empty read-only file, and an empty ref file breaks every fetch. Only a one-shot bind (with `--ro-bind-try`) may
+ * carry them.
+ */
+export function branchRefFence(cwd: string): string[] {
+  const l = linkedAdmin(cwd);
+  if (!l) return [];
+  return fenceOf(l.common, l.admin, 'branch');
 }
 
 /**
@@ -418,20 +442,25 @@ export function refFence(cwd: string): string[] {
 export const WRITER_MARK = 'guildwise-writers';
 
 /** The fence of a common dir, sparing the branch the checkout at `adminOrCommon` (its `HEAD`) is on. */
-function fenceOf(c: string, adminOrCommon: string): string[] {
-  const own = /^ref:\s*refs\/heads\/(.+)$/m.exec(readSmall(join(adminOrCommon, 'HEAD')) ?? '')?.[1]?.trim();
-  const fixed = [
-    join(c, WRITER_MARK),
-    join(c, 'packed-refs'),
-    join(c, 'refs', 'remotes'),
-    join(c, 'refs', 'guildwise'),
-    join(c, 'refs', 'tags'),
-    join(c, 'refs', 'replace'),
-    join(c, 'refs', 'heads', 'conflict'),
-  ];
-  const heads = join(c, 'refs', 'heads');
-  const branches = own ? aroundPath(heads, join(heads, own)) : [heads];
-  return [...new Set([...fixed, ...branches])].filter((p) => existsSync(p));
+function fenceOf(c: string, adminOrCommon: string, part: 'stable' | 'branch' | 'all' = 'all'): string[] {
+  const stable =
+    part === 'branch'
+      ? []
+      : [
+          join(c, WRITER_MARK),
+          join(c, 'packed-refs'),
+          join(c, 'refs', 'remotes'),
+          join(c, 'refs', 'guildwise'),
+          join(c, 'refs', 'tags'),
+          join(c, 'refs', 'replace'),
+        ];
+  let branch: string[] = [];
+  if (part !== 'stable') {
+    const own = /^ref:\s*refs\/heads\/(.+)$/m.exec(readSmall(join(adminOrCommon, 'HEAD')) ?? '')?.[1]?.trim();
+    const heads = join(c, 'refs', 'heads');
+    branch = [join(heads, 'conflict'), ...(own ? aroundPath(heads, join(heads, own)) : [heads])];
+  }
+  return [...new Set([...stable, ...branch])].filter((p) => existsSync(p));
 }
 
 /**

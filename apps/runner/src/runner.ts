@@ -327,7 +327,7 @@ import { type CompletionInput, executeCompletion } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder } from './git/git.ts';
+import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder, setEmptyRefLog } from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -1000,6 +1000,8 @@ export class Runner {
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    // GWP-480: every empty ref file removed before a fetch is a WARN line (repository, ref path, reason)
+    setEmptyRefLog((line) => this.log.warn(line));
     // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
     setBranchMoves(BranchMoves.forRoot(this.paths.root));
     setBranchMoveRecorder(recordBranchMove);
