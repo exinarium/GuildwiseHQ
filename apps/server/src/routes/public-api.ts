@@ -24,13 +24,13 @@ import {
   revokeOrgApiKey,
 } from '../commands/org-keys.ts';
 import type { Ctx } from '../context.ts';
-import { eventRoutes } from './public-api-events.ts';
 import { readAdaRoutes } from './public-api/read-ada.ts';
 import { readBacklogRoutes } from './public-api/read-backlog.ts';
 import { readCardRoutes } from './public-api/read-cards.ts';
 import { readDeliveryRoutes } from './public-api/read-delivery.ts';
 import { readDeskRoutes } from './public-api/read-desk.ts';
 import { readProjectRoutes } from './public-api/read-projects.ts';
+import { eventRoutes } from './public-api-events.ts';
 import { typed } from './util.ts';
 
 const IdParams = z.object({ id: z.string().uuid() });
