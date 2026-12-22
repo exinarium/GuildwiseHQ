@@ -30,8 +30,8 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { agentSpecFor } from '../runner-gateway/brief.ts';
-import { routeFor, workstationRouteContext } from '../workstations/model-route.ts';
 import { providersOf, type RuntimeReport, runtimeProblem } from '../sessions/offer.ts';
+import { routeFor, workstationRouteContext } from '../workstations/model-route.ts';
 
 /** A CEO conversation is one long session (docs section 5.3): it rotates after this long or this much context. */
 export const CEO_SESSION_MAX_MS = 24 * 3_600_000;
@@ -346,7 +346,11 @@ export async function buildChatStart(
   const routeCtx = { ...(await workstationRouteContext(ctx.pool, ws.id)), orgId: turn.org_id as string };
   const routed = routeCtx.override ? routeFor(chosen, chosen, routeCtx, ctx.clock.now()) : null;
   const model: ModelChoice = routed
-    ? ({ runtime: routed.runtime, model: routed.model, ...(routed.effort ? { effort: routed.effort } : {}) } as ModelChoice)
+    ? ({
+        runtime: routed.runtime,
+        model: routed.model,
+        ...(routed.effort ? { effort: routed.effort } : {}),
+      } as ModelChoice)
     : chosen;
   const cwd = ceo.settings.ownerTurn.cwd;
   const plan2 = await sessionPlan(ctx, turn.thread_id, model, cwd);

@@ -59,11 +59,11 @@ import {
   TextInput,
   useToast,
 } from '../components/ui.tsx';
+import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 import { canMoveAgent } from '../lib/agentMove.ts';
 import { money } from '../lib/money.ts';
 import { useCanManageOrg } from '../lib/orgRole.ts';
 import { agentWarning } from '../lib/sandbox.ts';
-import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 
 /**
  * The HR board (docs/SPEC.md "HR board"): one card per agent with avatar, role, model, status, hiring manager, stats
@@ -461,7 +461,9 @@ function AgentCard({
       <p
         className={`font-mono text-xs text-subtle${a.workstationOverride ? ' line-through opacity-60' : ''}`}
         data-testid="agent-model"
-        title={a.workstationOverride ? 'own model (not used while the workstation override is on)' : undefined}
+        title={
+          a.workstationOverride ? 'own model (not used while the workstation override is on)' : undefined
+        }
       >
         {a.runtime} · {a.model}
         {a.effort ? ` · ${a.effort}` : ''}

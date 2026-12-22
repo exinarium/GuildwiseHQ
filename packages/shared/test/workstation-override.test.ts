@@ -15,7 +15,10 @@ const no = () => false;
 
 describe('workstation model override value', () => {
   it.each(['qwen3-coder', 'us.anthropic.claude:0', 'org/model@v2', 'a:b:c'])('round-trips %s', (model) => {
-    expect(splitBackendModel(overrideModelId({ backend: 'gateway', model }))).toEqual({ backend: 'gateway', model });
+    expect(splitBackendModel(overrideModelId({ backend: 'gateway', model }))).toEqual({
+      backend: 'gateway',
+      model,
+    });
   });
 
   it('labels it with the backend name', () => {
@@ -40,7 +43,11 @@ describe('resolveRoute', () => {
   });
 
   it('switch off: a card for the same runtime wins, one for another runtime does not (the old rule)', () => {
-    expect(resolveRoute(own, { model: 'opus' }, null, no)).toMatchObject({ model: 'opus', effort: 'high', source: 'card' });
+    expect(resolveRoute(own, { model: 'opus' }, null, no)).toMatchObject({
+      model: 'opus',
+      effort: 'high',
+      source: 'card',
+    });
     expect(resolveRoute(own, { model: 'gpt-5', runtime: 'codex' }, null, yes)).toMatchObject({
       model: 'sonnet',
       source: 'own',
@@ -76,6 +83,8 @@ describe('resolveRoute', () => {
   });
 
   it('the CEO own route is replaced by the switch too', () => {
-    expect(resolveRoute({ runtime: 'claude-code', model: 'opus' }, null, ws, no).model).toBe('gateway:qwen3-coder');
+    expect(resolveRoute({ runtime: 'claude-code', model: 'opus' }, null, ws, no).model).toBe(
+      'gateway:qwen3-coder',
+    );
   });
 });

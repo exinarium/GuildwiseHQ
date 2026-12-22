@@ -10,9 +10,9 @@ import { withAppendTx } from '../db/tx.ts';
 import { buildDevopsShiftStart } from '../runner-gateway/brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { mainUsable } from './accounts.ts';
 import { projectPausedSql } from './project-hold.ts';
-import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
 

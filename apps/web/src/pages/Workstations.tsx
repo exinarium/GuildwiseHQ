@@ -54,6 +54,7 @@ import { SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
 import { ShiftLimit, ShiftLimitStatus } from '../components/workstations/ShiftLimit.tsx';
 import { ReinstallRequired } from '../components/workstations/SignedRunners.tsx';
 import { NotServedNotice, WorksFor } from '../components/workstations/WorksFor.tsx';
+import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 import { integrationsLink } from '../lib/integrations.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useCanManageOrg } from '../lib/orgRole.ts';
@@ -61,7 +62,6 @@ import { unavailableRuntimes, unsandboxedConsequence, unsandboxedRuntimes } from
 import { copyText } from '../lib/secure.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { offlineNotice } from '../lib/workstations.ts';
-import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 
 /** Which workstation rows the user has expanded, remembered per user in this browser (never required: storage may be blocked). */
 function useOpenRows(userId: string | undefined): [Set<string>, (id: string, open: boolean) => void] {

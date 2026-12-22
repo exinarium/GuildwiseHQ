@@ -42,6 +42,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
 import { accountOf, agentSpecFor, briefAgent } from '../runner-gateway/brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import {
   changeListFor,
   changelogDenyList,
@@ -49,7 +50,6 @@ import {
   prepRunEnded,
   storedChangelogResult,
 } from './docs-prep-changelog.ts';
-import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 /**
  * Release prep tasks (design GWP-92 5.4/5.7, GWP-134): work inside a prep step that an agent does in a `release_prep`

@@ -14,6 +14,7 @@ import {
   DevOpsAccessSchema,
   type DevopsShift,
   devopsBriefOutcomes,
+  type ExplicitRoute,
   effectiveFeatures,
   excludedUnitSuites,
   getStage,
@@ -25,6 +26,7 @@ import {
   isSuiteCard,
   type LocalTestService,
   LocalTestServicesSchema,
+  type ModelRoute,
   type PackAgentBrief,
   type PackPersonaRef,
   packAgentBriefOf,
@@ -41,8 +43,6 @@ import {
   type SuiteJobSummary,
   scrubRemoteUrl,
   shiftModelFor,
-  type ExplicitRoute,
-  type ModelRoute,
   streamId,
   unfinishedAcceptedNote,
   unfinishedSuites,
@@ -78,9 +78,9 @@ import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { isGated } from '../governance/gates.ts';
 import { cardLedgerEntries, standingOrdersFor } from '../queries/ledger.ts';
 import { reviewSettingsOf } from '../queries/misc.ts';
+import { routeSpec, workstationRouteContext } from '../workstations/model-route.ts';
 import { orgReadRepos, referenceReadRepos } from './read-repos.ts';
 import { localReadRepos } from './workstation-repos.ts';
-import { routeSpec, workstationRouteContext } from '../workstations/model-route.ts';
 
 type ShiftStartPayload = Omit<ServerToRunnerOf<'shift.start'>, 'v' | 'id' | 'type' | 'ts'>;
 

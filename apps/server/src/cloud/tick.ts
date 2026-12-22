@@ -4,9 +4,9 @@ import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { accountForAgent, accountScope, loadProjectAccounts } from '../dispatcher/accounts.ts';
 import { agentView, candidateCards } from '../dispatcher/candidates.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { GithubError } from './github.ts';
 import { problem, stopRow, wakeRow } from './service.ts';
-import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 const MIN = 60_000;
 

@@ -10,10 +10,10 @@ import { agentCapBlocked, type ProviderCapState } from '../provider-keys/caps.ts
 import { buildQuestionShiftStart, QUESTION_MAX_SHIFT_MINUTES } from '../runner-gateway/question-brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { projectPausedSql } from './project-hold.ts';
-import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
 const MAX_ATTEMPTS = 2;

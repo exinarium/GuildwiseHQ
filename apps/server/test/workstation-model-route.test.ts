@@ -1,6 +1,11 @@
 import type { AgentRuntimeSpec } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { effectiveAgentRow, overrideBadge, routeSpec, shiftRouteOf } from '../src/workstations/model-route.ts';
+import {
+  effectiveAgentRow,
+  overrideBadge,
+  routeSpec,
+  shiftRouteOf,
+} from '../src/workstations/model-route.ts';
 
 const now = new Date('2026-12-22T10:00:00Z');
 const override = { backend: 'gateway' as const, model: 'qwen3-coder' };
@@ -31,14 +36,22 @@ const spec = {
 describe('routeSpec', () => {
   it('switch off: the agent own model, a card for its runtime wins', () => {
     const ctx = { override: null, runtimes: noClaude };
-    expect(routeSpec(spec, null, ctx, now)).toMatchObject({ runtime: 'claude-code', model: 'sonnet', effort: 'high' });
+    expect(routeSpec(spec, null, ctx, now)).toMatchObject({
+      runtime: 'claude-code',
+      model: 'sonnet',
+      effort: 'high',
+    });
     expect(routeSpec(spec, { model: 'opus' }, ctx, now).model).toBe('opus');
     expect(routeSpec(spec, null, ctx, now).workstationOverride).toBeUndefined();
   });
 
   it('switch on: every agent runs on the backend and the spec says the switch chose it', () => {
     const out = routeSpec(spec, null, { override, runtimes: noClaude }, now);
-    expect(out).toMatchObject({ runtime: 'claude-code', model: 'gateway:qwen3-coder', workstationOverride: override });
+    expect(out).toMatchObject({
+      runtime: 'claude-code',
+      model: 'gateway:qwen3-coder',
+      workstationOverride: override,
+    });
     expect(out.effort).toBeUndefined();
   });
 
@@ -50,9 +63,10 @@ describe('routeSpec', () => {
 
   it('the CEO own route is replaced too', () => {
     const ceo = { ...spec, roleKey: 'ceo' } as AgentRuntimeSpec;
-    expect(routeSpec(ceo, null, { override, runtimes: noClaude }, now, { runtime: 'claude-code', model: 'opus' }).model).toBe(
-      'gateway:qwen3-coder',
-    );
+    expect(
+      routeSpec(ceo, null, { override, runtimes: noClaude }, now, { runtime: 'claude-code', model: 'opus' })
+        .model,
+    ).toBe('gateway:qwen3-coder');
   });
 });
 
@@ -65,15 +79,30 @@ describe('effectiveAgentRow', () => {
   it('shows the gates the switch runtime and model, keeps the own ones aside, never mutates the row', () => {
     const row = { runtime: 'codex', model: 'gpt-5', ws_model_override: override };
     const eff = effectiveAgentRow(row);
-    expect(eff).toMatchObject({ runtime: 'claude-code', model: 'gateway:qwen3-coder', own_runtime: 'codex', own_model: 'gpt-5' });
+    expect(eff).toMatchObject({
+      runtime: 'claude-code',
+      model: 'gateway:qwen3-coder',
+      own_runtime: 'codex',
+      own_model: 'gpt-5',
+    });
     expect(row).toEqual({ runtime: 'codex', model: 'gpt-5', ws_model_override: override });
     expect(effectiveAgentRow(eff)).toBe(eff);
   });
 
   it('the endpoint cap counts the route the shift starts with', () => {
-    const eff = effectiveAgentRow({ runtime: 'claude-code', model: 'sonnet', ws_model_override: override, runtimes: noClaude });
-    expect(shiftRouteOf(eff, { model: 'opus' }, now)).toEqual({ runtime: 'claude-code', model: 'gateway:qwen3-coder' });
-    expect(shiftRouteOf({ runtime: 'claude-code', model: 'sonnet' }, { model: 'opus' }, now).model).toBe('opus');
+    const eff = effectiveAgentRow({
+      runtime: 'claude-code',
+      model: 'sonnet',
+      ws_model_override: override,
+      runtimes: noClaude,
+    });
+    expect(shiftRouteOf(eff, { model: 'opus' }, now)).toEqual({
+      runtime: 'claude-code',
+      model: 'gateway:qwen3-coder',
+    });
+    expect(shiftRouteOf({ runtime: 'claude-code', model: 'sonnet' }, { model: 'opus' }, now).model).toBe(
+      'opus',
+    );
   });
 });
 

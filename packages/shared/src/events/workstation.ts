@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { PasskeyAlgSchema, WorkstationReleaseSchema } from '../security/index.ts';
 import { WorkstationModelOverrideSchema } from '../models/workstation-override.ts';
+import { PasskeyAlgSchema, WorkstationReleaseSchema } from '../security/index.ts';
 import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { defineEvent, Id } from './define.ts';
 

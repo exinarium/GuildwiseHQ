@@ -24,8 +24,12 @@ describe('backendRoleProblem with the workstation switch', () => {
   });
 
   it('refuses when the switch names another backend or model than the one started', () => {
-    expect(backendRoleProblem({ ...ceo, workstationOverride: { backend: 'gateway', model: 'other' } })).not.toBeNull();
-    expect(backendRoleProblem({ ...ceo, workstationOverride: { backend: 'bedrock', model: 'qwen3-coder' } })).not.toBeNull();
+    expect(
+      backendRoleProblem({ ...ceo, workstationOverride: { backend: 'gateway', model: 'other' } }),
+    ).not.toBeNull();
+    expect(
+      backendRoleProblem({ ...ceo, workstationOverride: { backend: 'bedrock', model: 'qwen3-coder' } }),
+    ).not.toBeNull();
   });
 
   it('other roles are unchanged', () => {
@@ -38,7 +42,10 @@ describe('Claude sign-in guard', () => {
     const auth = new ClaudeAuthMonitor();
     if (state === 'none') auth.markNone();
     const root = tmp();
-    return new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse(cfg), runnerPaths(root), { auth, home: root });
+    return new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse(cfg), runnerPaths(root), {
+      auth,
+      home: root,
+    });
   };
   const main = { main: true } as never;
 

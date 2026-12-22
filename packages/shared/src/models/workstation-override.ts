@@ -65,7 +65,11 @@ export function resolveRoute(
   }
   if (explicit?.model) {
     const effort = explicit.effort ?? own.effort;
-    const r: ModelRoute = { runtime: explicit.runtime ?? own.runtime, model: explicit.model, ...(effort ? { effort } : {}) };
+    const r: ModelRoute = {
+      runtime: explicit.runtime ?? own.runtime,
+      model: explicit.model,
+      ...(effort ? { effort } : {}),
+    };
     if (reachable(r)) return { ...r, source: 'card' };
   }
   return {

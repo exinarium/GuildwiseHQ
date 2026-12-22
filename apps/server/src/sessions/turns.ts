@@ -655,7 +655,11 @@ export class SessionTurns {
       ]);
       if (!agent) return null;
       // The turn's choice, unless the workstation's switch is on and this workstation cannot run it (GWP-462).
-      const own = { runtime: choice.runtime, model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) };
+      const own = {
+        runtime: choice.runtime,
+        model: choice.model,
+        ...(choice.effort ? { effort: choice.effort } : {}),
+      };
       spec = await agentSpecFor(ctx, agent, { own, explicit: own });
       skills = spec.skills;
     } else {

@@ -5,7 +5,10 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
-import { ModelOverrideBadge, WorkstationModelSwitch } from '../components/workstations/WorkstationModelSwitch.tsx';
+import {
+  ModelOverrideBadge,
+  WorkstationModelSwitch,
+} from '../components/workstations/WorkstationModelSwitch.tsx';
 
 const WS = '0192f3a0-0000-7000-8000-0000000000c1';
 const backends = [
@@ -48,7 +51,13 @@ describe('WorkstationModelSwitch', () => {
 
   it('on: says what it uses and turning it off sends null', async () => {
     stubFetch();
-    wrap(<WorkstationModelSwitch w={ws({ backend: 'gateway', model: 'qwen3-coder' })} backends={backends} canEdit />);
+    wrap(
+      <WorkstationModelSwitch
+        w={ws({ backend: 'gateway', model: 'qwen3-coder' })}
+        backends={backends}
+        canEdit
+      />,
+    );
     expect(screen.getByTestId('ws-model-switch-on').textContent).toMatch(/qwen3-coder/);
     expect(screen.getByTestId('ws-model-switch-on').textContent).toMatch(/own model is kept/);
     await userEvent.click(screen.getByTestId('ws-model-switch-off'));

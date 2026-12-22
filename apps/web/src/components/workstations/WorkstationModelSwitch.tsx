@@ -53,17 +53,19 @@ export function WorkstationModelSwitch({
   const reported = current ? backends.some((b) => b.id === current.backend) : true;
   return (
     <div className="mt-3" data-testid="ws-model-switch">
-      <p className="mb-1 text-xs font-medium text-subtle">Run every agent on this workstation on one backend and model</p>
+      <p className="mb-1 text-xs font-medium text-subtle">
+        Run every agent on this workstation on one backend and model
+      </p>
       {current ? (
         <div className="flex flex-col gap-2">
           <p className="text-sm" data-testid="ws-model-switch-on">
-            Every agent on this workstation runs on <strong>{overrideLabel(current)}</strong>. Each agent's own
-            model is kept and comes back when you turn this off.
+            Every agent on this workstation runs on <strong>{overrideLabel(current)}</strong>. Each agent's
+            own model is kept and comes back when you turn this off.
           </p>
           {!reported && (
             <Callout tone="warning">
-              {backendDef(current.backend)?.label ?? current.backend} is not set up on this workstation: shifts fail
-              until it is (they never fall back to Claude).
+              {backendDef(current.backend)?.label ?? current.backend} is not set up on this workstation:
+              shifts fail until it is (they never fall back to Claude).
             </Callout>
           )}
           {canEdit && (
@@ -82,8 +84,8 @@ export function WorkstationModelSwitch({
         <div className="flex flex-col gap-2">
           <p className="text-sm text-muted">
             Off: each agent runs on its own model. Turned on, every shift on this workstation, the CEO's and
-            DevOps' included, runs on the backend you choose. A card raised to a model this workstation can run
-            still runs on it. Use it for a team with no Claude account, such as a local model server.
+            DevOps' included, runs on the backend you choose. A card raised to a model this workstation can
+            run still runs on it. Use it for a team with no Claude account, such as a local model server.
           </p>
           {usable.length === 0 ? (
             <p className="text-sm text-muted" data-testid="ws-model-switch-none">

@@ -57,6 +57,7 @@ import { delegationSpecFor } from '../sessions/delegate-grants.ts';
 import { runtimeProblem, runtimeReports } from '../sessions/offer.ts';
 import { playbookGrantKeys } from '../sessions/playbooks.ts';
 import { workstationServesOrg } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import {
   backstopJobEvents,
   buildChatStart,
@@ -67,7 +68,6 @@ import {
   resolveTurnModel,
   STALE_QUEUE_MS,
 } from './ceo-turns.ts';
-import { effectiveAgentRow } from '../workstations/model-route.ts';
 
 /** The stored body of a turn: all its text blocks, joined (the text before a tool call is not lost); else the final answer. */
 function turnBody(msg: RunnerToServerOf<'chat.done'>): string {

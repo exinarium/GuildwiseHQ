@@ -646,7 +646,9 @@ export async function syncWorkstationMode(
 
 /** The backend ids this workstation reports for Claude Code (`runtimes[claude-code].backends`). */
 function reportedBackendIds(runtimes: unknown): string[] {
-  const list = Array.isArray(runtimes) ? (runtimes as Array<{ id?: string; backends?: Array<{ id?: string }> }>) : [];
+  const list = Array.isArray(runtimes)
+    ? (runtimes as Array<{ id?: string; backends?: Array<{ id?: string }> }>)
+    : [];
   return (list.find((r) => r?.id === 'claude-code')?.backends ?? []).map((b) => String(b?.id ?? ''));
 }
 
@@ -662,13 +664,25 @@ export async function setModelOverride(
   opts: { allowUnreported?: boolean } = {},
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
-    const ws = await one(tx, `SELECT user_id, mode, runtimes FROM workstations WHERE id=$1 AND status='active'`, [id]);
+    const ws = await one(
+      tx,
+      `SELECT user_id, mode, runtimes FROM workstations WHERE id=$1 AND status='active'`,
+      [id],
+    );
     if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
     if (override) {
       if (ws.mode === 'office')
-        throw new HttpError(400, 'office_mode', 'this workstation does office work only and cannot run Claude Code');
+        throw new HttpError(
+          400,
+          'office_mode',
+          'this workstation does office work only and cannot run Claude Code',
+        );
       if (!opts.allowUnreported && !reportedBackendIds(ws.runtimes).includes(override.backend))
-        throw new HttpError(400, 'backend_not_set_up', `${override.backend} is not set up on this workstation`);
+        throw new HttpError(
+          400,
+          'backend_not_set_up',
+          `${override.backend} is not set up on this workstation`,
+        );
     }
     await ctx.store.append(
       [

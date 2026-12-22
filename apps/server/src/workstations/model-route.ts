@@ -8,8 +8,8 @@ import {
   resolveRoute,
   type WorkstationModelOverride,
 } from '@aom/shared';
-import { accountForAgent } from '../dispatcher/accounts.ts';
 import { one, type Queryable } from '../db/sql.ts';
+import { accountForAgent } from '../dispatcher/accounts.ts';
 
 /**
  * The workstation switch "run every agent on one backend and model" (GWP-462). The agents' own rows are never written:
@@ -33,8 +33,12 @@ export async function workstationRouteContext(
 /** Can this workstation run this route now on its main account (the dispatcher's own test). */
 export function routeReachable(r: ModelRoute, ctx: WorkstationRouteContext, now: Date): boolean {
   return (
-    accountForAgent(undefined, null, { runtime: r.runtime, model: r.model, runtimes: ctx.runtimes, org_id: ctx.orgId }, now) !==
-    null
+    accountForAgent(
+      undefined,
+      null,
+      { runtime: r.runtime, model: r.model, runtimes: ctx.runtimes, org_id: ctx.orgId },
+      now,
+    ) !== null
   );
 }
 
@@ -78,7 +82,9 @@ export function routeSpec(
  * The agent row as the dispatch gates must see it: runtime/model replaced while its workstation's switch is on (the
  * query selects `ws.model_override AS ws_model_override`). Never written back.
  */
-export function effectiveAgentRow<T extends { runtime: string; model: string; ws_model_override?: unknown }>(a: T): T {
+export function effectiveAgentRow<T extends { runtime: string; model: string; ws_model_override?: unknown }>(
+  a: T,
+): T {
   const o = parseWorkstationOverride(a.ws_model_override);
   if (!o || (a as { own_runtime?: unknown }).own_runtime !== undefined) return a;
   const r = resolveRoute({ runtime: a.runtime, model: a.model }, null, o, () => false);
@@ -90,7 +96,13 @@ export function effectiveAgentRow<T extends { runtime: string; model: string; ws
  * the old card rule while the switch is off, else the same route the start computes.
  */
 export function shiftRouteOf(
-  row: { runtime: string; model: string; runtimes?: unknown; org_id?: string | null; ws_model_override?: unknown },
+  row: {
+    runtime: string;
+    model: string;
+    runtimes?: unknown;
+    org_id?: string | null;
+    ws_model_override?: unknown;
+  },
   cardOverride: ExplicitRoute | null | undefined,
   now: Date,
 ): { runtime: string; model: string } {
