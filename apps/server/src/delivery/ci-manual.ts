@@ -17,11 +17,11 @@ import {
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
-import { createCardIn, resolveCardWorkflow } from '../commands/cards.ts';
+import { type CardActing, createCardIn, resolveCardWorkflow } from '../commands/cards.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { withAppendTx, withTx } from '../db/tx.ts';
+import { type Tx, withAppendTx, withTx } from '../db/tx.ts';
 import { conflict, forbidden } from '../errors.ts';
 import { ciResultLink, envLabelOf, requestEnvCi } from './ci-gate.ts';
 import { liveFixCards } from './ci-streak.ts';
@@ -288,6 +288,25 @@ export async function createCiFixCard(
 ): Promise<CiFixCardsResponse> {
   return withAppendTx(ctx.pool, async (tx) => {
     const project = await ciActorOrThrow(tx, user, projectId);
+    return createCiFixCardIn(ctx, tx, user, project, env, split);
+  });
+}
+
+/**
+ * The body of the fix card, once the caller is known to be allowed (the route checks the user, the operator loop acts as the
+ * CEO through `acting`). `user` is the principal whose rights are used (the organization Owner for the CEO).
+ */
+export async function createCiFixCardIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: AuthSession['user'],
+  project: Row,
+  env: string,
+  split: CiFixSplit,
+  acting: CardActing = {},
+): Promise<CiFixCardsResponse> {
+  const projectId = String(project.id);
+  {
     const streak = await one(
       tx,
       `SELECT streak_id, opened_at FROM ci_streaks WHERE project_id=$1 AND env=$2 AND closed_at IS NULL FOR UPDATE`,
@@ -326,7 +345,7 @@ export async function createCiFixCard(
         tx,
         user,
         { projectId, title: draft.title, cardType, fields: draft.fields, repoId: p.repoId },
-        { origin: 'manual' },
+        { origin: 'manual', ...acting },
       );
       made.push({ cardId: c.cardId, ref: c.ref, repoId: p.only ?? null });
     }
@@ -374,7 +393,7 @@ export async function createCiFixCard(
         repoName: m.repoId ? (names.get(m.repoId) ?? null) : null,
       })),
     };
-  });
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ settling

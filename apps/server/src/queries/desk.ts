@@ -640,6 +640,7 @@ export function toDeskDto(
             ...(r.data.ceo.orderTurns ? { orderTurns: r.data.ceo.orderTurns } : {}),
             ...(r.data.ceo.decidedForYou ? { decidedForYou: r.data.ceo.decidedForYou } : {}),
             ...(r.data.ceo.handledByTeam ? { handledByTeam: r.data.ceo.handledByTeam } : {}),
+            ...(r.data.ceo.operator ? { operator: r.data.ceo.operator } : {}),
             scores: r.data.ceo.scores ?? [],
             fallback: r.data.fallback === true,
           },

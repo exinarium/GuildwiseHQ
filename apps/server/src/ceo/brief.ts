@@ -118,6 +118,14 @@ export const MAX_LISTED_WAKES = 25;
 /** A brief never grows past this many characters, whatever the organization holds. */
 export const MAX_BRIEF_CHARS = 60_000;
 
+/** What to do with a card the operator loop found stuck, by cause (the loop wakes Ada only where a choice is needed). */
+const OPERATOR_STUCK_HINT: Record<string, string> = {
+  blocked: 'blocked: answer the question or escalate it',
+  loop: 'in a loop or refused: raise the model, reassign, or send it back with a note',
+  stop_loss: 'its budget ran out: arbitrate within your cap',
+  unclaimed: 'nobody can take it: staff it',
+};
+
 const URGENCY_RANK: Record<string, number> = { urgent: 0, scheduled: 1, normal: 2 };
 
 /** The wakes that are named in the brief: all of them when few, else the daily review, then urgent ones, oldest first. */
@@ -132,7 +140,7 @@ export function pickListed(wakes: Row[]): Row[] {
 /** The "why you were woken" text: every wake when few; counts per reason and the top items when many (a backlog). */
 export function wakeSummary(wakes: Row[], listed: Row[] = pickListed(wakes)): string {
   const line = (w: Row) =>
-    `- [${w.urgency}] ${w.reason} ${w.subject_kind ? `${w.subject_kind}=${w.subject_id}` : ''}${w.reason === 'daily_review' ? ' (the daily review)' : ''}`;
+    `- [${w.urgency}] ${w.reason} ${w.subject_kind ? `${w.subject_kind}=${w.subject_id}` : ''}${w.reason === 'daily_review' ? ' (the daily review)' : ''}${w.reason === 'operator_stuck' ? ` (${OPERATOR_STUCK_HINT[(w.detail as { cause?: string } | null)?.cause ?? ''] ?? 'a card is stuck: decide what it needs'})` : ''}`;
   if (!wakes.length) return '- nothing specific';
   if (listed.length === wakes.length) return wakes.map(line).join('\n');
   const counts = new Map<string, { n: number; urgent: number }>();

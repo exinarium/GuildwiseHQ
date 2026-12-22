@@ -7,6 +7,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { type Detected, detectAll } from './detectors.ts';
+import { operatorStep } from './operator.ts';
 import { queueCeoReviews } from './pass.ts';
 import { sameJson } from './same-json.ts';
 import { ceoActive, ceoReachable } from './state.ts';
@@ -142,6 +143,8 @@ export async function sweep(ctx: Ctx): Promise<SignalSweepRun> {
   const now = ctx.clock.now();
   const released = (await releaseExpired(ctx, now)) + (await releaseInvolvementHoldsWithoutCeo(ctx, now));
   const sig = await reconcileSignals(ctx, now);
+  // Ada as the operator (GWP-420): once per organization every few minutes, no timer of its own, no tokens.
+  await operatorStep(ctx, now).catch((err) => ctx.log.error({ err }, 'operator step failed'));
   const reviews = await queueCeoReviews(ctx, now);
   // Research topics (problem notes, expiry, the one-way hand-off to the blog queue): never blocks the sweep.
   await sweepTopics(ctx, now).catch((err) => ctx.log.error({ err }, 'ceo topics sweep failed'));

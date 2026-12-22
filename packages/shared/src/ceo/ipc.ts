@@ -68,6 +68,10 @@ export const CEO_ACTIONS = [
   'approve-step',
   /** `aom ceo act approve-devops --item <id> --decision approve|reject --note "..."`: decide a non-destructive DevOps approval the owner handed to Ada. */
   'approve-devops',
+  /** `aom ceo act ci-fix-card`: file the one fix card of a failing CI streak on the working branch. */
+  'ci-fix-card',
+  /** `aom ceo act pin-bump`: ask for a deploy repository's submodule pin to move to the latest merge. */
+  'pin-bump',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;
