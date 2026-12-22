@@ -394,9 +394,21 @@ export function ceoRoutes(ctx: Ctx) {
     app.get('/api/ceo/memories', async (req) => {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       // Admins see that memories exist, never their content (owner decision Q5).
-      const list = await listMemories(ctx, a.orgId, { includeRetired: true });
+      const kind = (req.query as { kind?: string } | undefined)?.kind;
+      const list = await listMemories(ctx, a.orgId, {
+        includeRetired: true,
+        ...(kind === 'decision' ? { kind } : {}),
+      });
       return {
-        memories: a.role === 'owner' ? list : list.map((m) => ({ ...m, text: '', quote: '' })),
+        memories:
+          a.role === 'owner'
+            ? list
+            : list.map((m) => ({
+                ...m,
+                text: '',
+                quote: '',
+                ...(m.corrections ? { corrections: m.corrections.map((c) => ({ ...c, rule: '' })) } : {}),
+              })),
         canView: a.role === 'owner',
       };
     });

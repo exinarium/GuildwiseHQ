@@ -68,6 +68,8 @@ export interface Prepared {
     | undefined;
   /** A switch at "Ask me" keeps this for the owner (the switch label): "go with your recommendations" never lifts it. */
   ownerKeeps?: string | undefined;
+  /** The key of the situation this decision is about (decision memory): the same key means "the same situation again". */
+  situation?: string | undefined;
   /** The agent the action is about, for per-agent counters. */
   targetAgentId?: string | undefined;
 }

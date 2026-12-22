@@ -1182,7 +1182,7 @@ async function browserVerb(ctx: AomContext, p: Parsed): Promise<number> {
   return 0;
 }
 
-const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
+const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation|decision <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
        aom ceo act <action> [--<param> <value>]... --reason "<why>" --confidence 0.0-1.0 [--evidence ledger:<id>|memory:<id>|signal:<id>|hr:<id>]... [--dry-run] [--key <k>]
        aom ceo act move-workstation --agent <name|id> --to <workstation>  |  act move-agents-off --from <workstation> --to <workstation>   (+ --reason "..." --confidence ...)
        aom ceo act hire-crew --crew solo|product|full --projects <KEY> [--workstation <name>]   (hires the whole crew in one step; + --reason "..." --confidence ...)

@@ -16,6 +16,11 @@ import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { trainingScores } from './commands.ts';
+import {
+  DECISION_BRIEF_MAX_LINES,
+  DECISION_CHAT_MAX_LINES,
+  decisionsBriefSection,
+} from './decision-memory.ts';
 import { buildFloorDigest } from './digest.ts';
 import { keyBatchMessages, OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { relevantMemories } from './memory.ts';
@@ -300,6 +305,11 @@ export async function buildCeoBrief(
     '## The organisation\nRead it with `aom ceo snapshot` (all of it, or `--section desk|cards|agents|signals|...`) before you decide anything; it is not repeated here.',
   );
   parts.push(`## The owner's rules\n${await ownerRules(ctx, ceo, topic)}`);
+  const past = await decisionsBriefSection(ctx, ceo.orgId, {
+    maxLines: DECISION_BRIEF_MAX_LINES,
+    subjects: listed.map((w) => ({ kind: String(w.subject_kind), id: String(w.subject_id) })),
+  });
+  if (past) parts.push(past);
   parts.push(`## What you may do\n${policyInWords(ceo.effectivePolicy)}`);
   const orders = await ordersBriefSection(ctx.pool, ceo.orgId);
   if (orders) parts.push(orders);
@@ -373,6 +383,7 @@ export const VERBS_HELP = [
   '- read: `aom ceo snapshot [--section ...]`, `show card|agent|project|shift|desk-item|workstation <ref>`, `search desk|cards|memory "<q>"`, `costs`.',
   '- act (the server decides within the policy; a recommendation or refusal is a normal answer): `aom ceo act <action> --<param> ... --reason "..." --confidence 0.0-1.0 [--evidence ...]`. When the policy only recommends an action, the owner sees an Approve / No card in this chat; do not retry it another way.',
   "- `aom ceo notify`, `aom ceo task create|update|list`, `aom ceo memory propose` (the owner's own words only). Never notify about an item already on the owner's Desk (a DevOps approval above all: only the owner can approve it). A notice is information, never a blocker: never ask the owner to acknowledge one before new work; name its subject (`--item`, `--request <devops request id>`, `--task`) so it closes by itself once it is outdated.",
+  '- why: when the owner asks why you did something, run `aom ceo show decision <card ref|action id|desk item id>` and answer with the recorded reason (quote it; say if it was corrected). If nothing is recorded, say so; never make a reason up.',
   '- corrections: when the owner says "you did X, I\'d rather Y", record it: `aom ceo correction record [--action <id>] --text "<his words>" --rule "<the rule, in his words>" [--undo]`. It is remembered at once and ranks first in every brief.',
   '- research topics: `aom ceo topic list|propose [--from <note id>] --area <area> --question "<one generic question>"`. When the owner says "make that a blog topic", propose it from the conversation (no --from) with the problem asked generically; the server scrubs it and the owner decides what is sent. If it answers `sharing_off`, tell him the organization has not switched on diagnostic sharing.',
   '- jobs: `aom ceo job start|log|repeats`. When the owner has asked the same kind of thing again and again (`aom ceo job repeats`), offer once to make it a feature, a skill or an automation.',
@@ -432,13 +443,15 @@ export async function buildOwnerContext(
   const parts: string[] = [];
   if (!since) {
     parts.push(`## The owner's rules\n${await ownerRules(ctx, ceo, '')}`);
+    const past = await decisionsBriefSection(ctx, ceo.orgId, { maxLines: DECISION_CHAT_MAX_LINES });
+    if (past) parts.push(past);
     const kinds = await jobKindsLine(ctx, ceo.orgId);
     if (kinds) parts.push(kinds);
   } else {
     const fresh = await rows(
       ctx.pool,
       `SELECT m.id, m.kind, t.text FROM ceo_memories m JOIN ceo_memory_text t ON t.memory_id = m.id
-        WHERE m.org_id=$1 AND m.status='active' AND m.created_at > $2 ORDER BY (m.kind='correction') DESC, m.created_at DESC LIMIT 15`,
+        WHERE m.org_id=$1 AND m.status='active' AND m.kind <> 'decision' AND m.created_at > $2 ORDER BY (m.kind='correction') DESC, m.created_at DESC LIMIT 15`,
       [ceo.orgId, since],
     );
     if (fresh.length)

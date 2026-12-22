@@ -41,7 +41,12 @@ const ciFixCard: ActionDef<z.infer<typeof CiFixP>> = {
       [project.id, p.env],
     );
     if (!streak) return { ...base, refuse: `CI is not failing for ${p.env}: there is nothing to fix` };
-    return { ...base, data: { project, streakId: streak.streak_id } };
+    // The streak id is not part of the key: each red run opens a new streak, the situation is the project's environment.
+    return {
+      ...base,
+      situation: `ci_red:${project.id}:${p.env}`,
+      data: { project, streakId: streak.streak_id },
+    };
   },
   async execute(env, p, pr) {
     const project = pr.data?.project;
@@ -127,7 +132,12 @@ const pinBump: ActionDef<z.infer<typeof PinP>> = {
       .map((e) => e.name);
     if (!envs.length)
       return { ...base, refuse: 'no environment of the recipe deploys this repository after a merge' };
-    return { ...base, data: { item, d, envs } };
+    // A new notice for the same pin is a new desk item: the situation is the pin itself.
+    return {
+      ...base,
+      situation: `pin:${d.projectId}:${d.repoId}:${d.sourceRepoId}`,
+      data: { item, d, envs },
+    };
   },
   async execute(env, _p, pr) {
     const { item, d, envs } = pr.data as {
