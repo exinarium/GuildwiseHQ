@@ -39,6 +39,11 @@ const envOf = (setup: DeliverySetup, name: string) =>
 
 const GOLDEN = readFileSync(new URL('./fixtures/setup/ssh-build-args-earlier.sh', import.meta.url), 'utf8');
 
+const LOCAL_GOLDEN = readFileSync(
+  new URL('./fixtures/setup/local-no-companions-earlier.sh', import.meta.url),
+  'utf8',
+);
+
 describe('earlierScriptsOf', () => {
   it('reproduces, byte for byte, what the earlier generator wrote for a server that builds here with build settings', () => {
     const r = compiled(adopter((_, p) => (p.app = { ...p.app, build: BUILD })));
@@ -55,8 +60,20 @@ describe('earlierScriptsOf', () => {
     expect(earlierScriptsOf(r.setup, envOf(r.setup, 'production'))).toEqual([]);
   });
 
-  it('is empty for an environment on this computer', () => {
-    const r = compiled(adopter((u) => (u.app = { ...u.app, build: BUILD })));
+  it('gives, byte for byte, the script from before companions for an environment on this computer', () => {
+    const r = compiled(adopter());
+    const earlier = earlierScriptsOf(r.setup, envOf(r.setup, 'uat'));
+    expect(earlier).toEqual([LOCAL_GOLDEN]);
+    expect(r.files.find((f) => f.path === 'scripts/uat.sh')?.content).not.toBe(LOCAL_GOLDEN);
+  });
+
+  it('has no earlier script for a this-computer environment that lists its companions', () => {
+    const r = compiled(
+      adopter((u) => {
+        const up = u.steps.find((s) => s.kind === 'compose_up_local') as Record<string, unknown>;
+        up.companions = [];
+      }),
+    );
     expect(earlierScriptsOf(r.setup, envOf(r.setup, 'uat'))).toEqual([]);
   });
 

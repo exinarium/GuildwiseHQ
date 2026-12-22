@@ -277,7 +277,7 @@ describe('public API reads: desk, backlog, delivery, Ada', () => {
 
     const wkey = await key(a, ['backlog:write'], [a.projectId]);
     const added = await a.t.req('POST', `/api/v1/projects/${a.projectId}/backlog`, {
-      headers: hdr(wkey),
+      headers: { ...hdr(wkey), 'idempotency-key': 'read-test-backlog-add' },
       body: { title: 'From a key' },
     });
     expect(added.status).toBe(201);

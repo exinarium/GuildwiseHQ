@@ -4,6 +4,7 @@ import { Button, Callout, Select, TextArea, TextInput } from '../ui.tsx';
 import { type Answers, missingShared, type NativeAnswers, restartWords, type Stack } from './answers.ts';
 import { BuildSettings } from './BuildSettings.tsx';
 import { Choice } from './Choice.tsx';
+import { CompanionServices } from './CompanionServices.tsx';
 import { OwnScriptPicker } from './OwnScriptPicker.tsx';
 
 /** "What we found" for a Docker app: which part is the app, the database, the version setting, the address to check. */
@@ -118,6 +119,9 @@ export function DockerDetails({
             signedRunner={signedRunner}
             imageVars={imageVars}
           />
+        )}
+        {answers.hosting === 'this_computer' && answers.updateBy !== 'own' && (
+          <CompanionServices answers={answers} set={set} stack={stack} />
         )}
         {server && (
           <Select

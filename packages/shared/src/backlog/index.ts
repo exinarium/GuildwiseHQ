@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { renderUntrusted } from '../prompt/untrusted.ts';
 
 /**
  * Project backlog: wanted work kept outside development until the owner sends it to the BA. The filter, the sort and
@@ -97,6 +98,21 @@ export const BacklogItemDto = z.object({
   linkedCards: z.array(BacklogLinkedCard).optional(),
   /** The card whose finish dropped the item (null for a manual drop). */
   droppedByCardRef: z.string().nullable().optional(),
+  /** Why it was dropped, and by whom (absent on old items). */
+  dropReason: z.string().nullable().optional(),
+  droppedBy: z.enum(['owner', 'ceo', 'card']).nullable().optional(),
+  /** The latest triage verdict of an open item. */
+  triage: z
+    .object({
+      verdict: z.enum(['release_now', 'next_batch', 'park', 'drop']),
+      state: z.enum(['acted', 'pending', 'with_owner', 'suggested', 'owner_decided', 'owner_kept']),
+      reason: z.string(),
+      why: z.string().nullable(),
+      releaseLabel: z.string().nullable(),
+      at: z.string(),
+    })
+    .nullable()
+    .optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -220,9 +236,15 @@ export function backlogContextBlock(item: {
   tags: readonly string[];
   source: BacklogSourceDto;
 }): string {
-  const body = item.description.trim() || item.title;
+  const text = item.description.trim() || item.title;
+  // An item an API key added is outside content: it reaches the BA inside an untrusted block, never as the owner's words.
+  const byKey = item.source.kind === 'owner' && Boolean(item.source.operatorName);
+  const body = byKey
+    ? renderUntrusted('Backlog item added through an API key', `${item.title}\n\n${text}`)
+    : text;
   const parts = [`From the project backlog. Priority: ${BACKLOG_PRIORITY_LABEL[item.priority]}.`];
   if (item.tags.length) parts.push(`Tags: ${item.tags.join(', ')}.`);
+  if (byKey) parts.push('Added through a public API key, not by the owner.');
   if (item.source.kind === 'agent') {
     parts.push(
       `Suggested by ${item.source.agentName}${item.source.cardRef ? ` while working on ${item.source.cardRef}` : ''}.`,

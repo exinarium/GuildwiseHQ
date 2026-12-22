@@ -67,6 +67,17 @@ describe('guidedState: an earlier script of this generator is not a hand edit', 
     expect(state).toMatchObject({ handEdited: [], outdated: true });
   });
 
+  it('the this-computer script from before companions is older, not hand-edited', () => {
+    const r = setup();
+    const env = r.setup.environments.find((e) => e.name === 'uat');
+    if (!env) throw new Error('no uat');
+    const [before] = earlierScriptsOf(r.setup, env);
+    if (!before) throw new Error('no earlier script');
+    expect(before).not.toBe(r.files.find((f) => f.path === 'scripts/uat.sh')?.content);
+    const state = guidedState(r.setup, onDisk(r, { 'scripts/uat.sh': before }));
+    expect(state).toMatchObject({ handEdited: [], outdated: true });
+  });
+
   it('that earlier script with one line changed is still a hand edit', () => {
     const r = setup();
     const edited = earlierProduction(r).replace('BACKUP_FILE=""', 'BACKUP_FILE="/tmp/x"');

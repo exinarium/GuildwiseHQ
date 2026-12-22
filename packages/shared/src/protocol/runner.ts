@@ -625,13 +625,24 @@ export const ShiftBriefSchema = z.object({
       at: z.iso.datetime(),
       /** The message is e-mail text from an outside sender (rendered as untrusted content). */
       untrusted: z.boolean().optional(),
+      /** Where untrusted text came from: an e-mail (the default) or a public API key. */
+      untrustedSource: z.enum(['email', 'api_key']).optional(),
     }),
   ),
   /** Ledger standing orders (M2), org + project. */
   standingOrders: z.array(z.object({ title: z.string(), body: z.string() })).default([]),
   /** Ledger entries linked to the card. */
   ledger: z
-    .array(z.object({ id: z.string(), scope: z.string(), title: z.string(), body: z.string() }))
+    .array(
+      z.object({
+        id: z.string(),
+        scope: z.string(),
+        title: z.string(),
+        body: z.string(),
+        /** Written through a public API key: outside content, rendered inside an untrusted block. */
+        untrusted: z.boolean().optional(),
+      }),
+    )
     .default([]),
   /** How many entries the card has in all when `ledger` holds only the newest few (the prompt points at `aom ledger search`). */
   ledgerTotal: z.number().int().optional(),

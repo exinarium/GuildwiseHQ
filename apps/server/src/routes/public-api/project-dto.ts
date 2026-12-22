@@ -15,11 +15,13 @@ import {
   type PublicCardSummary,
   type PublicCardThreadMessage,
   type PublicDecision,
+  type PublicDeployRun,
   type PublicDeskItem,
   type PublicProjectSummary,
 } from '@aom/shared';
 import type { Ctx } from '../../context.ts';
-import { one } from '../../db/sql.ts';
+import { one, type Row } from '../../db/sql.ts';
+import { toRunDto } from '../../delivery/queries.ts';
 import { getCardDetail } from '../../queries/cards.ts';
 
 /** Projections of the web DTOs into the public ones: explicit picks, so an internal field never leaks into v1. */
@@ -127,6 +129,39 @@ export function toCardSummary(c: BoardCard, repoId: string | null): PublicCardSu
     assignee: c.assignee ? { agentId: c.assignee.agentId, name: c.assignee.name } : null,
     blocked: c.blocked,
     updatedAt: c.updatedAt,
+  };
+}
+
+/** The summary fields of a card, from the web's card detail (`GET /cards/{card}` and the regression start). */
+export function cardSummaryOfDetail(detail: Awaited<ReturnType<typeof getCardDetail>>): PublicCardSummary {
+  const c = detail.card;
+  return {
+    id: c.id,
+    ref: c.ref,
+    title: c.title,
+    status: c.status,
+    stage: c.stage,
+    priority: c.priority,
+    repoId: c.repoId,
+    assignee: c.claimedByAgentId ? { agentId: c.claimedByAgentId, name: c.claimedByAgentName ?? '' } : null,
+    blocked: c.status === 'blocked',
+    updatedAt: c.updatedAt,
+  };
+}
+
+/** A `deploy_runs` row of `listDeployRuns` (with `target_production`) as the public deploy run. */
+export function toPublicDeployRun(row: Row): PublicDeployRun {
+  const r = toRunDto(row);
+  return {
+    id: r.id,
+    env: r.env,
+    production: row.target_production === true,
+    commit: r.commit,
+    status: r.status,
+    waitingFor: r.waitingFor,
+    requestedBy: r.requestedBy?.name ?? null,
+    createdAt: r.createdAt,
+    finishedAt: r.finishedAt,
   };
 }
 
