@@ -1,7 +1,11 @@
 import { DESIGN_GATE_STAGE, type DesignApprovalDoc, DesignApprovalReviewSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { workflowView } from '../src/commands/cards.ts';
-import { applyDesignReview, designHandoffEvents, reviewerGoneEvents } from '../src/commands/design-approval.ts';
+import {
+  applyDesignReview,
+  designHandoffEvents,
+  reviewerGoneEvents,
+} from '../src/commands/design-approval.ts';
 import type { AppendInput } from '../src/eventstore/types.ts';
 
 const DESIGNER = '00000000-0000-4000-8000-000000000001';

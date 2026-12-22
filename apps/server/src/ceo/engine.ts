@@ -560,9 +560,7 @@ export async function runAction(
 
     // A design approval at hands-off is Ada's decision: it never becomes a recommendation on the owner's Desk.
     if (verdict.verdict === 'recommend' && prepared.noRecommendation) {
-      await ctx.store.append([
-        auditEvent(env, origin, eff, call, prepared, 'refused', verdict, key),
-      ]);
+      await ctx.store.append([auditEvent(env, origin, eff, call, prepared, 'refused', verdict, key)]);
       return {
         status: 'refused',
         mode: 'refused',

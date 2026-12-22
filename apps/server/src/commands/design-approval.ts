@@ -252,12 +252,21 @@ export function applyDesignReview(input: {
               basis: 'switch',
               level: input.level ?? 'hands_off',
               what: `Architect ${by.name} approved the design of ${card.ref}`.slice(0, 300),
-              why: (note || 'Another architect checked the design against the card, the code and earlier decisions.').slice(0, 1000),
-              subject: { kind: 'card', id: cardId, label: String(card.title ?? card.ref ?? '').slice(0, 300) },
+              why: (
+                note ||
+                'Another architect checked the design against the card, the code and earlier decisions.'
+              ).slice(0, 1000),
+              subject: {
+                kind: 'card',
+                id: cardId,
+                label: String(card.title ?? card.ref ?? '').slice(0, 300),
+              },
               change: {
                 kind: 'design_report',
                 cardId,
-                ...(card.investigation?.commit ? { sha: String(card.investigation.commit).slice(0, 80) } : {}),
+                ...(card.investigation?.commit
+                  ? { sha: String(card.investigation.commit).slice(0, 80) }
+                  : {}),
               },
               reversible: false,
             },
@@ -357,7 +366,10 @@ export async function sweepDesignReviewers(ctx: Ctx): Promise<number> {
 }
 
 /** The events that hand a queued design review to Ada because nobody can review it any more. */
-export function reviewerGoneEvents(card: Row, mk: (event: AppendInput['event']) => AppendInput): AppendInput[] {
+export function reviewerGoneEvents(
+  card: Row,
+  mk: (event: AppendInput['event']) => AppendInput,
+): AppendInput[] {
   const cardId = card.id as string;
   return [
     mk({
@@ -374,7 +386,12 @@ export function reviewerGoneEvents(card: Row, mk: (event: AppendInput['event']) 
     }),
     mk({
       type: 'StageCompleted',
-      payload: { cardId, fromStage: DESIGN_REVIEW_STAGE, toStage: DESIGN_GATE_STAGE, outcome: DESIGN_REVIEW_TO_ADA },
+      payload: {
+        cardId,
+        fromStage: DESIGN_REVIEW_STAGE,
+        toStage: DESIGN_GATE_STAGE,
+        outcome: DESIGN_REVIEW_TO_ADA,
+      },
     }),
     cardMessage(
       card,

@@ -57,6 +57,7 @@ import {
   workflowHasDesignGate,
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { involvementLevelOf } from '../ceo/involvement.ts';
 import { applyCeoReport } from '../ceo/report.ts';
 import { endCeoShift, rejectionText } from '../ceo/shift.ts';
 import type { Ctx } from '../context.ts';
@@ -79,7 +80,6 @@ import {
   designHandoffRoute,
   workflowHasDesignReview,
 } from './design-approval.ts';
-import { involvementLevelOf } from '../ceo/involvement.ts';
 import { decideDesignGate, designGateMessage } from './design-gate.ts';
 import {
   checkedProposal,

@@ -10,7 +10,14 @@ async function docOf(tx: Tx, cardId: string): Promise<DesignApprovalDoc | null> 
   return (row?.design_approval as DesignApprovalDoc | null) ?? null;
 }
 
-const save = (tx: Tx, e: StoredEvent, cardId: string, doc: DesignApprovalDoc, extra = '', params: unknown[] = []) =>
+const save = (
+  tx: Tx,
+  e: StoredEvent,
+  cardId: string,
+  doc: DesignApprovalDoc,
+  extra = '',
+  params: unknown[] = [],
+) =>
   exec(tx, `UPDATE cards SET design_approval=$2::jsonb, updated_at=$3${extra} WHERE id=$1`, [
     cardId,
     JSON.stringify(doc),
@@ -70,7 +77,14 @@ export const designApprovalProjectors: Record<string, Projector> = {
     };
     // The designers never review their own design (the dispatcher's review guard reads this list).
     await save(tx, e, p.cardId, doc, ', excluded_agent_ids=$4::uuid[]', [doc.designerAgentIds]);
-    await designActivity(tx, e, p.cardId, `Design review by another architect requested (round ${p.round})`, null, {});
+    await designActivity(
+      tx,
+      e,
+      p.cardId,
+      `Design review by another architect requested (round ${p.round})`,
+      null,
+      {},
+    );
   },
 
   DesignApprovalDecided: async (tx, e) => {
@@ -88,7 +102,12 @@ export const designApprovalProjectors: Record<string, Projector> = {
     const reviewers = p.by.role === 'architect' && p.by.agentId ? [p.by.agentId] : [];
     const doc: DesignApprovalDoc =
       p.decision === 'approved'
-        ? { ...cur, state: 'approved', reviewerAgentIds: union(cur.reviewerAgentIds, reviewers), decidedBy: decided }
+        ? {
+            ...cur,
+            state: 'approved',
+            reviewerAgentIds: union(cur.reviewerAgentIds, reviewers),
+            decidedBy: decided,
+          }
         : {
             ...cur,
             state: 'sent_back',
