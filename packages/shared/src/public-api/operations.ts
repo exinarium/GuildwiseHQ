@@ -71,7 +71,11 @@ export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>>
   'backlog.get': read('backlog.get', '/api/v1/backlog/{itemId}', 'backlog:read'),
   'ci.status': read('ci.status', '/api/v1/projects/{projectId}/ci', 'ci:read'),
   'ci.runs': read('ci.runs', '/api/v1/projects/{projectId}/ci/runs', 'ci:read'),
-  'deploy.environments': read('deploy.environments', '/api/v1/projects/{projectId}/environments', 'deploy:read'),
+  'deploy.environments': read(
+    'deploy.environments',
+    '/api/v1/projects/{projectId}/environments',
+    'deploy:read',
+  ),
   'deploy.runs': read('deploy.runs', '/api/v1/projects/{projectId}/deploys', 'deploy:read'),
   'ada.report': read('ada.report', '/api/v1/ada/report', 'ada:read'),
   'ada.decided': read('ada.decided', '/api/v1/ada/decided-for-you', 'ada:read'),

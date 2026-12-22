@@ -60,7 +60,7 @@ afterAll(async () => {
 
 describe('public API reads: contract', () => {
   it('has a route for every operation of the table, and reads are GET only', () => {
-    for (const op of PUBLIC_API_OPERATIONS) {
+    for (const op of Object.values(PUBLIC_API_OPERATIONS)) {
       const url = op.path.replace(/\{(\w+)\}/g, ':$1');
       expect(a.t.app.hasRoute({ method: op.method, url }), `${op.method} ${url}`).toBe(true);
       if (op.rateClass === 'read') expect(op.method).toBe('GET');
