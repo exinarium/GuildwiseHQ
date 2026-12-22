@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { renderReviewerInstructions, renderReviewerPrompt } from '../instructions.ts';
-import type { ReviewerRenderers } from '../run.ts';
+import { PRODUCTION_RENDERERS, type ReviewerRenderers } from '../run.ts';
 
 export const sha256 = (data: string | Buffer): string =>
   `sha256:${createHash('sha256').update(data).digest('hex')}`;
@@ -23,19 +22,40 @@ export const PROMPT_HASH_INPUT = {
   guide: { file: 'CLAUDE.md', text: '<GUIDE>' },
 } as const;
 
+/** A small diff whose formatted form is folded into the combined hash when a renderer set formats the diff. */
+export const SAMPLE_DIFF = [
+  'diff --git a/src/cart.ts b/src/cart.ts',
+  '--- a/src/cart.ts',
+  '+++ b/src/cart.ts',
+  '@@ -40,6 +52,9 @@ export function setQuantity(',
+  ' export function setQuantity(cart: Cart, sku: string, quantity: number) {',
+  '   const line = cart.lines.find((l) => l.sku === sku);',
+  '-  if (!line) return;',
+  "+  if (!line) throw new Error('unknown sku');",
+  '+  if (quantity <= 0) {',
+  '+    cart.lines = cart.lines.filter((l) => l !== line);',
+  '+    return;',
+  '+  }',
+  '   line.quantity = quantity;',
+  ' }',
+  '',
+].join('\n');
+
 /**
  * Hashes of what the review stage renders, computed by calling the render functions: the production ones unless a
  * pinned set is given (an earlier renderer ignores the input keys it does not know).
  */
-export function promptFingerprint(
-  renderers: ReviewerRenderers = { instructions: renderReviewerInstructions, prompt: renderReviewerPrompt },
-): PromptFingerprint {
+export function promptFingerprint(renderers: ReviewerRenderers = PRODUCTION_RENDERERS): PromptFingerprint {
   const instructions = renderers.instructions();
   const prompt = renderers.prompt(PROMPT_HASH_INPUT);
+  // the diff format is part of what the reviewer reads; a set without one keeps the earlier formula (and hash)
+  const combined = renderers.formatDiff
+    ? `${prompt}\0${instructions}\0${renderers.formatDiff(SAMPLE_DIFF)}`
+    : `${prompt}\0${instructions}`;
   return {
     promptHash: sha256(prompt),
     instructionsHash: sha256(instructions),
-    combinedHash: sha256(`${prompt}\0${instructions}`),
+    combinedHash: sha256(combined),
   };
 }
 

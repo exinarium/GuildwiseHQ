@@ -27,6 +27,7 @@ import { git } from '../git/git.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { cleanAgentTmp, sandboxEnv, sandboxFor, wipeAgent } from '../sandbox/sandbox.ts';
 import { buildAssessment } from './assessment.ts';
+import { anchoredLines, numberDiffForReviewer } from './diff-lines.ts';
 import {
   type GuideFile,
   type GuideSource,
@@ -39,15 +40,20 @@ import {
 import { ReviewCheckoutError, ReviewHeadMovedError, SymlinkNeutralisationError } from './review-checkout.ts';
 import { type ReviewerRefusal, type ReviewerRun, reviewerPermissions } from './reviewer-sandbox.ts';
 
-/** The two prompt renderers of a review. */
+export { anchoredLines } from './diff-lines.ts';
+
+/** The prompt renderers of a review, and how the diff the reviewer reads is written. */
 export interface ReviewerRenderers {
   instructions: () => string;
   prompt: (input: Parameters<typeof renderReviewerPrompt>[0]) => string;
+  /** Turns the raw diff into the text of the reviewer's diff file; unset: the raw diff. */
+  formatDiff?: (diff: string) => string;
 }
 
 export const PRODUCTION_RENDERERS: ReviewerRenderers = {
   instructions: renderReviewerInstructions,
   prompt: renderReviewerPrompt,
+  formatDiff: numberDiffForReviewer,
 };
 
 export interface PrReviewRunDeps {
@@ -94,37 +100,6 @@ export interface PrReviewRunDeps {
 export interface FetchedIntent {
   prBody: PrBodySource;
   issue?: { title: string; body: string } | null;
-}
-
-/** Added and context lines of the new file, per path: the lines a review comment can be attached to. */
-export function anchoredLines(diff: string): Map<string, Set<number>> {
-  const out = new Map<string, Set<number>>();
-  let file: Set<number> | undefined;
-  let next = 0;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ ')) {
-      const p = line.slice(4).trim();
-      if (p === '/dev/null') {
-        file = undefined;
-      } else {
-        const path = p.startsWith('b/') ? p.slice(2) : p;
-        file = out.get(path) ?? new Set<number>();
-        out.set(path, file);
-      }
-      next = 0;
-      continue;
-    }
-    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (h) {
-      next = Number(h[1]);
-      continue;
-    }
-    if (!file || next === 0) continue;
-    if (line.startsWith('+')) file.add(next++);
-    else if (line.startsWith(' ')) file.add(next++);
-    // a removed line ('-') and "\ No newline" have no line in the new file
-  }
-  return out;
 }
 
 /** The last `===REVIEW-JSON===` block of the reviewer's final text, validated; null when there is none or it is not valid. */
@@ -375,9 +350,11 @@ export async function runPrReview(
     } catch (err) {
       deps.log?.(`pr review ${payload.runId}: could not count the changed lines: ${msg(err)}`);
     }
+    const render = deps.renderers ?? PRODUCTION_RENDERERS;
     const diffPath = join(run.sandbox.scratch, 'pr.diff');
     await mkdir(run.sandbox.scratch, { recursive: true });
-    await writeFile(diffPath, modelDiff);
+    // the reviewer's copy may carry new-file line numbers; anchors and counts above use the raw text
+    await writeFile(diffPath, render.formatDiff ? render.formatDiff(modelDiff) : modelDiff);
     let previousPath: string | undefined;
     if (previous) {
       const replies = deps.thread ? await deps.thread(payload).catch(() => []) : [];
@@ -422,7 +399,6 @@ export async function runPrReview(
     if (!deps.adapter.startChat)
       return fail(elapsed(), 'runtime_unavailable', `${payload.runtime} cannot run a review`, false);
     await mkdir(run.sandbox.configDir, { recursive: true });
-    const render = deps.renderers ?? PRODUCTION_RENDERERS;
     const reviewerInstructions =
       deps.adapter.instructionStyle !== 'tools' ? render.instructions() : undefined;
     if (reviewerInstructions !== undefined)
