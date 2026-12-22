@@ -133,6 +133,31 @@ test('another role keeps its answer: a builder is still hired on opencode', asyn
   expect(hired.status(), await hired.text()).toBe(201);
 });
 
+test('DevOps goes back to Claude Code on the subscription and stays there (no regression)', async () => {
+  const res = await patch({ runtime: 'claude-code', model: 'sonnet' });
+  expect(res.status(), await res.text()).toBeLessThan(300);
+  await expect.poll(devopsRow).toMatchObject({ runtime: 'claude-code', model: 'sonnet' });
+  const again = await patch({ model: 'opus' });
+  expect(again.status(), await again.text()).toBeLessThan(300);
+  await expect.poll(devopsRow).toMatchObject({ runtime: 'claude-code', model: 'opus' });
+});
+
+test('the hire dialog: DevOps is still not offered, and a builder on opencode, Gemini or Codex shows no refusal', async () => {
+  await page.goto('/agents');
+  await page.getByRole('button', { name: 'Hire agent' }).first().click();
+  const form = page.getByRole('form', { name: 'Hire agent' });
+  const roleSelect = form.getByLabel('Role', { exact: true });
+  await expect(roleSelect.getByRole('option', { name: 'Builder', exact: true })).toHaveCount(1);
+  await expect(roleSelect.getByRole('option', { name: /DevOps/ })).toHaveCount(0);
+  await roleSelect.selectOption({ label: 'Builder' });
+  for (const runtime of ['opencode', 'gemini', 'codex', 'claude-code']) {
+    await form.getByLabel('Runtime').selectOption(runtime);
+    await expect(form.getByLabel('Runtime')).toHaveValue(runtime);
+    await expect(page.getByTestId('hire-runtime-problem')).toHaveCount(0);
+  }
+  await page.keyboard.press('Escape');
+});
+
 test("the help article and the what's-new entry describe DevOps on every runtime and the remaining refusals", async () => {
   await page.goto('/help/devops-and-hygiene');
   await expect(page.getByText('Runtimes and the three guarantees.', { exact: false }).first()).toBeVisible();
