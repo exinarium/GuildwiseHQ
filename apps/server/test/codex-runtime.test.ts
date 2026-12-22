@@ -69,12 +69,12 @@ describe('hiring on the Codex runtime', () => {
   });
 
   it.each([
+    // the runner's browser tool serves every runtime; the E2E write scope is held by the commit guard
     ['tester', 'browsers'],
+    // path-limited edit: the runner's harness sandbox enforces the write scope and decides at session start
     ['writer', 'certain paths'],
-  ])('refuses the %s role (%s)', async (roleKey) => {
-    const res = await hire(roleKey, `Nope ${roleKey}`);
-    expect(res.status).toBe(400);
-    expect(JSON.stringify(res.body)).toContain('runtime_not_for_role');
+  ])('accepts the %s role (%s): the runner holds the guarantee', async (roleKey) => {
+    expect((await hire(roleKey, `Yes ${roleKey}`)).status).toBe(201);
   });
 
   it('Q68: accepts roles without a shell (the runner’s harness sandbox runs only aom for them; the runner decides at session start where it cannot)', async () => {

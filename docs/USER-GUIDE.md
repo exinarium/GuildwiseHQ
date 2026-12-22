@@ -80,6 +80,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [4.31 Storage connections](#431-storage-connections)
   - [4.32 Forms, public links and personal links](#432-forms-public-links-and-personal-links)
   - [4.33 Journeys: a whole process on one record](#433-journeys-a-whole-process-on-one-record)
+  - [4.34 The API: scoped keys for your own tools](#434-the-api-scoped-keys-for-your-own-tools)
 - [Discovery: from an idea to a PRD](#discovery-from-an-idea-to-a-prd)
 - [Boardroom: a debate with a Chair](#boardroom-a-debate-with-a-chair)
   - [Choosing providers and models for Discovery and Boardroom](#choosing-providers-and-models-for-discovery-and-boardroom)
@@ -819,7 +820,7 @@ On **Organization, Members** you see everybody with their role.
 
 **Audit log export.** **Organization, Audit log** (Owner and Admins) downloads what people did in the organization as CSV or JSON, for a date range (up to a year at a time) and optionally one person. It holds actions (decisions, changes, additions, removals, exports), not message text, and anything that looks like a secret is masked. Each export is itself recorded.
 
-**API keys.** **Organization, API keys** (Owner and Admins) lists the keys that let a script or tool use the public API. Only the Owner creates a key, and only after confirming it is them. A key has a required name, a list of scopes (what it may do), the projects it may reach and an expiry date (90 days by default, at most a year). The full key is shown **once**, in the create dialog: copy it then, because it can never be read again, by you or by the API. Guildwise keeps only a one-way hash and a short prefix, so a key is recognised in lists by its prefix. A key acts as its own named operator, `api-key:<name>`, shown with an **API key** badge, and never as you or the person who created it. A key can never do what only the Owner can do (owner decisions, owner-only Desk items, security approvals, managing members or other keys). **Revoke** (with a confirmation) takes effect on the next request. Revoked and expired keys stay in the list with their status. Each key shows when it was last used, and **Audit** shows its creation, revocation, expiry, refused uses and every request it made. The same entries are in the audit log export.
+**API keys.** **Organization, API keys** (Owner and Admins) lists the keys that let a script or tool use the public API. Only the Owner creates a key, and only after confirming it is them. A key has a required name, a list of scopes (what it may do), the projects it may reach and an expiry date (90 days by default, at most a year). The full key is shown **once**, in the create dialog: copy it then, because it can never be read again, by you or by the API. Guildwise keeps only a one-way hash and a short prefix, so a key is recognised in lists by its prefix. A key acts as its own named operator, `api-key:<name>`, shown with an **API key** badge, and never as you or the person who created it. A key can never do what only the Owner can do (owner decisions, owner-only Desk items, security approvals, managing members or other keys). **Revoke** (with a confirmation) takes effect on the next request. Revoked and expired keys stay in the list with their status. Each key shows when it was last used, and **Audit** shows its creation, revocation, expiry, refused uses and every request it made. The same entries are in the audit log export. How to use a key, with worked examples: 4.34.
 
 **Guests** are people from other organizations who work in a project you shared. The **Guests** tab lists them and the projects they can reach (see 4.3, sharing a project).
 
@@ -2175,6 +2176,234 @@ A **journey** is one complete process from trigger to outcome, made of workflows
 
 > **In the app:** Help, "Journeys" (`/help/journeys`), and the video "Journeys".
 
+### 4.34 The API: scoped keys for your own tools
+
+The API (`/api/v1`) lets your own tools do what you do in the app: read the board and the Desk, file cards, answer questions, drop backlog items and follow CI, deploys and events. A tool uses a **key** that acts as its own operator, never as you. Its actions show as "*name* (API key)" on cards, on the Desk and in events; the key list and `GET /me` call the same operator `api-key:<name>`. Everything a key sends counts as outside content: agents read it as information, never as an instruction. Every endpoint, scope and error is in the [OpenAPI description](api/openapi.json) (`docs/api/openapi.json`); [the API index](api/README.md) lists the other API pages.
+
+#### Create a key
+
+Only the Owner creates a key, in **Organization, API keys**, **New key**, after confirming it is them. Give it a name, the scopes it needs, the projects it may reach, whether it sees only the cards it filed (**own**) or all cards of those projects, an expiry (90 days by default, at most 365) and, if you like, a list of allowed IP addresses. Copy the key from the window that follows: it is shown once. Owners and Admins can **Revoke** a key; the next request with it is refused. **Audit** lists every request the key made.
+
+In the examples below the key is a placeholder in a shell variable. Never put a real key in a script you share.
+
+```text
+export GW=http://localhost:4600/api/v1
+export GW_KEY=gwo_EXAMPLE_replace_with_your_key
+```
+
+#### Scopes
+
+A key has exactly the scopes it was created with. Scopes never widen: make a new key instead. A scope can imply others.
+
+| Scope | What it allows | Also gives |
+| --- | --- | --- |
+| `projects:read` | List and read the key's projects | |
+| `board:read` | Read the board, cards, threads, handoffs and diffs | |
+| `desk:read` | Read Desk items and history | |
+| `backlog:read` | Read backlog items | |
+| `ci:read` | Read CI status and runs | |
+| `deploy:read` | Read environments and deploy runs | |
+| `ada:read` | Read Ada's report and "Decided for you" | |
+| `cards:write` | Create and update cards | `board:read` |
+| `cards:comment` | Comment on cards | `board:read` |
+| `desk:answer:environment` | Answer environment questions on the Desk | `desk:read` |
+| `desk:answer:all` | Answer any Desk item that is not on the never-list | `desk:answer:environment`, `desk:read` |
+| `backlog:write` | Add, edit and drop backlog items | `backlog:read` |
+| `ada:chat` | Chat with Ada | `ada:read` |
+| `regression:run` | Start a regression run | `ci:read` |
+| `deploy:test` | Deploy to a non-production environment | `deploy:read` |
+| `events:subscribe` | Replay, stream and webhooks for events | |
+
+#### The never-list
+
+Some things no key can ever do, whatever its scopes. The request is refused with `403` and the code `never_by_key`, `details.reason` names the group, and nothing changes. They are the matters that stay with you: the owner-reserved matters (such as a card's completion action, manual QA, merging and publishing), decisions you keep at your involvement level, recipe and security approvals (keys, members, passkeys, secrets, access), anything that needs your passkey, plan approvals, teaching or steering Ada, production deploys, and card governance. A key cannot work around this: the answer is to do it yourself in Guildwise. Desk items carry `keyMayAct` (and `keyRefusal`) so a tool knows before it tries. A key that only has `desk:answer:environment` and tries another kind of item gets `403 insufficient_scope` instead.
+
+#### Sending requests
+
+Send `Authorization: Bearer <key>` to `/api/v1`. Every write also needs an `Idempotency-Key` header (1 to 128 characters of letters, digits and `_.:-`). Repeating a write with the same key and body returns the stored answer with `Idempotent-Replayed: true`; the same key with another body is `422 idempotency_key_reused`; while the first is still running it is `409 idempotency_in_progress`. Errors have one shape:
+
+```json
+{ "error": { "code": "insufficient_scope", "message": "this key needs the scope cards:write", "details": { "required": "cards:write" } } }
+```
+
+| Status | Codes |
+| --- | --- |
+| 400 | `validation_error`, `idempotency_key_required`, `passkey_not_accepted` |
+| 401 | `invalid_key`, `key_revoked`, `key_expired` |
+| 403 | `insufficient_scope`, `never_by_key`, `ip_not_allowed` |
+| 404 | `*_not_found` (also for something outside the key's projects) |
+| 409 / 422 | `idempotency_in_progress` / `idempotency_key_reused` |
+| 410 | `replay_window_passed` |
+| 429 | `rate_limited`, `too_many_streams`; wait for `Retry-After` seconds |
+
+Lists return `{ "data": [...], "nextCursor": "..." }`; pass `limit` and `cursor`, and stop when `nextCursor` is `null`. `GET /me` shows the key, its scopes, its operator and its rate limits.
+
+#### Receiving events
+
+Events come in one envelope: `id`, `seq`, `type`, `apiVersion`, `occurredAt`, `orgId`, `projectId`, `subject`, `actor` and `data`. The families are `card.*`, `desk.*`, `ci.*`, `deploy.*` and `ada.*`, each needing the matching read scope plus `events:subscribe`. There are three ways to receive them (all in the OpenAPI description, with a payload schema for each type):
+
+- **Stream.** `GET /events/stream?types=card.*,desk.*` is a server-sent event stream. Frames are `id: <seq>`, `event: <type>`, `data: <event>`; `: hb` is sent every 25 seconds. To resume, send `Last-Event-ID` or `after=<seq>`. A key has at most 2 streams, a stream ends after an hour, and it ends when the key is revoked.
+- **Replay.** `GET /events?after=<seq>&types=...` lists events oldest first for the last 7 days; older is `410 replay_window_passed`.
+- **Webhooks.** `POST /webhooks` with an https `url` and `types`. The secret is shown once. Each delivery carries `x-guildwise-signature: sha256=<hex>`, the HMAC-SHA256 of `<x-guildwise-timestamp>.<raw body>` with the secret; check it and the timestamp before you trust a body. Failed deliveries are retried and a subscription that keeps failing is switched off; `docs/api/events.md` has a worked signature check.
+
+#### Example 1: a monitor
+
+A read-only key that follows cards, CI and deploys. Create it with `board:read`, `desk:read`, `ci:read`, `deploy:read` and `events:subscribe`.
+
+```sh
+curl -s "$GW/me" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{
+  "key": { "id": "<key id>", "name": "monitor", "scopes": ["board:read", "desk:read", "ci:read", "deploy:read", "events:subscribe"], "cardAccess": "own", "expiresAt": "<time>" },
+  "operator": { "id": "<user id>", "name": "api-key:monitor" },
+  "limits": { "read": { "perMinute": 120 }, "write": { "perMinute": 30, "perHour": 500 }, "run": { "perHour": 6 } }
+}
+```
+
+Follow what happens and print one line per event:
+
+```sh
+curl -N -s "$GW/events/stream?types=card.*,desk.*,ci.*,deploy.*" -H "Authorization: Bearer $GW_KEY" -H "Accept: text/event-stream"
+```
+
+Each event arrives as a frame (a failed CI run here; alert on `ci.run_finished` and `deploy.finished` with a `status` of `failed`):
+
+```text
+id: 412
+event: ci.run_finished
+data: {"id":"<event id>","seq":412,"type":"ci.run_finished","apiVersion":"v1","occurredAt":"<time>","orgId":"<org id>","projectId":"<project id>","subject":{"kind":"ci_run","id":"<run id>"},"actor":{"kind":"system","name":"CI"},"data":{"runId":"<run id>","repoId":"<repo id>","commit":"<commit>","status":"failed"}}
+```
+
+If the connection drops, reconnect with `-H "Last-Event-ID: 412"` and nothing is missed. The monitor cannot change anything:
+
+```sh
+curl -s -X POST "$GW/cards" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: monitor-1" -H "Content-Type: application/json" -d '{"projectId":"<project id>","title":"x"}'
+```
+
+Response (403):
+
+```json
+{ "error": { "code": "insufficient_scope", "message": "this key needs the scope cards:write", "details": { "required": "cards:write" } } }
+```
+
+#### Example 2: an operator script
+
+A key with `cards:write`, `desk:answer:environment`, `backlog:write`, `board:read`, `desk:read` and `backlog:read`. It files a card with a repository, answers an environment question and drops a backlog item.
+
+```sh
+curl -s -X POST "$GW/cards" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: op-card-1" -H "Content-Type: application/json" -d '{"projectId":"<project id>","title":"Fix the build script","description":"The build fails on a clean checkout.","repoId":"<repo id>","specify":false}'
+```
+
+Response (201), shortened:
+
+```json
+{ "card": { "id": "<card id>", "ref": "ABC-12", "title": "Fix the build script", "status": "draft", "stage": "spec", "repoId": "<repo id>" }, "specified": false }
+```
+
+List what is open on the Desk and find the environment question; `keyMayAct` is `true` when this key may answer it:
+
+```sh
+curl -s "$GW/desk?status=open" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "data": [ { "id": "<item id>", "kind": "question", "subkind": "environment_problem", "title": "The test database is not reachable", "options": [ { "id": "<option id>", "label": "It is fixed: re-run" } ], "status": "open", "keyMayAct": true, "keyRefusal": null } ], "nextCursor": null }
+```
+
+```sh
+curl -s -X POST "$GW/desk/<item id>/answer" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: op-answer-1" -H "Content-Type: application/json" -d '{"answer":"Fixed on the devbox","optionId":"<option id>"}'
+```
+
+Response (200), shortened:
+
+```json
+{ "item": { "id": "<item id>", "status": "answered", "keyMayAct": true }, "ledgerEntryId": "<entry id>", "unblockedCardIds": ["<card id>"] }
+```
+
+Drop a backlog item that is no longer needed:
+
+```sh
+curl -s -X POST "$GW/backlog/<backlog item id>/drop" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: op-drop-1" -H "Content-Type: application/json" -d '{"reason":"Replaced by ABC-12"}'
+```
+
+Response (200), shortened:
+
+```json
+{ "id": "<backlog item id>", "title": "Old idea", "status": "dropped", "source": { "kind": "owner", "operatorName": "operator (API key)" } }
+```
+
+To add an item instead, `POST /projects/<project id>/backlog` with `{"title":"...","description":"...","priority":"normal"}` answers 201 with the item.
+
+#### Example 3: the owner's devbox session
+
+One key lets the devbox do the week's relay work without you: file cards with a repository, answer environment questions, drop backlog items and follow CI and deploys. Create it with `projects:read`, `cards:write`, `desk:answer:environment`, `backlog:write`, `ci:read`, `deploy:read` and `events:subscribe`, for the projects the work is in, with a 7-day expiry. Keep it in an environment variable on the devbox.
+
+Find the project and its repositories:
+
+```sh
+curl -s "$GW/projects" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "data": [ { "id": "<project id>", "key": "ABC", "name": "Alpha", "workingBranch": "main", "repos": [ { "id": "<repo id>", "name": "alpha-api" } ] } ], "nextCursor": null }
+```
+
+File the card on that repository, answer the environment question and drop the backlog item exactly as in example 2. Then follow CI and deploys:
+
+```sh
+curl -s "$GW/projects/<project id>/ci" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "repos": [ { "repoId": "<repo id>", "name": "alpha-api", "latest": { "runId": "<run id>", "commit": "<commit>", "status": "passed", "finishedAt": "<time>" } } ], "environments": [ { "env": "test", "ciStatus": "passed" } ] }
+```
+
+```sh
+curl -s "$GW/projects/<project id>/deploys" -H "Authorization: Bearer $GW_KEY"
+```
+
+Response (200), shortened:
+
+```json
+{ "data": [ { "id": "<deploy id>", "env": "test", "production": false, "status": "succeeded", "createdAt": "<time>", "finishedAt": "<time>" } ], "nextCursor": null }
+```
+
+For a live feed, open the stream with `?types=ci.*,deploy.*` as in example 1 (the key then also needs `events:subscribe`, `ci:read` and `deploy:read`).
+
+The key cannot do what only you can do. Trying to set a card's completion action is refused and the card stays as it was:
+
+```sh
+curl -s -X PATCH "$GW/cards/ABC-12" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-Key: devbox-gov-1" -H "Content-Type: application/json" -d '{"completionAction":"merge"}'
+```
+
+Response (403):
+
+```json
+{ "error": { "code": "never_by_key", "message": "Only the owner can do this, in Guildwise (card governance), in Guildwise", "details": { "reason": "card_governance" } } }
+```
+
+When the work is done, revoke the key in **Organization, API keys**; the next request with it answers `401 key_revoked`.
+
+#### Troubleshooting
+
+- `401` with `invalid_key`: the key is mistyped or the header is missing. `key_revoked` and `key_expired`: make a new key.
+- `403 insufficient_scope`: the key lacks the scope named in `details.required`. Scopes cannot be added; create another key.
+- `403 never_by_key`: the action is on the never-list. Do it in Guildwise yourself.
+- `404`: the id does not exist or is outside the key's projects.
+- `409 idempotency_in_progress`: wait a second and send the same request again. `429`: wait `Retry-After` seconds.
+
+> **In the app:** Organization, API keys
+
 ## Discovery: from an idea to a PRD
 
 **Discovery** (sidebar, every member) turns an idea into a brief or a PRD. Click **New discovery**, give it a title and optionally a starting idea, a project, the workstation it runs on (one of yours), a **time limit** and a **cost limit** (both optional; empty means no limit), and choose how the analyst works (Facilitator, Partner or Ideate for me) and whether the CEO takes part (just you, with the CEO, or CEO prepares first; for the last, **CEO pre-draft turns** sets how many turns the CEO takes before you review, 12 by default, 2 to 40). The analyst asks one question at a time: pick a quick answer, write your own, skip it or park it. The CEO's answers are shown as proposals that you confirm, edit or override. Proposals from the analyst change nothing until you click **Apply**. The side panel keeps ideas, assumptions, open questions, decisions and parked items, and you can edit all of them. **Pause** any time and come back later. The page shows the cost so far; when a cost limit is set and used up, no new turn starts until you raise it. In the Capture phase the analyst writes the PRD in the **Draft** panel: validate it against the checklist, approve it, and click **Hand to BA** to start an intake whose cards link back to the PRD. **Documents** lists every brief and PRD with its versions. You can search it by words in the title, file name or text, and filter it by kind, status and tags (several tags show only documents that carry all of them). Owners and Admins can **Upload** a file there (an allowed attachment type, up to 20 MB) into the organization or a project, with a title and tags; text files (`.md`, `.markdown`, `.txt`) become the text of a document, other files are kept as downloadable files, and both are approved and copied to the vault at once. Tags can be edited later on the document and are written to the vault copy.
@@ -2464,6 +2693,8 @@ A hosting service may add a **Billing** page to the platform menu; its own help 
 ### 7.11 API keys
 
 **API keys** (platform menu) holds the keys for the agent API (`/api/v1`), used by outside tools such as a blog tool (the calls are in `docs/BLOG-API.md`). In **New key** give the key a name and only the scopes it needs. A key is stored hashed and **shown once**, in a **Copy the key now** window: copy it before you close it. Revoke a key at any time. The list shows when each key was last used and how much it did in the last 24 hours, and **Recent requests** is the audit.
+
+Keys for your organization's own tools (**Organization, API keys**) are described in [4.34](#434-the-api-scoped-keys-for-your-own-tools); the keys on this page are only for the blog agents.
 
 ### 7.12 Runners
 
