@@ -179,6 +179,65 @@ export async function unsavedCascadeTargets(db: Queryable, extra: PreservedTable
   return found.map((r) => r.t);
 }
 
+/** A sequence owned by a column of a saved table (serial, bigserial or identity), with where it stood before the rebuild. */
+export interface OwnedSequence {
+  table: string;
+  column: string;
+  sequence: string; // regclass text, quoted where needed
+  increment: string; // bigint as text
+  min: string;
+  nextBefore: string; // the value the next nextval() would have returned before the TRUNCATE
+}
+
+/** The sequences owned by columns of `tables` (pg_depend: 'a' = serial / OWNED BY, 'i' = identity), from the catalogue. */
+export async function ownedSequences(db: Queryable, tables: string[]): Promise<OwnedSequence[]> {
+  const found = await rows<{
+    table: string;
+    column: string;
+    sequence: string;
+    increment: string;
+    min: string;
+  }>(
+    db,
+    `SELECT c.relname AS "table", a.attname AS "column", s.oid::regclass::text AS sequence,
+            sq.seqincrement::text AS increment, sq.seqmin::text AS min
+       FROM pg_class c
+       JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = c.oid AND d.refobjsubid > 0
+                       AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
+       JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+       JOIN pg_sequence sq ON sq.seqrelid = s.oid
+       JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.refobjsubid
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1::text[])
+      ORDER BY 1, 2`,
+    [tables],
+  );
+  const out: OwnedSequence[] = [];
+  for (const f of found) {
+    const st = (
+      await rows<{ last: string; called: boolean }>(
+        db,
+        `SELECT last_value::text AS last, is_called AS called FROM ${f.sequence}`,
+      )
+    )[0];
+    if (!st) continue;
+    const nextBefore = st.called ? (BigInt(st.last) + BigInt(f.increment)).toString() : st.last;
+    out.push({ ...f, nextBefore });
+  }
+  return out;
+}
+
+/** After the restore: every owned sequence's next value is past the restored rows and never behind where it was. */
+export async function resyncSequences(db: Queryable, owned: OwnedSequence[]): Promise<void> {
+  for (const o of owned) {
+    if (BigInt(o.increment) <= 0n) continue; // descending sequences: none exist; left untouched
+    await exec(
+      db,
+      `SELECT setval($1::regclass, GREATEST($2::bigint, COALESCE((SELECT max("${o.column}") FROM "${o.table}"), 0)::bigint + 1, $3::bigint), false)`,
+      [o.sequence, o.nextBefore, o.min],
+    );
+  }
+}
+
 /**
  * Truncates every projection table and replays all events in seq order (batches of 1000) inside one transaction
  * (docs/ARCHITECTURE.md section 3.3). Operational data (sessions, pairing codes, runner command queue, presence,
@@ -220,6 +279,11 @@ export async function rebuildProjections(
       'CREATE TEMP TABLE _save_shifts ON COMMIT DROP AS SELECT id, progress_tail, accepted_at, mcp_calls FROM shifts',
     );
 
+    // The CASCADE below restarts the id sequences of saved tables too, but their rows come back with their ids.
+    const sequences = await ownedSequences(
+      tx,
+      saved.map((s) => s.table),
+    );
     await exec(tx, `TRUNCATE ${PROJECTION_TABLES.map((t) => `"${t}"`).join(', ')} RESTART IDENTITY CASCADE`);
 
     let after = 0n;
@@ -237,6 +301,7 @@ export async function rebuildProjections(
     for (const s of saved) {
       await exec(tx, `INSERT INTO ${s.table} SELECT * FROM _save_${s.table} WHERE ${s.restoreWhere}`);
     }
+    await resyncSequences(tx, sequences);
     await exec(
       tx,
       'UPDATE users u SET last_login_at = s.last_login_at, last_org_id = s.last_org_id FROM _save_users s WHERE u.id = s.id',

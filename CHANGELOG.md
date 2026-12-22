@@ -14,6 +14,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- After a projection rebuild, new API request log rows and webhook attempts no longer fail with a duplicate key (and a retried webhook is no longer sent twice): the rebuild keeps the id sequences of the tables it preserves.
 - A Claude Code gateway saved without a token (a local llama-server, Ollama or LM Studio) no longer stops every shift with "Not logged in": the runner passes a placeholder token. A gateway URL ending in `/v1` is saved without it, and one saved before is used without it, so requests go to `/v1/messages` instead of `/v1/v1/messages`. The form says when it removed `/v1`.
 
 ## [1.12.2] - 2026-12-10
