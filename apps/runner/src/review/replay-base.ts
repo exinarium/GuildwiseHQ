@@ -1,6 +1,13 @@
-import { git } from '../git/git.ts';
 import { isSafeGitRef } from '@aom/shared';
-import { fetchOrigin, gitIn, hasCommitIn, isAncestorIn, revParseIn, withMergeRepo } from '../git/merge-repo.ts';
+import { git } from '../git/git.ts';
+import {
+  fetchOrigin,
+  gitIn,
+  hasCommitIn,
+  isAncestorIn,
+  revParseIn,
+  withMergeRepo,
+} from '../git/merge-repo.ts';
 import type { GitAuth } from '../git/worktrees.ts';
 
 /**
@@ -59,7 +66,8 @@ export async function resolveRangeHeads(input: {
     const a = url && input.auth ? await input.auth(url) : { args: [], env: {} };
     if (url) {
       const f = await fetchOrigin(mr, [`refs/heads/${input.branch}`], a);
-      if (f.exitCode !== 0) throw new Error(`fetching ${input.branch} failed: ${f.stderr.trim().slice(0, 300)}`);
+      if (f.exitCode !== 0)
+        throw new Error(`fetching ${input.branch} failed: ${f.stderr.trim().slice(0, 300)}`);
     }
     const tip = url ? await revParseIn(mr, 'FETCH_HEAD') : await revParseIn(mr, input.branch);
     if (!(await hasCommitIn(mr, input.headSha)) || !tip || !(await isAncestorIn(mr, input.headSha, tip)))

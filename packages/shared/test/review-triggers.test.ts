@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PrReviewRunPayloadSchema } from '../src/review/pr-review.ts';
 import { PR_REVIEW_REPO_SETTINGS_TODAY, type PrReviewRepoSettings } from '../src/review/repo-settings.ts';
 import {
   capClassOf,
@@ -6,6 +7,8 @@ import {
   isFollowUpSource,
   PR_REVIEW_SOURCES,
   PrReviewTargetSchema,
+  rangeChangeId,
+  rangeTitle,
   reviewDedupeKey,
   triggerMatches,
 } from '../src/review/triggers.ts';
@@ -154,5 +157,38 @@ describe('configuredForPrReview', () => {
     expect(configuredForPrReview(false, settings())).toBe(true);
     expect(configuredForPrReview(false, settings({ triggers: { ...allOff, merge: true } }))).toBe(true);
     expect(configuredForPrReview(false, settings({ triggers: { ...allOff, manual: true } }))).toBe(false);
+  });
+});
+
+describe('commit range subjects', () => {
+  it('one change id per branch and head, and a short title', () => {
+    expect(rangeChangeId('main', A)).toBe(`range:main:${A}`);
+    expect(rangeTitle('merge', 'main', null, A)).toBe('Merge into main: aaaaaaa^..aaaaaaa');
+    expect(rangeTitle('schedule', 'main', B, A)).toBe('Scheduled review of main: bbbbbbb..aaaaaaa');
+    expect(rangeTitle('journey_step', 'dev', B, A)).toBe('Changes on dev: bbbbbbb..aaaaaaa');
+  });
+
+  it('a run payload has pull request number 0 exactly when it carries a range', () => {
+    const run = {
+      runId: REPO,
+      projectId: REPO,
+      prReviewId: REPO,
+      projectRepoId: REPO,
+      remoteUrlNormalized: 'github.com/acme/app',
+      baseRef: 'main',
+      title: 'Merge into main',
+      reviewer: 'first',
+      runtime: 'claude',
+      model: 'm',
+      timeoutMs: 60_000,
+    };
+    const range = { branch: 'main', baseSha: null, headSha: A };
+    expect(PrReviewRunPayloadSchema.safeParse({ ...run, prNumber: 0, range }).success).toBe(true);
+    expect(PrReviewRunPayloadSchema.safeParse({ ...run, prNumber: 7 }).success).toBe(true);
+    expect(PrReviewRunPayloadSchema.safeParse({ ...run, prNumber: 0 }).success).toBe(false);
+    expect(PrReviewRunPayloadSchema.safeParse({ ...run, prNumber: 7, range }).success).toBe(false);
+    expect(
+      PrReviewRunPayloadSchema.safeParse({ ...run, prNumber: 0, range: { ...range, branch: '--x' } }).success,
+    ).toBe(false);
   });
 });

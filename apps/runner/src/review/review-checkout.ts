@@ -96,7 +96,9 @@ export async function createReviewCheckout(input: {
       try {
         const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
         // a commit range: the branch tip is fetched and the range head must still be on it (later commits may follow)
-        const source = spec.rangeBranch ? `refs/heads/${spec.rangeBranch}` : `refs/pull/${spec.prNumber}/head`;
+        const source = spec.rangeBranch
+          ? `refs/heads/${spec.rangeBranch}`
+          : `refs/pull/${spec.prNumber}/head`;
         if (url) {
           const a = input.auth ? await input.auth(url) : { args: [], env: {} };
           const f = await fetchOrigin(mr, [`+${source}:${headRef}`], a);

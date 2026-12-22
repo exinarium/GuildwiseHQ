@@ -249,17 +249,17 @@ export async function startPrReviewRound(
   );
   const workItem =
     intent && !isRange
-    ? await reviewWorkItemFor(
-        tx,
-        input.projectId,
-        {
-          url: String(row.url ?? ''),
-          title: String(row.title ?? ''),
-          headBranch: String(row.head_branch ?? ''),
-        },
-        (m) => ctx.log.info({ prReviewId: input.prReviewId }, m),
-      )
-    : undefined;
+      ? await reviewWorkItemFor(
+          tx,
+          input.projectId,
+          {
+            url: String(row.url ?? ''),
+            title: String(row.title ?? ''),
+            headBranch: String(row.head_branch ?? ''),
+          },
+          (m) => ctx.log.info({ prReviewId: input.prReviewId }, m),
+        )
+      : undefined;
   // the repository's model and effort (first reviewer only); effort only to a runner that takes it (strict payload)
   const repoSettings = await loadPrReviewRepoSettings(tx, repoId);
   const takesEffort = await one(

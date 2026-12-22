@@ -28,10 +28,10 @@ import {
   type PrReviewState,
   type PrReviewTriggerRequest,
   prReviewMarker,
-  rangeChangeId,
-  rangeTitle,
   type ReviewAssessment,
   ReviewAssessmentSchema,
+  rangeChangeId,
+  rangeTitle,
   renderReviewBody,
   streamId,
 } from '@aom/shared';

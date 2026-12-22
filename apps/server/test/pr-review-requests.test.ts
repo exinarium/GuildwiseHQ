@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { PR_REVIEW_REPO_SETTINGS_TODAY, type PrReviewRepoSettings } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { dispatchPrReviews } from '../src/commands/pr-review-runs.ts';
+import { listReviewEligiblePrs } from '../src/commands/pr-only.ts';
+import {
+  commitUrlOf,
+  dispatchPrReviews,
+  listPrReviews,
+  resolveRangeSubjects,
+} from '../src/commands/pr-review-runs.ts';
 import {
   endRequestsOfRound,
   linkQueuedRequestsToRound,
@@ -318,6 +324,84 @@ describe('requestReview', () => {
       state: 'skipped',
       reason: 'no posted review to follow up',
     });
+  });
+
+  it('a merge range gets its own subject, kept out of the pull request list, and waits under the cap', async () => {
+    const C = 'c'.repeat(40);
+    const r = await requestReview(
+      db(),
+      {
+        ...base(),
+        target: { kind: 'commit_range', branch: 'main', baseSha: null, headSha: C, mergedPr: null },
+        source: 'journey_step',
+        pickup: 'direct',
+      },
+      now,
+    );
+    const requestId = (r as { requestId: string }).requestId;
+    await db().query('UPDATE projects SET pr_review_daily_cap=0 WHERE id=$1', [w.projectId]);
+    try {
+      await dispatchPrReviews(w.t.app.ctx);
+    } finally {
+      await db().query('UPDATE projects SET pr_review_daily_cap=20 WHERE id=$1', [w.projectId]);
+    }
+    const q = (
+      await db().query('SELECT state, pr_review_id FROM pr_review_requests WHERE id=$1', [requestId])
+    ).rows[0];
+    // past the cap: still queued, but linked to a range subject row
+    expect(q.state).toBe('queued');
+    const subject = (
+      await db().query(
+        'SELECT subject_kind, change_id, base_branch, range_base_sha, range_head_sha, title FROM pr_reviews WHERE id=$1',
+        [q.pr_review_id],
+      )
+    ).rows[0];
+    expect(subject).toMatchObject({
+      subject_kind: 'commit_range',
+      change_id: `range:main:${C}`,
+      base_branch: 'main',
+      range_base_sha: null,
+      range_head_sha: C,
+    });
+    expect(subject.title).toContain('main');
+    // the pull requests page and the review queue list pull requests only
+    const list = await listPrReviews(db(), w.projectId, w.t.app.ctx, { canTrigger: true });
+    expect(list.some((p) => p.id === q.pr_review_id)).toBe(false);
+    const eligible = await listReviewEligiblePrs(db(), w.projectId);
+    expect(eligible.some((p) => p.id === q.pr_review_id)).toBe(false);
+    // inside the cap, with no range-capable workstation, it keeps waiting (not skipped)
+    await dispatchPrReviews(w.t.app.ctx);
+    expect(await stateOf(requestId)).toMatchObject({ state: 'queued' });
+  });
+
+  it('a merge from a recorded open pull request is reviewed as that pull request', async () => {
+    const prId = await addPr(304);
+    const D = 'd'.repeat(40);
+    const r = await requestReview(
+      db(),
+      {
+        ...base(),
+        target: { kind: 'commit_range', branch: 'main', baseSha: null, headSha: D, mergedPr: 304 },
+        source: 'journey_step',
+        pickup: 'direct',
+      },
+      now,
+    );
+    const requestId = (r as { requestId: string }).requestId;
+    await resolveRangeSubjects(w.t.app.ctx, db() as never, w.projectId, now);
+    const q = (
+      await db().query('SELECT pr_review_id, follow_up FROM pr_review_requests WHERE id=$1', [requestId])
+    ).rows[0];
+    expect(q).toMatchObject({ pr_review_id: prId, follow_up: false });
+  });
+});
+
+describe('commitUrlOf', () => {
+  it('is the GitHub commit page, and empty for another host', () => {
+    expect(commitUrlOf('github.com/acme/app', 'a'.repeat(40))).toBe(
+      `https://github.com/acme/app/commit/${'a'.repeat(40)}`,
+    );
+    expect(commitUrlOf('gitlab.com/acme/app', 'a'.repeat(40))).toBe('');
   });
 });
 

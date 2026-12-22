@@ -81,8 +81,7 @@ export function rangeTitle(
   baseSha: string | null,
   headSha: string,
 ): string {
-  const what =
-    source === 'schedule' ? `Scheduled review of ${branch}` : `Changes on ${branch}`;
+  const what = source === 'schedule' ? `Scheduled review of ${branch}` : `Changes on ${branch}`;
   const range = `${baseSha ? baseSha.slice(0, 7) : `${headSha.slice(0, 7)}^`}..${headSha.slice(0, 7)}`;
   return `${source === 'merge' ? `Merge into ${branch}` : what}: ${range}`.slice(0, 300);
 }
