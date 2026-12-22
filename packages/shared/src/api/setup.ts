@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { InvolvementLevel } from '../ceo/involvement-schema.ts';
 
 export const SETUP_STEP_IDS = [
   'project',
@@ -43,7 +44,7 @@ export type UpdateSetupChecklistRequest = z.infer<typeof UpdateSetupChecklistReq
 // ------------------------------------------------------------------ setup hub (`/start`)
 
 /** The hub's steps in order: four required, then the optional phone and watch. */
-export const SETUP_HUB_STEP_IDS = ['computer', 'ai', 'code', 'project', 'devices'] as const;
+export const SETUP_HUB_STEP_IDS = ['computer', 'ai', 'code', 'project', 'involvement', 'devices'] as const;
 export const SetupHubStepId = z.enum(SETUP_HUB_STEP_IDS);
 export type SetupHubStepId = z.infer<typeof SetupHubStepId>;
 
@@ -79,6 +80,8 @@ export const SetupHubValuesSchema = z.strictObject({
   projectName: z.string().max(200).optional(),
   projectKey: z.string().max(20).optional(),
   agentsHired: z.number().int().nonnegative().optional(),
+  /** involvement: the level the organization is on once it was chosen. */
+  involvementLevel: InvolvementLevel.optional(),
   devices: z.array(z.string().max(120)).max(3).optional(),
   /** The runner's plain sentence for a problem (git) or the failed install step. */
   detail: z.string().max(400).optional(),

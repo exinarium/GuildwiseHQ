@@ -1,5 +1,6 @@
 import {
   effectiveFeatures,
+  involvementOf,
   isDevOnlyRoleKey,
   isOrgManager,
   type OrgRole,
@@ -7,6 +8,7 @@ import {
   type SetupChecklist,
   type SetupStep,
 } from '@aom/shared';
+import { loadCeo } from '../ceo/state.ts';
 import { INSTALLER_PROGRESS_WINDOW_MS, installerSessionState } from '../commands/installer.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -133,7 +135,11 @@ export async function getSetupChecklist(
     [orgId],
   ));
 
-  const hub = buildSetupHub(await hubFacts(ctx, userId, orgId), { userId, manager, business });
+  const hub = buildSetupHub(await hubFacts(ctx, userId, orgId, role === 'owner'), {
+    userId,
+    manager,
+    business,
+  });
 
   const checklist = summarize(
     buildSetupSteps({
@@ -155,7 +161,7 @@ export async function getSetupChecklist(
 }
 
 /** The facts the setup hub reads. Raw rows stay here; `buildSetupHub` copies out labels only. */
-async function hubFacts(ctx: Ctx, userId: string, orgId: string): Promise<SetupHubFacts> {
+async function hubFacts(ctx: Ctx, userId: string, orgId: string, owner: boolean): Promise<SetupHubFacts> {
   const computers: HubComputer[] = (
     await rows(
       ctx.pool,
@@ -245,6 +251,14 @@ async function hubFacts(ctx: Ctx, userId: string, orgId: string): Promise<SetupH
         )
       ).map((r) => r.label)
     : [];
+  let involvement: SetupHubFacts['involvement'];
+  if (owner) {
+    const policy = (await loadCeo(ctx.pool, orgId))?.policy;
+    if (policy) {
+      const raw = policy.involvement;
+      involvement = { level: involvementOf(policy).level, chosen: raw?.chosen !== false };
+    }
+  }
   return {
     computers,
     checksPassed,
@@ -255,6 +269,7 @@ async function hubFacts(ctx: Ctx, userId: string, orgId: string): Promise<SetupH
     localCodeOn: local?.name ?? null,
     devices,
     pushEnabled,
+    ...(involvement ? { involvement } : {}),
   };
 }
 
