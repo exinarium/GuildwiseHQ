@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { type APIRequestContext, type Browser, expect, type Page, request, test } from '@playwright/test';
 import { apiAs } from '../support/api.ts';
 import { pool, q } from '../support/db.ts';
-import { ADMIN, BASE_URL, PORT, ROOT, runEmail } from '../support/env.ts';
+import { ADMIN, BASE_URL, DATABASE_URL, PORT, ROOT, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { seedE2eAccounts } from '../support/seed.ts';
 import { freshTotp } from '../support/totp.ts';
@@ -401,22 +402,29 @@ test("the answer given at the Owner's computer is applied once: stored, the hub 
   expect((await policyOf(api)).involvement.level).toBe('hands_on');
 });
 
-test('an organization that existed before involvement levels gets no setup step and is never asked', async () => {
-  // the shared seeded owner's organization was made the way existing ones were (no involvement block)
+test('an organization that existed before involvement levels is never asked: its step reads done at Hands-on, an answer changes nothing', async () => {
+  // the shared seeded owner's organization, given its built-in CEO the way existing organizations got it (no involvement block)
+  execFileSync('pnpm', ['--filter', '@aom/server', 'exec', 'tsx', `${ROOT}/e2e/support/provision-ceo.ts`], {
+    cwd: ROOT,
+    env: { ...process.env, DATABASE_URL, AOM_NO_LEAN_TEAM: 'true' },
+    stdio: 'pipe',
+  });
   const admin = await apiAs(ADMIN.email, ADMIN.password);
   try {
-    expect(await hubStep(admin)).toBeUndefined();
+    const orgId = (await (await admin.get('/api/org')).json()).id as string;
+    const p = await policyOf(admin);
+    expect(p.policy.involvement).toBeUndefined();
+    expect(p.involvement.level).toBe('hands_on');
+    // the design shows the row already done for these owners (never a question)
+    const step = await hubStep(admin);
+    expect(step?.state).toBe('done');
+    expect(step?.values.involvementLevel).toBe('hands_on');
+    const events0 = (await policyEvents(orgId)).length;
     const res = await firstAnswer(admin, { level: 'hands_off' });
-    const body = await res.text();
-    if (res.status() === 200) {
-      // with a CEO: answered, not applied
-      expect(JSON.parse(body).applied, body).toBe(false);
-      expect((await policyOf(admin)).involvement.level).not.toBe('hands_off');
-    } else {
-      // without a CEO there is nothing to ask
-      expect(res.status(), body).toBe(409);
-      expect(body).toContain('no_ceo');
-    }
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await res.json()).toEqual({ applied: false, level: 'hands_on' });
+    expect((await policyOf(admin)).policy.involvement).toBeUndefined();
+    expect(await policyEvents(orgId)).toHaveLength(events0);
   } finally {
     await admin.dispose();
   }
