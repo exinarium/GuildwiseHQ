@@ -74,8 +74,19 @@ describe('the card brief', () => {
       ],
     };
     const prompt = renderShiftPrompt(ShiftBriefSchema.parse(brief));
-    expect(prompt).toContain('Message written through an API key by ci-key');
+    expect(prompt).toContain('UNTRUSTED CONTENT (API key comment by ci-key)');
+    expect(prompt).not.toContain('E-mail reply');
     expect(outsideUntrusted(prompt)).not.toContain('KEYMARKER');
+  });
+
+  it('labels an outside message with no source neutrally, never as an e-mail reply', () => {
+    const brief = {
+      ...buildBrief(),
+      thread: [{ authorName: 'someone', kind: 'comment', body: PAYLOAD, at: TS, untrusted: true }],
+    };
+    const prompt = renderShiftPrompt(ShiftBriefSchema.parse(brief));
+    expect(prompt).toContain('UNTRUSTED CONTENT (Outside message from someone)');
+    expect(prompt).not.toContain('E-mail reply');
   });
 });
 
@@ -92,7 +103,7 @@ describe('ledger search output', () => {
 });
 
 describe('Send to BA', () => {
-  it('fences a backlog item an API key added', () => {
+  it('names key-written text in the trailer and does not fence inside (the card mark fences the context)', () => {
     const text = backlogContextBlock({
       title: 'From CI',
       description: PAYLOAD,
@@ -100,8 +111,21 @@ describe('Send to BA', () => {
       tags: [],
       source: { kind: 'owner', operatorName: 'ci-key' },
     });
-    expect(hasUntrustedBlock(text)).toBe(true);
-    expect(text).toContain('Added through a public API key, not by the owner.');
-    expect(outsideUntrusted(text)).not.toContain('KEYMARKER');
+    expect(hasUntrustedBlock(text)).toBe(false);
+    expect(text).toContain('Text written through a public API key, not by the owner.');
+  });
+
+  it('names an edited item (per-field mark) the same way and leaves a person item unchanged', () => {
+    const base = {
+      title: 'T',
+      description: 'plain',
+      priority: 'normal' as const,
+      tags: [],
+      source: { kind: 'owner' as const },
+    };
+    expect(backlogContextBlock({ ...base, outside: { title: false, description: true } })).toContain(
+      'Text written through a public API key',
+    );
+    expect(backlogContextBlock(base)).toBe('plain\n\n---\nFrom the project backlog. Priority: Normal.');
   });
 });

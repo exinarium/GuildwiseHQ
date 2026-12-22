@@ -4,7 +4,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict } from '../errors.ts';
-import { loadManageable } from './cards.ts';
+import { loadManageable, type OutsideMark } from './cards.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 import {
   cardMissing,
@@ -138,6 +138,8 @@ export async function baIntakeIn(
     priority?: number;
     ticket?: string;
     investigation?: boolean;
+    /** The text came from outside (a public API key): the card's context (and title) are marked untrusted. */
+    outside?: OutsideMark;
   },
 ): Promise<{
   cardId: string;
@@ -156,7 +158,9 @@ export async function baIntakeIn(
     specify: true,
     ...(req.priority ? { priority: req.priority } : {}),
     ...(req.investigation ? { investigationOnly: true } : {}),
-  } as never);
+  } as never,
+    req.outside ? { outside: req.outside } : {},
+  );
   const next = r.missing?.length
     ? await completeDraft(ctx, tx, orgId, owner, r.cardId, r.missing)
     : undefined;

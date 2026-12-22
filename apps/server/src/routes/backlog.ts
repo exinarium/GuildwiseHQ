@@ -57,7 +57,9 @@ export function backlogRoutes(ctx: Ctx) {
       { schema: { params: ItemParams, body: PatchBacklogItemRequest } },
       async (req) => {
         const s = await requireUser(ctx, req);
-        return { item: await editBacklogItem(ctx, s.user, req.params.itemId, req.body) };
+        return {
+          item: await editBacklogItem(ctx, s.user, req.params.itemId, req.body, { personReplaces: true }),
+        };
       },
     );
 

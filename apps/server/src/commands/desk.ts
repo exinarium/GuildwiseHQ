@@ -254,7 +254,7 @@ export async function answerDeskItem(
         blocked.map((b) => b.card_id),
         { kind: 'user', userId: user.id },
         req.answer,
-        {},
+        hooks.outside ? { outside: hooks.outside } : {},
       )),
     );
     // M7: the answer to a mapping question maps the intake's ticket to the chosen project (the option id).
