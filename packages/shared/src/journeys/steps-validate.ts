@@ -146,7 +146,8 @@ export function validateJourneyWaitsAndGates(
     const leaving = def.handoffs.filter((h) => h.from === s.id);
     if (s.source.from === 'branch') {
       if (!s.source.repoId) err('no_repo', `Step "${s.label}" needs the repository to review.`, s.id);
-      if (!s.source.branch) err('no_branch', `Step "${s.label}" needs the branch whose merge it reviews.`, s.id);
+      if (!s.source.branch)
+        err('no_branch', `Step "${s.label}" needs the branch whose merge it reviews.`, s.id);
     } else if (!workflowBefore(def, s.id)) {
       err(
         'no_previous_card',

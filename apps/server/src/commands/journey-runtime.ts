@@ -67,7 +67,8 @@ export async function loadDefinition(
 export const kindOf = (
   def: JourneyDefinition,
   stepId: string,
-): 'workflow' | 'wait' | 'gate' | 'webhook_call' => getJourneyStep(def, stepId)?.kind ?? 'workflow';
+): 'workflow' | 'wait' | 'gate' | 'webhook_call' | 'pr_review' =>
+  getJourneyStep(def, stepId)?.kind ?? 'workflow';
 
 export function alert(inst: Row, title: string, body: string): { deskItemId: string; event: AppendInput } {
   const deskItemId = randomUUID();
@@ -388,6 +389,8 @@ export async function continuePlaceholder(
     const kind = kindOf(def, run.step_id);
     if (kind === 'webhook_call')
       throw conflict('call_running', 'This step is a webhook call that is still running.');
+    if (kind === 'pr_review')
+      throw conflict('review_running', 'This step is a PR review that is still running.');
     const wait = await one(
       tx,
       `SELECT id, kind FROM journey_waits WHERE instance_id=$1 AND visit=$2 AND status IN ('open','escalated')`,
