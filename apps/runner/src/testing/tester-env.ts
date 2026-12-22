@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { IpcRpcResponse, ShiftEnvironment } from '@aom/shared';
+import { type IpcRpcResponse, type ShiftEnvironment, TEST_SUITE_SOURCE } from '@aom/shared';
 import { attachFileFromAgent, type ServerHttp } from '../attachments/index.ts';
 import type { RunManager } from '../runs/manager.ts';
 import { redactValues } from '../runs/text.ts';
@@ -9,8 +9,6 @@ import { redact } from '../secrets/redact.ts';
 import { environmentNote } from './environment-note.ts';
 import { findJunitFiles, type JunitCounts, readJunit } from './junit.ts';
 
-/** The `source` a tester's suite log carries on the server (it lets the tester attach to its own card). */
-const TEST_SUITE_SOURCE = 'test suite';
 /** A log longer than this keeps its end (that is where the failure is). */
 const MAX_LOG_BYTES = 1_000_000;
 
@@ -81,7 +79,7 @@ function locate(ctx: TesterRpcCtx, path: string): { root: string; rel: string } 
   return root ? { root, rel: path } : null;
 }
 
-function safeFileName(s: string): string {
+export function safeFileName(s: string): string {
   return (
     s
       .replace(/[^A-Za-z0-9._-]+/g, '-')

@@ -31,14 +31,14 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
     expect(runtimeRoleProblem('codex', analyst, { harness: true })).toBeNull();
     // Codex's own sandbox (macOS) always has a full shell
     expect(runtimeRoleProblem('codex', analyst, { harness: false })).toMatch(/cannot limit to aom/);
-    // everything else stays refused in the harness
+    // the tester runs (the runner's browser tool); DevOps and the CEO stay refused
     expect(
       runtimeRoleProblem(
         'codex',
         { roleKey: 'tester', permissions: perms({ browser: true }) },
         { harness: true },
       ),
-    ).toMatch(/browsers/);
+    ).toBeNull();
     expect(
       runtimeRoleProblem(
         'codex',
@@ -49,7 +49,7 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
   });
 
   for (const runtime of [GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-    it(`${runtime}: builder, reviewer, architect and writer run; DevOps/CEO/browser roles do not`, () => {
+    it(`${runtime}: builder, reviewer, architect and writer run; the tester too (the runner's browser); DevOps/CEO do not`, () => {
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
@@ -61,7 +61,7 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
       expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
       expect(
         runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ browser: true }) }),
-      ).toMatch(/browsers/);
+      ).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
           roleKey: 'writer',

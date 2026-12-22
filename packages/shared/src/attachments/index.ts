@@ -16,6 +16,13 @@ export const MAX_JIRA_ATTACHMENT_BYTES = MAX_ATTACHMENT_BYTES;
 export const MAX_JIRA_CALL_BYTES = 60 * 1024 * 1024;
 export const MAX_NAME_LENGTH = 200;
 
+/** The `source` of a tester's suite log (`aom test suite --log`): a file a card shift may attach to its own card. */
+export const TEST_SUITE_SOURCE = 'test suite';
+/** The `source` of a screenshot from the runner's browser tool (`aom browser screenshot`): also attachable to its own card. */
+export const BROWSER_SCREENSHOT_SOURCE = 'browser screenshot';
+/** The sources a tester's own card shift may attach (everything else stays refused for a card shift). */
+export const TESTER_OWN_CARD_SOURCES: readonly string[] = [TEST_SUITE_SOURCE, BROWSER_SCREENSHOT_SOURCE];
+
 export interface AttachmentKind {
   /** Served content type (never the browser's guess). */
   contentType: string;
