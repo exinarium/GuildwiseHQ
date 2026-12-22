@@ -196,13 +196,42 @@ describe('involvementRoute', () => {
       ['question', 'tester_loop', 'budget_extension'],
       ['question', 'environment_problem', 'environment_problem'],
       ['approval', 'requirement_gap', 'finish_without'],
-      ['alert', 'recipe_approval', 'recipe_approval'],
-      ['alert', 'deploy_release', 'release_test'],
     ];
     for (const [kind, sub, sw] of cases) {
       expect(involvementRoute(withKind('hands_on', sw, 'ada'), kind, sub)).toBe('ada');
       expect(involvementRoute(withKind('hands_off', sw, 'owner'), kind, sub)).toBe('owner');
     }
+  });
+
+  // GWP-490: recipes, test releases and new roles are Ada's only when the switch says so AND the server marked the item
+  // as not owner-only (production, who may release, gates and secrets never reach her).
+  describe('release steps, test releases and new roles', () => {
+    const floorCases: Array<[string, string, InvolvementKind]> = [
+      ['alert', 'recipe_approval', 'recipe_approval'],
+      ['alert', 'deploy_release', 'release_test'],
+      ['approval', 'definition', 'hiring'],
+    ];
+    const levels: InvolvementLevel[] = ['hands_on', 'check_ins', 'hands_off'];
+    for (const [kind, sub, sw] of floorCases)
+      for (const level of levels) {
+        it(`${sub} at ${level}: the switch decides, the floor wins`, () => {
+          const free = { data: { ownerOnly: false } };
+          for (const v of ['ada', 'owner'] as const) {
+            const p = withKind(level, sw, v);
+            expect(involvementRoute(p, kind, sub, free)).toBe(v);
+            expect(involvementRoute(p, kind, sub, { data: { ownerOnly: true } })).toBe('owner');
+            expect(involvementRoute(p, kind, sub, {})).toBe('owner');
+            expect(involvementRoute(p, kind, sub, { ...free, addresseeIsOwner: false })).toBe('owner');
+          }
+        });
+        it(`${sub} at ${level}: an unset switch follows the level`, () => {
+          const preset = involvementPreset(level);
+          const p = withInv(preset);
+          const want = preset.kinds[sw] === 'ada' ? 'ada' : 'owner';
+          expect(involvementRoute(p, kind, sub, { data: { ownerOnly: false } })).toBe(want);
+          expect(involvementRoute(p, kind, sub, { data: { ownerOnly: true } })).toBe('owner');
+        });
+      }
   });
 
   it('switching one kind back to the owner sends only that kind', () => {

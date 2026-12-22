@@ -32,9 +32,9 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { requestCiInspect } from './ci-checks.ts';
-import { recipeFloorWorld, recipeOwnerOnly } from './recipe-floor.ts';
 import { RELEASES_PAUSED_REASON, RELEASES_RESUMED_REASON, releasesPaused } from './mode.ts';
 import { closeDeskNotice, raiseDeskNotice } from './notices.ts';
+import { recipeFloorWorld, recipeOwnerOnly } from './recipe-floor.ts';
 
 /**
  * Delivery recipes, server side (docs/design/ceo-front-door.md sections 9.1 and 9.4). The recipe lives in the project vault;

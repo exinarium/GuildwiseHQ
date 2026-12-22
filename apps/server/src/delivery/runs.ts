@@ -22,6 +22,7 @@ import {
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
+import { involvementSwitch } from '../ceo/involvement.ts';
 import { enqueueWake } from '../ceo/wakes.ts';
 import { projectScope, runnerActor, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
@@ -46,7 +47,6 @@ import {
 } from './ci-gate.ts';
 import type { ProbeAnswer } from './commit-probe.ts';
 import { targetComputerRemoved } from './computer-removed.ts';
-import { involvementSwitch } from '../ceo/involvement.ts';
 import { environmentRoles } from './environments.ts';
 import { type EnvGateVerdict, effectiveGates, evaluateEnvGate, latestMerge, MERGE_IN_REPO } from './gate.ts';
 import { releasesPaused } from './mode.ts';
