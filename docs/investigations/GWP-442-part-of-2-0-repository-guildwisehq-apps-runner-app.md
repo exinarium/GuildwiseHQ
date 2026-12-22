@@ -259,7 +259,7 @@ export function agentPlacementProblem(runtime: string, model: string | undefined
 | `status` | Whether the tool is available (or why not), what it can reach, the browser version |
 | `close` | Ends the browser session (a new one starts on the next call) |
 
-  Writing the screenshot (the runner writes into a folder the agent can write): sanitise the name (`safeFileName`).
+  Writing the screenshot (the runner writes into a folder the agent can write): sanitise the name (`safeFileName` in `testing/tester-env.ts`, exported for this).
   Create `browser/` and refuse it if `lstat` shows a link. Check that its `realpath` is inside the shift's tmp. Open
   the file with `O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW`. Attach from that file with `attachFileFromAgent` (roots: that
   folder).
