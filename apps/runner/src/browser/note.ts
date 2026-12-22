@@ -4,7 +4,9 @@ import type { RuntimeGuarantees } from '@aom/shared';
 export type BrowserToolState = { available: true; reach: string } | { available: false; reason: string };
 
 /** Whether Chromium can run from the agent's own shell (`playwright test`), and the shared cache, or why not. */
-export type ShellBrowserState = { available: true; browsersPath: string } | { available: false; reason: string };
+export type ShellBrowserState =
+  | { available: true; browsersPath: string }
+  | { available: false; reason: string };
 
 /**
  * Can the agent's own shell launch Chromium on this runtime? Claude Code (not listed in the guarantees) can; a harness runtime
@@ -29,7 +31,10 @@ export function browserNote(o: { tool: BrowserToolState; shell: ShellBrowserStat
       'Selectors are Playwright selectors, for example `role=button[name="Save"]` or `text=Sign in`; `snapshot` lists the roles and names on the page.',
       `It reaches: ${o.tool.reach}. A server you start yourself in your shell is not reachable by it. A screenshot is saved under \`$AOM_E2E_DIR/browser\` and attached to the card as evidence.`,
     );
-  else lines.push(`The runner's browser tool (\`aom browser\`) is not available in this shift: ${o.tool.reason}.`);
+  else
+    lines.push(
+      `The runner's browser tool (\`aom browser\`) is not available in this shift: ${o.tool.reason}.`,
+    );
   if (o.shell.available)
     lines.push(
       `Chromium for \`playwright test\` in your shell comes from the shared browser cache in \`$PLAYWRIGHT_BROWSERS_PATH\` (${o.shell.browsersPath}), installed by the Development environment check. Do not run \`playwright install\` and do not change the variable.`,

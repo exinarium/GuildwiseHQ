@@ -87,8 +87,18 @@ describe('role guarantees: refusals name the guarantee', () => {
   const cases: Array<[string, RoleForRuntimeCheck, RuntimeEnvironment, string]> = [
     ['gemini', { roleKey: 'devops', isDevops: true, permissions: p() }, {}, 'own_guard'],
     ['opencode', { roleKey: 'ceo', permissions: p() }, {}, 'own_guard'],
-    ['codex', { roleKey: 'analyst', permissions: p({ allowedTools: ['read'] }) }, { harness: false }, 'aom_only_shell'],
-    ['codex', { roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) }, { harness: false }, 'path_scoped_writes'],
+    [
+      'codex',
+      { roleKey: 'analyst', permissions: p({ allowedTools: ['read'] }) },
+      { harness: false },
+      'aom_only_shell',
+    ],
+    [
+      'codex',
+      { roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) },
+      { harness: false },
+      'path_scoped_writes',
+    ],
     ['gemini', { roleKey: 'office', permissions: p({ writableGlobs: [] }) }, {}, 'path_scoped_writes'],
   ];
   for (const [runtime, role, env, guarantee] of cases)

@@ -201,7 +201,9 @@ export const runtimeAllowsRole = (runtime: string, role: RoleForRuntimeCheck): b
  * DevOps engineer (the owner's own Claude login, the owner's whole machine) cannot take. Every other role (the tester included)
  * may use one. The runner's `backendRoleProblem` returns the same text.
  */
-export function backendRoleRefusal(role: Pick<RoleForRuntimeCheck, 'roleKey' | 'isDevops'>): RoleRefusal | null {
+export function backendRoleRefusal(
+  role: Pick<RoleForRuntimeCheck, 'roleKey' | 'isDevops'>,
+): RoleRefusal | null {
   if (role.isDevops || HARNESS_REFUSED_ROLES.includes(role.roleKey))
     return {
       guarantee: 'own_guard',

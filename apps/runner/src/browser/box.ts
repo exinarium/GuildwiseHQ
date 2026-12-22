@@ -20,7 +20,17 @@ export interface BrowserBoxInput {
 }
 
 /** System folders the browser needs to start (read-only); the same base as the harness box. */
-const RO_SYSTEM = ['/usr', '/lib', '/lib64', '/lib32', '/bin', '/sbin', '/etc/fonts', '/etc/ssl', '/etc/ca-certificates'];
+const RO_SYSTEM = [
+  '/usr',
+  '/lib',
+  '/lib64',
+  '/lib32',
+  '/bin',
+  '/sbin',
+  '/etc/fonts',
+  '/etc/ssl',
+  '/etc/ca-certificates',
+];
 
 export const BROWSER_PROXY_PORT = 3128;
 
@@ -34,7 +44,8 @@ export const insideAny = (dir: string, agentDirs: readonly string[]): boolean =>
   agentDirs.some((a) => within(a, dir) || within(dir, a));
 
 export function browserBoxArgs(i: BrowserBoxInput, exists: (p: string) => boolean): string[] {
-  if (!within(i.browserDir, i.executable)) throw new Error('the browser executable is outside the browser folder');
+  if (!within(i.browserDir, i.executable))
+    throw new Error('the browser executable is outside the browser folder');
   if (!within(i.sessionDir, i.proxySocket)) throw new Error('the proxy socket is outside the session folder');
   const args = [
     '--unshare-user',
@@ -69,7 +80,11 @@ const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
  * forwarded port, then Chromium. Every background socat closes fds 3 and 4 (Playwright's `--remote-debugging-pipe`), so
  * Chromium's exit is seen.
  */
-export function chromeLauncherScript(i: BrowserBoxInput, bwrapArgs: string[], bins: { bwrap: string; socat: string }): string {
+export function chromeLauncherScript(
+  i: BrowserBoxInput,
+  bwrapArgs: string[],
+  bins: { bwrap: string; socat: string },
+): string {
   const inner = [
     `${q(bins.socat)} TCP-LISTEN:${BROWSER_PROXY_PORT},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:${q(i.proxySocket)} 3>&- 4>&- &`,
     ...i.ports.map(
@@ -87,7 +102,8 @@ export function chromeLauncherScript(i: BrowserBoxInput, bwrapArgs: string[], bi
 
 /** Where the launcher goes: in the session folder, which is checked to be outside every agent folder. */
 export function launcherPath(sessionDir: string, agentDirs: readonly string[]): string {
-  if (insideAny(sessionDir, agentDirs)) throw new Error('the browser session folder must not be a folder the agent can write');
+  if (insideAny(sessionDir, agentDirs))
+    throw new Error('the browser session folder must not be a folder the agent can write');
   return join(sessionDir, 'chrome-launcher.sh');
 }
 

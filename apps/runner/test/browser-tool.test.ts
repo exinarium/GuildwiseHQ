@@ -21,7 +21,9 @@ describe('browser scope: what the runner browser may open', () => {
   });
 
   it('refuses other ports, loopback addresses, hosts and schemes, and says what is reachable', () => {
-    expect(urlProblem('http://127.0.0.1:9999/', scope)).toMatch(/port 9999.*Reachable: http:\/\/127\.0\.0\.1:5173\//);
+    expect(urlProblem('http://127.0.0.1:9999/', scope)).toMatch(
+      /port 9999.*Reachable: http:\/\/127\.0\.0\.1:5173\//,
+    );
     expect(urlProblem('http://127.0.0.1/', scope)).toMatch(/port 80/);
     expect(urlProblem('http://127.0.0.2:5173/', scope)).toMatch(/not a host/);
     expect(urlProblem('http://[::ffff:127.0.0.1]:5173/', scope)).toMatch(/not a host/);
@@ -56,20 +58,21 @@ describe('browser box: confined like the harness box, narrower than the agent', 
     expect(args[i - 1]).toBe('--ro-bind');
     const writable = args.flatMap((a, n) => (a === '--bind' ? [args[n + 1]] : []));
     expect(writable).toEqual([input.sessionDir]);
-    for (const p of ['/home', '/work', '/root'])
-      expect(args.some((a) => a.startsWith(p))).toBe(false);
+    for (const p of ['/home', '/work', '/root']) expect(args.some((a) => a.startsWith(p))).toBe(false);
     for (const p of ['.aom-runner', '/ipc', 'secrets', '.ssh', 'toolchains/bin'])
       expect(args.some((a) => a.includes(p))).toBe(false);
   });
 
   it('refuses an executable outside the browser folder or a proxy socket outside the session folder', () => {
     expect(() => browserBoxArgs({ ...input, executable: '/usr/bin/sh' }, () => true)).toThrow(/outside/);
-    expect(() => browserBoxArgs({ ...input, proxySocket: '/agent/tmp/p.sock' }, () => true)).toThrow(/outside/);
+    expect(() => browserBoxArgs({ ...input, proxySocket: '/agent/tmp/p.sock' }, () => true)).toThrow(
+      /outside/,
+    );
   });
 
   it('the launcher bridges the proxy and each port, closes fds 3 and 4 for socat and execs Chromium', () => {
     const script = chromeLauncherScript(input, args, { bwrap: '/usr/bin/bwrap', socat: '/usr/bin/socat' });
-    expect(script.startsWith('#!/bin/sh\nexec \'/usr/bin/bwrap\'')).toBe(true);
+    expect(script.startsWith("#!/bin/sh\nexec '/usr/bin/bwrap'")).toBe(true);
     expect(script.split('TCP-LISTEN:')).toHaveLength(4);
     expect(script.split('3>&- 4>&- &')).toHaveLength(4);
     expect(script).toContain('TCP-LISTEN:3128');
@@ -78,7 +81,9 @@ describe('browser box: confined like the harness box, narrower than the agent', 
   });
 
   it('never puts the launcher in a folder the agent can write', () => {
-    expect(launcherPath('/tmp/aom-br-x1', ['/work/tree', '/agents/a1/tmp'])).toBe('/tmp/aom-br-x1/chrome-launcher.sh');
+    expect(launcherPath('/tmp/aom-br-x1', ['/work/tree', '/agents/a1/tmp'])).toBe(
+      '/tmp/aom-br-x1/chrome-launcher.sh',
+    );
     expect(() => launcherPath('/agents/a1/tmp/br', ['/agents/a1/tmp'])).toThrow(/must not/);
     expect(insideAny('/agents', ['/agents/a1/tmp'])).toBe(true);
   });
@@ -110,6 +115,8 @@ describe('browser note: always said at shift start', () => {
     expect(shellBrowserReason(RUNTIME_GUARANTEES.opencode, false)).toBeNull();
     expect(shellBrowserReason(RUNTIME_GUARANTEES.gemini, true)).toBeNull();
     expect(shellBrowserReason(RUNTIME_GUARANTEES.codex, true)).toBeNull();
-    expect(shellBrowserReason(RUNTIME_GUARANTEES.codex, false)).toMatch(/Codex shell .* cannot launch Chromium/);
+    expect(shellBrowserReason(RUNTIME_GUARANTEES.codex, false)).toMatch(
+      /Codex shell .* cannot launch Chromium/,
+    );
   });
 });

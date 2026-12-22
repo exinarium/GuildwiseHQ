@@ -71,6 +71,7 @@ import {
   type RebaseErrorInfo,
   type RepoReport,
   type ResumeState,
+  RUNTIME_GUARANTEES,
   renderCardAttachments,
   renderReadableFolders,
   type ServerToRunnerOf,
@@ -90,16 +91,8 @@ import {
   unfinishedOnly,
   uuidv7,
   type VaultWriteCommand,
-  RUNTIME_GUARANTEES,
   WRITE_PLACES_NOTE,
 } from '@aom/shared';
-import {
-  type BrowserToolState,
-  browserNote,
-  noBrowserProgress,
-  type ShellBrowserState,
-  shellBrowserReason,
-} from '../browser/note.ts';
 import {
   isReadOnlyWorktreeRole,
   READ_ONLY_WORKTREE_NOTE,
@@ -127,6 +120,13 @@ import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
 import { dockerApi } from '../box/test-services.ts';
+import {
+  type BrowserToolState,
+  browserNote,
+  noBrowserProgress,
+  type ShellBrowserState,
+  shellBrowserReason,
+} from '../browser/note.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
