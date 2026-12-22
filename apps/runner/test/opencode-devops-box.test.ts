@@ -113,7 +113,7 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
     expect(l.sandbox.home).not.toBe(w.sb.home);
     // no key in the box: the route holds it, the box gets a stand-in
     expect(JSON.stringify(l.cmd.env)).not.toMatch(/REAL/);
-    expect(l.routes.map((r) => r.prefix)).toEqual(['/openai']);
+    expect((l.routes ?? []).map((r) => r.prefix)).toEqual(['/openai']);
     expect(l.cliHosts).toEqual([]);
     // no Claude Code settings are written for an opencode box
     const configDir = join(w.sb.home, '..', 'config', 'inner', 'req1');
