@@ -1,6 +1,7 @@
 import type { Projector, ProjectorMap } from '../eventstore/types.ts';
 import { agentUxProjectors } from './agent-ux.ts';
 import { agentProjectors } from './agents.ts';
+import { apiKeyProjectors } from './api-keys.ts';
 import { appIntegrationProjectors } from './app-integrations.ts';
 import { backlogProjectors } from './backlog.ts';
 import { blogProjectors } from './blog.ts';
@@ -89,6 +90,7 @@ const domains: Array<Record<string, Projector>> = [
   platformAuditProjectors,
   platformProjectors,
   blogProjectors,
+  apiKeyProjectors,
   socialPostProjectors,
   videoPostProjectors,
   catalogueProjectors,
@@ -255,6 +257,7 @@ export const PROJECTION_TABLES = [
   'agents',
   'ceo_settings',
   'ceo_actions',
+  'involvement_decisions',
   'ceo_tasks',
   'ceo_memories',
   'ceo_turns',

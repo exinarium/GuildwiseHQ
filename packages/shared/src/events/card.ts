@@ -473,7 +473,7 @@ export const cardEvents = [
       /** A large-tier merge that skipped the desk approval because the project setting allows it. */
       withoutApproval: z.boolean().optional(),
       /** Which project switch let the merge through without the desk approval (absent on older events: large). */
-      waiver: z.enum(['large', 'high_risk']).optional(),
+      waiver: z.enum(['large', 'high_risk', 'involvement']).optional(),
     }),
   ),
   defineEvent(

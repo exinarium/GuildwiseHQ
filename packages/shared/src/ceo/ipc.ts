@@ -64,6 +64,10 @@ export const CEO_ACTIONS = [
   'file-doc',
   /** `aom ceo act approve-doc --doc <id> --verdict approve|reject --why "..."`: approve or reject (or, under recommend, recommend) a filed document. */
   'approve-doc',
+  /** `aom ceo act approve-step --card <REF> --decision approve|send_back --note "..."`: decide an approval step the owner handed to Ada. */
+  'approve-step',
+  /** `aom ceo act approve-devops --item <id> --decision approve|reject --note "..."`: decide a non-destructive DevOps approval the owner handed to Ada. */
+  'approve-devops',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;
@@ -345,3 +349,23 @@ export const ApproveDocParamsSchema = z
   })
   .strict();
 export type ApproveDocParams = z.infer<typeof ApproveDocParamsSchema>;
+
+/** `approve-step` params: the card at an approval step, Ada's decision and the note the owner reads in the report. */
+export const ApproveStepParamsSchema = z
+  .object({
+    card: z.string().trim().min(1).max(60),
+    decision: z.enum(['approve', 'send_back']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveStepParams = z.infer<typeof ApproveStepParamsSchema>;
+
+/** `approve-devops` params: the DevOps approval item, Ada's decision and the note. */
+export const ApproveDevopsParamsSchema = z
+  .object({
+    item: z.uuid(),
+    decision: z.enum(['approve', 'reject']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveDevopsParams = z.infer<typeof ApproveDevopsParamsSchema>;

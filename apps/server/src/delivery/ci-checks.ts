@@ -72,7 +72,7 @@ export async function repoOrThrow(db: Queryable, projectId: string, repoId: stri
 }
 
 /** Edit: the project owner, or an Owner or Admin of the organization. */
-async function canEditCi(ctx: Ctx, user: AuthSession['user'], p: Row): Promise<boolean> {
+export async function canEditCi(ctx: Ctx, user: AuthSession['user'], p: Row): Promise<boolean> {
   if (p.my_role === 'owner') return true;
   const role = await orgRoleOf(ctx.pool, user.id, p.org_id);
   return role === 'owner' || role === 'admin';
@@ -672,6 +672,22 @@ export async function runCiNow(
   req: RunCiRequest,
 ): Promise<CiRunAnswer> {
   const p = await editorOrThrow(ctx, user, projectId);
+  return startRepoCiRun(ctx, p, repoId, req, user.id);
+}
+
+/**
+ * The body of "Run CI now" for one repository, once the caller is known to be allowed: on the given full sha, or on the
+ * head of the working branch (`branch` names another one) read on the computer that runs CI. The maintenance
+ * permission's CI re-run uses it too, with the computer owner as `byUserId`.
+ */
+export async function startRepoCiRun(
+  ctx: Ctx,
+  p: Row,
+  repoId: string,
+  req: RunCiRequest & { branch?: string },
+  byUserId: string,
+): Promise<CiRunAnswer> {
+  const projectId = String(p.id);
   await repoOrThrow(ctx.pool, projectId, repoId);
   let commit = req.commit ?? null;
   if (!commit) {
@@ -682,10 +698,16 @@ export async function runCiNow(
     ]);
     // not checked / not approved answer before anything is asked of a workstation
     if (!row || row.status !== 'approved')
-      return requestCiRun(ctx, { projectId, repoId, commit: '0'.repeat(40), trigger: 'manual', by: user.id });
+      return requestCiRun(ctx, {
+        projectId,
+        repoId,
+        commit: '0'.repeat(40),
+        trigger: 'manual',
+        by: byUserId,
+      });
     const ws = await ciRunWorkstation(ctx.pool, projectId, p.org_id);
     if (!ws) throw conflict('ci_unavailable', NO_CI_WORKSTATION);
-    const branch = repo?.working_branch ?? (p.working_branch as string | null) ?? null;
+    const branch = req.branch ?? repo?.working_branch ?? (p.working_branch as string | null) ?? null;
     const a = await ctx.services.commitProbe.probe(ws, {
       remoteUrlNormalized: repo?.remote_url_normalized ?? '',
       branch,
@@ -714,6 +736,6 @@ export async function runCiNow(
     commit,
     trigger: 'manual',
     ...(req.force ? { force: true } : {}),
-    by: user.id,
+    by: byUserId,
   });
 }

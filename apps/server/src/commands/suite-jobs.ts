@@ -599,7 +599,10 @@ export async function sweepStaleSuiteJobs(ctx: Ctx): Promise<number> {
 export async function suiteJobsOf(db: Queryable, projectId: string) {
   const list = await rows(
     db,
-    `SELECT j.*, c.ref AS card_ref FROM suite_jobs j JOIN cards c ON c.id = j.card_id
+    `SELECT j.*, c.ref AS card_ref,
+            (SELECT t.ci_comparison FROM test_runs t WHERE t.card_id = j.card_id AND t.ci_comparison IS NOT NULL
+              ORDER BY t.event_seq DESC LIMIT 1) AS ci_comparison
+       FROM suite_jobs j JOIN cards c ON c.id = j.card_id
       WHERE j.project_id=$1 ORDER BY j.queued_at DESC LIMIT 10`,
     [projectId],
   );
@@ -615,6 +618,7 @@ export async function suiteJobsOf(db: Queryable, projectId: string) {
       reason: (j.reason ?? null) as string | null,
       progress: (j.progress ?? null) as Record<string, unknown> | null,
       summary: (j.summary ?? null) as Record<string, unknown> | null,
+      ciComparison: (j.ci_comparison ?? null) as Record<string, unknown> | null,
       queuedAt: iso(j.queued_at),
       finishedAt: j.finished_at ? iso(j.finished_at) : null,
     })),

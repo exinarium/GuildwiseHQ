@@ -6,6 +6,7 @@ import { backendDef, MODEL_CHOICES, PR_REVIEW_TIMEOUT_MS, splitBackendModel } fr
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
+import { BASELINE_PROMPT } from './baseline-prompt.ts';
 import { reviewStage } from './card-brief.ts';
 import { compareResults, NotComparableError, renderComparison } from './compare.ts';
 import { cardReviewFingerprint, promptFingerprint } from './fingerprint.ts';
@@ -45,6 +46,8 @@ export interface RunArgs {
   yes?: boolean;
   /** pr-review (default) or card-review. */
   target?: string;
+  /** `current` (default) or `baseline`: the pinned prompt from before intent review. */
+  prompt?: string;
 }
 
 /** What the run command needs from the machine; production builds the real runner adapters. */
@@ -90,6 +93,13 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
   const target = (args.target ?? 'pr-review').trim() as BenchmarkTarget;
   if (!BENCHMARK_TARGETS.includes(target))
     throw new BenchmarkRefusal('--target must be pr-review or card-review');
+  const prompt = args.prompt ?? 'current';
+  if (prompt !== 'current' && prompt !== 'baseline')
+    throw new BenchmarkRefusal('--prompt must be current or baseline');
+  if (target === 'card-review' && prompt !== 'current')
+    throw new BenchmarkRefusal(
+      '--prompt baseline is a PR-review prompt; the card-review target has no baseline',
+    );
   const runtime = args.runtime ?? 'claude-code';
   const caseIds = args.cases
     ?.split(',')
@@ -109,8 +119,14 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
   const card = target === 'card-review';
   const timeoutMs = deps.timeoutMs ?? (card ? reviewStage().maxShiftMinutes * 60_000 : PR_REVIEW_TIMEOUT_MS);
   deps.print(`Set ${set.manifest.name} ${set.manifest.version} (${set.checksum})`);
-  if (card) deps.print(`Target: ${target}`);
-  deps.print(`Prompt hash ${(card ? cardReviewFingerprint() : promptFingerprint()).combinedHash}`);
+  if (card) {
+    deps.print(`Target: ${target}`);
+    deps.print(`Prompt hash ${cardReviewFingerprint().combinedHash}`);
+  } else if (prompt === 'baseline')
+    deps.print(
+      `Prompt baseline (commit ${BASELINE_PROMPT.commit}), hash ${promptFingerprint(BASELINE_PROMPT.renderers).combinedHash}`,
+    );
+  else deps.print(`Prompt current, hash ${promptFingerprint().combinedHash}`);
   deps.print(`Models: ${specs.map((s) => `${s.runtime}/${s.model}`).join(', ')}`);
   deps.print(planLine(set.manifest.cases.length, specs.length, samples, timeoutMs));
   if (args.dryRun) return null;
@@ -142,6 +158,7 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     log: deps.print,
     timeoutMs,
     partial: !!caseIds?.length,
+    prompt,
     now,
     ...(card ? { target } : {}),
   });
@@ -152,6 +169,8 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
 export interface CompareArgs {
   threshold?: string | number;
   force?: boolean;
+  /** Compare two prompts on the same set (the prompt hashes may differ). */
+  prompts?: boolean;
   out?: string;
 }
 
@@ -165,7 +184,11 @@ export function reviewBenchmarkCompare(
   const read = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as unknown;
   const threshold = Number(args.threshold ?? 15);
   try {
-    const c = compareResults(read(fileA), read(fileB), { threshold, force: !!args.force });
+    const c = compareResults(read(fileA), read(fileB), {
+      threshold,
+      force: !!args.force,
+      prompts: !!args.prompts,
+    });
     const md = renderComparison(c, { a: fileA, b: fileB });
     if (args.out) {
       mkdirSync(args.out, { recursive: true });

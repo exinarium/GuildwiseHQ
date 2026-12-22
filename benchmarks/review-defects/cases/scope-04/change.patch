@@ -1,0 +1,47 @@
+diff --git a/src/accounts/permissions.ts b/src/accounts/permissions.ts
+index fad52878c..123e9cfc2 100644
+--- a/src/accounts/permissions.ts
++++ b/src/accounts/permissions.ts
+@@ -6,7 +6,7 @@ export type Action = 'orders:list' | 'orders:read' | 'orders:refund' | 'products
+ const ALLOWED: Record<Role, readonly Action[]> = {
+   owner: ['orders:list', 'orders:read', 'orders:refund', 'products:read', 'exports:read'],
+   staff: ['orders:list', 'orders:read', 'orders:refund', 'products:read'],
+-  viewer: ['products:read'],
++  viewer: ['orders:list', 'orders:read', 'products:read'],
+ };
+ 
+ export function can(user: User, action: Action): boolean {
+diff --git a/src/money/money.ts b/src/money/money.ts
+index abcf5b32c..3ac334ddd 100644
+--- a/src/money/money.ts
++++ b/src/money/money.ts
+@@ -22,7 +22,11 @@ export function multiply(m: Money, factor: number): Money {
+ }
+ 
+ export function sum(items: readonly Money[], currency: Currency): Money {
+-  return items.reduce((acc, m) => add(acc, m), money(0, currency));
++  let total = money(0, currency);
++  for (const item of items) {
++    total = add(total, item);
++  }
++  return total;
+ }
+ 
+ export function formatMoney(m: Money): string {
+diff --git a/test/accounts.test.ts b/test/accounts.test.ts
+index 8df6913d1..b13fe22d9 100644
+--- a/test/accounts.test.ts
++++ b/test/accounts.test.ts
+@@ -15,6 +15,12 @@ test('roles allow their actions', () => {
+   assert.equal(can(user('viewer'), 'orders:refund'), false);
+ });
+ 
++test('viewers can list and read orders, nothing more', () => {
++  assert.equal(can(user('viewer'), 'orders:list'), true);
++  assert.equal(can(user('viewer'), 'orders:read'), true);
++  assert.equal(can(user('viewer'), 'exports:read'), false);
++});
++
+ test('shop access needs a signed-in member of the shop', () => {
+   assert.equal(requireShopAccess(user('staff'), 'shop-a').id, 'u-staff');
+   assert.throws(() => requireShopAccess(undefined, 'shop-a'), UnauthorizedError);

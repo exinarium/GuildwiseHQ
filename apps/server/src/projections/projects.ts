@@ -506,6 +506,14 @@ export const projectProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'ProjectSecondReviewerSet'>).payload;
     await exec(tx, 'UPDATE projects SET pr_review_second_reviewer=$2 WHERE id=$1', [p.projectId, p.enabled]);
   },
+  ProjectRepoPrReviewSettingsSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectRepoPrReviewSettingsSet'>).payload;
+    await exec(tx, 'UPDATE project_repos SET pr_review_settings=$3::jsonb WHERE id=$2 AND project_id=$1', [
+      p.projectId,
+      p.repoId,
+      p.settings === null ? null : JSON.stringify(p.settings),
+    ]);
+  },
   ProjectPrReviewCapSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectPrReviewCapSet'>).payload;
     await exec(tx, 'UPDATE projects SET pr_review_daily_cap=$2 WHERE id=$1', [p.projectId, p.cap]);

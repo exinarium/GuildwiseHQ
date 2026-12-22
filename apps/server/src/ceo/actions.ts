@@ -7,8 +7,9 @@ import {
   DESK_SUBKIND,
   type DeskActor,
   deskMode,
+  effectiveSwitch,
+  involvementReservedKey,
   NEEDS_SPLIT_QUESTION_SUBKIND,
-  reservedKeyOfDesk,
   streamId,
   TESTER_LOOP_OPTIONS,
   WORKING_BRANCH_SUBKIND,
@@ -131,10 +132,20 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.kind !== 'question' && item.kind !== 'escalation')
       return { ...base, refuse: 'approvals and alerts are resolved, not answered' };
+    // An approval step is decided with the step's own action, which also closes the step on the card.
+    if (item.subkind === DESK_SUBKIND.approvalStep)
+      return {
+        ...base,
+        refuse: 'an approval step is not answered: decide it with approve-step (approve or send back)',
+      };
     if (p.option && !(item.options as Array<{ id: string }>).some((o) => o.id === p.option))
       return { ...base, refuse: `option ${p.option} is not one of the item's options` };
     // An environment problem is the owner's: only they say it is fixed or send it to DevOps.
-    if (item.subkind === DESK_SUBKIND.environmentProblem)
+    // Unless the owner handed that kind to Ada (the environment-problem switch).
+    if (
+      item.subkind === DESK_SUBKIND.environmentProblem &&
+      effectiveSwitch(env.ceo.policy, 'environment_problem') === 'owner'
+    )
       return {
         ...base,
         refuse: 'an environment problem is decided by the owner on the desk, not by the CEO',
@@ -144,7 +155,7 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
       item.card_id &&
       (item.subkind === DESK_SUBKIND.stopLoss || item.subkind === DESK_SUBKIND.testerLoop)
     ) {
-      const why = await ceoArbitrationRefusal(tx, item.card_id as string, item.subkind as string);
+      const why = await ceoArbitrationRefusal(tx, item.card_id as string, item.subkind as string, env.orgId);
       if (why) return { ...base, refuse: why };
     }
     // The cancel option of a tester-loop question cancels the card: the owner's `card.cancel` policy applies to it too.
@@ -169,10 +180,10 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
       ...base,
       deskMode: foreignOwner
         ? 'recommend'
-        : branchDelegated && tableMode === 'recommend'
+        : (branchDelegated || (!!item.held_for && item.triage === 'pending')) && tableMode === 'recommend'
           ? 'decide'
           : tableMode,
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       // A loop, a park or a stop-loss is released from what the card shows (its thread, handoffs, usage), not from a cited
       // ledger entry: the CEO acts on it without one (owner decision, 22 Oct).
       needsEvidence: !branchDelegated && !LOOP_RELEASE_SUBKINDS.includes(item.subkind),
@@ -320,6 +331,26 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
 
 // ------------------------------------------------------------------------------------- triage and notices
 
+/**
+ * Why a held item may not be dismissed or merged by the CEO, or undefined when it may. Only an alert that blocks no card
+ * is closed by triage; anything else is closed by the action that performs it, else the card stays blocked, the approval
+ * step stays open or the computer keeps waiting while the item is gone from every desk.
+ */
+export async function heldTriageRefusal(tx: Queryable, item: Row): Promise<string | undefined> {
+  if (item.kind === 'approval')
+    return item.subkind === 'devops'
+      ? 'a DevOps approval is not dismissed: decide it with approve-devops (approve or deny)'
+      : 'an approval is not dismissed: it needs a decision, not triage';
+  if (item.subkind === DESK_SUBKIND.approvalStep)
+    return 'an approval step is not dismissed: decide it with approve-step (approve or send back)';
+  if (item.kind !== 'alert')
+    return `a ${item.kind} is not dismissed: answer it (answer, with an option or a text) so the work it holds goes on`;
+  const blocksCard = await one(tx, 'SELECT 1 FROM card_blockers WHERE desk_item_id=$1 LIMIT 1', [item.id]);
+  if (item.blocking || blocksCard)
+    return 'this alert blocks a card: acknowledge it with resolve-notice, which releases the card, instead of dismissing it';
+  return undefined;
+}
+
 const TriageP = z.object({
   item: z.uuid(),
   do: z.enum(['dismiss', 'annotate', 'merge']),
@@ -343,7 +374,14 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
-    if (p.do !== 'annotate' && (item.kind !== 'alert' || item.blocking || item.pinned))
+    const heldForAda = !!item.held_for && item.triage === 'pending';
+    if (p.do !== 'annotate' && heldForAda) {
+      // A held item that waits for an answer is closed by the action that performs it (it unblocks the card, closes the
+      // approval step or answers the computer): dismissing or merging it would leave the card or the request waiting with
+      // nobody to answer it.
+      const why = await heldTriageRefusal(tx, item);
+      if (why) return { ...base, refuse: why };
+    } else if (p.do !== 'annotate' && (item.kind !== 'alert' || item.blocking || item.pinned))
       return { ...base, refuse: 'only plain alerts can be dismissed or merged; this one needs the owner' };
     if (p.do === 'merge') {
       if (item.triage !== 'pending') return { ...base, refuse: 'only held items can be merged' };
@@ -353,9 +391,17 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     }
     return {
       ...base,
-      deskMode: deskMode(env.ceo.policy, item.kind, item.subkind),
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      deskMode: heldForAda ? 'decide' : deskMode(env.ceo.policy, item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       data: { item },
+      ...(heldForAda
+        ? {
+            involvement: {
+              matter: `section3:${item.subkind ?? item.kind}`.slice(0, 80),
+              basis: 'level' as const,
+            },
+          }
+        : {}),
     };
   },
   async execute(env, p, pr) {
@@ -422,13 +468,22 @@ const resolveNotice: ActionDef<z.infer<typeof ResolveP>> = {
     if (item.status !== 'open') return { ...base, refuse: `this item is already ${item.status}` };
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
-    if (item.kind !== 'alert' || item.blocking)
+    const heldForAda = !!item.held_for && item.triage === 'pending';
+    if (item.kind !== 'alert' || (item.blocking && !heldForAda))
       return { ...base, refuse: 'only non-blocking alerts can be acknowledged' };
     return {
       ...base,
-      deskMode: deskMode(env.ceo.policy, item.kind, item.subkind),
-      reservedKey: reservedKeyOfDesk(item.kind, item.subkind),
+      deskMode: heldForAda ? 'decide' : deskMode(env.ceo.policy, item.kind, item.subkind),
+      reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
       data: { item },
+      ...(heldForAda
+        ? {
+            involvement: {
+              matter: `section3:${item.subkind ?? item.kind}`.slice(0, 80),
+              basis: 'level' as const,
+            },
+          }
+        : {}),
     };
   },
   async execute(env, p, pr) {

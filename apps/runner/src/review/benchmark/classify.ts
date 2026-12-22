@@ -1,15 +1,23 @@
-import type { PrReviewRunResult } from '@aom/shared';
+import type { FindingKind, PrReviewRunResult } from '@aom/shared';
 import type { RuntimeEvent } from '../../adapters/types.ts';
 import {
   type BenchmarkCase,
   classifyFinding,
   type FindingClass,
   isSeeded,
+  kindOf,
   type Manifest,
   scoreCase,
 } from './set.ts';
 
-export type Verdict = 'caught' | 'caught-wrong-reason' | 'missed' | 'clean' | 'false-alarm' | 'errored';
+export type Verdict =
+  | 'caught'
+  | 'caught-wrong-kind'
+  | 'caught-wrong-reason'
+  | 'missed'
+  | 'clean'
+  | 'false-alarm'
+  | 'errored';
 
 export interface SampleError {
   /** timeout | failed | contaminated */
@@ -23,6 +31,12 @@ export interface Classification {
   verdict: Verdict;
   /** Per finding, in the reviewer's order (seeded cases only). */
   findingClasses: FindingClass[];
+  /** The kind of each finding, in the reviewer's order (a missing kind is `defect`). */
+  findingKinds: FindingKind[];
+  /** Clean: the kinds of the findings at or above the blocking severity. */
+  falseAlarmKinds: FindingKind[];
+  /** Seeded: findings at no defect location, by kind. */
+  extraByKind: Partial<Record<FindingKind, number>>;
   /** A caught defect whose best match is below the case's minimum severity. */
   underRated: boolean;
   /** Seeded: findings at no defect location. */
@@ -36,6 +50,9 @@ export interface Classification {
 
 const empty = {
   findingClasses: [],
+  findingKinds: [],
+  falseAlarmKinds: [],
+  extraByKind: {},
   underRated: false,
   extraFindings: 0,
   extraFindingsAtOrAboveBlocking: 0,
@@ -71,10 +88,13 @@ export function classifySample(
     };
   const findings = result.findings.map(({ anchored: _a, ...f }) => f);
   const score = scoreCase(entry, findings, manifest.blockingSeverity);
+  const findingKinds = findings.map(kindOf);
   if (score.kind === 'clean')
     return {
       ...empty,
       verdict: score.outcome,
+      findingKinds,
+      falseAlarmKinds: score.falseAlarmKinds,
       falseAlarms: score.falseAlarms,
       notes: score.belowThreshold,
       error: null,
@@ -83,6 +103,8 @@ export function classifySample(
     ...empty,
     verdict: score.outcome,
     findingClasses: isSeeded(entry) ? findings.map((f) => classifyFinding(entry, f)) : [],
+    findingKinds,
+    extraByKind: score.extraByKind,
     underRated: score.severityMet === false,
     extraFindings: score.extraFindings,
     extraFindingsAtOrAboveBlocking: score.extraFindingsAtOrAboveBlocking,

@@ -28,10 +28,10 @@ import { type RunDeps, reviewBenchmarkRun } from '../src/review/benchmark/cli.ts
 import { compareResults } from '../src/review/benchmark/compare.ts';
 import { cardReviewFingerprint, promptFingerprint } from '../src/review/benchmark/fingerprint.ts';
 import { loadSet } from '../src/review/benchmark/manifest.ts';
-import { renderReport } from '../src/review/benchmark/report.ts';
+import { RESULT_SCHEMA, renderReport } from '../src/review/benchmark/report.ts';
 import { isSeeded, type SeededCase } from '../src/review/benchmark/set.ts';
 import { opaqueName } from '../src/review/benchmark/stage.ts';
-import { summariseDecisions } from '../src/review/benchmark/summarise.ts';
+import { type ModelSummary, summariseDecisions } from '../src/review/benchmark/summarise.ts';
 import {
   CHECKLIST_REQUIRED,
   RISK_CALL_REQUIRED,
@@ -328,7 +328,7 @@ describe('summariseDecisions and the card report', () => {
       ),
     ).toBeNull();
     const md = renderReport({
-      schema: 'review-benchmark-result/1',
+      schema: RESULT_SCHEMA,
       meta: {
         target: 'card-review',
         card: { scoringRule: 'RULE', expectedFindings: { 'edge-01': 'Every share is rounded down' } },
@@ -370,6 +370,12 @@ describe('summariseDecisions and the card report', () => {
           },
           catchRate: { hits: 1, of: 2, rate: 0.5, ci95: null },
           byCategory: {},
+          byCategoryDetail: {},
+          bySubset: {} as ModelSummary['bySubset'],
+          falseAlarmByKind: {} as ModelSummary['falseAlarmByKind'],
+          cleanWithAnyFinding: { hits: 0, of: 1, rate: 0, ci95: null },
+          kindMix: {} as ModelSummary['kindMix'],
+          caughtWrongKind: 0,
           caughtWrongReason: 0,
           underRated: 0,
           missesByCase: [],
@@ -448,11 +454,19 @@ describe('review-benchmark run --target', () => {
   it('defaults to pr-review and refuses an unknown target', async () => {
     const { d, lines } = deps();
     await reviewBenchmarkRun({ set: SET_ROOT, model: ['opus'], dryRun: true }, d);
-    expect(lines).toContain(`Prompt hash ${promptFingerprint().combinedHash}`);
+    expect(lines).toContain(`Prompt current, hash ${promptFingerprint().combinedHash}`);
     expect(lines.some((l) => l.startsWith('Target:'))).toBe(false);
     await expect(
       reviewBenchmarkRun({ set: SET_ROOT, model: ['opus'], target: 'x', dryRun: true }, deps().d),
     ).rejects.toThrow(/--target must be pr-review or card-review/);
+  });
+  it('refuses the baseline prompt for the card-review target', async () => {
+    await expect(
+      reviewBenchmarkRun(
+        { set: SET_ROOT, model: ['opus'], target: 'card-review', prompt: 'baseline', dryRun: true },
+        deps().d,
+      ),
+    ).rejects.toThrow(/card-review target has no baseline/);
   });
 });
 

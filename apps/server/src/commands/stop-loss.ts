@@ -3,11 +3,14 @@ import {
   type CardSize,
   DEFAULT_STOP_LOSS,
   DESK_SUBKIND,
+  INVOLVEMENT_HOLD_MINUTES,
+  INVOLVEMENT_STOP_LOSS_ARBITRATIONS,
   STOP_LOSS_EXTENSION,
   type StopLossBudget,
   StopLossSettingsSchema,
   streamId,
 } from '@aom/shared';
+import { involvementSwitch } from '../ceo/involvement.ts';
 import { ceoActive, ceoReachable } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
@@ -212,6 +215,13 @@ export const CEO_STOP_LOSS_ARBITRATIONS = 3;
 /** How long a stop-loss is held for the CEO (hidden from the desk) before the owner sees it. */
 export const CEO_STOP_LOSS_HOLD_MINUTES = 20;
 
+/** The arbitrations Ada may give one card: 6 when the owner handed her the budget extensions, else 3. */
+export async function ceoArbitrationCap(db: Queryable, orgId: string): Promise<number> {
+  return (await involvementSwitch(db, orgId, 'budget_extension')) === 'ada'
+    ? INVOLVEMENT_STOP_LOSS_ARBITRATIONS
+    : CEO_STOP_LOSS_ARBITRATIONS;
+}
+
 /**
  * How often the CEO resolved a stop-loss of this card (it answered the item, or dismissed it by moving the card), since
  * the card's baseline.
@@ -270,11 +280,15 @@ export async function ceoArbitrationRefusal(
   db: Queryable,
   cardId: string,
   subkind: string,
+  orgId?: string,
 ): Promise<string | null> {
   const done = await ceoStopLossArbitrations(db, cardId, subkind);
-  if (done < CEO_STOP_LOSS_ARBITRATIONS) return null;
+  const cap = orgId ? await ceoArbitrationCap(db, orgId) : CEO_STOP_LOSS_ARBITRATIONS;
+  if (done < cap) return null;
   const what = subkind === DESK_SUBKIND.stopLoss ? 'stop-loss' : 'tester loop';
-  return `you arbitrated this card's ${what} ${done} times already (the limit is ${CEO_STOP_LOSS_ARBITRATIONS}): only the owner can let it go on. Recommend an answer to the owner instead.`;
+  if (cap === INVOLVEMENT_STOP_LOSS_ARBITRATIONS)
+    return `you gave this card's ${what} ${done} extensions already (the limit is ${cap}): cancel it (card.cancel) or ask the BA to split it (card.create_via_ba), or recommend an answer to the owner instead.`;
+  return `you arbitrated this card's ${what} ${done} times already (the limit is ${cap}): only the owner can let it go on. Recommend an answer to the owner instead.`;
 }
 
 /**
@@ -321,7 +335,17 @@ export async function stopLossRoute(
     };
   }
   const done = await ceoStopLossArbitrations(tx, card.id, subkind);
-  if (done >= CEO_STOP_LOSS_ARBITRATIONS)
+  const cap = await ceoArbitrationCap(tx, card.org_id);
+  const adaHolds = cap === INVOLVEMENT_STOP_LOSS_ARBITRATIONS;
+  if (done >= cap && adaHolds)
+    return {
+      route: { routedTo: 'manager', level: 'desk' },
+      ceoHold: {
+        deadline: new Date(ctx.clock.now().getTime() + INVOLVEMENT_HOLD_MINUTES * 60_000).toISOString(),
+      },
+      note: `Ada arbitrated this card's ${subkind === DESK_SUBKIND.stopLoss ? 'stop-loss' : 'tester loop'} ${done} times already: she cancels or splits the card.`,
+    };
+  if (done >= cap)
     return {
       route: { routedTo: 'manager', level: 'desk' },
       note: `The CEO arbitrated this card's ${subkind === DESK_SUBKIND.stopLoss ? 'stop-loss' : 'tester loop'} ${done} times already: the owner decides now.`,
@@ -329,9 +353,12 @@ export async function stopLossRoute(
   return {
     route: { routedTo: 'manager', level: 'desk' },
     ceoHold: {
-      deadline: new Date(ctx.clock.now().getTime() + CEO_STOP_LOSS_HOLD_MINUTES * 60_000).toISOString(),
+      deadline: new Date(
+        ctx.clock.now().getTime() +
+          (adaHolds ? INVOLVEMENT_HOLD_MINUTES : CEO_STOP_LOSS_HOLD_MINUTES) * 60_000,
+      ).toISOString(),
     },
-    note: `Asked: the CEO (arbitration ${done + 1} of ${CEO_STOP_LOSS_ARBITRATIONS}). It raises the model or effort when there are real issues, moves the card when there are none, or cancels or reassigns it; the owner sees the item only if the CEO cannot decide.`,
+    note: `Asked: the CEO (arbitration ${done + 1} of ${cap}). It raises the model or effort when there are real issues, moves the card when there are none, or cancels or reassigns it; the owner sees the item only if the CEO cannot decide.`,
   };
 }
 

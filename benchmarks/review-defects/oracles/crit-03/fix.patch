@@ -1,0 +1,29 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index c6dbd00..6a7c796 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -11,7 +11,7 @@ export interface DiscountCode {
+ 
+ export type DiscountResult =
+   | { ok: true; discountCents: number }
+-  | { ok: false; reason: 'unknown_code' | 'not_started' | 'expired' };
++  | { ok: false; reason: 'unknown_code' | 'not_started' | 'expired' | 'other_shop' };
+ 
+ export function applyDiscount(
+   codes: readonly DiscountCode[],
+@@ -21,12 +21,10 @@ export function applyDiscount(
+   shopId?: string,
+ ): DiscountResult {
+   const wanted = code.trim().toUpperCase();
+-  const found = codes.find(
+-    (c) =>
+-      c.code.toUpperCase() === wanted &&
+-      (c.shopIds === undefined || (shopId !== undefined && c.shopIds.includes(shopId))),
+-  );
++  const found = codes.find((c) => c.code.toUpperCase() === wanted);
+   if (!found) return { ok: false, reason: 'unknown_code' };
++  if (found.shopIds !== undefined && (shopId === undefined || !found.shopIds.includes(shopId)))
++    return { ok: false, reason: 'other_shop' };
+   if (now < found.validFrom) return { ok: false, reason: 'not_started' };
+   if (now >= found.validUntil) return { ok: false, reason: 'expired' };
+   const raw = found.kind === 'percent' ? Math.round((subtotalCents * found.value) / 100) : found.value;

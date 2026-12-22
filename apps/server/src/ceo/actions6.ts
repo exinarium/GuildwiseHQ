@@ -84,7 +84,12 @@ const move: ActionDef<z.infer<typeof MoveP>> = {
       [card.id, [DESK_SUBKIND.stopLoss, DESK_SUBKIND.testerLoop]],
     );
     for (const o of open) {
-      const why = await ceoArbitrationRefusal(env.ctx.pool, card.id as string, o.subkind as string);
+      const why = await ceoArbitrationRefusal(
+        env.ctx.pool,
+        card.id as string,
+        o.subkind as string,
+        env.orgId,
+      );
       if (why) return { ...base, refuse: why };
     }
     return { ...base, data: { card, targets } };

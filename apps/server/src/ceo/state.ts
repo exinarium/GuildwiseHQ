@@ -1,4 +1,5 @@
 import {
+  applyInvolvement,
   type CeoPolicy,
   CeoPolicySchema,
   type CeoSettings,
@@ -23,7 +24,12 @@ export interface CeoState {
   paused: boolean;
   pausedReason: string | null;
   settings: CeoSettings;
+  /** The owner's stored policy. */
   policy: CeoPolicy;
+  /** The policy with the involvement level and switches applied (what the CEO may decide). */
+  effectivePolicy: CeoPolicy;
+  /** Set on the action environment only: the owner's stored policy, where `policy` is the effective one. */
+  storedPolicy?: CeoPolicy;
   policyVersion: number;
   training: CeoTraining;
   chatThreadId: string | null;
@@ -46,6 +52,7 @@ export function parseSettings(raw: unknown): CeoSettings {
 export async function loadCeo(db: Queryable, orgId: string): Promise<CeoState | undefined> {
   const r = await one(db, 'SELECT * FROM ceo_settings WHERE org_id=$1', [orgId]);
   if (!r) return undefined;
+  const policy = withNewClasses(CeoPolicySchema.parse(r.policy));
   return {
     orgId,
     agentId: r.agent_id ?? null,
@@ -53,7 +60,8 @@ export async function loadCeo(db: Queryable, orgId: string): Promise<CeoState | 
     paused: r.paused,
     pausedReason: r.paused_reason ?? null,
     settings: parseSettings(r.settings),
-    policy: withNewClasses(CeoPolicySchema.parse(r.policy)),
+    policy,
+    effectivePolicy: applyInvolvement(policy),
     policyVersion: r.policy_version,
     training: CeoTrainingSchema.parse(r.training),
     chatThreadId: r.chat_thread_id ?? null,

@@ -312,7 +312,7 @@ async function askerOf(db: Queryable, project: Row, preferAgentId?: string | nul
     : { kind: 'system' as const };
 }
 
-const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' ORDER BY joined_at NULLS LAST LIMIT 1`;
+const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') ORDER BY joined_at NULLS LAST LIMIT 1`;
 const EXPERT_MANAGER_SQL = `SELECT 1 AS x FROM project_members pm JOIN users u ON u.id = pm.user_id
   WHERE pm.project_id=$1 AND pm.status='active' AND u.git_expert LIMIT 1`;
 
@@ -953,6 +953,45 @@ export async function runEnvStates(
     }
   }
   return { envs, requests };
+}
+
+/**
+ * The maintenance permission (`maintenance.container_scope`): which of these DevOps requests and run environments belong
+ * to `orgId` on this workstation. Ids of another organization or another workstation, and unknown ids, are left out
+ * (the runner never removes their containers).
+ */
+export async function maintenanceContainerScope(
+  db: Queryable,
+  workstationId: string,
+  orgId: string,
+  params: unknown,
+): Promise<{ requests: string[]; envs: string[] }> {
+  const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
+  const ids = (v: unknown): string[] =>
+    [
+      ...new Set(
+        (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)),
+      ),
+    ]
+      .map((x) => x.toLowerCase())
+      .slice(0, 200);
+  const requestIds = ids(p.requestIds);
+  const envIds = ids(p.envIds);
+  const requests = requestIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM devops_requests WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [requestIds, workstationId, orgId],
+      )
+    : [];
+  const envs = envIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM run_environments WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [envIds, workstationId, orgId],
+      )
+    : [];
+  return { requests: requests.map((r) => String(r.id)), envs: envs.map((r) => String(r.id)) };
 }
 
 /**

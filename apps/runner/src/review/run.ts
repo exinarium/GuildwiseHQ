@@ -27,6 +27,7 @@ import { git } from '../git/git.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { cleanAgentTmp, sandboxEnv, sandboxFor, wipeAgent } from '../sandbox/sandbox.ts';
 import { buildAssessment } from './assessment.ts';
+import { type HouseRules, readHouseRules } from './house-rules.ts';
 import {
   type GuideFile,
   type GuideSource,
@@ -39,7 +40,20 @@ import {
 import { ReviewCheckoutError, ReviewHeadMovedError, SymlinkNeutralisationError } from './review-checkout.ts';
 import { type ReviewerRefusal, type ReviewerRun, reviewerPermissions } from './reviewer-sandbox.ts';
 
+/** The two prompt renderers of a review. */
+export interface ReviewerRenderers {
+  instructions: () => string;
+  prompt: (input: Parameters<typeof renderReviewerPrompt>[0]) => string;
+}
+
+export const PRODUCTION_RENDERERS: ReviewerRenderers = {
+  instructions: renderReviewerInstructions,
+  prompt: renderReviewerPrompt,
+};
+
 export interface PrReviewRunDeps {
+  /** Measurement only: a pinned earlier prompt. Production leaves it unset and renders the current prompt. */
+  renderers?: ReviewerRenderers;
   adapter: RuntimeAdapter;
   paths: RunnerPaths;
   /** The head and base commit of the pull request right now (production: `Forge.changeHeads`). */
@@ -59,6 +73,8 @@ export interface PrReviewRunDeps {
   intent?: (payload: PrReviewRunPayload) => Promise<FetchedIntent>;
   /** The repository's CLAUDE.md or CONTRIBUTING.md at the base commit; production reads it with git in the checkout. */
   guide?: (run: ReviewerRun) => Promise<GuideSource>;
+  /** REVIEW.md on the head, else the base; production reads it with git in the checkout. */
+  houseRules?: (run: ReviewerRun) => Promise<HouseRules | null>;
   /** The paths the change touches; production runs `git diff --name-only` in the checkout. */
   changedPaths?: (run: ReviewerRun) => Promise<string[]>;
   now?: () => number;
@@ -388,10 +404,18 @@ export async function runPrReview(
       : fetched.issue
         ? issueWorkItem(fetched.issue)
         : null;
-    const guide = await (deps.guide ?? readGuide)(run).catch((err): GuideSource => {
-      deps.log?.(`pr review ${payload.runId}: could not read the repository guide: ${msg(err)}`);
-      return { file: null, reason: 'unreadable' };
-    });
+    const [guide, houseRules] = await Promise.all([
+      (deps.guide ?? readGuide)(run).catch((err): GuideSource => {
+        deps.log?.(`pr review ${payload.runId}: could not read the repository guide: ${msg(err)}`);
+        return { file: null, reason: 'unreadable' };
+      }),
+      (deps.houseRules ?? ((r: ReviewerRun) => readHouseRules(r.checkout)))(run).catch(
+        (err): HouseRules | null => {
+          deps.log?.(`pr review ${payload.runId}: could not read REVIEW.md: ${msg(err)}`);
+          return null;
+        },
+      ),
+    ]);
     const changedPaths = await (deps.changedPaths ?? gitChangedPaths)(run).catch((err): string[] => {
       deps.log?.(`pr review ${payload.runId}: could not list the changed files: ${msg(err)}`);
       return [...anchors.keys()];
@@ -409,15 +433,16 @@ export async function runPrReview(
     if (!deps.adapter.startChat)
       return fail(elapsed(), 'runtime_unavailable', `${payload.runtime} cannot run a review`, false);
     await mkdir(run.sandbox.configDir, { recursive: true });
+    const render = deps.renderers ?? PRODUCTION_RENDERERS;
     const reviewerInstructions =
-      deps.adapter.instructionStyle !== 'tools' ? renderReviewerInstructions() : undefined;
+      deps.adapter.instructionStyle !== 'tools' ? render.instructions() : undefined;
     if (reviewerInstructions !== undefined)
       await deps.adapter.writeInstructions(run.sandbox, reviewerInstructions);
     phase = 'review';
     const logFile = join(deps.paths.shiftLogs, `pr-review-${payload.runId}.jsonl`);
     session = await deps.adapter.startChat({
       chatId: payload.runId,
-      message: renderReviewerPrompt({
+      message: render.prompt({
         diffPath,
         title: payload.title,
         changedFiles: anchors.size,
@@ -435,6 +460,7 @@ export async function runPrReview(
         prBody: fetched.prBody,
         workItem,
         guide,
+        houseRules,
       }),
       cwd: run.checkout,
       sandbox: run.sandbox,
@@ -450,12 +476,13 @@ export async function runPrReview(
         seniority: 'senior',
         runtime: payload.runtime,
         model: payload.model,
+        ...(payload.effort ? { effort: payload.effort } : {}),
         skills: [],
         permissions: reviewerPermissions(),
         isDevops: false,
       },
       reviewRun: run,
-      ...(deps.adapter.instructionStyle === 'tools' ? { instructions: renderReviewerInstructions() } : {}),
+      ...(deps.adapter.instructionStyle === 'tools' ? { instructions: render.instructions() } : {}),
       logFile,
     });
     if (timedOut) void session.stop('pr_review.timeout');
@@ -514,6 +541,16 @@ export async function runPrReview(
       ...(usage ? { usage } : {}),
       ...(followUp ? { followUp, resolved: dedupeResolved(resolved) } : {}),
       assessment,
+      ...(houseRules
+        ? {
+            houseRules: {
+              source: houseRules.source,
+              bytes: houseRules.bytes,
+              truncated: houseRules.truncated,
+              changed: houseRules.changed,
+            },
+          }
+        : {}),
     };
   };
 

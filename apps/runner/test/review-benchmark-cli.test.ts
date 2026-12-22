@@ -44,7 +44,7 @@ describe('review-benchmark run guards', () => {
     expect(
       await reviewBenchmarkRun({ set: SET, model: ['sonnet', 'opus'], samples: '3', dryRun: true }, d),
     ).toBeNull();
-    expect(lines).toContain('21 cases × 2 models × 3 samples = 126 review calls (timeout 10 min each)');
+    expect(lines).toContain('43 cases × 2 models × 3 samples = 258 review calls (timeout 10 min each)');
     expect(runtime).not.toHaveBeenCalled();
   });
   it('refuses on a non-terminal without --yes, and when the answer is no', async () => {
@@ -96,14 +96,14 @@ describe('review-benchmark default set', () => {
     const { d, lines, runtime } = deps({ cwd: RUNNER_DIR });
     expect(await reviewBenchmarkRun({ model: ['sonnet'], samples: 1, dryRun: true }, d)).toBeNull();
     expect(lines.some((l) => l.startsWith('Set '))).toBe(true);
-    expect(lines.join('\n')).toMatch(/21 cases × 1 models? × 1 samples? = 21 review calls/);
+    expect(lines.join('\n')).toMatch(/43 cases × 1 models? × 1 samples? = 43 review calls/);
     expect(runtime).not.toHaveBeenCalled();
   });
 
   it('finds the set from a folder outside the repository (through the module location)', async () => {
     const { d, lines } = deps({ cwd: tmp() });
     await reviewBenchmarkRun({ model: ['sonnet'], samples: 1, dryRun: true }, d);
-    expect(lines.join('\n')).toMatch(/= 21 review calls/);
+    expect(lines.join('\n')).toMatch(/= 43 review calls/);
   });
 
   it('walks up from any start to the set root; null when there is none', () => {

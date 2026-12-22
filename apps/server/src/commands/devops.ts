@@ -23,6 +23,7 @@ import {
   type DevopsSwitch,
   devopsSwitchOn,
   type HygieneSpec,
+  isDestructiveDevopsRequest,
   isDevopsQuestion,
   isOrgManager,
   localCommandOk,
@@ -1658,7 +1659,14 @@ export async function applyDevopsReport(
       cardId: req.card_id,
       routeToUserId: ws.userId,
       context: { requestId: req.id, workstationId: ws.id, commands: data.data.commands },
-      data: { devopsRequestId: req.id },
+      data: {
+        devopsRequestId: req.id,
+        destructive: isDestructiveDevopsRequest({
+          action: data.data.action,
+          reason: data.data.reason,
+          commands: data.data.commands,
+        }),
+      },
     });
     await ctx.store.append(
       [

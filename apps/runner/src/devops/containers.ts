@@ -5,6 +5,7 @@ import {
   KEEP_UNTIL_LABEL,
   LABEL,
   REQUEST_LABEL,
+  SHIFT_LABEL,
 } from '../box/docker-proxy.js';
 
 /**
@@ -311,6 +312,8 @@ export interface HygieneContainers {
     ports?: string[];
   }>;
   findings: ContainerFinding[];
+  /** Leftover test containers removed under the maintenance permission (absent when it is off). */
+  maintenance?: { removed: MaintenanceRemoval[]; refused?: string };
 }
 
 const SHOWN_LABEL = /^(guildwise\.|com\.docker\.compose\.(project|service)$)/;
@@ -412,6 +415,166 @@ export async function scanContainers(
     if (age <= DEVOPS_CONTAINER_REPORT_AGE_MS) continue;
     find(c, 'unlabelled', `no DevOps request label, ${Math.floor(age / 86_400_000)} days old`);
   }
+  return out;
+}
+
+/** Under the maintenance permission a leftover test container must be at least this old (a paused request keeps its own). */
+export const MAINTENANCE_LEFTOVER_MIN_AGE_MS = 6 * 60 * 60 * 1000;
+
+export const MAINTENANCE_SWITCHED_OFF = 'maintenance permission switched off';
+
+export interface MaintenanceSweepOpts extends TeardownOpts {
+  orgId: string;
+  /** Requests worked by a shift that is running here right now (NOT the ones held for approval). */
+  inUseRequestIds: ReadonlySet<string>;
+  /** Shifts running here right now: a container labelled with one of them is in use. */
+  runningShiftIds: ReadonlySet<string>;
+  /** Host ports of the run manager's live environments. */
+  runOwnedPorts: ReadonlySet<number>;
+  runEnvs?: Pick<HygieneRunEnvs, 'envOf' | 'liveEnvIds'>;
+  /** The server: which of these request and environment ids belong to `orgId` on this workstation. Throws: nothing is removed. */
+  scope: (requestIds: string[], envIds: string[]) => Promise<{ requests: string[]; envs: string[] }>;
+  /** The grant check, asked again right before each removal (switching off takes effect at once). */
+  allowed: () => boolean;
+  dryRun?: boolean;
+}
+
+export interface MaintenanceRemoval {
+  id: string;
+  name: string;
+  image: string;
+  ageDays: number;
+  requestId?: string;
+  envId?: string;
+  cardRef?: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface MaintenanceSweep {
+  removed: MaintenanceRemoval[];
+  kept: Array<{ name: string; why: string }>;
+  /** Set when nothing (more) was removed: the server could not be asked, or the permission was switched off. */
+  refused?: string;
+}
+
+/**
+ * Under the maintenance permission (kind `test.container.cleanup`): removes the leftover test containers of ONE
+ * organization on this computer, also those the routine hygiene keeps because their request still looks open. A
+ * container goes only when all hold: made by this runner; a test container (a DevOps request or a run environment; never
+ * an agent box or a project service); the server confirms it belongs to `orgId`; no running shift here uses it; no valid
+ * keep; older than six hours; and the permission is still on right before it is removed. Named volumes and images are
+ * never removed. Never throws.
+ */
+export async function maintenanceContainerSweep(
+  api: DockerCall,
+  o: MaintenanceSweepOpts,
+): Promise<MaintenanceSweep> {
+  const out: MaintenanceSweep = { removed: [], kept: [] };
+  if (!o.allowed()) return { ...out, refused: MAINTENANCE_SWITCHED_OFF };
+  let all: ListedContainer[];
+  try {
+    all = await list(api, filterQuery([`${LABEL}=${o.instance}`]));
+  } catch (e) {
+    return {
+      ...out,
+      refused: `the containers could not be listed: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+  type Cand = { c: ListedContainer; requestId?: string; envId?: string; cardRef?: string };
+  const cands: Cand[] = [];
+  const perRequest = new Map<string, number>();
+  for (const c of all) {
+    if (c.labels[LABEL] !== o.instance) continue;
+    if (c.labels['guildwise.project'] || c.labels['guildwise.role']) continue;
+    const requestId = c.labels[REQUEST_LABEL] || undefined;
+    if (requestId) perRequest.set(requestId, (perRequest.get(requestId) ?? 0) + 1);
+    const env = o.runEnvs?.envOf(c) ?? null;
+    if (!requestId && !env) continue;
+    cands.push({
+      c,
+      ...(requestId ? { requestId } : {}),
+      ...(env ? { envId: env.envId, ...(env.cardRef ? { cardRef: env.cardRef } : {}) } : {}),
+    });
+  }
+  if (cands.length === 0) return out;
+  const requestIds = [...new Set(cands.flatMap((x) => (x.requestId ? [x.requestId] : [])))].slice(0, 200);
+  const envIds = [...new Set(cands.flatMap((x) => (x.envId ? [x.envId] : [])))].slice(0, 200);
+  let scope: { requests: Set<string>; envs: Set<string> };
+  try {
+    const s = await o.scope(requestIds, envIds);
+    scope = { requests: new Set(s.requests), envs: new Set(s.envs) };
+  } catch (e) {
+    o.log.warn(
+      `maintenance: the server could not say which test containers belong to the organization: ${String(e)}`,
+    );
+    return { ...out, refused: 'the server could not say which test containers belong to this organization' };
+  }
+  const hostPorts = (c: ListedContainer): number[] =>
+    c.ports
+      .map((p) => /(?:^|:)(\d+)->/.exec(p)?.[1])
+      .filter((x): x is string => !!x)
+      .map(Number);
+  const removedPerRequest = new Map<string, number>();
+  for (const x of cands) {
+    const { c } = x;
+    const keep = (why: string) => out.kept.push({ name: c.name, why });
+    // every id the container carries must be this organization's (unknown or another organization: never)
+    if ((x.requestId && !scope.requests.has(x.requestId)) || (x.envId && !scope.envs.has(x.envId))) continue;
+    if (x.requestId && o.inUseRequestIds.has(x.requestId)) {
+      keep('its request is being worked on here');
+      continue;
+    }
+    const shift = c.labels[SHIFT_LABEL];
+    if (shift && o.runningShiftIds.has(shift)) {
+      keep('a running shift uses it');
+      continue;
+    }
+    if (hostPorts(c).some((p) => o.runOwnedPorts.has(p))) {
+      keep('a live test environment uses its port');
+      continue;
+    }
+    const k = keepOf(c);
+    const now = o.now();
+    if (k && k.until > now) {
+      keep(`kept until ${new Date(k.until).toISOString()}: ${k.reason}`);
+      continue;
+    }
+    const age = now - c.createdAt;
+    if (!c.createdAt || age < MAINTENANCE_LEFTOVER_MIN_AGE_MS) {
+      keep('less than six hours old');
+      continue;
+    }
+    if (x.envId && o.runEnvs?.liveEnvIds().has(x.envId)) {
+      keep('its test environment is running');
+      continue;
+    }
+    const ageDays = Math.floor(age / 86_400_000);
+    const base = {
+      id: c.id,
+      name: c.name,
+      image: c.image,
+      ageDays,
+      ...(x.requestId ? { requestId: x.requestId } : {}),
+      ...(x.envId ? { envId: x.envId } : {}),
+      ...(x.cardRef ? { cardRef: x.cardRef.slice(0, 40) } : {}),
+    };
+    if (o.dryRun) {
+      out.removed.push({ ...base, ok: true });
+      continue;
+    }
+    // the permission is read again right before each removal: switched off, nothing more goes
+    if (!o.allowed()) {
+      out.refused = MAINTENANCE_SWITCHED_OFF;
+      break;
+    }
+    const r = await removeOne(api, c, x.requestId, 'maintenance permission: leftover test container', o);
+    out.removed.push(r.ok ? { ...base, ok: true } : { ...base, ok: false, error: r.error ?? 'failed' });
+    if (r.ok && x.requestId)
+      removedPerRequest.set(x.requestId, (removedPerRequest.get(x.requestId) ?? 0) + 1);
+  }
+  for (const [requestId, n] of removedPerRequest)
+    if (n === perRequest.get(requestId)) await removeNetworks(api, requestId, o);
   return out;
 }
 

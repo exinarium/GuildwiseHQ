@@ -62,6 +62,7 @@ export const prReviewRunProjectors: Record<string, Projector> = {
         roundId,
       ],
     );
+    if (p.effort) await exec(tx, 'UPDATE pr_review_runs SET effort=$2 WHERE id=$1', [p.runId, p.effort]);
     if (p.rerunOfRunId)
       await exec(tx, 'UPDATE pr_review_rounds SET rerun_of_round_id=$2 WHERE id=$1', [
         roundId,
@@ -91,6 +92,11 @@ export const prReviewRunProjectors: Record<string, Projector> = {
         p.followUp ? p.followUp.rewritten : null,
       ],
     );
+    if (p.houseRules)
+      await exec(tx, 'UPDATE pr_review_runs SET house_rules=$2::jsonb WHERE id=$1', [
+        p.runId,
+        JSON.stringify(p.houseRules),
+      ]);
     // a round of one is posted as soon as its run is done (a round of two waits for its merge)
     await exec(
       tx,

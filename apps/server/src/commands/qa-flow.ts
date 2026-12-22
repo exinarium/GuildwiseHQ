@@ -151,7 +151,7 @@ export async function qaAssignee(
     return { userId: card.owner_user_id, source: 'owner' };
   const owner = await one(
     db,
-    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' LIMIT 1`,
+    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') LIMIT 1`,
     [card.project_id],
   );
   return owner ? { userId: owner.user_id, source: 'project_owner' } : null;

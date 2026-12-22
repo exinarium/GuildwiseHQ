@@ -2,11 +2,22 @@ import { z } from 'zod';
 import type { PromptFingerprint } from './fingerprint.ts';
 import type { ModelSummary, Rate, SampleRecord } from './summarise.ts';
 
-export const RESULT_SCHEMA = 'review-benchmark-result/1';
+export const RESULT_SCHEMA = 'review-benchmark-result/2';
+/** The result schemas `compare` reads: /1 (before finding kinds) and /2. */
+export const READABLE_RESULT_SCHEMAS = ['review-benchmark-result/1', RESULT_SCHEMA] as const;
 
 export const MEASURED_PATH = 'PR review (PrReviewCommands.run, offline replay); not the board Review shift';
 export const REVIEWER_INPUTS =
   'title + diff + read-only checkout; card text (card.md) in the head commit message';
+/** What the reviewer sees with the current prompt: the baseline inputs plus the intent context. */
+export const REVIEWER_INPUTS_CURRENT = `${REVIEWER_INPUTS}; plus the PR body (pr.md, when the case has one) and the linked card (card.md) as untrusted intent context; no CLAUDE.md`;
+
+/** Which prompt a run used: the current production prompt, or a pinned earlier one. */
+export type PromptSource = { label: 'current' } | { label: 'baseline'; commit: string };
+
+/** How set 1.0 cases are scored: stated in every report. */
+export const KIND_RULE =
+  'A finding is caught only when its place, its reason and its kind match; set 1.0 cases (no addedIn) accept any kind, and a finding without a kind counts as a defect.';
 
 export const MEASURED_PATH_CARD =
   'board card Review shift (reviewer role, renderShiftPrompt, adapter.start, aom review via a local IPC handler); not the PR-review path';
@@ -42,6 +53,8 @@ export interface ResultMeta {
   dirty: boolean;
   dirtyPaths: string[];
   prompt: PromptFingerprint;
+  /** Absent in /1 results: the current prompt. */
+  promptSource?: PromptSource;
   models: { runtime: string; model: string }[];
   samples: number;
   timeoutMs: number;
@@ -67,10 +80,16 @@ const RateSchema = z.object({
 
 /** Enough of the result shape to compare two runs safely (the rest is carried through untouched). */
 export const BenchmarkResultSchema = z.looseObject({
-  schema: z.literal(RESULT_SCHEMA),
+  schema: z.enum(READABLE_RESULT_SCHEMAS),
   meta: z.looseObject({
     set: z.looseObject({ version: z.string(), checksum: z.string() }),
     prompt: z.looseObject({ promptHash: z.string(), instructionsHash: z.string() }),
+    promptSource: z
+      .union([
+        z.object({ label: z.literal('current') }),
+        z.object({ label: z.literal('baseline'), commit: z.string() }),
+      ])
+      .optional(),
     samples: z.number(),
   }),
   models: z.array(
@@ -79,6 +98,9 @@ export const BenchmarkResultSchema = z.looseObject({
       model: z.string(),
       catchRate: RateSchema,
       byCategory: z.record(z.string(), RateSchema),
+      bySubset: z
+        .record(z.string(), z.looseObject({ catchRate: RateSchema, falseAlarm: RateSchema }))
+        .optional(),
       falseAlarm: RateSchema,
       caughtWrongReason: z.number(),
       extraFindings: z.looseObject({ total: z.number() }),
@@ -136,6 +158,16 @@ function cardSections(result: BenchmarkResult, s: ModelSummary): string[] {
   return out;
 }
 
+const SUBSET_LABEL: Record<string, string> = {
+  '1.0.0': 'Set 1.0 (cases of 1.0.0)',
+  '1.1.0-new': 'New in 1.1.0',
+  all: 'All cases',
+};
+
+export function promptLabel(source: PromptSource | undefined): string {
+  return source?.label === 'baseline' ? `baseline (commit ${source.commit})` : 'current';
+}
+
 /** The human-readable report: header (what is measured), then one section per model, then the metadata. */
 export function renderReport(result: BenchmarkResult): string {
   const m = result.meta;
@@ -144,6 +176,8 @@ export function renderReport(result: BenchmarkResult): string {
     '',
     `- Measures: ${m.path}.`,
     `- The reviewer sees: ${m.inputs}.`,
+    `- Prompt: ${promptLabel(m.promptSource)} (${m.prompt.combinedHash}).`,
+    `- ${KIND_RULE}`,
     `- Set: ${m.set.name} ${m.set.version} (${m.set.checksum}), ${m.cases} cases${m.partial ? ' (PARTIAL: a subset of the cases)' : ''}, ${m.samples} samples per case.`,
     '- Errored samples (timeout, failure, contamination) are reported separately and never counted as missed; rates use completed samples.',
     '',
@@ -166,6 +200,7 @@ export function renderReport(result: BenchmarkResult): string {
     out.push('| Measure | Value |', '|---|---|');
     out.push(`| Catch rate (seeded) | ${showRate(s.catchRate)} |`);
     out.push(`| False-alarm rate (clean) | ${showRate(s.falseAlarm)} |`);
+    out.push(`| Caught, wrong kind | ${s.caughtWrongKind ?? 0} |`);
     out.push(`| Caught, wrong reason | ${s.caughtWrongReason} |`);
     out.push(`| Caught but under-rated | ${s.underRated} |`);
     out.push(
@@ -175,8 +210,37 @@ export function renderReport(result: BenchmarkResult): string {
     out.push(
       `| Samples | ${s.counts.seededSamples + s.counts.cleanSamples} (${s.counts.seededSamples} seeded, ${s.counts.cleanSamples} clean); completed ${s.counts.completed}, errored ${s.counts.errored} (timed out ${s.counts.timedOut}, failed ${s.counts.failed}, contaminated ${s.counts.contaminated}) |`,
     );
-    out.push('', '### Catch rate by category', '', '| Category | Catch rate |', '|---|---|');
-    for (const [cat, r] of Object.entries(s.byCategory)) out.push(`| ${cat} | ${showRate(r)} |`);
+    out.push(
+      '',
+      '### Catch rate by category',
+      '',
+      '| Category | Expected kind | Catch rate | Wrong kind | Wrong reason | Missed |',
+      '|---|---|---|---|---|---|',
+    );
+    for (const [cat, r] of Object.entries(s.byCategory)) {
+      const d = s.byCategoryDetail?.[cat];
+      out.push(
+        `| ${cat} | ${d?.expectedKind ?? 'any'} | ${showRate(r)} | ${d?.caughtWrongKind ?? 0} | ${d?.caughtWrongReason ?? 0} | ${d?.missed ?? 0} |`,
+      );
+    }
+    if (s.bySubset) {
+      out.push('', '### By set', '', '| Cases | Catch rate | False alarms |', '|---|---|---|');
+      for (const [k, v] of Object.entries(s.bySubset))
+        out.push(`| ${SUBSET_LABEL[k] ?? k} | ${showRate(v.catchRate)} | ${showRate(v.falseAlarm)} |`);
+    }
+    if (s.falseAlarmByKind) {
+      out.push(
+        '',
+        '### Clean cases by finding kind',
+        '',
+        '| Kind | False alarms (blocking) | Findings, all cases |',
+        '|---|---|---|',
+      );
+      for (const [k, r] of Object.entries(s.falseAlarmByKind))
+        out.push(`| ${k} | ${showRate(r)} | ${s.kindMix?.[k as keyof typeof s.kindMix] ?? 0} |`);
+      if (s.cleanWithAnyFinding)
+        out.push('', `Clean samples with any finding (any severity): ${showRate(s.cleanWithAnyFinding)}.`);
+    }
     out.push('', '### Misses by case', '');
     if (s.missesByCase.length === 0) out.push('None.');
     else {
@@ -218,6 +282,7 @@ export function renderReport(result: BenchmarkResult): string {
   out.push(`- Blocking severity: ${m.set.blockingSeverity}`);
   out.push(`- Source commit: ${m.guildwiseCommit ?? 'unknown'}${m.dirty ? ' (dirty)' : ''}`);
   out.push(`- Models: ${m.models.map((x) => `${x.runtime}/${x.model}`).join(', ')}`);
+  out.push(`- Prompt: ${promptLabel(m.promptSource)}`);
   out.push(`- Prompt hash: ${m.prompt.promptHash}`);
   out.push(`- Instructions hash: ${m.prompt.instructionsHash}`);
   out.push(`- Combined hash: ${m.prompt.combinedHash}`);

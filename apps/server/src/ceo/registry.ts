@@ -8,6 +8,7 @@ import { ACTIONS6 } from './actions6.ts';
 import { ACTIONS7 } from './actions7.ts';
 import { ACTIONS8 } from './actions8.ts';
 import { ACTIONS9 } from './actions9.ts';
+import { ACTIONS10 } from './actions10.ts';
 import type { ActionDef } from './types.ts';
 
 /** Every management action the CEO has, by its CLI name. */
@@ -20,5 +21,6 @@ export const ACTIONS: Partial<Record<CeoActionName, ActionDef>> = {
   ...ACTIONS6,
   ...ACTIONS7,
   ...ACTIONS8,
+  ...ACTIONS10,
   ...ACTIONS9,
 };

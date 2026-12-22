@@ -7,6 +7,7 @@ edit of an existing one.
 |---|---|---|---|
 | 1.0.0 | 2026-12-18 | sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc | First set: 16 seeded (4 per category), 5 clean |
 | 1.0.1 | 2026-12-20 | sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222 | Tighter match keywords for the 16 seeded cases (see Changes in 1.0.1); cases, fixture, locations and samples unchanged |
+| 1.1.0 | 2026-12-20 | sha256:e74984ac88f6309193e3f48a62e549623f22b11c100a4513345ee946ecaf1fa8 | Superset of 1.0.1 (its 21 cases and the fixture byte-identical): 4 each of scope-creep, bloat, unmet-criterion and weakened-test with an expected kind, 6 clean; PR bodies (`pr.md`) on the new cases |
 
 ## Changes in 1.0.1
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { InvolvementSchema } from './involvement-schema.ts';
 
 /**
  * The CEO agent's authority (docs/design/ceo-agent-v2.md section 3): every management action belongs to a class, the
@@ -26,6 +27,7 @@ export const ACTION_CLASSES = [
   'card.send_to_tester',
   'card.reprioritise',
   'card.cancel',
+  'card.approve_step',
   'card.create_via_ba',
   'card.specify',
   'backlog.manage',
@@ -83,6 +85,7 @@ export const CLASS_LABEL: Record<ActionClass, string> = {
   'card.send_to_tester': 'Send a card with a failed test back to the tester (E2E spec work)',
   'card.reprioritise': 'Change card priority',
   'card.cancel': 'Cancel a card',
+  'card.approve_step': 'Approve or send back a card at an approval step',
   'card.create_via_ba': 'Ask the BA to draft cards',
   'card.specify': 'Specify a draft card (the BA completes what is missing)',
   'backlog.manage': 'Keep the project backlog: add, edit, flag, drop',
@@ -249,6 +252,8 @@ export const CeoPolicySchema = z.object({
   delegated: z.array(OwnerReservedKey).default([]),
   minConfidence: z.number().min(0).max(1).default(0.75),
   limits: CeoLimitsSchema.default(DEFAULT_CEO_LIMITS),
+  /** How involved the owner wants to be (GW2-07). Absent (an existing organization) reads as Hands-on. */
+  involvement: InvolvementSchema.optional(),
 });
 export type CeoPolicy = z.infer<typeof CeoPolicySchema>;
 
@@ -270,6 +275,7 @@ export const DEFAULT_CEO_POLICY: CeoPolicy = {
     'card.send_to_tester': decide,
     'card.reprioritise': decide,
     'card.cancel': recommend,
+    'card.approve_step': recommend,
     'card.create_via_ba': decide,
     'card.specify': decide,
     'backlog.manage': decide,

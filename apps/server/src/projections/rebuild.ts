@@ -16,6 +16,14 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   { table: 'copy_access_grants', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
   { table: 'copy_sessions', restoreWhere: 'address_id IN (SELECT id FROM copy_addresses)' },
   { table: 'auth_sessions', restoreWhere: 'user_id IN (SELECT id FROM users)' },
+  // organization API keys (migration 3058): operational, never replayed from events
+  {
+    table: 'org_api_keys',
+    restoreWhere:
+      'org_id IN (SELECT id FROM organizations) AND operator_user_id IN (SELECT id FROM users) AND created_by IN (SELECT id FROM users)',
+  },
+  { table: 'org_api_log', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
+  { table: 'api_idempotency', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
   { table: 'pairing_codes', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   {
     table: 'installer_sessions',

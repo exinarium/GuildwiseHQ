@@ -118,6 +118,8 @@ export interface CreateRepoInput {
  * Optional members are the capabilities the plain-git fallback lacks (`caps`).
  */
 export interface Forge {
+  /** GitHub only: a read-only API call for one repository, as text (GWP-385: Actions runs and job logs). */
+  apiGet?(fullName: string, path: string): Promise<string>;
   readonly kind: ForgeKind;
   readonly host: string;
   readonly caps: {

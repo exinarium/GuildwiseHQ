@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertNotAgentSession, checkSeal, sealIfKeyed } from './integrity.ts';
-import { maintenanceAllowed } from './maintenance.ts';
+import { maintenanceAllowed, maintenanceRefusal } from './maintenance.ts';
 import type { Policy } from './schema.ts';
 import { PolicyStore, type PolicyStoreOptions, policyDir, writeFileAtomic } from './store.ts';
 
@@ -28,6 +28,8 @@ export interface LocalAuthority {
    * not allowed; callers use `authority.maintenanceAllowed?.(org, kind) === true`.
    */
   maintenanceAllowed?(orgId: string, kind: string): boolean;
+  /** Why a maintenance action is refused (null: allowed). Absent (test doubles): refused. */
+  maintenanceRefusal?(orgId: string, kind: string): string | null;
 }
 
 /** `ceo-turn.json` beside the policy: one owner turn opened on this machine, valid until `until`. */
@@ -58,6 +60,10 @@ export class FileAuthority implements LocalAuthority {
 
   maintenanceAllowed(orgId: string, kind: string): boolean {
     return maintenanceAllowed(this.store, orgId, kind);
+  }
+
+  maintenanceRefusal(orgId: string, kind: string): string | null {
+    return maintenanceRefusal(this.store, orgId, kind);
   }
 
   takeOwnerTurn(): boolean {

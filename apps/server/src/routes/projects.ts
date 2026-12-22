@@ -33,6 +33,7 @@ import {
   SetProjectPolicyRequestSchema,
   SetProviderAccountRequestSchema,
   SetPrReviewCapRequestSchema,
+  SetPrReviewRepoSettingsRequestSchema,
   SetReferenceReposRequestSchema,
   SetRegressionLoopRequestSchema,
   SetRegressionScopeRequestSchema,
@@ -68,6 +69,7 @@ import {
   markFinding,
   reviewerPrecisionForProject,
 } from '../commands/pr-review-marks.ts';
+import { getPrReviewRepoSettings, setPrReviewRepoSettings } from '../commands/pr-review-repo-settings.ts';
 import { setSecondReviewer } from '../commands/pr-review-rounds.ts';
 import { heldBackFindings, listPrReviews, triggerPrReview } from '../commands/pr-review-runs.ts';
 import { pauseProject, resumeProject } from '../commands/project-pause.ts';
@@ -199,6 +201,32 @@ export function projectRoutes(ctx: Ctx) {
           req.params.prReviewId,
           req.body ?? {},
         );
+      },
+    );
+
+    app.get(
+      '/api/projects/:id/repos/:repoId/pr-review-settings',
+      { schema: { params: RepoParamsSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return getPrReviewRepoSettings(ctx, s.user.id, req.params.id, req.params.repoId);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/repos/:repoId/pr-review-settings',
+      { schema: { params: RepoParamsSchema, body: SetPrReviewRepoSettingsRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setPrReviewRepoSettings(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.params.repoId,
+          req.body.settings,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
       },
     );
 

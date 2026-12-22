@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   AnswerPermissionRequestSchema,
   AskIdParamsSchema,
+  applyInvolvement,
   CeoActionsQuerySchema,
   CeoChatResponseSchema,
   CeoIdParamsSchema,
@@ -14,6 +15,7 @@ import {
   CreateCeoTaskRequestSchema,
   DEFAULT_CEO_POLICY,
   EditCorrectionRequestSchema,
+  involvementOf,
   MoveCeoRequestSchema,
   PatchCeoMemoryRequestSchema,
   PatchCeoTaskRequestSchema,
@@ -95,7 +97,13 @@ export function ceoRoutes(ctx: Ctx) {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       const c = await loadCeo(ctx.pool, a.orgId);
       if (!c) throw notFound('this organization has no CEO');
-      return { policy: c.policy, defaults: DEFAULT_CEO_POLICY, canEdit: a.role === 'owner' };
+      return {
+        policy: c.policy,
+        defaults: DEFAULT_CEO_POLICY,
+        canEdit: a.role === 'owner',
+        involvement: involvementOf(c.policy),
+        effective: c.effectivePolicy,
+      };
     });
 
     app.put('/api/ceo/policy', { schema: { body: UpdateCeoPolicyRequestSchema } }, async (req) => {
@@ -104,7 +112,13 @@ export function ceoRoutes(ctx: Ctx) {
         ...(req.body.confirmDelegation ? { confirmDelegation: true } : {}),
         ...(req.body.note ? { note: req.body.note } : {}),
       });
-      return { policy, defaults: DEFAULT_CEO_POLICY, canEdit: true };
+      return {
+        policy,
+        defaults: DEFAULT_CEO_POLICY,
+        canEdit: true,
+        involvement: involvementOf(policy),
+        effective: applyInvolvement(policy),
+      };
     });
 
     app.post(
@@ -112,15 +126,18 @@ export function ceoRoutes(ctx: Ctx) {
       { schema: { body: ResetCeoPolicyRequestSchema.nullish() } },
       async (req) => {
         const a = await owner(req);
+        const policy = await resetCeoPolicy(
+          ctx,
+          a.session.user,
+          a.orgId,
+          req.body?.confirmDelegation === false ? { confirmDelegation: false } : {},
+        );
         return {
-          policy: await resetCeoPolicy(
-            ctx,
-            a.session.user,
-            a.orgId,
-            req.body?.confirmDelegation === false ? { confirmDelegation: false } : {},
-          ),
+          policy,
           defaults: DEFAULT_CEO_POLICY,
           canEdit: true,
+          involvement: involvementOf(policy),
+          effective: applyInvolvement(policy),
         };
       },
     );

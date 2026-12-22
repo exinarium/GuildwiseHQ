@@ -1,0 +1,67 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index 4fa3a006f..abada23f2 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -5,6 +5,11 @@ export function paidOrders(orders: readonly Order[], currency: Currency): Order[
+   return orders.filter((o) => o.status === 'paid' && o.currency === currency);
+ }
+ 
++/** How many orders in one currency are paid. */
++export function countPaid(orders: readonly Order[], currency: Currency): number {
++  return paidOrders(orders, currency).length;
++}
++
+ /** Total of the paid orders in one currency. */
+ export function totalSales(orders: readonly Order[], currency: Currency): Money {
+   return sum(
+diff --git a/src/util/log.ts b/src/util/log.ts
+index 5e0f4d6c4..ca7dffe98 100644
+--- a/src/util/log.ts
++++ b/src/util/log.ts
+@@ -18,10 +18,16 @@ export function redact<T>(value: T): T {
+ 
+ /** Writes one JSON line per entry to `sink`. */
+ export function createLogger(sink: (line: string) => void): Logger {
+-  const write = (level: string, message: string, fields: Fields = {}) =>
+-    sink(JSON.stringify({ level, message, ...fields }));
++  function write(level: 'info' | 'warn', message: string, fields?: Fields): void {
++    const entry = Object.assign({ level, message }, fields ?? {});
++    sink(JSON.stringify(entry));
++  }
+   return {
+-    info: (message, fields) => write('info', message, fields),
+-    warn: (message, fields) => write('warn', message, fields),
++    info(message, fields) {
++      write('info', message, fields);
++    },
++    warn(message, fields) {
++      write('warn', message, fields);
++    },
+   };
+ }
+diff --git a/test/sales.test.ts b/test/sales.test.ts
+index 3747270de..694d2b789 100644
+--- a/test/sales.test.ts
++++ b/test/sales.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import type { Order } from '../src/orders/store.ts';
+-import { totalSales } from '../src/reports/sales.ts';
++import { countPaid, totalSales } from '../src/reports/sales.ts';
+ import { addDays, dayInZone } from '../src/util/dates.ts';
+ 
+ function order(id: string, totalCents: number, status: Order['status'], createdAt = '2026-03-10T12:00:00Z'): Order {
+@@ -24,6 +24,12 @@ test('totals paid orders only', () => {
+   assert.deepEqual(totalSales([], 'EUR'), { cents: 0, currency: 'EUR' });
+ });
+ 
++test('counts paid orders in one currency', () => {
++  const orders = [order('o1', 1000, 'paid'), order('o2', 2500, 'refunded'), order('o3', 900, 'paid')];
++  assert.equal(countPaid(orders, 'EUR'), 2);
++  assert.equal(countPaid(orders, 'USD'), 0);
++});
++
+ test('date helpers', () => {
+   assert.equal(addDays(new Date('2026-03-10T12:00:00Z'), 2).toISOString(), '2026-03-12T12:00:00.000Z');
+   assert.equal(dayInZone(new Date('2026-03-10T23:30:00Z'), 'UTC'), '2026-03-10');

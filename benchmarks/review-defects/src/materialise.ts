@@ -6,7 +6,7 @@ import { type BenchmarkCase, isSeeded, type Manifest } from './manifest.ts';
 
 const run = promisify(execFile);
 
-export type Variant = 'base' | 'change' | 'fix' | 'mutant';
+export type Variant = 'base' | 'change' | 'fix' | 'mutant' | 'lean';
 
 export interface MaterialiseOptions {
   variant?: Variant;
@@ -87,12 +87,16 @@ export async function materialiseCase(
   await applyPatch(dir, path.join(root, entry.change));
   await git(dir, ['add', '-A']);
   await git(dir, ['commit', '-q', '-m', entry.title]);
-  if (variant === 'fix' || variant === 'mutant' || options.withOracle) {
+  if (variant === 'fix' || variant === 'mutant' || variant === 'lean' || options.withOracle) {
     if (!isSeeded(entry)) throw new Error(`${entry.id} is a clean case: no ${variant} or oracle`);
     const proof = entry.proof;
     if (variant === 'fix') {
       if (proof.kind !== 'oracle') throw new Error(`${entry.id} has no fix`);
       await applyPatch(dir, path.join(root, proof.fix));
+    }
+    if (variant === 'lean') {
+      if (proof.kind !== 'lean') throw new Error(`${entry.id} has no lean patch`);
+      await applyPatch(dir, path.join(root, proof.lean));
     }
     if (variant === 'mutant') {
       if (proof.kind !== 'justification' || !proof.mutant) throw new Error(`${entry.id} has no mutant`);
