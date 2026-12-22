@@ -44,6 +44,18 @@ export const workstationProjectors: Record<string, Projector> = {
       p.limit === 'unlimited',
     ]);
   },
+  WorkstationEndpointSettingsSet: async (tx, e) => {
+    const p = (e.event as EventOf<'WorkstationEndpointSettingsSet'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO workstation_endpoint_settings (workstation_id, endpoint, max_shifts, context_tokens, updated_at, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (workstation_id, endpoint) DO UPDATE
+         SET max_shifts=EXCLUDED.max_shifts, context_tokens=EXCLUDED.context_tokens, updated_at=EXCLUDED.updated_at,
+             updated_by=EXCLUDED.updated_by`,
+      [p.workstationId, p.endpoint, p.maxShifts, p.contextTokens, e.createdAt, p.changedBy],
+    );
+  },
   WorkstationAccountSharingSet: async (tx, e) => {
     const p = (e.event as EventOf<'WorkstationAccountSharingSet'>).payload;
     await exec(tx, 'UPDATE workstations SET share_accounts=$2 WHERE id=$1', [p.workstationId, p.allow]);

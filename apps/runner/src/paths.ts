@@ -43,6 +43,8 @@ export interface RunnerPaths {
   packs: string;
   /** Inbound relay: events handed to the `generic` handler (`relay/inbox/<integrationId>/`). Denied to agent sandboxes like the rest of the data dir. */
   relay: string;
+  /** Build stamps of card worktrees built for E2E (`worktree-builds/<hash>.json`); runner-written, denied to agents. */
+  worktreeBuilds: string;
   agentDir(agentId: string): string;
   /**
    * Default worktree location. Project keys are only unique per organization, so the project id (first 8 hex
@@ -76,6 +78,7 @@ export function runnerPaths(root: string): RunnerPaths {
     graphCache: join(root, 'graph-cache'),
     packs: join(root, 'packs'),
     relay: join(root, 'relay'),
+    worktreeBuilds: join(root, 'worktree-builds'),
     agentDir: (agentId) => join(root, 'agents', agentId),
     worktreePath: (projectKey, cardRef, projectId) =>
       join(root, 'worktrees', projectId ? `${projectKey}-${projectId.slice(0, 8)}` : projectKey, cardRef),

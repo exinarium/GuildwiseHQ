@@ -11,8 +11,11 @@ anyone: when a check fails, step 10 says whom to ask for what.
 1. **Toolchains.** `node-nvm 22.23.4`, `pnpm-12.8.1`, `gwp-core-caa6a44` (cached dependencies),
    `gwp98-hosted-app` (the hosted build). Do not run `pnpm install`.
 2. **Copy the cached dependencies** (instead of installing): `bash e2e/scripts/copy-cached-deps.sh`. It refuses when the
-   cache's `pnpm-lock.yaml` differs from this worktree's and says so. Then build once:
-   `env pnpm_config_verify_deps_before_run=false pnpm build`.
+   cache's `pnpm-lock.yaml` differs from this worktree's and says so. The build needs no hand step: before your shift
+   the runner builds the worktree (`apps/runner/dist`, `apps/server/dist`, `apps/web/dist`) from the card's current
+   commit and rebuilds it when a source outside `e2e/` and `docs/` changed. The progress shows `Built the worktree for
+   E2E at <commit>` or `Build up to date at <commit>`; a failed build returns the card to the queue as a preparation
+   problem, not as a test failure.
 3. **Environment.** In a tester shift the runner already sets `AOM_E2E_DIR`, `AOM_AGENT_TMP_ROOT` and
    `PLAYWRIGHT_HTML_OUTPUT_DIR`; do not override them. Add `AOM_E2E_RESULTS="$TMPDIR/e2e-results"`. The runner
    **Browser.** On a platform whose Chromium download is pinned in the runner (`PLAYWRIGHT_CHROMIUM` in

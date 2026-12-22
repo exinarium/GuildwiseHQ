@@ -18,10 +18,14 @@ interface ToastItem {
   message: string;
   action?: { label: string; onClick: () => void } | undefined;
 }
+/** `durationMs`: how long the toast stays (default 5000; an Undo that needs longer asks for it). */
+interface ToastOptions {
+  durationMs?: number;
+}
 interface ToastApi {
-  success: (message: string, action?: ToastItem['action']) => void;
+  success: (message: string, action?: ToastItem['action'], opts?: ToastOptions) => void;
   error: (message: string) => void;
-  info: (message: string, action?: ToastItem['action']) => void;
+  info: (message: string, action?: ToastItem['action'], opts?: ToastOptions) => void;
 }
 
 const Ctx = createContext<ToastApi | null>(null);
@@ -46,13 +50,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const push = useCallback(
-    (tone: ToastTone, message: string, action?: ToastItem['action']) => {
+    (tone: ToastTone, message: string, action?: ToastItem['action'], opts?: ToastOptions) => {
       const id = ++seq.current;
       setItems((cur) => [...cur.slice(-2), { id, tone, message, action }]);
       if (tone !== 'error')
         timers.current.set(
           id,
-          setTimeout(() => dismiss(id), 5000),
+          setTimeout(() => dismiss(id), opts?.durationMs ?? 5000),
         );
     },
     [dismiss],
@@ -69,9 +73,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<ToastApi>(
     () => ({
-      success: (m, a) => push('success', m, a),
+      success: (m, a, o) => push('success', m, a, o),
       error: (m) => push('error', m),
-      info: (m, a) => push('info', m, a),
+      info: (m, a, o) => push('info', m, a, o),
     }),
     [push],
   );

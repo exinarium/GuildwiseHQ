@@ -740,6 +740,17 @@ export async function workstationDtos(
       )
     ).map((r) => [r.id as string, Number(r.n)]),
   );
+  const endpointSettings = await rows<{
+    workstation_id: string;
+    endpoint: string;
+    max_shifts: number;
+    context_tokens: number | null;
+  }>(
+    ctx.pool,
+    `SELECT workstation_id, endpoint, max_shifts, context_tokens FROM workstation_endpoint_settings
+      WHERE workstation_id = ANY($1::uuid[]) ORDER BY endpoint`,
+    [list.map((x) => x.id)],
+  );
   const repos = await rows(
     ctx.pool,
     `SELECT workstation_id, project_repo_id, local_path, reported_at FROM workstation_repos WHERE workstation_id = ANY($1::uuid[])`,
@@ -863,6 +874,13 @@ export async function workstationDtos(
     ),
     runnerPin: pins.get(w.id) ?? null,
     platformPauses: paused.get(w.id) ?? 0,
+    localEndpointSettings: endpointSettings
+      .filter((s) => s.workstation_id === w.id)
+      .map((s) => ({
+        endpoint: s.endpoint,
+        maxShifts: Number(s.max_shifts),
+        contextTokens: s.context_tokens == null ? null : Number(s.context_tokens),
+      })),
     status: w.status,
     connected: w.connected && w.status === 'active',
     lastSeenAt: iso(w.last_seen_at),
