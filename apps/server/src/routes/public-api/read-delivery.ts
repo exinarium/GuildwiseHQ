@@ -2,6 +2,7 @@ import {
   ciFilePath,
   opOf,
   type PublicCiRun,
+  type PublicCiStatus,
   type PublicDeployRun,
   type PublicEnvironment,
   pageLimit,
@@ -28,35 +29,39 @@ export function readDeliveryRoutes(ctx: Ctx) {
   return async (fastify: FastifyInstance) => {
     const app = typed(fastify);
 
-    app.get('/api/v1/projects/:projectId/ci', { schema: { params: ProjectParams } }, async (req, reply) => {
-      const key = await authenticateOrgKey(ctx, req, reply, opOf('ci.status'));
-      await projectSubject(ctx, key, req.params.projectId);
-      const repos = await rows(
-        ctx.pool,
-        `SELECT id, name FROM project_repos WHERE project_id=$1 AND removed_at IS NULL ORDER BY name`,
-        [req.params.projectId],
-      );
-      const latest = await latestCiRunsByPath(ctx.pool, req.params.projectId);
-      const envs = await environmentsStatus(ctx, await operatorOf(ctx, key), req.params.projectId);
-      return {
-        repos: repos.map((r) => {
-          const run = latest.get(ciFilePath(r.name));
-          return {
-            repoId: r.id as string,
-            name: r.name as string,
-            latest: run
-              ? {
-                  runId: run.id as string,
-                  commit: run.commit as string,
-                  status: run.status as string,
-                  finishedAt: iso(run.finished_at),
-                }
-              : null,
-          };
-        }),
-        environments: envs.environments.map((e) => ({ env: e.env, ciStatus: e.ci?.state ?? null })),
-      };
-    });
+    app.get(
+      '/api/v1/projects/:projectId/ci',
+      { schema: { params: ProjectParams } },
+      async (req, reply): Promise<PublicCiStatus> => {
+        const key = await authenticateOrgKey(ctx, req, reply, opOf('ci.status'));
+        await projectSubject(ctx, key, req.params.projectId);
+        const repos = await rows(
+          ctx.pool,
+          `SELECT id, name FROM project_repos WHERE project_id=$1 AND removed_at IS NULL ORDER BY name`,
+          [req.params.projectId],
+        );
+        const latest = await latestCiRunsByPath(ctx.pool, req.params.projectId);
+        const envs = await environmentsStatus(ctx, await operatorOf(ctx, key), req.params.projectId);
+        return {
+          repos: repos.map((r) => {
+            const run = latest.get(ciFilePath(r.name));
+            return {
+              repoId: r.id as string,
+              name: r.name as string,
+              latest: run
+                ? {
+                    runId: run.id as string,
+                    commit: run.commit as string,
+                    status: run.status as string,
+                    finishedAt: iso(run.finished_at),
+                  }
+                : null,
+            };
+          }),
+          environments: envs.environments.map((e) => ({ env: e.env, ciStatus: e.ci?.state ?? null })),
+        };
+      },
+    );
 
     app.get(
       '/api/v1/projects/:projectId/ci/runs',
@@ -142,7 +147,7 @@ export function readDeliveryRoutes(ctx: Ctx) {
             return {
               id: r.id,
               env: r.env,
-              production: !!row.production,
+              production: row.target_production === true,
               commit: r.commit,
               status: r.status,
               waitingFor: r.waitingFor,

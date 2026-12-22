@@ -1335,7 +1335,9 @@ export async function listDeployRuns(
 ): Promise<Row[]> {
   return rows(
     db,
-    `SELECT r.*, p.key AS project_key, p.name AS project_name FROM deploy_runs r JOIN projects p ON p.id = r.project_id
+    `SELECT r.*, p.key AS project_key, p.name AS project_name, t.production AS target_production
+       FROM deploy_runs r JOIN projects p ON p.id = r.project_id
+       LEFT JOIN deploy_targets t ON t.id = r.target_id
       WHERE r.org_id=$1 AND ($2::uuid IS NULL OR r.project_id=$2) AND ($3::text[] IS NULL OR r.status = ANY($3))
         AND ($5::text IS NULL OR r.env = $5)
         AND ($6::uuid IS NULL OR (r.created_at, r.id) < (SELECT x.created_at, x.id FROM deploy_runs x WHERE x.id=$6 AND x.org_id=$1))

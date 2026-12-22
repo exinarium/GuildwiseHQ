@@ -115,6 +115,18 @@ export interface PublicDeskItem {
   keyRefusal: string | null;
 }
 
+/** One decided Desk item in `GET /desk/history`: what was decided and when (the web history's entry, without people). */
+export interface PublicDeskHistoryEntry {
+  id: string;
+  kind: string;
+  subkind: string | null;
+  title: string;
+  projectKey: string | null;
+  cardRef: string | null;
+  decision: string;
+  decidedAt: string;
+}
+
 export interface PublicBacklogItem {
   id: string;
   title: string;

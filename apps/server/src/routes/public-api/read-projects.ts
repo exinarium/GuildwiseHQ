@@ -1,4 +1,4 @@
-import { opOf, pageLimit } from '@aom/shared';
+import { opOf, type PublicProject, pageLimit } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticateOrgKey } from '../../commands/org-keys.ts';
@@ -55,24 +55,28 @@ export function readProjectRoutes(ctx: Ctx) {
       return { data: page.data.map((x) => x.summary), nextCursor: page.nextCursor };
     });
 
-    app.get('/api/v1/projects/:projectId', { schema: { params: ProjectParams } }, async (req, reply) => {
-      const key = await authenticateOrgKey(ctx, req, reply, opOf('projects.get'));
-      await projectSubject(ctx, key, req.params.projectId);
-      const detail = await getProjectDetail(ctx, key.operatorUserId, req.params.projectId);
-      const board = await getBoard(ctx, key.operatorUserId, req.params.projectId);
-      const phases = await rows(
-        ctx.pool,
-        `SELECT id, ref, name, status FROM phases WHERE project_id=$1 ORDER BY created_at, id`,
-        [req.params.projectId],
-      );
-      return {
-        ...toProjectSummary(
-          detail.project,
-          detail.repos.filter((r) => !r.removedAt),
-        ),
-        phases: phases.map((p) => ({ id: p.id, ref: p.ref, name: p.name, status: p.status })),
-        board: { stages: board.columns.map((c) => c.name) },
-      };
-    });
+    app.get(
+      '/api/v1/projects/:projectId',
+      { schema: { params: ProjectParams } },
+      async (req, reply): Promise<PublicProject> => {
+        const key = await authenticateOrgKey(ctx, req, reply, opOf('projects.get'));
+        await projectSubject(ctx, key, req.params.projectId);
+        const detail = await getProjectDetail(ctx, key.operatorUserId, req.params.projectId);
+        const board = await getBoard(ctx, key.operatorUserId, req.params.projectId);
+        const phases = await rows(
+          ctx.pool,
+          `SELECT id, ref, name, status FROM phases WHERE project_id=$1 ORDER BY created_at, id`,
+          [req.params.projectId],
+        );
+        return {
+          ...toProjectSummary(
+            detail.project,
+            detail.repos.filter((r) => !r.removedAt),
+          ),
+          phases: phases.map((p) => ({ id: p.id, ref: p.ref, name: p.name, status: p.status })),
+          board: { stages: board.columns.map((c) => c.name) },
+        };
+      },
+    );
   };
 }

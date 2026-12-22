@@ -389,6 +389,68 @@ describe('public API reads: desk, backlog, delivery, Ada', () => {
     expect((await get(narrow, `/api/v1/desk/${foreign}`)).body.error.code).toBe('desk_item_not_found');
   });
 
+  it('reports a deploy run on a production target as production, one on another target as not', async () => {
+    const orgOfProject = (await q(`SELECT org_id FROM projects WHERE id=$1`, [a.projectId]))[0]
+      ?.org_id as string;
+    const mkTarget = async (name: string, production: boolean): Promise<string> =>
+      (
+        await q(
+          `INSERT INTO deploy_targets (id, org_id, project_id, name, kind, production, created_by, created_at, updated_at)
+           VALUES (gen_random_uuid(), $1, $2, $3, 'local_docker', $4, $1, now(), now()) RETURNING id`,
+          [orgOfProject, a.projectId, name, production],
+        )
+      )[0]?.id as string;
+    const mkRun = async (targetId: string, name: string, env: string): Promise<string> =>
+      (
+        await q(
+          `INSERT INTO deploy_runs (id, org_id, project_id, recipe_id, env, target_id, target_name, hash, trigger, requested_by, status, trial, dry_run,
+             released_by_policy, summary, log_tail, created_at, finished_at, updated_at)
+           VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), $5, $3, $4, 'h', 'request', '{"kind":"owner","id":null}', 'succeeded', false, false,
+             'owner', 'ok', 'SECRET-LOG', now(), now(), now()) RETURNING id`,
+          [orgOfProject, a.projectId, targetId, name, env],
+        )
+      )[0]?.id as string;
+    const prodRun = await mkRun(await mkTarget('prod-t', true), 'prod-t', 'live');
+    const stagingRun = await mkRun(await mkTarget('stage-t', false), 'stage-t', 'staging');
+    const res = await get(all, `/api/v1/projects/${a.projectId}/deploys`);
+    expect(res.status).toBe(200);
+    const byId = new Map(res.body.data.map((r: any) => [r.id, r]));
+    expect((byId.get(prodRun) as any).production).toBe(true);
+    expect((byId.get(stagingRun) as any).production).toBe(false);
+    expect(JSON.stringify(res.body)).not.toContain('SECRET-LOG');
+  });
+
+  it('walks closed Desk items past the first hundred, with no repeat and no gap', async () => {
+    const card = await a.card({ title: 'Closed walk' });
+    await q(
+      `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, status, title, data, answered_at, created_at, updated_at)
+       SELECT gen_random_uuid(), org_id, project_id, id, 'question', 'dismissed', 'Closed ' || g, '{}'::jsonb, now(), now(),
+              timestamp '2026-01-01 00:00:00' + (g / 3) * interval '1 second'
+       FROM cards, generate_series(1, 130) g WHERE id=$1`,
+      [card.id],
+    );
+    const expected = (
+      await q(`SELECT id FROM desk_items WHERE card_id=$1 AND title LIKE 'Closed %'`, [card.id])
+    ).map((r) => r.id as string);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 20; i++) {
+      const r: any = await get(
+        all,
+        `/api/v1/desk?status=closed&limit=50${cursor ? `&cursor=${cursor}` : ''}`,
+      );
+      expect(r.status).toBe(200);
+      seen.push(...r.body.data.map((d: any) => d.id));
+      cursor = r.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    for (const id of expected) expect(seen).toContain(id);
+    expect((await get(all, '/api/v1/desk?status=closed&cursor=garbage')).body.error.code).toBe(
+      'invalid_cursor',
+    );
+  });
+
   it('walks CI runs with equal timestamps exactly once and never shows logs, commands or secrets', async () => {
     const at = new Date('2026-01-01T00:00:00Z');
     const jobs = [
