@@ -141,10 +141,10 @@ describe('what the server knows about codex', () => {
     expect(defaultModelFor('synthesis', ['codex'])).toEqual({ runtime: 'codex', model: 'gpt-6-astra' });
   });
 
-  it('never lets the CEO chat run on codex', () => {
+  it('lets the CEO chat run on codex (GWP-444: the runner refuses Codex in its own sandbox, naming the guarantee)', () => {
     const agent = { id: 'a', runtime: 'claude-code', model: 'sonnet', effort: 'medium' };
     const chat = { model: 'sonnet', effort: 'medium' };
-    expect(resolveTurnModel(agent, {}, chat, { runtime: 'codex', model: 'gpt-6.1-sol' })).toBeNull();
+    expect(resolveTurnModel(agent, {}, chat, { runtime: 'codex', model: 'gpt-6.1-sol' })?.source).toBe('message');
     expect(resolveTurnModel(agent, {}, chat, { runtime: 'claude-code', model: 'opus' })?.source).toBe(
       'message',
     );
