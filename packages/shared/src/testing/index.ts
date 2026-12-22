@@ -25,6 +25,8 @@ export const FLAKY_WINDOW_DAYS = 7;
 
 /** Desk `subkind` values M4 introduces. */
 export const DESK_SUBKIND = {
+  /** Ada's backlog triage left items for the owner: do what she suggests, or keep them open (a question). */
+  backlogTriage: 'backlog_triage',
   largeMerge: 'large_merge',
   /** Finalize would skip a required requirement: the owner decides to finish anyway or keep the card open. */
   requirementGap: 'requirement_gap',

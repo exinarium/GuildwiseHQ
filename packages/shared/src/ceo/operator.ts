@@ -1,3 +1,5 @@
+import type { TriageReportEntry } from '../backlog/triage.ts';
+import { renderTriageLines } from '../backlog/triage.ts';
 import type { InvolvementKind, InvolvementLevel, SwitchValue } from './involvement-schema.ts';
 import type { OwnerReservedKey } from './policy.ts';
 
@@ -67,8 +69,8 @@ export interface OperatorGateInput {
 export function operatorGate(i: OperatorGateInput): OperatorVerdict {
   if (i.hardNever) return { do: 'desk', why: 'this is always yours' };
   if (i.reservedKey && !i.reservedDelegated) return { do: 'desk', why: 'this is reserved for you' };
-  if (i.kind === 'release_backlog')
-    return { do: 'report', why: 'the backlog needs triage; Ada does not triage it yet' };
+  // The triage gates each item itself (also at Hands-on, where it only suggests).
+  if (i.kind === 'release_backlog') return { do: 'act' };
   if (i.level === 'hands_on') return { do: 'report', why: 'you are at Hands-on: Ada waits for you' };
   if (i.switchKind && i.switchOf(i.switchKind) === 'owner')
     return { do: 'desk', why: 'your setting for this is Ask me' };
@@ -85,7 +87,7 @@ export function operatorGate(i: OperatorGateInput): OperatorVerdict {
 
 // ------------------------------------------------------------------------------------------------ the report
 
-export type OperatorOutcome = 'acted' | 'woke_ada' | 'left_for_owner' | 'reported' | 'failed';
+export type OperatorOutcome = 'acted' | 'woke_ada' | 'left_for_owner' | 'reported' | 'failed' | 'in_progress';
 
 export interface OperatorEntry {
   key: string;
@@ -97,6 +99,8 @@ export interface OperatorEntry {
   link?: { kind: 'card' | 'devops' | 'desk' | 'ci'; id: string; label: string } | undefined;
   why?: string | undefined;
   actionId?: string | undefined;
+  /** The triage verdicts of a `release_backlog` run, printed as child lines. */
+  triage?: TriageReportEntry[] | undefined;
 }
 
 export const OPERATOR_EMPTY_TEXT = 'Nothing needed me since the last report.';
@@ -107,12 +111,22 @@ export function operatorLine(e: OperatorEntry): string {
   const why = e.why ? ` Why: ${e.why}` : '';
   if (e.outcome === 'left_for_owner') return `Left for you: ${e.saw}.${why}`;
   if (e.outcome === 'reported') return `Saw: ${e.saw}. ${e.did}${why}`;
+  if (e.outcome === 'in_progress') return `Saw: ${e.saw}. Doing: ${e.did}${ref}.${why}`;
   if (e.outcome === 'failed') return `Saw: ${e.saw}. Tried: ${e.did}${ref}.${why}`;
   return `Saw: ${e.saw}. Did: ${e.did}${ref}.${why}`;
 }
 
 /** The "What I did" section as markdown. Always present, so the owner learns where to look. */
 export function renderOperatorSection(entries: readonly OperatorEntry[]): string {
-  const body = entries.length ? entries.map((e) => `- ${operatorLine(e)}`).join('\n') : OPERATOR_EMPTY_TEXT;
+  const body = entries.length
+    ? entries
+        .map((e) =>
+          [
+            `- ${operatorLine(e)}`,
+            ...renderTriageLines(e.triage ?? []).map((l) => `  - ${l.trimStart()}`),
+          ].join('\n'),
+        )
+        .join('\n')
+    : OPERATOR_EMPTY_TEXT;
   return `## What I did\n${body}`;
 }
