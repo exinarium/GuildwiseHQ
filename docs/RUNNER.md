@@ -1021,6 +1021,10 @@ Where to switch it:
 
 Each switch that changes the value writes one line to the approvals audit log beside the policy. The runner forwards it to the workstation's DevOps log and, when the computer serves that organization, to the organization's DevOps log, only to a server that announces `maintenance:1`. No secret is ever written to these lines.
 
+**Review benchmark with the main sign-in.** With the permission on, a DevOps shift of that organization can run `aom maintenance benchmark --model <id> [--samples 1 --cases edge-01]`. The runner fetches the repository itself and runs only a commit on the working branch (merged code; a fix on a card branch is merged first, or the owner runs it in their own session). It makes a worktree of that commit in `<data dir>/maintenance/benchmark/by-commit/`, installs its dependencies offline, and starts the real `review-benchmark run` as the runner user with an environment built from nothing (no `CI`, no token). The harness reads the main sign-in itself; the shift never sees it. The output folder (`<data dir>/maintenance/benchmark/<run id>/out`) goes on the card at the start; before anything leaves it, every file is scanned for the sign-in and a file that holds it is replaced by a `.withheld.txt` note. After the scan the runner copies the output (report, result, run log, samples, staged files) into the shift's request folder as `benchmark-<run id>/` and names the copy in the end note on the card; when that folder is gone, the end note says the output stays in the data dir. The worktree is reused only after its install finished; a failed install removes it. One run at a time; switching the permission off stops a running benchmark within two seconds. `aom maintenance benchmark-status <run id>` shows how it goes.
+
+**Putting back a tool folder.** With the permission on, the runner records the state of each tool folder an approved DevOps run outside the box can write, before the run starts: its tree hash in `restore-points.json` (sealed, in the policy folder) and a copy of its content in `<data dir>/maintenance/restore/`. A folder larger than 2 GiB (runner config `maintenanceRestoreMaxBytes`) gets no copy and cannot be put back. A record whose folder did not change by the end of the run is dropped. `aom maintenance restore-points` lists the rest; `aom maintenance restore --folder <path>` puts the folder back to the recorded hash, checks it and rolls back on a mismatch. The replaced content is kept in `<data dir>/maintenance/restore/replaced/`, never deleted. A restore never pins, downloads or installs anything. Every benchmark run and every restore is written to the workstation's and the organization's DevOps log.
+
 ### Installer flags
 
 | Flag | Meaning |
@@ -1873,12 +1877,12 @@ codex exec --json --skip-git-repo-check --strict-config --color never --cd <work
 | Chat shell limited to `aom` | `Bash(aom:*)` | **not limited**: the chat shell is any command, in a read-only, network-less, allow-listed sandbox |
 | Web | `WebFetch`/`WebSearch` per role | Codex's hosted web search only, for roles with `web`; the shell has no network |
 | MCP servers (plugins, Jira intake) | granted per role | **none** |
-| Per-role path scopes (tester, writer) | `Edit(...)` globs | not expressible: those roles are refused |
+| Per-role path scopes (writer, architect) | `Edit(...)` globs | native profile: refused (not proven); harness sandbox: the runner's write scope (see "Path-limited edit") |
 | Browser roles (Unix sockets) | opt-in | refused |
 | DevOps guard, DevOps/CEO profiles | yes | refused |
 | Token cost | priced from `DEFAULT_MODEL_PRICES` | **cost unknown** |
 
-**Restrictions chosen (nothing is weakened; where parity is not possible the role stays on Claude Code).** The runner refuses to start (`codex_role_refused: ...`) and the server refuses to hire or move an agent onto the runtime (`runtime_not_for_role`, from `codexRoleProblem` in shared) for: the DevOps engineer and the CEO (their own guard and full-power profiles); roles with no `shell` tool where Codex runs in its own macOS sandbox (it always has a shell there; in the runner's harness sandbox they run, Q68); roles with `browser` (the tester); roles that may edit only some paths (`writableGlobs`, the writer and the architect); the DevOps guard and read-only scans; the BA intake chat (needs the Jira MCP tool). The CEO chat never offers Codex models. The runtime is also refused whenever its sandbox self-test fails or nobody is signed in. What remains: the builder, the reviewer, the planner, the pre-reviewer, the BA's tasks and chats, and custom roles with a shell and no path or browser needs.
+**Restrictions chosen (nothing is weakened; where parity is not possible the role stays on Claude Code).** The runner refuses to start (`codex_role_refused: ...`) and the server refuses to hire or move an agent onto the runtime (`runtime_not_for_role`, from `codexRoleProblem` in shared) for: the DevOps engineer and the CEO (their own guard and full-power profiles); roles with no `shell` tool where Codex runs in its own macOS sandbox (it always has a shell there; in the runner's harness sandbox they run, Q68); roles with `browser` (the tester); roles that may edit only some paths (`writableGlobs`, the writer and the architect) when Codex runs in its own profile (in the runner's harness sandbox they run, see "Path-limited edit"); the DevOps guard and read-only scans; the BA intake chat (needs the Jira MCP tool). The CEO chat never offers Codex models. The runtime is also refused whenever its sandbox self-test fails or nobody is signed in. What remains: the builder, the reviewer, the planner, the pre-reviewer, the BA's tasks and chats, and custom roles with a shell and no path or browser needs.
 
 **Usage and cost.** `turn.completed.usage` (`input_tokens` includes the cached part; `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens` is part of the output) becomes `Usage` with `inputTokens` the non-cached part and `model` `codex:<model>`. `CODEX_MODEL_PRICES` in shared is empty: a Codex turn is costed 0 and flagged `isCostUnknown` ("Cost unknown for N turns" in Discovery and the Boardroom), never priced like a Claude model. Card shifts show 0 for it (the shift ledger has no unknown flag yet).
 
@@ -1893,7 +1897,7 @@ On Linux and WSL2 the Codex runtime now runs inside the runner's own sandbox, th
 - **How it is started.** Inside the box Codex runs with `sandbox_mode = "danger-full-access"` (the box is the confinement; a second sandbox cannot nest) and `openai_base_url` pointing at the proxy's `/openai` route, which injects the API key. A ChatGPT login (`authMode: "login"`) goes to `chatgpt.com`, `auth.openai.com` and `api.openai.com` through the proxy's allow-list instead. In login mode `forced_login_method` is not set (it would break an API-key login stored in `auth.json`).
 - **Shell shim.** Codex starts `/bin/bash` by absolute path, so the box's bash is replaced by the runner's shell shim, which hides the login files from the agent's commands (`shellOverride`; the CLI itself starts through `REAL_SHELL_IN_BOX`). The agent's own Codex home with `auth.json` is therefore not readable by the commands it runs, as in the native profile.
 - **Network for the agent's commands.** Now through the proxy: `npm install`, `git fetch` and package registries work for hosts on the allow-list (a Codex agent no longer has "no network"); there is still no push (no credentials in the box, `config` and `hooks` read-only).
-- **Roles (Q68, 0.1.56).** `runtimeRoleProblem` still refuses the DevOps engineer and the CEO (their own guard and full-power profiles), roles with `browser` (Unix sockets are not opened), and roles that may write only some paths (`writableGlobs`). Roles with no `shell` tool (the read-only analyst, researcher, checker, scout and curator) now run on Codex **in the harness sandbox**, because the box's shell is limited to `aom` (see "Codex without a shell" below); Codex's own macOS profile always has a full shell, so there they stay on Claude Code (`runtimeRoleProblem(..., { harness: false })`, the runner passes where it runs; the server does not know and lets the role through). The hire dialog and the runner agree (`codex_role_refused`).
+- **Roles (Q68, 0.1.56).** `runtimeRoleProblem` still refuses the DevOps engineer and the CEO (their own guard and full-power profiles), roles with `browser` (Unix sockets are not opened), and roles that may write only some paths (`writableGlobs`) outside the harness sandbox (inside it they run with the runner's write scope, see "Path-limited edit"). Roles with no `shell` tool (the read-only analyst, researcher, checker, scout and curator) now run on Codex **in the harness sandbox**, because the box's shell is limited to `aom` (see "Codex without a shell" below); Codex's own macOS profile always has a full shell, so there they stay on Claude Code (`runtimeRoleProblem(..., { harness: false })`, the runner passes where it runs; the server does not know and lets the role through). The hire dialog and the runner agree (`codex_role_refused`).
 - **Codex without a shell (Q68).** A role without the `shell` tool, and every chat, gets `aomOnlyShell` in its `HarnessLaunch`: the shim that is the box's `bash` (and `sh` where it links to bash) first checks the command. It runs only `aom` and its arguments, written as plain words or in quotes without expansion: no `;`, `&&`, `||`, `|`, `&`, redirection, `$`, backtick, subshell, glob, brace, `~`, comment or newline, no `$`, backtick, backslash or `!` inside double quotes, and not `aom-env`, `/usr/bin/aom`, `env aom` or `cd . && aom`. Any other way of starting the shell (`bash` with no command, an option such as `-x` or `--rcfile`, extra arguments, a script outside the runner's own `bin` folder) is refused with exit status 126 and the message "this agent may run only the aom command in the shell". The runner's own scripts still start (`#!/usr/bin/env bash` helpers, from a read-only folder named `bin`). This is the box's doing, not Codex's: its own rules cannot be trusted to hold (`aomOnlyShell` in `RUNTIME_GUARANTEES` is true for Codex only with `aomOnlyShellNeedsHarness`). Proved by `aom-only-shell.test.ts` in the real bubblewrap box (a Codex-style `/bin/bash -lc`, `/usr/bin/bash`, `/usr/bin/env bash`; a role with a shell keeps a full one).
 
 Parity changes in harness mode (rows not listed are as in the table above):
@@ -1921,7 +1925,7 @@ The same adapter, harness and sandbox as Claude Code on a subscription; only the
 | --- | --- | --- |
 | Amazon Bedrock | region; a Bedrock API key (bearer token) or access key id, secret and optional session token | `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION`, `AWS_BEARER_TOKEN_BEDROCK` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` |
 | Google Vertex AI | project id, region, service-account JSON | `CLAUDE_CODE_USE_VERTEX=1`, `ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS` (the JSON is written 0600 in the runner's secrets folder for that session, which no agent shell can see, under a random name, and removed when the session ends or fails to start; the runner also removes any `vertex-*.json` left in that folder when it starts) |
-| Anthropic-compatible gateway | base URL, token or API key | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` |
+| Anthropic-compatible gateway | base URL, token or API key (optional) | `ANTHROPIC_BASE_URL` (a trailing `/v1` is removed, on save and on use: Claude Code adds `/v1/messages` itself), `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`; with no token saved, `ANTHROPIC_AUTH_TOKEN=no-token` (a placeholder, never stored or reported, so Claude Code does not ask for a login); `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` |
 
 All three also set `ANTHROPIC_MODEL` and the `ANTHROPIC_DEFAULT_OPUS_MODEL`/`SONNET`/`HAIKU` pins to the chosen id (so Claude Code's own small-model calls do not name a model the backend lacks) and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`. The subscription login of the workstation is not used for such a run. Variable names are Claude Code's documented settings (code.claude.com, Amazon Bedrock, Vertex AI and LLM gateway pages), checked against the real `claude` binary talking to a fake gateway (`apps/runner/test/claude-backend-real.test.ts`, opt-in); Bedrock and Vertex themselves were **not** called (no cloud account), only their environment contract was checked.
 
@@ -1975,7 +1979,7 @@ Gemini CLI and opencode have no OS sandbox of their own that holds under Linux, 
 | Git: commit yes, push no | yes | yes | yes (no credentials, no network to git hosts) |
 | Denied shell patterns | permission rules | execpolicy | Gemini admin policy / opencode permission table (best effort, the structure holds) |
 | Shell limited to `aom` (roles without a shell) | `Bash(aom:*)` | harness sandbox: **yes** (the box's bash is the aom-only shim); macOS profile: not possible | **yes** |
-| Per-role path scopes (tester, writer, architect) | `Edit` globs | no | no |
+| Per-role path scopes (writer, architect) | `Edit` globs | harness sandbox: runner write scope; macOS profile: no | runner write scope |
 | Browser roles | opt-in | no | no |
 | DevOps guard, DevOps and CEO | yes | no | no |
 | MCP servers | per role | none | none |
@@ -1990,10 +1994,64 @@ Gaps, said plainly: the Gemini login files must exist inside the box for the CLI
 | Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes |
 | Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes in the harness sandbox (Linux, WSL2: shell limited to `aom` by the box); no on macOS | yes (shell restricted to `aom`) | yes (same) |
 | Tester (browser) | yes | no | no | no |
-| Writer, architect (path-limited edit) | yes | no | no | no |
+| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2; direct, gateway incl. local models, Bedrock, Vertex); no on macOS | yes in the harness sandbox (Linux, WSL2); no on macOS | yes (Linux, WSL2) | yes (Linux, WSL2) |
 | DevOps, CEO | yes on subscription; **no** on Bedrock, Vertex or a gateway | no | no | no |
 
 **Verified against real binaries and what was only faked.** gemini 0.65.0 and opencode 1.19.4 were installed and run in the real sandbox against fake local model APIs (`gemini-real.test.ts`, `opencode-real.test.ts`, opt-in with `AOM_GEMINI_REAL_BIN` / `AOM_OPENCODE_REAL_BIN`): argv, event format, policy enforcement (denied commands, hidden login files, no network except the proxy, key not visible), session resume. Real Google and provider accounts, real quota messages and the Google login flow were **not** exercised (a faked login file and a faked API only); Bedrock and Vertex were not called.
+
+### Path-limited edit (runner-enforced write scope)
+
+A role that may edit only some paths (`writableGlobs`: the architect, the writer, a custom role; `isPathLimitedEdit` in shared)
+is confined by the runner's own sandbox, not by the runtime's features: the whole working folder is bound **read-only** and
+only the write scope is bound writable after it (`apps/runner/src/sandbox/write-scope.ts`, `HarnessSandboxInput.writeScope`).
+
+- **The scope.** `X/**` (or `X/**/*`) with a literal `X` is a folder: created on the host before the launch (every bind target
+  must exist) and bound writable. A literal file path is that file when it exists. Any other glob (`**/*.md`, `*.md`) gives the
+  **existing** files it matches (`git ls-files --cached --others --exclude-standard`; ignored files never), bound one by one. So a
+  new Markdown file can be created only inside an allowed folder: stricter than the globs, never wider. Conflicted files of a
+  merge waiting at shift start join the scope. Never in it: a symlink, a path whose real path leaves the worktree, `.git` and
+  the git pointers the runner protects. More than 2000 files is a refusal. The globs are the guard's own
+  (`effectiveWritableGlobs`: the role's globs plus the architect's investigation folder and report path), passed by the
+  supervisor in `ShiftStartInput.writeScopeGlobs`.
+- **What fails.** A write outside the scope fails with EROFS; a write through a symlink lands on its real path and fails the
+  same way; `ln` and `mv` from an allowed folder to a read-only one fail (EXDEV); deleting or renaming over a single bound file
+  fails (EBUSY), so a tool that saves by writing a temp file and renaming it works only inside an allowed folder. That
+  failure is closed (the edit is refused, nothing outside the scope changes). In-place writes work on bound files. The edit
+  tools are expected to write in place (Claude Code's Edit/Write, Gemini CLI's `write_file`/`replace`, opencode's edit and
+  write tools, Codex's `apply_patch`): this was not run against a single-file bind for each CLI in this change, so an
+  existing Markdown file outside an allowed folder may turn out not editable on a CLI that saves by rename; the end-to-end
+  run on a workstation with bubblewrap confirms it. With `mayCommit` the git admin folder, `objects`, `refs` and `logs` are
+  writable as for a builder; `config`, `hooks` and the pointers stay read-only.
+- **Which enforcement** (`pathLimitedEnforcement`, `apps/runner/src/sandbox/path-limited.ts`, table pinned by
+  `apps/runner/test/path-limited-edit.test.ts`): Linux/WSL2 with a passing sandbox probe: the runner's box. Any other platform,
+  a failing probe, or Codex in its own profile (`sandbox: 'native'`, macOS): **refused**, never started unconfined, with
+  `path-limited edit cannot be enforced on this workstation: <reason>` (the reason never names the vendor). The CLIs' own
+  sandboxes (Codex's profile, Gemini's) are not counted as equivalent: no test proves them. The runner's sandbox mode setting
+  (`off`) does not apply to these sessions.
+- **Who is path-limited.** An edit role with a **non-empty** `writableGlobs` (not the tester, not a browser role). An edit
+  role with no write path at all (the business roles, `writableGlobs: []`, working in their scratch folder) is not: its
+  sandbox, its permissions and its runtime answers are unchanged (still refused on Codex, Gemini CLI and opencode with the
+  old write-scope message, unchanged on Claude Code on every platform).
+- **Role checks.** `RUNTIME_GUARANTEES[*].pathScopedWrites` is true for Codex, Gemini CLI and opencode, with
+  `pathScopedWritesNeedsHarness` on Codex: the server and the hire pickers offer the architect and the writer on every runtime;
+  the runner decides at session start. Claude Code backends (Bedrock, Vertex, a gateway with any model, local ones included)
+  never refused them.
+- **Second layer.** The end-of-shift guard (`outOfScope`) stays: the OS layer cannot see git's index (`git update-index`).
+- **Claude Code.** On Linux and WSL2 the whole claude process of an architect or writer card shift runs in the runner's box
+  with the write scope (`claude-scoped-box.ts`), Claude Code's own sandbox off (never nested), the Edit glob rules kept as
+  defence in depth. The box gets a Claude config dir of its own, `<agent dir>/config/scoped/<shift>`, fresh at every start
+  (only the transcript of a resumed session is copied in) and removed at the end after its transcripts are copied back to the
+  agent's config dir (regular files only). The agent's shared config dir (other sessions' transcripts and settings, the
+  private login copy a chat of the same agent may hold) is never bound into the box, and nothing from the box's dir is
+  harvested back as a login. The session's own settings folder (settings, MCP config, skill and subagent guard files) is
+  read-only in the box. The login never enters the box: direct Anthropic goes through the model route (`/anthropic`, the
+  credential added outside), a gateway through a `/gateway` route (its token added outside; a workstation's local or LAN
+  endpoint is allowed as the upstream, an organization's must be public https), Bedrock and Vertex by their own hosts with the
+  credential removed from every command claude starts and the Vertex key file hidden from the shell. Inside the box `WebFetch`
+  reaches only the allowed hosts. On macOS the architect and the writer on Claude Code are refused with the guarantee-based
+  message (the runner's sandbox is Linux-only; owner decision on this card).
+- **Merges.** A merge that conflicts in files outside the scope cannot be resolved inside the box (the write fails); the guard
+  still rejects out-of-scope changes at the shift end. Aborting such a merge automatically is a follow-up.
 
 ### Provider keys: workstation and organization
 
@@ -2605,6 +2663,15 @@ same card. Worktrees created by older runner versions under `worktrees/<KEY>/<RE
 the server recorded for the card. They are removed after finalize (`worktree.remove`), when the card ends without a merge, and by the sweep below.
 
 #### A new card worktree is prepared (1.7.0)
+
+**Build for E2E before a Test shift.** Before a tester's card shift in a repository with an E2E suite and a root build
+script (`<pm> run build` of the detected node stack), the runner builds the worktree through the same preparation
+(run-step sandbox, network `none`, as the runner user), with its own limit (`e2eBuildTimeoutMin`, default 15; switch
+`e2eBuild`). The stamp (`<data dir>/worktree-builds/<hash of the worktree path>.json`, in `RUNNER_PRIVATE`) holds the
+commit and hashes of the tracked and changed files outside the project's E2E globs and `docs/`, and of the dependency
+files. Equal hashes: no build (`Build up to date at <commit>`). Changed sources: rebuild; changed dependency files:
+install first. A failed install or build rejects the shift with `worktree_failed` (command, exit code, output tail);
+the stamp is written only after success. Without a run-step sandbox the build is skipped and the shift says so.
 
 When a card shift's `git worktree add` creates the card worktree (not when it reuses one, and never for a resumed shift),
 the runner prepares it after it accepted the shift and before the agent starts: the project's dependency installs from the toolchain table (`pnpm install`, `npm install`, `dotnet restore`,

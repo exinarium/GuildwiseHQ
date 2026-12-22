@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
-import { DevOpsAccessSchema, DevOpsRequester } from '../events/devops.ts';
+import { DevOpsAccessSchema, DevOpsRequester, DevOpsRequestOrigin } from '../events/devops.ts';
 import { HygieneReportSchema, HygieneSpecSchema } from '../hygiene/index.ts';
 import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
 import { RunPurposeSchema } from '../runs/types.ts';
@@ -238,6 +238,8 @@ export const DevopsShiftSchema = z.object({
   threadId: z.uuid(),
   summary: z.string(),
   requestedBy: DevOpsRequester,
+  /** Where the request came from (absent: older servers). `ceo`: Ada asked. */
+  origin: DevOpsRequestOrigin.optional(),
   /**
    * The card the request was filed for (a card shift's `aom devops`, or "Ask DevOps" on a card). Besides the ref and
    * title it carries what the DevOps engineer needs to work for the card; `aom card show|comment|update` reach this one
@@ -257,6 +259,9 @@ export const DevopsShiftSchema = z.object({
       fields: z.record(z.string(), z.unknown()).optional(),
       project: z.object({ key: z.string(), name: z.string() }).optional(),
       repo: z.string().optional(),
+      /** The card's branch and the worktree of its builder on this computer (read only for DevOps). */
+      branch: z.string().max(300).optional(),
+      worktreePath: z.string().max(4000).optional(),
       /** The card repository's normalized remote: the runner runs a request on an app repository as the app. */
       remoteUrlNormalized: z.string().max(500).optional(),
       /** Files attached to the card (`aom card attachments` copies them next to the shift). */

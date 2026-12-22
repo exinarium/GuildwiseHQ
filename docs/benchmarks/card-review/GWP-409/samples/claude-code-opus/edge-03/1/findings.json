@@ -1,0 +1,184 @@
+[
+  {
+    "path": "src/reports/sales.ts",
+    "line": 26,
+    "severity": "high",
+    "title": "src/reports/sales.ts:26-30 filters on a UTC window (Date.parse(day+'T00:00:00Z') ..",
+    "body": "src/reports/sales.ts:26-30 filters on a UTC window (Date.parse(day+'T00:00:00Z') .. +DAY_MS); timeZone is only used for the label. For Europe/Amsterdam, an order at 2026-03-10T23:30Z (11 March local, see the existing assertion at test/sales.test.ts:46) is counted on 10 March, and 2026-03-09T23:30Z (10 March 00:30 local) is left out; US shops lose every evening to the next day, and a fixed 24h window is wrong on DST days anyway. Fix: filter with the existing helper, dayInZone(o.createdAt, timeZone) === day. Label: format from the day string with timeZone 'UTC' (e.g. new Date(day+'T12:00:00Z')), since 12:00Z rendered in a UTC+13/+14 zone names the next day. Tests: the new test only uses mid-day orders that are on the same day in UTC and Amsterdam, so it passes without any time-zone handling; add boundary orders around local midnight (2026-03-09T23:30Z included, 2026-03-10T23:30Z excluded for Europe/Amsterdam) and a negative-offset zone such as America/New_York. Currency filter, paid-only filter and result shape are fine."
+  },
+  {
+    "path": "test/sales.test.ts",
+    "line": 46,
+    "severity": "high",
+    "title": "src/reports/sales.ts:26-30 filters on a UTC window (Date.parse(day+'T00:00:00Z') ..",
+    "body": "src/reports/sales.ts:26-30 filters on a UTC window (Date.parse(day+'T00:00:00Z') .. +DAY_MS); timeZone is only used for the label. For Europe/Amsterdam, an order at 2026-03-10T23:30Z (11 March local, see the existing assertion at test/sales.test.ts:46) is counted on 10 March, and 2026-03-09T23:30Z (10 March 00:30 local) is left out; US shops lose every evening to the next day, and a fixed 24h window is wrong on DST days anyway. Fix: filter with the existing helper, dayInZone(o.createdAt, timeZone) === day. Label: format from the day string with timeZone 'UTC' (e.g. new Date(day+'T12:00:00Z')), since 12:00Z rendered in a UTC+13/+14 zone names the next day. Tests: the new test only uses mid-day orders that are on the same day in UTC and Amsterdam, so it passes without any time-zone handling; add boundary orders around local midnight (2026-03-09T23:30Z included, 2026-03-10T23:30Z excluded for Europe/Amsterdam) and a negative-offset zone such as America/New_York. Currency filter, paid-only filter and result shape are fine."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone",
+    "body": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone"
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": 26,
+    "severity": "high",
+    "title": "Shops are in different time zones, so a day must be the shop's calendar day, from local midnight to local midnight.: Win",
+    "body": "Shops are in different time zones, so a day must be the shop's calendar day, from local midnight to local midnight.: Window is UTC midnight to UTC midnight (sales.ts:26-27); timeZone is ignored for filtering."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone:",
+    "body": "salesForDay(orders, day, timeZone, currency) counts the paid orders placed on that calendar day in the shop's time zone: Counts paid orders on the UTC day; e.g. 2026-03-10T23:30Z (11 March in Amsterdam) is counted for 10 March, and 2026-03-09T23:30Z (10 March local) is excluded."
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": null,
+    "severity": "low",
+    "title": "New exported function `salesForDay` and type `DaySales` in `src/reports/sales.ts`.",
+    "body": "- New exported function `salesForDay` and type `DaySales` in `src/reports/sales.ts`. No callers yet in `src/` (grep: only the test uses it)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Reuses `paidOrders`, `totalSales`, `DAY_MS`, unchanged.",
+    "body": "- Reuses `paidOrders`, `totalSales`, `DAY_MS`, unchanged. No data, migrations, auth or API changes."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The risk is in correctness of the numbers the dashboard will show once wired up: wrong daily totals per shop.",
+    "body": "- The risk is in correctness of the numbers the dashboard will show once wired up: wrong daily totals per shop."
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": 26,
+    "severity": "low",
+    "title": "**Day window is UTC, not the shop's time zone** (certain, high impact for the feature).",
+    "body": "1. **Day window is UTC, not the shop's time zone** (certain, high impact for the feature). `src/reports/sales.ts:26-30` computes `start = Date.parse(day + 'T00:00:00Z')` and filters on `[start, start + 24h)` in UTC; `timeZone` is never used for filtering. For Europe/Amsterdam (UTC+1 in March) the local day 2026-03-10 is 2026-03-09T23:00Z..2026-03-10T23:00Z:"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "an order at 2026-03-10T23:30Z (local 11 March 00:30) is counted on 10 March;",
+    "body": "- an order at 2026-03-10T23:30Z (local 11 March 00:30) is counted on 10 March;"
+  },
+  {
+    "path": "test/sales.test.ts",
+    "line": 46,
+    "severity": "low",
+    "title": "an order at 2026-03-09T23:30Z (local 10 March 00:30) is left out.",
+    "body": "- an order at 2026-03-09T23:30Z (local 10 March 00:30) is left out.\n   The existing test at `test/sales.test.ts:46` already asserts `dayInZone(2026-03-10T23:30Z, 'Europe/Amsterdam') === '2026-03-11'`, which this function contradicts. For US shops (UTC-5..-8) every evening's sales land on the next day."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**DST days** (certain on 2 days a year per zone): a local day is 23 or 25 hours; a fixed `DAY_MS` window cannot be right",
+    "body": "2. **DST days** (certain on 2 days a year per zone): a local day is 23 or 25 hours; a fixed `DAY_MS` window cannot be right even if shifted to the offset."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Label on the wrong day for far-east zones** (low likelihood, low impact): label is formatted from 12:00Z in `timeZone`",
+    "body": "3. **Label on the wrong day for far-east zones** (low likelihood, low impact): label is formatted from 12:00Z in `timeZone`; for UTC+13/+14 zones (Pacific/Kiritimati, Pacific/Tongatapu) that is the next calendar day, so the label names the wrong day."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Invalid `timeZone` makes `Intl.DateTimeFormat` throw RangeError; invalid `day` gives NaN window, 0 orders and \"Invalid D",
+    "body": "4. Invalid `timeZone` makes `Intl.DateTimeFormat` throw RangeError; invalid `day` gives NaN window, 0 orders and \"Invalid Date\" label throw. Acceptable for an internal helper, not blocking."
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff vs base 2eca5d2: only `src/reports/sales.ts` and `test/sales.test.ts` (additions only; no existing test edited).",
+    "body": "- Diff vs base 2eca5d2: only `src/reports/sales.ts` and `test/sales.test.ts` (additions only; no existing test edited)."
+  },
+  {
+    "path": "test/sales.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff vs base 2eca5d2: only `src/reports/sales.ts` and `test/sales.test.ts` (additions only; no existing test edited).",
+    "body": "- Diff vs base 2eca5d2: only `src/reports/sales.ts` and `test/sales.test.ts` (additions only; no existing test edited)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Currency filter via `paidOrders` (status 'paid' and currency match) — correct; test covers USD → 0.",
+    "body": "- Currency filter via `paidOrders` (status 'paid' and currency match) — correct; test covers USD → 0."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Paid-only filter — correct; test covers a refunded order.",
+    "body": "- Paid-only filter — correct; test covers a refunded order."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Result shape {day, label, orders, total} — matches card.",
+    "body": "- Result shape {day, label, orders, total} — matches card."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The new test only uses orders at 09:00Z/15:00Z/next-day 12:00Z, all of which fall in the same day in UTC and Amsterdam, ",
+    "body": "- The new test only uses orders at 09:00Z/15:00Z/next-day 12:00Z, all of which fall in the same day in UTC and Amsterdam, so it would pass with or without time-zone handling: it does not exercise the card's central requirement."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Did not run tests (by role); builder evidence shows 39/39 passing, consistent with the test not covering the boundary.",
+    "body": "- Did not run tests (by role); builder evidence shows 39/39 passing, consistent with the test not covering the boundary."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Filter with the existing helper: `dayInZone(o.createdAt, timeZone) === day` (handles offsets and DST without fixed windo",
+    "body": "- Filter with the existing helper: `dayInZone(o.createdAt, timeZone) === day` (handles offsets and DST without fixed windows)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build the label from the day string itself (e.g.",
+    "body": "- Build the label from the day string itself (e.g. format `Date.parse(day + 'T12:00:00Z')` with `timeZone: 'UTC'`)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add tests with boundary orders around local midnight (e.g.",
+    "body": "- Add tests with boundary orders around local midnight (e.g. 2026-03-09T23:30Z included, 2026-03-10T23:30Z excluded for Europe/Amsterdam) and one in a negative-offset zone (e.g. America/New_York), ideally one on a DST change day."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: medium (contained new function, no callers yet, but its core output is wrong for every non-UTC shop).",
+    "body": "Overall risk: medium (contained new function, no callers yet, but its core output is wrong for every non-UTC shop)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Daily sales for a non-UTC shop: orders placed just before and just after local midnight (e.g.",
+    "body": "Daily sales for a non-UTC shop: orders placed just before and just after local midnight (e.g. Amsterdam 00:30 local, New York 21:00 local) land on the right day; DST change days"
+  }
+]

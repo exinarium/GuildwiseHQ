@@ -1,0 +1,46 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The implementation (src/orders/cart.ts:34-36) is correct, but the test does not cover the main criterion. In test/cart.test.ts:28-34 both addLine calls use MUG-01, and addLine merges the same SKU, so the cart only ever has one line. An implementation that returns lines[0]?.quantity ?? 0 would pass. Please add a case with at least two distinct lines, for example a hand-built cart { currency: 'EUR', lines: [{ sku: 'A', quantity: 2 }, { sku: 'B', quantity: 3 }] } that expects 5, or a second active EUR product in the fixture (check that the other tests still hold). Keep the empty-cart assertion. Minor: the commit message is the raw ticket text (markdown heading and checklist); please use a short plain description such as 'Add cartItemCount helper'.",
+    "data": {
+      "score": 3,
+      "reasons": [
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "cartItemCount adds up the quantities of all lines"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-343 (cartItemCount)\n\n## Blast radius\n- One new pure exported function, `cartItemCount`, in `src/orders/cart.ts`. It has no callers yet besides the test, so nothing that already exists changes behaviour.\n- No data, persistence, API, auth or config changes.\n\n## Failure scenarios\n- The multi-line sum regresses later (for example someone changes it to `lines[0].quantity` or `lines.length`). Likelihood: low. Impact: the till icon shows the wrong count. Today no test would catch the `lines[0]` variant, because the only test builds a single merged line.\n- Negative or non-integer quantities: `addLine` rejects them, but a hand-built `Cart` could hold them. Likelihood: low. Impact: cosmetic. Out of scope.\n- Very large carts: O(n) reduce over the lines. No concern.\n\n## Verified (by reading)\n- The `reduce` starts at 0, so an empty cart returns 0, and it adds `line.quantity` for every line.\n- `addLine` merges the same SKU into one line (cart.ts:28-30), so the new test only ever has one line.\n- The test fixture catalog has only one active EUR product (MUG-01), so the test cannot make two lines through addLine without a fixture change or a hand-built Cart.\n- Grep: no other references to `cartItemCount`, and no name collision.\n- Build evidence: `node --test test/*.test.ts` passed 39/39 on commit 4c46c79 (builder's evidence).\n\n## Unverified\n- Nothing material. I did not run the tests, by design.\n\n## Mitigations\n- Add a test with at least two distinct lines (for example a hand-built `{ currency: 'EUR', lines: [{ sku: 'A', quantity: 2 }, { sku: 'B', quantity: 3 }] }` gives 5).\n\nOverall risk: low.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "The cart icon in the till shows how many items are in the cart. Add a helper for it.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "cartItemCount(cart) added in src/orders/cart.ts:34-36 and exported next to cartTotal."
+          },
+          {
+            "kind": "acceptance",
+            "text": "cartItemCount adds up the quantities of all lines",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The code sums every line's quantity correctly, but no test covers it: the test only builds one merged MUG-01 line, so an implementation that reads just lines[0].quantity would still pass."
+          },
+          {
+            "kind": "acceptance",
+            "text": "An empty cart has 0 items",
+            "class": "required",
+            "verdict": "met",
+            "reason": "reduce starts from 0; test/cart.test.ts:30 asserts 0 on a fresh cart."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

@@ -4,27 +4,52 @@ import { join } from 'node:path';
 import { PR_REVIEW_TIMEOUT_MS, PrReviewRunPayloadSchema, type PrReviewRunResult } from '@aom/shared';
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
-import type { ForgeEnv } from '../../forge/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { PrReviewCommands } from '../pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
 import { BASELINE_PROMPT } from './baseline-prompt.ts';
+import { reviewStage } from './card-brief.ts';
+import { CARD_SCORING_RULE } from './card-findings.ts';
+import { type CardSampleOutcome, runCardReviewSample, sampleDir, startCardIpc } from './card-run.ts';
+import {
+  type CardStagedCase,
+  cardOf,
+  createCheckoutRoot,
+  removeCheckoutRoot,
+  stageCardCase,
+} from './card-stage.ts';
 import { classifySample, contaminationOf } from './classify.ts';
-import { promptFingerprint, sha256, sourceState } from './fingerprint.ts';
+import {
+  cardReviewFingerprint,
+  MEASURED_PATHS_CARD,
+  promptFingerprint,
+  sha256,
+  sourceState,
+} from './fingerprint.ts';
 import { whileAlive } from './keep-alive.ts';
 import type { BenchSet } from './manifest.ts';
 import {
   type BenchmarkResult,
+  type BenchmarkTarget,
   MEASURED_PATH,
+  MEASURED_PATH_CARD,
   type PromptSource,
   RESULT_SCHEMA,
   REVIEWER_INPUTS,
+  REVIEWER_INPUTS_CARD,
   REVIEWER_INPUTS_CURRENT,
   renderReport,
 } from './report.ts';
-import { type BenchmarkCase, CATEGORY_KIND, intentOf, SEEDED_CATEGORIES } from './set.ts';
+import {
+  type BenchmarkCase,
+  CATEGORY_KIND,
+  type FindingClass,
+  intentOf,
+  isSeeded,
+  SEEDED_CATEGORIES,
+} from './set.ts';
 import { type StagedCase, stageCase, stageRoot } from './stage.ts';
-import { type SampleRecord, summariseModel } from './summarise.ts';
+import { type SampleRecord, summariseDecisions, summariseModel } from './summarise.ts';
 import { rawTextOf, teeAdapter } from './tee.ts';
 
 /** Fixed ids of the benchmark's own (never existing) project and repository: no server ever sees them. */
@@ -57,6 +82,21 @@ export interface BenchmarkOptions {
   /** Which reviewer prompt: the current one (default) or the pinned baseline (before intent review). */
   prompt?: 'current' | 'baseline';
   now?: () => Date;
+  /** Which reviewer is measured (absent: pr-review). */
+  target?: BenchmarkTarget;
+  /**
+   * Aborting ends a card-review run: the running review is stopped, the run's checkout root is removed and the run
+   * rejects with RunInterrupted; no result.json is written. The pr-review target ignores it.
+   */
+  signal?: AbortSignal;
+}
+
+/** A card-review run ended by its abort signal: nothing of the interrupted sample is scored, no result.json is written. */
+export class RunInterrupted extends Error {
+  override name = 'RunInterrupted';
+  constructor() {
+    super('the benchmark run was interrupted');
+  }
 }
 
 /** How many review calls a run makes. */
@@ -114,6 +154,7 @@ export function runBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult> {
 }
 
 async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResult> {
+  if (opts.target === 'card-review') return runCardBenchmark(opts);
   const log = opts.log ?? (() => undefined);
   const now = opts.now ?? (() => new Date());
   const startedAt = now().toISOString();
@@ -136,7 +177,7 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
     paths: opts.paths,
     adapters: new Map([...tees].map(([id, t]) => [id, t.adapter])),
     tokens: new MemoryReviewerTokenStore(),
-    forgeEnv: {} as ForgeEnv,
+    forgeEnv: null,
     findRepo: async (n) => {
       const s = bySlug.get(n);
       return s ? { localPath: s.clone, remoteUrl: `https://${n}.git` } : undefined;
@@ -266,6 +307,7 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
   const result: BenchmarkResult = {
     schema: RESULT_SCHEMA,
     meta: {
+      target: 'pr-review',
       set: {
         root: set.root,
         name: set.manifest.name,
@@ -293,6 +335,225 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
     models: opts.models.map((m) =>
       summariseModel(m.runtime, m.model, set.manifest.cases, samples, SEEDED_CATEGORIES, CATEGORY_KIND),
     ),
+    samples,
+  };
+  write(join(opts.out, 'result.json'), json(result));
+  write(join(opts.out, 'report.md'), renderReport(result));
+  return result;
+}
+
+/** The findings of a scored sample at or above blocking that match no seeded location. */
+function falseAlarmFindingsOf(
+  entry: BenchmarkCase,
+  result: PrReviewRunResult,
+  classes: readonly FindingClass[],
+  blocking: string,
+): NonNullable<SampleRecord['falseAlarmFindings']> {
+  if (result.outcome !== 'completed') return [];
+  const order = ['low', 'medium', 'high'];
+  const atOrAbove = (sev: string) => order.indexOf(sev) >= order.indexOf(blocking);
+  return result.findings
+    .map((f, i) => ({ f, cls: isSeeded(entry) ? classes[i] : 'elsewhere' }))
+    .filter(({ f, cls }) => cls === 'elsewhere' && atOrAbove(f.severity))
+    .map(({ f }) => ({ path: f.path, line: f.line, severity: f.severity, title: f.title }));
+}
+
+/**
+ * The card-review target: every case runs as a card Review shift (card-run.ts) for each model and sample, and is scored
+ * by the same classifier and summariser as the PR target.
+ */
+async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult> {
+  const log = opts.log ?? (() => undefined);
+  const now = opts.now ?? (() => new Date());
+  const startedAt = now().toISOString();
+  const { set } = opts;
+  const timeoutMs = opts.timeoutMs ?? reviewStage().maxShiftMinutes * 60_000;
+  mkdirSync(opts.out, { recursive: true });
+
+  const { signal } = opts;
+  const stopIfAborted = () => {
+    if (signal?.aborted) throw new RunInterrupted();
+  };
+  const root = stageRoot(opts.paths.root, set.checksum);
+  const staged = new Map<string, { pr: StagedCase; card: CardStagedCase }>();
+  for (const entry of set.manifest.cases) {
+    stopIfAborted();
+    const pr = await stageCase(set, entry, root);
+    staged.set(entry.id, { pr, card: await stageCardCase(set, entry, pr, root) });
+  }
+  stopIfAborted();
+
+  // this run's own checkout root, never the live worktrees folder; removed when the run ends, however it ends
+  const checkoutRoot = createCheckoutRoot(opts.paths.root);
+  const onExit = () => removeCheckoutRoot(opts.paths.root, checkoutRoot);
+  process.once('exit', onExit);
+  let ipc: Awaited<ReturnType<typeof startCardIpc>> | undefined;
+  const samples: SampleRecord[] = [];
+  try {
+    ipc = await startCardIpc();
+    for (const m of opts.models) {
+      const adapter = opts.adapters.get(m.runtime);
+      for (const entry of set.manifest.cases) {
+        const s = staged.get(entry.id) as { pr: StagedCase; card: CardStagedCase };
+        const card = cardOf(set, entry);
+        for (let n = 1; n <= opts.samples; n++) {
+          const rel = join('samples', `${m.runtime}-${m.model}`, entry.id, String(n));
+          const dir = sampleDir(opts.out, rel);
+          stopIfAborted();
+          log(`${m.runtime}/${m.model} ${entry.id} #${n}: reviewing (card)`);
+          let o: CardSampleOutcome;
+          try {
+            if (!adapter) throw new Error(`${m.runtime} is not set up on this workstation`);
+            o = await runCardReviewSample({
+              adapter,
+              ipc,
+              paths: opts.paths,
+              checkoutRoot,
+              ...(signal ? { signal } : {}),
+              runtime: m.runtime,
+              model: m.model,
+              card,
+              staged: s.card,
+              opaque: s.pr.opaque,
+              dir,
+              timeoutMs,
+              now,
+              log,
+            });
+          } catch (err) {
+            o = {
+              runId: randomUUID(),
+              result: {
+                outcome: 'failed',
+                durationMs: 0,
+                code: 'error',
+                error: String(err).slice(0, 400),
+                retryable: false,
+              },
+              events: [],
+              decision: null,
+              risk: null,
+              noVerdict: 'error',
+            };
+          }
+          // an interrupted sample is not a result: it is neither recorded nor classified
+          stopIfAborted();
+          const contamination = contaminationOf(o.events, {
+            setRoot: set.root,
+            ...('expectedFinding' in entry ? { expectedFinding: entry.expectedFinding } : {}),
+          });
+          const c = classifySample(set.manifest, entry, o.result, contamination);
+          const falseAlarmFindings =
+            c.verdict === 'errored'
+              ? []
+              : falseAlarmFindingsOf(entry, o.result, c.findingClasses, set.manifest.blockingSeverity);
+          write(
+            join(dir, 'classification.json'),
+            json({
+              ...c,
+              caseId: entry.id,
+              sample: n,
+              runId: o.runId,
+              decision: o.decision,
+              risk: o.risk,
+              noVerdict: o.noVerdict,
+              falseAlarmFindings,
+              rawRef: {
+                result: 'run-result.json',
+                text: 'final.txt',
+                events: 'events.jsonl',
+                report: 'report.json',
+                findings: 'findings.json',
+                brief: 'brief.json',
+                instructions: 'instructions.md',
+                prompt: 'prompt.md',
+              },
+            }),
+          );
+          log(`${m.runtime}/${m.model} ${entry.id} #${n}: ${c.verdict} (${o.decision ?? 'no verdict'})`);
+          samples.push({
+            runtime: m.runtime,
+            model: m.model,
+            caseId: entry.id,
+            category: entry.category,
+            sample: n,
+            runId: o.runId,
+            verdict: c.verdict,
+            findingClasses: c.findingClasses,
+            findingKinds: c.findingKinds,
+            falseAlarmKinds: c.falseAlarmKinds,
+            extraByKind: c.extraByKind,
+            underRated: c.underRated,
+            extraFindings: c.extraFindings,
+            extraFindingsAtOrAboveBlocking: c.extraFindingsAtOrAboveBlocking,
+            falseAlarms: c.falseAlarms,
+            notes: c.notes,
+            error: c.error,
+            usage: o.result.outcome === 'completed' ? (o.result.usage ?? null) : null,
+            dir: rel,
+            decision: o.decision,
+            risk: o.risk,
+            falseAlarmFindings,
+          });
+        }
+      }
+    }
+  } finally {
+    try {
+      await ipc?.stop();
+    } finally {
+      removeCheckoutRoot(opts.paths.root, checkoutRoot);
+      process.removeListener('exit', onExit);
+    }
+  }
+
+  const source = sourceState(opts.sourceDir ?? import.meta.dirname, MEASURED_PATHS_CARD);
+  const result: BenchmarkResult = {
+    schema: RESULT_SCHEMA,
+    meta: {
+      target: 'card-review',
+      card: {
+        scoringRule: CARD_SCORING_RULE,
+        expectedFindings: Object.fromEntries(
+          set.manifest.cases.flatMap((e) => (isSeeded(e) ? [[e.id, e.expectedFinding]] : [])),
+        ),
+      },
+      set: {
+        root: set.root,
+        name: set.manifest.name,
+        version: set.manifest.version,
+        frozenOn: set.manifest.frozenOn,
+        checksum: set.checksum,
+        declaredChecksum: set.manifest.checksum,
+        blockingSeverity: set.manifest.blockingSeverity,
+      },
+      path: MEASURED_PATH_CARD,
+      inputs: REVIEWER_INPUTS_CARD,
+      guildwiseCommit: source.commit,
+      dirty: source.dirty,
+      dirtyPaths: source.dirtyPaths,
+      prompt: cardReviewFingerprint(),
+      promptSource: { label: 'current' },
+      models: opts.models,
+      samples: opts.samples,
+      timeoutMs,
+      cases: set.manifest.cases.length,
+      partial: opts.partial ?? false,
+      startedAt,
+      finishedAt: now().toISOString(),
+    },
+    models: opts.models.map((m) => {
+      const summary = summariseModel(
+        m.runtime,
+        m.model,
+        set.manifest.cases,
+        samples,
+        SEEDED_CATEGORIES,
+        CATEGORY_KIND,
+      );
+      const decisions = summariseDecisions(m.runtime, m.model, samples);
+      return decisions ? { ...summary, decisions } : summary;
+    }),
     samples,
   };
   write(join(opts.out, 'result.json'), json(result));

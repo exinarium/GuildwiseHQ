@@ -46,7 +46,7 @@ export function commandForOutcome(outcome: BriefOutcome): string {
     case 'finalized':
       return 'aom finalize --note "<note>" --checklist-file <checklist.json>   # the requirement checklist: every requirement and acceptance criterion with class (required|optional), verdict (met|not_met|deferred) and reason; runs the card\'s own completion action; never pass --action, only the manager changes it';
     case 'devops_done':
-      return 'aom devops-done --summary "<what you did>" --command "<command you ran>"';
+      return 'aom devops-done --summary "<what you did>" --command "<command you ran>"   # or --summary-file <scratch>/devops-summary.md --commands-file <scratch>/devops-commands.txt when the text has paths, $, ~ or backticks';
     case 'devops_not_needed':
       return 'aom devops-not-needed --checked "<one line: what you checked and what you found>"';
     case 'devops_approval':

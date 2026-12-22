@@ -12,13 +12,15 @@ import {
 } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { type AgentPermissions, GEMINI_RUNTIME, runtimeRoleProblem } from '@aom/shared';
+import { type AgentPermissions, GEMINI_RUNTIME, isPathLimitedEdit, runtimeRoleProblem } from '@aom/shared';
 import { execa } from 'execa';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { harnessWriteScope } from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
@@ -1021,6 +1023,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      /** Path-limited edit: the only writable paths of the working folder. */
+      writeScope?: WriteScope;
     },
   ): Promise<RuntimeSession> {
     const sel = this.assertCanRun(input.orgId, input.account);
@@ -1063,6 +1067,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      writeScope?: WriteScope;
     },
     sel: ReturnType<GeminiAdapter['assertCanRun']>,
     home: ReturnType<GeminiAdapter['prepareHome']>,
@@ -1119,10 +1124,13 @@ export class GeminiAdapter implements RuntimeAdapter {
             ],
           }
         : {}),
-      sandbox: this.launchSpec(input, opts.readOnlyCwd, opts.mayCommit, ghome, [
-        own.dir,
-        ...(home.instructionsFile ? [home.instructionsFile] : []),
-      ]),
+      sandbox: {
+        ...this.launchSpec(input, opts.readOnlyCwd, opts.mayCommit, ghome, [
+          own.dir,
+          ...(home.instructionsFile ? [home.instructionsFile] : []),
+        ]),
+        ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
+      },
       // Both modes: a key session leaves the agent's login copy in place, so its shell must not see it either.
       hiddenFromShell: loginPaths.filter((p) => existsSync(dirname(p))),
       unsetForShell: ['GEMINI_API_KEY', 'GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH'],
@@ -1180,6 +1188,15 @@ export class GeminiAdapter implements RuntimeAdapter {
       throw new Error('runtime_role_refused: DevOps and CEO shifts run on Claude Code');
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
+    // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
+    const writeScope = harnessWriteScope({
+      pathLimited: edit && isPathLimitedEdit(input.agent),
+      runtime: 'gemini',
+      platform: this.host.platform ?? process.platform,
+      probe: () => this.sandboxProblem(),
+      cwd: input.cwd,
+      globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
+    });
     return this.run(input, {
       prompt: input.prompt,
       chat: false,
@@ -1187,6 +1204,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       mayCommit: edit && perms.mayCommit,
       perms,
       roleKey: input.agent.roleKey,
+      ...(writeScope ? { writeScope } : {}),
     });
   }
 

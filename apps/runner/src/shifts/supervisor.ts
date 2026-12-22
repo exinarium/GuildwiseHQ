@@ -92,7 +92,11 @@ import {
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
 } from '@aom/shared';
-import { isReadOnlyWorktreeRole, type ScopedVault } from '../adapters/claude-policy.ts';
+import {
+  isReadOnlyWorktreeRole,
+  READ_ONLY_WORKTREE_NOTE,
+  type ScopedVault,
+} from '../adapters/claude-policy.ts';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
 import {
   holdWorktree,
@@ -335,6 +339,8 @@ import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
+import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
+import { isMaintenanceRpc } from '../maintenance/rpc.ts';
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
@@ -404,6 +410,7 @@ import {
 } from '../toolchain/registry.ts';
 import type { Platform } from '../toolchain/types.ts';
 import { accountHome } from '../toolchain/user-install.ts';
+import { ensureWorktreeBuild } from '../toolchain/worktree-build.ts';
 import type { TranscriptDeps, TranscriptResult } from '../transcript/fetch.ts';
 import {
   defaultTranscriptDeps,
@@ -435,6 +442,7 @@ import {
   type DirtySnapshot,
   discardOutOfScope,
   discardTestArtifacts,
+  effectiveWritableGlobs,
   type GuardInput,
   historyRuleApplies,
   mayEdit,
@@ -468,6 +476,7 @@ import {
   snapshotRepo,
   storeSnapshot,
 } from './repo-snapshot.ts';
+import { reviewReportRefusal } from './review-report-rules.ts';
 import {
   copySuiteResults,
   excludedBlock,
@@ -569,6 +578,19 @@ export interface ShiftTransport {
 export interface SupervisorDeps {
   /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
   onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
+  /**
+   * The maintenance permission's runner-side actions (`aom maintenance ...`). A verb reaches `handle` only from a DevOps
+   * shift whose organization has the permission on for the verb's kind; otherwise it takes today's path unchanged.
+   */
+  maintenance?: MaintenanceDeps & {
+    allowed: (orgId: string, method: string) => boolean;
+    handle: (s: MaintenanceShift, method: string, params: Record<string, unknown>) => Promise<IpcRpcResponse>;
+    /** Before an approved outside run starts (records restore points only with the permission on). */
+    recordOutsideRun?: (run: OutsideRunWrites) => void;
+    endOutsideRun?: (shiftId: string) => void;
+    /** The DevOps note section when the permission is on for this organization (null: off, the note stays as today). */
+    noteSection?: (orgId: string) => string | null;
+  };
   /**
    * GWP-385: the GitHub Actions results for the commit a suite card's unit suites ran at, read with the runner's own
    * forge credentials. Absent (an older wiring): the report carries no hosted evidence and bugs are filed as before.
@@ -675,8 +697,6 @@ export interface SupervisorDeps {
     params: Record<string, unknown>,
     maintenance?: MaintenanceScope,
   ) => Promise<IpcRpcResponse>;
-  /** The maintenance permission of this computer (grant check, DevOps log). Absent: counts as off. */
-  maintenance?: MaintenanceDeps;
   /** `aom deploy probe` (DevOps in a scan): the fixed read-only probe, answered on this workstation. */
   deployProbe?: (
     shiftId: string,
@@ -763,6 +783,8 @@ export interface SupervisorDeps {
   runs?: RunManager;
   /** Test hook: how a new card worktree is prepared (default: `prepareWorktree`). */
   prepareWorktree?: typeof prepareWorktree;
+  /** Test hook: how the worktree is built for E2E before a Test shift (default: `ensureWorktreeBuild`). */
+  ensureWorktreeBuild?: typeof ensureWorktreeBuild;
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
   /** Test hook: how long the shift end waits for a conflict report still in its checks (default `CONFLICT_SUBMIT_WAIT_MS`). */
@@ -1456,6 +1478,13 @@ export class ShiftSupervisor {
       }
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
+      if (outside) {
+        try {
+          this.deps.maintenance?.endOutsideRun?.(msg.shiftId);
+        } catch (err) {
+          this.log.warn(`shift ${msg.shiftId}: tool folder states not checked: ${String(err)}`);
+        }
+      }
       // every outcome (done, crash, stop, timeout): the agent's per-shift temp content goes (backlog #81)
       shift.releaseTmp?.();
       if (shift.sandbox) {
@@ -2526,6 +2555,18 @@ export class ShiftSupervisor {
     else if (s.submodulesStep)
       s.worktreePrep = { ok: s.submodulesStep.status !== 'failed', steps: [s.submodulesStep] };
 
+    // A tester's shift: the worktree's built outputs (dist folders the E2E specs run) match its current sources before the
+    // agent starts; a failed build is a preparation problem, never a test result.
+    if (
+      isTesterShift(msg.kind, msg.agent.roleKey, !!msg.agent.isDevops) &&
+      s.worktree &&
+      !s.resumed &&
+      this.deps.config.prepareWorktrees !== false &&
+      this.deps.config.e2eBuild !== false &&
+      !(await this.ensureE2eBuild(s))
+    )
+      return;
+
     // A suite card's tester: the runner runs the repository's unit suites whole in the background and reports them itself.
     if (msg.kind === 'card' && msg.agent.roleKey === 'tester' && !msg.agent.isDevops)
       this.startRegressionUnits(s);
@@ -2649,8 +2690,7 @@ export class ShiftSupervisor {
     else if (vaultReadFolder.length > 0)
       texts.instructions += `\n${renderReadableFolders(vaultReadFolder, { workingDir: cwd })}\n`;
     if (msg.kind === 'card' && msg.worktree && isReadOnlyWorktreeRole(msg.agent.permissions))
-      texts.instructions +=
-        '\nYour working folder is read-only in this role. A "Read-only file system" error from a write there (files, git add, git commit) is by design, not an environment fault: do not ask DevOps to fix it.\n';
+      texts.instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;
     // The card's attachments, copied read-only next to the shift (outside the worktree) and listed in the instructions.
     const attachDir = cardAttachmentsDir(sandbox.tmp);
     mkdirSync(attachDir, { recursive: true });
@@ -2686,6 +2726,11 @@ export class ShiftSupervisor {
     }
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
     if (s.devopsMode === 'box') texts.instructions += `\n${DEVOPS_BOX_NOTE}\n`;
+    // the maintenance permission's verbs, only when it is on for this organization at shift start (off: as today)
+    if (msg.kind === 'devops' && msg.orgId && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
+      const section = this.deps.maintenance?.noteSection?.(msg.orgId);
+      if (section) texts.instructions += `\n${section}\n`;
+    }
     // GWP-34: the re-check of a request that is picked up again (facts from the server and the runner, text from here)
     if (msg.kind === 'devops' && msg.devops && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
       const sr = msg.devops.recheck;
@@ -2907,9 +2952,31 @@ export class ShiftSupervisor {
     // gate-fixes-2 D2: a session in a card worktree can write the clone's shared .git (Claude's, Codex's and the harness
     // box's git write scope): it counts as a writer from before its sandbox starts until its process is dead
     if (s.worktree && !s.releaseWriter) s.releaseWriter = await writerStart(s.worktree.path);
+    // the maintenance permission: the state of the tool folders an approved outside run can write is recorded first
+    if (s.devopsMode === 'outside' && msg.devops && msg.orgId && this.deps.maintenance?.recordOutsideRun) {
+      const tw = this.deps.toolchainWrite?.() ?? null;
+      try {
+        this.deps.maintenance.recordOutsideRun({
+          shiftId: msg.shiftId,
+          orgId: msg.orgId,
+          requestId: msg.devops.requestId,
+          folders: [...(tw ? [tw.dir] : []), ...(s.onceWriteFolders ?? []), ...alwaysWrite],
+        });
+      } catch (err) {
+        this.log.warn(`shift ${msg.shiftId}: tool folder states not recorded: ${String(err)}`);
+      }
+    }
     try {
+      // path-limited edit: the box's write scope comes from the same globs the guard judges by
+      const scopeGlobs = effectiveWritableGlobs({
+        roleKey: msg.agent.roleKey,
+        permissions: msg.agent.permissions,
+        e2eGlobs: msg.brief.project.e2eGlobs,
+        extraWritableGlobs: extraWritableGlobsOf(msg),
+      });
       s.session = await adapter.start({
         shiftId: msg.shiftId,
+        ...(scopeGlobs ? { writeScopeGlobs: scopeGlobs } : {}),
         prompt: texts.prompt,
         instructionsMarkdown: texts.instructions,
         kind: msg.kind,
@@ -3532,8 +3599,10 @@ export class ShiftSupervisor {
       }
     }
     // the card worktrees as they are now: what this shift changes there is refused and reverted (finding 2)
+    // the window opens before the snapshot: a runner removal that runs while it is taken is still the runner's
     const t1 = Date.now();
-    s.cardFence = { before: await snapshotCardWorktrees(this.deps.paths.worktrees), startedAtMs: Date.now() };
+    const before = await snapshotCardWorktrees(this.deps.paths.worktrees);
+    s.cardFence = { before, startedAtMs: t1 };
     this.log.info(devopsPrepareLine(s.msg, clone, Date.now() - t1));
     return true;
   }
@@ -3636,6 +3705,98 @@ export class ShiftSupervisor {
       );
     }
     this.flushProgress(s);
+  }
+
+  /**
+   * Builds the card worktree for E2E when its build inputs changed since the last build (see `toolchain/worktree-build.ts`).
+   * False: the shift was rejected (`worktree_failed`) and must not start.
+   */
+  private async ensureE2eBuild(s: ActiveShift): Promise<boolean> {
+    const wt = s.worktree;
+    if (!wt) return true;
+    const msg = s.msg;
+    s.prepAbort = new AbortController();
+    const runs = this.deps.runs;
+    const shiftKey = msg.shiftId.slice(0, 8);
+    const ensure = this.deps.ensureWorktreeBuild ?? ensureWorktreeBuild;
+    const short = (c: string) => c.slice(0, 7);
+    let outcome: Awaited<ReturnType<typeof ensureWorktreeBuild>>;
+    try {
+      outcome = await ensure({
+        worktree: wt.path,
+        ...(msg.brief.project.projectPath ? { projectPath: msg.brief.project.projectPath } : {}),
+        e2eGlobs: msg.brief.project.e2eGlobs,
+        stampDir: this.deps.paths.worktreeBuilds,
+        fresh: !!wt.added,
+        installed: !!s.worktreePrep?.steps.some((x) => x.status === 'done' && /install/.test(x.name)),
+        ...(runs
+          ? {
+              launch: (argv: string[], key: string) =>
+                runs.checkLaunch({ key: `${shiftKey}-${key}`, worktree: wt.path, argv, network: 'none' }),
+            }
+          : {}),
+        platform: process.platform as Platform,
+        budgetMs: (this.deps.config.e2eBuildTimeoutMin ?? 15) * 60_000,
+        signal: s.prepAbort.signal,
+        trustLockfile: this.deps.config.prepTrustLockfile !== false,
+        onStart: (command, install) => {
+          this.addProgress(
+            s,
+            'status',
+            `Building the worktree for E2E (${command})${install ? ', installing dependencies first' : ''}...`,
+          );
+          this.flushProgress(s); // the build takes minutes: say so now
+        },
+      });
+    } catch (err) {
+      outcome = {
+        state: 'failed',
+        step: 'build',
+        detail: String(err).slice(0, 400),
+        command: 'build',
+        prep: { ok: false, steps: [] },
+      };
+    } finally {
+      s.prepAbort = undefined;
+    }
+    if (outcome.state === 'no_build') return true;
+    if (outcome.state === 'up_to_date') {
+      this.addProgress(s, 'status', `Build up to date at ${short(outcome.commit)}`);
+      this.flushProgress(s);
+      return true;
+    }
+    // what the build did joins the preparation the tester is told about
+    const merged = [...(s.worktreePrep?.steps ?? []), ...outcome.prep.steps];
+    s.worktreePrep = { ok: !merged.some((x) => x.status === 'failed'), steps: merged };
+    if (outcome.state === 'built') {
+      this.addProgress(
+        s,
+        'status',
+        `Built the worktree for E2E at ${short(outcome.commit)} in ${Math.round(outcome.ms / 1000)}s (${outcome.command})`,
+      );
+      this.flushProgress(s);
+      return true;
+    }
+    if (outcome.state === 'not_run') {
+      this.log.warn(`E2E build of ${msg.shiftId} did not run: ${outcome.detail}`);
+      this.addProgress(
+        s,
+        'status',
+        `The E2E build did not run: ${outcome.detail}; built outputs may be missing or stale`,
+      );
+      this.flushProgress(s);
+      return true;
+    }
+    const what = `${outcome.step}: ${outcome.detail}`;
+    this.log.warn(`E2E build of ${msg.shiftId} failed: ${what}`);
+    this.addProgress(s, 'status', `The worktree build for E2E failed (${what})`.slice(0, 480));
+    this.flushProgress(s);
+    this.reject(
+      msg.shiftId,
+      'worktree_failed',
+      `the worktree build for E2E failed (worktree preparation, not a test result): ${what}`,
+    );
+    return false;
   }
 
   private addProgress(s: ActiveShift, kind: 'text' | 'tool' | 'status', text: string): void {
@@ -3748,6 +3909,29 @@ export class ShiftSupervisor {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
       rpc: async (req: IpcRpcRequest) => {
+        // the maintenance permission: answered by the runner only for a DevOps shift of an organization that has it on
+        // for the verb's kind; otherwise the verb falls through untouched (the box refusal, or the server), as today
+        if (
+          isMaintenanceRpc(req.method) &&
+          s.msg.kind === 'devops' &&
+          s.msg.agent.isDevops === true &&
+          s.msg.orgId &&
+          this.deps.maintenance?.allowed(s.msg.orgId, req.method) === true
+        )
+          return this.deps.maintenance.handle(
+            {
+              shiftId: s.msg.shiftId,
+              orgId: s.msg.orgId,
+              requestId: s.msg.devops?.requestId ?? '',
+              remoteNormalized: s.msg.devops?.card?.remoteUrlNormalized ?? '',
+              requestDir:
+                s.sandbox && s.msg.devops?.requestId
+                  ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId)
+                  : null,
+            },
+            req.method,
+            req.params ?? {},
+          );
         // T3: a read-only scan reaches only its read-only verbs, whatever its shell managed to run.
         if (isReadOnlyScan(s.msg) && !SCAN_RPC_ALLOWED.has(req.method))
           return {
@@ -4675,12 +4859,7 @@ export class ShiftSupervisor {
   private async guardInput(s: ActiveShift, worktree: string, startSha: string): Promise<GuardInput> {
     const { msg } = s;
     const originTips = await this.originTipsFor(s);
-    const inv = msg.brief.investigation;
-    // The architect also writes the project's investigation folder and the card's report path (repository location).
-    const extra =
-      msg.agent.roleKey === 'architect' && inv && inv.location === 'repo'
-        ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
-        : [];
+    const extra = extraWritableGlobsOf(msg);
     const protectedBranches = protectedBranchesOf(s);
     return {
       worktree,
@@ -7478,38 +7657,21 @@ export class ShiftSupervisor {
       }
     }
 
-    // Reviewers must report the adversarial review's risk call (backlog #70); other roles never send one.
-    // (The pre-review does not rate the risk, also when a reviewer covers it.)
-    if (
-      report.kind === 'outcome' &&
-      msg.agent.roleKey === 'reviewer' &&
-      msg.brief.shift.stage !== 'pre_review'
-    ) {
-      const reviewOutcome = msg.brief.shift.outcomes.find((o) => o.id === report.outcomeId);
-      const d = (toSend as { data: Record<string, unknown> }).data as {
-        risk?: string;
-        riskAnalysis?: string;
-      };
-      if (reviewOutcome?.data === 'review' && (!d.risk || !d.riskAnalysis?.trim()))
-        return rejected(
-          'A review needs your risk call: add `--risk low|medium|high` and `--risk-file <your risk analysis markdown>` (blast radius, failure scenarios, verified, unverified, mitigations), and `--qa-focus "<what a person should test>"` for a medium or high risk. Run the command again.',
-        );
-    }
+    // A reviewer's verdict carries the risk call (backlog #70) and, for an approval at the review stage, the requirement
+    // checklist (GWP-114): review-report-rules.ts.
+    const reviewRefusal = reviewReportRefusal({
+      roleKey: msg.agent.roleKey,
+      stage: msg.brief.shift.stage,
+      outcomes: msg.brief.shift.outcomes,
+      report,
+      data: (toSend as { data?: Record<string, unknown> }).data,
+    });
+    if (reviewRefusal) return rejected(reviewRefusal);
 
-    // The requirement checklist (GWP-114): a reviewer's approval at the review stage and the BA's finalize list every
-    // requirement and acceptance criterion with a verdict. The server stays tolerant of reports without one.
+    // The BA's finalize lists every requirement and acceptance criterion with a verdict. The server stays tolerant of
+    // reports without one.
     if (report.kind === 'outcome') {
       const sent = (toSend as { data?: { checklist?: unknown } }).data;
-      const outcomeData = msg.brief.shift.outcomes.find((o) => o.id === report.outcomeId);
-      if (
-        msg.agent.roleKey === 'reviewer' &&
-        msg.brief.shift.stage === 'review' &&
-        outcomeData?.id === 'approve' &&
-        !sent?.checklist
-      )
-        return rejected(
-          'An approval needs the requirement checklist: list every requirement and acceptance criterion of the card with its class (required or optional), its verdict (met, not_met or deferred) and a one-line reason, write it as JSON in your scratch directory and add `--checklist-file <checklist.json>`. Run the command again.',
-        );
       if (msg.agent.roleKey === 'ba' && report.outcomeId === 'finalized' && !sent?.checklist) {
         const card = msg.brief.card;
         const f = (card?.fields ?? {}) as { requirements?: unknown; acceptanceCriteria?: unknown };
@@ -7779,4 +7941,12 @@ export function extractFallbackReport(text: string): ShiftReport | null {
   } catch {
     return null;
   }
+}
+
+/** The architect also writes the project's investigation folder and the card's report path (repository location). */
+function extraWritableGlobsOf(msg: ActiveShift['msg']): string[] {
+  const inv = msg.brief.investigation;
+  return msg.agent.roleKey === 'architect' && inv && inv.location === 'repo'
+    ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
+    : [];
 }

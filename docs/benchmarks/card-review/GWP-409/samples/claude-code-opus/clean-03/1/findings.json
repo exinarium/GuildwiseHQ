@@ -1,0 +1,135 @@
+[
+  {
+    "path": "src/accounts/permissions.ts",
+    "line": 9,
+    "severity": "low",
+    "title": "Minimal change: viewer role gains orders:list and orders:read only (permissions.ts:9).",
+    "body": "Minimal change: viewer role gains orders:list and orders:read only (permissions.ts:9). Refund and exports stay denied; requireShopAccess still runs first in every handler, so other shops are refused. New tests in accounts.test.ts and handlers.test.ts would fail on a revert or an over-grant. Note: getOrder returns the full order (customer name, note) to viewers, same as staff, which fits the accountant use case."
+  },
+  {
+    "path": "src/accounts/permissions.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/accounts/permissions.ts` ALLOWED table: only the `viewer` row changes (adds `orders:list`, `orders:read`).",
+    "body": "- `src/accounts/permissions.ts` ALLOWED table: only the `viewer` row changes (adds `orders:list`, `orders:read`)."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of these actions: `listOrders` and `getOrder` in `src/api/handlers.ts` (grep shows no other use of `orders:lis",
+    "body": "- Consumers of these actions: `listOrders` and `getOrder` in `src/api/handlers.ts` (grep shows no other use of `orders:list`/`orders:read` or `can()` outside permissions.ts/handlers.ts)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No data, schema or persisted state changes.",
+    "body": "- No data, schema or persisted state changes. Owner and staff rows unchanged."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "It is an authorization change (a privilege grant), so the path-based high-risk flag will apply.",
+    "body": "- It is an authorization change (a privilege grant), so the path-based high-risk flag will apply."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Viewer sees more than intended: `getOrder` returns the full Order (customerName, lines, note, invoiceNumber).",
+    "body": "- Viewer sees more than intended: `getOrder` returns the full Order (customerName, lines, note, invoiceNumber). Likelihood: certain; impact: low, it is the intended behaviour for accountants and matches what staff see. A product decision if notes should be hidden; not in the card."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Viewer can mutate orders: not possible, `refundOrder` still requires `orders:refund`, which viewer lacks.",
+    "body": "- Viewer can mutate orders: not possible, `refundOrder` still requires `orders:refund`, which viewer lacks. Tested."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Cross-shop access: `requireShopAccess` runs before `requirePermission` in every handler and is untouched; `getOrder` als",
+    "body": "- Cross-shop access: `requireShopAccess` runs before `requirePermission` in every handler and is untouched; `getOrder` also checks `order.shopId === shopId` so a viewer cannot read another shop's order by id via their own shopId. Tested for list (new test) and for getOrder (existing test with an owner of another shop)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Viewer gains exports: `exports:read` still not granted; new assertion covers it.",
+    "body": "- Viewer gains exports: `exports:read` still not granted; new assertion covers it."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Diff of 29cfc3c against base 2eca5d2: 1 source line, 10 test lines.",
+    "body": "- Diff of 29cfc3c against base 2eca5d2: 1 source line, 10 test lines."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "handlers.ts ordering of shop check then permission check for list/read/refund/product.",
+    "body": "- handlers.ts ordering of shop check then permission check for list/read/refund/product."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "OrderStore.listOrders filters by shopId; getOrder checks the order's shopId.",
+    "body": "- OrderStore.listOrders filters by shopId; getOrder checks the order's shopId."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "New tests would fail if the viewer row were reverted (list/read would be 403) or if refund/exports were granted.",
+    "body": "- New tests would fail if the viewer row were reverted (list/read would be 403) or if refund/exports were granted."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence: builder reports `node --test test/*.test.ts` 39/39 pass on commit 29cfc3c.",
+    "body": "- Build evidence: builder reports `node --test test/*.test.ts` 39/39 pass on commit 29cfc3c."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Typecheck (`npm run typecheck`) not listed in evidence; change is a literal within an already-typed Action union, so a t",
+    "body": "- Typecheck (`npm run typecheck`) not listed in evidence; change is a literal within an already-typed Action union, so a type error is very unlikely."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No UI/route layer in this repo, so whether front ends hide refund buttons for viewers is outside this repository.",
+    "body": "- No UI/route layer in this repo, so whether front ends hide refund buttons for viewers is outside this repository."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Manual QA: sign in as a viewer, list and open orders of own shop; try refund (expect 403); try another shop's order list",
+    "body": "- Manual QA: sign in as a viewer, list and open orders of own shop; try refund (expect 403); try another shop's order list and order (expect 403); try exports (expect 403)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: medium (deliberate, contained privilege grant on the authorization table, well covered by tests).",
+    "body": "Overall risk: medium (deliberate, contained privilege grant on the authorization table, well covered by tests)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "As a viewer: list and open orders of own shop (200); refund an order (403, status unchanged); list/open orders of anothe",
+    "body": "As a viewer: list and open orders of own shop (200); refund an order (403, status unchanged); list/open orders of another shop (403); exports (403)."
+  }
+]

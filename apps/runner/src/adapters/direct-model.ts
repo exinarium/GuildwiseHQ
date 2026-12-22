@@ -4,6 +4,7 @@ import {
   chatToolsFor,
   DIRECT_RUNTIME,
   directProvider,
+  type ReportedEndpoint,
   type SessionToolDef,
   sessionToolsFor,
   splitDirectModel,
@@ -11,6 +12,7 @@ import {
 } from '@aom/shared';
 import { isStepCount, streamText, type ToolSet } from 'ai';
 import { withPromptCaching } from '../direct/cache.ts';
+import { ContextProbe } from '../direct/context-probe.ts';
 import { guardedFetch, type Resolver } from '../direct/guarded-fetch.ts';
 import { ChatHistory, type HistoryMessage } from '../direct/history.ts';
 import { defaultModelFactory, type FetchLike, type ModelFactory, ModelLister } from '../direct/models.ts';
@@ -111,6 +113,7 @@ export class DirectModelAdapter implements RuntimeAdapter {
   readonly id = DIRECT_RUNTIME;
   readonly instructionStyle = 'tools' as const;
   private readonly lister: ModelLister;
+  private readonly probe: ContextProbe;
   private readonly history: ChatHistory;
   private readonly factory: ModelFactory;
   private readonly opts: DirectModelOptions;
@@ -122,6 +125,7 @@ export class DirectModelAdapter implements RuntimeAdapter {
       /** `<data dir>`: chat memory lives in `<root>/direct-chats`. */
       root: string;
       lister?: ModelLister;
+      probe?: ContextProbe;
       modelFactory?: ModelFactory;
       /** The HTTP the providers' SDKs use (tests point it at a local server). */
       fetch?: FetchLike;
@@ -134,13 +138,17 @@ export class DirectModelAdapter implements RuntimeAdapter {
     },
   ) {
     this.lister = deps.lister ?? new ModelLister({ fetch: this.endpointFetch() });
+    this.probe = deps.probe ?? new ContextProbe({ fetch: this.endpointFetch() });
     this.history = new ChatHistory(join(deps.root, 'direct-chats'));
     this.factory = deps.modelFactory ?? defaultModelFactory;
     this.opts = { ...DIRECT_MODEL_DEFAULTS, ...deps.options };
     this.log = deps.log ?? nullLogger;
     this.startPruning();
     // A changed provider forgets what it listed.
-    deps.store.onChange(() => this.lister.invalidate());
+    deps.store.onChange(() => {
+      this.lister.invalidate();
+      this.probe.invalidate();
+    });
   }
 
   /** Deletes chat memory older than the retention period: now, and every six hours while the runner lives. */
@@ -188,7 +196,29 @@ export class DirectModelAdapter implements RuntimeAdapter {
       providers,
       keys: this.deps.store.reportKeys(),
       privateEndpoints: this.deps.store.endpoints(),
+      endpoints: this.localEndpoints(),
     };
+  }
+
+  /**
+   * The local model endpoints with their context window: what the probe has cached, `pending` before its first answer. A stale or
+   * missing answer is fetched in the background and a changed one is reported again through `onModelsChanged`.
+   */
+  private localEndpoints(): ReportedEndpoint[] {
+    return this.deps.store.localEndpoints().map((t) => {
+      const hit = this.probe.peek(t.endpoint);
+      if (!hit.fresh)
+        void this.probe.refresh(t).then((a) => {
+          if (JSON.stringify(a) !== JSON.stringify(hit.answer)) this.deps.onModelsChanged?.();
+        });
+      const a = hit.answer;
+      return {
+        endpoint: t.endpoint,
+        uses: t.uses,
+        probe: a.probe,
+        ...('context' in a && a.context ? { context: a.context } : {}),
+      };
+    });
   }
 
   /**

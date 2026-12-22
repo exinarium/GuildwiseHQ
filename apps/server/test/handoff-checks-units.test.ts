@@ -22,6 +22,7 @@ beforeAll(async () => {
   rpc = rpcOf(r);
 });
 afterAll(async () => {
+  await q('UPDATE projects SET regression_scope=NULL WHERE id=$1', [w.projectId]);
   r.close();
   await w.t.close();
   await closeAdminPool();
@@ -57,7 +58,17 @@ const ev = (status: string, extra: Record<string, unknown> = {}) => ({
   elsewhereCount: 0,
   ...extra,
 });
-const regression = () =>
+/** Regression unit suites are off by default; a suite card snapshots the scope when it is spawned, so set it first. */
+const regression = async () => {
+  await ok<any>(
+    w.t.req('PUT', `/api/projects/${w.projectId}/regression-scope`, {
+      cookie: w.owner.cookie,
+      body: { scope: { units: true } },
+    }),
+  );
+  return regressionRun();
+};
+const regressionRun = () =>
   ok<any>(
     w.t.req('POST', `/api/projects/${w.projectId}/regression`, {
       cookie: w.owner.cookie,
