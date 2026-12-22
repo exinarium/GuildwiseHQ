@@ -172,6 +172,11 @@ const config = defineConfig({
     { name: 'deploy-move', testMatch: 'deploy-move.spec.ts', dependencies: ['auth'] },
     // Retiring a workstation with agent handover: its own Owner (paired mock workstations, no runner process), an Admin and a Member.
     { name: 'workstation-retire', testMatch: 'workstation-retire.spec.ts', dependencies: ['auth'] },
+    {
+      name: 'workstation-model-switch',
+      testMatch: 'workstation-model-switch.spec.ts',
+      dependencies: ['auth'],
+    },
     // Settings "Is everything working?": overview lines, Computers, an offline computer and moving its work (paired mock computers).
     { name: 'settings-health', testMatch: 'settings-health.spec.ts', dependencies: ['auth'] },
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run

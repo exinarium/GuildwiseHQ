@@ -4,8 +4,14 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, PHASER, paths } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, PHASER, paths } from '../support/env.ts';
+import {
+  addRepoRoot,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 
 // Phases and follow-ups (docs/design/phases.md A13): one user, one runner (mock runtime), project PHS on the toy repo,
 // a mock BA (Ben), a builder, a reviewer and a tester. The mock BA proposes the phase in an intake; the mock DevOps
@@ -127,6 +133,21 @@ test('setup: a paired mock runner, project PHS on the toy repo, a BA, a builder,
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Phase Box', HOME);
+  if (!IN_AGENT_SESSION) {
+    // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Phase Box'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(paths.repoRoot, HOME);
   startRunner({ AOM_MOCK_STEP_MS: '200', AOM_MOCK_CHAT_TOKEN_MS: '20' }, HOME);
   const ws = await waitFor(
