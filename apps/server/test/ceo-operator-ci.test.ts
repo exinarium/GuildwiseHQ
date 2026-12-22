@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { observeCi } from '../src/delivery/ci-checks.ts';
 import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
 import { requestDeployRun } from '../src/delivery/runs.ts';
-import { appoint } from './helpers/ceo.ts';
+import { appoint, keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { type DeliveryWorld, deliveryWorld, P5_RECIPE_YAML, parseFixture } from './helpers/delivery.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -189,6 +189,30 @@ describe('the operator loop on a failing CI streak', () => {
     await deploy(SHA_B);
     await finishFailed(SHA_B);
     await pass();
+    expect(await fixCards()).toHaveLength(1);
+  });
+
+  it('a CI alert raised again and held for Ada while the fix card is open is acknowledged, once', async () => {
+    const open = async () =>
+      (await q(
+        `SELECT * FROM desk_items WHERE project_id=$1 AND status='open' AND subject_key LIKE 'ci_blocked:%'`,
+        [d.w.projectId],
+      )) as any[];
+    const [alert] = await open();
+    expect(alert).toBeTruthy();
+    // the owner's level held the fresh alert for Ada (GWP-416 hold); Ada is reachable, so the hold stays hers
+    await q(`UPDATE desk_items SET held_for='ceo', triage='pending', triage_deadline=$2 WHERE id=$1`, [
+      alert.id,
+      new Date(d.w.t.clock.now().getTime() + 2 * 3_600_000),
+    ]);
+    d.w.t.clock.advance(6 * 60_000);
+    await keepOnline(d.w);
+    await ctx().services.signals.run();
+    const after = (await q('SELECT status FROM desk_items WHERE id=$1', [alert.id]))[0] as any;
+    expect(after.status).not.toBe('open');
+    const acked = (await logRows()).filter((x) => String(x.key).includes(`:alert:${alert.id}`));
+    expect(acked).toHaveLength(1);
+    expect(acked[0].outcome).toBe('acted');
     expect(await fixCards()).toHaveLength(1);
   });
 });

@@ -56,4 +56,22 @@ describe('the operator loop after a release', () => {
     );
     expect(entries.some((e) => e.kind === 'release_backlog')).toBe(true);
   });
+
+  it('reports a release that went from committed to published between two passes', async () => {
+    const now = w.t.clock.now();
+    // merge mode lands, tags and publishes in one transaction: the pass only ever sees the published row
+    await q(
+      `INSERT INTO release_ships (id, org_id, project_id, repo_id, version, tag, release_date, payload, status, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,'1.5.0','v1.5.0',$5,'{}','published',$6,$6)`,
+      [randomUUID(), org, w.projectId, w.repoId, now.toISOString().slice(0, 10), now],
+    );
+    await pass();
+    const of15 = async () => (await logRows()).filter((r) => String(r.key).endsWith(':1.5.0'));
+    const a = await of15();
+    expect(a).toHaveLength(1);
+    expect(a[0].outcome).toBe('reported');
+    expect(a[0].saw).toContain('release 1.5.0');
+    await pass();
+    expect(await of15()).toHaveLength(1);
+  });
 });

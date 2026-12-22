@@ -18,6 +18,7 @@ import {
 import { cardMissing } from '../commands/spec-card.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
+import { ciBlockedKey } from '../delivery/ci-gate.ts';
 import { holdFailureFacts } from '../delivery/ci-manual.ts';
 import { liveFixCards } from '../delivery/ci-streak.ts';
 import { latestMerge } from '../delivery/gate.ts';
@@ -181,7 +182,36 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
       WHERE s.closed_at IS NULL AND p.org_id=$1 AND p.status='active' AND p.kind='project' ORDER BY s.opened_at`,
     [orgId],
   )) {
-    if ((await liveFixCards(db, s.streak_id)).length) continue;
+    const fixes = await liveFixCards(db, s.streak_id);
+    if (fixes.length) {
+      // The fix card is filed, but the CI notice was raised again (the next CI reconcile opens a fresh one) and held for
+      // Ada: it is answered by the same fix card, so it is acknowledged rather than left to reach the owner's Desk.
+      const alert = await one(
+        db,
+        `SELECT id, title FROM desk_items WHERE org_id=$1 AND status='open' AND subject_key=$2
+            AND held_for IS NOT NULL AND triage='pending' LIMIT 1`,
+        [orgId, ciBlockedKey(s.project_id, s.env)],
+      );
+      if (alert) {
+        const refs = fixes.map((c) => c.ref).join(', ');
+        out.push({
+          key: `ci:${s.project_id}:${s.env}:${s.streak_id}:alert:${alert.id}`,
+          kind: 'ci_red',
+          projectId: s.project_id,
+          saw: `the CI alert of ${s.key} was raised again while ${refs || 'its fix card'} is open`,
+          subject: { kind: 'desk', id: alert.id, label: String(alert.title).slice(0, 80) },
+          cls: 'ci.fix_card',
+          deskKind: 'alert',
+          deskSubkind: 'ci_blocked',
+          act: {
+            action: 'resolve-notice',
+            params: { item: alert.id, note: `Fix card ${refs || 'already'} filed by Ada` },
+            reason: 'The failing CI already has its fix card: the alert needs nothing from you.',
+          },
+        });
+      }
+      continue;
+    }
     const project = await one(db, 'SELECT * FROM projects WHERE id=$1', [s.project_id]);
     if (!project) continue;
     const facts = await holdFailureFacts(db, project, s.env, null);
@@ -357,7 +387,7 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
     `SELECT DISTINCT ON (r.project_id) r.project_id, r.version, p.key,
             (SELECT count(*) FROM backlog_items b WHERE b.project_id = r.project_id AND b.status='open')::int AS open_items
        FROM release_ships r JOIN projects p ON p.id = r.project_id
-      WHERE p.org_id=$1 AND p.status='active' AND r.status IN ('committed','tagged') AND r.updated_at > $2
+      WHERE p.org_id=$1 AND p.status='active' AND r.status IN ('committed','tagged','published') AND r.updated_at > $2
       ORDER BY r.project_id, r.updated_at DESC`,
     [orgId, new Date(now.getTime() - OPERATOR.cooldownHours * 3_600_000)],
   )) {
