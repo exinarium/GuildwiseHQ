@@ -3,6 +3,7 @@ import { RightsReportSchema } from '../devops/environment.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { ConnectableForgeSchema, GitConnectionSchema, RepoRefSchema } from '../forge/index.ts';
 import { McpAuthStateSchema } from '../mcp/index.ts';
+import { LocalEndpointSettingSchema } from '../models/local-endpoints.ts';
 import { OrgRoleSchema } from '../orgs/index.ts';
 import {
   JiraStatusSchema,
@@ -85,6 +86,8 @@ export const WorkstationDtoSchema = z.object({
     .optional(),
   /** Work in a project or on this workstation is paused by the platform team (the count of open pauses that apply). */
   platformPauses: z.number().int().optional(),
+  /** The owner's settings for the workstation's local model endpoints (shift limit, window entered by hand). */
+  localEndpointSettings: z.array(LocalEndpointSettingSchema).optional(),
   status: z.enum(['active', 'unlinked']),
   connected: z.boolean(),
   lastSeenAt: IsoTime.nullable(),
