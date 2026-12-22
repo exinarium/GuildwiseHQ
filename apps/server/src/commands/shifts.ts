@@ -973,9 +973,9 @@ export async function applyShiftReport(
                   ? testsOnly
                     ? "Recorded. The card waits at the design gate for the owner's approval; after it the tester works the build stage (tests-only). Finish now."
                     : "Recorded. The card waits at the design gate for the owner's approval. Finish now."
-              : testsOnly
-                ? 'Recorded. The card is tests-only: the tester works the build stage with your design. Finish now.'
-                : 'Recorded. The card goes to the builder with your design. Finish now.';
+                  : testsOnly
+                    ? 'Recorded. The card is tests-only: the tester works the build stage with your design. Finish now.'
+                    : 'Recorded. The card goes to the builder with your design. Finish now.';
         // Over budget (not held, the owner has not kept it as one card): the design is not handed on. The first time the
         // architect's needs-split question is raised; a card that already went to the BA once goes to the owner.
         if (!holdDesign && designSize?.split === 'split' && designSize.proposal) {

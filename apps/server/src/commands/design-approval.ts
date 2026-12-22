@@ -13,11 +13,11 @@ import {
   startsDesignEpisode,
   type WorkflowDefinition,
 } from '@aom/shared';
+import { involvementSwitch } from '../ceo/involvement.ts';
 import { one, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { eligibility } from '../dispatcher/candidates.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { involvementSwitch } from '../ceo/involvement.ts';
 import { cardMessage } from './common.ts';
 
 /** True for a workflow version with the design review stage (`code` v9 and later). */
@@ -45,9 +45,26 @@ const REFS = {
  * clauses, evaluated for the `design_review` stage with the designers excluded and the review's capability required.
  * An offline architect counts (it gets the card when it comes back), a retired or paused one does not.
  */
-export async function secondArchitectFor(tx: Tx, card: Row, designerIds: readonly string[]): Promise<boolean> {
+export async function secondArchitectFor(
+  tx: Tx,
+  card: Row,
+  designerIds: readonly string[],
+): Promise<boolean> {
   const E = eligibility(REFS);
-  const keys = ['scope', 'role', 'senior', 'reviewGuard', 'tier', 'caps', 'home', 'repo', 'env', 'office', 'vault', 'worktree'] as const;
+  const keys = [
+    'scope',
+    'role',
+    'senior',
+    'reviewGuard',
+    'tier',
+    'caps',
+    'home',
+    'repo',
+    'env',
+    'office',
+    'vault',
+    'worktree',
+  ] as const;
   const clauses = keys
     .map((k) => (E as Record<string, string>)[k])
     .filter((c): c is string => typeof c === 'string')
@@ -85,7 +102,8 @@ export async function designHandoffRoute(tx: Tx, card: Row, designerId: string):
   const newEpisode = startsDesignEpisode(doc);
   const designerIds = [...new Set([...(newEpisode ? [] : (doc?.designerAgentIds ?? [])), designerId])];
   const round = (newEpisode ? 0 : (doc?.sendBacks ?? 0)) + 1;
-  const switchValue = (await involvementSwitch(tx, card.org_id, 'design_approval')) === 'ada' ? 'ada' : 'owner';
+  const switchValue =
+    (await involvementSwitch(tx, card.org_id, 'design_approval')) === 'ada' ? 'ada' : 'owner';
   if (switchValue === 'owner') return { route: 'owner', designerIds, newEpisode, round };
   const decided = designApprovalRoute({
     switchValue,
@@ -170,13 +188,19 @@ export function applyDesignReview(input: {
 }): DesignReviewApplied {
   const { card, agent, data, mk } = input;
   if (input.outcomeId !== 'approve' && input.outcomeId !== 'send_back')
-    return { ok: false, error: 'a design review ends with `aom design-review approve` or `aom design-review send-back`' };
+    return {
+      ok: false,
+      error: 'a design review ends with `aom design-review approve` or `aom design-review send-back`',
+    };
   const decision = input.outcomeId === 'approve' ? 'approve' : 'send_back';
   const doc = designApprovalDocOf(card);
   const refusal = designReviewRefusal({ agentId: agent.id, doc, decision, data });
   if (refusal) return { ok: false, error: refusal };
   if (input.startSha && input.headSha && input.startSha !== input.headSha)
-    return { ok: false, error: "a design review changes nothing: the design is the designer's. Reset your changes" };
+    return {
+      ok: false,
+      error: "a design review changes nothing: the design is the designer's. Reset your changes",
+    };
   const cardId = card.id as string;
   const reasons = cleanReasons(data.reasons);
   const note = (data.note ?? input.note ?? '').trim();
@@ -192,7 +216,15 @@ export function applyDesignReview(input: {
       events: [
         mk({
           type: 'DesignApprovalDecided',
-          payload: { cardId, decision: 'approved', by, reasons: [], criteriaMissed: [], round, ...(note ? { note } : {}) },
+          payload: {
+            cardId,
+            decision: 'approved',
+            by,
+            reasons: [],
+            criteriaMissed: [],
+            round,
+            ...(note ? { note } : {}),
+          },
         }),
         cardMessage(
           card,
@@ -209,7 +241,15 @@ export function applyDesignReview(input: {
   const events: AppendInput[] = [
     mk({
       type: 'DesignApprovalDecided',
-      payload: { cardId, decision: 'sent_back', by, reasons, criteriaMissed, round, ...(note ? { note } : {}) },
+      payload: {
+        cardId,
+        decision: 'sent_back',
+        by,
+        reasons,
+        criteriaMissed,
+        round,
+        ...(note ? { note } : {}),
+      },
     }),
     cardMessage(
       card,

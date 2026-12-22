@@ -9,13 +9,13 @@ import {
   CHECKS_POLICY_CAPABILITY,
   type CheckEvidence,
   checkSuites,
-  DESK_SUBKIND,
-  DEVOPS_RECHECK_AFTER_MS,
   DESIGN_REVIEW_AGENT_OUTCOMES,
   DESIGN_REVIEW_STAGE,
-  DevOpsAccessSchema,
+  DESK_SUBKIND,
+  DEVOPS_RECHECK_AFTER_MS,
   type DesignApprovalDoc,
   type DesignSendBack,
+  DevOpsAccessSchema,
   type DevopsShift,
   designSendBackComments,
   devopsBriefOutcomes,
@@ -193,7 +193,8 @@ async function personSendBack(
   db: Queryable,
   card: Row,
 ): Promise<{ name: string; comment: string; at: string; criteriaMissed?: string[] } | null> {
-  const found: Array<{ by: string; comment: string; at: string; label: string; design?: DesignSendBack }> = [];
+  const found: Array<{ by: string; comment: string; at: string; label: string; design?: DesignSendBack }> =
+    [];
   const qa = card.qa?.lastSendBack as { by: string; comment: string; at: string } | undefined;
   if (qa) found.push({ ...qa, label: 'manual QA' });
   const ap = card.approval?.lastSendBack as { by: string; comment: string; at: string } | undefined;
@@ -202,7 +203,13 @@ async function personSendBack(
   // `personGrantSinceLastBuild` does not count it).
   const da = card.design_approval as DesignApprovalDoc | null | undefined;
   if (da?.state === 'sent_back' && da.lastSendBack && String(card.stage).startsWith('investigate'))
-    found.push({ by: da.lastSendBack.agentId, comment: '', at: da.lastSendBack.at, label: 'design', design: da.lastSendBack });
+    found.push({
+      by: da.lastSendBack.agentId,
+      comment: '',
+      at: da.lastSendBack.at,
+      label: 'design',
+      design: da.lastSendBack,
+    });
   const last = found.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0];
   if (!last) return null;
   if (last.design) {
@@ -358,11 +365,11 @@ export async function buildBrief(
       outcomes: allowedOutcomes(wf.definition, workflowView(card), stage.id)
         .filter((o) => stage.id !== DESIGN_REVIEW_STAGE || DESIGN_REVIEW_AGENT_OUTCOMES.includes(o.id))
         .map((o) => ({
-        id: o.id,
-        label: o.label,
-        kind: o.kind,
-        data: o.data,
-      })),
+          id: o.id,
+          label: o.label,
+          kind: o.kind,
+          data: o.data,
+        })),
       maxShiftMinutes: stage.maxShiftMinutes,
     },
     agent: briefAgent(agent),

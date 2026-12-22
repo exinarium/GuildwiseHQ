@@ -1,7 +1,7 @@
 import { DESIGN_GATE_STAGE, type DesignApprovalDoc, DesignApprovalReviewSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { applyDesignReview, designHandoffEvents } from '../src/commands/design-approval.ts';
 import { workflowView } from '../src/commands/cards.ts';
+import { applyDesignReview, designHandoffEvents } from '../src/commands/design-approval.ts';
 import type { AppendInput } from '../src/eventstore/types.ts';
 
 const DESIGNER = '00000000-0000-4000-8000-000000000001';
@@ -109,7 +109,11 @@ describe('design review report (code v9)', () => {
       rework: true,
     });
     const decided = r.ok ? (r.events[0]!.event.payload as Record<string, any>) : {};
-    expect(decided).toMatchObject({ decision: 'sent_back', reasons: [reason], criteriaMissed: ['hands-off test'] });
+    expect(decided).toMatchObject({
+      decision: 'sent_back',
+      reasons: [reason],
+      criteriaMissed: ['hands-off test'],
+    });
     const thread = r.ok ? (r.events[1]!.event.payload as Record<string, any>) : {};
     expect(JSON.stringify(thread)).toContain(reason);
   });
