@@ -27,6 +27,7 @@ import { ProjectPolicyPanel } from '../components/ProjectPolicyPanel.tsx';
 import { ProjectWorkflows } from '../components/ProjectWorkflows.tsx';
 import { ProviderAccountPanel } from '../components/ProviderAccountPanel.tsx';
 import { PrReviewCapPanel } from '../components/PrReviewCapPanel.tsx';
+import { PrReviewRepoSettingsPanel } from '../components/PrReviewRepoSettingsPanel.tsx';
 import { ReferenceReposPanel } from '../components/ReferenceReposPanel.tsx';
 import { RegressionScopePanel } from '../components/RegressionScopePanel.tsx';
 import { ReleaseDocsPrepPanel } from '../components/ReleaseDocsPrepPanel.tsx';
@@ -596,6 +597,15 @@ export function ProjectSettings() {
       {project && activeRepos.some((r) => r.prOnly) && (
         <div id="pr-review-cap" className="scroll-mt-20">
           <PrReviewCapPanel projectId={id} project={project} canChange={project.myRole === 'owner'} />
+        </div>
+      )}
+      {project && activeRepos.some((r) => r.prOnly) && (
+        <div id="pr-review-repos" className="scroll-mt-20">
+          <PrReviewRepoSettingsPanel
+            projectId={id}
+            repos={activeRepos.filter((r) => r.prOnly)}
+            canChange={project.myRole === 'owner'}
+          />
         </div>
       )}
       {project && activeRepos.some((r) => r.prOnly) && (

@@ -982,6 +982,27 @@ A second, deeper reviewer (Opus) can review each pull request together with the 
 - **Marks and precision:** a finding that both reviewers found counts for both reviewers' precision, once each. Reviewers are shown only after you have marked every posted finding.
 - **By hand:** a review you start by hand uses both reviewers while the switch is on.
 
+##### Review settings per repository
+
+In **Project settings**, under **Daily automatic reviews**, the panel **Review settings per repository** lets the project owner tune the review of each PR-only repository. Other members see the values but cannot change them. A repository without settings shows "Not set: this repository is reviewed as before" and is reviewed exactly as described above; **Reset** returns a repository to that state.
+
+- **Triggers and branches:** which events start a review (pull request opened or updated, merge into a branch, on a schedule, by hand), which target branches of pull requests are reviewed (the main branch, any branch, or a list of names) and which branch's merges are reviewed. These are stored for the review workflow; until it uses them, PR-only repositories keep being reviewed as described above.
+- **Finding kinds:** which kinds are posted (defect, criteria, scope, bloat, test; all on by default) and a cap per kind (0 to 5; empty uses the default). A turned-off kind is never posted and is left out of the summary's **Checked** line and its counts; its findings are kept as held back. A cap replaces the kind's default limit (defects: 1 per 100 changed lines; other kinds: 2), but a review never posts more than 1 finding per 100 changed lines of one kind, up to 5.
+- **Model and effort:** the model and effort of the first reviewer (default: Sonnet with the model's own effort). The effort list follows the model; a model without effort levels hides it. A workstation whose runner is not up to date still reviews, with the model's default effort.
+- **Refused values:** an unknown kind, a negative cap or one above 5, an unknown model or an effort the model does not offer are refused with a message naming the field, for example `capPerKind.bloat: the cap cannot be negative`.
+
+What stays at the project level:
+
+| Setting | Level | Rule |
+|---|---|---|
+| Daily automatic reviews | project | Unchanged; counts automatic reviews across all repositories of the project. |
+| Second reviewer (Opus) | project | Unchanged; a repository's model and effort apply to the first reviewer only. |
+| Model, effort | repository | Override the first reviewer; not set = Sonnet with the model's default effort. |
+| Posted kinds, cap per kind | repository | As above; not set = today's limits. |
+| Triggers, branches | repository | Read by the review workflow; not set = every open pull request, any target branch. |
+
+**REVIEW.md house rules.** When the reviewed repository has a `REVIEW.md` at its root, the reviewer reads it as house rules for the review: from the head of the pull request, or from the base branch when the head has none. The summary's **Checked** line then ends with "house rules from REVIEW.md", noting when it came from the base branch, was shortened, or is edited by the change itself. Only the first 16 KB is used; a longer file is cut at a line end with a note saying so. A missing REVIEW.md is not an error. The file only guides what the reviewer reports and how: it cannot make a review approve or block anything, change which kinds are posted or how many, turn off the redaction of secrets, or make the reviewer leave out a finding about security, data, money, sign-in, concurrency, migrations or large deletions.
+
 #### Size check and needs split
 
 - **What it checks:** the size of each recorded pull request against the project's **size budget**, in the project's **size unit** (changed lines or changed files). It is inactive until both are set in Project settings, and the pull request shows **Size check inactive: no size budget set** until then.

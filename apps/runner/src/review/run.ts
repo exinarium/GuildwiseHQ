@@ -28,6 +28,7 @@ import type { RunnerPaths } from '../paths.ts';
 import { cleanAgentTmp, sandboxEnv, sandboxFor, wipeAgent } from '../sandbox/sandbox.ts';
 import { buildAssessment } from './assessment.ts';
 import { anchoredLines, numberDiffForReviewer } from './diff-lines.ts';
+import { type HouseRules, readHouseRules } from './house-rules.ts';
 import {
   type GuideFile,
   type GuideSource,
@@ -78,6 +79,8 @@ export interface PrReviewRunDeps {
   intent?: (payload: PrReviewRunPayload) => Promise<FetchedIntent>;
   /** The repository's CLAUDE.md or CONTRIBUTING.md at the base commit; production reads it with git in the checkout. */
   guide?: (run: ReviewerRun) => Promise<GuideSource>;
+  /** REVIEW.md on the head, else the base; production reads it with git in the checkout. */
+  houseRules?: (run: ReviewerRun) => Promise<HouseRules | null>;
   /** The paths the change touches; production runs `git diff --name-only` in the checkout. */
   changedPaths?: (run: ReviewerRun) => Promise<string[]>;
   now?: () => number;
@@ -378,10 +381,18 @@ export async function runPrReview(
       : fetched.issue
         ? issueWorkItem(fetched.issue)
         : null;
-    const guide = await (deps.guide ?? readGuide)(run).catch((err): GuideSource => {
-      deps.log?.(`pr review ${payload.runId}: could not read the repository guide: ${msg(err)}`);
-      return { file: null, reason: 'unreadable' };
-    });
+    const [guide, houseRules] = await Promise.all([
+      (deps.guide ?? readGuide)(run).catch((err): GuideSource => {
+        deps.log?.(`pr review ${payload.runId}: could not read the repository guide: ${msg(err)}`);
+        return { file: null, reason: 'unreadable' };
+      }),
+      (deps.houseRules ?? ((r: ReviewerRun) => readHouseRules(r.checkout)))(run).catch(
+        (err): HouseRules | null => {
+          deps.log?.(`pr review ${payload.runId}: could not read REVIEW.md: ${msg(err)}`);
+          return null;
+        },
+      ),
+    ]);
     const changedPaths = await (deps.changedPaths ?? gitChangedPaths)(run).catch((err): string[] => {
       deps.log?.(`pr review ${payload.runId}: could not list the changed files: ${msg(err)}`);
       return [...anchors.keys()];
@@ -425,6 +436,7 @@ export async function runPrReview(
         prBody: fetched.prBody,
         workItem,
         guide,
+        houseRules,
       }),
       cwd: run.checkout,
       sandbox: run.sandbox,
@@ -440,6 +452,7 @@ export async function runPrReview(
         seniority: 'senior',
         runtime: payload.runtime,
         model: payload.model,
+        ...(payload.effort ? { effort: payload.effort } : {}),
         skills: [],
         permissions: reviewerPermissions(),
         isDevops: false,
@@ -504,6 +517,16 @@ export async function runPrReview(
       ...(usage ? { usage } : {}),
       ...(followUp ? { followUp, resolved: dedupeResolved(resolved) } : {}),
       assessment,
+      ...(houseRules
+        ? {
+            houseRules: {
+              source: houseRules.source,
+              bytes: houseRules.bytes,
+              truncated: houseRules.truncated,
+              changed: houseRules.changed,
+            },
+          }
+        : {}),
     };
   };
 
