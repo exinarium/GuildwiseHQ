@@ -20,11 +20,13 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { agentActor, orgScope } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
+import { withAppendTx } from '../db/tx.ts';
 import { subjectProjectPaused } from '../dispatcher/project-hold.ts';
 import { HttpError } from '../errors.ts';
 import { withActingAgent } from '../eventstore/acting.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { ceoBy } from './actions.ts';
+import { correctedSituation, defaultSituation, recordDecisionIn, refsOf } from './decision-memory.ts';
 import { ceoDecisionItemEvents, REVIEWED_CLASSES } from './decisions.ts';
 import { designHoldsKeptForAda } from './design-hold.ts';
 import { ACTIONS } from './registry.ts';
@@ -113,7 +115,7 @@ export async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Pro
     } else if (kind === 'memory') {
       const r = await one(
         ctx.pool,
-        `SELECT 1 FROM ceo_memories WHERE id=$1 AND org_id=$2 AND status='active'`,
+        `SELECT 1 FROM ceo_memories WHERE id=$1 AND org_id=$2 AND status='active' AND kind <> 'decision'`,
         [id, orgId],
       );
       if (r) n++;
@@ -121,6 +123,9 @@ export async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Pro
   }
   return n;
 }
+
+const situationOf = (cls: string, p: Prepared): string | undefined =>
+  p.situation ?? defaultSituation(cls, p.subjectKind, p.subjectId);
 
 async function genericLimit(
   env: ActionEnv,
@@ -161,6 +166,15 @@ async function genericLimit(
       [env.orgId, cls, prepared.subjectKind, prepared.subjectId, dayAgo],
     );
     if (undone) return 'the owner undid this kind of action on this subject in the last day';
+  }
+  // The owner corrected this same decision (same class, same situation): Ada recommends it, the owner decides.
+  const situation = situationOf(cls, prepared);
+  if (situation && !ownerRequested(origin)) {
+    const corrected = await correctedSituation(env.ctx.pool, env.orgId, cls, situation);
+    if (corrected) {
+      const rule = corrected.rule.replace(/\s+/g, ' ').trim();
+      return `the owner corrected this same decision on ${corrected.at.toISOString().slice(0, 10)} ("${rule.length > 160 ? `${rule.slice(0, 159)}…` : rule}"): recommend it, do not decide it again`;
+    }
   }
   return undefined;
 }
@@ -686,14 +700,40 @@ export async function runAction(
       : stored && (prepared.involvement || heldBack)
         ? [involvementDecisionEvent(env, stored, def, params, prepared, rpc.reason, executed)]
         : [];
-    await ctx.store.append([
-      auditEvent(env, origin, eff, call, prepared, 'decided', verdict, key, {
-        result: executed.result,
-        inverse: executed.inverse,
-      }),
-      ...decisionEvents,
-      ...(lifted ? [] : await reviewEvents(env, eff, call, prepared, executed, origin)),
-    ]);
+    const reviewList = lifted ? [] : await reviewEvents(env, eff, call, prepared, executed, origin);
+    // Ada's own decision is also her memory: the audit row and the memory row commit together.
+    const memorize = !origin.acceptedFrom && !opts.force && !ownerRequested(origin);
+    await withAppendTx(ctx.pool, async (tx) => {
+      await ctx.store.append(
+        [
+          auditEvent(env, origin, eff, call, prepared, 'decided', verdict, key, {
+            result: executed.result,
+            inverse: executed.inverse,
+          }),
+          ...decisionEvents,
+          ...reviewList,
+        ],
+        { tx },
+      );
+      if (memorize)
+        await recordDecisionIn(ctx, tx, {
+          orgId: env.orgId,
+          ceoAgentId: env.agentId,
+          cls: eff.cls,
+          actionId: env.actionId,
+          what: def.describe(params, prepared),
+          reason: rpc.reason,
+          subjectKind: prepared.subjectKind,
+          subjectId: prepared.subjectId,
+          subjectLabel: prepared.subjectLabel,
+          situation: situationOf(eff.cls, prepared),
+          refs: [
+            ...refsOf(executed.result),
+            ...(prepared.subjectKind === 'card' && prepared.subjectId ? [prepared.subjectId] : []),
+          ],
+          level: involvementOf(env.ceo.storedPolicy ?? env.ceo.policy).level,
+        });
+    });
     return {
       status: 'executed',
       mode: 'decided',

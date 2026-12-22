@@ -42,7 +42,14 @@ export const CeoTaskWatch = z.object({
   id: z.string().min(1),
 });
 
-export const CeoMemoryKind = z.enum(['rule', 'preference', 'decision_pattern', 'fact', 'correction']);
+export const CeoMemoryKind = z.enum([
+  'rule',
+  'preference',
+  'decision_pattern',
+  'fact',
+  'correction',
+  'decision',
+]);
 export type CeoMemoryKind = z.infer<typeof CeoMemoryKind>;
 export const CeoMemoryStatus = z.enum(['active', 'candidate', 'retired']);
 export type CeoMemoryStatus = z.infer<typeof CeoMemoryStatus>;
@@ -55,6 +62,8 @@ export const CeoMemorySource = z.enum([
   'owner_training',
   /** "You did X, I'd rather Y" (front door, section 7). */
   'owner_correction',
+  /** Ada's own operator decision (kind 'decision'), recorded by the server. */
+  'ceo_decision',
 ]);
 export type CeoMemorySource = z.infer<typeof CeoMemorySource>;
 
@@ -272,6 +281,19 @@ export const ceoEvents = [
       /** The class the pattern is about (decision patterns). */
       class: z.string().max(60).optional(),
       by: Id.optional(),
+      /** Ada's own operator decision (kind 'decision'). Ids and refs only: the text stays operational. */
+      decision: z
+        .object({
+          actionId: Id.optional(),
+          subjectKind: z.string().max(40),
+          subjectId: z.string().max(100),
+          situation: z.string().max(200).optional(),
+          refs: z.array(z.string().max(80)).max(20).default([]),
+          level: z.enum(['hands_off', 'check_ins', 'hands_on']).optional(),
+        })
+        .optional(),
+      /** A correction or lesson about a decision memory: the decision it corrects. */
+      about: Id.optional(),
     }),
   ),
   defineEvent(

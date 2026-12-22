@@ -140,9 +140,7 @@ describe('the /api/v1 write guard', () => {
       'POST /api/v1/blog/posts/:slug/publish',
       'POST /api/v1/blog/posts/:slug/share',
     ]);
-    expect({ ...KEY_WRITES_PENDING_PIPELINE }).toEqual({
-      'POST /api/v1/cards/:card/comments': 'API-4b',
-    });
+    expect({ ...KEY_WRITES_PENDING_PIPELINE }).toEqual({});
     expect(Object.isFrozen(BLOG_V1_WRITE_ROUTES)).toBe(true);
     expect(Object.isFrozen(KEY_WRITES_PENDING_PIPELINE)).toBe(true);
   });

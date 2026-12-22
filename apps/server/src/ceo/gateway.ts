@@ -14,6 +14,7 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { HttpError } from '../errors.ts';
 import { backlogLine, findBacklogItems } from './actions5.ts';
 import { recordCorrection } from './corrections.ts';
+import { showDecision } from './decision-memory.ts';
 import {
   collectWorkstationDiagnostics,
   fullPowerRefusal,
@@ -553,6 +554,7 @@ async function devopsStatus(ctx: Ctx, orgId: string, requestId: string): Promise
 
 async function show(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'show' }>): Promise<string> {
   const ref = rpc.ref;
+  if (rpc.kind === 'decision') return showDecision(ctx, orgId, ref);
   if (rpc.kind === 'card') {
     const c = await one(
       ctx.pool,
@@ -561,6 +563,12 @@ async function show(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'show' }
       [orgId, ref],
     );
     if (!c) return 'card not found';
+    const decided = await one<{ n: number }>(
+      ctx.pool,
+      `SELECT count(*)::int AS n FROM ceo_memories WHERE org_id=$1 AND kind='decision' AND status <> 'forgotten'
+          AND (subject_id=$2 OR refs && ARRAY[$2, $3]::text[])`,
+      [orgId, c.id, c.ref],
+    );
     const msgs = await rows(
       ctx.pool,
       `SELECT kind, body, author_kind, created_at FROM thread_messages WHERE thread_id=$1 ORDER BY created_at DESC LIMIT 6`,
@@ -568,6 +576,7 @@ async function show(ctx: Ctx, orgId: string, rpc: Extract<CeoRpc, { op: 'show' }
     );
     return [
       `${c.ref} id=${c.id} status=${c.status} stage=${c.stage} priority=${c.priority} rework=${c.rework_round} agent=${c.agent_name ?? '-'}${c.retry_after ? ` backoff_until=${new Date(c.retry_after).toISOString()}` : ''}`,
+      ...(decided?.n ? [`Ada's decisions on this card: ${decided.n} (aom ceo show decision ${c.ref})`] : []),
       renderCeoData(
         `Card ${c.ref}`,
         `${c.title}\n\nRecent thread:\n${msgs

@@ -23,6 +23,20 @@ export interface NewMemory {
   /** The owner who stated it (user actor) or the CEO agent that recorded it. */
   byUserId?: string;
   byAgentId?: string;
+  /** A correction or lesson about a decision memory: the decision it corrects. */
+  about?: string | undefined;
+  /** Ada's own operator decision (kind 'decision'). */
+  decision?: DecisionMeta | undefined;
+}
+
+/** What a decision memory records besides its text (ids and refs only). */
+export interface DecisionMeta {
+  actionId?: string | undefined;
+  subjectKind: string;
+  subjectId: string;
+  situation?: string | undefined;
+  refs: string[];
+  level?: 'hands_off' | 'check_ins' | 'hands_on' | undefined;
 }
 
 /** Records a memory: the event carries the hash, the text goes to the operational table in the same transaction. */
@@ -52,6 +66,19 @@ export async function addMemoryIn(ctx: Ctx, tx: Tx, m: NewMemory): Promise<strin
             textHash: textHash(m.text),
             ...(m.cls ? { class: m.cls } : {}),
             ...(m.byUserId ? { by: m.byUserId } : {}),
+            ...(m.about ? { about: m.about } : {}),
+            ...(m.decision
+              ? {
+                  decision: {
+                    ...(m.decision.actionId ? { actionId: m.decision.actionId } : {}),
+                    subjectKind: m.decision.subjectKind,
+                    subjectId: m.decision.subjectId,
+                    ...(m.decision.situation ? { situation: m.decision.situation } : {}),
+                    refs: m.decision.refs,
+                    ...(m.decision.level ? { level: m.decision.level } : {}),
+                  },
+                }
+              : {}),
           },
         },
         actor: m.byAgentId
@@ -84,6 +111,12 @@ export interface MemoryDto {
   quote: string;
   createdAt: string;
   lastConfirmedAt: string | null;
+  /** Decision memories only. */
+  decision?: DecisionMeta;
+  /** The decision memory this correction or lesson is about. */
+  about?: string | null;
+  /** Decision memories only: the active corrections about it. */
+  corrections?: Array<{ memoryId: string; rule: string; at: string }>;
 }
 
 const toDto = (r: Row): MemoryDto => ({
@@ -100,6 +133,19 @@ const toDto = (r: Row): MemoryDto => ({
   quote: r.quote ?? '',
   createdAt: new Date(r.created_at).toISOString(),
   lastConfirmedAt: r.last_confirmed_at ? new Date(r.last_confirmed_at).toISOString() : null,
+  ...(r.kind === 'decision'
+    ? {
+        decision: {
+          ...(r.action_id ? { actionId: r.action_id } : {}),
+          subjectKind: r.subject_kind ?? '',
+          subjectId: r.subject_id ?? '',
+          ...(r.situation ? { situation: r.situation } : {}),
+          refs: r.refs ?? [],
+          ...(r.involvement_level ? { level: r.involvement_level } : {}),
+        },
+      }
+    : {}),
+  ...(r.about_memory_id ? { about: r.about_memory_id } : {}),
 });
 
 const SELECT = `SELECT m.*, t.text, t.quote FROM ceo_memories m LEFT JOIN ceo_memory_text t ON t.memory_id = m.id`;
@@ -107,16 +153,30 @@ const SELECT = `SELECT m.*, t.text, t.quote FROM ceo_memories m LEFT JOIN ceo_me
 export async function listMemories(
   ctx: Ctx,
   orgId: string,
-  opts: { status?: string; includeRetired?: boolean } = {},
+  opts: { status?: string; includeRetired?: boolean; kind?: string } = {},
 ): Promise<MemoryDto[]> {
+  // Ada's own decisions are listed only on request (kind=decision): the Memory tab is the owner's knowledge base.
+  const decisions = opts.kind === 'decision';
   const list = await rows(
     ctx.pool,
     `${SELECT} WHERE m.org_id=$1 AND m.status <> 'forgotten' AND ($2::text IS NULL OR m.status=$2)
-        AND ($3::boolean OR m.status <> 'retired')
-      ORDER BY (m.status='candidate') DESC, m.created_at DESC LIMIT 300`,
-    [orgId, opts.status ?? null, opts.includeRetired === true],
+        AND ($3::boolean OR m.status <> 'retired') AND (m.kind = 'decision') = $4::boolean
+      ORDER BY (m.status='candidate') DESC, m.created_at DESC LIMIT ${decisions ? 100 : 300}`,
+    [orgId, opts.status ?? null, opts.includeRetired === true, decisions],
   );
-  return list.map(toDto);
+  const dtos = list.map(toDto);
+  if (decisions && dtos.length) {
+    const cor = await rows(
+      ctx.pool,
+      `${SELECT} WHERE m.org_id=$1 AND m.status='active' AND m.about_memory_id = ANY($2::uuid[]) ORDER BY m.created_at`,
+      [orgId, dtos.map((d) => d.id)],
+    );
+    for (const d of dtos)
+      d.corrections = cor
+        .filter((c) => c.about_memory_id === d.id)
+        .map((c) => ({ memoryId: c.id, rule: c.text ?? '', at: new Date(c.created_at).toISOString() }));
+  }
+  return dtos;
 }
 
 /**
@@ -161,7 +221,7 @@ export async function relevantMemories(
   const matched = words.length
     ? await rows(
         ctx.pool,
-        `${SELECT} WHERE m.org_id=$1 AND m.status='active' AND t.search @@ to_tsquery('simple', $2)
+        `${SELECT} WHERE m.org_id=$1 AND m.status='active' AND m.kind <> 'decision' AND t.search @@ to_tsquery('simple', $2)
           ORDER BY m.confidence DESC LIMIT $3`,
         [orgId, words.join(' | '), limit],
       )
@@ -182,7 +242,7 @@ export async function searchMemories(ctx: Ctx, orgId: string, q: string): Promis
   if (!words.length) return [];
   const list = await rows(
     ctx.pool,
-    `${SELECT} WHERE m.org_id=$1 AND m.status IN ('active','candidate') AND t.search @@ to_tsquery('simple', $2) LIMIT 10`,
+    `${SELECT} WHERE m.org_id=$1 AND m.status IN ('active','candidate') AND m.kind <> 'decision' AND t.search @@ to_tsquery('simple', $2) LIMIT 10`,
     [orgId, words.join(' | ')],
   );
   return list.map(toDto);

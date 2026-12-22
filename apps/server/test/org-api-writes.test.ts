@@ -18,6 +18,12 @@ const api = (secret: string, method: string, url: string, body?: unknown) =>
     },
     ...(body !== undefined ? { body } : {}),
   });
+/** A card comment: a pipeline write, so it carries an idempotency key. */
+const comment = (secret: string, cardId: string, body: string) =>
+  w.t.req('POST', `/api/v1/cards/${cardId}/comments`, {
+    headers: { ...bearer(secret), 'idempotency-key': randomUUID() },
+    body: { body },
+  });
 
 beforeAll(async () => {
   w = await createWorld({ logStream: { write: (l: string) => void logs.push(l) } });
@@ -54,7 +60,7 @@ describe('key-authenticated writes', () => {
   it('a key without cards:comment gets 403 naming the scope', async () => {
     const { secret } = await mint(['board:read']);
     const card = await w.card({ title: 'Scoped' });
-    const r = await api(secret, 'POST', `/api/v1/cards/${card.id}/comments`, { body: 'hello' });
+    const r = await comment(secret, card.id, 'hello');
     expect(r.status).toBe(403);
     expect(r.body.error.code).toBe('insufficient_scope');
     expect(r.body.error.message).toContain('cards:comment');
@@ -63,7 +69,7 @@ describe('key-authenticated writes', () => {
   it('a comment made with a key is attributed to the key operator, in the event and on the card thread', async () => {
     const { key, secret } = await mint(['cards:comment']);
     const card = await w.card({ title: 'Commented' });
-    const r = await api(secret, 'POST', `/api/v1/cards/${card.id}/comments`, { body: 'from outside' });
+    const r = await comment(secret, card.id, 'from outside');
     expect(r.status).toBe(201);
     const operator = (await q('SELECT operator_user_id FROM org_api_keys WHERE id=$1', [key.id]))[0]
       ?.operator_user_id as string;
@@ -186,7 +192,7 @@ describe('key-authenticated writes', () => {
   it('the organization audit export carries key lifecycle events, operator actions and request rows', async () => {
     const { key, secret } = await mint(['cards:comment']);
     const card = await w.card({ title: 'Export' });
-    await api(secret, 'POST', `/api/v1/cards/${card.id}/comments`, { body: 'x' });
+    await comment(secret, card.id, 'x');
     await api(secret, 'POST', `/api/v1/projects/${w.projectId}/backlog`, { title: 'nope' });
     const r = await w.t.req('GET', '/api/org/audit/export?format=json', {
       cookie: w.owner.cookie,
@@ -246,7 +252,7 @@ describe('key-authenticated writes', () => {
   it('never writes the secret to the database, the events, the audit rows or the logs', async () => {
     const { key, secret } = await mint(['cards:comment', 'backlog:write']);
     const card = await w.card({ title: 'Secret hunt' });
-    await api(secret, 'POST', `/api/v1/cards/${card.id}/comments`, { body: 'hi' });
+    await comment(secret, card.id, 'hi');
     await api(secret, 'GET', '/api/v1/me');
     await api(`${secret}x`, 'GET', '/api/v1/me');
     const dump = async (table: string) => JSON.stringify(await q(`SELECT * FROM ${table}`));

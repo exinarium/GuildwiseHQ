@@ -738,3 +738,44 @@ test('each "What I did" link opens its place: the fix card, the DevOps request t
   await expect(page.getByTestId(`desk-item-${seeded.kept}`)).toContainText('The OPL cache volume is full');
   await page.screenshot({ path: test.info().outputPath('desk-item-left-for-owner.png'), fullPage: true });
 });
+
+test('Ada records each decision with its reason, subject, level and time; the owner corrects it and the correction is linked', async () => {
+  // the CI fix card of the earlier test was filed by Ada herself: her decision memory names the card and the reason
+  const decisions = async () => {
+    const r = await api.get('/api/ceo/memories?kind=decision');
+    expect(r.ok(), await r.text()).toBeTruthy();
+    return (await r.json()).memories as any[];
+  };
+  const list = await decisions();
+  expect(list.length, 'Ada recorded decisions for her loop actions').toBeGreaterThan(0);
+  const fix = list.find((m) => m.class === 'ci.fix_card' && (m.decision?.refs ?? []).includes(seeded.ciFix));
+  expect(fix, `a decision memory names the fix card ${seeded.ciFix}`).toBeTruthy();
+  expect(fix.kind).toBe('decision');
+  expect(fix.decision.level, 'the involvement level at the time').toBe('check_ins');
+  expect(String(fix.text), 'the recorded reason').toContain('CI on local has failed');
+  expect(String(fix.text).length, 'the memory states the decision and a reason').toBeGreaterThan(30);
+  expect(fix.createdAt ?? fix.created_at, 'the time is stored').toBeTruthy();
+
+  // the Memory tab (default list) never shows Ada's own decisions as the owner's rules
+  const dflt = (await (await api.get('/api/ceo/memories')).json()).memories as any[];
+  expect(dflt.filter((m) => m.kind === 'decision')).toHaveLength(0);
+
+  // the owner corrects the action: the correction is stored next to the decision
+  const action = (
+    await q<{ id: string }>(`SELECT id FROM ceo_actions WHERE org_id=$1 AND idem_key LIKE $2`, [
+      orgId,
+      `operator:ci:${projectId}:local:%`,
+    ])
+  )[0]!;
+  const c = await api.post('/api/ceo/corrections', {
+    headers: hdr,
+    data: {
+      actionId: action.id,
+      text: 'A red CI on local needs me first, ask before filing.',
+      remedy: 'none',
+    },
+  });
+  expect(c.ok(), await c.text()).toBeTruthy();
+  const after = (await decisions()).find((m) => m.id === fix.id);
+  expect(after.corrections?.length, 'the correction is linked to the original decision').toBeGreaterThan(0);
+});

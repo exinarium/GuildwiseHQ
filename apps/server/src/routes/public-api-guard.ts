@@ -15,9 +15,7 @@ export const BLOG_V1_WRITE_ROUTES: readonly string[] = Object.freeze([
   'POST /api/v1/blog/posts/:slug/share',
 ]);
 
-export const KEY_WRITES_PENDING_PIPELINE: Readonly<Record<string, string>> = Object.freeze({
-  'POST /api/v1/cards/:card/comments': 'API-4b',
-});
+export const KEY_WRITES_PENDING_PIPELINE: Readonly<Record<string, string>> = Object.freeze({});
 
 const methodsOf = (r: RouteOptions): string[] =>
   (Array.isArray(r.method) ? r.method : [r.method]).map((m) => String(m).toUpperCase());

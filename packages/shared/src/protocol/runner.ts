@@ -444,6 +444,8 @@ export const ShiftBriefSchema = z.object({
         source: z.literal('email'),
         /** `webhook`: the text came from an incoming webhook, not an e-mail (older runners still say "e-mail"). */
         kind: z.enum(['email', 'webhook']).optional(),
+        /** What the untrusted block is labelled with (`API key "<name>"`); absent: derived from `kind`. */
+        label: z.string().max(120).optional(),
         fields: z.array(z.string()),
         title: z.boolean().default(true),
         from: z.string().optional(),
