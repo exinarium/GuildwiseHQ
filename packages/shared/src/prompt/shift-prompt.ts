@@ -442,13 +442,23 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   parts.push(section('Constraints', renderOrgText('Constraints', constraintLines.join('\n'))));
   if (brief.ledger.length > 0) {
     const more = (brief.ledgerTotal ?? brief.ledger.length) - brief.ledger.length;
+    // An entry written through a public API key is outside content: its own untrusted block, never org text.
+    const own = brief.ledger.filter((l) => !l.untrusted);
+    const outsideEntries = brief.ledger.filter((l) => l.untrusted);
     parts.push(
       section(
         'Decisions on this card',
         [
-          renderOrgText(
-            'Decisions on this card',
-            brief.ledger.map((l) => `- (${l.scope}) ${l.title}: ${l.body.trim()}`).join('\n'),
+          ...(own.length
+            ? [
+                renderOrgText(
+                  'Decisions on this card',
+                  own.map((l) => `- (${l.scope}) ${l.title}: ${l.body.trim()}`).join('\n'),
+                ),
+              ]
+            : []),
+          ...outsideEntries.map((l) =>
+            renderUntrusted(`Decision written through an API key (${l.scope})`, `${l.title}: ${l.body.trim()}`),
           ),
           ...(more > 0
             ? [
@@ -662,7 +672,12 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       brief.thread
         .map((m) =>
           m.untrusted
-            ? `- ${m.authorName} (${m.kind}, ${m.at}):\n${renderUntrusted(`E-mail reply from ${m.authorName}`, m.body)}`
+            ? `- ${m.authorName} (${m.kind}, ${m.at}):\n${renderUntrusted(
+                m.untrustedSource === 'api_key'
+                  ? `Message written through an API key by ${m.authorName}`
+                  : `E-mail reply from ${m.authorName}`,
+                m.body,
+              )}`
             : `- ${oneLineText(m.authorName, 80)} (${m.kind}, ${m.at}):\n${renderOrgText(`Message from ${oneLineText(m.authorName, 80)}`, m.body)}`,
         )
         .join('\n'),

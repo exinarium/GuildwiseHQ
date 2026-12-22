@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { renderUntrusted } from '../prompt/untrusted.ts';
 
 /**
  * Project backlog: wanted work kept outside development until the owner sends it to the BA. The filter, the sort and
@@ -220,9 +221,13 @@ export function backlogContextBlock(item: {
   tags: readonly string[];
   source: BacklogSourceDto;
 }): string {
-  const body = item.description.trim() || item.title;
+  const text = item.description.trim() || item.title;
+  // An item an API key added is outside content: it reaches the BA inside an untrusted block, never as the owner's words.
+  const byKey = item.source.kind === 'owner' && Boolean(item.source.operatorName);
+  const body = byKey ? renderUntrusted('Backlog item added through an API key', `${item.title}\n\n${text}`) : text;
   const parts = [`From the project backlog. Priority: ${BACKLOG_PRIORITY_LABEL[item.priority]}.`];
   if (item.tags.length) parts.push(`Tags: ${item.tags.join(', ')}.`);
+  if (byKey) parts.push('Added through a public API key, not by the owner.');
   if (item.source.kind === 'agent') {
     parts.push(
       `Suggested by ${item.source.agentName}${item.source.cardRef ? ` while working on ${item.source.cardRef}` : ''}.`,

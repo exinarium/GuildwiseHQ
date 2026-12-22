@@ -18,6 +18,7 @@ import {
   PhaseReportDataSchema,
   PhaseResultsDataSchema,
 } from '../phases/index.ts';
+import { renderUntrusted } from '../prompt/untrusted.ts';
 import { QuestionTopicSchema } from '../questions/index.ts';
 import { PublicationOutcomeSchema } from '../research/index.ts';
 
@@ -210,6 +211,8 @@ export const LedgerMatchSchema = z.object({
   title: z.string(),
   body: z.string(),
   rank: z.number().optional(),
+  /** Written through a public API key: outside content, shown inside an untrusted block. */
+  untrusted: z.boolean().optional(),
 });
 export type LedgerMatch = z.infer<typeof LedgerMatchSchema>;
 
@@ -233,7 +236,11 @@ export type LedgerSearchResult = z.infer<typeof LedgerSearchResultSchema>;
 export function formatLedgerMatches(entries: readonly LedgerMatch[]): string {
   if (entries.length === 0) return 'No matching ledger entries.';
   return entries
-    .map((e) => `- [${e.scope}] ${e.title} (id ${e.id})\n  ${e.body.trim().replace(/\n/g, '\n  ')}`)
+    .map((e) =>
+      e.untrusted
+        ? `- [${e.scope}] (id ${e.id}), written through an API key:\n${renderUntrusted('Ledger entry written through an API key', `${e.title}\n${e.body}`)}`
+        : `- [${e.scope}] ${e.title} (id ${e.id})\n  ${e.body.trim().replace(/\n/g, '\n  ')}`,
+    )
     .join('\n');
 }
 

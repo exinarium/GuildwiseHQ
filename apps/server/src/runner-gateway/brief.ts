@@ -482,12 +482,15 @@ export async function buildBrief(
     thread: capThread(thread.reverse(), opts.fullThread).map((m) => {
       // Replies that came in by e-mail are outside text: their name is not the sender's to choose either.
       const outside = m.data?.source === 'email';
+      // A Desk answer written through a public API key is outside content too.
+      const byKey = !outside && Boolean(m.data?.outside);
       return {
         authorName: outside ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
         kind: m.kind,
         body: m.body,
         at: iso(m.created_at) as string,
         ...(outside ? { untrusted: true } : {}),
+        ...(byKey ? { untrusted: true, untrustedSource: 'api_key' as const } : {}),
       };
     }),
     standingOrders: [
@@ -1259,7 +1262,12 @@ export async function devopsCardBrief(
     comments: comments.reverse().map((m) => ({
       authorName: m.user_name ?? m.agent_name ?? 'system',
       kind: m.kind,
-      body: m.data?.source === 'email' ? renderUntrusted('E-mail reply', m.body) : m.body,
+      body:
+        m.data?.source === 'email'
+          ? renderUntrusted('E-mail reply', m.body)
+          : m.data?.outside
+            ? renderUntrusted('Message written through an API key', m.body)
+            : m.body,
       at: iso(m.created_at) as string,
     })),
   };

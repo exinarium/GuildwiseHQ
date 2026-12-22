@@ -96,7 +96,7 @@ export interface CallOrigin {
 const inflight = new Set<string>();
 
 /** How many valid evidence ids the call cites (ledger entries, active owner memories). */
-async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Promise<number> {
+export async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Promise<number> {
   let n = 0;
   for (const raw of ids) {
     const [kind, id] = raw.split(':');
