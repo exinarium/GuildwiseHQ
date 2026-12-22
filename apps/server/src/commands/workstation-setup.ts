@@ -710,16 +710,82 @@ export async function recheckProjectEnvironment(
 ): Promise<number> {
   let n = 0;
   await withAppendTx(ctx.pool, async (tx) => {
-    const stations = (await projectWorkstations(tx, projectId)).filter(
-      (w) => !workstationId || w.id === workstationId,
-    );
-    const events: AppendInput[] = [];
-    for (const w of stations)
-      events.push(...(await environmentRequestEvents(ctx, tx, projectId, w.id, 'manual')));
+    const { events } = await recheckEnvironmentEvents(ctx, tx, projectId, workstationId);
     n = events.length;
     if (events.length) await ctx.store.append(events, { tx });
   });
   return n;
+}
+
+/** The events of "Check again" for one project, inside the caller's transaction, and the workstations they ask. */
+async function recheckEnvironmentEvents(
+  ctx: Ctx,
+  tx: Tx,
+  projectId: string,
+  workstationId?: string,
+): Promise<{ events: AppendInput[]; workstationIds: string[] }> {
+  const stations = (await projectWorkstations(tx, projectId)).filter(
+    (w) => !workstationId || w.id === workstationId,
+  );
+  const events: AppendInput[] = [];
+  const workstationIds: string[] = [];
+  for (const w of stations) {
+    const e = await environmentRequestEvents(ctx, tx, projectId, w.id, 'manual');
+    if (e.length) {
+      events.push(...e);
+      workstationIds.push(w.id);
+    }
+  }
+  return { events, workstationIds };
+}
+
+/** Open "no commits yet" items of every project repository with the same remote as `repoId`. */
+const OPEN_EMPTY_ITEMS_SQL = `SELECT d.id, d.project_id FROM desk_items d
+   JOIN project_repos pr ON pr.id::text = d.data->>'repoId' AND pr.removed_at IS NULL
+   JOIN project_repos me ON me.id = $2 AND me.remote_url_normalized = pr.remote_url_normalized
+  WHERE d.subkind = $1 AND d.status = 'open'`;
+
+/** Cheap read outside any lock: is a "no commits yet" item open for this repository's remote? */
+export async function hasOpenEmptyRepoItem(db: Queryable, repoId: string): Promise<boolean> {
+  return !!(await one(db, `${OPEN_EMPTY_ITEMS_SQL} LIMIT 1`, [DESK_SUBKIND.repoEmpty, repoId]));
+}
+
+/**
+ * A sync found the working branch on origin. Each open "no commits yet" item of a repository with the same remote is
+ * resolved, and each of those projects gets its environment checked again, once, as with "Check again" (a project the
+ * bootstrap job holds, or one that is not active, only has its item resolved). Nothing when no such item is open (a
+ * repository that was never empty, or a repeated report).
+ */
+export async function firstBranchEvents(
+  ctx: Ctx,
+  tx: Tx,
+  repoId: string,
+  branch: string,
+): Promise<{ events: AppendInput[]; workstationIds: string[] }> {
+  const items = await rows(tx, `${OPEN_EMPTY_ITEMS_SQL} ORDER BY d.created_at`, [
+    DESK_SUBKIND.repoEmpty,
+    repoId,
+  ]);
+  const events: AppendInput[] = [];
+  const ws = new Set<string>();
+  const projects = new Map<string, Row>();
+  for (const it of items) {
+    let project = projects.get(it.project_id);
+    if (!project) {
+      project = await one(tx, 'SELECT id, org_id, status FROM projects WHERE id=$1', [it.project_id]);
+      if (!project) continue;
+      projects.set(project.id, project);
+    }
+    events.push(resolveDeskItem(project, it.id, `The repository has its first commit now (${branch}).`));
+  }
+  for (const project of projects.values()) {
+    if (project.status !== 'active') continue;
+    if (await bootstrapHoldsEnvironment(tx, project.id)) continue;
+    const r = await recheckEnvironmentEvents(ctx, tx, project.id);
+    events.push(...r.events);
+    for (const id of r.workstationIds) ws.add(id);
+  }
+  return { events, workstationIds: [...ws] };
 }
 
 // ------------------------------------------------------------------------------------------------- rights
