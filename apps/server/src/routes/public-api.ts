@@ -24,6 +24,7 @@ import {
   revokeOrgApiKey,
 } from '../commands/org-keys.ts';
 import type { Ctx } from '../context.ts';
+import { eventRoutes } from './public-api-events.ts';
 import { typed } from './util.ts';
 
 const IdParams = z.object({ id: z.string().uuid() });
@@ -74,6 +75,8 @@ export function publicApiRoutes(ctx: Ctx) {
       await logOrgApiRequest(ctx, req, reply.statusCode);
       return payload;
     });
+
+    eventRoutes(ctx, fastify);
 
     app.get('/api/v1/me', async (req, reply) => {
       const key = await authenticateOrgKey(ctx, req, reply, {

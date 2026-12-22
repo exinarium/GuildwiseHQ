@@ -16,6 +16,7 @@ import { PlanTab } from '../components/orgsettings/PlanTab.tsx';
 import { ProjectLinksTab } from '../components/orgsettings/ProjectLinksTab.tsx';
 import { RelayTab } from '../components/orgsettings/RelayTab.tsx';
 import { StorageTab } from '../components/orgsettings/StorageTab.tsx';
+import { WebhooksTab } from '../components/orgsettings/WebhooksTab.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import { EmptyState, ErrorBox, PageHeader, PageSkeleton, Tabs } from '../components/ui.tsx';
 import { ext } from '../extension/index.ts';
@@ -57,6 +58,7 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
           { id: 'links', label: 'Project links' },
           { id: 'providers', label: 'Model providers' },
           { id: 'api-keys', label: 'API keys' },
+          { id: 'webhooks', label: 'Outgoing webhooks' },
           { id: 'plan', label: 'Plan & limits' },
           { id: 'audit', label: 'Audit log' },
         ]
@@ -115,6 +117,7 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
         {tab === 'links' && manager && <ProjectLinksTab />}
         {tab === 'providers' && manager && <OrgProvidersBody />}
         {tab === 'api-keys' && manager && <ApiKeysTab canCreate={role === 'owner'} />}
+        {tab === 'webhooks' && manager && <WebhooksTab />}
         {tab === 'plan' && manager && <PlanTab org={org.data} />}
         {tab === 'audit' && manager && <AuditTab />}
         {tab === 'devops' && role === 'owner' && <OrgDevopsLogTab />}
