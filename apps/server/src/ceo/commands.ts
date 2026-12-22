@@ -309,7 +309,10 @@ async function pre(
     if (c.claim_id) return 'an agent has started on the card';
   }
   if (name === 'backlog-reopen') {
-    const b = await one(tx, 'SELECT status FROM backlog_items WHERE id=$1 AND org_id=$2', [params.item, orgId]);
+    const b = await one(tx, 'SELECT status FROM backlog_items WHERE id=$1 AND org_id=$2', [
+      params.item,
+      orgId,
+    ]);
     if (b?.status !== 'dropped') return 'the item is not dropped any more';
   }
   if (name === 'dismiss-item') {

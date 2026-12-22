@@ -137,7 +137,11 @@ const STOP = new Set([
 /** Lower case alphanumeric words with the stop words and the small endings removed. */
 export function backlogTitleTokens(title: string): string[] {
   const words = title.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  return [...new Set(words.filter((w) => !STOP.has(w)).map((w) => (w.length > 4 ? w.replace(/(ing|ed|s)$/, '') : w)))];
+  return [
+    ...new Set(
+      words.filter((w) => !STOP.has(w)).map((w) => (w.length > 4 ? w.replace(/(ing|ed|s)$/, '') : w)),
+    ),
+  ];
 }
 
 /** Token Jaccard of two titles. */
@@ -231,10 +235,7 @@ export function triageVerdict(i: TriageItemFacts, now: Date): TriageDecision {
 const RANK: Record<BacklogPriority, number> = { critical: 0, high: 1, normal: 2, low: 3 };
 
 /** At most `max` release-now verdicts per run: the overflow becomes next batch, ranked by priority, flag and age. */
-export function capReleaseNow(
-  ds: Array<{ item: TriageItemFacts; d: TriageDecision }>,
-  max: number,
-): void {
+export function capReleaseNow(ds: Array<{ item: TriageItemFacts; d: TriageDecision }>, max: number): void {
   const rel = ds
     .filter((x) => x.d.verdict === 'release_now')
     .sort(
@@ -275,7 +276,8 @@ export function backlogItemReservation(i: { title: string; tags: string[] }): Ba
     const r = BACKLOG_RESERVED_TAGS[t];
     if (r) return r;
   }
-  if (RESERVED_TITLE_TEXT.test(i.title)) return { why: 'it touches something that is always yours', hardNever: true };
+  if (RESERVED_TITLE_TEXT.test(i.title))
+    return { why: 'it touches something that is always yours', hardNever: true };
   return null;
 }
 
@@ -344,7 +346,9 @@ export function renderTriageLines(entries: readonly TriageReportEntry[]): string
   for (const run of runs) {
     const list = entries.filter((e) => e.runKey === run);
     const label = list[0]?.releaseLabel;
-    out.push(`Backlog${label ? ` after ${label}` : ''} (${list.length} ${list.length === 1 ? 'item' : 'items'}):`);
+    out.push(
+      `Backlog${label ? ` after ${label}` : ''} (${list.length} ${list.length === 1 ? 'item' : 'items'}):`,
+    );
     const mine = list.filter((e) => e.state !== 'with_owner' && e.state !== 'suggested');
     const owner = list.filter((e) => e.state === 'with_owner');
     const suggested = list.filter((e) => e.state === 'suggested');

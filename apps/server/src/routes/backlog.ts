@@ -63,12 +63,14 @@ export function backlogRoutes(ctx: Ctx) {
 
     app.post(
       '/api/backlog/:itemId/drop',
-      { schema: { params: ItemParams, body: z.object({ reason: z.string().max(500).optional() }).nullish() } },
+      {
+        schema: { params: ItemParams, body: z.object({ reason: z.string().max(500).optional() }).nullish() },
+      },
       async (req) => {
-      const s = await requireUser(ctx, req);
-      return { item: await dropBacklogItem(ctx, s.user, req.params.itemId, req.body?.reason) };
-    },
-  );
+        const s = await requireUser(ctx, req);
+        return { item: await dropBacklogItem(ctx, s.user, req.params.itemId, req.body?.reason) };
+      },
+    );
 
     app.post('/api/backlog/:itemId/send', { schema: { params: ItemParams } }, async (req) => {
       const s = await requireUser(ctx, req);

@@ -71,31 +71,64 @@ describe('triageVerdict', () => {
       const d = triageVerdict(item({ priority, flagged: true, tags: ['rare-case'] }), now);
       expect([d.verdict, d.rule]).toEqual(['park', 'rare_case']);
     }
-    expect(triageVerdict(item({ title: 'Fails intermittently on resize', priority: 'high' }), now).verdict).toBe(
-      'park',
-    );
+    expect(
+      triageVerdict(item({ title: 'Fails intermittently on resize', priority: 'high' }), now).verdict,
+    ).toBe('park');
   });
   it('5 an item that waited a batch but is a rare case stays parked', () => {
-    const prev = [{ verdict: 'next_batch' as const, state: 'acted' as const, runKey: 'r1', at: old, rule: 'normal' }];
+    const prev = [
+      { verdict: 'next_batch' as const, state: 'acted' as const, runKey: 'r1', at: old, rule: 'normal' },
+    ];
     expect(triageVerdict(item({ tags: ['edge-case'], previous: prev }), now).verdict).toBe('park');
   });
   it('6 parked twice and unchanged: drop; edited after the park: not dropped', () => {
     const parks = [
-      { verdict: 'park' as const, state: 'acted' as const, runKey: 'r2', at: new Date('2026-06-01'), rule: 'low' },
-      { verdict: 'park' as const, state: 'acted' as const, runKey: 'r1', at: new Date('2026-05-01'), rule: 'low' },
+      {
+        verdict: 'park' as const,
+        state: 'acted' as const,
+        runKey: 'r2',
+        at: new Date('2026-06-01'),
+        rule: 'low',
+      },
+      {
+        verdict: 'park' as const,
+        state: 'acted' as const,
+        runKey: 'r1',
+        at: new Date('2026-05-01'),
+        rule: 'low',
+      },
     ];
-    const d = triageVerdict(item({ priority: 'low', previous: parks, updatedAt: new Date('2026-04-01') }), now);
+    const d = triageVerdict(
+      item({ priority: 'low', previous: parks, updatedAt: new Date('2026-04-01') }),
+      now,
+    );
     expect([d.verdict, d.rule]).toEqual(['drop', 'parked_unchanged']);
-    const edited = triageVerdict(item({ priority: 'low', previous: parks, updatedAt: new Date('2026-06-05') }), now);
+    const edited = triageVerdict(
+      item({ priority: 'low', previous: parks, updatedAt: new Date('2026-06-05') }),
+      now,
+    );
     expect(edited.verdict).toBe('park');
   });
   it('7 stale low priority that was parked once: drop', () => {
-    const prev = [{ verdict: 'park' as const, state: 'acted' as const, runKey: 'r1', at: new Date('2026-12-01'), rule: 'low' }];
-    const d = triageVerdict(item({ priority: 'low', createdAt: old, updatedAt: new Date('2026-12-05'), previous: prev }), now);
+    const prev = [
+      {
+        verdict: 'park' as const,
+        state: 'acted' as const,
+        runKey: 'r1',
+        at: new Date('2026-12-01'),
+        rule: 'low',
+      },
+    ];
+    const d = triageVerdict(
+      item({ priority: 'low', createdAt: old, updatedAt: new Date('2026-12-05'), previous: prev }),
+      now,
+    );
     expect([d.verdict, d.rule]).toEqual(['drop', 'stale_low']);
   });
   it('8 waited a batch: release now', () => {
-    const prev = [{ verdict: 'next_batch' as const, state: 'acted' as const, runKey: 'r1', at: old, rule: 'normal' }];
+    const prev = [
+      { verdict: 'next_batch' as const, state: 'acted' as const, runKey: 'r1', at: old, rule: 'normal' },
+    ];
     expect(triageVerdict(item({ previous: prev }), now).rule).toBe('waited_a_batch');
   });
   it('9 urgent or flagged: release now', () => {
@@ -134,7 +167,9 @@ describe('capReleaseNow', () => {
 
 describe('similarity and rare cases', () => {
   it('matches reworded titles and ignores unrelated ones', () => {
-    expect(similarity('Fix: retry login on rare DNS error', 'Retry login when DNS fails (rare)')).toBeGreaterThanOrEqual(0.7);
+    expect(
+      similarity('Fix: retry login on rare DNS error', 'Retry login when DNS fails (rare)'),
+    ).toBeGreaterThanOrEqual(0.7);
     expect(similarity('Export to CSV', 'Dark mode for the settings page')).toBeLessThan(0.7);
     expect(similarity('', 'x')).toBe(0);
   });
@@ -197,9 +232,12 @@ describe('triageGate', () => {
     expect(g({ classMode: () => 'recommend' }).state).toBe('with_owner');
     expect(g({ classMode: () => 'never' }).state).toBe('suggested');
     expect(
-      g({ verdict: 'release_now', classMode: (c) => (c === 'card.create_via_ba' ? 'never' : 'decide') }).state,
+      g({ verdict: 'release_now', classMode: (c) => (c === 'card.create_via_ba' ? 'never' : 'decide') })
+        .state,
     ).toBe('suggested');
-    expect(g({ verdict: 'park', classMode: (c) => (c === 'card.create_via_ba' ? 'never' : 'decide') }).state).toBe('act');
+    expect(
+      g({ verdict: 'park', classMode: (c) => (c === 'card.create_via_ba' ? 'never' : 'decide') }).state,
+    ).toBe('act');
   });
 });
 

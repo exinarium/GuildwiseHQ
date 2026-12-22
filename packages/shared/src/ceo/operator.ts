@@ -1,6 +1,6 @@
-import type { InvolvementKind, InvolvementLevel, SwitchValue } from './involvement-schema.ts';
 import type { TriageReportEntry } from '../backlog/triage.ts';
 import { renderTriageLines } from '../backlog/triage.ts';
+import type { InvolvementKind, InvolvementLevel, SwitchValue } from './involvement-schema.ts';
 import type { OwnerReservedKey } from './policy.ts';
 
 /**
@@ -120,7 +120,12 @@ export function operatorLine(e: OperatorEntry): string {
 export function renderOperatorSection(entries: readonly OperatorEntry[]): string {
   const body = entries.length
     ? entries
-        .map((e) => [`- ${operatorLine(e)}`, ...renderTriageLines(e.triage ?? []).map((l) => `  - ${l.trimStart()}`)].join('\n'))
+        .map((e) =>
+          [
+            `- ${operatorLine(e)}`,
+            ...renderTriageLines(e.triage ?? []).map((l) => `  - ${l.trimStart()}`),
+          ].join('\n'),
+        )
         .join('\n')
     : OPERATOR_EMPTY_TEXT;
   return `## What I did\n${body}`;

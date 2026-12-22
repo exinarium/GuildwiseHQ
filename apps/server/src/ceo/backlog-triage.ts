@@ -7,6 +7,7 @@ import {
   involvementOf,
   isOwnersOwn,
   similarity,
+  streamId,
   TRIAGE,
   type TriageDecision,
   type TriageItemFacts,
@@ -15,7 +16,6 @@ import {
   type TriageVerdict,
   triageGate,
   triageVerdict,
-  streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { dropBacklogItemIn, sendBacklogItem } from '../commands/backlog.ts';
@@ -162,7 +162,13 @@ async function loadFacts(
     [ids, run.runKey],
   )) {
     const list = prev.get(r.item_id) ?? [];
-    list.push({ verdict: r.verdict, state: r.state, runKey: r.run_key, at: new Date(r.created_at), rule: r.rule });
+    list.push({
+      verdict: r.verdict,
+      state: r.state,
+      runKey: r.run_key,
+      at: new Date(r.created_at),
+      rule: r.rule,
+    });
     prev.set(r.item_id, list);
   }
   const since = new Date(Date.now() - TRIAGE.repeatLookbackDays * 86_400_000);
@@ -285,7 +291,16 @@ export async function runBacklogTriage(
     db,
     `INSERT INTO backlog_triage_runs (run_key, org_id, project_id, trigger, release_label, release_at, level, started_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (run_key) DO NOTHING`,
-    [run.runKey, run.orgId, run.projectId, run.trigger, run.releaseLabel ?? null, run.releaseAt ?? null, level, now],
+    [
+      run.runKey,
+      run.orgId,
+      run.projectId,
+      run.trigger,
+      run.releaseLabel ?? null,
+      run.releaseAt ?? null,
+      level,
+      now,
+    ],
   );
   let acts = 0;
   const key = (itemId: string) => `triage:${run.runKey}:${itemId}`;
@@ -309,8 +324,13 @@ export async function runBacklogTriage(
     acts++;
     if (r.status === 'duplicate' || r.status === 'executed') {
       if (d.verdict === 'drop') return { ...d, state: 'acted' };
-      const first = (r.result?.results as Array<{ ok: boolean; cardRef?: string; error?: string; code?: string }> | undefined)?.[0];
-      if (!first || first.ok) return { ...d, state: 'acted', ...(first?.cardRef ? { cardRef: first.cardRef } : {}) };
+      const first = (
+        r.result?.results as
+          | Array<{ ok: boolean; cardRef?: string; error?: string; code?: string }>
+          | undefined
+      )?.[0];
+      if (!first || first.ok)
+        return { ...d, state: 'acted', ...(first?.cardRef ? { cardRef: first.cardRef } : {}) };
       if (first.code === 'no_ba' || /Hire a business analyst/i.test(first.error ?? ''))
         return { ...d, verdict: 'next_batch', reason: BA_TEXT, state: 'acted' };
       return { ...d, state: 'suggested', why: `Sending "${title}" failed: ${first.error ?? 'unknown'}` };
@@ -329,7 +349,9 @@ export async function runBacklogTriage(
     if (acts >= TRIAGE.maxActsPerPass) break;
     const still = await one(db, `SELECT 1 FROM backlog_items WHERE id=$1 AND status='open'`, [p.item_id]);
     const base: Recorded = { verdict: p.verdict, rule: p.rule, reason: p.reason, state: 'pending' };
-    const res = still ? await carry(p.item_id, p.title, base) : { ...base, state: 'suggested' as const, why: 'it changed meanwhile' };
+    const res = still
+      ? await carry(p.item_id, p.title, base)
+      : { ...base, state: 'suggested' as const, why: 'it changed meanwhile' };
     if (res === 'limit') break;
     await ctx.store.append([triagedEvent(ctx, ceo, run, p.item_id, level, res)]);
   }
@@ -388,7 +410,8 @@ export async function runBacklogTriage(
       if (gate.state === 'with_owner') rec = { ...base, state: 'with_owner', why: gate.why };
       else if (gate.state === 'suggested') rec = { ...base, state: 'suggested', why: gate.why };
       else if (d.verdict === 'park' || d.verdict === 'next_batch') rec = { ...base, state: 'acted' };
-      else if (acts >= TRIAGE.maxActsPerPass) continue; // no verdict yet: taken on the next pass
+      else if (acts >= TRIAGE.maxActsPerPass)
+        continue; // no verdict yet: taken on the next pass
       else {
         const res = await carry(item.id, item.title, { ...base, state: 'pending' });
         if (res === 'limit') rec = { ...base, state: 'pending' };
@@ -463,13 +486,17 @@ async function raiseBundle(ctx: Ctx, ceo: CeoState, run: TriageRunInput): Promis
   if (open) {
     const cur = await one(db, 'SELECT data FROM desk_items WHERE id=$1', [open.id]);
     const same =
-      ((cur?.data as { items?: unknown[] } | null)?.items ?? []).map((i) => (i as { itemId: string }).itemId).join() ===
-      data.items.map((i) => i.itemId).join();
+      ((cur?.data as { items?: unknown[] } | null)?.items ?? [])
+        .map((i) => (i as { itemId: string }).itemId)
+        .join() === data.items.map((i) => i.itemId).join();
     if (same) return;
     await ctx.store.append([
       {
         streamId: streamId.desk(open.id),
-        event: { type: 'DeskItemUpdated', payload: { deskItemId: open.id, title, body: lines.join('\n'), data } },
+        event: {
+          type: 'DeskItemUpdated',
+          payload: { deskItemId: open.id, title, body: lines.join('\n'), data },
+        },
         actor,
         scope,
       },
@@ -517,7 +544,9 @@ export async function backlogTriageAnswered(
   item: Row,
   optionId: string | undefined,
   user: AuthSession['user'],
-): Promise<{ items: Array<{ itemId: string; verdict: TriageVerdict; reason: string }>; runKey: string } | undefined> {
+): Promise<
+  { items: Array<{ itemId: string; verdict: TriageVerdict; reason: string }>; runKey: string } | undefined
+> {
   if (item.subkind !== DESK_SUBKIND.backlogTriage) return undefined;
   const data = (item.data ?? {}) as {
     runKey?: string;
@@ -527,7 +556,10 @@ export async function backlogTriageAnswered(
   if (optionId === 'o1') return { items: data.items, runKey: data.runKey };
   const events: AppendInput[] = [];
   for (const it of data.items) {
-    const row = await one(tx, `SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key=$2`, [it.itemId, data.runKey]);
+    const row = await one(tx, `SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key=$2`, [
+      it.itemId,
+      data.runKey,
+    ]);
     const open = await one(tx, `SELECT 1 FROM backlog_items WHERE id=$1 AND status='open'`, [it.itemId]);
     if (!row || !open) continue;
     events.push(ownerEvent(row, 'owner_kept', user.id));
@@ -567,10 +599,11 @@ export async function applyOwnersAnswer(
   const { withAppendTx } = await import('../db/tx.ts');
   for (const it of answered.items) {
     try {
-      const row = await one(ctx.pool, `SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key=$2`, [
-        it.itemId,
-        answered.runKey,
-      ]);
+      const row = await one(
+        ctx.pool,
+        `SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key=$2`,
+        [it.itemId, answered.runKey],
+      );
       const b = await one(ctx.pool, `SELECT * FROM backlog_items WHERE id=$1`, [it.itemId]);
       if (!row || !b || b.status !== 'open' || row.state !== 'with_owner') continue;
       if (new Date(b.updated_at) > new Date(row.updated_at)) continue; // edited after the verdict

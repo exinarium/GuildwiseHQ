@@ -27,6 +27,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { acceptRecommendation, rejectRecommendation } from '../ceo/accept.ts';
+import { applyOwnersAnswer, backlogTriageAnswered } from '../ceo/backlog-triage.ts';
 import { onOwnerAnswer, onOwnerDecided } from '../ceo/learning.ts';
 import { rememberFromDeskAnswer } from '../ceo/memory.ts';
 import { resolveCeoPermissionItem } from '../ceo/permissions.ts';
@@ -59,7 +60,6 @@ import {
   requiresPasskey,
 } from './desk-passkey.ts';
 import { resolveDevOpsApprovalIn } from './devops.ts';
-import { applyOwnersAnswer, backlogTriageAnswered } from '../ceo/backlog-triage.ts';
 import { environmentQuestionAnswered } from './env-questions.ts';
 import { mergedAnswerNotes } from './escalation.ts';
 import { resolveLargeMergeIn, resolveRequirementGapIn } from './finalize.ts';

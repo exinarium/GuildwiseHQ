@@ -79,7 +79,14 @@ export const backlogProjectors: Record<string, Projector> = {
       `UPDATE backlog_items SET status='dropped', dropped_by_card_id=$3, dropped_by_card_ref=$4, updated_at=$2,
          drop_reason=$5, dropped_by=$6
        WHERE id=$1`,
-      [p.itemId, e.createdAt, p.cardId ?? null, p.cardRef ?? null, p.reason ?? null, p.by ?? (p.cardId ? 'card' : 'owner')],
+      [
+        p.itemId,
+        e.createdAt,
+        p.cardId ?? null,
+        p.cardRef ?? null,
+        p.reason ?? null,
+        p.by ?? (p.cardId ? 'card' : 'owner'),
+      ],
     );
   },
 

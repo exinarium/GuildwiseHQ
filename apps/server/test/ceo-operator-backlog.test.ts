@@ -27,7 +27,8 @@ const pass = async (minutes = 6) => {
   await w.t.app.ctx.services.signals.run();
 };
 const setLevel = async (level: 'hands_on' | 'check_ins' | 'hands_off') => {
-  const cur = (await ok<any>(w.t.req('GET', '/api/ceo/policy', { cookie: w.owner.cookie }))).policy as CeoPolicy;
+  const cur = (await ok<any>(w.t.req('GET', '/api/ceo/policy', { cookie: w.owner.cookie })))
+    .policy as CeoPolicy;
   await ok<any>(
     w.t.req('PUT', '/api/ceo/policy', {
       cookie: w.owner.cookie,
@@ -41,7 +42,14 @@ const setLevel = async (level: 'hands_on' | 'check_ins' | 'hands_off') => {
 };
 const item = async (
   title: string,
-  o: { priority?: string; tags?: string[]; source?: string; status?: string; reason?: string; cardRef?: string } = {},
+  o: {
+    priority?: string;
+    tags?: string[];
+    source?: string;
+    status?: string;
+    reason?: string;
+    cardRef?: string;
+  } = {},
 ) => {
   const id = randomUUID();
   const now = w.t.clock.now();
@@ -76,12 +84,15 @@ const tagRelease = async (version: string) => {
   return id;
 };
 const verdictOf = async (id: string) =>
-  (await q(`SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 ORDER BY created_at DESC LIMIT 1`, [id]))[0] as any;
+  (
+    await q(`SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 ORDER BY created_at DESC LIMIT 1`, [id])
+  )[0] as any;
 const row = async (id: string) => (await q(`SELECT * FROM backlog_items WHERE id=$1`, [id]))[0] as any;
 const count = async (sql: string, args: unknown[] = []) => Number(((await q(sql, args))[0] as any).n);
 
 describe('backlog triage after a release', () => {
   const ids: Record<string, string> = {};
+  const id = (k: string) => ids[k] as string;
   let ship: string;
 
   it('gives every open item one verdict, acts within the level and asks the owner about the rest', async () => {
@@ -98,48 +109,67 @@ describe('backlog triage after a release', () => {
     ids.j = await item('dark mode');
     ship = await tagRelease('1.4.0');
     await pass(31);
-    const log = (await q(`SELECT * FROM ceo_operator_log WHERE org_id=$1 AND kind='release_backlog'`, [org])) as any[];
+    const log = (await q(`SELECT * FROM ceo_operator_log WHERE org_id=$1 AND kind='release_backlog'`, [
+      org,
+    ])) as any[];
     expect(log).toHaveLength(1);
     expect(log[0].key).toBe(`backlog:release:${ship}`);
     expect(log[0].outcome).toBe('acted');
 
-    const a = await verdictOf(ids.a);
+    const a = await verdictOf(id('a'));
     expect([a.verdict, a.state]).toEqual(['release_now', 'acted']);
     expect(a.card_ref).toBeTruthy();
-    expect((await row(ids.a)).status).toBe('done');
-    expect((await verdictOf(ids.b)).verdict).toBe('next_batch');
-    expect((await verdictOf(ids.c)).verdict).toBe('park');
+    expect((await row(id('a'))).status).toBe('done');
+    expect((await verdictOf(id('b'))).verdict).toBe('next_batch');
+    expect((await verdictOf(id('c'))).verdict).toBe('park');
     // A repeat of a dropped item is dropped, with the reason and Ada named
-    const d = await row(ids.d);
+    const d = await row(id('d'));
     expect([d.status, d.dropped_by]).toEqual(['dropped', 'ceo']);
     expect(d.drop_reason).toContain('not worth a fix');
     // A rare case that repeats a fixed one is dropped, never released
-    expect((await row(ids.f)).status).toBe('dropped');
-    expect((await row(ids.f)).drop_reason).toContain('already fixed');
+    expect((await row(id('f'))).status).toBe('dropped');
+    expect((await row(id('f'))).drop_reason).toContain('already fixed');
     // Reserved and the owner's own items wait for the owner
-    expect((await verdictOf(ids.g)).state).toBe('with_owner');
-    expect((await verdictOf(ids.h)).state).toBe('with_owner');
-    expect((await row(ids.g)).status).toBe('open');
-    expect((await row(ids.h)).status).toBe('open');
+    expect((await verdictOf(id('g'))).state).toBe('with_owner');
+    expect((await verdictOf(id('h'))).state).toBe('with_owner');
+    expect((await row(id('g'))).status).toBe('open');
+    expect((await row(id('h'))).status).toBe('open');
     // One verdict per open item, a duplicate wording is dropped
-    expect((await row(ids.j)).status).toBe('dropped');
+    expect((await row(id('j'))).status).toBe('dropped');
     // One Desk question for the run; triage writes no "decided for you" entry
-    expect(await count(`SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`, [org])).toBe(1);
-    expect(await count(`SELECT count(*) AS n FROM events WHERE org_id=$1 AND type='InvolvementDecisionTaken'`, [org])).toBe(0);
+    expect(
+      await count(`SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`, [org]),
+    ).toBe(1);
+    expect(
+      await count(`SELECT count(*) AS n FROM events WHERE org_id=$1 AND type='InvolvementDecisionTaken'`, [
+        org,
+      ]),
+    ).toBe(0);
   });
 
   it('a second pass changes nothing', async () => {
-    const events = await count(`SELECT count(*) AS n FROM events WHERE org_id=$1 AND type LIKE 'BacklogItem%'`, [org]);
+    const events = await count(
+      `SELECT count(*) AS n FROM events WHERE org_id=$1 AND type LIKE 'BacklogItem%'`,
+      [org],
+    );
     const cards = await count(`SELECT count(*) AS n FROM cards WHERE org_id=$1`, [org]);
     await pass();
     await pass();
-    expect(await count(`SELECT count(*) AS n FROM events WHERE org_id=$1 AND type LIKE 'BacklogItem%'`, [org])).toBe(events);
+    expect(
+      await count(`SELECT count(*) AS n FROM events WHERE org_id=$1 AND type LIKE 'BacklogItem%'`, [org]),
+    ).toBe(events);
     expect(await count(`SELECT count(*) AS n FROM cards WHERE org_id=$1`, [org])).toBe(cards);
-    expect(await count(`SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`, [org])).toBe(1);
+    expect(
+      await count(`SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`, [org]),
+    ).toBe(1);
   });
 
   it('lists the verdicts in the report entry of the run', async () => {
-    const entries = await operatorEntriesOfPeriod(w.t.app.ctx.pool, org, new Date(w.t.clock.now().getTime() - 86_400_000));
+    const entries = await operatorEntriesOfPeriod(
+      w.t.app.ctx.pool,
+      org,
+      new Date(w.t.clock.now().getTime() - 86_400_000),
+    );
     const e = entries.find((x) => x.kind === 'release_backlog');
     expect(e?.triage?.length).toBeGreaterThanOrEqual(8);
     const md = renderOperatorSection(entries);
@@ -151,9 +181,9 @@ describe('backlog triage after a release', () => {
   it('the next release: a waited item goes out, a parked or rare one never does', async () => {
     await tagRelease('1.5.0');
     await pass(31);
-    expect((await verdictOf(ids.b)).verdict).toBe('release_now');
-    expect((await row(ids.b)).status).toBe('done');
-    expect((await verdictOf(ids.c)).verdict).toBe('park');
+    expect((await verdictOf(id('b'))).verdict).toBe('release_now');
+    expect((await row(id('b'))).status).toBe('done');
+    expect((await verdictOf(id('c'))).verdict).toBe('park');
     const rare = await item('Hang on intermittent resize', { priority: 'critical', tags: ['edge-case'] });
     await tagRelease('1.6.0');
     await pass(31);
@@ -174,9 +204,12 @@ describe('backlog triage after a release', () => {
         body: { optionId: 'o1', answer: 'Do what Ada suggests' },
       }),
     );
-    expect((await row(ids.g)).status).toBe('done');
+    expect((await row(id('g'))).status).toBe('done');
     expect(
-      await count(`SELECT count(*) AS n FROM backlog_triage_verdicts WHERE item_id=$1 AND state='owner_decided'`, [ids.g]),
+      await count(
+        `SELECT count(*) AS n FROM backlog_triage_verdicts WHERE item_id=$1 AND state='owner_decided'`,
+        [id('g')],
+      ),
     ).toBe(1);
   });
 
@@ -184,14 +217,19 @@ describe('backlog triage after a release', () => {
     await setLevel('hands_on');
     const x = await item('Add a footer', { priority: 'high' });
     const y = await item('Retry login when DNS fails (rare)', { priority: 'high' });
-    const desks = await count(`SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`, [org]);
+    const desks = await count(
+      `SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`,
+      [org],
+    );
     await tagRelease('1.7.0');
     await pass(31);
     expect((await verdictOf(x)).state).toBe('suggested');
     expect((await verdictOf(y)).state).toBe('suggested');
     expect((await row(x)).status).toBe('open');
     expect((await row(y)).status).toBe('open');
-    expect(await count(`SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`, [org])).toBe(desks);
+    expect(
+      await count(`SELECT count(*) AS n FROM desk_items WHERE org_id=$1 AND subkind='backlog_triage'`, [org]),
+    ).toBe(desks);
   });
 
   it('a committed release with no tag starts no run', async () => {

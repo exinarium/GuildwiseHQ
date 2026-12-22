@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { OPERATOR, type OperatorEntry, type OperatorKind, type OperatorOutcome } from '@aom/shared';
-import { triageEntriesOfPeriod } from './backlog-triage.ts';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
+import { triageEntriesOfPeriod } from './backlog-triage.ts';
 
 /** The operator loop's log: one open row per condition key (GWP-420). Plain table, written by `operatorStep`. */
 
@@ -137,7 +137,9 @@ export async function operatorEntriesOfPeriod(
       ORDER BY l.first_seen_at, l.key LIMIT 60`,
     [orgId, since],
   );
-  const runKeys = list.filter((r) => r.kind === 'release_backlog').map((r) => String(r.key).replace(/^backlog:/, ''));
+  const runKeys = list
+    .filter((r) => r.kind === 'release_backlog')
+    .map((r) => String(r.key).replace(/^backlog:/, ''));
   const triage = runKeys.length ? await triageEntriesOfPeriod(db, orgId, new Date(0), runKeys) : [];
   return list.map((r) => ({
     ...(r.kind === 'release_backlog'

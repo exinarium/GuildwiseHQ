@@ -15,7 +15,6 @@ import {
   operatorGate,
   streamId,
 } from '@aom/shared';
-import { detectTriageNeeds, runBacklogTriage, type TriageRunInput } from './backlog-triage.ts';
 import { cardMissing } from '../commands/spec-card.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
@@ -23,6 +22,7 @@ import { ciBlockedKey } from '../delivery/ci-gate.ts';
 import { holdFailureFacts } from '../delivery/ci-manual.ts';
 import { liveFixCards } from '../delivery/ci-streak.ts';
 import { latestMerge } from '../delivery/gate.ts';
+import { detectTriageNeeds, runBacklogTriage, type TriageRunInput } from './backlog-triage.ts';
 import { type CallOrigin, makeEnv, ownerPrincipal, runAction } from './engine.ts';
 import {
   closeCleared,
