@@ -1,0 +1,128 @@
+[
+  {
+    "path": "src/reports/sales.ts",
+    "line": 20,
+    "severity": "high",
+    "title": "src/reports/sales.ts:20 divides by paid.length without a guard.",
+    "body": "src/reports/sales.ts:20 divides by paid.length without a guard. With no paid orders (new shop, or only refunded/pending/other-currency orders) this is 0/0 = NaN, so averageOrderValue returns { cents: NaN } and formatMoney would show NaN, not 0. Fix: return money(0, currency) when paid.length === 0 before dividing. Add tests in test/sales.test.ts: averageOrderValue([], 'EUR') deep-equals { cents: 0, currency: 'EUR' }, and a list with only refunded or USD orders gives 0 for EUR. The non-empty average and rounding (3001/2 -> 1501) are correct."
+  },
+  {
+    "path": "test/sales.test.ts",
+    "line": null,
+    "severity": "high",
+    "title": "src/reports/sales.ts:20 divides by paid.length without a guard.",
+    "body": "src/reports/sales.ts:20 divides by paid.length without a guard. With no paid orders (new shop, or only refunded/pending/other-currency orders) this is 0/0 = NaN, so averageOrderValue returns { cents: NaN } and formatMoney would show NaN, not 0. Fix: return money(0, currency) when paid.length === 0 before dividing. Add tests in test/sales.test.ts: averageOrderValue([], 'EUR') deep-equals { cents: 0, currency: 'EUR' }, and a list with only refunded or USD orders gives 0 for EUR. The non-empty average and rounding (3001/2 -> 1501) are correct."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "A shop with no paid orders shows 0",
+    "body": "A shop with no paid orders shows 0"
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": 20,
+    "severity": "high",
+    "title": "New shops have no orders yet and should see 0.: With no paid orders, sales.ts:20 computes Math.round(0 / 0) = NaN, so th",
+    "body": "New shops have no orders yet and should see 0.: With no paid orders, sales.ts:20 computes Math.round(0 / 0) = NaN, so the result is { cents: NaN }, not 0."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "A shop with no paid orders shows 0: Empty or no-paid input gives cents NaN (0/0); no test covers this case.",
+    "body": "A shop with no paid orders shows 0: Empty or no-paid input gives cents NaN (0/0); no test covers this case."
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": null,
+    "severity": "low",
+    "title": "One new exported function `averageOrderValue` in `src/reports/sales.ts`, plus one test.",
+    "body": "- One new exported function `averageOrderValue` in `src/reports/sales.ts`, plus one test. No existing function changed; `paidOrders` and `totalSales` are reused unchanged."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "No callers yet in `src` (grep: only the test uses it).",
+    "body": "- No callers yet in `src` (grep: only the test uses it). No dashboard handler exists in `src/api/handlers.ts`; the reports module is the dashboard data source per README."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**New shop / no paid orders (likely, visible):** `paid.length === 0` → `total.cents / 0` = `0 / 0` = `NaN`; `Math.round(",
+    "body": "1. **New shop / no paid orders (likely, visible):** `paid.length === 0` → `total.cents / 0` = `0 / 0` = `NaN`; `Math.round(NaN)` = `NaN`. Returns `{ cents: NaN, currency }`. `formatMoney` on it would render `€NaN.NaN`. This directly breaks acceptance criterion 2 and hits every new shop, which is the case the card calls out."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Orders only refunded / pending / other currency (likely):** same NaN path, since `paidOrders` filters to empty.",
+    "body": "2. **Orders only refunded / pending / other currency (likely):** same NaN path, since `paidOrders` filters to empty."
+  },
+  {
+    "path": "src/money/money.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Rounding: `Math.round` rounds .5 up toward +inf; for positive amounts this is conventional half-up.",
+    "body": "3. Rounding: `Math.round` rounds .5 up toward +inf; for positive amounts this is conventional half-up. Matches `multiply` in money.ts. Low risk."
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff: `git diff 2eca5d2...HEAD` — sales.ts +7 lines, sales.test.ts +6 lines.",
+    "body": "- Diff: `git diff 2eca5d2...HEAD` — sales.ts +7 lines, sales.test.ts +6 lines."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`totalSales(paid, currency)` re-filters an already filtered list — harmless, idempotent.",
+    "body": "- `totalSales(paid, currency)` re-filters an already filtered list — harmless, idempotent."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`sum([])` returns `money(0, currency)` so total is 0 for empty input; division by `paid.length` (0) yields NaN.",
+    "body": "- `sum([])` returns `money(0, currency)` so total is 0 for empty input; division by `paid.length` (0) yields NaN."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "The new test covers only the non-empty case; no test would catch the empty case.",
+    "body": "- The new test covers only the non-empty case; no test would catch the empty case."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build/test evidence is the builder's note (39/39 pass); consistent with the diff, since the missing case is untested.",
+    "body": "- Build/test evidence is the builder's note (39/39 pass); consistent with the diff, since the missing case is untested."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Guard: `if (paid.length === 0) return money(0, currency);` before dividing.",
+    "body": "- Guard: `if (paid.length === 0) return money(0, currency);` before dividing."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add tests: `averageOrderValue([], 'EUR')` → `{ cents: 0, currency: 'EUR' }` and a list with only refunded / other-curren",
+    "body": "- Add tests: `averageOrderValue([], 'EUR')` → `{ cents: 0, currency: 'EUR' }` and a list with only refunded / other-currency orders → 0."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: low (contained, additive, no callers yet) — but the card is not met.",
+    "body": "Overall risk: low (contained, additive, no callers yet) — but the card is not met."
+  }
+]

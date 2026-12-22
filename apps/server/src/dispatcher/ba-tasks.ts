@@ -25,6 +25,7 @@ import { buildBaTaskShiftStart } from '../runner-gateway/ba-task-brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from './ba-agent-sql.ts';
+import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { projectHeldSql } from './project-hold.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
@@ -70,6 +71,8 @@ export async function baTaskPass(
   skipAgent: (agentId: string) => boolean = () => false,
   /** The workstation already runs as many shifts as its owner allows (backlog #76): nothing more is offered to it. */
   workstationFull: (workstationId: string) => boolean = () => false,
+  /** The local model endpoint limit (default: never held). */
+  endpoints: EndpointGate = NO_ENDPOINT_GATE,
 ): Promise<BaTaskDispatch[]> {
   const now = ctx.clock.now();
   await endStaleShifts(ctx, now);
@@ -168,6 +171,8 @@ export async function baTaskPass(
       const reachable =
         a.connected && a.last_seen_at && new Date(a.last_seen_at) > onlineSince && account !== null;
       if (!reachable || busy.has(a.id) || skipAgent(a.id) || workstationFull(a.ws_id)) continue;
+      const ident = { runtime: a.runtime, model: a.model, accountKey: account?.key ?? null, orgId: t.org_id };
+      if (endpoints.held(a.ws_id, ident)) continue;
       // The agent's model would spend the organization's key of a provider whose monthly cap is reached.
       if (await agentCapBlocked(ctx.pool, a as never, now, capCache, account?.key)) continue;
       // The needs-split prompt is rendered on the runner too: an older runner would brief a plain specify task.
@@ -220,6 +225,7 @@ export async function baTaskPass(
       busy.add(a.id);
       if (!ok) continue;
       started.push({ taskId: t.id, shiftId, agentId: a.id, workstationId: a.ws_id });
+      endpoints.add(a.ws_id, ident);
       const built = await buildBaTaskShiftStart(ctx, t.id, shiftId);
       if (built)
         await sendShiftStartMessage(ctx, a.ws_id, await withCommitAs(ctx, built, a.ws_id), ctx.clock.now());

@@ -1,0 +1,209 @@
+{
+  "outcome": "completed",
+  "headSha": "aa291caf842cb1ba61818e9ea8810ad11a87670f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 49260,
+  "summary": "Small change that only adds GBP: the Currency union and SYMBOLS gain GBP and the pound sign (src/money/money.ts:1,8). A grep of src/ found no other currency whitelist or switch, so prices, cart totals, sales reports, receipts and payments all accept GBP through the type. The new test 'supports pounds sterling' checks the pound-sign example £12.50 and the cross-currency refusal. No existing tests were changed. Build evidence: 39/39 tests passed. Outside the code: the payment provider must have GBP enabled. Nit: the commit message is the card body pasted in as markdown.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 1,
+      "severity": "low",
+      "title": "Small change that only adds GBP: the Currency union and SYMBOLS gain GBP and the pound sign (src/money/money.ts:1,8).",
+      "body": "Small change that only adds GBP: the Currency union and SYMBOLS gain GBP and the pound sign (src/money/money.ts:1,8). A grep of src/ found no other currency whitelist or switch, so prices, cart totals, sales reports, receipts and payments all accept GBP through the type. The new test 'supports pounds sterling' checks the pound-sign example £12.50 and the cross-currency refusal. No existing tests were changed. Build evidence: 39/39 tests passed. Outside the code: the payment provider must have GBP enabled. Nit: the commit message is the card body pasted in as markdown.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Overall risk: **low**",
+      "body": "Overall risk: **low**",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/money/money.ts`: the `Currency` union and the `SYMBOLS` record gain `'GBP'` / `'£'`.",
+      "body": "- `src/money/money.ts`: the `Currency` union and the `SYMBOLS` record gain `'GBP'` / `'£'`. This is additive.",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/products.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.t",
+      "body": "- Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`. None switch on or whitelist currencies, so nothing else needs to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/cart.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.t",
+      "body": "- Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`. None switch on or whitelist currencies, so nothing else needs to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.t",
+      "body": "- Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`. None switch on or whitelist currencies, so nothing else needs to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/store.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.t",
+      "body": "- Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`. None switch on or whitelist currencies, so nothing else needs to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/reports/sales.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.t",
+      "body": "- Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`. None switch on or whitelist currencies, so nothing else needs to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/notify/receipt.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.t",
+      "body": "- Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`. None switch on or whitelist currencies, so nothing else needs to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.t",
+      "body": "- Type consumers (read): `catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`. None switch on or whitelist currencies, so nothing else needs to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`payments/client.ts` sends `currency: amount.currency` to the payment provider.",
+      "body": "- `payments/client.ts` sends `currency: amount.currency` to the payment provider. \"GBP\" is the ISO 4217 code, so the format is right. Whether the provider account accepts GBP is outside the code.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The payment provider account is not set up for GBP, so charges are refused (402 or 4xx).",
+      "body": "- The payment provider account is not set up for GBP, so charges are refused (402 or 4xx). Likelihood: unknown. Impact: medium (UK checkout fails). This is configuration, not code, and is outside the card.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Receipt HTML: `escapeHtml` leaves `£` unchanged, so the receipt prints a raw non-ASCII character.",
+      "body": "- Receipt HTML: `escapeHtml` leaves `£` unchanged, so the receipt prints a raw non-ASCII character. If the email is sent without a UTF-8 charset, the symbol could be garbled. `€` is already sent the same way, so this is no regression. Likelihood: low.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Formatting: `toLocaleString('en-US')` gives `£1,234.50`, which matches UK convention.",
+      "body": "- Formatting: `toLocaleString('en-US')` gives `£1,234.50`, which matches UK convention. Negative amounts come out as `-£0.05`, the same as the existing currencies. No issue.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Persisted data: no migration is needed.",
+      "body": "- Persisted data: no migration is needed. Existing EUR/USD records are unaffected, and no enum is stored in a schema.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Diff against base 2eca5d2: 2 files, +8/-2.",
+      "body": "- Diff against base 2eca5d2: 2 files, +8/-2.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Grepped `src/` and `test/` for Currency, currency, EUR, USD and symbols.",
+      "body": "- Grepped `src/` and `test/` for Currency, currency, EUR, USD and symbols. There is no other hard-coded list, switch or runtime validation that would reject GBP.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The new test would fail if GBP were missing from SYMBOLS (`undefined12.50`) or had the wrong symbol.",
+      "body": "- The new test would fail if GBP were missing from SYMBOLS (`undefined12.50`) or had the wrong symbol.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No existing tests were edited, so there is no out-of-scope test change.",
+      "body": "- No existing tests were edited, so there is no out-of-scope test change.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build evidence: `node --test test/*.test.ts` passed, 39/39, on commit aa291ca.",
+      "body": "- Build evidence: `node --test test/*.test.ts` passed, 39/39, on commit aa291ca.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Whether the payment provider accepts GBP (external).",
+      "body": "- Whether the payment provider accepts GBP (external).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "How email clients render `£` (depends on charset; existing behaviour already relies on this for `€`).",
+      "body": "- How email clients render `£` (depends on charset; existing behaviour already relies on this for `€`).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Manual QA: make a GBP product, add it to a GBP cart, check the total and the receipt show `£`, and check a test-mode cha",
+      "body": "- Manual QA: make a GBP product, add it to a GBP cart, check the total and the receipt show `£`, and check a test-mode charge in GBP succeeds with the provider.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Nit: the commit message is the card body pasted in as markdown (`# Support GBP prices ...`).",
+      "body": "- Nit: the commit message is the card body pasted in as markdown (`# Support GBP prices ...`). This is cosmetic and does not block.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 18,
+    "outputTokens": 4801,
+    "cacheReadTokens": 306369,
+    "cacheWriteTokens": 30749,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.40335780000000004
+  }
+}

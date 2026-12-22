@@ -1,0 +1,54 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "Implementation in src/payments/cards.ts is correct. The test in test/cards.test.ts:6-8 does not test the masking: it only checks endsWith('1111') and length 16, so a maskCardNumber that returns the unmasked digits '4111111111111111' still passes, and because every group of the test number is 1111 even masking the wrong digits passes. Assert the exact output with a last four that differ from the rest, e.g. assert.equal(maskCardNumber('4111 1111 1111 1234'), '************1234'). Also add a case without spaces (e.g. '4111111111111234').",
+    "data": {
+      "score": 3,
+      "reasons": [
+        "weak_tests",
+        "missed_requirement"
+      ],
+      "criteriaMissed": [
+        "A test covers the masking"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis SHOP-655: Mask card numbers on receipts\n\n## Blast radius\n- New file `src/payments/cards.ts` (one exported function `maskCardNumber`) and new test `test/cards.test.ts`.\n- No existing code calls the helper yet (grep for maskCardNumber/mask/card in src and test: only the new files). `src/notify/receipt.ts` is untouched. Nothing existing can break.\n\n## Failure scenarios\n- Masking regression goes unnoticed (likelihood medium over time, impact high: a full PAN on a receipt is a PCI problem). The only test asserts `endsWith('1111')` and `length === 16`; returning the unmasked digits `4111111111111111` satisfies both. Since the test vector's last four equal every other group, even a \"mask the first four\" bug passes.\n- Inputs with 4 or fewer digits are returned verbatim (low impact; not a real PAN).\n- Non-digit characters other than spaces (dashes) are also dropped: consistent with the card, harmless.\n\n## Verified\n- Read the diff and the implementation: logic is correct for typical 13-19 digit inputs with spaces.\n- Test conventions (node:test, node:assert/strict, .ts imports) match test/payments.test.ts.\n- Build evidence: builder reports 39/39 tests passing on 0df2ad1.\n\n## Unverified\n- Nothing run by me (review is read-only); relying on the builder's test evidence.\n\n## Mitigations\n- Make the test assert the exact output, e.g. `assert.equal(maskCardNumber('4111 1111 1111 1234'), '************1234')`, with a last-four that differs from the other digits; ideally add a no-space case and a short-input case.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Receipts may show which card was used, but never the full number. Add a helper that hides every digit except the last four.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/payments/cards.ts adds maskCardNumber: strips non-digits, replaces all but the last four with *."
+          },
+          {
+            "kind": "acceptance",
+            "text": "maskCardNumber keeps only the last four digits visible; all other digits are replaced by *",
+            "class": "required",
+            "verdict": "met",
+            "reason": "cards.ts:5 returns '*'.repeat(len-4) + last four digits; inputs of 4 or fewer digits are returned as is."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Spaces in the input are ignored",
+            "class": "required",
+            "verdict": "met",
+            "reason": "cards.ts:3 removes every non-digit (\\D), which includes spaces."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A test covers the masking",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "test/cards.test.ts only checks endsWith('1111') and length 16; an implementation that returns the unmasked digits '4111111111111111' passes, so the masking itself is not tested."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

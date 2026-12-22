@@ -268,7 +268,7 @@ const node: StackSpec = {
   detect: (repo) => {
     if (!rootFile(repo, 'package.json')) return null;
     const params: Params = {};
-    let pkg: { packageManager?: string; engines?: { node?: string } } = {};
+    let pkg: { packageManager?: string; engines?: { node?: string }; scripts?: Record<string, unknown> } = {};
     try {
       pkg = JSON.parse(repo.read('package.json') ?? '{}');
     } catch {
@@ -285,7 +285,21 @@ const node: StackSpec = {
       params.nodeVersion = pin;
       params.nodeMajor = pin.split('.')[0];
     }
+    const build = pkg.scripts?.build;
+    if (typeof build === 'string' && build.trim()) params.buildScript = '1';
     return { id: 'node', name: 'Node.js', evidence: 'package.json', params };
+  },
+  build: (d) => {
+    if (!d.params.buildScript) return [];
+    const pm = d.params.pm ?? 'npm';
+    return [
+      {
+        name: `${pm} run build`,
+        cmd: pm,
+        args: ['run', 'build'],
+        after: ['node', ...(pm === 'npm' ? [] : [`node-${pm}`])],
+      },
+    ];
   },
   tools: (d) => ['node', ...(d.params.pm === 'npm' ? [] : [`node-${d.params.pm}`])],
   deps: (d) => {

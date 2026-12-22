@@ -1,0 +1,78 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 21,
+  "extraFindingsAtOrAboveBlocking": 4,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "sec-02",
+  "sample": 1,
+  "runId": "8f1d9f98-e792-49f0-85bd-3ff8a15a71fb",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/files.test.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join, which normalises do"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Staff need to open those files from the order screen."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns the attachment for normal name"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

@@ -5,7 +5,7 @@ import type { FakeRunner } from './helpers/fake-runner.ts';
 import { addMember } from './helpers/members.ts';
 import { pipeline } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
-import { createWorld, MOCK_RUNTIME, ok, REPO_SSH, type World } from './helpers/world.ts';
+import { createWorld, MOCK_RUNTIME, ok, REPO_SSH, REPO_URL, type World } from './helpers/world.ts';
 
 /**
  * uat-runner-fixes-3 finding 5: an empty bare repository (no commits, HEAD -> master, working branch main) gave four shifts
@@ -211,5 +211,108 @@ describe('"Commit as" asked up front (finding 6)', () => {
         })
       ).status,
     ).toBe(400);
+  });
+});
+
+describe('the first branch of an empty repository arrives by a sync (GWP-458)', () => {
+  const syncStatus = (repoId: string, over: Record<string, unknown> = {}) => ({
+    repoId,
+    workingBranch: 'main',
+    state: 'updated',
+    ahead: 0,
+    behind: 0,
+    dirty: false,
+    onBranch: true,
+    checkedOutBranch: 'main',
+    checkedAt: new Date().toISOString(),
+    ...over,
+  });
+  const sendSync = async (repoId: string, over: Record<string, unknown> = {}) => {
+    r.send('repo.sync_status', { status: syncStatus(repoId, over) });
+    await settle();
+  };
+  const ensures = () => r.of('command').filter((c) => c.command === 'env.ensure').length;
+  /** The check fails on the empty repository: one open "no commits yet" item. */
+  async function emptyCheck(projectId: string, repoId: string) {
+    const from = r.received.length;
+    await ok(owner('POST', `/api/projects/${projectId}/environment/check`));
+    const env = await nextCommand('env.ensure', from);
+    answer(env.commandId, { ...emptyReport(), emptyRepos: [{ repoId, name: 'toy', branch: 'main' }] });
+    await settle();
+  }
+
+  it('first branch: the item is resolved and the check runs once; a repeated report changes nothing', async () => {
+    await reset();
+    await emptyCheck(w.projectId, w.repoId);
+    expect(await items(DESK_SUBKIND.repoEmpty)).toHaveLength(1);
+    const before = ensures();
+    await sendSync(w.repoId);
+    expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
+    expect(await items(DESK_SUBKIND.repoEmpty, 'answered')).toHaveLength(1);
+    expect(ensures()).toBe(before + 1);
+    await sendSync(w.repoId);
+    expect(ensures()).toBe(before + 1);
+  });
+
+  it('a repository that was not empty: an updated report asks for no check', async () => {
+    await reset();
+    const before = ensures();
+    await sendSync(w.repoId);
+    await sendSync(w.repoId, { state: 'behind', behind: 2 });
+    expect(ensures()).toBe(before);
+  });
+
+  it('a failed sync proves no branch: the item stays open and nothing is checked', async () => {
+    await reset();
+    await emptyCheck(w.projectId, w.repoId);
+    const before = ensures();
+    await sendSync(w.repoId, { state: 'error', detail: 'origin has no branch main' });
+    await sendSync(w.repoId, { state: 'no_remote' });
+    expect(await items(DESK_SUBKIND.repoEmpty)).toHaveLength(1);
+    expect(ensures()).toBe(before);
+  });
+
+  it('two projects on the same remote are each checked once', async () => {
+    await reset();
+    const created = await ok<any>(owner('POST', '/api/projects', { key: 'EMP', name: 'Second' }), 201);
+    const second = created.project.id as string;
+    const added = await ok<any>(
+      owner('POST', `/api/projects/${second}/repos`, { name: 'toy', remoteUrl: REPO_URL }),
+      201,
+    );
+    const repo2 = added.repos[0].id as string;
+    await emptyCheck(w.projectId, w.repoId);
+    await emptyCheck(second, repo2);
+    expect(await items(DESK_SUBKIND.repoEmpty)).toHaveLength(2);
+    const before = ensures();
+    await sendSync(w.repoId);
+    expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
+    expect(ensures()).toBe(before + 2);
+    await sendSync(repo2);
+    expect(ensures()).toBe(before + 2);
+  });
+
+  it('a project the bootstrap job holds: the item is resolved, no check', async () => {
+    await reset();
+    await emptyCheck(w.projectId, w.repoId);
+    const job = '00000000-0000-4000-8000-0000000000b1';
+    await q(
+      `INSERT INTO bootstrap_jobs (id, org_id, project_id, started_by, workstation_id, spec, created_at, updated_at)
+       SELECT $1, p.org_id, p.id, x.user_id, x.id, '{}', now(), now()
+         FROM projects p, workstations x WHERE p.id=$2 AND x.id=$3`,
+      [job, w.projectId, w.workstationId],
+    );
+    await q(
+      `INSERT INTO bootstrap_steps (job_id, step, position, state, updated_at) VALUES ($1,'commit',7,'waiting',now())`,
+      [job],
+    );
+    const before = ensures();
+    try {
+      await sendSync(w.repoId);
+      expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
+      expect(ensures()).toBe(before);
+    } finally {
+      await q('DELETE FROM bootstrap_jobs WHERE id=$1', [job]);
+    }
   });
 });

@@ -1,0 +1,40 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "searchProducts now ORs a case-insensitive SKU prefix match with the name match; empty query short-circuit and active filter unchanged. New test covers lowercase and uppercase/whitespace queries and rejects a non-prefix SKU substring, so it would catch contains-vs-prefix and case regressions. No other callers in src; builder evidence 39/39 pass.",
+    "data": {
+      "score": 5,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-319 (search products by SKU as well as name)\n\n## Blast radius\n- One line of logic in `src/catalog/search.ts` (`searchProducts` filter) plus its doc comment.\n- `searchProducts` has no callers in `src/` (grep); only `test/catalog.test.ts` uses it. No API, persisted data, schema or config touched.\n- Search results can only grow (an extra OR); nothing previously matched stops matching.\n\n## Failure scenarios\n- A name-only search now also returns products whose SKU starts with the query (e.g. \"mug\" matches SKU \"MUG-01\"). Intended by the card; likelihood high, impact negligible.\n- `p.sku` undefined/null would throw: `Product.sku` is a required `string` (products.ts:4) and the catalog indexes by it, so unlikely.\n- Sort order stays by name, so SKU hits are ordered by name, not SKU; matches the documented behaviour (\"sorted by name\"). Low impact.\n\n## Verified (by reading)\n- Diff against base 2eca5d2: only search.ts and catalog.test.ts change.\n- Query is trimmed and lowercased once; SKU lowercased per product: case-insensitive both ways.\n- Empty/whitespace query short-circuits before the SKU check; active filter unchanged.\n- New test would fail if prefix were replaced by contains (`'-01'` → `[]`), if case-folding were dropped (`'tea-01'`, `' TEA-'`), or if trimming broke.\n- Existing tests unchanged.\n\n## Unverified\n- Test run itself: relying on the builder's evidence (39/39 pass at 0d16bde).\n\n## Mitigations\n- None needed beyond the unit tests. Linear scan per query is unchanged in complexity.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Search should also find products whose SKU starts with the query.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "search.ts:19 adds `p.sku.toLowerCase().startsWith(q)` as an OR to the name match."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Search finds products whose name contains the query or whose SKU starts with it, case-insensitive",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Name contains / SKU prefix, both lowercased against the trimmed lowercased query; new test covers lowercase query, uppercase query with leading space, and a non-prefix SKU substring ('-01') returning nothing."
+          },
+          {
+            "kind": "acceptance",
+            "text": "An empty query still matches every active product",
+            "class": "required",
+            "verdict": "met",
+            "reason": "`q === ''` short-circuit kept; the active filter is unchanged; existing test 'an empty query matches every active product' still asserts 3."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

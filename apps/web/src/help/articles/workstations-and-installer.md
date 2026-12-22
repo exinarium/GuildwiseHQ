@@ -110,6 +110,10 @@ When an update is ready the window says "An update is ready." and the tray has *
 
 Open a workstation and set **Shifts at once**: the runner's own value, a number or **Unlimited**. The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
 
+## Local model endpoints {#local-endpoints}
+
+A model server on this computer or your private network (llama-server, Ollama, LM Studio, vLLM) is listed under **Model providers → Local model endpoints** with its context window, as the server reports it or as you enter it. Shift prompts are 40k to 70k tokens: below 80,000 tokens a warning appears. **Shifts at once on this endpoint** (default 1) caps how many shifts run on it together; the others wait in the queue and the board names the limit. Raise it only when the server has as many parallel slots. Cloud backends are never capped by it.
+
 ## Shared package caches {#shared-caches}
 
 Agents of one workstation share its package caches (NuGet, npm, pnpm, pip, Gradle, Maven, Go), kept in the runner's data folder, so each package is downloaded once.

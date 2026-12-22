@@ -272,7 +272,7 @@ export interface OrgOperation {
   rateClass: 'read' | 'write';
 }
 
-const logMarks = new WeakMap<FastifyRequest, { logId: string }>();
+const logMarks = new WeakMap<FastifyRequest, { logId: string; code?: string }>();
 const ONE_MINUTE = 60_000;
 const RATE: Record<'read' | 'write', Array<{ limit: number; windowMs: number; name: string }>> = {
   read: [{ limit: 120, windowMs: ONE_MINUTE, name: 'reads_per_minute' }],
@@ -402,7 +402,8 @@ export async function authenticateOrgKey(
     const n = (
       await one(
         ctx.pool,
-        `SELECT count(*)::int AS n FROM org_api_log WHERE key_id=$1 AND rate_class=$2 AND status < 400 AND at >= $3`,
+        `SELECT count(*)::int AS n FROM org_api_log WHERE key_id=$1 AND rate_class=$2 AND status < 400 AND at >= $3
+           AND code IS DISTINCT FROM 'idempotent_replay'`,
         [k.id, op.rateClass, new Date(now.getTime() - w.windowMs)],
       )
     )?.n as number;
@@ -449,13 +450,28 @@ export async function authenticateOrgKey(
   };
 }
 
-/** Fills in the response status of the audit row (an onSend hook). */
-export async function logOrgApiRequest(ctx: Ctx, req: FastifyRequest, status: number): Promise<void> {
+/** Records the audit code of this request (a refusal after the key check, or `idempotent_replay`). */
+export function markOrgApiCode(req: FastifyRequest, code: string): void {
+  const m = logMarks.get(req);
+  if (m) m.code = code;
+}
+
+/** Fills in the response status (and the audit code, when one was marked or passed) of the audit row (an onSend hook). */
+export async function logOrgApiRequest(
+  ctx: Ctx,
+  req: FastifyRequest,
+  status: number,
+  code?: string | null,
+): Promise<void> {
   const m = logMarks.get(req);
   if (!m) return;
   logMarks.delete(req);
   try {
-    await exec(ctx.pool, 'UPDATE org_api_log SET status=$2 WHERE id=$1', [m.logId, status]);
+    await exec(ctx.pool, 'UPDATE org_api_log SET status=$2, code=COALESCE($3, code) WHERE id=$1', [
+      m.logId,
+      status,
+      code ?? m.code ?? null,
+    ]);
   } catch (err) {
     ctx.log.error({ err }, 'api log write failed');
   }
