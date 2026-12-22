@@ -46,3 +46,10 @@ Redirects are not followed; the host must be public and the URL https.
 `GET /webhooks/{id}/deliveries?type=&status=&from=&to=&cursor=&limit=`,
 `POST /webhooks/{id}/deliveries/{deliveryId}/redeliver`. The secret is returned once, on create and rotate.
 The delivery log is kept 7 days.
+
+## Writes need an Idempotency-Key
+
+`POST`, `PATCH` and `DELETE` on `/webhooks` (create, update, delete, rotate-secret, ping, redeliver) go through the
+`/api/v1` write guard: send an `Idempotency-Key` header (a unique string per intended change). Repeating a request
+with the same key returns the first result instead of acting twice; a request without the header is refused. Reads
+(`GET`, including replay and the stream) need no key.

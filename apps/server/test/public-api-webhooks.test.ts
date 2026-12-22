@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, get as httpGet, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -46,9 +46,10 @@ beforeAll(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`;
   w = await createWorld({ env: { AOM_WEBHOOK_ALLOW_PRIVATE: 'true' } });
-  secretKey = await mkKey(['events:subscribe', 'board:read', 'desk:read', 'ci:read']);
+  secretKey = await mkKey(['events:subscribe', 'board:read', 'desk:read', 'ci:read', 'deploy:read']);
 });
 afterAll(async () => {
+  server.closeAllConnections();
   server.close();
   await w.t.close();
   await closeAdminPool();
@@ -288,5 +289,133 @@ describe('outgoing webhooks: matching, restart, auto-disable and redelivery', ()
     expect(re.body.delivery.eventId).toBe('evt_8888888');
     expect(re.body.delivery.attemptLog.length).toBe(2);
     expect(re.body.delivery.attemptLog.at(-1).redelivery).toBe(true);
+  });
+});
+
+describe('outgoing webhooks: desk, ci and deploy events', () => {
+  let orgId: string;
+  let n = 0;
+  const add = async (type: string, payload: Record<string, unknown>) => {
+    orgId ||= (await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0]?.org_id as string;
+    n += 1;
+    await q(
+      `INSERT INTO events (stream_id, stream_version, type, payload, actor_kind, org_id, project_id, audience)
+       VALUES ($1, $2, $3, $4::jsonb, 'system', $5, $6, 'project')`,
+      [`pubtest-${Date.now()}-${n}`, 1, type, JSON.stringify(payload), orgId, w.projectId],
+    );
+  };
+  const mk = async (types: string[]): Promise<string> => {
+    const r = await api(secretKey, 'POST', '/api/v1/webhooks', { url, types });
+    expect(r.status).toBe(201);
+    return r.body.id as string;
+  };
+  const types = async (id: string) =>
+    (await q('SELECT type FROM api_webhook_deliveries WHERE webhook_id=$1 ORDER BY type', [id])).map((r) =>
+      String(r.type),
+    );
+
+  it('delivers one desk, ci and deploy event each to matching subscriptions only', async () => {
+    const all = await mk(['desk.*', 'ci.*', 'deploy.*']);
+    const ci = await mk(['ci.run_finished']);
+    const card = await mk(['card.*']);
+    const paused = await mk(['desk.*', 'ci.*', 'deploy.*']);
+    await api(secretKey, 'PATCH', `/api/v1/webhooks/${paused}`, { status: 'disabled' });
+    await fanOutWebhooks(w.t.app.ctx);
+    const base = await types(all);
+
+    const [D, R, R2] = (
+      await q(
+        `SELECT gen_random_uuid()::text AS a, gen_random_uuid()::text AS b, gen_random_uuid()::text AS c`,
+      )
+    ).flatMap((r) => [r.a, r.b, r.c]) as string[];
+    await add('DeskItemCreated', { deskItemId: D, kind: 'decision', subkind: null, title: 'Pick one' });
+    await add('DeskItemResolved', { deskItemId: D, resolution: 'approved', by: { name: 'Sam' } });
+    await add('CiRunFinished', { runId: R, outcome: 'passed' });
+    await add('DeployRunFinished', { runId: R2, env: 'staging', outcome: 'succeeded' });
+    await fanOutWebhooks(w.t.app.ctx);
+    await fanOutWebhooks(w.t.app.ctx);
+
+    const got = await types(all);
+    expect(got.length - base.length).toBe(4);
+    expect(got).toEqual(
+      expect.arrayContaining(['ci.run_finished', 'deploy.finished', 'desk.item_closed', 'desk.item_opened']),
+    );
+    expect(await types(ci)).toEqual(['ci.run_finished']);
+    expect(await types(card)).not.toEqual(expect.arrayContaining(['ci.run_finished']));
+    expect(await types(paused)).toEqual([]);
+
+    answer = 200;
+    hits = [];
+    for (let i = 0; i < 6; i++) await kickWebhookSender(w.t.app.ctx);
+    const sent = await q(
+      `SELECT status, body FROM api_webhook_deliveries WHERE webhook_id = ANY($1::uuid[]) AND type='ci.run_finished'`,
+      [[all, ci]],
+    );
+    expect(sent.map((r) => r.status)).toEqual(['delivered', 'delivered']);
+    expect(sent[0]?.body.data).toMatchObject({ runId: R, status: 'passed' });
+    expect(hits.some((h) => h.headers['x-guildwise-event'] === 'deploy.finished')).toBe(true);
+  });
+});
+
+describe('event stream', () => {
+  it('streams events, resumes from Last-Event-ID and refuses a third stream of one key', async () => {
+    const key = await mkKey(['events:subscribe', 'board:read']);
+    const open = (headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; text: () => string; done: () => void }>((resolve, reject) => {
+        let text = '';
+        const req = httpGet(
+          `${w.baseUrl}/api/v1/events/stream`,
+          { headers: { authorization: `Bearer ${key}`, ...headers } },
+          (res) => {
+            res.setEncoding('utf8');
+            res.on('data', (c) => (text += c));
+            res.on('error', () => {});
+            resolve({ status: res.statusCode ?? 0, text: () => text, done: () => req.destroy() });
+          },
+        );
+        req.on('error', (e) => (req.destroyed ? undefined : reject(e)));
+      });
+    const readUntil = async (s: { text: () => string }, pred: (t: string) => boolean): Promise<string> => {
+      for (let i = 0; i < 80 && !pred(s.text()); i++) await new Promise((r) => setTimeout(r, 100));
+      return s.text();
+    };
+    const card = await w.card({ title: 'Streamed', fields: fullFields() });
+    await ok(
+      w.t.req('POST', `/api/cards/${card.id}/move`, {
+        cookie: w.owner.cookie,
+        body: { toStage: 'spec', reason: 'test' },
+      }),
+    );
+    const first = await open();
+    expect(first.status).toBe(200);
+    const text = await readUntil(first, (s) => s.includes('event: card.moved'));
+    expect(text, text).toContain('event: card.moved');
+    const ids = [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+    expect(ids.length).toBeGreaterThan(0);
+    const lastSeen = Math.max(...ids);
+
+    const second = await open();
+    expect(second.status).toBe(200);
+    const third = await open();
+    expect(third.status).toBe(429);
+    third.done();
+    first.done();
+    second.done();
+
+    const card2 = await w.card({ title: 'Missed', fields: fullFields() });
+    await ok(
+      w.t.req('POST', `/api/cards/${card2.id}/move`, {
+        cookie: w.owner.cookie,
+        body: { toStage: 'spec', reason: 'test' },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    const again = await open({ 'last-event-id': String(lastSeen) });
+    const missed = await readUntil(again, (s) => s.includes('event: card.moved'));
+    again.done();
+    await new Promise((r) => setTimeout(r, 300));
+    const missedIds = [...missed.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+    expect(missedIds.length).toBeGreaterThan(0);
+    expect(missedIds.every((i) => i > lastSeen)).toBe(true);
   });
 });
