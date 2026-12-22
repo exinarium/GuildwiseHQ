@@ -58,6 +58,7 @@ import {
   isSafeGitRef,
   isTerminalReport,
   isValidReportPath,
+  isVerdictRole,
   type LedgerMatch,
   normalizeRemoteUrl,
   normalizeUrl,
@@ -7915,16 +7916,14 @@ export class ShiftSupervisor {
       }
     }
 
-    // A verdict (any outcome of a reviewer or a tester in a card worktree) is bound to the runner's record of the card
-    // branch tip, never to the worktree: the branch is not on origin while the card runs, and agents can write the clone's
-    // refs. A tip that moved or cannot be confirmed refuses the report here, before anything is sent (the server takes a
-    // verdict without a head, so leaving it out would fail open). Every other role keeps only a head an earlier step measured.
-    if (
-      toSend.kind === 'outcome' &&
-      s.worktree &&
-      (msg.agent.roleKey === 'reviewer' || msg.agent.roleKey === 'tester')
-    ) {
-      const bound = await this.boundVerdictHead(s, msg.agent.roleKey, attach);
+    // A verdict (any outcome of a pre-reviewer, a reviewer or a tester in a card worktree) is bound to the runner's record
+    // of the card branch tip, never to the worktree: the branch is not on origin while the card runs, and agents can write
+    // the clone's refs. A tip that moved or cannot be confirmed refuses the report here, before anything is sent (the
+    // server refuses a verdict without a head, `verdict_head_missing`). Every other role keeps only a head an earlier step
+    // measured.
+    if (toSend.kind === 'outcome' && s.worktree && isVerdictRole(msg.agent.roleKey)) {
+      const role = msg.agent.roleKey === 'tester' ? 'tester' : 'reviewer';
+      const bound = await this.boundVerdictHead(s, role, attach);
       if ('refused' in bound) return rejected(bound.refused);
       attach = { ...attach, headSha: bound.headSha };
     }

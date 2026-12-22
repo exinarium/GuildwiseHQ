@@ -18,6 +18,7 @@ import {
   type DigestData,
   getOutcome,
   getStage,
+  hasVerdictStages,
   highRiskNotice,
   highRiskPaths,
   highRiskSummary,
@@ -53,6 +54,8 @@ import {
   unfinishedAcceptedNote,
   unfinishedOnly,
   unfinishedRefusalText,
+  VERDICT_HEAD_MISSING,
+  type WorkflowDefinition,
   WorkflowResolveError,
   workflowHasDesignGate,
 } from '@aom/shared';
@@ -152,6 +155,8 @@ export interface WsRef {
 export interface ReportResult {
   accepted: boolean;
   error?: string;
+  /** A stable reason code of a refusal (for example `verdict_head_missing`). */
+  code?: string;
   /** Shown to the agent on acceptance. */
   message?: string;
   /** Ledger entries that matched a question. */
@@ -382,6 +387,9 @@ export async function applyShiftReport(
     scope,
   });
 
+  // Every review or test verdict names the commit it is for: one without a head is refused (lean and classic).
+  const missingHead = verdictHeadMissing(card, verdictKindOf(wf.definition, card.stage, outcome.event), msg.headSha);
+  if (missingHead) return { accepted: false, code: VERDICT_HEAD_MISSING, error: missingHead };
   // lean team: a review verdict is for the commit the build evidence is bound to; a verdict for another commit is refused.
   if (outcome.kind === 'success' && REVIEW_STAGES.has(card.stage) && card.build_evidence) {
     const problem = reviewShaProblem(card, shift);
@@ -1174,10 +1182,31 @@ export function testedSha(card: Row, shift: Row): string | null {
   return verdictSha(card, shift);
 }
 
+export type VerdictKind = 'review' | 'test';
+
+/** Which verdict an outcome report is on a workflow with verdicts (lean or classic); null for every other report. */
+export function verdictKindOf(
+  def: Pick<WorkflowDefinition, 'stages'>,
+  stage: string,
+  event: string,
+): VerdictKind | null {
+  if (!hasVerdictStages(def)) return null; // research, feed, business, custom: no verdicts
+  if (event === 'ReviewApproved' || REVIEW_STAGES.has(stage)) return 'review';
+  if (event === 'TestPassed' || event === 'TestFailed' || stage === 'test') return 'test';
+  return null;
+}
+
+/** A review or test verdict must name the commit it is for: no head, no verdict (fail closed, never filled in here). */
+export function verdictHeadMissing(card: Row, kind: VerdictKind | null, reported: string | undefined): string | null {
+  if (!kind || shaOrNull(reported)) return null;
+  return `${VERDICT_HEAD_MISSING}: the ${kind} verdict for ${card.ref} arrived without the head commit it is for, so it is not recorded and ${card.ref} stays in ${card.stage}. Send the verdict again; the runner attaches the head of the card branch (if it keeps failing, update the runner on this workstation)`;
+}
+
 /**
- * lean team: a review verdict is refused when the runner measured another head at the report than the review read
- * (the branch moved during the review); a test pass is refused when the review it builds on is for another commit than
- * the tests started at. Cards with no recorded head yet and older runners (no reported head) are not checked.
+ * A review verdict is refused when the runner measured another head at the report than the review read (the branch
+ * moved during the review); a test pass is refused when the review it builds on is for another commit than the tests
+ * started at. A verdict without a reported head never gets here (`verdictHeadMissing` refuses it first); a card with no
+ * recorded head yet only skips the comparison.
  */
 export function verdictHeadProblem(card: Row, shift: Row, reported: string | undefined): string | null {
   if (!card.head_sha) return null;
