@@ -3,8 +3,8 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   type AgentPermissions,
-  devopsGuaranteeProblem,
   devopsUnboxedProblem,
+  devopsWorkProblem,
   isPathLimitedEdit,
   OPENCODE_RUNTIME,
   type ReportedModel,
@@ -266,17 +266,12 @@ export function buildOpencodeCommand(
 export function opencodeDevopsRefusal(
   input: Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>,
 ): string | null {
+  // the same rule the runner applies before it holds anything (devopsWorkProblem), so no yes is asked for work refused here
   if (input.kind === 'release_prep' || input.devopsGuard?.shiftKind === 'release_prep')
-    return devopsGuaranteeProblem(
-      ['approval'],
-      "release prep runs outside the safety box under Claude Code's command guard: use Claude Code for the DevOps engineer that prepares releases",
-    );
-  if (!input.boxRequestId || input.devopsGuard?.readOnlyScan) return devopsUnboxedProblem(OPENCODE_RUNTIME);
-  if (!input.devopsBox)
-    return devopsGuaranteeProblem(
-      ['approval'],
-      'opencode starts its shell where the runner cannot check each command against the approvals yet, which work outside the inner box needs: use Claude Code for it',
-    );
+    return devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep');
+  if (input.devopsGuard?.readOnlyScan) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan');
+  if (!input.boxRequestId) return devopsUnboxedProblem(OPENCODE_RUNTIME);
+  if (!input.devopsBox) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer');
   return null;
 }
 

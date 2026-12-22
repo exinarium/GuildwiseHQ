@@ -59,6 +59,7 @@ import {
   DevopsApprovalDataSchema,
   type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
+  devopsWorkProblem,
   defaultHost,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
@@ -387,7 +388,13 @@ import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { DeployTargetsSeen } from './policy/deploy-targets-seen.ts';
-import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
+import {
+  boxBrokenText,
+  devopsRouteProblem,
+  devopsShiftInput,
+  isRequestShift,
+  routeDevopsShift,
+} from './policy/devops-route.ts';
 import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import { envPlanHold } from './policy/env-plan.ts';
 import {
@@ -4785,6 +4792,13 @@ export class Runner {
       this.supervisor.refuseStart(msg.shiftId, route.reason, this.blockedOpts(msg, route.blocked));
       return;
     }
+    // GWP-443: work this runtime or backend cannot do (outside the inner box on opencode, outside any box on a backend
+    // model) is refused here, naming the guarantee, before anything is held: never a yes the runtime then refuses
+    const workProblem = devopsRouteProblem(route, msg);
+    if (workProblem) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${workProblem}`);
+      return;
+    }
     switch (route.route) {
       case 'asBefore':
       case 'scan':
@@ -5233,6 +5247,12 @@ export class Runner {
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     ask: { why: string; needs: string; writes?: string[] },
   ): void {
+    // GWP-443: a runtime that runs DevOps only in the inner box (opencode) cannot work outside it: refused, never held
+    const outer = devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer');
+    if (outer) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${outer}`);
+      return;
+    }
     this.leftBox.add(msg.shiftId);
     const policy = this.authority.policy();
     const orgId = msg.orgId ?? '';

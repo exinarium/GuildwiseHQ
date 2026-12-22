@@ -228,6 +228,67 @@ export function devopsUnboxedProblem(runtime: string, env: RuntimeEnvironment = 
   );
 }
 
+/**
+ * GWP-443: DevOps work by where it runs. `box`: a request in the runner's inner safety box. `outer`: work outside the inner
+ * box after a yes (an approved job, a resume of one, work whose box cannot start), which relies on a command guard checking
+ * each command against the approvals. `scan`: a read-only scan, outside any box. `prep`: release prep, outside any box under
+ * the command guard. (The tidy-up routine runs no AI session and is not judged here.)
+ */
+export type DevopsWork = 'box' | 'outer' | 'scan' | 'prep';
+
+/** The words a refusal uses for the work. */
+const DEVOPS_WORK_TEXT: Record<Exclude<DevopsWork, 'box'>, string> = {
+  outer: 'work outside the inner safety box',
+  scan: 'a read-only scan',
+  prep: 'release prep',
+};
+
+/**
+ * Why an agent on `runtime` with `model` cannot do this DevOps work, naming the guarantee, or null. The runner asks it before
+ * it holds anything for approval (it never asks for a yes the runtime would then refuse), and the adapters refuse the same
+ * work at start. Claude Code on a Claude model: every kind, as before. A runtime the safety box runs (opencode): only the inner
+ * box, since the command guard of the outer box, of scans and of release prep is Claude Code's. Claude Code on a backend the
+ * box carries (a gateway): the inner and the outer box (its command guard runs in the outer box), not the work that runs
+ * outside any box.
+ */
+export function devopsWorkProblem(
+  runtime: string,
+  model: string,
+  work: DevopsWork,
+  env: RuntimeEnvironment = {},
+): string | null {
+  const g = RUNTIME_GUARANTEES[runtime];
+  if (g) {
+    const p = devopsRuntimeProblem(runtime, env);
+    if (p) return p;
+    if (work === 'box') return null;
+    if (work === 'scan')
+      return devopsGuaranteeProblem(
+        ALL_DEVOPS_GUARANTEES,
+        `${DEVOPS_WORK_TEXT.scan} runs outside the runner's safety box, and ${g.short}'s own settings cannot hold them: use Claude Code for it`,
+      );
+    if (work === 'prep')
+      return devopsGuaranteeProblem(
+        ['approval'],
+        "release prep runs outside the safety box under Claude Code's command guard: use Claude Code for the DevOps engineer that prepares releases",
+      );
+    return devopsGuaranteeProblem(
+      ['approval'],
+      `${g.short} starts its shell where the runner cannot check each command against the approvals yet, which ${DEVOPS_WORK_TEXT.outer} needs: use Claude Code for it`,
+    );
+  }
+  if (runtime !== 'claude-code') return null;
+  const b = splitBackendModel(model);
+  if (b === null) return null;
+  const backend = claudeBackendRoleProblem(model, { roleKey: 'devops', isDevops: true });
+  if (backend) return backend;
+  if (work === 'box' || work === 'outer') return null;
+  return devopsGuaranteeProblem(
+    ALL_DEVOPS_GUARANTEES,
+    `${DEVOPS_WORK_TEXT[work]} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
+  );
+}
+
 /** Should the picker offer this runtime for the role at all (a quick yes/no for the web)? */
 export const runtimeAllowsRole = (runtime: string, role: RoleForRuntimeCheck): boolean =>
   runtimeRoleProblem(runtime, role) === null;

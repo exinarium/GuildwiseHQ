@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
@@ -9,6 +9,7 @@ import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { homeTemp } from './bin-home.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
@@ -30,7 +31,9 @@ const PERMS = {
   repoIds: null,
 };
 
-async function world(o: { probe?: string | null; key?: boolean } = {}) {
+async function world(
+  o: { probe?: string | null; key?: boolean; command?: { bin: string; args: string[] } } = {},
+) {
   const t = tmp();
   const paths = runnerPaths(join(t, 'data'));
   const sb = await ensureSandbox(paths, A, 'Ops');
@@ -58,7 +61,7 @@ async function world(o: { probe?: string | null; key?: boolean } = {}) {
       launch: async (l) => {
         launches.push(l);
         return {
-          command: { bin: '/usr/bin/true', args: [], env: {} },
+          command: { ...(o.command ?? { bin: '/usr/bin/true', args: [] }), env: {} },
           proxy: { close: async () => {}, denied: () => [], asked: () => [] },
           cleanup: async () => {},
         };
@@ -126,21 +129,37 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
 
   it('binds a remembered Always folder by its checked fd and records it before the box starts', async () => {
     const w = await world();
-    const grant = join(w.t, 'srv', 'app');
+    // a ceiling root outside every temp root (the grant checks refuse folders under tmp), owned by this user, mode 0755
+    const srv = realpathSync(homeTemp('ops-srv-'));
+    chmodSync(srv, 0o755);
+    const grant = join(srv, 'app');
+    mkdirSync(grant, { mode: 0o755 });
+    expect(grantFolders(w.paths.root)).not.toContain(grant);
     await w.start({
       boxRequestId: 'req2',
       devopsBox: true,
-      ceilingRoots: [join(w.t, 'srv')],
+      ceilingRoots: [srv],
       alwaysWriteFolders: [grant],
     });
     const l = w.launches.at(-1) as HarnessLaunch;
-    const fds = l.sandbox.fdBinds ?? [];
-    // a folder the checks refuse here (an unusual tmp owner) is refused, never bound by path
+    // bound by its checked fd, never by path
     expect(l.sandbox.writable).not.toContain(grant);
-    if (fds.length) {
-      expect(fds[0]).toMatchObject({ fdIndex: 3, writable: true });
-      expect(grantFolders(w.paths.root)).toContain(fds[0]?.real);
-    }
+    expect(l.sandbox.fdBinds).toEqual([{ fdIndex: 3, real: grant, writable: true }]);
+    // recorded before the box started (the launch saw it in the record)
+    expect(grantFolders(w.paths.root)).toContain(grant);
+  });
+
+  it('never binds an Always folder outside the ceiling roots', async () => {
+    const w = await world();
+    const srv = realpathSync(homeTemp('ops-srv-'));
+    const other = realpathSync(homeTemp('ops-other-'));
+    chmodSync(srv, 0o755);
+    chmodSync(other, 0o755);
+    await w.start({ boxRequestId: 'req7', devopsBox: true, ceilingRoots: [srv], alwaysWriteFolders: [other] });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.fdBinds ?? []).toEqual([]);
+    expect(l.sandbox.writable).not.toContain(other);
+    expect(grantFolders(w.paths.root)).not.toContain(other);
   });
 
   it('refuses every DevOps start it cannot box, naming the guarantee; never runs one unboxed', async () => {
@@ -197,14 +216,19 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
   });
 
   it('keeps the request prompt on stdin and the instructions in the box config', async () => {
-    const w = await world();
+    const out = join(tmp(), 'stdin.txt');
+    // the boxed command saves what it reads on stdin (the session's process)
+    const w = await world({ command: { bin: '/bin/sh', args: ['-c', `cat > '${out}'`] } });
     await w.start({ boxRequestId: 'req6', devopsBox: true });
     const l = w.launches.at(-1) as HarnessLaunch;
+    expect(readFileSync(out, 'utf8')).toBe('check the service');
+    // never on the command line or in the environment
+    expect(l.cmd.args.join(' ')).not.toContain('check the service');
+    expect(JSON.stringify(l.cmd.env)).not.toContain('check the service');
     const cfg = JSON.parse(l.cmd.env.OPENCODE_CONFIG_CONTENT as string);
     expect(cfg.instructions).toHaveLength(1);
     expect(cfg.instructions[0]).toContain(join('config', 'inner', 'req6'));
     // removed when the session ends
     expect(existsSync(cfg.instructions[0])).toBe(false);
-    expect(readFileSync).toBeDefined();
   });
 });
