@@ -1,4 +1,4 @@
-import { isBusinessRoleKey, roleGroupInView, runtimeRoleProblem } from '@aom/shared';
+import { agentPlacementProblem, isBusinessRoleKey, roleGroupInView } from '@aom/shared';
 import { type FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useAgents, useHire, useNameSuggestions, useRoles } from '../../api/queries/agents.ts';
@@ -138,7 +138,10 @@ function SheetForm({
   ];
   const runtimeProblem =
     !office && role?.permissions
-      ? runtimeRoleProblem(effectiveRuntime, { roleKey: role.key, permissions: role.permissions })
+      ? agentPlacementProblem(effectiveRuntime, choice?.model ?? role.defaultModel.model, {
+          roleKey: role.key,
+          permissions: role.permissions,
+        })
       : null;
   const unsandboxed = !office && !!station && isRuntimeUnsandboxed(station.runtimes, effectiveRuntime);
   const ackKey = `${effectiveComputer}:${effectiveRuntime}`;
