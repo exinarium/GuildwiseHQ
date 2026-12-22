@@ -20,6 +20,7 @@ import { deliveryEvents } from './delivery.ts';
 
 export { type CiHoldRepo, CiHoldRepoSchema } from './delivery.ts';
 
+import { designApprovalEvents } from './design-approval.ts';
 import { designGateEvents } from './design-gate.ts';
 import { deskEvents } from './desk.ts';
 import { devopsEvents } from './devops.ts';
@@ -128,6 +129,7 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...platformEvents,
   ...codeV6Events,
   ...designGateEvents,
+  ...designApprovalEvents,
   ...sessionEvents,
   ...discoveryEvents,
   ...boardEvents,
@@ -168,6 +170,7 @@ export * from './chat.ts';
 export * from './code-v6.ts';
 export * from './cost.ts';
 export { defineEvent, IsoDate, Usage, UserRole } from './define.ts';
+export * from './design-approval.ts';
 export * from './design-gate.ts';
 export * from './desk.ts';
 export * from './devops.ts';

@@ -52,6 +52,8 @@ export interface Prepared {
   classOverride?: ActionClass | undefined;
   /** An order turn's call whose wake the order's scope pre-filter already bounded: not "triggered by outside text". */
   trustedByScope?: boolean | undefined;
+  /** The call must be a decision, never a recommendation on the owner's Desk: refused with this message instead. */
+  noRecommendation?: string | undefined;
   /** The decision is taken because of the involvement settings: what the report files it under. */
   involvement?:
     | {

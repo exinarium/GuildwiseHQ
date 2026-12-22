@@ -7,7 +7,7 @@ import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';
 
 // M2: decision desk, questions and ledger. Runs after core-loop, which leaves the runner killed and the server
-// clock one hour ahead; the builders Ada and Grace and the reviewer Linus are still hired.
+// clock one hour ahead; the builders Alan and Grace and the reviewer Linus are still hired.
 test.describe.configure({ mode: 'serial' });
 test.use({ storageState: storagePath('member') });
 
@@ -104,7 +104,7 @@ test('AC1: a blocking question parks the card in Blocked, frees the builder, and
   await expect(page.getByTestId('desk-counts')).toContainText('waiting');
   const item = await openItem(`Mock question for ${first.ref}?`);
   await expect(item.getByTestId('asked-by')).toContainText('builder');
-  await expect(item.getByTestId('asked-by')).toContainText(/Ada|Grace/);
+  await expect(item.getByTestId('asked-by')).toContainText(/Alan|Grace/);
   await expect(item.getByTestId('item-card')).toContainText(first.ref);
   await expect(item.getByTestId('item-doing')).toContainText('mock build');
   await expect(item.getByRole('radio', { name: /yes/ })).toBeChecked(); // the recommended default is preselected
@@ -133,8 +133,9 @@ test('AC1: a blocking question parks the card in Blocked, frees the builder, and
 
 test('AC2: answering writes QuestionAnswered + LedgerEntryAdded, unblocks the card, and the next shift prompt has the answer', async () => {
   await page.goto('/desk');
-  const ref = (await q<any>(`SELECT ref FROM cards WHERE status='blocked' ORDER BY number LIMIT 1`))[0]
-    .ref as string;
+  const ref = (
+    await q<any>(`SELECT ref FROM cards WHERE status='blocked' AND ref LIKE 'TOY-%' ORDER BY number LIMIT 1`)
+  )[0].ref as string;
   const item = await openItem(`Mock question for ${ref}?`);
   await item.getByRole('button', { name: 'Answer' }).click();
   await expect(item).toHaveCount(0); // gone from the open list once answered
@@ -405,7 +406,7 @@ test('cleanup: answer what is left so the next spec starts from an idle fleet', 
   }
   await waitFor(
     'no blocked cards left',
-    () => q(`SELECT 1 FROM cards WHERE status='blocked'`),
+    () => q(`SELECT 1 FROM cards WHERE status='blocked' AND ref LIKE 'TOY-%'`),
     (r) => r.length === 0,
     30_000,
   );

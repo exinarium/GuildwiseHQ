@@ -102,6 +102,8 @@ export const InvolvementSchema = z.preprocess(
       /** The kinds the owner set by hand, apart from the level (GW2-07 7.2 keeps stricter ones on a level change). */
       handSet: z.array(InvolvementKind).default([]),
       goWithRecommendations: z.boolean().default(false),
+      /** False only in the policy a new organization is created with: nobody has answered "How involved do you want to be?" yet. */
+      chosen: z.boolean().default(true),
       /** The owner set "Go with your recommendations" by hand, so a level change keeps it (GW2-07 7.2). */
       goWithRecommendationsSet: z.boolean().optional(),
     })
@@ -121,6 +123,7 @@ export interface Involvement {
   kinds: Switches;
   handSet: InvolvementKind[];
   goWithRecommendations: boolean;
+  chosen: boolean;
   goWithRecommendationsSet?: boolean;
 }
 
@@ -132,6 +135,7 @@ export const involvementPreset = (
   kinds: { ...INVOLVEMENT_PRESETS[level] },
   handSet: [],
   goWithRecommendations,
+  chosen: true,
 });
 
 /** A new organization starts at Check-ins (GW2-07 1.1). An absent block (an existing organization) reads as Hands-on. */

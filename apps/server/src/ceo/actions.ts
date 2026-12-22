@@ -36,6 +36,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { NO_PROJECT_VAULT, projectVault } from '../delivery/recipes.ts';
 import { conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { designHoldsKeptForAda } from './design-hold.ts';
 import type { ActionDef, ActionEnv, Prepared } from './types.ts';
 
 export const itemScope = (item: Row) =>
@@ -411,6 +412,9 @@ const triage: ActionDef<z.infer<typeof TriageP>> = {
     if (item.subkind === CEO_DECISION_SUBKIND)
       return { ...base, refuse: 'this is one of your own decisions: the owner reviews it' };
     const heldForAda = !!item.held_for && item.triage === 'pending';
+    // An annotate passes a held item to the owner's Desk: a design approval held for Ada at hands-off is hers to decide.
+    if (p.do === 'annotate' && heldForAda && (await designHoldsKeptForAda(tx, [item.id as string])).size > 0)
+      return { ...base, refuse: 'at hands-off you decide designs: approve or send back with approve-step' };
     if (p.do !== 'annotate' && heldForAda) {
       // A held item that waits for an answer is closed by the action that performs it (it unblocks the card, closes the
       // approval step or answers the computer): dismissing or merging it would leave the card or the request waiting with

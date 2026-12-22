@@ -1,5 +1,5 @@
 import type { SetupHubStep } from '@aom/shared';
-import { Check, Watch } from 'lucide-react';
+import { Check, SlidersHorizontal, Watch } from 'lucide-react';
 import { forwardRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Badge, cx } from '../ui.tsx';
@@ -60,7 +60,11 @@ export const HubStepRow = forwardRef<
     look === 'done' ? (
       <Check aria-hidden="true" className="size-4" />
     ) : number === null ? (
-      <Watch aria-hidden="true" className="size-4" />
+      step.id === 'involvement' ? (
+        <SlidersHorizontal aria-hidden="true" className="size-4" />
+      ) : (
+        <Watch aria-hidden="true" className="size-4" />
+      )
     ) : (
       <span className="tnum text-sm font-semibold">{number}</span>
     );

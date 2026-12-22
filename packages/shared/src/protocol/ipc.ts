@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DesignApprovalReviewSchema } from '../cards/design-approval.ts';
 import { BuildHandoffDataSchema } from '../cards/lean-v6.ts';
 import { NEEDS_SPLIT_MAX_SEAMS } from '../cards/needs-split.ts';
 import { ReviewData, ReviewRisk, TestEvidence } from '../cards/types.ts';
@@ -181,6 +182,8 @@ export function outcomeDataSchema(kind: string): z.ZodType {
       return FinalizeReportDataSchema;
     case 'investigation':
       return InvestigationDataSchema;
+    case 'designReview':
+      return DesignApprovalReviewSchema;
     case 'phaseReport':
       return PhaseReportDataSchema;
     case 'phaseReady':

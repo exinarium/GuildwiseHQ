@@ -5,6 +5,7 @@ import { workstationFullPower } from '../chat/ceo-turns.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { refuse, truncate } from './actions.ts';
+import { OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { currentAuthority, orderVersionHash } from './orders.ts';
 import type { ActionDef } from './types.ts';
 
@@ -140,6 +141,11 @@ const invokeOrder: ActionDef<z.infer<typeof InvokeOrderP>> = {
     if (auth.versionHash !== orderVersionHash(entry.title, entry.body))
       return { ...base, refuse: 'the order was edited since the Owner marked it' };
     const all = await rows(env.ctx.pool, 'SELECT * FROM ceo_wakes WHERE batch_id=$1', [env.batchId]);
+    if (all.some((w) => w.reason === OPERATOR_MESSAGE_REASON))
+      return {
+        ...base,
+        refuse: 'a message from an API key cannot start an order turn: recommend it to the owner',
+      };
     const candidates = p.wake ? all.filter((w) => w.id === p.wake) : all;
     if (p.wake && candidates.length === 0) return { ...base, refuse: 'that wake is not part of this shift' };
     const triggers = auth.scope.triggers ?? [];

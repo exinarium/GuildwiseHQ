@@ -8,8 +8,8 @@
   {
     "kind": "role",
     "key": "architect",
-    "version": 7,
-    "sha256": "71e9770160b566099c5e6c12b8c7df709184ac2d7d84f31ec949c347eb3033e0"
+    "version": 8,
+    "sha256": "37df53f7818e0e779be276216134b42a52bc6151b06d3ce4393f75b7659dfc5e"
   },
   {
     "kind": "role",
@@ -214,6 +214,12 @@
     "key": "code",
     "version": 8,
     "sha256": "14f98932a8fc37c463accdb49a758a18be4a3cefbf5d1cfabf6cf4fbcc56f3dd"
+  },
+  {
+    "kind": "workflow",
+    "key": "code",
+    "version": 9,
+    "sha256": "3c66db05a8d68f91905fa1c9fba2a5e30ce08d9310647bf25179afa91650e6f2"
   },
   {
     "kind": "workflow",

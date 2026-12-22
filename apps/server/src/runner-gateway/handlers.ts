@@ -6,6 +6,7 @@ import {
   DEVOPS_STATE_CAPABILITY,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
+  INVOLVEMENT_CHOICE_FEATURE,
   isDelegateServerRpc,
   LOCAL_VAULT_CAPABILITY,
   localStepText,
@@ -32,6 +33,7 @@ import { securitySetting } from '../auth/security-settings.ts';
 import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';
 import { ceoRpc } from '../ceo/gateway.ts';
+import { applyComputerInvolvementChoice } from '../ceo/involvement-setup.ts';
 import { announceRestart } from '../ceo/restart.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import type { ChatTerminal } from '../chat/relay.ts';
@@ -632,6 +634,12 @@ export class RunnerHandlers {
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
         return;
+      case 'involvement.choice': {
+        // The Owner's first answer given at this computer: applied once, only for the Owner's own computer
+        const r = await applyComputerInvolvementChoice(this.ctx, conn.workstationId, msg);
+        this.send(conn, 'involvement.choice.result', { choiceId: msg.choiceId, ...r });
+        return this.ack(conn, msg);
+      }
       case 'safety.state':
         // A6: the twelve safety settings of this computer, kept for Settings > Computers (display only)
         {
@@ -1469,6 +1477,7 @@ export class RunnerHandlers {
         CHAT_ACTIVITY_FEATURE,
         DEVOPS_PARK_FEATURE,
         SAFETY_STATE_FEATURE,
+        INVOLVEMENT_CHOICE_FEATURE,
         MAINTENANCE_FEATURE,
         RUN_USAGE_FEATURE,
         RUN_STATUS_ACK_FEATURE,
