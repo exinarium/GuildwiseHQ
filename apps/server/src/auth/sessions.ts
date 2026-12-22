@@ -29,7 +29,7 @@ export interface SessionUser {
   displayName: string;
   /** The retired app-wide role (still read by the legacy /api/admin routes until they go). */
   role: 'admin' | 'member';
-  kind: 'user' | 'super_admin';
+  kind: 'user' | 'super_admin' | 'operator';
   status: 'active' | 'deactivated';
   createdAt: Date;
   lastLoginAt: Date | null;
@@ -84,6 +84,8 @@ export async function createSession(
       'SELECT kind, last_org_id, email, display_name FROM users WHERE id=$1',
       [userId],
     );
+    // An API key's operator user is never a person: no sign-in path ends in a session for it.
+    if (u?.kind === 'operator') throw new HttpError(401, 'invalid_credentials', 'invalid credentials');
     const absolute = u?.kind === 'super_admin' ? SUPER_ADMIN_ABSOLUTE_MS : ABSOLUTE_MS;
     const expiresAt = new Date(now.getTime() + absolute);
     const secondFactorAt = sessionMethodProvesFactor(method) ? now : null;
@@ -220,6 +222,7 @@ export async function lookupSession(ctx: Ctx, token: string | undefined): Promis
     [id, await securitySetting(ctx, 'enforceTwoFactor')],
   );
   if (!r) return null;
+  if (r.kind === 'operator') return null; // an API key's operator user never holds a session
   const now = ctx.clock.now();
   const idle = r.kind === 'super_admin' ? superAdminIdleMs(ctx) : IDLE_MS;
   if (

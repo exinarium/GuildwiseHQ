@@ -52,6 +52,18 @@ export interface Prepared {
   classOverride?: ActionClass | undefined;
   /** An order turn's call whose wake the order's scope pre-filter already bounded: not "triggered by outside text". */
   trustedByScope?: boolean | undefined;
+  /** The decision is taken because of the involvement settings: what the report files it under. */
+  involvement?:
+    | {
+        matter: string;
+        basis: 'level' | 'switch' | 'go_with_recommendations' | 'handover';
+        change?: {
+          kind: 'card_diff' | 'commit' | 'pull_request' | 'design_report';
+          cardId?: string;
+          sha?: string;
+        };
+      }
+    | undefined;
   /** The agent the action is about, for per-agent counters. */
   targetAgentId?: string | undefined;
 }

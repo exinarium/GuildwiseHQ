@@ -1,5 +1,6 @@
 import { renderExcludedSection } from '@aom/shared';
 import { type SuiteRunView, useSuiteRuns } from '../api/queries/projects.ts';
+import { CiComparisonBlock } from './CiComparisonBlock.tsx';
 import { Badge, Panel } from './ui.tsx';
 
 const STATUS: Record<
@@ -107,6 +108,7 @@ function SuiteRunRow({ run }: { run: SuiteRunView }) {
             </table>
           )}
           <ExcludedList run={run} />
+          <CiComparisonBlock comparison={run.ciComparison} testId={`suite-ci-comparison-${run.cardRef}`} />
           {run.summary.notRun.length > 0 && (
             <ul className="mt-2 text-xs text-muted" data-testid={`suite-notrun-${run.cardRef}`}>
               {run.summary.notRun.map((n) => (

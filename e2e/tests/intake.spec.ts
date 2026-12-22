@@ -376,6 +376,7 @@ test('AC finalize: the BA claims Finalize and finalizes a small card without the
   // A small card, built, then moved to Finalize (the reviewer/tester pools are not part of this spec).
   const small = await makeCard('INT', 'Small and ready', { build: ['ok'] });
   await cardWhen(small.ref, 'in review', (x) => x.stage === 'review', 120_000);
+  await bindReview(small.id);
   const move = await api.post(`/api/cards/${small.id}/move`, {
     data: { toStage: 'finalize', reason: 'review and test done elsewhere' },
   });
@@ -409,6 +410,7 @@ test('AC finalize: the BA claims Finalize and finalizes a small card without the
     data: { riskTier: 'large', reason: 'e2e: a large change' },
   });
   expect(patched.ok(), await patched.text()).toBeTruthy();
+  await bindReview(large.id);
   const move2 = await api.post(`/api/cards/${large.id}/move`, {
     data: { toStage: 'finalize', reason: 'skip review in this spec' },
   });
@@ -524,3 +526,26 @@ test('AC repository setup: the BA asks for a repository, the owner approves on t
   expect(made).toHaveLength(1);
   expect(made[0].repo).toBe('e2e-new');
 });
+
+// A classic card moved to Finalize by hand has no review verdict, so the landing gate would send it back.
+// Record the review at the commit the build shift left on the branch, as a real review would. The server learns the
+// head only at the next shift start, so wait for the build shift to end and read the branch tip itself.
+async function bindReview(cardId: string): Promise<void> {
+  const tip = await waitFor(
+    'the build shift ended and the branch tip is known',
+    async () => {
+      const ended = await q<any>(`SELECT 1 FROM events WHERE type='ShiftEnded' AND payload->>'cardId'=$1`, [
+        cardId,
+      ]);
+      const started = await q<any>(
+        `SELECT payload->'worktree'->>'path' AS path FROM events WHERE type='ShiftStarted' AND payload->>'cardId'=$1 ORDER BY created_at DESC LIMIT 1`,
+        [cardId],
+      );
+      if (ended.length === 0 || !started[0]?.path) return [];
+      return [git(started[0].path, 'rev-parse', 'HEAD').trim()];
+    },
+    (r) => r.length > 0,
+    60_000,
+  );
+  await q(`UPDATE cards SET head_sha=$2, reviewed_sha=$2 WHERE id=$1`, [cardId, tip[0]]);
+}

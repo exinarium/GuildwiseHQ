@@ -95,6 +95,7 @@ import {
   PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
+  PR_REVIEW_SETTINGS_CAPABILITY,
   PREFLIGHT_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROJECT_PLAN_CAPABILITY,
@@ -233,6 +234,7 @@ import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.t
 import { capture } from './checks/run.ts';
 import { SuiteJobs } from './checks/suite-jobs.ts';
 import { CiExecutor } from './ci/executor.ts';
+import { collectHostedForShift } from './ci/hosted-collect.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
 import {
@@ -328,6 +330,7 @@ import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
 import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
 import { readReleaseFacts } from './git/release-facts.ts';
@@ -963,6 +966,8 @@ export class Runner {
     // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
     setBranchMoves(BranchMoves.forRoot(this.paths.root));
     setBranchMoveRecorder(recordBranchMove);
+    // GWP-358: the runner's own ref changes are journaled (git's reference-transaction hook, runner git only)
+    setRefJournal(RefJournal.forRoot(this.paths.root));
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??
@@ -1376,6 +1381,13 @@ export class Runner {
       ...(opts.runTiming ? { timing: opts.runTiming } : {}),
     });
     this.supervisor = new ShiftSupervisor({
+      hostedCi: async (i) =>
+        collectHostedForShift(this.forgeEnv, {
+          remoteUrl: (await this.findRepo(i.remoteUrlNormalized))?.remoteUrl,
+          commit: i.commit,
+          worktree: i.worktree,
+          onlyFiles: i.onlyFiles,
+        }),
       onDevopsApproval: (msg, data, mode) => {
         this.noteDevopsApproval(msg, data);
         this.noteAskedCommands(msg, data, mode);
@@ -1421,6 +1433,13 @@ export class Runner {
           .filter((r) => r.kind === 'devops.task')
           .map((r) => (r.replay.body as { devops?: { requestId?: string } } | undefined)?.devops?.requestId)
           .filter((x): x is string => typeof x === 'string'),
+      // the maintenance permission: read from the policy on every call (switching off is seen by the next check)
+      maintenanceAllowed: (orgId, kind) => this.authority.maintenanceAllowed?.(orgId, kind) === true,
+      maintenanceRefusal: (orgId, kind) =>
+        this.authority.maintenanceRefusal
+          ? this.authority.maintenanceRefusal(orgId, kind)
+          : 'the maintenance permission is off for this organization on this computer',
+      serverTakesMaintenance: () => serverTakesMaintenance(this.serverFeatures),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {
@@ -3242,6 +3261,7 @@ export class Runner {
         PR_REVIEW_PAIR_CAPABILITY,
         PR_REVIEW_FOLLOWUP_CAPABILITY,
         PR_REVIEW_INTENT_CAPABILITY,
+        PR_REVIEW_SETTINGS_CAPABILITY,
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
         RELEASE_SHIP_CAPABILITY,

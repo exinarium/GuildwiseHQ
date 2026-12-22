@@ -16,12 +16,13 @@ async function recordRun(
     platform?: string | null;
     result: 'passed' | 'failed';
     evidence: unknown;
+    ciComparison?: unknown;
   },
 ): Promise<void> {
   await exec(
     tx,
-    `INSERT INTO test_runs (card_id, shift_id, kind, platform, result, evidence, event_seq, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    `INSERT INTO test_runs (card_id, shift_id, kind, platform, result, evidence, event_seq, created_at, ci_comparison)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
     [
       run.cardId,
       run.shiftId ?? null,
@@ -31,6 +32,7 @@ async function recordRun(
       JSON.stringify(run.evidence),
       e.seq.toString(),
       e.createdAt,
+      run.ciComparison ? JSON.stringify(run.ciComparison) : null,
     ],
   );
 }
@@ -117,6 +119,7 @@ export const testingProjectors: Record<string, Projector> = {
       platform: p.platform ?? card?.fields?.platform,
       result: 'failed',
       evidence: p.evidence,
+      ciComparison: p.ciComparison,
     });
     await finishSuiteCard(tx, e, p.suiteCardId);
     // P4: the regression loop follows this failed run

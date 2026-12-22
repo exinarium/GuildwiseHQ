@@ -52,7 +52,7 @@ export const canUnlinkWorkstation = canManageWorkstation;
 /** The acting user relative to ONE organization. */
 export interface OrgActor {
   userId: string;
-  kind: 'user' | 'super_admin';
+  kind: 'user' | 'super_admin' | 'operator';
   /** The user's active role in the organization, or null (not a member). */
   orgRole: OrgRole | null;
   /** Not a member, but active on at least one project of the organization. */
@@ -146,7 +146,7 @@ export function canEditSchedule(
 
 export interface EventViewer {
   userId: string;
-  kind: 'user' | 'super_admin';
+  kind: 'user' | 'super_admin' | 'operator';
   /** The viewer's role in the socket's organization (null: not a member). */
   orgRole: OrgRole | null;
   visibleProjectIds: ReadonlySet<string> | readonly string[];

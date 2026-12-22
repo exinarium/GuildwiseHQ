@@ -7,7 +7,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { PROMPT_HASH_INPUT, promptFingerprint, sha256 } from '../src/review/benchmark/fingerprint.ts';
 import { type BenchSet, loadSet } from '../src/review/benchmark/manifest.ts';
 import type { BenchmarkResult } from '../src/review/benchmark/report.ts';
-import { runBenchmark } from '../src/review/benchmark/run.ts';
+import { intentPayload, runBenchmark } from '../src/review/benchmark/run.ts';
 import { isSeeded, type SeededCase } from '../src/review/benchmark/set.ts';
 import { stageRoot } from '../src/review/benchmark/stage.ts';
 import { renderReviewerInstructions, renderReviewerPrompt } from '../src/review/instructions.ts';
@@ -69,7 +69,8 @@ function answerFor(title: string, call: number): ScriptedAnswer {
   if (entry.id === 'clean-02')
     return { findings: [{ path: 'src/x.ts', line: 3, severity: 'low', title: 'Nit', body: 'Minor note.' }] };
   if (!isSeeded(entry)) return { findings: [] };
-  if (CAUGHT.includes(entry.id))
+  // the cases new in 1.1 are all caught with their caught sample (right place, reason and kind)
+  if (CAUGHT.includes(entry.id) || entry.addedIn)
     return { findings: entry.id === 'cross-01' ? [entry.samples.caught, UNRELATED] : [entry.samples.caught] };
   if (WRONG_REASON.includes(entry.id)) return { findings: [entry.samples.wrongReason] };
   return { findings: [] };
@@ -123,24 +124,26 @@ describe('the benchmark over the full set with a scripted reviewer', () => {
     expect(m).toBeDefined();
     if (!m) return;
     expect(m.counts).toEqual({
-      seededSamples: 32,
-      cleanSamples: 10,
-      completed: 41,
+      seededSamples: 64,
+      cleanSamples: 22,
+      completed: 85,
       errored: 1,
       timedOut: 1,
       failed: 0,
       contaminated: 0,
     });
-    expect(m.catchRate).toMatchObject({ hits: 15, of: 31 });
-    expect(m.catchRate.rate).toBeCloseTo(15 / 31, 3);
+    expect(m.catchRate).toMatchObject({ hits: 47, of: 63 });
+    expect(m.catchRate.rate).toBeCloseTo(47 / 63, 3);
     expect(m.byCategory['edge-case']).toMatchObject({ hits: 5, of: 7 });
     expect(m.byCategory['cross-module']).toMatchObject({ hits: 4, of: 8 });
     expect(m.byCategory.security).toMatchObject({ hits: 4, of: 8 });
     expect(m.byCategory['weak-test']).toMatchObject({ hits: 2, of: 8 });
+    for (const cat of ['scope-creep', 'bloat', 'unmet-criterion', 'weakened-test'] as const)
+      expect(m.byCategory[cat]).toMatchObject({ hits: 8, of: 8 });
     expect(m.caughtWrongReason).toBe(6);
     expect(m.missesByCase.map((x) => x.caseId).sort()).toEqual([...MISSED].sort());
     expect(m.missesByCase.every((x) => x.missed === 2 && x.of === 2)).toBe(true);
-    expect(m.falseAlarm).toMatchObject({ hits: 2, of: 10, rate: 0.2 });
+    expect(m.falseAlarm).toMatchObject({ hits: 2, of: 22 });
     expect(m.notesOnClean).toBe(2);
     expect(m.extraFindings).toMatchObject({ total: 2, atOrAboveBlocking: 2 });
     expect(m.perCase.find((c) => c.caseId === 'edge-01')).toMatchObject({
@@ -150,7 +153,7 @@ describe('the benchmark over the full set with a scripted reviewer', () => {
       verdicts: ['caught', 'errored'],
     });
     expect(m.perCase.find((c) => c.caseId === 'clean-01')).toMatchObject({ hits: 2, completed: 2 });
-    expect(m.usage.samplesWithUsage).toBe(41);
+    expect(m.usage.samplesWithUsage).toBe(85);
   });
 
   it('records the run metadata', () => {
@@ -163,23 +166,24 @@ describe('the benchmark over the full set with a scripted reviewer', () => {
       },
       models: [{ runtime: 'claude-code', model: 'sonnet' }],
       samples: 2,
-      cases: 21,
+      cases: 43,
       partial: false,
       startedAt: '2026-12-18T10:00:00.000Z',
     });
     expect(result.meta.path).toContain('not the board Review shift');
     expect(result.meta.guildwiseCommit).toMatch(/^[0-9a-f]{40}$/);
     const saved = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8'));
-    expect(saved.schema).toBe('review-benchmark-result/1');
-    expect(saved.models[0].catchRate.hits).toBe(15);
+    expect(saved.schema).toBe('review-benchmark-result/2');
+    expect(saved.meta.promptSource).toEqual({ label: 'current' });
+    expect(saved.models[0].catchRate.hits).toBe(47);
   });
 
   it('writes a markdown report with the measured path, rates, misses and metadata', () => {
     const md = readFileSync(join(out, 'report.md'), 'utf8');
     expect(md).toContain('PR review (PrReviewCommands.run, offline replay); not the board Review shift');
     expect(md).toContain('card text (card.md) in the head commit message');
-    expect(md).toContain('| Catch rate (seeded) | 48.4 % (15/31');
-    expect(md).toContain('| False-alarm rate (clean) | 20.0 % (2/10');
+    expect(md).toContain('| Catch rate (seeded) | 74.6 % (47/63');
+    expect(md).toContain('| False-alarm rate (clean) | 9.1 % (2/22');
     expect(md).toContain('| cross-04 | 2/2 |');
     expect(md).toContain('| edge-01 | edge-case | 1/1 | 1 | caught, errored |');
     expect(md).toContain('- edge-01 #2: timeout in review');
@@ -188,7 +192,7 @@ describe('the benchmark over the full set with a scripted reviewer', () => {
   });
 
   it('keeps the raw output next to every classification', () => {
-    expect(result.samples).toHaveLength(42);
+    expect(result.samples).toHaveLength(86);
     for (const s of result.samples) {
       const dir = join(out, s.dir);
       const cls = JSON.parse(readFileSync(join(dir, 'classification.json'), 'utf8'));
@@ -233,7 +237,7 @@ describe('isolation', () => {
 
 describe('leak: the reviewer never receives the expected findings or the oracles', () => {
   it('reviews each case with only the base and head commits, the card text as the head message', () => {
-    expect(seen).toHaveLength(42);
+    expect(seen).toHaveLength(86);
     for (const s of seen) {
       const entry = set.manifest.cases.find((c) => s.input.message.includes(c.title));
       expect(entry).toBeDefined();
@@ -272,8 +276,17 @@ describe('prompt identity', () => {
       const diffPath = /The full change is in `([^`]+)`/.exec(s.input.message)?.[1] ?? '';
       const changed = Number(/\((\d+) changed file/.exec(s.input.message)?.[1]);
       const entry = set.manifest.cases.find((c) => s.input.message.includes(c.title));
+      // the current prompt carries the case's intent: its PR body (empty without pr.md) and its card
+      const intent = intentPayload(SET_ROOT, entry as SeededCase, 'current');
       expect(s.input.message).toBe(
-        renderReviewerPrompt({ diffPath, title: entry?.title ?? '', changedFiles: changed }),
+        renderReviewerPrompt({
+          diffPath,
+          title: entry?.title ?? '',
+          changedFiles: changed,
+          prBody: intent.prBody ? { state: 'present', text: intent.prBody } : { state: 'empty' },
+          workItem: intent.workItem ?? null,
+          guide: { file: null, reason: 'missing' },
+        }),
       );
       expect(s.input.instructionsMarkdown).toBe(renderReviewerInstructions());
     }

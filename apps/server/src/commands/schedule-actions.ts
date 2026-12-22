@@ -456,7 +456,7 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
     if (!project) throw conflict('project_gone', 'the project of this schedule is gone');
     const owner = await one(
       tx,
-      `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' LIMIT 1`,
+      `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') LIMIT 1`,
       [project.id],
     );
     const ownerId = (owner?.user_id ?? (await orgOwnerId(tx, project.org_id))) as string;

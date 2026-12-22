@@ -77,6 +77,21 @@ export async function runEnvCiNow(
   env: string,
 ): Promise<RunCiNowResponse> {
   const project = await ciActorOrThrow(ctx.pool, user, projectId);
+  return startEnvCiCheck(ctx, project, env, user.id);
+}
+
+/**
+ * The body of "Run CI now" for an environment, once the caller is known to be allowed: fresh runs (`force`) for every
+ * covered repository of the next deploy, recorded as a manual check by `byUserId` (the maintenance permission's CI
+ * re-run uses it too, with the computer owner).
+ */
+export async function startEnvCiCheck(
+  ctx: Ctx,
+  project: Row,
+  env: string,
+  byUserId: string,
+): Promise<RunCiNowResponse> {
+  const projectId = String(project.id);
   // a per-environment lock (not the append lock: the runner request appends on its own)
   const res = await withTx(ctx.pool, async (tx): Promise<RunCiNowResponse> => {
     await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [manualLock(projectId, env)]);
@@ -104,7 +119,7 @@ export async function runEnvCiNow(
         targets: await checkTargetsResponse(tx, open),
         notChecked: [],
       };
-    const r = await requestEnvCi(ctx, { projectId, env, trigger: 'manual', force: true, by: user.id });
+    const r = await requestEnvCi(ctx, { projectId, env, trigger: 'manual', force: true, by: byUserId });
     const checkId = randomUUID();
     const got: Array<{ repoId: string; commit: string; ciRunId: string }> = [];
     const targets: RunCiNowResponse['targets'] = r.targets.map((t) => {
@@ -140,10 +155,10 @@ export async function runEnvCiNow(
             env,
             commit: r.commit,
             targets: got,
-            by: user.id,
+            by: byUserId,
           },
         },
-        actor: userActor(user.id),
+        actor: userActor(byUserId),
         scope,
       },
     ];

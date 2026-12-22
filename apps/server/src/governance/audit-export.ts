@@ -3,6 +3,7 @@ import {
   AUDIT_COLUMNS,
   AUDIT_EXPORT_MAX_DAYS,
   type AuditExportQuery,
+  operatorName,
   redactForExport,
   streamId,
 } from '@aom/shared';
@@ -21,6 +22,11 @@ const SYSTEM_AUDIT_TYPES = [
   'GatedActionUsed',
   'OffboardingPurgeRan',
   'UserDeactivated',
+  // The life of an organization API key (the key writes these itself, as the system).
+  'OrgApiKeyCreated',
+  'OrgApiKeyRevoked',
+  'OrgApiKeyExpired',
+  'OrgApiKeyRefused',
 ];
 const NOT_AUDIT = (col = 'e.type'): string =>
   `NOT (${col} = ANY(ARRAY['ThreadMessagePosted','ChatRead','UserWhatsNewSeen','UserDigestPreferenceSet','ChatThreadModelSet','ChatThreadDirsSet']) OR ${col} ~ '(Draft|Note|Seen|Read)(Updated|Saved|Added|Removed|Merged|Voted|Discarded)?$')`;
@@ -112,6 +118,56 @@ async function* batches(
   }
 }
 
+/** The type of the per-request rows of an API key (`org_api_log`) in the export. */
+export const API_REQUEST_AUDIT_TYPE = 'ApiKeyRequest';
+
+/** One row per key-authenticated request, as its operator (the same shape as an event row). Never carries a secret. */
+async function* requestBatches(
+  ctx: Ctx,
+  orgId: string,
+  q: AuditExportQuery,
+  from: Date,
+  to: Date,
+): AsyncGenerator<AuditRow[]> {
+  if (q.type && q.type !== API_REQUEST_AUDIT_TYPE) return;
+  let last = '0';
+  for (;;) {
+    const r = await rows(
+      ctx.pool,
+      `SELECT l.id, l.at, l.method, l.route, l.operation, l.status, l.code, k.id AS key_id, k.name, k.prefix,
+              k.operator_user_id
+         FROM org_api_log l JOIN org_api_keys k ON k.id = l.key_id
+        WHERE l.org_id = $1 AND l.id > $2 AND l.at >= $3 AND l.at < $4 AND l.status > 0
+          AND ($5::uuid IS NULL OR k.operator_user_id = $5)
+        ORDER BY l.id LIMIT ${BATCH}`,
+      [orgId, last, from, to, q.actorUserId ?? null],
+    );
+    if (r.length === 0) return;
+    last = String(r[r.length - 1]?.id);
+    yield r.map((e) => ({
+      at: new Date(e.at).toISOString(),
+      type: API_REQUEST_AUDIT_TYPE,
+      actor_kind: 'user',
+      actor_id: e.operator_user_id as string,
+      actor_name: operatorName(e.name as string),
+      stream: `orgapikey-${e.key_id}`,
+      project_id: null,
+      summary: `${e.method} ${e.route} -> ${e.status}`,
+      payload: {
+        keyId: e.key_id,
+        keyName: e.name,
+        prefix: e.prefix,
+        operation: e.operation,
+        method: e.method,
+        route: e.route,
+        status: e.status,
+        ...(e.code ? { code: e.code } : {}),
+      },
+    }));
+    if (r.length < BATCH) return;
+  }
+}
+
 /**
  * Streams the organization's audit log as CSV or JSON, a batch at a time (an export of a year never sits in memory). The payload
  * of every event goes through the export redaction (secret-looking keys and text are masked). The export is itself an event.
@@ -165,15 +221,17 @@ export async function auditExport(
       else yield '[';
       let first = true;
       try {
-        for await (const batch of batches(ctx, orgId, q, from, to)) {
-          for (const row of batch) {
-            if (q.format === 'csv') yield `${AUDIT_COLUMNS.map((c) => csvCell(row[c])).join(',')}\r\n`;
-            else {
-              yield `${first ? '\n' : ',\n'}${JSON.stringify(row)}`;
-              first = false;
+        // The events first, then the request rows of the organization's API keys (each in time order).
+        for (const source of [batches, requestBatches])
+          for await (const batch of source(ctx, orgId, q, from, to)) {
+            for (const row of batch) {
+              if (q.format === 'csv') yield `${AUDIT_COLUMNS.map((c) => csvCell(row[c])).join(',')}\r\n`;
+              else {
+                yield `${first ? '\n' : ',\n'}${JSON.stringify(row)}`;
+                first = false;
+              }
             }
           }
-        }
       } catch (err) {
         ctx.log.error({ err }, 'audit export failed half-way');
         // Say so inside the file, then abort the response: a truncated file must not look complete (the JSON is left without its

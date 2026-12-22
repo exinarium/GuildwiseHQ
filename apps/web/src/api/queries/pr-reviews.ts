@@ -6,6 +6,7 @@ import type {
   PostedFindingsResponse,
   PrReviewDto,
   PrReviewQueueDto,
+  PrReviewRepoSettings,
   ReviewerPrecisionResponse,
   SizeExceptionDto,
   SizeExceptionState,
@@ -97,6 +98,18 @@ export function useSetPrReviewCap(projectId: string) {
       qc.invalidateQueries({ queryKey: ['project', projectId] });
       qc.invalidateQueries({ queryKey: ['projects'] });
       qc.invalidateQueries({ queryKey: ['pr-review-queue', projectId] });
+    },
+  });
+}
+
+/** Saves (or, with null, resets) one repository's PR review settings. A 400 names the field and the problem. */
+export function useSetPrReviewRepoSettings(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { repoId: string; settings: PrReviewRepoSettings | null }) =>
+      put(`/projects/${projectId}/repos/${v.repoId}/pr-review-settings`, { settings: v.settings }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', projectId] });
     },
   });
 }

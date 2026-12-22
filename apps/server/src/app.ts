@@ -155,6 +155,7 @@ import { projectPlanRoutes } from './routes/project-plan.ts';
 import { projectWorkflowRoutes } from './routes/project-workflows.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { providerRoutes } from './routes/providers.ts';
+import { orgApiKeyRoutes, publicApiRoutes } from './routes/public-api.ts';
 import { publicFormAdminRoutes } from './routes/public-forms-admin.ts';
 import { pushRoutes } from './routes/push.ts';
 import { qaRoutes } from './routes/qa.ts';
@@ -738,6 +739,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(renderJobRoutes(ctx));
   await app.register(videoMediaRoutes(ctx));
   await app.register(blogApiRoutes(ctx));
+  await app.register(orgApiKeyRoutes(ctx));
+  await app.register(publicApiRoutes(ctx));
   await app.register(blogPublicRoutes(ctx));
   await app.register(analyticsRoutes());
   for (const e of ctx.ext.list) {

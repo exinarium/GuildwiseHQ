@@ -9,6 +9,7 @@ import { globToRegExp } from '../workflows/high-risk.ts';
 export * from './suite-batches.ts';
 export * from './suite-job.ts';
 export * from './suite-report.ts';
+export * from './test-file-results.ts';
 
 /**
  * M4 contract shared by the server and the runner: the `finalize.execute` runner command, the tester environment

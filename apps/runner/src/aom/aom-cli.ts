@@ -2808,11 +2808,35 @@ const VERBS: Record<string, Verb> = {
     return r.exitCode;
   },
   /**
-   * `aom maintenance vault-file ...` puts a document into the project vault. `aom maintenance benchmark ...`: DevOps, with the maintenance permission on for the organization on this computer. The runner
+   * `aom maintenance containers`, `ci-rerun` and `vault-file ...` are routine upkeep (leftover test containers, CI re-run, a document into the project vault). `aom maintenance benchmark ...`: DevOps, with the maintenance permission on for the organization on this computer. The runner
    * runs the review benchmark with the main sign-in, or puts back a tool folder a DevOps run changed.
    */
   maintenance: async (ctx, p) => {
     const sub = p.positionals[0];
+    if (sub === 'containers') {
+      const r = (await rpc(ctx, 'maintenance.containers', has(p, 'dry-run') ? { dryRun: true } : {})) as {
+        message?: string;
+        removed?: Array<{ name: string; image: string; ageDays: number; ok: boolean; error?: string }>;
+      };
+      ctx.io.out(`${r.message ?? 'Done.'}\n`);
+      for (const x of r.removed ?? [])
+        ctx.io.out(
+          x.ok
+            ? `  ${x.name} (${x.image}, ${x.ageDays} days old)\n`
+            : `  ${x.name}: could not be removed (${x.error ?? 'failed'})\n`,
+        );
+      return (r.removed ?? []).some((x) => !x.ok) ? 1 : 0;
+    }
+    if (sub === 'ci-rerun') {
+      const params: Record<string, unknown> = {};
+      for (const k of ['card', 'env', 'repo', 'project', 'commit', 'branch']) {
+        const v = one(p, k);
+        if (v) params[k] = v;
+      }
+      const r = (await rpc(ctx, 'maintenance.ci_rerun', params)) as { message?: string };
+      ctx.io.out(`${r.message ?? 'CI re-run requested.'}\n`);
+      return 0;
+    }
     if (sub === 'vault-file') {
       const vaultUsage =
         'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<title>"] [--card REF] [--tags a,b]';
@@ -2833,7 +2857,7 @@ const VERBS: Record<string, Verb> = {
       return 0;
     }
     const usage =
-      'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> | benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes>] | restore-points | restore --folder <full path> [--point <id>]';
+      'usage: aom maintenance containers [--dry-run] | ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>]) | vault-file --file <path> --project KEY --to docs/<name> | benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes>] | restore-points | restore --folder <full path> [--point <id>]';
     let r: unknown;
     if (sub === 'benchmark') {
       const samples = one(p, 'samples');
@@ -3343,6 +3367,7 @@ export const USAGE = `usage: aom <verb> [options]
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)
   deploy probe --local | --ssh-hosts | --target <name> [--dir D] [--compose-file F] [--url U]   DevOps, in a scan: fixed read-only look at Docker here or a server (names and shapes only)
+  maintenance containers [--dry-run] | maintenance ci-rerun (--card REF | --env <env> | --repo <name>) [--project KEY]   DevOps, with the maintenance permission on: clean up leftover test containers, re-run CI
   setup propose --area run|deploy --file <proposal.json>   DevOps, in a "Scan with DevOps" request: submit the proposal (read-only scan; the user reviews it)
   runner restart [--reason "<why>"]          CEO owner turns and DevOps shifts: restart the runner after your reply
   runner status | logs [--kind ..] [--name ..] [--lines N] [--grep ..]   CEO owner turns: this workstation's status and logs, secrets masked

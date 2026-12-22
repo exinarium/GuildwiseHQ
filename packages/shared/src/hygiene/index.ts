@@ -304,6 +304,28 @@ export const HygieneContainersSchema = z.object({
     )
     .max(100)
     .default([]),
+  /** Leftover test containers removed under the maintenance permission (absent when it is off). */
+  maintenance: z
+    .object({
+      removed: z
+        .array(
+          z.object({
+            id: z.string().max(80),
+            name: z.string().max(200),
+            image: z.string().max(300),
+            ageDays: z.number().int().min(0),
+            requestId: z.string().max(80).optional(),
+            envId: z.string().max(80).optional(),
+            cardRef: z.string().max(40).optional(),
+            ok: z.boolean(),
+            error: z.string().max(300).optional(),
+          }),
+        )
+        .max(100)
+        .default([]),
+      refused: z.string().max(300).optional(),
+    })
+    .optional(),
 });
 export type HygieneContainers = z.infer<typeof HygieneContainersSchema>;
 

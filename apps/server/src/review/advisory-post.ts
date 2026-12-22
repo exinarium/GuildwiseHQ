@@ -1,9 +1,11 @@
 import {
   blobUrl,
+  checkedList,
   DEFAULT_CHECKED,
   type FindingDisposition,
   type FindingKind,
   findingCommentBody,
+  type HouseRulesNote,
   type PrReviewPostPayload,
   prReviewMarker,
   type ReviewAssessment,
@@ -29,6 +31,11 @@ export interface AdvisoryFinding {
   secondOpinion: boolean;
   secondOpinionReason: string | null;
   disposition?: FindingDisposition;
+}
+
+export interface AdvisoryOptions {
+  kinds?: readonly FindingKind[] | undefined;
+  houseRules?: HouseRulesNote | null | undefined;
 }
 
 export interface EarlierFinding {
@@ -84,6 +91,8 @@ export function buildAdvisoryPost(
     stillOpen: number;
     closed: Array<EarlierFinding & { note: string }>;
   },
+  /** The repository's posted kinds and the REVIEW.md the run read; absent: today's summary. */
+  options?: AdvisoryOptions,
 ): PrReviewPostPayload {
   const chosen = findings.filter((f) => f.disposition === undefined || f.disposition === 'posted');
   const headMarker = reviewHeadMarker(round.headSha);
@@ -105,6 +114,16 @@ export function buildAdvisoryPost(
     findings: view,
     ...(round.assessment
       ? { checked: checkedOf(round.assessment), sections: renderAssessment(round.assessment) }
+      : {}),
+    ...(options?.kinds || options?.houseRules
+      ? {
+          checked: checkedList({
+            base: round.assessment ? checkedOf(round.assessment) : DEFAULT_CHECKED,
+            ...(options.kinds ? { kinds: options.kinds } : {}),
+            houseRules: options.houseRules ?? null,
+          }),
+          ...(options.kinds ? { kinds: options.kinds } : {}),
+        }
       : {}),
     roundMarker: prReviewMarker(round.roundId),
     headMarker,
@@ -178,8 +197,9 @@ export function buildCommitRangePost(
   },
   spec: { projectId: string; projectRepoId: string; remoteUrlNormalized: string; baseRef: string },
   findings: AdvisoryFinding[],
+  options?: AdvisoryOptions,
 ): PrReviewPostPayload {
-  const pr = buildAdvisoryPost(round, { ...spec, prNumber: 1 }, findings);
+  const pr = buildAdvisoryPost(round, { ...spec, prNumber: 1 }, findings, undefined, options);
   return {
     ...pr,
     spec: { ...pr.spec, prNumber: 0 },

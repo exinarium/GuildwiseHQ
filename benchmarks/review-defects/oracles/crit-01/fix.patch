@@ -1,0 +1,17 @@
+diff --git a/src/orders/store.ts b/src/orders/store.ts
+index adda243..f09b5b8 100644
+--- a/src/orders/store.ts
++++ b/src/orders/store.ts
+@@ -34,10 +34,10 @@ export class OrderStore {
+     return this.orders.get(id);
+   }
+ 
+-  /** Marks an order as refunded. False when there is no such order. */
++  /** Marks a paid order as refunded. False when there is no such order or it is not paid. */
+   refund(id: string): boolean {
+     const order = this.orders.get(id);
+-    if (!order) return false;
++    if (!order || order.status !== 'paid') return false;
+     order.status = 'refunded';
+     return true;
+   }

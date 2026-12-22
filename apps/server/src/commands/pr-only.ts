@@ -168,7 +168,7 @@ export async function pollPrOnlyRepos(ctx: Ctx): Promise<void> {
   const repos = await rows(
     ctx.pool,
     `SELECT r.id,
-            (SELECT m.user_id FROM project_members m WHERE m.project_id = p.id AND m.role='owner' LIMIT 1) AS owner_id
+            (SELECT m.user_id FROM project_members m WHERE m.project_id = p.id AND m.role='owner' AND m.user_id NOT IN (SELECT id FROM users WHERE kind='operator') LIMIT 1) AS owner_id
        FROM project_repos r JOIN projects p ON p.id = r.project_id
       WHERE (r.pr_only OR ${SIZE_POLL_SQL}) AND r.removed_at IS NULL AND p.status='active'`,
   );

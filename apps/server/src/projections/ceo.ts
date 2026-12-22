@@ -228,6 +228,33 @@ export const ceoProjectors: Record<string, Projector> = {
       [p.shiftId, p.orgId, p.agentId, p.workstationId, a.runtime, a.model, e.createdAt],
     );
   },
+  InvolvementDecisionTaken: async (tx, e) => {
+    const p = ev<'InvolvementDecisionTaken'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO involvement_decisions (id, org_id, project_id, card_id, section, matter, basis, level, what, why, subject,
+         action_id, desk_item_id, change, reversible, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (id) DO NOTHING`,
+      [
+        p.decisionId,
+        p.orgId,
+        p.projectId ?? null,
+        p.cardId ?? null,
+        p.section,
+        p.matter,
+        p.basis,
+        p.level,
+        p.what,
+        p.why,
+        j(p.subject),
+        p.actionId ?? null,
+        p.deskItemId ?? null,
+        p.change ? j(p.change) : null,
+        p.reversible,
+        e.createdAt,
+      ],
+    );
+  },
   CeoActionTaken: async (tx, e) => {
     const p = ev<'CeoActionTaken'>(e).payload;
     const status = p.mode === 'decided' ? 'done' : p.mode;
