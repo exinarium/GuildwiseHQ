@@ -365,16 +365,27 @@ describe('the environment of a backend session', () => {
   it('knows a backend model and refuses DevOps and the CEO', () => {
     expect(backendOfModel('bedrock:us.anthropic.claude-opus-5-5')?.backend).toBe('bedrock');
     expect(backendOfModel('opus')).toBeNull();
-    expect(backendRoleProblem({ roleKey: 'builder' })).toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'builder' })).toBeNull();
     // path-limited edit is enforced by the runner's sandbox, never refused by the backend
-    expect(backendRoleProblem({ roleKey: 'architect' })).toBeNull();
-    expect(backendRoleProblem({ roleKey: 'writer' })).toBeNull();
-    expect(backendRoleProblem({ roleKey: 'ceo' })).toMatch(/own Claude login/);
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'architect' })).toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'writer' })).toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toMatch(/own Claude login/);
+    expect(backendRoleProblem({ model: 'opus', roleKey: 'ceo' })).toBeNull();
     // the tester takes a gateway model (a local one); the text is the shared one, naming the guarantee
-    expect(backendRoleProblem({ roleKey: 'tester' })).toBeNull();
-    expect(backendRoleProblem({ roleKey: 'ceo' })).toBe(backendRoleRefusal({ roleKey: 'ceo' })?.message);
-    expect(backendRoleProblem({ roleKey: 'ceo' })).toContain(ROLE_GUARANTEE_TEXT.own_guard);
-    expect(backendRoleProblem({ roleKey: 'x', isDevops: true })).not.toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'tester' })).toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toBe(
+      backendRoleRefusal({ roleKey: 'ceo' })?.message,
+    );
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toContain(
+      ROLE_GUARANTEE_TEXT.own_guard,
+    );
+    for (const model of ['bedrock:m', 'vertex:m']) {
+      const p = backendRoleProblem({ model, roleKey: 'x', isDevops: true });
+      expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);
+      expect(p).not.toMatch(/full workstation access/);
+    }
+    // a gateway's model calls go through the box's model route: DevOps runs there in the box
+    expect(backendRoleProblem({ model: 'gateway:m', roleKey: 'x', isDevops: true })).toBeNull();
   });
 });
 

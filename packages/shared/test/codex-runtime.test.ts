@@ -103,7 +103,7 @@ describe('which roles may run on codex', () => {
     ).toBeNull();
   });
   it('refuses DevOps, the CEO, shell-less (outside the harness) and path-limited roles; the tester runs', () => {
-    expect(codexRoleProblem({ roleKey: 'devops', permissions: p() })).toMatch(/guard/);
+    expect(codexRoleProblem({ roleKey: 'devops', permissions: p() })).toMatch(/worktree protection/);
     expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() })).toMatch(/guard/);
     expect(codexRoleProblem({ roleKey: 'custom', isDevops: true, permissions: p() })).not.toBeNull();
     // a caller that does not say where Codex runs gets the strict answer (as before Q68)

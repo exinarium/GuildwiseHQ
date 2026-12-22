@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import {
   type BackendId,
-  backendRoleRefusal,
+  claudeBackendRoleProblem,
   normalizeGatewayBaseUrl,
   splitBackendModel,
   type Usage,
@@ -21,10 +21,17 @@ import type { BackendConfig } from '../direct/store.ts';
 export const backendOfModel = (model: string): { backend: BackendId; model: string } | null =>
   splitBackendModel(model);
 
-/** Roles that never take a backend credential: the CEO and the DevOps engineer run on the owner's own Claude login. */
-export function backendRoleProblem(agent: { roleKey: string; isDevops?: boolean }): string | null {
-  // one text with the server and the web (shared `backendRoleRefusal`): it names the guarantee, and the tester passes
-  return backendRoleRefusal(agent)?.message ?? null;
+/**
+ * Why this agent cannot run on its backend model, or null: the shared rule (`claudeBackendRoleProblem`), so the server, the web
+ * and the runner judge alike. The CEO never takes a backend credential; the DevOps engineer only where the safety box carries
+ * the backend's model calls, and its refusal names the guarantees.
+ */
+export function backendRoleProblem(agent: {
+  model: string;
+  roleKey: string;
+  isDevops?: boolean;
+}): string | null {
+  return claudeBackendRoleProblem(agent.model, agent);
 }
 
 const FIELD = (c: BackendConfig, k: string): string => (c.fields[k] ?? '').trim();

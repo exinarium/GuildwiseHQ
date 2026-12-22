@@ -428,7 +428,7 @@ export interface RuntimeAdapter {
    * quiet-approvals [B2]: a runtime that builds the DevOps safety box (`devopsBox`) implements this: why the box cannot
    * start here, or null. A runtime without it never runs a DevOps request inside the box (it is held: fail closed).
    */
-  boxMissing?(): string | null;
+  boxMissing?(agent?: { model: string; orgId?: string; account?: string }): string | null;
   /**
    * Writes the instructions where a runtime reads them from a shared file (the mock). The CLI runtimes take them with the start
    * input (`instructionsMarkdown`) instead and implement this as a no-op.

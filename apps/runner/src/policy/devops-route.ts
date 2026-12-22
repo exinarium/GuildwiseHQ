@@ -1,4 +1,4 @@
-import type { ServerToRunnerOf } from '@aom/shared';
+import { type DevopsWork, devopsWorkProblem, type ServerToRunnerOf } from '@aom/shared';
 import { isReadOnlyScan } from '../devops/requests.ts';
 import { type ApprovedRequest, type ApprovedRequests, c2Resume } from './approved-requests.ts';
 import {
@@ -169,6 +169,40 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
     return d.action === 'refuse' ? refuse(d) : { route: 'hold', decision: d };
   }
   return { route: 'box' };
+}
+
+/**
+ * GWP-443: the DevOps work a route starts (`devopsWorkProblem`), or null for none judged by runtime: a refusal starts nothing,
+ * and the tidy-up routine runs no AI session. A hold of a DevOps request runs outside the inner box once approved.
+ */
+export function devopsWorkOfRoute(route: DevopsRoute, msg: Pick<ShiftStartMsg, 'kind'>): DevopsWork | null {
+  switch (route.route) {
+    case 'refuse':
+    case 'hygiene':
+      return null;
+    case 'box':
+      return 'box';
+    case 'scan':
+      return 'scan';
+    case 'outside':
+      return 'outer';
+    case 'asBefore':
+      return 'prep';
+    case 'hold':
+      return msg.kind === 'devops' ? 'outer' : 'prep';
+  }
+}
+
+/**
+ * GWP-443: why the agent's runtime and model cannot do the work this route starts, naming the guarantee, or null. Checked
+ * before anything is held, so the owner is never asked for a yes the runtime would refuse at start.
+ */
+export function devopsRouteProblem(
+  route: DevopsRoute,
+  msg: Pick<ShiftStartMsg, 'kind'> & { agent: { runtime: string; model: string } },
+): string | null {
+  const work = devopsWorkOfRoute(route, msg);
+  return work ? devopsWorkProblem(msg.agent.runtime, msg.agent.model, work) : null;
 }
 
 /** REVIEW S4: what the owner reads when DevOps cannot work on this computer yet (friendly, with the way to fix it). */

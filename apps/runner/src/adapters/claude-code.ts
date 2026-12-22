@@ -18,30 +18,39 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   CARD_ATTACHMENTS_DIR,
   type ClaudeAccountInfo,
+  devopsGuaranteeProblem,
   isPathLimitedEdit,
   MAIN_ACCOUNT,
   pathLimitedEditRefusal,
+  type Usage,
 } from '@aom/shared';
 import { execa } from 'execa';
 import type { z } from 'zod';
 import { probeBwrap } from '../box/bwrap.ts';
 import { type BoxLevel, boxConfigDir, resetBoxConfigDir, writeBoxSettings } from '../box/config-dir.ts';
+import {
+  boxGrantLines,
+  devopsGrantExtraDeny,
+  type OpenedGrants,
+  openBoxGrants,
+  pathSpellings,
+} from '../box/devops-launch.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import {
   type GrantContext,
   type OpenedFolder,
   openCheckedFolder,
-  openGrantFolder,
   openNamedFolder,
 } from '../box/folder-check.ts';
-import { recordGrantFolder } from '../box/grant-record.ts';
 import {
   type BoxPlanInput,
   boundDirsOf,
+  boxedBackendEnv,
   boxedClaudeEnv,
   boxSandbox,
   boxWorkDirs,
+  gatewayModelCredential,
   MODEL_UPSTREAM,
   type ModelCredential,
   modelProxyPlan,
@@ -54,15 +63,7 @@ import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
-import {
-  alwaysPathRefusal,
-  classifyCommand,
-  deleteRootsFor,
-  type GuardConfig,
-  grantFolder,
-  pathSpellingReason,
-  realBase,
-} from '../devops/guard.ts';
+import { alwaysPathRefusal, deleteRootsFor, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { guardGitHubLimit } from '../forge/repo-limit.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
@@ -99,6 +100,27 @@ export function scopedBoxProbe(platform: NodeJS.Platform): { ok: boolean; reason
   const b = probeBwrap();
   return b.ok ? probeHarnessSandbox(platform) : { ok: false, reason: b.reason };
 }
+
+/** GWP-443: the backend part of a boxed session's environment (model pins only); the backend's credential never enters. */
+function boxedBackendSessionEnv(
+  env: Record<string, string>,
+  bk: { env: Record<string, string> },
+): Record<string, string> {
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  return boxedBackendEnv(bk.env);
+}
+
+/** GWP-443: the refusal of a DevOps session on a backend model that would not run in the runner-built box. */
+export const devopsBackendUnboxed = (what: string): string =>
+  devopsGuaranteeProblem(
+    ['approval', 'worktrees', 'grants'],
+    `${what} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
+  );
+
+/** The agent a box is judged for (its model picks the credential the proxy carries). */
+type BoxAgent = { model: string; orgId?: string; account?: string };
+
+type BackendSession = NonNullable<ReturnType<ClaudeCodeAdapter['backendSession']>>;
 
 /** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
 export function cardWorktreeRoots(worktrees: string): string[] {
@@ -911,10 +933,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * quiet-approvals [B2] (fail closed): a DevOps request inside the box needs the OS sandbox this platform provides,
    * whatever the runner's sandbox mode says; otherwise it does not start (the runner holds it as `devops.task`).
    */
-  boxMissing(): string | null {
+  boxMissing(agent?: BoxAgent): string | null {
     // macOS: the boxes are Seatbelt profiles applied by the runner (S5)
-    if (this.host.platform === 'darwin')
-      return macBoxMissing() ?? (this.modelCredential() ? null : NEEDS_API_KEY);
+    if (this.host.platform === 'darwin') return macBoxMissing() ?? this.boxModelMissing(agent);
     const missing = sandboxMissing(this.host.platform, this.host.pathVar);
     if (missing) return missing;
     const bw = probeBwrap();
@@ -924,7 +945,21 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // gate-fixes-5 (S5): the DevOps box itself, with its read-only root (also the CEO full-power turn)
     const db = probeDevopsBox(this.host.platform);
     if (!db.ok) return db.reason;
-    return this.modelCredential() ? null : NEEDS_API_KEY;
+    return this.boxModelMissing(agent);
+  }
+
+  /**
+   * GWP-443: the model the box's proxy can carry for this agent: a backend model needs that backend set up here (a gateway
+   * today; the others name the guarantees), any other model this computer's Claude credential.
+   */
+  private boxModelMissing(agent?: BoxAgent): string | null {
+    const b = agent ? backendOfModel(agent.model) : null;
+    if (!b) return this.modelCredential() ? null : NEEDS_API_KEY;
+    if (b.backend !== 'gateway')
+      return `the safety box cannot carry a ${b.backend} credential yet (it never enters the box)`;
+    return this.host.providers?.getBackend(b.backend, agent?.orgId, agent?.account)
+      ? null
+      : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers`;
   }
 
   private assertBox(): void {
@@ -1158,19 +1193,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * own install (both spellings).
    */
   private grantExtraDeny(): string[] {
-    const out = new Set<string>();
-    try {
-      out.add(dirname(dirname(realpathSync(process.execPath))));
-    } catch {
-      /* no node path */
-    }
-    const script = selfCommand('aom').at(-1);
-    if (script) {
-      const d = dirname(script);
-      // a source checkout runs src/aom/aom-cli.ts: its install is the package folder
-      out.add(d.endsWith(`${'/'}src${'/'}aom`) ? dirname(dirname(d)) : d);
-    }
-    return [...out].flatMap((p) => [p, realBase(p)]).filter((p, i, a) => a.indexOf(p) === i);
+    return devopsGrantExtraDeny();
   }
 
   /**
@@ -1185,80 +1208,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     cfg: GuardConfig | undefined,
     ctx: GrantContext,
     alwaysPaths: readonly string[] = input.devopsGuard?.access?.allowedPaths ?? [],
-  ): {
-    once: Array<OpenedFolder & { writable: boolean }>;
-    always: Array<OpenedFolder & { writable: boolean }>;
-    refused: Array<{ g: string; reason: string }>;
-    existed: string[];
-  } {
-    const MAX_GRANTS = 16;
-    const once: string[] = [];
-    const derive: GuardConfig | undefined = cfg
-      ? { ...cfg, approvedCommands: [], writeRoots: [...(cfg.writeRoots ?? [])] }
-      : undefined;
-    for (const c of derive ? (input.devopsGuard?.approvedCommands ?? []) : []) {
-      if (!derive) break;
-      for (let i = 0; i < 8; i++) {
-        let v: ReturnType<typeof classifyCommand>;
-        try {
-          v = classifyCommand(c, derive, input.cwd, {});
-        } catch {
-          break;
-        }
-        if (v.decision !== 'refused' || v.rule !== 'paths' || !v.target) break;
-        const g = grantFolder(v.target, !!v.targetIsDir);
-        if (once.includes(g)) break;
-        once.push(g);
-        derive.writeRoots?.push(g);
-      }
-    }
-    // p3 card 8: the `--write` folders of a locally approved outside run (outer box only: `cfg` is its guard config)
-    for (const w of cfg ? (input.onceWriteFolders ?? []) : []) {
-      if (!isAbsolute(w)) continue;
-      const g = resolve(w);
-      if (!once.includes(g)) once.push(g);
-    }
-    const always = alwaysPaths.filter((p) => isAbsolute(p)).map((p) => resolve(p));
-    const inside = (c: string, p: string) => c === p || c.startsWith(`${p}/`);
-    const all = [...new Set([...always, ...once])].sort((a, b) => a.length - b.length);
-    const picked: string[] = [];
-    for (const g of all) if (!picked.some((p) => inside(g, p))) picked.push(g);
-    const out = {
-      once: [] as Array<OpenedFolder & { writable: boolean }>,
-      always: [] as Array<OpenedFolder & { writable: boolean }>,
-      refused: [] as Array<{ g: string; reason: string }>,
-      existed: [] as string[],
-    };
-    for (const [i, g] of picked.entries()) {
-      if (i >= MAX_GRANTS) {
-        out.refused.push({ g, reason: `more than ${MAX_GRANTS} folders in one request` });
-        continue;
-      }
-      const existed = existsSync(g);
-      const r = openGrantFolder(g, ctx);
-      if (!r.ok) {
-        out.refused.push({ g, reason: r.reason });
-        process.stderr.write(`WARN DevOps box: ${r.reason}\n`);
-        continue;
-      }
-      // review 22-3: recorded before the box can write it; a folder that cannot be recorded is not opened
-      if (this.paths) {
-        try {
-          recordGrantFolder(this.paths.root, r.folder.real);
-        } catch (err) {
-          r.folder.close();
-          out.refused.push({ g, reason: `could not record the folder (${String(err)})` });
-          continue;
-        }
-      }
-      if (existed) out.existed.push(g);
-      // an Always folder covering a once folder makes it Always
-      (always.some((a) => inside(g, a) || inside(a, g)) ? out.always : out.once).push({
-        ...r.folder,
-        writable: true,
-      });
-    }
-    return out;
+  ): OpenedGrants {
+    return openBoxGrants(input, cfg, ctx, alwaysPaths, this.paths?.root);
   }
 
   /**
@@ -1307,22 +1258,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   /** gate-fixes-5: the runner's lines on the write grants, added to the session's instructions. */
-  private grantLines(
-    g: ReturnType<ClaudeCodeAdapter['openGrants']> | undefined,
-    boxHome: string,
-    unavailable?: string,
-  ): string {
-    const lines: string[] = [
-      `- In this box \`~\` and $HOME are your private box home (${boxHome}), not ${this.realHome()}: write outside the box only by the full path, and never report a write through \`~\` as done. /tmp is private to this shift and does not persist (it is gone when the shift ends); /var/tmp cannot be written here. Everything outside the folders listed here is read-only.`,
-    ];
-    if (unavailable)
-      lines.push(`- Writing outside the box: ${unavailable}; such writes fail, never report them as done.`);
-    for (const f of [...(g?.always ?? []), ...(g?.once ?? [])])
-      lines.push(`- On the real disk for this request: ${f.real} (write it by its full path).`);
-    for (const r of g?.refused ?? [])
-      lines.push(`- Not opened: ${r.g}: ${r.reason}. Writes there fail; never report them as done.`);
-    for (const e of g?.existed ?? []) lines.push(`- ${e} exists already: use \`mkdir -p\`, not \`mkdir\`.`);
-    return `\n\n## Writing on this computer (from the runner)\n${lines.join('\n')}\n`;
+  private grantLines(g: OpenedGrants | undefined, boxHome: string, unavailable?: string): string {
+    return boxGrantLines(g, boxHome, this.realHome(), unavailable);
   }
 
   /**
@@ -1330,15 +1267,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * and under the home the guard resolves `~` with.
    */
   private spellings(p: string): string[] {
-    const out = new Set([resolve(p)]);
-    try {
-      out.add(realpathSync(p));
-    } catch {
-      /* not there yet */
-    }
-    const rel = relative(accountHome(), p);
-    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) out.add(join(this.realHome(), rel));
-    return [...out];
+    return pathSpellings(p, this.realHome());
   }
 
   /**
@@ -1730,6 +1659,29 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     };
   }
 
+  /**
+   * GWP-443: the credential the box's model proxy adds (never put into the box): the backend's for a backend model (a gateway
+   * today), else this computer's Claude credential. A backend the box cannot carry is refused, naming the guarantees.
+   */
+  private boxCredential(input: ShiftStartInput, bk?: BackendSession): ModelCredential {
+    if (bk) {
+      const gw = bk.backend === 'gateway' ? gatewayModelCredential(bk.env, bk.source) : null;
+      if (!gw)
+        throw new Error(
+          `runtime_role_refused: ${devopsGuaranteeProblem(['approval', 'worktrees', 'grants'], `the runner's safety box cannot carry a ${bk.backend} credential yet, and it never enters the box: use a Claude model or a gateway`)}`,
+        );
+      return gw;
+    }
+    const cred = this.modelCredential(input.account);
+    if (!cred) throw new Error(NEEDS_API_KEY);
+    return cred;
+  }
+
+  /** The usage of a boxed session, from the proxy's ledger; a backend session's is stamped as its unboxed one is. */
+  private boxUsage(u: Usage, bk?: BackendSession): Usage {
+    return bk ? stampBackendUsage(u, { backend: bk.backend, model: bk.model, source: bk.source }) : u;
+  }
+
   /** The runtime configuration of a backend session: no Claude token of this workstation reaches it. */
   private noClaudeToken(cfg: ClaudeConfig): ClaudeConfig {
     const { oauthToken: _o, apiKey: _k, ...rest } = cfg;
@@ -1748,6 +1700,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const scope = this.pathLimitedScope(input);
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
+    // GWP-443: a DevOps engineer on a backend model runs only in the runner-built box (its request shifts), never outside it
+    if (
+      (input.agent.isDevops || input.agent.roleKey === 'devops') &&
+      backendOfModel(input.agent.model) &&
+      !(input.agent.isDevops && input.boxRequestId)
+    )
+      throw new Error(`runtime_role_refused: ${devopsBackendUnboxed('this DevOps shift')}`);
     const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account);
     // The Vertex key file exists from here on: whatever fails before the process runs (and so before its exit hook can remove
     // the file) removes it.
@@ -1854,19 +1813,23 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * the DevOps profile), Claude Code's own sandbox off, a fresh config dir per level and request (S9), the model through
    * the proxy (S10). Fails closed: no bubblewrap, no harness sandbox or no credential the proxy can carry throws.
    */
-  private async startBoxedSession(input: ShiftStartInput, account: ClaudeAccount): Promise<RuntimeSession> {
+  private async startBoxedSession(
+    input: ShiftStartInput,
+    account: ClaudeAccount,
+    /** A backend model (a gateway): its model calls go through the box's model route, its credential never into the box. */
+    bk?: BackendSession,
+  ): Promise<RuntimeSession> {
     const level: BoxLevel = input.devopsBox ? 'inner' : 'outer';
     // runner-bare-bin: the binary first, before any config dir, guard, Docker proxy or launch
     const bin = this.boxedBin();
-    if (this.host.platform === 'darwin') return this.startMacBoxedSession(input, account, level, bin);
+    if (this.host.platform === 'darwin') return this.startMacBoxedSession(input, account, level, bin, bk);
     const bw = probeBwrap();
     if (!bw.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${bw.reason}`);
     const hs = probeHarnessSandbox(this.host.platform);
     if (!hs.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${hs.reason}`);
     const db = probeDevopsBox(this.host.platform);
     if (!db.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${db.reason}`);
-    const cred = this.modelCredential(input.account);
-    if (!cred) throw new Error(NEEDS_API_KEY);
+    const cred = this.boxCredential(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
     const configDir = boxConfigDir(agentDir, level, requestId);
@@ -2144,6 +2107,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       };
       delete env.ANTHROPIC_API_KEY;
       delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      if (bk) Object.assign(env, boxedBackendSessionEnv(env, bk));
       Object.assign(env, plan.env);
       // REVIEW S3: git over ssh goes through the egress proxy too (only to the project's own remotes and deploy targets)
       if (level === 'outer') env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
@@ -2192,7 +2156,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
         parseLine: (line) => parser.parseLine(line),
         // B2, S6: usage, login and limits from the proxy's ledger, never from what the box prints
-        usage: () => mr.ledger.usage(),
+        usage: () => this.boxUsage(mr.ledger.usage(), bk),
         authFailure: () => mr.ledger.authFailed,
         usageLimit: () => mr.ledger.usageLimit(),
         contextTokens: () => parser.contextTokens(),
@@ -2210,6 +2174,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             );
           // the per-session bearer dies with the proxy (revoked at the session's end)
           await l.cleanup();
+          bk?.cleanup();
           await releaseWriters();
           if (tcw) {
             try {
@@ -2271,11 +2236,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     account: ClaudeAccount,
     level: BoxLevel,
     bin: { path: string; real: string },
+    bk?: BackendSession,
   ): Promise<RuntimeSession> {
     const missing = macBoxMissing();
     if (missing) throw new Error(`the DevOps safety box cannot start on this computer: ${missing}`);
-    const cred = this.modelCredential(input.account);
-    if (!cred) throw new Error(NEEDS_API_KEY);
+    const cred = this.boxCredential(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
     const configDir = boxConfigDir(agentDir, level, requestId);
@@ -2421,6 +2386,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     };
     delete env.ANTHROPIC_API_KEY;
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    if (bk) Object.assign(env, boxedBackendSessionEnv(env, bk));
     Object.assign(env, plan.env);
     const parser = new ClaudeStreamParser();
     const session = spawnSession({
@@ -2431,7 +2397,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       inheritEnv: false,
       ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
       parseLine: (l) => parser.parseLine(l),
-      usage: () => mr.ledger.usage(),
+      usage: () => this.boxUsage(mr.ledger.usage(), bk),
       authFailure: () => mr.ledger.authFailed,
       usageLimit: () => mr.ledger.usageLimit(),
       contextTokens: () => parser.contextTokens(),
@@ -2441,6 +2407,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         rmSync(launchDir, { recursive: true, force: true });
         rmSync(join(configDir, 'settings.json'), { force: true });
         await launch.cleanup();
+        bk?.cleanup();
         if (docker) {
           await docker.proxy.close().catch(() => undefined);
           rmSync(docker.dir, { recursive: true, force: true });
@@ -2458,7 +2425,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     scope?: WriteScope,
   ): Promise<RuntimeSession> {
     // quiet-approvals phase B: a DevOps request session runs in the box the runner builds (fail closed)
-    if (input.boxRequestId && input.agent.isDevops && !bk) return this.startBoxedSession(input, account);
+    // GWP-443: a backend DevOps session goes into the same box (its model calls through the box's route); a backend the box
+    // cannot carry is refused there, naming the guarantees, never run outside the box
+    if (input.boxRequestId && input.agent.isDevops) return this.startBoxedSession(input, account, bk);
     // path-limited edit: the box gets a config dir of its own, never the agent's shared one (other sessions' transcripts and
     // settings, a chat's private login copy); its transcripts go back to the agent's dir when the session ends
     let closeScoped = () => {};
@@ -2758,6 +2727,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
+    // GWP-443: a DevOps chat is not put into the runner-built box on a backend model yet: refused, naming the guarantees
+    if ((input.agent.isDevops || input.agent.roleKey === 'devops') && backendOfModel(input.agent.model))
+      throw new Error(`runtime_role_refused: ${devopsBackendUnboxed('a DevOps chat')}`);
     const bk = this.backendSession(input.agent, input.chatId, input.orgId, input.account);
     // see `start`: the Vertex key file is removed when anything fails before the process runs
     try {

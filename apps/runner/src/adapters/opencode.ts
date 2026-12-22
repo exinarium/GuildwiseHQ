@@ -1,23 +1,40 @@
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   type AgentPermissions,
+  devopsUnboxedProblem,
+  devopsWorkProblem,
   isPathLimitedEdit,
   OPENCODE_RUNTIME,
   type ReportedModel,
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { boxConfigDir } from '../box/config-dir.ts';
+import {
+  boxGrantLines,
+  devopsBoxProbe,
+  devopsGrantExtraDeny,
+  type OpenedGrants,
+  openBoxGrants,
+} from '../box/devops-launch.ts';
+import type { GrantContext } from '../box/folder-check.ts';
+import { type BoxPlanInput, boxSandbox } from '../box/launch.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { OpencodeRuntimeConfig } from '../config.ts';
 import type { ProviderConfig, ProviderStore } from '../direct/store.ts';
+import { holdWriters } from '../git/pushable-tips.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { policyDir as localPolicyDir } from '../policy/store.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
+import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { harnessWriteScope } from '../sandbox/path-limited.ts';
-import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
+import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
+import { lookupBin } from './bin-lookup.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
 import {
   AOM_SESSIONS_DIR,
@@ -238,6 +255,52 @@ export function buildOpencodeCommand(
   return { bin: cfg.bin, args, env, stdin: i.prompt };
 }
 
+// ------------------------------------------------------------------------------------------------ DevOps safety box
+
+/**
+ * GWP-443: why a DevOps shift cannot run on opencode as asked, naming the guarantee, or null when it goes into the inner
+ * safety box (a request with `boxRequestId` and `devopsBox`). The outer box (approved work with SSH, Docker or write grants)
+ * needs the per-command guard, which Claude Code's hook gives and opencode has no runner-owned point for yet; release prep
+ * and a scan run outside any box. None of them ever runs unboxed here.
+ */
+export function opencodeDevopsRefusal(
+  input: Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>,
+): string | null {
+  // the same rule the runner applies before it holds anything (devopsWorkProblem), so no yes is asked for work refused here
+  if (input.kind === 'release_prep' || input.devopsGuard?.shiftKind === 'release_prep')
+    return devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep');
+  if (input.devopsGuard?.readOnlyScan) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan');
+  if (!input.boxRequestId) return devopsUnboxedProblem(OPENCODE_RUNTIME);
+  if (!input.devopsBox) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer');
+  return null;
+}
+
+/**
+ * GWP-443: opencode's permission section inside the DevOps box. The box is the boundary (its mounts, the fd grants, the
+ * egress), so opencode's own layer is opened, as Claude Code's working directories are in its box: the shell (the role's
+ * denied prefixes stay), edits, and paths outside the cwd (a grant folder). Never the web, a search or a question.
+ */
+export function opencodeBoxPermission(
+  perms: Pick<AgentPermissions, 'allowedTools' | 'deniedShellPatterns'>,
+  roleKey: string,
+): Record<string, unknown> {
+  const bash: Record<string, string> = { '*': 'allow' };
+  for (const prefix of deniedShellPrefixes(perms, roleKey)) {
+    bash[prefix] = 'deny';
+    bash[`${prefix} *`] = 'deny';
+  }
+  return {
+    bash,
+    edit: 'allow',
+    webfetch: 'deny',
+    websearch: 'deny',
+    codesearch: 'deny',
+    external_directory: 'allow',
+    doom_loop: 'deny',
+    question: 'deny',
+  };
+}
+
 // ------------------------------------------------------------------------------------------------ the adapter
 
 export interface OpencodeHost {
@@ -254,6 +317,12 @@ export interface OpencodeHost {
   proxyTest?: HarnessLaunch['proxyTest'];
   /** Test hook: where a provider's route really goes (a fake of its API on localhost). */
   routeUpstream?: (providerId: string) => string | undefined;
+  /** Test hook: why the DevOps safety box cannot start here (default: the real probes). */
+  boxProbe?: () => string | null;
+  /** Test hook: the checked opencode binary of a boxed start (default: looked up on the runner's PATH and checked). */
+  boxedBin?: () => { path: string; real: string };
+  /** The runner process's own PATH (never an agent's), for the boxed binary lookup. */
+  pathVar?: string;
 }
 
 const MODELS_TTL_MS = 10 * 60_000;
@@ -632,10 +701,224 @@ export class OpencodeAdapter implements RuntimeAdapter {
     });
   }
 
+  // -------------------------------------------------------------------------------------- DevOps safety box
+
+  /**
+   * GWP-443: why the DevOps safety box cannot start here for this agent (bubblewrap, the harness sandbox, the box itself,
+   * then a provider the box's routes can carry), or null. The runner parks a DevOps request whose box cannot start; it is
+   * never run outside the box.
+   */
+  boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
+    if ((this.host.platform ?? process.platform) !== 'linux') return 'opencode runs only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    if (probe) return probe;
+    if (!agent) return null;
+    const id = agent.model.split('/')[0] ?? '';
+    const p = this.providers(agent.orgId, { provider: id, account: agent.account }).find((x) => x.id === id);
+    if (!p || !opencodeRoute(p))
+      return `${id || 'the provider'} is not set up on this workstation for DevOps: add its key or endpoint under Workstations > Model providers (the safety box never holds a key)`;
+    return null;
+  }
+
+  /** The opencode binary of a boxed start, looked up on the runner's own PATH and checked (as Claude Code's). */
+  private boxedBin(): { path: string; real: string } {
+    if (this.host.boxedBin) return this.host.boxedBin();
+    const r = lookupBin(this.cfg.bin, this.host.pathVar ?? process.env.PATH ?? '', {
+      forbiddenRoots: [
+        ...(this.paths ? [this.paths.root] : []),
+        toolchainsRoot(),
+        agentTmpRoot(),
+        tmpdir(),
+        '/tmp',
+        '/var/tmp',
+        '/dev/shm',
+      ],
+      uid: typeof process.geteuid === 'function' ? process.geteuid() : null,
+    });
+    if (!r.ok) throw new Error(`could not start opencode: ${r.reason}`);
+    return { path: r.path, real: r.real };
+  }
+
+  /**
+   * GWP-443: a DevOps request shift or chat turn in the runner's inner safety box (the same plan as Claude Code's inner box):
+   * an empty read-only root, only the request folder, the box's config dir and tmp writable, plus the remembered Always
+   * folders bound by their checked fd and recorded before the bind; the project's clones read-only; card worktrees not
+   * mounted; no Docker; the model only through the proxy's routes (no key in the box). Fails closed.
+   */
+  private async startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    const missing = this.boxMissing({
+      model: input.agent.model,
+      ...(input.orgId ? { orgId: input.orgId } : {}),
+      ...(input.account ? { account: input.account } : {}),
+    });
+    if (missing) throw new Error(`the safety box for DevOps cannot start on this computer: ${missing}`);
+    const bin = this.boxedBin();
+    const requestId = 'shiftId' in input ? (input.boxRequestId as string) : `chat-${input.chatId}`;
+    const agentDir = dirname(input.sandbox.home);
+    const configDir = boxConfigDir(agentDir, 'inner', requestId);
+    const tmp = join(input.sandbox.tmp, requestId);
+    mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    const boxHome = join(configDir, 'home');
+    mkdirSync(boxHome, { recursive: true, mode: 0o700 });
+    const ohome = join(configDir, 'opencode');
+    for (const d of ['config', 'data', 'cache', 'state'].map((x) => join(ohome, x)))
+      mkdirSync(d, { recursive: true, mode: 0o700 });
+    const root = this.paths?.root ?? dirname(dirname(agentDir));
+    const script = selfCommand('aom').at(-1);
+    const aomReadPaths = [this.paths?.bin ?? join(root, 'bin'), ...(script ? [dirname(script)] : [])];
+    const toolchainDirs = toolchainReadPaths(
+      [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
+      process.execPath,
+      this.realHome(),
+    );
+    const boxReadOnly = 'shiftId' in input ? (input.boxReadOnly ?? []) : [];
+    const planBase: BoxPlanInput = {
+      level: 'inner',
+      requestDir: input.cwd,
+      configDir,
+      tmp,
+      aomReadPaths,
+      plumbingReadPaths: boxReadOnly,
+      claudeBin: bin.real,
+      cliInstallDirs: opencodeInstallDirs(bin.real),
+      toolchainReadDirs: toolchainDirs,
+      cloneDirs: input.readDirs ?? [],
+      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+    };
+    // the remembered Always folders (shifts only: a chat has no grants), with the same checks and record as Claude Code's
+    let grants: OpenedGrants | undefined;
+    const always = 'shiftId' in input ? (input.alwaysWriteFolders ?? []) : [];
+    if (always.length && 'shiftId' in input) {
+      const plain = boxSandbox(planBase);
+      const ctx: GrantContext = {
+        roots: input.ceilingRoots ?? [],
+        nl: {
+          home: this.realHome(),
+          policyRoot: localPolicyDir(),
+          worktrees: join(root, 'worktrees'),
+          runnerRoot: root,
+        },
+        avoid: [
+          ...new Set([
+            ...harnessMounts(plain).map((m) => m.dest),
+            ...plain.readonly,
+            ...plain.writable,
+            configDir,
+            tmp,
+            input.cwd,
+            ...systemRoBinds(),
+            ...toolchainDirs,
+            toolchainsRoot(accountHome()),
+          ]),
+        ],
+        accountHome: accountHome(),
+        extraDeny: devopsGrantExtraDeny(),
+      };
+      grants = openBoxGrants(input, undefined, ctx, always, this.paths?.root);
+    }
+    const opened = grants?.always ?? [];
+    try {
+      const boxPlan = boxSandbox({
+        ...planBase,
+        ...(opened.length
+          ? { fdBinds: opened.map((f, i) => ({ fdIndex: 3 + i, real: f.real, writable: true })) }
+          : {}),
+      });
+      const instructions = `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, this.realHome())}`;
+      const agentsFile = join(configDir, 'AGENTS.md');
+      writeFileAtomic(agentsFile, instructions);
+      const all = this.providers(input.orgId, {
+        provider: input.agent.model.split('/')[0] ?? '',
+        account: input.account,
+      });
+      const used = this.providerOf(input.agent.model, input.orgId, input.account);
+      const cmd = buildOpencodeCommand(
+        {
+          prompt: chat ? (input as ChatStartInput).message : (input as ShiftStartInput).prompt,
+          model: input.agent.model,
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          sessionEnv: { ...this.sessionEnv(input), HOME: boxHome, TMPDIR: tmp },
+          configContent: {
+            $schema: 'https://opencode.ai/config.json',
+            enabled_providers: all.map((p) => p.id),
+            provider: opencodeProviderConfig(all),
+            model: input.agent.model,
+            autoupdate: false,
+            share: 'disabled',
+            permission: opencodeBoxPermission(input.agent.permissions, input.agent.roleKey),
+            instructions: [agentsFile],
+          },
+          ohome,
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      const routes = all.flatMap((p): EgressRoute[] => {
+        const r = opencodeRoute(p);
+        if (!r) return [];
+        const over = this.host.routeUpstream?.(p.id);
+        return [over ? { ...r, upstream: over, allowPrivateUpstream: true, orgSourced: false } : r];
+      });
+      const harness = await (this.host.launch ?? launchInHarnessSandbox)({
+        routes,
+        // S5: no direct line to any model service; the model only through the routes
+        cliHosts: [],
+        extraHosts: this.cfg.extraAllowedDomains,
+        ...(this.store?.endpoints().length ? { privateEndpoints: this.store.endpoints() } : {}),
+        ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
+        sandbox: boxPlan,
+        // the install is bound by its real folder: start it by its checked real path
+        cmd: { bin: bin.real, args: cmd.args, env: cmd.env },
+      });
+      const parser = new OpencodeStreamParser({
+        model: input.agent.model,
+        chat,
+        ...(used.apiKey ? { key: { source: used.source ?? 'workstation', provider: used.id } } : {}),
+      });
+      // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
+      const releaseWriters = await holdWriters(opened.map((f) => f.real));
+      return spawnSession({
+        bin: harness.command.bin,
+        args: harness.command.args,
+        cwd: input.cwd,
+        env: harness.command.env,
+        inheritEnv: false,
+        ...(opened.length ? { extraFds: opened.map((f) => f.fd) } : {}),
+        input: cmd.stdin,
+        parseLine: (l) => parser.parseLine(l),
+        usage: () => parser.usage(),
+        contextTokens: () => parser.contextTokens(),
+        ...(input.logFile ? { logFile: input.logFile } : {}),
+        exitError: () => (parser.resultError ? `opencode: ${parser.resultError}` : undefined),
+        authFailure: (_stderr) => parser.authFailure,
+        usageLimit: (stderr) =>
+          opencodeUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
+          opencodeUsageLimit(stderr, this.host.now?.()),
+        onExit: async () => {
+          try {
+            await harness.cleanup();
+          } finally {
+            rmSync(agentsFile, { force: true });
+            await releaseWriters();
+          }
+        },
+      });
+    } finally {
+      // the child holds its own copies of the fds after spawn
+      for (const f of opened) f.close();
+    }
+  }
+
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.kind === 'ceo')
-      throw new Error('runtime_role_refused: DevOps and CEO shifts run on Claude Code');
+    if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops) {
+      // GWP-443: DevOps on opencode runs only in the runner's safety box, never in the plain harness sandbox
+      const refusal = opencodeDevopsRefusal(input);
+      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
+      return this.startBoxed(input, false);
+    }
+    if (input.kind === 'ceo') throw new Error('runtime_role_refused: CEO shifts run on Claude Code');
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
@@ -659,8 +942,14 @@ export class OpencodeAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'ceo' || input.agent.roleKey === 'devops')
-      throw new Error('runtime_role_refused: the DevOps and CEO chats run on Claude Code');
+    if (input.agent.isDevops || input.agent.roleKey === 'devops') {
+      // GWP-443: a DevOps chat turn runs in the inner box, as on Claude Code; never in the plain harness sandbox
+      if (input.devopsBox !== true)
+        throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(OPENCODE_RUNTIME)}`);
+      return this.startBoxed(input, true);
+    }
+    if (input.agent.roleKey === 'ceo')
+      throw new Error('runtime_role_refused: the CEO chats run on Claude Code');
     if (input.intake)
       throw new Error(
         'runtime_role_refused: the intake chat needs the Jira tool (MCP), which opencode does not get',
