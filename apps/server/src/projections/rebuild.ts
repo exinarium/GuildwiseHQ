@@ -24,6 +24,10 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   },
   { table: 'org_api_log', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
   { table: 'api_idempotency', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
+  // outgoing webhooks of the public API (migration 3061): operational, never replayed from events
+  { table: 'api_webhooks', restoreWhere: 'key_id IN (SELECT id FROM org_api_keys)' },
+  { table: 'api_webhook_deliveries', restoreWhere: 'webhook_id IN (SELECT id FROM api_webhooks)' },
+  { table: 'api_webhook_attempts', restoreWhere: 'delivery_id IN (SELECT id FROM api_webhook_deliveries)' },
   { table: 'pairing_codes', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   {
     table: 'installer_sessions',

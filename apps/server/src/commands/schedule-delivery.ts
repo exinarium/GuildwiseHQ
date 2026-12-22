@@ -1,6 +1,3 @@
-import { createHmac } from 'node:crypto';
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
 import {
   type DeliverySendPayload,
   DeliverySendResultSchema,
@@ -25,73 +22,16 @@ import { cardOutput, deliverOutputOf, sampleOutput } from './schedule-output.ts'
 
 const TIMEOUT_MS = 10_000;
 
-/** Loopback, private, link-local and unique-local addresses (an outgoing webhook must not reach the inside by default). */
-export function isPrivateAddress(ip: string): boolean {
-  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return (
-      a === 10 ||
-      a === 127 ||
-      a === 0 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
-    );
-  }
-  const l = ip.toLowerCase();
-  if (l.startsWith('::ffff:')) return isPrivateAddress(l.slice(7));
-  return l === '::1' || l === '::' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80');
-}
+export { assertWebhookUrl, isPrivateAddress, signWebhook } from '../webhooks/outbound-http.ts';
 
-/** 400 for a URL a webhook may not post to. The same check runs again, on the resolved address, at delivery. */
-export function assertWebhookUrl(ctx: Ctx, url: string): URL {
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    throw badRequest('invalid_url', 'the webhook URL is not a valid URL');
-  }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:')
-    throw badRequest('invalid_url', 'the webhook URL must start with https:// or http://');
-  if (u.username || u.password)
-    throw badRequest('invalid_url', 'put no user name or password in the URL: use the signature instead');
-  if (!ctx.config.webhookAllowPrivate) {
-    const host = u.hostname.replace(/^\[|\]$/g, '');
-    if (
-      host === 'localhost' ||
-      host.endsWith('.localhost') ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal')
-    )
-      throw badRequest('private_url', 'the webhook URL points at this machine or a private network');
-    if (isIP(host) && isPrivateAddress(host))
-      throw badRequest('private_url', 'the webhook URL points at this machine or a private network');
-  }
-  return u;
-}
+import {
+  type AttemptResult,
+  assertResolvesPublic,
+  assertWebhookUrl,
+  signWebhook,
+} from '../webhooks/outbound-http.ts';
 
-async function assertResolvesPublic(ctx: Ctx, u: URL): Promise<void> {
-  if (ctx.config.webhookAllowPrivate) return;
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (isIP(host)) return;
-  const all = await lookup(host, { all: true });
-  if (all.some((a) => isPrivateAddress(a.address)))
-    throw badRequest('private_url', 'the webhook host resolves to a private address');
-}
-
-/** `X-Guildwise-Signature` (and the legacy `X-AOM-Signature`, sent until 27 Oct 2027): `sha256=` + hex HMAC of `<timestamp>.<body>` with the webhook's secret. */
-export const signWebhook = (secret: string, timestamp: string, body: string): string =>
-  `sha256=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
-
-export interface AttemptResult {
-  ok: boolean;
-  httpStatus?: number;
-  error?: string;
-  retryable: boolean;
-  durationMs: number;
-}
+export type { AttemptResult };
 
 async function postWebhook(
   ctx: Ctx,

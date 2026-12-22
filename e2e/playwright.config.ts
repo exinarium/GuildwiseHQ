@@ -218,6 +218,8 @@ const config = defineConfig({
     // 'Suggest a picture' brief of a hand-written article: its own platform administrator.
     { name: 'blog-suggest-picture', testMatch: 'blog-suggest-picture.spec.ts', dependencies: ['auth'] },
     { name: 'org-api-keys', testMatch: 'org-api-keys.spec.ts', dependencies: ['auth'] },
+    // Outgoing webhooks (Org settings tab, signed deliveries to a receiver in the spec, retries on the test clock): own key and project.
+    { name: 'org-webhooks', testMatch: 'org-webhooks.spec.ts', dependencies: ['auth'] },
     { name: 'ada-api-messages', testMatch: 'ada-api-messages.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
