@@ -14,6 +14,7 @@ import {
   backendOfModel,
   backendProcessEnv,
   backendRoleProblem,
+  GATEWAY_NO_TOKEN,
   stampBackendUsage,
   sweepVertexKeys,
   writeVertexKey,
@@ -156,6 +157,70 @@ describe('the provider store: two slots, three backends', () => {
     expect(again.get('google', ORG)?.source).toBe('org');
     expect(redact('AIza-org-secret-9999')).toBe('***');
   });
+
+  it('a gateway stored with /v1 before the fix still opens and is used without it', async () => {
+    const { store, keys } = makeStore();
+    const legacy = 'https://gw.example.com/v1';
+    const r = store.set({
+      provider: 'gateway',
+      keyId: keys.publicKey.keyId,
+      baseUrl: legacy,
+      ciphertext: await sealWs(keys, 'gateway', JSON.stringify({ baseUrl: legacy }), legacy),
+      models: ['m'],
+    });
+    expect(r).toEqual({ stored: true });
+    const c = store.getBackend('gateway');
+    expect(c).toBeDefined();
+    expect(backendProcessEnv(c as NonNullable<typeof c>, 'm').ANTHROPIC_BASE_URL).toBe(
+      'https://gw.example.com',
+    );
+  });
+
+  it('accepts gateway fields without /v1 for an endpoint named with it, and still refuses another host', async () => {
+    const { store, keys } = makeStore();
+    const named = 'https://gw.example.com/v1';
+    const ok = store.set({
+      provider: 'gateway',
+      keyId: keys.publicKey.keyId,
+      baseUrl: named,
+      ciphertext: await sealWs(keys, 'gateway', JSON.stringify({ baseUrl: 'https://gw.example.com' }), named),
+      models: [],
+    });
+    expect(ok).toEqual({ stored: true });
+    const other = store.set({
+      provider: 'gateway',
+      keyId: keys.publicKey.keyId,
+      baseUrl: named,
+      ciphertext: await sealWs(
+        keys,
+        'gateway',
+        JSON.stringify({ baseUrl: 'https://other.example.com' }),
+        named,
+      ),
+      models: [],
+    });
+    expect(other).toMatchObject({ stored: false, error: expect.stringMatching(/another endpoint/) });
+  });
+
+  it('never stores or reports the no-token placeholder for a gateway saved without a token', async () => {
+    const { root, store, keys } = makeStore();
+    const url = 'https://gw.example.com';
+    expect(
+      store.set({
+        provider: 'gateway',
+        keyId: keys.publicKey.keyId,
+        baseUrl: url,
+        ciphertext: await sealWs(keys, 'gateway', JSON.stringify({ baseUrl: url }), url),
+        models: ['m'],
+      }),
+    ).toEqual({ stored: true });
+    const c = store.getBackend('gateway');
+    expect(c?.fields.authToken).toBeUndefined();
+    expect(backendProcessEnv(c as NonNullable<typeof c>, 'm').ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_NO_TOKEN);
+    expect(JSON.stringify(store.reportBackends())).not.toContain(GATEWAY_NO_TOKEN);
+    expect(readFileSync(join(root, 'secrets', 'providers.json'), 'utf8')).not.toContain(GATEWAY_NO_TOKEN);
+    expect(redact(`Bearer ${GATEWAY_NO_TOKEN}`)).toBe(`Bearer ${GATEWAY_NO_TOKEN}`);
+  });
 });
 
 describe('the environment of a backend session', () => {
@@ -223,6 +288,42 @@ describe('the environment of a backend session', () => {
     );
     expect(k.ANTHROPIC_API_KEY).toBe('k');
     expect(k.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+  });
+
+  it('gateway with no token: the placeholder bearer token, so Claude Code does not ask for a login', () => {
+    const env = backendProcessEnv(cred('gateway', { baseUrl: 'http://localhost:8080' }), 'qwen3-coder');
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_NO_TOKEN);
+    expect(GATEWAY_NO_TOKEN).toBe('no-token');
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    // the placeholder goes in the bearer variable whatever the key style says
+    const k = backendProcessEnv(
+      cred('gateway', { baseUrl: 'http://localhost:8080', authToken: '', authStyle: 'x-api-key' }),
+      'm',
+    );
+    expect(k.ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_NO_TOKEN);
+    expect(k.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it('gateway: a base URL ending in /v1 (any case) is used without it; other paths are kept', () => {
+    for (const baseUrl of ['http://localhost:8080/v1', 'http://localhost:8080/V1/', 'http://localhost:8080/'])
+      expect(backendProcessEnv(cred('gateway', { baseUrl }), 'm').ANTHROPIC_BASE_URL).toBe(
+        'http://localhost:8080',
+      );
+    expect(
+      backendProcessEnv(cred('gateway', { baseUrl: 'https://host/proxy/anthropic' }), 'm').ANTHROPIC_BASE_URL,
+    ).toBe('https://host/proxy/anthropic');
+  });
+
+  it('Bedrock and Vertex get no gateway token or base URL', () => {
+    const b = backendProcessEnv(cred('bedrock', BEDROCK), 'm');
+    const v = backendProcessEnv(cred('vertex', { projectId: 'my-proj-1', serviceAccountJson: SA }), 'm', {
+      vertexKeyFile: '/s/v.json',
+    });
+    for (const env of [b, v]) {
+      expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+      expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+      expect(JSON.stringify(env)).not.toContain(GATEWAY_NO_TOKEN);
+    }
   });
 
   it('stamps the key source, prefixes gateway models and drops Claude Code’s own cost for them', () => {
