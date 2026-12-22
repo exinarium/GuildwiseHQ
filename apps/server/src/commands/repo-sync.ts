@@ -29,10 +29,11 @@ export async function applyRepoSyncStatus(ctx: Ctx, workstationId: string, raw: 
   if (!repo) return;
   // GWP-458: the first branch of a repository reported empty re-runs the environment check of its projects. The cheap
   // read keeps the global append lock off the periodic heartbeat; the read under the lock is the one that counts.
-  if (branchOnOrigin(s) && (await hasOpenEmptyRepoItem(ctx.pool, s.repoId))) {
+  // GWP-476: only the projects where the reporting workstation's user is an active member are matched.
+  if (branchOnOrigin(s) && (await hasOpenEmptyRepoItem(ctx.pool, s.repoId, workstationId))) {
     const asked = await withAppendTx(ctx.pool, async (tx) => {
       await writeSyncStatus(tx, workstationId, s);
-      const { events, workstationIds } = await firstBranchEvents(ctx, tx, s.repoId, s.workingBranch);
+      const { events, workstationIds } = await firstBranchEvents(ctx, tx, s.repoId, workstationId, s.workingBranch);
       if (events.length) await ctx.store.append(events, { tx });
       return workstationIds;
     });

@@ -1,11 +1,22 @@
 import { DESK_SUBKIND, WORKING_BRANCH_SUBKIND } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { hasOpenEmptyRepoItem } from '../src/commands/workstation-setup.ts';
+import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
-import type { FakeRunner } from './helpers/fake-runner.ts';
-import { addMember } from './helpers/members.ts';
+import { FakeRunner } from './helpers/fake-runner.ts';
+import { addMember, connectMemberRunner } from './helpers/members.ts';
 import { pipeline } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
-import { createWorld, MOCK_RUNTIME, ok, REPO_SSH, REPO_URL, type World } from './helpers/world.ts';
+import {
+  createWorld,
+  MOCK_RUNTIME,
+  ok,
+  pairWorkstation,
+  REPO_SSH,
+  REPO_URL,
+  type Session,
+  type World,
+} from './helpers/world.ts';
 
 /**
  * uat-runner-fixes-3 finding 5: an empty bare repository (no commits, HEAD -> master, working branch main) gave four shifts
@@ -313,6 +324,179 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
       expect(ensures()).toBe(before);
     } finally {
       await q('DELETE FROM bootstrap_jobs WHERE id=$1', [job]);
+    }
+  });
+});
+
+describe('the first-branch check stays in the reporting workstation’s projects (GWP-476)', () => {
+  const syncStatus = (repoId: string) => ({
+    repoId,
+    workingBranch: 'main',
+    state: 'updated',
+    ahead: 0,
+    behind: 0,
+    dirty: false,
+    onBranch: true,
+    checkedOutBranch: 'main',
+    checkedAt: new Date().toISOString(),
+  });
+  const settleOn = async (runner: FakeRunner) => {
+    await runner.barrier();
+    await w.t.app.ctx.notifier.flush();
+  };
+  const sendSyncFrom = async (runner: FakeRunner, repoId: string) => {
+    runner.send('repo.sync_status', { status: syncStatus(repoId) });
+    await settleOn(runner);
+  };
+  const ensuresOn = (runner: FakeRunner) => runner.of('command').filter((c) => c.command === 'env.ensure').length;
+  /** The environment check of `projectId`, run by `session` and answered by `runner`: one open "no commits yet" item. */
+  async function emptyCheckOn(session: Session, runner: FakeRunner, projectId: string, repoId: string) {
+    const from = runner.received.length;
+    await ok(w.t.req('POST', `/api/projects/${projectId}/environment/check`, { cookie: session.cookie }));
+    const env = await runner.waitFor('command', (c) => c.command === 'env.ensure', 5000, from);
+    await runner.barrier();
+    runner.send('command.result', {
+      commandId: env.commandId,
+      ok: true,
+      result: { ...emptyReport(), emptyRepos: [{ repoId, name: 'toy', branch: 'main' }] },
+    });
+    await settleOn(runner);
+  }
+  const itemOf = async (projectId: string) =>
+    (await q(`SELECT * FROM desk_items WHERE subkind=$1 AND project_id=$2`, [DESK_SUBKIND.repoEmpty, projectId]))[0];
+  const lastSeq = async (projectId: string) =>
+    String((await q('SELECT COALESCE(max(seq),0) AS s FROM events WHERE project_id=$1', [projectId]))[0]!.s);
+  const commandsOn = async (workstationId: string) =>
+    Number((await q('SELECT count(*)::int AS n FROM runner_commands WHERE workstation_id=$1', [workstationId]))[0]!.n);
+
+  // organization B: another user, their own organization and project, on the same repository address
+  let otherOwner: Session;
+  let projB: string;
+  let repoB: string;
+  let wsB: { workstationId: string; runnerToken: string };
+  let rB: FakeRunner;
+  beforeAll(async () => {
+    otherOwner = await w.t.userSession(uniqueEmail('other-org'));
+    const created = await ok<any>(
+      w.t.req('POST', '/api/projects', { cookie: otherOwner.cookie, body: { key: 'OTB', name: 'Other' } }),
+      201,
+    );
+    projB = created.project.id;
+    const added = await ok<any>(
+      w.t.req('POST', `/api/projects/${projB}/repos`, {
+        cookie: otherOwner.cookie,
+        body: { name: 'toy', remoteUrl: REPO_URL },
+      }),
+      201,
+    );
+    repoB = added.repos[0].id;
+    wsB = await pairWorkstation(w.t, otherOwner, 'other-box');
+    rB = await FakeRunner.connect(w.baseUrl, wsB.runnerToken);
+    // a key, so environment work can be queued on B's workstation at all (else "nothing queued on B" proves nothing)
+    rB.hello({
+      repos: [{ remoteUrl: REPO_SSH, localPath: '/tmp/toy-other', headBranch: 'main' }],
+      runtimes: MOCK_RUNTIME,
+      sudoKey: { keyId: 'beefbeefbeefbeef', publicKey: 'BBBB' },
+    });
+    await rB.waitFor('welcome');
+    await w.t.app.ctx.notifier.flush();
+  });
+  afterAll(() => rB?.close());
+
+  it('the two projects are in two organizations', async () => {
+    const orgs = await q('SELECT id, org_id FROM projects WHERE id = ANY($1)', [[w.projectId, projB]]);
+    expect(orgs).toHaveLength(2);
+    expect(orgs[0]!.org_id).not.toBe(orgs[1]!.org_id);
+  });
+
+  it('a sync from A resolves only A’s item; nothing is written to B or queued on its workstation', async () => {
+    await reset();
+    await emptyCheckOn(w.owner, r, w.projectId, w.repoId);
+    // B's own check queues env.ensure on B's runner: the negative assertions below are not vacuous
+    const bEnsures = ensuresOn(rB);
+    await emptyCheckOn(otherOwner, rB, projB, repoB);
+    expect(ensuresOn(rB)).toBe(bEnsures + 1);
+    const itemA = await itemOf(w.projectId);
+    const itemB = await itemOf(projB);
+    expect(itemA?.status).toBe('open');
+    expect(itemB?.status).toBe('open');
+
+    const seqB = await lastSeq(projB);
+    const cmdsB = await commandsOn(wsB.workstationId);
+    const framesB = rB.of('command').length;
+    const aEnsures = ensuresOn(r);
+    await sendSyncFrom(r, w.repoId);
+    await settleOn(rB);
+
+    expect((await itemOf(w.projectId))?.status).toBe('answered');
+    expect(ensuresOn(r)).toBe(aEnsures + 1);
+    expect(await itemOf(projB)).toEqual(itemB);
+    expect(await lastSeq(projB)).toBe(seqB);
+    expect(await commandsOn(wsB.workstationId)).toBe(cmdsB);
+    expect(rB.of('command').length).toBe(framesB);
+
+    // positive control: B's own sync resolves B's item
+    await sendSyncFrom(rB, repoB);
+    expect((await itemOf(projB))?.status).toBe('answered');
+    expect(ensuresOn(rB)).toBe(bEnsures + 2);
+  });
+
+  it('hasOpenEmptyRepoItem: false for a workstation whose user has no project with an open item', async () => {
+    await reset();
+    await emptyCheckOn(otherOwner, rB, projB, repoB);
+    expect((await itemOf(projB))?.status).toBe('open');
+    const pool = w.t.app.ctx.pool;
+    expect(await hasOpenEmptyRepoItem(pool, w.repoId, w.workstationId)).toBe(false);
+    expect(await hasOpenEmptyRepoItem(pool, repoB, w.workstationId)).toBe(false);
+    expect(await hasOpenEmptyRepoItem(pool, w.repoId, wsB.workstationId)).toBe(true);
+    // and the first-branch path is not entered by A's sync
+    const itemB = await itemOf(projB);
+    const seqB = await lastSeq(projB);
+    const framesB = rB.of('command').length;
+    await sendSyncFrom(r, w.repoId);
+    await settleOn(rB);
+    expect(await itemOf(projB)).toEqual(itemB);
+    expect(await lastSeq(projB)).toBe(seqB);
+    expect(rB.of('command').length).toBe(framesB);
+  });
+
+  it('a member removed or only invited no longer resolves or re-checks the project', async () => {
+    const member = await addMember(w, 'gone');
+    const rm = await connectMemberRunner(w, member);
+    try {
+      for (const status of ['removed', 'invited']) {
+        await reset();
+        await emptyCheckOn(w.owner, r, w.projectId, w.repoId);
+        await q('UPDATE project_members SET status=$3 WHERE project_id=$1 AND user_id=$2', [
+          w.projectId,
+          member.id,
+          status,
+        ]);
+        expect(await hasOpenEmptyRepoItem(w.t.app.ctx.pool, w.repoId, member.workstationId)).toBe(false);
+        const item = await itemOf(w.projectId);
+        const before = ensuresOn(r);
+        await sendSyncFrom(rm, w.repoId);
+        await settleOn(r);
+        expect(await itemOf(w.projectId)).toEqual(item);
+        expect(ensuresOn(r)).toBe(before);
+      }
+      // an active member's sync does resolve it (the same check within one organization)
+      await q(`UPDATE project_members SET status='active' WHERE project_id=$1 AND user_id=$2`, [
+        w.projectId,
+        member.id,
+      ]);
+      expect(await hasOpenEmptyRepoItem(w.t.app.ctx.pool, w.repoId, member.workstationId)).toBe(true);
+      const before = ensuresOn(r);
+      await sendSyncFrom(rm, w.repoId);
+      await settleOn(r);
+      expect((await itemOf(w.projectId))?.status).toBe('answered');
+      expect(ensuresOn(r)).toBe(before + 1);
+    } finally {
+      await q(`UPDATE project_members SET status='removed' WHERE project_id=$1 AND user_id=$2`, [
+        w.projectId,
+        member.id,
+      ]);
+      rm.close();
     }
   });
 });

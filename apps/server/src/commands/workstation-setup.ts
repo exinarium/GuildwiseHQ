@@ -41,13 +41,21 @@ export const RUNNER_NOT_STARTED =
 /** A preparing environment older than this is asked again (a lost command or a crashed runner). */
 const PREPARE_STALE_MS = 45 * 60_000;
 
+/**
+ * The one rule linking a workstation to a project: its user is an active member of the project (invited and removed
+ * rows do not count). Used wherever a workstation's report may touch a project (repository matching, the workstations
+ * of a project, the first-branch check). Only ever called with literal column references or placeholders.
+ */
+export const activeMemberJoin = (projectCol: string, userCol: string): string =>
+  `JOIN project_members pm ON pm.project_id = ${projectCol} AND pm.user_id = ${userCol} AND pm.status = 'active'`;
+
 /** Active workstations of the active members of a project: where its repositories belong. */
 export async function projectWorkstations(db: Queryable, projectId: string): Promise<Row[]> {
   return rows(
     db,
     `SELECT DISTINCT w.id, w.name, w.user_id, w.connected, w.last_seen_at, w.devops_access, w.mode, w.office_reason
        FROM workstations w
-       JOIN project_members pm ON pm.user_id = w.user_id AND pm.project_id = $1 AND pm.status = 'active'
+       ${activeMemberJoin('$1', 'w.user_id')}
       WHERE w.status = 'active'
       ORDER BY w.connected DESC, w.last_seen_at DESC NULLS LAST, w.id`,
     [projectId],
@@ -739,32 +747,44 @@ async function recheckEnvironmentEvents(
   return { events, workstationIds };
 }
 
-/** Open "no commits yet" items of every project repository with the same remote as `repoId`. */
+/**
+ * Open "no commits yet" items of every project repository with the same remote as `repoId` ($2), in the projects where
+ * the reporting workstation's ($3) user is an active member: another organization's project on the same remote is
+ * never touched.
+ */
 const OPEN_EMPTY_ITEMS_SQL = `SELECT d.id, d.project_id FROM desk_items d
    JOIN project_repos pr ON pr.id::text = d.data->>'repoId' AND pr.removed_at IS NULL
    JOIN project_repos me ON me.id = $2 AND me.remote_url_normalized = pr.remote_url_normalized
+   JOIN workstations w ON w.id = $3
+   ${activeMemberJoin('d.project_id', 'w.user_id')}
   WHERE d.subkind = $1 AND d.status = 'open'`;
 
-/** Cheap read outside any lock: is a "no commits yet" item open for this repository's remote? */
-export async function hasOpenEmptyRepoItem(db: Queryable, repoId: string): Promise<boolean> {
-  return !!(await one(db, `${OPEN_EMPTY_ITEMS_SQL} LIMIT 1`, [DESK_SUBKIND.repoEmpty, repoId]));
+/**
+ * Cheap read outside any lock: is a "no commits yet" item open for this repository's remote in a project of the
+ * reporting workstation's user?
+ */
+export async function hasOpenEmptyRepoItem(db: Queryable, repoId: string, workstationId: string): Promise<boolean> {
+  return !!(await one(db, `${OPEN_EMPTY_ITEMS_SQL} LIMIT 1`, [DESK_SUBKIND.repoEmpty, repoId, workstationId]));
 }
 
 /**
- * A sync found the working branch on origin. Each open "no commits yet" item of a repository with the same remote is
- * resolved, and each of those projects gets its environment checked again, once, as with "Check again" (a project the
- * bootstrap job holds, or one that is not active, only has its item resolved). Nothing when no such item is open (a
- * repository that was never empty, or a repeated report).
+ * A sync found the working branch on origin. Each open "no commits yet" item of a repository with the same remote, in a
+ * project where the reporting workstation's user is an active member, is resolved, and each of those projects gets its
+ * environment checked again, once, as with "Check again" (a project the bootstrap job holds, or one that is not active,
+ * only has its item resolved). Nothing when no such item is open (a repository that was never empty, or a repeated
+ * report).
  */
 export async function firstBranchEvents(
   ctx: Ctx,
   tx: Tx,
   repoId: string,
+  workstationId: string,
   branch: string,
 ): Promise<{ events: AppendInput[]; workstationIds: string[] }> {
   const items = await rows(tx, `${OPEN_EMPTY_ITEMS_SQL} ORDER BY d.created_at`, [
     DESK_SUBKIND.repoEmpty,
     repoId,
+    workstationId,
   ]);
   const events: AppendInput[] = [];
   const ws = new Set<string>();

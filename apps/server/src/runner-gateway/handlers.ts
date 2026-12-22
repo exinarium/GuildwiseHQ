@@ -165,6 +165,7 @@ import {
   syncWindowErrorNotice,
 } from '../commands/workstation-notices.ts';
 import {
+  activeMemberJoin,
   applyEnvEnsureResult,
   applyInitialCommitResult,
   applyRepoCloneResult,
@@ -1803,7 +1804,7 @@ export class RunnerHandlers {
         const matches = await rows(
           tx,
           `SELECT pr.id FROM project_repos pr
-             JOIN project_members pm ON pm.project_id = pr.project_id AND pm.user_id = $2 AND pm.status = 'active'
+             ${activeMemberJoin('pr.project_id', '$2')}
             WHERE pr.remote_url_normalized = $1 AND pr.removed_at IS NULL`,
           [n, conn.userId],
         );
@@ -1834,7 +1835,7 @@ export class RunnerHandlers {
           tx,
           `SELECT pr.id, pr.name AS repo_name, p.name AS project_name, p.org_id FROM project_repos pr
              JOIN projects p ON p.id = pr.project_id
-             JOIN project_members pm ON pm.project_id = pr.project_id AND pm.user_id = $2 AND pm.status = 'active'
+             ${activeMemberJoin('pr.project_id', '$2')}
             WHERE pr.remote_url_normalized = $1 AND pr.removed_at IS NULL`,
           [normalizeRemoteUrl(b.remoteUrlNormalized), conn.userId],
         );
