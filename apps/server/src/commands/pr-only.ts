@@ -268,7 +268,9 @@ export async function applyPrListResult(
       (
         await rows(
           tx,
-          'SELECT id, change_id, closed_at, changed_lines, review_state FROM pr_reviews WHERE project_repo_id=$1',
+          // pull requests only: a range subject is not on the list and must not be closed by it
+          `SELECT id, change_id, closed_at, changed_lines, review_state FROM pr_reviews
+            WHERE project_repo_id=$1 AND subject_kind='pull_request'`,
           [repoId],
         )
       ).map((k) => [k.change_id as string, k]),
@@ -427,6 +429,7 @@ export async function listReviewEligiblePrs(db: Queryable, projectId: string): P
             pr.opened_at, pr.changed_lines
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id
       WHERE pr.project_id=$1 AND pr.closed_at IS NULL AND pr.review_state='not_reviewed'
+        AND pr.subject_kind='pull_request'
         AND (r.pr_only OR ${PR_REVIEW_POLL_SQL}) AND r.removed_at IS NULL
       ORDER BY pr.opened_at, pr.change_id`,
     [projectId],
@@ -454,7 +457,8 @@ export async function loadPrReviewStatus(
     db,
     `SELECT r.id,
             (SELECT count(*)::int FROM pr_reviews pr
-              WHERE pr.project_repo_id = r.id AND pr.closed_at IS NULL AND pr.review_state='not_reviewed') AS waiting,
+              WHERE pr.project_repo_id = r.id AND pr.closed_at IS NULL AND pr.review_state='not_reviewed'
+                AND pr.subject_kind='pull_request') AS waiting,
             pl.state, pl.detail, pl.checked_at
        FROM project_repos r LEFT JOIN pr_review_polls pl ON pl.project_repo_id = r.id
       WHERE r.project_id=$1 AND r.pr_only`,

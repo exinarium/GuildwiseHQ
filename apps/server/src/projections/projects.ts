@@ -1,4 +1,10 @@
-import { type EventOf, LEGACY_CODE_V6_KEY, normalizeProjectPath, scrubRemoteUrl } from '@aom/shared';
+import {
+  type EventOf,
+  LEGACY_CODE_V6_KEY,
+  normalizeProjectPath,
+  rangeChangeId,
+  scrubRemoteUrl,
+} from '@aom/shared';
 import { exec } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { Projector } from '../eventstore/types.ts';
@@ -616,6 +622,30 @@ export const projectProjectors: Record<string, Projector> = {
         e.createdAt,
         p.state,
         p.changedLines ?? null,
+      ],
+    );
+  },
+  PrReviewRangeRecorded: async (tx, e) => {
+    const p = (e.event as EventOf<'PrReviewRangeRecorded'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO pr_reviews (id, project_id, project_repo_id, change_id, url, title, author, head_branch, base_branch,
+                               opened_at, recorded_at, review_state, changed_lines, subject_kind, range_base_sha,
+                               range_head_sha)
+       VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$7,$8,$9,'not_reviewed',NULL,'commit_range',$10,$11)
+       ON CONFLICT (project_repo_id, change_id) DO NOTHING`,
+      [
+        p.prReviewId,
+        p.projectId,
+        p.repoId,
+        rangeChangeId(p.branch, p.headSha),
+        p.url,
+        p.title,
+        p.branch,
+        p.at,
+        e.createdAt,
+        p.baseSha,
+        p.headSha,
       ],
     );
   },

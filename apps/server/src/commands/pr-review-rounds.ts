@@ -7,10 +7,12 @@ import {
   PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
+  PR_REVIEW_RANGE_CAPABILITY,
   PR_REVIEW_SETTINGS_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   type PreviousRound,
   PrReviewRunPayloadSchema,
+  PrReviewRunRangeSchema,
   type PrReviewRunState,
   reviewerModelFor,
   streamId,
@@ -137,19 +139,21 @@ export async function startPrReviewRound(
   const row = await one(
     tx,
     `SELECT pr.id, pr.project_repo_id, pr.change_id, pr.title, pr.base_branch, pr.review_state, pr.closed_at,
-            pr.url, pr.head_branch, r.remote_url_normalized, r.pr_only, r.pr_review_settings
+            pr.url, pr.head_branch, pr.subject_kind, pr.range_base_sha, pr.range_head_sha, r.remote_url_normalized,
+            r.pr_only, r.pr_review_settings
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id
       WHERE pr.id=$1 AND pr.project_id=$2 FOR UPDATE OF pr`,
     [input.prReviewId, input.projectId],
   );
   if (!row) return { started: false, reason: 'gone' };
   if (row.closed_at) return { started: false, reason: 'closed' };
-  const followUp = input.followUp === true && row.review_state === 'reviewed';
-  // PR-only, or settings that turn on the pull request or merge trigger
-  const configured = configuredForPrReview(
-    row.pr_only === true,
-    parseStoredPrReviewSettings(row.pr_review_settings),
-  );
+  // a commit range subject (a merge, a step or a schedule asked for it): reviewed once, never a follow-up
+  const isRange = row.subject_kind === 'commit_range';
+  const followUp = !isRange && input.followUp === true && row.review_state === 'reviewed';
+  // PR-only, or settings that turn on the pull request or merge trigger; a range subject was asked for explicitly
+  const configured =
+    isRange ||
+    configuredForPrReview(row.pr_only === true, parseStoredPrReviewSettings(row.pr_review_settings));
   if ((row.review_state !== 'not_reviewed' && !followUp) || !configured)
     return { started: false, reason: 'not_eligible' };
   let rerunOfRunId: string | null = null;
@@ -163,6 +167,12 @@ export async function startPrReviewRound(
     if (running) return { started: false, reason: 'running' };
     previous = await previousRound(tx, input.prReviewId);
     if (!previous) return { started: false, reason: 'not_eligible' };
+  } else if (isRange) {
+    // the size check and the manual action rules are pull request rules; a range starts once
+    const last = await one(tx, 'SELECT 1 AS x FROM pr_review_rounds WHERE pr_review_id=$1 LIMIT 1', [
+      input.prReviewId,
+    ]);
+    if (last) return { started: false, reason: 'not_eligible' };
   } else if (input.trigger === 'auto') {
     if (!(await mayStart(tx, input.prReviewId))) return { started: false, reason: 'not_eligible' };
   } else {
@@ -188,9 +198,17 @@ export async function startPrReviewRound(
     rerunOfRunId = action.previousRunId;
   }
   const repoId = row.project_repo_id as string;
-  const prNumber = Number(row.change_id);
+  const prNumber = isRange ? 0 : Number(row.change_id);
   const baseRef = GitRefSchema.safeParse(row.base_branch);
-  if (!Number.isInteger(prNumber) || prNumber <= 0 || !baseRef.success)
+  const range = isRange
+    ? PrReviewRunRangeSchema.safeParse({
+        branch: row.base_branch,
+        baseSha: row.range_base_sha ?? null,
+        headSha: row.range_head_sha,
+      })
+    : undefined;
+  if (range && !range.success) return { started: false, reason: 'not_eligible' };
+  if (!Number.isInteger(prNumber) || (!isRange && prNumber <= 0) || !baseRef.success)
     return { started: false, reason: 'not_eligible' };
   // the gate again, right before the round goes out
   const gate = await reviewerGate(tx, repoId);
@@ -203,7 +221,9 @@ export async function startPrReviewRound(
     capabilities: [
       PR_REVIEW_CAPABILITY,
       ...(pair ? [PR_REVIEW_PAIR_CAPABILITY] : []),
-      ...(followUp ? [PR_REVIEW_FOLLOWUP_CAPABILITY] : []),
+      // a range posts a commit comment (the follow-up runner's poster) and needs the range checkout
+      ...(followUp || isRange ? [PR_REVIEW_FOLLOWUP_CAPABILITY] : []),
+      ...(isRange ? [PR_REVIEW_RANGE_CAPABILITY] : []),
     ],
     slots: reviewers.length,
   });
@@ -227,7 +247,8 @@ export async function startPrReviewRound(
     'SELECT 1 FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY (capabilities)',
     [pick.id, PR_REVIEW_INTENT_CAPABILITY],
   );
-  const workItem = intent
+  const workItem =
+    intent && !isRange
     ? await reviewWorkItemFor(
         tx,
         input.projectId,
@@ -301,6 +322,7 @@ export async function startPrReviewRound(
         remoteUrlNormalized: row.remote_url_normalized,
         prNumber,
         baseRef: baseRef.data,
+        ...(range?.success ? { range: range.data } : {}),
         title: String(row.title).slice(0, 300),
         reviewer,
         runtime: model.runtime,

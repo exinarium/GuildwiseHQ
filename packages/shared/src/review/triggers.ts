@@ -69,6 +69,24 @@ export function reviewDedupeKey(repoId: string, t: PrReviewTarget): string {
     : `${repoId}:range:${t.branch}:${t.headSha}`;
 }
 
+/** The change id of a range subject row in `pr_reviews` (unique per repository, like a pull request number). */
+export function rangeChangeId(branch: string, headSha: string): string {
+  return `range:${branch}:${headSha}`;
+}
+
+/** The title of a range subject: "Merge into main: abc1234..def5678" (a null base is the head's first parent). */
+export function rangeTitle(
+  source: PrReviewSource,
+  branch: string,
+  baseSha: string | null,
+  headSha: string,
+): string {
+  const what =
+    source === 'schedule' ? `Scheduled review of ${branch}` : `Changes on ${branch}`;
+  const range = `${baseSha ? baseSha.slice(0, 7) : `${headSha.slice(0, 7)}^`}..${headSha.slice(0, 7)}`;
+  return `${source === 'merge' ? `Merge into ${branch}` : what}: ${range}`.slice(0, 300);
+}
+
 /** The event a trigger is checked for. */
 export interface PrReviewTriggerEvent {
   source: PrReviewSource;

@@ -163,6 +163,7 @@ async function lockRecordedPrs(tx: Tx, repoId: string): Promise<RecordedPr[]> {
       tx,
       `SELECT id, change_id, review_state FROM pr_reviews
         WHERE project_repo_id=$1 AND closed_at IS NULL AND review_state IN ('not_reviewed','needs_split')
+          AND subject_kind='pull_request'
         ORDER BY change_id FOR UPDATE`,
       [repoId],
     )

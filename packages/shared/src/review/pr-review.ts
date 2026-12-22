@@ -138,6 +138,22 @@ export const PR_REVIEW_CAPABILITY = 'pr-review:1';
 /** Announced by a runner that takes a follow-up round (`previous`), posts commit comments and marks findings fixed. */
 export const PR_REVIEW_FOLLOWUP_CAPABILITY = 'pr-review-followup:1';
 
+/** Announced by a runner that reviews a commit range on a branch (`range` in `pr_review.run`, `prNumber` 0). */
+export const PR_REVIEW_RANGE_CAPABILITY = 'pr-review-range:1';
+
+/** A commit range on a branch: `baseSha..headSha`; a null base is the first parent of the head. */
+export const PrReviewRunRangeSchema = z
+  .object({
+    branch: GitRefSchema,
+    baseSha: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .nullable(),
+    headSha: z.string().regex(/^[0-9a-f]{40}$/),
+  })
+  .strict();
+export type PrReviewRunRange = z.infer<typeof PrReviewRunRangeSchema>;
+
 export const PR_REVIEW_RUN_STATES = [
   'running',
   'completed',
@@ -276,8 +292,11 @@ export const PrReviewRunPayloadSchema = z
     prReviewId: z.uuid(),
     projectRepoId: z.uuid(),
     remoteUrlNormalized: z.string().max(500),
-    prNumber: z.number().int().positive(),
+    /** 0 exactly when `range` is set. */
+    prNumber: z.number().int().nonnegative(),
     baseRef: GitRefSchema,
+    /** A commit range on a branch instead of a pull request; sent only to `pr-review-range:1` runners. */
+    range: PrReviewRunRangeSchema.optional(),
     title: z.string().max(300),
     reviewer: PrReviewerSchema,
     runtime: z.string().max(40),
@@ -298,7 +317,10 @@ export const PrReviewRunPayloadSchema = z
     prBody: z.string().max(INTENT_LIMITS.prBody).optional(),
   })
   .strict()
-  .refine((p) => !p.replay || p.offline === true, { message: 'replay requires offline' });
+  .refine((p) => !p.replay || p.offline === true, { message: 'replay requires offline' })
+  .refine((p) => (p.prNumber === 0) === (p.range !== undefined), {
+    message: 'a range run has pull request number 0, a pull request run has none',
+  });
 export type PrReviewRunPayload = z.infer<typeof PrReviewRunPayloadSchema>;
 
 /** A runner that announces this takes `workItem` and `prBody` in `pr_review.run` and answers with kinds and an assessment. */
