@@ -46,6 +46,7 @@ import {
 } from '../public-api/events/webhook-delivery-jobs.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
 import { releaseHeldPushes } from '../push/notifier.ts';
+import { fireDuePrReviewSchedules } from '../review/branch-heads.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
 import { compositionJobWatch } from '../video/composition-jobs.ts';
@@ -201,6 +202,10 @@ export class Scheduler {
       await sweepStuckStops(this.ctx).catch((err) => this.ctx.log.error({ err }, 'stuck stop sweep failed'));
       // PR-only repositories: ask a workstation with the clone for the open pull requests (throttled per repository).
       await pollPrOnlyRepos(this.ctx).catch((err) => this.ctx.log.error({ err }, 'PR-only polling failed'));
+      // PR review schedules: a due schedule requests a review of the merge branch since its last scheduled review.
+      await fireDuePrReviewSchedules(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'PR review schedules failed'),
+      );
       // The hard size check: the commit status of every open pull request is posted by a workstation with the status token.
       await deliverSizeStatuses(this.ctx).catch((err) => this.ctx.log.error({ err }, 'size statuses failed'));
       // Pull requests sent back for size: the author is told on the pull request.

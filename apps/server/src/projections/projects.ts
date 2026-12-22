@@ -1,4 +1,10 @@
-import { type EventOf, LEGACY_CODE_V6_KEY, normalizeProjectPath, scrubRemoteUrl } from '@aom/shared';
+import {
+  type EventOf,
+  LEGACY_CODE_V6_KEY,
+  normalizeProjectPath,
+  rangeChangeId,
+  scrubRemoteUrl,
+} from '@aom/shared';
 import { exec } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { Projector } from '../eventstore/types.ts';
@@ -508,11 +514,17 @@ export const projectProjectors: Record<string, Projector> = {
   },
   ProjectRepoPrReviewSettingsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectRepoPrReviewSettingsSet'>).payload;
-    await exec(tx, 'UPDATE project_repos SET pr_review_settings=$3::jsonb WHERE id=$2 AND project_id=$1', [
-      p.projectId,
-      p.repoId,
-      p.settings === null ? null : JSON.stringify(p.settings),
-    ]);
+    // the first time the pull request or merge trigger is on, pick-up starts from now: older pull requests are not reviewed
+    const triggers = (p.settings as { triggers?: { pullRequest?: unknown; merge?: unknown } } | null)
+      ?.triggers;
+    const on = triggers?.pullRequest === true || triggers?.merge === true;
+    await exec(
+      tx,
+      `UPDATE project_repos SET pr_review_settings=$3::jsonb,
+              pr_review_since = CASE WHEN $4 THEN COALESCE(pr_review_since, $5) ELSE NULL END
+        WHERE id=$2 AND project_id=$1`,
+      [p.projectId, p.repoId, p.settings === null ? null : JSON.stringify(p.settings), on, e.createdAt],
+    );
   },
   ProjectPrReviewCapSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectPrReviewCapSet'>).payload;
@@ -610,6 +622,30 @@ export const projectProjectors: Record<string, Projector> = {
         e.createdAt,
         p.state,
         p.changedLines ?? null,
+      ],
+    );
+  },
+  PrReviewRangeRecorded: async (tx, e) => {
+    const p = (e.event as EventOf<'PrReviewRangeRecorded'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO pr_reviews (id, project_id, project_repo_id, change_id, url, title, author, head_branch, base_branch,
+                               opened_at, recorded_at, review_state, changed_lines, subject_kind, range_base_sha,
+                               range_head_sha)
+       VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$7,$8,$9,'not_reviewed',NULL,'commit_range',$10,$11)
+       ON CONFLICT (project_repo_id, change_id) DO NOTHING`,
+      [
+        p.prReviewId,
+        p.projectId,
+        p.repoId,
+        rangeChangeId(p.branch, p.headSha),
+        p.url,
+        p.title,
+        p.branch,
+        p.at,
+        e.createdAt,
+        p.baseSha,
+        p.headSha,
       ],
     );
   },

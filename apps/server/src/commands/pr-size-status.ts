@@ -95,9 +95,12 @@ export async function evaluateSizeStatuses(
   }));
   const recorded = new Map(
     (
-      await rows(tx, 'SELECT id, change_id FROM pr_reviews WHERE project_repo_id=$1 AND closed_at IS NULL', [
-        repoId,
-      ])
+      await rows(
+        tx,
+        `SELECT id, change_id FROM pr_reviews
+          WHERE project_repo_id=$1 AND closed_at IS NULL AND subject_kind='pull_request'`,
+        [repoId],
+      )
     ).map((r) => [r.change_id as string, r.id as string]),
   );
   const existing = new Map(

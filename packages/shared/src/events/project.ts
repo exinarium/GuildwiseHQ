@@ -233,6 +233,28 @@ export const projectEvents = [
       changedLines: z.number().int().nonnegative().nullable(),
     }),
   ),
+  /**
+   * A commit range on a branch (a merge, or a range a step or schedule asked for) was recorded as a review subject. It is
+   * reviewed like a pull request and posted as a commit comment on its head.
+   */
+  defineEvent(
+    'PrReviewRangeRecorded',
+    z.object({
+      projectId: Id,
+      repoId: Id,
+      prReviewId: Id,
+      branch: z.string().min(1).max(200),
+      baseSha: z
+        .string()
+        .regex(/^[0-9a-f]{40}$/)
+        .nullable(),
+      headSha: z.string().regex(/^[0-9a-f]{40}$/),
+      mergedPr: z.number().int().positive().nullable(),
+      title: z.string().max(300),
+      url: z.string().max(500),
+      at: IsoDate,
+    }),
+  ),
   /** A recorded pull request is no longer open on the git host. */
   defineEvent('PrReviewClosed', z.object({ projectId: Id, repoId: Id, prReviewId: Id })),
   /** A reviewer run of a recorded pull request was sent to a workstation. */

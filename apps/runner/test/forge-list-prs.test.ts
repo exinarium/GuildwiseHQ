@@ -95,6 +95,36 @@ describe('repo.list_prs answer', () => {
     expect(x.calls.find((c) => c.startsWith('gh pr list'))).toContain(`--limit ${PR_LIST_LIMIT + 1}`);
   });
 
+  it('reads the heads of the branches asked for and the pull request each head merged; an unreadable branch is left out', async () => {
+    const head = 'c'.repeat(40);
+    const x = new FakeExec([
+      [/^gh pr list/, { stdout: '[]' }],
+      [/^gh api repos\/acme\/web\/branches\/main --jq/, { stdout: `${head}\n` }],
+      [/^gh api repos\/acme\/web\/branches\/gone/, { exitCode: 1, stderr: 'HTTP 404' }],
+      [
+        /^gh api repos\/acme\/web\/commits\/c+\/pulls/,
+        {
+          stdout: JSON.stringify([
+            { number: 3, merge_commit_sha: 'd'.repeat(40) },
+            { number: 7, merge_commit_sha: head },
+          ]),
+        },
+      ],
+    ]);
+    const out = await listOpenPrs({
+      payload: { ...payload, branches: ['main', 'gone'] },
+      remoteUrl: 'git@github.com:acme/web.git',
+      forgeEnv: env(x),
+    });
+    expect(RepoListPrsResultSchema.parse(out)).toMatchObject({
+      ok: true,
+      branches: [{ name: 'main', headSha: head, mergedPr: 7 }],
+    });
+    // without branches asked for, nothing extra is read
+    const plain = await listOpenPrs({ payload, remoteUrl: 'git@github.com:acme/web.git', forgeEnv: env(x) });
+    expect(plain.ok && 'branches' in plain).toBe(false);
+  });
+
   it('no clone here is an answer', async () => {
     const out = await listOpenPrs({ payload, remoteUrl: null, forgeEnv: env(new FakeExec()) });
     expect(out).toEqual({ ok: false, reason: 'no_clone' });
