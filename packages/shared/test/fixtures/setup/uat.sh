@@ -131,7 +131,26 @@ trap on_exit EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-if [ "$PREVIOUS" = "$TAG" ] && healthy; then
+svc_running() {
+  local id
+  id="$({ dc --profile '*' ps -q "$1" 2>/dev/null || dc ps -q "$1" 2>/dev/null; } | head -n 1)" || id=
+  [ -n "$id" ] || return 1
+  [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]
+}
+find_missing_companions() {
+  local s
+  missing_cs=()
+  for s in $(dc config --services); do
+    [ "$s" != "$SERVICE" ] || continue
+    svc_running "$s" || missing_cs+=("$s")
+  done
+}
+no_companion_missing() {
+  find_missing_companions
+  [ "${#missing_cs[@]}" -eq 0 ]
+}
+
+if [ "$PREVIOUS" = "$TAG" ] && healthy && no_companion_missing; then
   say "already deployed: $TAG is running and healthy"
   done_line
   exit 0
@@ -181,6 +200,12 @@ fi
 # the end: check, go back if needed, tidy up
 if [ "$DRY_RUN" = 1 ]; then
   would "check $HEALTH_URL answers, and put the previous version back if it does not"
+  find_missing_companions
+  if [ "${#missing_cs[@]}" -gt 0 ]; then
+    for s in "${missing_cs[@]}"; do would "start $s (not running)"; done
+  else
+    would "start no companion (every other service is running or not part of this setup)"
+  fi
   say "dry run finished: nothing was changed"
   exit 0
 fi
@@ -188,6 +213,20 @@ if ! wait_healthy "$HEALTH_TIMEOUT"; then
   say "the site did not become healthy within ${HEALTH_TIMEOUT}s"
   die "the update failed (the previous version is put back when it can be)"
 fi
+# start the companions that are not running (never rebuilt, never recreated), then check that everything runs
+find_missing_companions
+if [ "${#missing_cs[@]}" -gt 0 ]; then
+  if ! dc up -d --no-build --no-deps "${missing_cs[@]}" </dev/null; then
+    die "a companion service did not start (${missing_cs[*]}); see the compose error above"
+  fi
+  for s in "${missing_cs[@]}"; do
+    svc_running "$s" || die "the companion $s is not running after it was started"
+    say "started companion $s"
+  done
+else
+  say "no companion needed starting"
+fi
+svc_running "$SERVICE" || die "$SERVICE is not running after the update"
 FINISHED=1
 
 # remove old copies of the image (never the one that runs or the one before it)

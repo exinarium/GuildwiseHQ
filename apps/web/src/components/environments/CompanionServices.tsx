@@ -1,0 +1,55 @@
+import type { Answers, Stack } from './answers.ts';
+
+/**
+ * This computer: the other services of the compose file that are started when they are not running (a proxy next to
+ * the app). Default: every service that is not under a profile. They are never rebuilt or recreated.
+ */
+export function CompanionServices({
+  answers,
+  set,
+  stack,
+}: {
+  answers: Answers;
+  set: (p: Partial<Answers>) => void;
+  stack: Stack | undefined;
+}) {
+  const others = (stack?.services ?? []).filter((s) => s.name !== answers.appService);
+  const chosen = answers.companions;
+  for (const n of chosen ?? [])
+    if (!others.some((s) => s.name === n)) others.push({ name: n } as (typeof others)[number]);
+  if (others.length === 0) return null;
+  const isOn = (name: string, profiled: boolean) => (chosen ? chosen.includes(name) : !profiled);
+  const toggle = (name: string, on: boolean) => {
+    const now = others
+      .filter((s) => (s.name === name ? on : isOn(s.name, !!s.profiles?.length)))
+      .map((s) => s.name);
+    set({ companions: now });
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="companion-services">
+      <span className="text-sm font-medium text-fg">Other services this computer starts</span>
+      <p className="text-sm text-fg-muted">
+        Started when they are not running, after the app is up (never rebuilt, never restarted). Services that
+        belong to a profile are not started unless you tick them.
+      </p>
+      {others.map((s) => {
+        const profiled = !!s.profiles?.length;
+        return (
+          <label key={s.name} className="flex min-h-11 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={isOn(s.name, profiled)}
+              onChange={(e) => toggle(s.name, e.target.checked)}
+              data-testid={`companion-${s.name}`}
+            />
+            <span>
+              {s.name}
+              {profiled ? ' (under a profile)' : ''}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}

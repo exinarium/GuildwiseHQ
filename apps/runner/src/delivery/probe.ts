@@ -251,6 +251,10 @@ export function parseComposeStructure(path: string, text: string, project?: stri
       )
       .filter((e): e is string => typeof e === 'string' && !!e)
       .slice(0, 10);
+    const profiles = (Array.isArray(s.profiles) ? s.profiles : [])
+      .filter((p): p is string => typeof p === 'string' && !!p)
+      .map((p) => p.slice(0, 200))
+      .slice(0, 20);
     const { environment: _env, ...withoutEnv } = s;
     void _env;
     const database = image ? DB_IMAGES.find(([re]) => re.test(image))?.[1] : undefined;
@@ -264,6 +268,7 @@ export function parseComposeStructure(path: string, text: string, project?: stri
       // only the NAMES of ${VARS}, from the whole service including environment values (the values themselves are dropped)
       vars: [...new Set([...varsIn(withoutEnv), ...varsIn(s.environment)])].slice(0, 40),
       ...(database ? { database } : {}),
+      ...(profiles.length ? { profiles } : {}),
     });
   }
   const vols = d.volumes && typeof d.volumes === 'object' ? Object.keys(d.volumes as object) : [];
