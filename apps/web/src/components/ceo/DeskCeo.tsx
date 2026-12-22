@@ -259,6 +259,7 @@ export function DecidedForYouSection({
                       target={{
                         ...(e.actionId ? { actionId: e.actionId } : {}),
                         involvementDecisionId: e.decisionId,
+                        ...(e.reversible ? {} : { irreversible: true }),
                         label: e.what,
                         ...(e.undoable && !e.undone ? { undoLabel: '' } : {}),
                         ...(e.instead.length ? { instead: e.instead } : {}),

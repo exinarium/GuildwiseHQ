@@ -47,6 +47,10 @@ Everything it decided, recommended or refused is in the **Activity log**, with i
 
 **Correct** is for "you did X, I'd rather Y": from the chat, the Activity log, the desk or the daily report. Your correction is remembered at once, ranks first in every brief, and (where the action can be reversed) offers to **undo** it or **redo** it as you wanted.
 
+## Decided for you {#decided-for-you}
+
+When **Go with your recommendations** is on, the CEO takes the decisions it has a recommendation for instead of waiting for you, and the daily report lists each one under **Decided for you**: what it decided and why. **Show the change** opens what the decision changed (for code, the diff at the decided commit). **Correct this** lets you say what you would have done: the CEO remembers it as an owner rule and follows it next time. Where the decision can be undone you can also **Undo it** or **Do this instead**; a decision that can't be undone is marked so, and the CEO only learns from your correction. Decisions reserved for you, and decisions that can't be undone, are never taken for you.
+
 ## Memory {#memory}
 
 It remembers rules you give it. Tick **Remember this for the CEO** when you answer, or add a rule on the **Memory** tab. Proposed rules wait for your **Keep** or **Drop**. Only the Owner can read the memory.

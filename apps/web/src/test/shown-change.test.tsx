@@ -1,6 +1,13 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ShownChange } from '../pages/CardDetail.tsx';
+
+vi.mock('../api/queries/approval.ts', () => ({
+  useCardDiff: () => ({
+    isLoading: false,
+    data: { body: 'diff --git a/x.ts b/x.ts\n+added line', truncated: false, files: 1 },
+  }),
+}));
 
 const h = (note: string, data: Record<string, unknown>) =>
   ({
@@ -33,6 +40,7 @@ describe('ShownChange', () => {
   it('shows the handoff that carries the sha', () => {
     render(
       <ShownChange
+        cardId="c"
         change="abc123"
         handoffs={[h('first', { sha: 'abc123' }), h('second', {})]}
         transitions={t}
@@ -42,7 +50,10 @@ describe('ShownChange', () => {
     expect(screen.getByTestId('shown-change')).toHaveTextContent('build → review'.replace('build', 'build'));
   });
   it('falls back to the latest handoff for latest', () => {
-    render(<ShownChange change="latest" handoffs={[h('first', {}), h('second', {})]} transitions={t} />);
+    render(
+      <ShownChange cardId="c" change="latest" handoffs={[h('first', {}), h('second', {})]} transitions={t} />,
+    );
     expect(screen.getByTestId('shown-change')).toHaveTextContent('second');
+    expect(screen.getByTestId('shown-change-diff')).toBeInTheDocument();
   });
 });

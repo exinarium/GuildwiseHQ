@@ -804,7 +804,9 @@ const REC_CLASS: Record<string, ActionClass> = {
 };
 const applyRec: ActionDef<z.infer<typeof RecP>> = {
   cls: 'hr.apply_recommendation',
-  undoable: true,
+  // Only a model change returns an inverse; fire, split_role and standing_order cannot be undone.
+  undoable: (_p, pr) =>
+    (pr.data?.rec as { action?: { type?: string } } | undefined)?.action?.type === 'change_model',
   schema: RecP,
   describe: (_p, pr) => `Apply the HR recommendation: ${pr.subjectLabel}`,
   async prepare(env, p) {

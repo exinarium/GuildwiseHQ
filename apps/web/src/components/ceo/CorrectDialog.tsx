@@ -1,3 +1,4 @@
+import { DECIDED_FOR_YOU } from '@aom/shared';
 import { useState } from 'react';
 import { useCorrectCeo } from '../../api/queries/ceo-chat.ts';
 import { Button, Callout, Dialog, ErrorBox, TextArea } from '../ui.tsx';
@@ -14,6 +15,8 @@ export interface CorrectTarget {
   undoLabel?: string | null;
   /** The "Decided for you" entry this corrects: the correction is recorded against it. */
   involvementDecisionId?: string;
+  /** The decision cannot be undone: the dialog says so (GW2-07 4.3). */
+  irreversible?: boolean;
   /** "Do this instead": other answers the decision could have taken. */
   instead?: { label: string; action: string; params: Record<string, unknown> }[];
 }
@@ -86,6 +89,11 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         </div>
       ) : (
         <div className="flex flex-col gap-3">
+          {target.irreversible && (
+            <p className="text-sm text-muted" data-testid="correct-cant-undo">
+              {DECIDED_FOR_YOU.cantUndoLead}
+            </p>
+          )}
           <TextArea
             label="What should I have done?"
             rows={3}
@@ -93,6 +101,12 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
             onChange={(e) => setText(e.target.value)}
             hint="In your own words. The CEO keeps it, and corrections come first in everything it does."
           />
+          {target.involvementDecisionId && text.trim().length >= 3 && (
+            <p className="text-sm text-muted" data-testid="correct-will-remember">
+              {DECIDED_FOR_YOU.willRemember}
+              {text.trim()}
+            </p>
+          )}
           <label className="flex items-center gap-2 text-sm text-fg">
             <input
               type="checkbox"

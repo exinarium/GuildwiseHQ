@@ -117,7 +117,11 @@ const AnswerP = z
 
 const answer: ActionDef<z.infer<typeof AnswerP>> = {
   cls: 'desk.answer_question',
-  undoable: true,
+  // An answer that performs its action (tester loop, needs-split question) returns no inverse: never lifted.
+  undoable: (_p, pr) => {
+    const sub = (pr.data?.item as { subkind?: string } | undefined)?.subkind;
+    return sub !== DESK_SUBKIND.testerLoop && sub !== NEEDS_SPLIT_QUESTION_SUBKIND;
+  },
   schema: AnswerP,
   describe: (p, pr) =>
     `Answer "${pr.subjectLabel}" with ${p.option ? `option ${p.option}` : `"${truncate(p.text ?? '', 80)}"`}`,
@@ -185,6 +189,8 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           ? 'decide'
           : tableMode,
       reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
+      // The card's own owner decides: "go with your recommendations" does not overrule them.
+      ...(foreignOwner ? { ownerKeeps: 'card_owner' } : {}),
       // A loop, a park or a stop-loss is released from what the card shows (its thread, handoffs, usage), not from a cited
       // ledger entry: the CEO acts on it without one (owner decision, 22 Oct).
       needsEvidence: !branchDelegated && !LOOP_RELEASE_SUBKINDS.includes(item.subkind),
