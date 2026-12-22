@@ -1366,15 +1366,11 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     await expect(k.adapter.start(shiftInput(k))).rejects.toThrow(/no API key/);
   });
 
-  it('keeps the role refusals (browser, path-scoped writers, DevOps, CEO); a role without a shell now runs, in an aom-only shell (Q68)', async () => {
+  it('keeps the role refusals (browser, DevOps, CEO); a role without a shell now runs, in an aom-only shell (Q68)', async () => {
     const r = harnessRig();
-    for (const [roleKey, permissions] of [
-      ['tester', { browser: true }],
-      ['writer', { writableGlobs: ['docs/**'] }],
-    ] as const)
-      await expect(
-        r.adapter.start(shiftInput(r, { roleKey, permissions: { ...PERMS, ...permissions } })),
-      ).rejects.toThrow(/codex_role_refused/);
+    await expect(
+      r.adapter.start(shiftInput(r, { roleKey: 'tester', permissions: { ...PERMS, browser: true } })),
+    ).rejects.toThrow(/codex_role_refused/);
     await expect(r.adapter.start(shiftInput(r, { roleKey: 'ceo' }))).rejects.toThrow(/codex_role_refused/);
     expect(r.launches).toHaveLength(0);
     // no shell tool: it runs, and its box's shell runs only aom
@@ -1387,6 +1383,25 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     // a role with a shell keeps a full one
     await drain(await r.adapter.start(shiftInput(r)));
     expect((r.launches[1] as HarnessLaunch).aomOnlyShell).toBeUndefined();
+  });
+
+  it('path-limited edit: a writer runs in the harness box with a write scope; the native profile is refused', async () => {
+    const r = harnessRig();
+    await drain(
+      await r.adapter.start(
+        shiftInput(r, { roleKey: 'writer', permissions: { ...PERMS, writableGlobs: ['docs/**'] } }),
+      ),
+    );
+    const sb = (r.launches.at(-1) as HarnessLaunch).sandbox;
+    expect(sb.writeScope?.dirs).toHaveLength(1);
+    expect(sb.writeScope?.dirs[0]).toMatch(/\/docs$/);
+    const n = rig({ sandbox: 'native' });
+    await expect(
+      n.adapter.start(
+        shiftInput(n, { roleKey: 'writer', permissions: { ...PERMS, writableGlobs: ['docs/**'] } }),
+      ),
+    ).rejects.toThrow(/path-limited edit cannot be enforced on this workstation/);
+    expect(n.fake.calls()).toHaveLength(0);
   });
 
   it('Q68: Codex in its own (native) sandbox still refuses a role without a shell', async () => {

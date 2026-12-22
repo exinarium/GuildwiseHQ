@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { gitAdminDirOf } from '../adapters/codex.ts';
 import { scanMasksFor } from '../adapters/read-only-dirs.ts';
 import { protectedGitPaths, refFence } from '../git/harden.ts';
+import type { WriteScope } from './write-scope.ts';
 
 /**
  * An OS sandbox for a whole agent CLI (Gemini CLI, opencode): bubblewrap around the CLI process itself, so the CLI, its tools and
@@ -75,6 +76,11 @@ export interface HarnessSandboxInput {
   fdBinds?: Array<{ fdIndex: number; real: string; writable: boolean }>;
   /** gate-fixes-2 Rework 1 (S7 for S13): paths inside writable fd-bound folders bound read-only after them (the ref fence). */
   fdFence?: string[];
+  /**
+   * Path-limited edit (`write-scope.ts`): the working folder is bound read-only whatever `readOnlyCwd` says, and only these
+   * folders and existing files inside it are bound writable after it. Absent: the working folder as `readOnlyCwd` says.
+   */
+  writeScope?: WriteScope;
 }
 
 /** System folders every program needs. Links (merged /usr) are recreated as links, real folders are bound read-only. */
@@ -211,7 +217,10 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
   const bind = (p: string, writable: boolean): void => {
     if (exists(p)) mounts.push({ kind: writable ? 'bind' : 'ro-bind', src: p, dest: p });
   };
-  bind(i.cwd, !i.readOnlyCwd);
+  const scope = i.writeScope;
+  bind(i.cwd, !i.readOnlyCwd && !scope);
+  // path-limited edit: only the allowed folders and files are writable (longer paths, so bound after the working folder)
+  if (scope) for (const p of [...scope.dirs, ...scope.files]) if (inside(i.cwd, p) && p !== i.cwd) bind(p, true);
   for (const p of [i.home, i.tmp]) bind(p, true);
   // the scratch folder is writable unless it IS the (read-only) working folder
   if (!(i.readOnlyCwd && (inside(i.scratch, i.cwd) || inside(i.cwd, i.scratch)))) bind(i.scratch, true);
@@ -236,7 +245,7 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
   const admin = gitAdminDirOf(i.cwd);
   for (const common of i.gitDirs) {
     bind(common, false);
-    if (i.mayCommit && !i.readOnlyCwd && admin) {
+    if (i.mayCommit && (!i.readOnlyCwd || scope) && admin) {
       for (const p of [admin, `${common}/objects`, `${common}/refs`, `${common}/logs`]) bind(p, true);
     }
   }

@@ -1,14 +1,22 @@
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type AgentPermissions, OPENCODE_RUNTIME, type ReportedModel, runtimeRoleProblem } from '@aom/shared';
+import {
+  type AgentPermissions,
+  isPathLimitedEdit,
+  OPENCODE_RUNTIME,
+  type ReportedModel,
+  runtimeRoleProblem,
+} from '@aom/shared';
 import { execa } from 'execa';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { OpencodeRuntimeConfig } from '../config.ts';
 import type { ProviderConfig, ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
+import { harnessWriteScope } from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
 import {
@@ -438,6 +446,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      /** Path-limited edit: the only writable paths of the working folder. */
+      writeScope?: WriteScope;
     },
   ): Promise<RuntimeSession> {
     const sb = this.sandboxProblem();
@@ -492,6 +502,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       mayCommit: boolean;
       perms: AgentPermissions;
       roleKey: string;
+      /** Path-limited edit: the only writable paths of the working folder. */
+      writeScope?: WriteScope;
     },
     used: ProviderConfig,
     all: ProviderConfig[],
@@ -555,6 +567,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       sandbox: {
         cwd: input.cwd,
         readOnlyCwd: opts.readOnlyCwd,
+        ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
         home: input.sandbox.home,
         scratch: input.sandbox.scratch,
         tmp: input.sandbox.tmp,
@@ -625,6 +638,15 @@ export class OpencodeAdapter implements RuntimeAdapter {
       throw new Error('runtime_role_refused: DevOps and CEO shifts run on Claude Code');
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
+    // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
+    const writeScope = harnessWriteScope({
+      pathLimited: edit && isPathLimitedEdit(input.agent),
+      runtime: 'opencode',
+      platform: this.host.platform ?? process.platform,
+      probe: () => this.sandboxProblem(),
+      cwd: input.cwd,
+      globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
+    });
     return this.run(input, {
       prompt: input.prompt,
       chat: false,
@@ -632,6 +654,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       mayCommit: edit && perms.mayCommit,
       perms,
       roleKey: input.agent.roleKey,
+      ...(writeScope ? { writeScope } : {}),
     });
   }
 
