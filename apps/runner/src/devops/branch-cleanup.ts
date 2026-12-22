@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { type HygieneRepoResult, type HygieneRepoSpec, isSafeGitRef } from '@aom/shared';
+import { withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { git, hasCommit, revParse } from '../git/git.ts';
 import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
@@ -239,7 +240,10 @@ export async function cleanFinishedCards(
       if (wt && real(wt) !== real(repoPath)) {
         if (busy.has(real(wt))) continue;
         input.log(`git -C ${repoPath} worktree remove -- ${wt}`);
-        const rm = await git(repoPath, ['worktree', 'remove', '--', wt]);
+        // held while it goes: the DevOps card fence takes this removal for the runner's own work
+        const rm = await withWorktreeHeld(wt, 'remove-tidy', () =>
+          git(repoPath, ['worktree', 'remove', '--', wt]),
+        );
         if (rm.exitCode !== 0) {
           notes.push(`${b} kept: its worktree has changes or is in use`);
           continue;
