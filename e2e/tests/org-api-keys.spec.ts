@@ -69,12 +69,18 @@ test('the key adds a backlog item as its own operator, is refused outside its sc
   expect(me.status(), await me.text()).toBe(200);
   expect((await me.json()).operator.name).toBe('api-key:e2e-writer');
 
-  const add = await api.post(`/api/v1/projects/${projectId}/backlog`, { data: { title: 'From the key' } });
+  const add = await api.post(`/api/v1/projects/${projectId}/backlog`, {
+    data: { title: 'From the key' },
+    headers: { 'Idempotency-Key': 'org-api-keys-backlog-1' },
+  });
   expect(add.status(), await add.text()).toBeLessThan(300);
 
   await signIn(page);
   // a scope the key lacks: 403 naming it
-  const noScope = await api.post('/api/v1/cards/APK-1/comments', { data: { body: 'hello' } });
+  const noScope = await api.post('/api/v1/cards/APK-1/comments', {
+    data: { body: 'hello' },
+    headers: { 'Idempotency-Key': 'org-api-keys-comment-1' },
+  });
   expect(noScope.status()).toBe(403);
   expect(await noScope.text()).toContain('cards:comment');
 
