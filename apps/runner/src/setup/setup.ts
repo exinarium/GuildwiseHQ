@@ -23,7 +23,9 @@ import {
 import { policyPath, readPolicy, writePolicy } from './policy-file.ts';
 import type { Prompter } from './prompt.ts';
 import { runScreen } from './screen.ts';
-import { askSafetyLevel, askTrustProfile, codeFoldersOf } from './trust.ts';
+import { INVOLVEMENT_WORDS } from '@aom/shared';
+import { saveInvolvementAnswer } from './involvement-choice.ts';
+import { askInvolvementLevel, askSafetyLevel, askTrustProfile, codeFoldersOf } from './trust.ts';
 import { clonesDir, ensureClonesDir, gitVersionAtLeast, MIN_FETCH_GIT } from './workspace.ts';
 
 /**
@@ -267,6 +269,19 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     say(
       `${level === 'balanced' ? 'Balanced' : 'Strict'}: see the 12 settings behind this choice: ${localCli({ username: deps.username, home: deps.home })} setup`,
     );
+    // GW2-07 1.1: right after the safety choice, once per organization nobody has answered for; the runner sends it
+    for (const o of readAllOffers(dirs).orgs) {
+      if (!o.involvement?.ask) continue;
+      const lvl = await askInvolvementLevel(deps.prompter, say, o.orgName);
+      try {
+        saveInvolvementAnswer(dirs, dirname(policyFile), { orgId: o.orgId, level: lvl });
+        say(
+          `Involvement: ${INVOLVEMENT_WORDS.levels[lvl].title} for ${o.orgName}. Change what comes to you in Settings > Ada.`,
+        );
+      } catch {
+        say('Involvement: not saved here. You can choose it in Settings > Ada.');
+      }
+    }
   } else if (p) {
     const code = codeFolders();
     choices = await askTrustProfile({ ...choices, codeFolders: code.folders }, p, say, code.notes);

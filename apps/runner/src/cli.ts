@@ -126,6 +126,7 @@ import {
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import { type ConnectTarget, runTerminalLogin } from './setup/connect-terminal.ts';
 import { writeOffers } from './setup/offers.ts';
+import { involvementService } from './setup/involvement-service.ts';
 import { safetyService } from './setup/safety-service.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
@@ -549,6 +550,14 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           policyFile: policyStore.file,
           platform: platform(),
         }),
+        log: (l) => log.info(l),
+      }),
+      ...involvementService({
+        pairingDirs: () => pairingDirsOf(paths.root),
+        policyDir: () => policyDir(),
+        nudge: () => {
+          for (const r of hostRef?.running.values() ?? []) r.runner.sendInvolvementChoice();
+        },
         log: (l) => log.info(l),
       }),
       log: (l) => log.info(l),
