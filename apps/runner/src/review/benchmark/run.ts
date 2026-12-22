@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { PR_REVIEW_TIMEOUT_MS, PrReviewRunPayloadSchema, type PrReviewRunResult } from '@aom/shared';
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
-import type { ForgeEnv } from '../../forge/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { PrReviewCommands } from '../pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
@@ -136,7 +135,7 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
     paths: opts.paths,
     adapters: new Map([...tees].map(([id, t]) => [id, t.adapter])),
     tokens: new MemoryReviewerTokenStore(),
-    forgeEnv: {} as ForgeEnv,
+    forgeEnv: null,
     findRepo: async (n) => {
       const s = bySlug.get(n);
       return s ? { localPath: s.clone, remoteUrl: `https://${n}.git` } : undefined;
