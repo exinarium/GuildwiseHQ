@@ -334,6 +334,12 @@ A signed runner release carries a signature (minisign) over its manifest, and th
 - **Start-up refusal**: when the server says signed runners are required, or when setup asks for it, the runner refuses to start (exit code 78, shown on the workstation page) if its user is root-equivalent (root, passwordless sudo, the docker group, the socket of another Docker daemon it can write) or its files are writable by others. Its own rootless Docker never counts, and a shared rootless daemon you accepted at install only shows a warning. Fix it and start again; see [Troubleshooting](/help/troubleshooting#exit-78). With the setting off, a self-updated runner only warns.
 - To sign a release for one deploy environment, see [Signing the runner per environment](/help/phases#runner-signing).
 
+## Run every agent on one backend {#model-override}
+
+Under **Workstations → Model providers**, the workstation's owner can turn on **Run every agent on this workstation on one backend and model** and pick a backend that is set up there (a gateway, Bedrock or Vertex AI) and a model. While it is on, every shift on that workstation runs on that backend and model, including the CEO's and the DevOps engineer's. The workstation card and each of its agents show a **Workstation override** badge. A card raised to another model still runs on that model when this workstation can run it (for example Opus with a working Claude sign-in); otherwise the switch wins, so a team with no Claude account never asks for a Claude sign-in. Each agent's own model is never changed: **Turn off** gives every agent its own model back on its next shift.
+
+**A team with no Claude account.** Add a gateway under **Model providers** (for a model server on this computer, such as llama-server, Ollama, vLLM or LM Studio: the base URL without `/v1`, for example `http://localhost:8080`, and no token), wait for the workstation to report it, then turn the switch on for it. While the switch is on, the "sign in to Claude" notice is not raised for that workstation.
+
 ## Unpairing {#unpairing}
 
 If a workstation goes away (you sold the computer, decommissioned a server), go to **Workstations** and click **Unpair** on its card, then confirm.

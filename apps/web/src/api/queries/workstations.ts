@@ -17,6 +17,7 @@ import {
   RetirePreviewSchema,
   type RetireWorkstationRequest,
   RetireWorkstationResponseSchema,
+  type SetModelOverrideRequest,
   type SetShiftLimitRequest,
   type SetWorkstationServingResponse,
   SetWorkstationServingResponseSchema,
@@ -187,6 +188,18 @@ export function useSetShiftLimit(id: string) {
   return useMutation({
     mutationFn: (limit: SetShiftLimitRequest['limit']) => put(`/workstations/${id}/shift-limit`, { limit }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
+  });
+}
+
+/** Run every agent of the workstation on one backend and model, or turn that off (null). Agents are never changed. */
+export function useSetModelOverride(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SetModelOverrideRequest) => put(`/workstations/${id}/model-override`, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workstations'] });
+      qc.invalidateQueries({ queryKey: ['agents'] });
+    },
   });
 }
 

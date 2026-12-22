@@ -1,4 +1,4 @@
-import type { WorkstationDto } from '@aom/shared';
+import { overrideLabel, type WorkstationDto } from '@aom/shared';
 import { ChevronRight, Server, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -61,6 +61,7 @@ import { unavailableRuntimes, unsandboxedConsequence, unsandboxedRuntimes } from
 import { copyText } from '../lib/secure.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { offlineNotice } from '../lib/workstations.ts';
+import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 
 /** Which workstation rows the user has expanded, remembered per user in this browser (never required: storage may be blocked). */
 function useOpenRows(userId: string | undefined): [Set<string>, (id: string, open: boolean) => void] {
@@ -418,6 +419,7 @@ export function WorkstationCard({
                 Approvals
               </ButtonLink>
             )}
+            {w.modelOverride && <ModelOverrideBadge label={overrideLabel(w.modelOverride)} />}
             {!admin && (w.heldCount ?? 0) > 0 && (
               <Link
                 to={`/workstations/${w.id}/approvals`}
