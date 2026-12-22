@@ -25,6 +25,7 @@ import {
   updateWebhook,
   type WebhookOwner,
 } from '../public-api/events/webhooks.ts';
+import { registerWrite } from './public-api-write.ts';
 import { typed } from './util.ts';
 
 const IdParams = z.object({ id: z.uuid() });
@@ -149,39 +150,9 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
     const key = await auth(req, reply, 'webhooks.list', 'read');
     return { data: await listWebhooks(ctx, owner(key)), nextCursor: null };
   });
-  app.post('/api/v1/webhooks', { schema: { body: CreateWebhookRequestSchema } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.create', 'write');
-    const out = await createWebhook(ctx, owner(key), key.keyId, req.body, key.operatorUserId);
-    void reply.header('cache-control', 'no-store');
-    reply.code(201);
-    return { ...out.webhook, secret: out.secret };
-  });
   app.get('/api/v1/webhooks/:id', { schema: { params: IdParams } }, async (req, reply) => {
     const key = await auth(req, reply, 'webhooks.get', 'read');
     return getWebhook(ctx, owner(key), req.params.id);
-  });
-  app.patch(
-    '/api/v1/webhooks/:id',
-    { schema: { params: IdParams, body: UpdateWebhookRequestSchema } },
-    async (req, reply) => {
-      const key = await auth(req, reply, 'webhooks.update', 'write');
-      return updateWebhook(ctx, owner(key), req.params.id, req.body);
-    },
-  );
-  app.delete('/api/v1/webhooks/:id', { schema: { params: IdParams } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.delete', 'write');
-    await deleteWebhook(ctx, owner(key), req.params.id);
-    reply.code(204);
-  });
-  app.post('/api/v1/webhooks/:id/rotate-secret', { schema: { params: IdParams } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.rotate', 'write');
-    const out = await rotateWebhookSecret(ctx, owner(key), req.params.id);
-    void reply.header('cache-control', 'no-store');
-    return { secret: out.secret, previousSecretValidUntil: out.webhook.previousSecretValidUntil };
-  });
-  app.post('/api/v1/webhooks/:id/ping', { schema: { params: IdParams } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.ping', 'write');
-    return { delivery: await pingWebhook(ctx, owner(key), req.params.id) };
   });
   app.get(
     '/api/v1/webhooks/:id/deliveries',
@@ -191,13 +162,79 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
       return listDeliveries(ctx, owner(key), req.params.id, req.query);
     },
   );
-  app.post(
-    '/api/v1/webhooks/:id/deliveries/:deliveryId/redeliver',
-    { schema: { params: DeliveryParams } },
-    async (req, reply) => {
-      const key = await auth(req, reply, 'webhooks.deliveries.redeliver', 'write');
-      return { delivery: await redeliver(ctx, owner(key), req.params.id, req.params.deliveryId) };
+  registerWebhookWrites(ctx, fastify);
+}
+
+function registerWebhookWrites(ctx: Ctx, fastify: FastifyInstance): void {
+  const owner = (k: OrgKeyAuth): WebhookOwner => ({ kind: 'key', keyId: k.keyId, orgId: k.orgId });
+  registerWrite(
+    fastify,
+    ctx,
+    'webhooks.create',
+    async ({ req, key }) => {
+      const out = await createWebhook(
+        ctx,
+        owner(key),
+        key.keyId,
+        CreateWebhookRequestSchema.parse(req.body),
+        key.operatorUserId,
+      );
+      return { status: 201, body: { ...out.webhook, secret: out.secret } };
     },
+    { schema: { body: CreateWebhookRequestSchema } },
+  );
+  registerWrite(
+    fastify,
+    ctx,
+    'webhooks.update',
+    async ({ req, key }) => ({
+      body: await updateWebhook(
+        ctx,
+        owner(key),
+        IdParams.parse(req.params).id,
+        UpdateWebhookRequestSchema.parse(req.body),
+      ),
+    }),
+    { schema: { params: IdParams, body: UpdateWebhookRequestSchema } },
+  );
+  registerWrite(
+    fastify,
+    ctx,
+    'webhooks.delete',
+    async ({ req, key }) => {
+      await deleteWebhook(ctx, owner(key), IdParams.parse(req.params).id);
+      return { status: 204, body: undefined };
+    },
+    { schema: { params: IdParams } },
+  );
+  registerWrite(
+    fastify,
+    ctx,
+    'webhooks.rotate',
+    async ({ req, key }) => {
+      const out = await rotateWebhookSecret(ctx, owner(key), IdParams.parse(req.params).id);
+      return { body: { secret: out.secret, previousSecretValidUntil: out.webhook.previousSecretValidUntil } };
+    },
+    { schema: { params: IdParams } },
+  );
+  registerWrite(
+    fastify,
+    ctx,
+    'webhooks.ping',
+    async ({ req, key }) => ({
+      body: { delivery: await pingWebhook(ctx, owner(key), IdParams.parse(req.params).id) },
+    }),
+    { schema: { params: IdParams } },
+  );
+  registerWrite(
+    fastify,
+    ctx,
+    'webhooks.deliveries.redeliver',
+    async ({ req, key }) => {
+      const p = DeliveryParams.parse(req.params);
+      return { body: { delivery: await redeliver(ctx, owner(key), p.id, p.deliveryId) } };
+    },
+    { schema: { params: DeliveryParams } },
   );
 }
 

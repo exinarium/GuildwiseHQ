@@ -35,8 +35,12 @@ async function mkKey(scopes: string[], projectIds = [w.projectId]): Promise<stri
   expect(r.status).toBe(201);
   return r.body.secret as string;
 }
+let idem = 0;
 const api = (s: string, m: string, u: string, body?: unknown) =>
-  w.t.req(m, u, { headers: hdr(s), ...(body !== undefined ? { body } : {}) });
+  w.t.req(m, u, {
+    headers: { ...hdr(s), ...(m === 'GET' ? {} : { 'idempotency-key': `t-${++idem}` }) },
+    ...(body !== undefined ? { body } : {}),
+  });
 
 beforeAll(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
