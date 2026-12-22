@@ -122,7 +122,8 @@ export async function devopsResultDetail(
     `SELECT data FROM thread_messages WHERE thread_id=$1 AND kind='handoff' ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
     [req.thread_id],
   );
-  const commands = Array.isArray(msg?.data?.commands) ? (msg?.data?.commands as unknown[]).map(String) : [];
+  const found: unknown = msg?.data?.commands;
+  const commands = Array.isArray(found) ? found.map(String) : [];
   const cancelled = type === 'DevOpsRequestCancelled';
   return {
     status: cancelled ? 'cancelled' : (p.status ?? 'done'),

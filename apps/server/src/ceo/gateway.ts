@@ -506,6 +506,7 @@ async function devopsStatus(ctx: Ctx, orgId: string, requestId: string): Promise
     `SELECT data FROM thread_messages WHERE thread_id=$1 AND kind='handoff' ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
     [r.thread_id],
   );
+  const handed: unknown = handoff?.data?.commands;
   const cancel =
     r.status === 'cancelled'
       ? await one(
@@ -519,9 +520,7 @@ async function devopsStatus(ctx: Ctx, orgId: string, requestId: string): Promise
     status: r.status,
     done: r.status === 'done' || r.status === 'failed' || r.status === 'cancelled',
     summary: r.result_summary ?? null,
-    commands: Array.isArray(handoff?.data?.commands)
-      ? (handoff?.data?.commands as unknown[]).map(String)
-      : [],
+    commands: Array.isArray(handed) ? handed.map(String) : [],
     ...(cancel ? { reason: String(cancel.body).slice(0, 500) } : {}),
     progress: lines
       .reverse()
