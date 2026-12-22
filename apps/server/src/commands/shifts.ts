@@ -79,6 +79,7 @@ import {
   designHandoffRoute,
   workflowHasDesignReview,
 } from './design-approval.ts';
+import { involvementLevelOf } from '../ceo/involvement.ts';
 import { decideDesignGate, designGateMessage } from './design-gate.ts';
 import {
   checkedProposal,
@@ -737,6 +738,7 @@ export async function applyShiftReport(
           startSha: shaOrNull(shift.start_sha),
           headSha: shaOrNull(msg.headSha),
           mk,
+          level: await involvementLevelOf(tx, card.org_id),
         });
         if (!applied.ok) return { accepted: false, error: applied.error };
         resolved = { ...resolved, toStage: applied.toStage };

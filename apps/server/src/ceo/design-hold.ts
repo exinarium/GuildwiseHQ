@@ -1,6 +1,7 @@
-import { designGateMustStayWithAda } from '@aom/shared';
+import { designGateMustStayWithAda, streamId } from '@aom/shared';
+import { agentActor, projectScope } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
-import { type Queryable, rows } from '../db/sql.ts';
+import { one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { involvementLevelOf } from './involvement.ts';
 import { releaseHeldEvents } from './signals.ts';
@@ -24,6 +25,27 @@ export async function escalateDesignToOwner(
       agentId,
       role: 'ceo',
     });
+    const card = await one(tx, 'SELECT id, org_id, project_id FROM cards WHERE id=$1', [cardId]);
+    if (card)
+      events.push({
+        streamId: streamId.card(cardId),
+        event: {
+          type: 'DesignApprovalEscalated',
+          payload: {
+            cardId,
+            from: 'ada',
+            to: 'owner',
+            reason: 'ada_escalated',
+            byAgentId: agentId,
+            note: note.slice(0, 4000),
+            reasons: [],
+            newEpisode: false,
+            designerAgentIds: [],
+          },
+        },
+        actor: agentActor(agentId),
+        scope: projectScope(card.org_id, card.project_id),
+      });
     await ctx.store.append(events, { tx });
     return events.length;
   });

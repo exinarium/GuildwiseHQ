@@ -5,6 +5,7 @@ import {
   ApproveStepParamsSchema,
   adaDesignEscalationRefusal,
   type CeoActionName,
+  designGateMustStayWithAda,
   DESIGN_GATE_STAGE,
   type InvolvementKind,
   involvementOf,
@@ -79,6 +80,9 @@ const approveStep: ActionDef<ApproveStepParams> = {
       // 'recommend' when the owner keeps this kind: the engine puts the call on the Desk instead of deciding.
       deskMode: route === 'ada' ? 'decide' : 'recommend',
       reservedKey: null,
+      ...(design && designGateMustStayWithAda({ level: involvementOf(stored).level, designGate: true })
+        ? { noRecommendation: 'at hands-off you decide designs: approve or send back' }
+        : {}),
       data: { cardRef: card.ref },
       involvement: {
         matter,

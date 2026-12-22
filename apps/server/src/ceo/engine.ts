@@ -24,6 +24,7 @@ import { withActingAgent } from '../eventstore/acting.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { ceoBy } from './actions.ts';
 import { ceoDecisionItemEvents, REVIEWED_CLASSES } from './decisions.ts';
+import { designHoldsKeptForAda } from './design-hold.ts';
 import { ACTIONS } from './registry.ts';
 import type { CeoState } from './state.ts';
 import type { ActionDef, ActionEnv, Executed, Prepared } from './types.ts';
@@ -557,6 +558,19 @@ export async function runAction(
       };
     }
 
+    // A design approval at hands-off is Ada's decision: it never becomes a recommendation on the owner's Desk.
+    if (verdict.verdict === 'recommend' && prepared.noRecommendation) {
+      await ctx.store.append([
+        auditEvent(env, origin, eff, call, prepared, 'refused', verdict, key),
+      ]);
+      return {
+        status: 'refused',
+        mode: 'refused',
+        actionId: env.actionId,
+        message: `Refused: ${prepared.noRecommendation}.`,
+      };
+    }
+
     if (verdict.verdict === 'recommend' && def.recommend) {
       const own = await def.recommend(env, params, prepared, verdict);
       await ctx.store.append([
@@ -654,6 +668,12 @@ export async function recommendOnItem(
   ]);
   if (!item) return { status: 'refused', message: 'that desk item does not exist' };
   if (item.status !== 'open') return { status: 'refused', message: `this item is already ${item.status}` };
+  // A recommendation passes a held item to the owner: a design approval held for Ada at hands-off is hers to decide.
+  if ((await designHoldsKeptForAda(ctx.pool, [item.id as string])).size > 0)
+    return {
+      status: 'refused',
+      message: 'at hands-off you decide designs: approve or send back with approve-step',
+    };
   const choiceIds = (RECOMMENDABLE_CHOICES[item.subkind ?? ''] ?? []).map((c) => c.id as string);
   if (
     rpc.option &&
