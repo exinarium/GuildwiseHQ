@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { designHoldsKeptForAda, escalateDesignToOwner } from '../src/ceo/design-hold.ts';
 import { sweep } from '../src/ceo/signals.ts';
 import { SYSTEM_ACTOR } from '../src/commands/common.ts';
-import { appoint, ceo, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
+import { act, appoint, ceo, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -149,6 +149,18 @@ describe('a design approval held for Ada', () => {
       confidence: 0.6,
       evidence: [],
     });
+    expect(resp.ok, JSON.stringify(resp)).toBe(true);
+    expect(resp.result).toMatchObject({ status: 'refused', message: expect.stringContaining('hands-off') });
+    expect(await row(id)).toMatchObject({ triage: 'pending', held_for: 'approval_step' });
+  });
+
+  it("Hands-off: Ada's triage annotate on the held design approval is refused and it stays pending", async () => {
+    await keepOnline(w);
+    await set(involvementPreset('hands_off'));
+    const id = await askDesignGate();
+    await wakeNow(w);
+    const { shiftId } = await startCeoShift(w, runner);
+    const resp = await act(runner, shiftId, 'triage', { item: id, do: 'annotate', note: 'looks fine' });
     expect(resp.ok, JSON.stringify(resp)).toBe(true);
     expect(resp.result).toMatchObject({ status: 'refused', message: expect.stringContaining('hands-off') });
     expect(await row(id)).toMatchObject({ triage: 'pending', held_for: 'approval_step' });
