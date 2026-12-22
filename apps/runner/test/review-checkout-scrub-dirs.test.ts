@@ -1,0 +1,52 @@
+import { lstatSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ReviewerRunSpec } from '@aom/shared';
+import { describe, expect, it } from 'vitest';
+import { setMergeRepoRoot } from '../src/git/merge-repo.ts';
+import { createReviewCheckout, removeReviewCheckout } from '../src/review/review-checkout.ts';
+import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
+
+cleanupTmp();
+
+const root = process.getuid?.() === 0;
+
+describe('the PR review checkout has the sandbox scrub mount points before it becomes read-only', () => {
+  it.skipIf(root)(
+    'node_modules/.bin and .claude/... exist, git status is clean and a write fails (skipped as root: root ignores the write bit)',
+    async () => {
+      setMergeRepoRoot(mkdtempSync(join(tmp(), 'mroot-')));
+      const repo = makeRepo();
+      const c = repo.clone;
+      writeFileSync(join(c, 'lib.txt'), 'base\n');
+      sh(c, 'git', ['add', '-A']);
+      sh(c, 'git', ['commit', '-m', 'lib']);
+      sh(c, 'git', ['push', 'origin', 'main']);
+      const baseSha = sh(c, 'git', ['rev-parse', 'HEAD']);
+      writeFileSync(join(c, 'lib.txt'), 'base\nPR change\n');
+      sh(c, 'git', ['commit', '-am', 'pr']);
+      const headSha = sh(c, 'git', ['rev-parse', 'HEAD']);
+      sh(c, 'git', ['push', 'origin', `${headSha}:refs/pull/7/head`]);
+
+      const runDir = join(tmp(), 'run');
+      const spec = { runId: 'r1', prNumber: 7, baseRef: 'main', baseSha, headSha } as unknown as ReviewerRunSpec;
+      const co = await createReviewCheckout({ repoPath: c, runDir, spec });
+      try {
+        for (const n of [join('node_modules', '.bin'), join('.claude', 'commands'), join('.claude', 'agents')]) {
+          const st = lstatSync(join(co.path, n));
+          expect(st.isDirectory(), n).toBe(true);
+          expect(st.mode & 0o222, n).toBe(0);
+          expect(readdirSync(join(co.path, n)), n).toEqual([]);
+        }
+        // the new folders are empty, so git never lists them (the older placeholder FILES are listed, as before)
+        const status = sh(co.path, 'git', ['status', '--porcelain', '--untracked-files=all']);
+        expect(status).not.toMatch(/node_modules|\.claude/);
+        expect(status).not.toMatch(/^ ?[MDA]/m);
+        expect(() => writeFileSync(join(co.path, 'x'), 'x')).toThrow(/EACCES/);
+        expect(() => writeFileSync(join(co.path, 'node_modules', 'x'), 'x')).toThrow(/EACCES/);
+        expect(sh(co.path, 'git', ['log', '-1', '--format=%s'])).toBe('pr');
+      } finally {
+        await removeReviewCheckout(runDir);
+      }
+    },
+  );
+});

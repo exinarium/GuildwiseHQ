@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -6,6 +14,7 @@ import {
   SANDBOX_PROTECTED_DIRS,
   SANDBOX_PROTECTED_FILES,
   SANDBOX_PROTECTED_GIT_FILES,
+  SCRUB_STUB_DIRS,
 } from '../src/adapters/sandbox-placeholders.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -62,5 +71,43 @@ describe('sandbox placeholders for a read-only worktree (hotfix #72)', () => {
     const drop2 = createSandboxPlaceholders(linked);
     expect(readFileSync(join(linked, '.git'), 'utf8')).toContain('gitdir:');
     drop2();
+  });
+
+  it('makes the scrub folders (node_modules/.bin, .claude/...) as mount points and removes them deepest first', () => {
+    const cwd = tmp();
+    const drop = createSandboxPlaceholders(cwd);
+    for (const n of SCRUB_STUB_DIRS) expect(existsSync(join(cwd, n)), n).toBe(true);
+    drop();
+    for (const n of ['node_modules', '.claude']) expect(existsSync(join(cwd, n)), n).toBe(false);
+  });
+
+  it('keeps an existing node_modules with content: only .bin is made and removed', () => {
+    const cwd = tmp();
+    mkdirSync(join(cwd, 'node_modules', 'left-pad'), { recursive: true });
+    const drop = createSandboxPlaceholders(cwd);
+    expect(existsSync(join(cwd, 'node_modules', '.bin'))).toBe(true);
+    drop();
+    expect(existsSync(join(cwd, 'node_modules', '.bin'))).toBe(false);
+    expect(existsSync(join(cwd, 'node_modules', 'left-pad'))).toBe(true);
+  });
+
+  it('never creates a scrub folder through a symbolic link', () => {
+    const cwd = tmp();
+    mkdirSync(join(cwd, 'real'));
+    symlinkSync(join(cwd, 'real'), join(cwd, 'node_modules'));
+    const drop = createSandboxPlaceholders(cwd);
+    expect(existsSync(join(cwd, 'real', '.bin'))).toBe(false);
+    expect(lstatSync(join(cwd, 'node_modules')).isSymbolicLink()).toBe(true);
+    drop();
+    expect(lstatSync(join(cwd, 'node_modules')).isSymbolicLink()).toBe(true);
+  });
+
+  it('does not remove a scrub folder the shift filled', () => {
+    const cwd = tmp();
+    const drop = createSandboxPlaceholders(cwd);
+    writeFileSync(join(cwd, '.claude', 'notes.md'), 'kept');
+    drop();
+    expect(existsSync(join(cwd, '.claude', 'notes.md'))).toBe(true);
+    expect(existsSync(join(cwd, '.claude', 'agents'))).toBe(false);
   });
 });

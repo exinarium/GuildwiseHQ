@@ -9,6 +9,7 @@ import { addInstallRedirect } from '../src/adapters/claude-code.ts';
 import { buildMentionWorkSettings, buildShiftSettings, gitDirsOf } from '../src/adapters/claude-policy.ts';
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { setTreeWritable } from '../src/review/review-checkout.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
 import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
@@ -63,6 +64,8 @@ async function runBashAs(
     before?: (root: string) => void;
     /** gate-fixes-1: a working @mention's settings (builder permissions, `buildMentionWorkSettings`) instead of a role's. */
     mention?: boolean;
+    /** A PR review checkout: the tree loses its write bit on disk after the placeholders are made (createReviewCheckout). */
+    readOnlyOnDisk?: boolean;
   } = {},
 ): Promise<{ output: string; stderr: string; settings: any; cwd: string }> {
   // Under the user's home, like the real data dir: the failure does not show with a root under /tmp.
@@ -115,6 +118,7 @@ async function runBashAs(
   // what the adapter does before a read-only shift (AOM_REAL_NOFIX=1 shows the failure without it)
   const cleanup =
     roleKey !== 'builder' && !process.env.AOM_REAL_NOFIX ? createSandboxPlaceholders(cwd) : () => {};
+  if (opts.readOnlyOnDisk) setTreeWritable(cwd, false);
   const build = opts.mention
     ? (
         pp: typeof p,
@@ -194,6 +198,7 @@ async function runBashAs(
   const timer = setTimeout(() => child.kill('SIGKILL'), 90_000);
   await new Promise((r) => child.on('close', r));
   clearTimeout(timer);
+  if (opts.readOnlyOnDisk) setTreeWritable(cwd, true);
   cleanup();
   return { output: api.results.join('\n'), stderr: stderr + stdout.slice(-1500), settings, cwd };
 }
@@ -311,6 +316,21 @@ describe.skipIf(!enabled)(
       expect(r.output, r.stderr).toContain('init');
       for (const n of ['scripts', 'package.json', '.env', join('.git', 'config.lock')])
         expect(existsSync(join(r.cwd, n)), n).toBe(false);
+    }, 120_000);
+
+    it('reviewer with the scrub on in a checkout that is read-only on disk (PR review): git log -1 works', async () => {
+      // the 2026-12-20 benchmark: `bwrap: Can't mkdir <checkout>/node_modules: Read-only file system` on every Bash call
+      const r = await runBashAs('reviewer', 'git log -1 --format=PROBE-%s; touch NEWFILE 2>&1 | head -1', {
+        scrub: true,
+        readOnlyOnDisk: true,
+      });
+      expect(r.output, r.stderr).not.toContain("Can't mkdir");
+      expect(r.output, r.stderr).not.toContain("Can't create file");
+      expect(r.output, r.stderr).toContain('PROBE-init');
+      expect(r.output, r.stderr).toMatch(/NEWFILE.*(Read-only file system|Permission denied)/);
+      expect(existsSync(join(r.cwd, 'NEWFILE'))).toBe(false);
+      // the empty mount points the runner made are gone again
+      for (const n of ['node_modules', '.claude']) expect(existsSync(join(r.cwd, n)), n).toBe(false);
     }, 120_000);
   },
 );

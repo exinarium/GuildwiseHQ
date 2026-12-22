@@ -62,6 +62,9 @@ export const SANDBOX_PROTECTED_DIRS = ['.vscode', '.idea'] as const;
 /**
  * The empty folders Claude Code's scrub start-up makes in the working directory (2.1.330), deepest first: removed at
  * shift end while they are empty (`rmdir` fails on anything with content, so a real `node_modules` or `.claude` stays).
+ * They are also mount points: in a working directory that is read-only on disk (a PR review checkout) bwrap cannot make
+ * them (`bwrap: Can't mkdir <checkout>/node_modules: Read-only file system`), so `createSandboxPlaceholders` makes the
+ * missing ones (shallowest first) before the tree loses its write bit.
  */
 export const SCRUB_STUB_DIRS = [
   join('node_modules', '.bin'),
@@ -299,30 +302,30 @@ export async function restoreTrackedSandboxStubs(cwd: string): Promise<string[]>
 export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => void {
   const files: string[] = [];
   const dirs: string[] = [];
-  try {
-    for (const n of SANDBOX_PROTECTED_FILES) {
-      const p = join(cwd, n);
-      if (existsSync(p)) continue;
+  // best effort, one name at a time: a name that cannot be made (a worktree that cannot be written to) is as before
+  const makeFile = (p: string) => {
+    try {
+      if (existsSync(p)) return;
       closeSync(openSync(p, 'wx', 0o444));
       files.push(p);
-    }
-    for (const n of SANDBOX_PROTECTED_DIRS) {
-      const p = join(cwd, n);
-      if (existsSync(p)) continue;
-      mkdirSync(p);
+    } catch {}
+  };
+  const makeDir = (p: string) => {
+    try {
+      if (existsSync(p)) return;
+      mkdirSync(p); // never recursive: the parent exists already (made or checked just before)
       dirs.push(p);
-    }
-    const gitDir = join(cwd, '.git');
-    if (isDir(gitDir))
-      for (const n of SANDBOX_PROTECTED_GIT_FILES) {
-        const p = join(gitDir, n);
-        if (existsSync(p)) continue;
-        closeSync(openSync(p, 'wx', 0o444));
-        files.push(p);
-      }
-  } catch {
-    // best effort: a worktree that cannot be written to is as before
+    } catch {}
+  };
+  for (const n of SANDBOX_PROTECTED_FILES) makeFile(join(cwd, n));
+  for (const n of SANDBOX_PROTECTED_DIRS) makeDir(join(cwd, n));
+  // shallowest first (the list is deepest first); never through a symbolic link, wherever it points
+  for (const n of [...SCRUB_STUB_DIRS].reverse()) {
+    if (throughLink(cwd, n)) continue;
+    makeDir(join(cwd, n));
   }
+  const gitDir = join(cwd, '.git');
+  if (isDir(gitDir)) for (const n of SANDBOX_PROTECTED_GIT_FILES) makeFile(join(gitDir, n));
   return () => {
     // another shift of this worktree still runs: it may be using these as mount points; the last one to end cleans up
     if (shiftId && otherShiftsUse(cwd, shiftId)) return;
@@ -331,10 +334,25 @@ export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => 
         if (statSync(p).size === 0) unlinkSync(p);
       } catch {}
     }
-    for (const p of dirs) {
+    // deepest first: a nested folder (node_modules/.bin) goes before its parent
+    for (const p of [...dirs].reverse()) {
       try {
         rmdirSync(p);
       } catch {}
     }
   };
+}
+
+/** True when an existing component of `rel` under `cwd` (including the last) is a symbolic link. */
+function throughLink(cwd: string, rel: string): boolean {
+  let p = cwd;
+  for (const part of rel.split(/[\\/]/)) {
+    p = join(p, part);
+    try {
+      if (lstatSync(p).isSymbolicLink()) return true;
+    } catch {
+      return false; // missing: nothing below it exists either
+    }
+  }
+  return false;
 }
