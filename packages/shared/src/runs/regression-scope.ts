@@ -202,11 +202,15 @@ export function catalogFromListing(
         meta = r.data;
         part = r.data.part;
       } else
-        warnings.push(cut(`project ${p.name}: invalid metadata.regression, treated as an end-to-end area`, L.warning));
+        warnings.push(
+          cut(`project ${p.name}: invalid metadata.regression, treated as an end-to-end area`, L.warning),
+        );
     }
     if (docker.has(p.name)) part = 'docker';
     if (meta?.healthUrl && meta.healthUrl.length > L.healthUrl)
-      warnings.push(cut(`project ${p.name}: healthUrl is longer than ${L.healthUrl} characters and was cut`, L.warning));
+      warnings.push(
+        cut(`project ${p.name}: healthUrl is longer than ${L.healthUrl} characters and was cut`, L.warning),
+      );
     return {
       name: cut(p.name, L.name),
       part,
@@ -316,10 +320,11 @@ export function planRegression(
         selected: false,
         ...(names.length
           ? {
-              detail: `${names.length} areas: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', ...' : ''}`.slice(
-                0,
-                300,
-              ),
+              detail:
+                `${names.length} areas: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', ...' : ''}`.slice(
+                  0,
+                  300,
+                ),
             }
           : {}),
       });

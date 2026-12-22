@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   catalogFromListing,
-  REGRESSION_CATALOG_LIMITS,
-  RegressionCatalogSchema,
   excludedUnitSuites,
   IntegrationTestsSchema,
   planRegression,
+  REGRESSION_CATALOG_LIMITS,
   REGRESSION_SCOPE_DEFAULT,
+  RegressionCatalogSchema,
   type RegressionScope,
   RegressionScopeSchema,
   regressionScopeOf,
@@ -236,7 +236,12 @@ describe('regression scope', () => {
     expect(reason).toMatch(/nothing could run/);
     expect(reason).toMatch(/hosted-x/);
     // nothing selected at all stays passed
-    expect(nothingCouldRunReason({ ...job, scopeReport: planRegression(sc({ e2e: false }), catalog, okAv).report })).toBeNull();
+    expect(
+      nothingCouldRunReason({
+        ...job,
+        scopeReport: planRegression(sc({ e2e: false }), catalog, okAv).report,
+      }),
+    ).toBeNull();
   });
 
   it('a job in which a test ran keeps its verdict even when another part was unavailable', () => {
@@ -261,7 +266,13 @@ describe('regression scope', () => {
       name: i === 0 ? 'n'.repeat(200) : `p${i}`,
       dependencies: i === 0 ? Array.from({ length: 60 }, (_, d) => `d${d}`.padEnd(150, 'x')) : [],
       ...(i === 0
-        ? { regression: { part: 'hosted', requires: ['x'.repeat(80)], healthUrl: `http://127.0.0.1/${'h'.repeat(400)}` } }
+        ? {
+            regression: {
+              part: 'hosted',
+              requires: ['x'.repeat(80)],
+              healthUrl: `http://127.0.0.1/${'h'.repeat(400)}`,
+            },
+          }
         : i < 30
           ? { regression: { part: 'nope' } }
           : {}),
@@ -278,7 +289,17 @@ describe('regression scope', () => {
     expect(c.areas[0]?.requires?.[0]?.length).toBe(L.require);
     expect(c.warnings?.length).toBe(L.warnings);
     expect(validateRegressionScope(sc({ e2eAreasOff: ['p100'] }), REGRESSION_SCOPE_DEFAULT, [c])).toEqual([]);
-    const plan = planRegression(sc({ hosted: false }), { areas: Array.from({ length: 9 }, (_, i) => ({ name: `h${i}`.padEnd(100, 'x'), part: 'hosted' as const, dependencies: [] })) }, okAv);
+    const plan = planRegression(
+      sc({ hosted: false }),
+      {
+        areas: Array.from({ length: 9 }, (_, i) => ({
+          name: `h${i}`.padEnd(100, 'x'),
+          part: 'hosted' as const,
+          dependencies: [],
+        })),
+      },
+      okAv,
+    );
     expect(plan.report.excluded[0]?.detail?.length).toBeLessThanOrEqual(300);
   });
 

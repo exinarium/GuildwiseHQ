@@ -4,6 +4,7 @@ import {
   excludedUnitSuites,
   isSuiteCard,
   LocalTestServicesSchema,
+  nothingCouldRunReason,
   REGRESSION_PART_LABEL,
   type RegressionScopeReport,
   RegressionScopeReportSchema,
@@ -17,7 +18,6 @@ import {
   type SuiteJobSummary,
   type SuiteJobVerdict,
   streamId,
-  nothingCouldRunReason,
   suiteJobVerdict,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';

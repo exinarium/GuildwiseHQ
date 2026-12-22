@@ -92,7 +92,11 @@ async function checkHealth(
       const to = r.headers?.get('location');
       return {
         ok: false,
-        detail: `${url} answered ${r.status} (redirect to ${to ?? 'no Location'}); redirects are not followed`.slice(0, 300),
+        detail:
+          `${url} answered ${r.status} (redirect to ${to ?? 'no Location'}); redirects are not followed`.slice(
+            0,
+            300,
+          ),
       };
     }
     return r.status >= 200 && r.status < 300

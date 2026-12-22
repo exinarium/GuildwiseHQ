@@ -1,6 +1,6 @@
 import {
-  type ProjectDetailResponse,
   normalizeRegressionScope,
+  type ProjectDetailResponse,
   planRegression,
   REGRESSION_PART_LABEL,
   REGRESSION_SCOPE_DEFAULT,

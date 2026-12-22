@@ -124,10 +124,13 @@ describe('what the regression runs (project settings)', () => {
   it('after a failed save keeps the edits and shows the error', async () => {
     fetchMock.mockImplementation(async (url: string) =>
       String(url).endsWith('/regression-scope')
-        ? new Response(JSON.stringify({ error: { code: 'unknown_area', message: 'unknown area "billing"' } }), {
-            status: 422,
-            headers: { 'content-type': 'application/json' },
-          })
+        ? new Response(
+            JSON.stringify({ error: { code: 'unknown_area', message: 'unknown area "billing"' } }),
+            {
+              status: 422,
+              headers: { 'content-type': 'application/json' },
+            },
+          )
         : json({}),
     );
     renderPanel(project(), [catalog]);

@@ -144,7 +144,13 @@ describe('regression suite job', () => {
             ran: [],
             ranAsSetup: [],
             excluded: [
-              { part: 'hosted', name: 'hosted-x', reason: 'not_available', selected: true, detail: 'curl not installed' },
+              {
+                part: 'hosted',
+                name: 'hosted-x',
+                reason: 'not_available',
+                selected: true,
+                detail: 'curl not installed',
+              },
             ],
           },
         },

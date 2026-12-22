@@ -68,12 +68,15 @@ describe('probeAvailability: redirects', () => {
   });
   afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
-  it.each([301, 302, 307, 308])('a %i answer is not healthy, even when its target answers 200', async (code) => {
-    const r = await probeAvailability([area({ healthUrl: `${base}/r${code}` })], null);
-    expect(r.areas.a?.ok).toBe(false);
-    expect(r.areas.a?.detail).toContain(String(code));
-    expect(r.areas.a?.detail).toContain(`${base}/ok`);
-  });
+  it.each([301, 302, 307, 308])(
+    'a %i answer is not healthy, even when its target answers 200',
+    async (code) => {
+      const r = await probeAvailability([area({ healthUrl: `${base}/r${code}` })], null);
+      expect(r.areas.a?.ok).toBe(false);
+      expect(r.areas.a?.detail).toContain(String(code));
+      expect(r.areas.a?.detail).toContain(`${base}/ok`);
+    },
+  );
   it('a 2xx from the URL itself is healthy', async () => {
     const r = await probeAvailability([area({ healthUrl: `${base}/ok` })], null);
     expect(r.areas.a).toEqual({ ok: true });
