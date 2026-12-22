@@ -367,6 +367,11 @@ export const RunnerConfigSchema = z.object({
    */
   prepTrustLockfile: z.boolean().default(true),
   /**
+   * The maintenance permission: the largest tool folder (bytes) the runner copies as a restore point before a DevOps run
+   * outside the box. Absent: 2 GiB. Over it no copy is kept and the folder cannot be put back.
+   */
+  maintenanceRestoreMaxBytes: z.number().int().positive().optional(),
+  /**
    * How many unit runs of one handoff may run at once. Absent: half the CPUs (one on 2 CPUs or fewer), shared between the
    * handoffs running their checks at that moment. 1 runs them one after another. Always 1 when the checks have no sandbox
    * and network namespace of their own.
