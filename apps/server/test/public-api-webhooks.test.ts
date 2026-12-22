@@ -419,3 +419,45 @@ describe('event stream', () => {
     expect(missedIds.every((i) => i > lastSeen)).toBe(true);
   });
 });
+
+describe('webhook secrets and the idempotency store', () => {
+  let key: string;
+  beforeAll(async () => {
+    key = await mkKey(['events:subscribe', 'board:read']);
+  });
+  const write = (m: string, u: string, idemKey: string, body?: unknown) =>
+    w.t.req(m, u, {
+      headers: { ...hdr(key), 'idempotency-key': idemKey },
+      ...(body !== undefined ? { body } : {}),
+    });
+  const storedWith = async (s: string) =>
+    (await q('SELECT 1 FROM api_idempotency WHERE response_body::text LIKE $1', [`%${s}%`])).length;
+
+  it('never keeps a create or rotate response with the secret, so a repeat cannot return it', async () => {
+    const created = await write('POST', '/api/v1/webhooks', 'secret-create-1', { url, types: ['card.*'] });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const first = created.body.secret as string;
+    expect(first).toMatch(/^whsec_/);
+    expect(await storedWith(first)).toBe(0);
+    expect(await storedWith('whsec_')).toBe(0);
+    const again = await write('POST', '/api/v1/webhooks', 'secret-create-1', { url, types: ['card.*'] });
+    expect(JSON.stringify(again.body)).not.toContain(first);
+
+    const id = created.body.id as string;
+    const rotated = await write('POST', `/api/v1/webhooks/${id}/rotate-secret`, 'secret-rotate-1');
+    expect(rotated.status).toBe(200);
+    const next = rotated.body.secret as string;
+    expect(next).toMatch(/^whsec_/);
+    expect(await storedWith(next)).toBe(0);
+    const repeat = await write('POST', `/api/v1/webhooks/${id}/rotate-secret`, 'secret-rotate-1');
+    expect(JSON.stringify(repeat.body)).not.toContain(next);
+    expect(await storedWith('whsec_')).toBe(0);
+
+    // A write without a secret is still kept and replayed.
+    const patch = await write('PATCH', `/api/v1/webhooks/${id}`, 'secret-patch-1', { status: 'disabled' });
+    expect(patch.status).toBe(200);
+    expect(
+      (await q(`SELECT 1 FROM api_idempotency WHERE idem_key='secret-patch-1' AND state='done'`)).length,
+    ).toBe(1);
+  });
+});
