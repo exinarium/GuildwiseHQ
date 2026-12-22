@@ -738,6 +738,8 @@ describe('the architect reads the whole organization (read-only), others do not'
       claimableStages: [
         { workflowKey: '*', stageId: 'investigate*' },
         { workflowKey: 'code', stageId: 'planning' },
+        // architect v8 (code v9): reviews another architect's design
+        { workflowKey: 'code', stageId: 'design_review' },
       ],
     });
     expect(def.permissions).toMatchObject({

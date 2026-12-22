@@ -38,15 +38,16 @@ describe('catalogue boot', () => {
     expect(await countWorkflowEvents()).toBe(BUILTIN_WORKFLOWS.length);
   });
 
-  it('a catalogue registered before code v7 gets v7 and v8 on the next boot, and nothing on the boot after', async () => {
-    // A server from before the design gate (1.7.0): everything but code v7 and v8 is registered.
+  it('a catalogue registered before code v7 gets v7, v8 and v9 on the next boot, and nothing on the boot after', async () => {
+    // A server from before the design gate (1.7.0): everything but code v7 and later (v8, v9 with the design review) is registered.
     const old = await createTestApp({ lean: true });
     try {
-      const withoutV7 = BUILTIN_WORKFLOWS.filter((d) => !(d.key === 'code' && d.version >= 7)).length;
-      expect(withoutV7).toBe(BUILTIN_WORKFLOWS.length - 2);
+      const fromV7 = BUILTIN_WORKFLOWS.filter((d) => d.key === 'code' && d.version >= 7);
+      expect(fromV7.map((d) => d.version).sort()).toEqual([7, 8, 9]);
+      const withoutV7 = BUILTIN_WORKFLOWS.length - fromV7.length;
       expect(await countWorkflowEvents()).toBe(withoutV7);
-      // The upgrade boot registers the full catalogue: only v7 and v8 are new.
-      expect(await registerBuiltins(old.app.ctx)).toEqual({ workflows: 2, roles: 0 });
+      // The upgrade boot registers the full catalogue: only v7, v8 and v9 are new.
+      expect(await registerBuiltins(old.app.ctx)).toEqual({ workflows: 3, roles: 0 });
       expect(await registerBuiltins(old.app.ctx)).toEqual({ workflows: 0, roles: 0 });
       expect(await countWorkflowEvents()).toBe(BUILTIN_WORKFLOWS.length);
       const v7 = await q(
