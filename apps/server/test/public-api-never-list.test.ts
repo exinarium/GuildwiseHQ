@@ -102,7 +102,11 @@ describe('registering a write', () => {
 
   it('every write row of the operations table declares an action', () => {
     for (const o of Object.values(PUBLIC_API_OPERATIONS))
-      if (o.method !== 'GET') expect(() => assertWriteOperation(o)).not.toThrow();
+      if (o.method !== 'GET')
+        // a row with target codes is registered with its classifier
+        expect(() =>
+          assertWriteOperation(o, o.never?.targetCodes?.length ? { classify: () => null } : {}),
+        ).not.toThrow();
   });
 });
 
