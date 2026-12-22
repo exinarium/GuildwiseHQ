@@ -53,6 +53,7 @@ import {
   launchInHarnessSandbox,
   probeHarnessSandbox,
 } from './harness-session.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import { OpencodeStreamParser, opencodeUsageLimit } from './opencode-stream-parser.ts';
 import { spawnSession } from './process-session.ts';
 import type {
@@ -517,6 +518,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       roleKey: string;
       /** Path-limited edit: the only writable paths of the working folder. */
       writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
     },
   ): Promise<RuntimeSession> {
     const sb = this.sandboxProblem();
@@ -573,6 +576,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       roleKey: string;
       /** Path-limited edit: the only writable paths of the working folder. */
       writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
     },
     used: ProviderConfig,
     all: ProviderConfig[],
@@ -628,7 +633,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const launch: HarnessLaunch = {
       // opencode makes no call of its own besides the model's (its model list, updates, sharing and plugins are off)
       cliHosts: routes.map((r) => new URL(r.upstream).hostname),
-      extraHosts: this.cfg.extraAllowedDomains,
+      extraHosts: opts.extraHosts ?? this.cfg.extraAllowedDomains,
       routes,
       ...(this.store?.endpoints().length ? { privateEndpoints: this.store.endpoints() } : {}),
       ...(testServices ? { testServices } : {}),
@@ -918,7 +923,19 @@ export class OpencodeAdapter implements RuntimeAdapter {
       if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
       return this.startBoxed(input, false);
     }
-    if (input.kind === 'ceo') throw new Error('runtime_role_refused: CEO shifts run on Claude Code');
+    if (isCeoSession(input)) {
+      // GWP-444: the CEO's restricted profile (aom-only shell, its scratch only, no web, no extra host)
+      const ceo = harnessCeoProfile({ ...input, chat: false });
+      return this.run(input, {
+        prompt: input.prompt,
+        chat: false,
+        readOnlyCwd: false,
+        mayCommit: false,
+        perms: ceo.perms,
+        roleKey: input.agent.roleKey,
+        extraHosts: ceo.extraHosts,
+      });
+    }
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
@@ -948,8 +965,18 @@ export class OpencodeAdapter implements RuntimeAdapter {
         throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(OPENCODE_RUNTIME)}`);
       return this.startBoxed(input, true);
     }
-    if (input.agent.roleKey === 'ceo')
-      throw new Error('runtime_role_refused: the CEO chats run on Claude Code');
+    if (input.agent.roleKey === 'ceo') {
+      const ceo = harnessCeoProfile({ ...input, chat: true });
+      return this.run(input, {
+        prompt: input.message,
+        chat: true,
+        readOnlyCwd: true,
+        mayCommit: false,
+        perms: ceo.perms,
+        roleKey: input.agent.roleKey,
+        extraHosts: ceo.extraHosts,
+      });
+    }
     if (input.intake)
       throw new Error(
         'runtime_role_refused: the intake chat needs the Jira tool (MCP), which opencode does not get',

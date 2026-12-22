@@ -59,6 +59,7 @@ import {
   launchInHarnessSandbox,
   probeHarnessSandbox,
 } from './harness-session.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import type { LoginAccountRegistry } from './login-accounts.ts';
 import { withFileLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';
@@ -946,6 +947,30 @@ export class CodexAdapter implements RuntimeAdapter {
     if (problem) throw new Error(`codex_role_refused: ${problem}`);
   }
 
+  /**
+   * GWP-444: the CEO's restricted profile, only in the runner's harness box (its bash is the aom-only shim). Codex in its own
+   * sandbox always gives a full shell, so the CEO is refused there naming that guarantee (the shared rule's text).
+   */
+  private startCeo(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    const harness = this.sandboxKind() === 'harness';
+    const problem = codexRoleProblem(
+      { roleKey: input.agent.roleKey, permissions: input.agent.permissions },
+      { harness },
+    );
+    if (problem || !harness)
+      throw new Error(`codex_role_refused: ${problem ?? 'the CEO needs the runner sandbox here'}`);
+    const ceo = harnessCeoProfile({ ...input, chat });
+    return this.runHarness(input, {
+      prompt: 'message' in input ? input.message : input.prompt,
+      chat,
+      readOnlyCwd: chat,
+      mayCommit: false,
+      perms: ceo.perms,
+      roleKey: input.agent.roleKey,
+      extraHosts: ceo.extraHosts,
+    });
+  }
+
   private async assertCanRun(account?: string): Promise<void> {
     const sb = await this.probeSandbox();
     if (!sb.ok) throw new Error(`the Codex sandbox is unavailable: ${sb.reason}`);
@@ -1347,6 +1372,8 @@ export class CodexAdapter implements RuntimeAdapter {
       roleKey: string;
       /** Path-limited edit: the only writable paths of the working folder. */
       writeScope?: WriteScope;
+      /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
+      extraHosts?: string[];
     },
   ): Promise<RuntimeSession> {
     const sb = await this.probeSandbox();
@@ -1372,8 +1399,9 @@ export class CodexAdapter implements RuntimeAdapter {
       perms: AgentPermissions;
       roleKey: string;
       writeScope?: WriteScope;
+      extraHosts?: string[];
     },
-    sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
+    sel:{ via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
     codexHome: string,
     own: OwnSessionDir,
     files: ReturnType<CodexAdapter['prepareSessionHome']>,
@@ -1407,7 +1435,7 @@ export class CodexAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
-      extraHosts: this.cfg.extraAllowedDomains ?? [],
+      extraHosts: o.extraHosts ?? this.cfg.extraAllowedDomains ?? [],
       ...(this.host.store?.endpoints().length ? { privateEndpoints: this.host.store.endpoints() } : {}),
       ...(testServices ? { testServices } : {}),
       ...(sel.via === 'key'
@@ -1462,7 +1490,7 @@ export class CodexAdapter implements RuntimeAdapter {
       throw new Error(
         `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, { harness: this.sandboxKind() === 'harness' })}`,
       );
-    if (input.kind === 'ceo') throw new Error('codex_role_refused: CEO shifts run on Claude Code');
+    if (isCeoSession(input)) return this.startCeo(input, false);
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee. Codex's own profile is
@@ -1545,8 +1573,7 @@ export class CodexAdapter implements RuntimeAdapter {
       throw new Error(
         `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, { harness: this.sandboxKind() === 'harness' })}`,
       );
-    if (input.agent.roleKey === 'ceo')
-      throw new Error('codex_role_refused: the CEO chats run on Claude Code');
+    if (input.agent.roleKey === 'ceo') return this.startCeo(input, true);
     if (input.intake)
       throw new Error(
         'codex_role_refused: the intake chat needs the Jira tool (MCP), which Codex does not get',
