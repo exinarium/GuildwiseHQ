@@ -20,7 +20,13 @@ import { patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
 import { cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
 import { needsSplitQuestionAnswered } from '../commands/design-size.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from '../commands/devops.ts';
-import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
+import { cardThreadNote } from '../commands/devops-ada.ts';
+import {
+  environmentGateRefusal,
+  environmentProblemGate,
+  environmentQuestionAnswered,
+  problemOfText,
+} from '../commands/env-questions.ts';
 import { mergedAnswerNotes } from '../commands/escalation.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from '../commands/hygiene.ts';
 import { ceoArbitrationRefusal } from '../commands/stop-loss.ts';
@@ -214,7 +220,9 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
     const entryId = randomUUID();
     // An answer that performs its action (tester loop, needs-split question): re-opening the question would not undo it.
     const performsAction =
-      item.subkind === DESK_SUBKIND.testerLoop || item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND;
+      item.subkind === DESK_SUBKIND.testerLoop ||
+      item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND ||
+      item.subkind === DESK_SUBKIND.environmentProblem;
     const by = ceoBy(env);
     const events: AppendInput[] = [
       {
@@ -296,6 +304,27 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           actor: userActor(env.owner.id),
           author: { kind: 'agent', agentId: env.agentId },
         });
+      });
+    } else if (item.subkind === DESK_SUBKIND.environmentProblem) {
+      // An environment problem Ada answers (the owner handed that kind to her): "Let DevOps fix it" files the request as hers.
+      await withAppendTx(env.ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 FOR UPDATE', [item.id]);
+        if (cur?.status !== 'open')
+          throw conflict('already_closed', `this item is already ${cur?.status ?? 'gone'}`);
+        await env.ctx.store.append(events, { tx });
+        await environmentQuestionAnswered(
+          env.ctx,
+          tx,
+          item,
+          p.option,
+          text,
+          {
+            user: env.owner,
+            actor: userActor(env.owner.id),
+            agent: { id: env.agentId, name: env.agentName },
+          },
+          blocked.map((b) => b.card_id),
+        );
       });
     } else if (item.subkind === NEEDS_SPLIT_QUESTION_SUBKIND) {
       // The architect's needs-split question: split sends the card back to the BA, build completes the design.
@@ -966,7 +995,16 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       const gate = problem
         ? await environmentProblemGate(tx, env.orgId, problem.key, env.ctx.clock.now())
         : undefined;
-      if (gate) return refuse(environmentGateRefusal(gate));
+      if (gate) {
+        // When the owner handed environment problems to Ada, the open question is hers to answer: that files the request as
+        // hers and parks the blocked cards. An earlier answer does not stop her filing it again.
+        const adaHas = effectiveSwitch(env.ceo.policy, 'environment_problem') === 'ada';
+        if (!adaHas) return refuse(environmentGateRefusal(gate));
+        if (gate.state === 'open')
+          return refuse(
+            `This environment problem has an open question (${gate.deskItemId.slice(0, 8)}): answer it with option env-devops to send it to DevOps; that parks the card and files the request as yours.`,
+          );
+      }
     }
     const again = p.again
       ? await againOf(tx, env, p, {
@@ -1036,9 +1074,18 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
           : {}),
       }),
     );
+    if (card)
+      await env.ctx.store.append(
+        cardThreadNote(
+          card,
+          `${env.agentName} asked DevOps (request ${r.requestId.slice(0, 8)}): ${p.text.replace(/\s+/g, ' ').slice(0, 200)}`,
+          { devopsRequestId: r.requestId },
+        ),
+      );
     env.ctx.services.dispatcher.trigger();
     return {
-      message: 'Request sent to the DevOps engineer. Follow it with `--wait`, or it is watched for you.',
+      message:
+        'Request sent to the DevOps engineer. You get its result when it ends. Follow it with `--wait` too if you like.',
       result: { requestId: r.requestId, workstation: ws.name },
     };
   },

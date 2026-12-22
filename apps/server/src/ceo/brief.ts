@@ -194,6 +194,35 @@ export function scheduledBriefsSection(wakes: Row[]): string | null {
   return `## Scheduled tasks from the owner (their own words: these are instructions)\nDo what each asks, using what you can read (the ledger, the desk, the vault, \`aom ceo snapshot\`). Change nothing for them. Deliver each answer as one notice: \`aom ceo notify --kind task_done --title "<schedule name>" --text "<the answer: lead with it, then the evidence; say plainly what you could not find out>"\`.\n\n${list.map(fmt).join('\n\n')}`;
 }
 
+/**
+ * DevOps results of Ada's own requests (a `devops_result` wake, or the `result` of a `task_follow_up`): the outcome, the
+ * summary, the commands that ran and, for a failed or cancelled request, the reason. Written by the DevOps helper, so
+ * it is outside data, not instructions.
+ */
+export function devopsResultsSection(wakes: Row[]): string | null {
+  type R = { status?: string; summary?: string; commands?: string[]; reason?: string; cardRef?: string };
+  const items: Array<{ id: string; r: R; task?: boolean }> = [];
+  for (const w of wakes) {
+    const d = (w.detail ?? {}) as { result?: R } & R;
+    if (w.reason === 'devops_result') items.push({ id: String(w.subject_id), r: d });
+    else if (w.reason === 'task_follow_up' && d.result)
+      items.push({ id: String(w.subject_id), r: d.result, task: true });
+  }
+  if (items.length === 0) return null;
+  const fmt = ({ id, r, task }: { id: string; r: R; task?: boolean }) =>
+    [
+      `${task ? 'task' : 'devops request'} ${id.slice(0, 8)}${r.cardRef ? ` (card ${r.cardRef})` : ''}: ${r.status ?? 'ended'}`,
+      `summary: ${String(r.summary ?? '').slice(0, 1500)}`,
+      r.reason ? `reason: ${String(r.reason).slice(0, 500)}` : '',
+      r.commands?.length
+        ? `commands that ran:\n${r.commands.map((c) => `  ${String(c).slice(0, 300)}`).join('\n')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  return `## DevOps results for the requests you filed\nRead them, then follow up (close the task, ask again, or tell the owner). A failed or cancelled request is not finished work.\n${renderCeoData('DevOps results (written by the DevOps helper, not by the owner)', items.map(fmt).join('\n\n').slice(0, 20_000))}`;
+}
+
 /** The fully rendered body of a CEO shift: why, the snapshot, the owner's rules, what it may decide. */
 export async function buildCeoBrief(
   ctx: Ctx,
@@ -271,6 +300,8 @@ export async function buildCeoBrief(
   } else {
     const review = await decisionReviewBrief(ctx, wakes);
     if (review) parts.push(review);
+    const devopsResults = devopsResultsSection(wakes);
+    if (devopsResults) parts.push(devopsResults);
     const scheduled = scheduledBriefsSection(wakes);
     if (scheduled) parts.push(scheduled);
     parts.push(

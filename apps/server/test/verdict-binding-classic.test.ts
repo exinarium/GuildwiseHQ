@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { closeAdminPool, q } from './helpers/db.ts';
+import { classicBound } from '../src/commands/verdict-binding.ts';
+import { closeAdminPool, inRolledBackTransaction, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { leanPipeline, SHA1, SHA2 } from './helpers/lean.ts';
 import {
@@ -213,6 +214,17 @@ describe('classic workflows: verdicts bound to the commit', () => {
     expect(review.start.prepare?.rebase).toBe(defined('review'));
     expect(defined('test')).toBe(true);
     expect(test.start.prepare?.rebase).toBe(false);
+  });
+
+  it('an investigation-only card is not bound to a commit: it has a report, never a review commit', async () => {
+    await freshState();
+    const card = await w.card({ investigationOnly: true, fields: { context: 'why', requirements: 'what' } });
+    const row = await cardRow(card.id);
+    expect(row.workflow_version_id).toBeTruthy();
+    await inRolledBackTransaction(async (db) => {
+      expect(await classicBound(db, { ...row, investigation_only: true })).toBe(false);
+      expect(await classicBound(db, { ...row, investigation_only: false })).toBe(true);
+    });
   });
 
   it('an in-flight card pinned to classic code v3 is gated the same way', async () => {

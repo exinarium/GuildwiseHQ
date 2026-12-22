@@ -33,8 +33,16 @@ Need the SHA-256 of an upstream file to pin (a release tarball or a binary)? Bui
 export const DEVOPS_RECHECK_RULE = `# Before you ask for more access
 
 Before you ask for anything you do not have (\`aom devops-outside\`, \`aom devops-approval\`, Docker, an install, a write outside your folders), check whether the problem still exists, using only the access you already have: re-run the failing check if you can, read the request's thread and its card, if it has one (an answer such as "fixed" from the owner counts), and look at the current state you can see.
-If it is already fixed, do not ask for anything: end the request with \`aom devops-done --summary "Already fixed: <what you checked and what it showed>" --command "<the check you ran>"\`.
+If it is already fixed, do not ask for anything: end the request with \`aom devops-done --summary "Already fixed: <what you checked and what it showed>" --command "<the check you ran>"\` (or in the file form below).
 Ask for more access only when the check shows the problem is still there, and say in your reason what the check showed (or that you could not check it with your access).`;
+
+/**
+ * How to close a request so the line is not asked about: a shift that runs in don't-ask mode with the read block on
+ * is denied a line that names a path outside its working folders, \`$HOME\`, \`~\` or backticks.
+ */
+export const DEVOPS_CLOSE_FILE_FORM = `# Closing the request
+
+Write the summary to \`<your scratch dir>/devops-summary.md\` and one command per line to \`<your scratch dir>/devops-commands.txt\` with the Write tool, then run \`aom devops-done --summary-file <your scratch dir>/devops-summary.md --commands-file <your scratch dir>/devops-commands.txt\`. Never put paths, \`$\`, \`~\` or backticks on the \`aom\` line itself: the line is then refused and the request stays open. For an already fixed request the summary file starts with "Already fixed:". The inline form (\`--summary "..." --command "..."\`) is fine when the text has none of those.`;
 
 /** The environment question a request came from: its state and, once answered, the owner's answer (org text). */
 export function renderEnvironmentProblem(p: NonNullable<DevopsShift['environmentProblem']>): string {
@@ -72,6 +80,11 @@ function cardSection(card: NonNullable<DevopsShift['card']>): string {
     card.repo ? `repository ${card.repo}` : '',
   ].filter(Boolean);
   if (meta.length) lines.push(meta.join(', '));
+  if (card.branch) lines.push(`Card branch: ${oneLineText(card.branch, 300)}.`);
+  if (card.worktreePath)
+    lines.push(
+      `Card worktree on this computer: ${oneLineText(card.worktreePath, 500)} (read it; never change it: the card's builder owns it).`,
+    );
   const fields = JSON.stringify(card.fields ?? {}, null, 2);
   if (fields !== '{}')
     lines.push(
@@ -147,6 +160,9 @@ export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift)
       'Log every command that changed the environment with --command so the record is complete.',
     ].join('\n'),
   );
+  out.push(DEVOPS_CLOSE_FILE_FORM);
+  if (devops.origin === 'ceo')
+    out.push('Ada (the CEO) asked for this. Your result and your questions go to her first.');
   if (devops.card) {
     const clientRef = clientWorkRef(devops.card);
     out.push('# The card of this request');

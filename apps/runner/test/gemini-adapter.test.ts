@@ -41,6 +41,7 @@ import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { binHome } from './bin-home.ts';
 import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
+import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 cleanupTmp();
@@ -957,14 +958,32 @@ describe('the Gemini adapter (fake binary)', () => {
     expect(ev.at(-1)).toMatchObject({ kind: 'exit', usageLimit: { until: expect.any(String) } });
   });
 
+  it.runIf(process.platform === 'linux')(
+    'path-limited edit: an architect or a writer runs in the runner sandbox with a write scope',
+    async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      writeFileSync(join(w.cwd, 'README.md'), 'r');
+      await w.start({
+        agent: { roleKey: 'writer', permissions: { ...PERMS, writableGlobs: ['docs/**', 'README.md'] } },
+      });
+      const sb = (w.launches.at(-1) as HarnessLaunch).sandbox;
+      expect(sb.writeScope).toEqual({ dirs: [join(w.cwd, 'docs')], files: [join(w.cwd, 'README.md')] });
+      // the allowed folder exists before the launch (every bind target must)
+      expect(existsSync(join(w.cwd, 'docs'))).toBe(true);
+      // real bubblewrap (where it runs): in-scope writes succeed, the rest of the worktree and other folders fail
+      if (realBwrap)
+        expectScopedWrites(sb, { allowedFile: 'README.md', blockedFile: 'package.json', outside: binHome() });
+      // a builder keeps today's launch: no write scope
+      await w.start();
+      expect((w.launches.at(-1) as HarnessLaunch).sandbox.writeScope).toBeUndefined();
+    },
+  );
+
   it('refuses the roles its sandbox cannot confine, DevOps and CEO shifts and the intake chat', async () => {
     const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
     await expect(
       w.start({ agent: { roleKey: 'tester', permissions: { ...PERMS, browser: true } } }),
     ).rejects.toThrow(/runtime_role_refused.*browsers/);
-    await expect(
-      w.start({ agent: { roleKey: 'writer', permissions: { ...PERMS, writableGlobs: ['docs/**'] } } }),
-    ).rejects.toThrow(/certain paths/);
     await expect(w.start({ agent: { roleKey: 'devops', isDevops: true } })).rejects.toThrow(/guard/);
     await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/DevOps and CEO/);
     await expect(

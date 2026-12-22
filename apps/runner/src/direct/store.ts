@@ -18,6 +18,7 @@ import {
   type LocalEndpointScope,
   MAIN_ACCOUNT,
   normalizeEndpoint,
+  normalizeGatewayBaseUrl,
   normalizePrivateEndpoints,
   ORG_ACCOUNT,
   orgCredentialEndpointProblem,
@@ -541,7 +542,11 @@ export class ProviderStore {
     }
     const bad = validateBackendFields(id, fields);
     if (bad) return { stored: false, error: bad };
-    if (opened.bound && normalizeEndpoint(fields.baseUrl) !== endpoint)
+    // a gateway's host and host/v1 are the same gateway: a legacy key bound to .../v1 can be shared again from the fields without it
+    const gw = (x: string | undefined) => normalizeGatewayBaseUrl(normalizeEndpoint(x)).url;
+    const same =
+      id === 'gateway' ? gw(fields.baseUrl) === gw(endpoint) : normalizeEndpoint(fields.baseUrl) === endpoint;
+    if (opened.bound && !same)
       return {
         stored: false,
         error: 'the credentials are for another endpoint than the one named: enter them again',

@@ -4,6 +4,8 @@ import {
   DIRECT_PROVIDERS,
   type DirectProviderDef,
   directProvider,
+  GATEWAY_V1_NOTE,
+  normalizeGatewayBaseUrl,
   type ProviderKeyId,
   validateBackendFields,
 } from '@aom/shared';
@@ -52,17 +54,27 @@ export function draftProblem(id: ProviderKeyId, d: CredentialDraft): string | nu
   return null;
 }
 
+/** A backend field as it is saved: a gateway's URL without a trailing /v1 (Claude Code adds /v1/messages itself). */
+const savedField = (id: ProviderKeyId, k: string, v: string): string =>
+  id === 'gateway' && k === 'baseUrl' ? normalizeGatewayBaseUrl(v).url : v.trim();
+
 /** The text that is sealed: the key itself, or the JSON of a backend's fields. */
 export function secretOf(id: ProviderKeyId, d: CredentialDraft): string {
   if (isBackend(id))
     return JSON.stringify(
       Object.fromEntries(
         Object.entries(d.fields)
-          .map(([k, v]) => [k, v.trim()])
+          .map(([k, v]) => [k, savedField(id, k, v)])
           .filter(([, v]) => v),
       ),
     );
   return d.key.trim();
+}
+
+/** The endpoint the key is sealed to and sent with: the same URL that is inside the sealed secret. */
+export function endpointOf(id: ProviderKeyId, d: CredentialDraft): string {
+  if (isBackend(id)) return savedField(id, 'baseUrl', d.fields.baseUrl ?? '');
+  return d.baseUrl.trim();
 }
 
 /** A non-secret line for the page: region, project or endpoint host. */
@@ -84,6 +96,17 @@ export function detailOf(id: ProviderKeyId, d: CredentialDraft): string {
   } catch {
     return '';
   }
+}
+
+/** Says that a trailing /v1 in a gateway URL is removed on save, and what is saved instead. Information only. */
+function GatewayV1Note({ value, testId }: { value: string | undefined; testId: string }) {
+  const { url, removedV1 } = normalizeGatewayBaseUrl(value);
+  if (!removedV1) return null;
+  return (
+    <Callout tone="info" role="status" data-testid={testId}>
+      {GATEWAY_V1_NOTE} Saved as {url}
+    </Callout>
+  );
 }
 
 /**
@@ -125,17 +148,21 @@ export function CredentialFields({
               onChange={(e) => onChange({ ...draft, fields: { ...draft.fields, [f.key]: e.target.value } })}
             />
           ) : (
-            <TextInput
-              key={f.key}
-              label={f.optional ? `${f.label} (optional)` : f.label}
-              hint={f.hint}
-              placeholder={f.placeholder}
-              type={f.secret ? 'password' : 'text'}
-              autoComplete="off"
-              value={draft.fields[f.key] ?? ''}
-              data-testid={`${testPrefix}-field-${id}-${f.key}`}
-              onChange={(e) => onChange({ ...draft, fields: { ...draft.fields, [f.key]: e.target.value } })}
-            />
+            <div key={f.key} className="flex flex-col gap-2">
+              <TextInput
+                label={f.optional ? `${f.label} (optional)` : f.label}
+                hint={f.hint}
+                placeholder={f.placeholder}
+                type={f.secret ? 'password' : 'text'}
+                autoComplete="off"
+                value={draft.fields[f.key] ?? ''}
+                data-testid={`${testPrefix}-field-${id}-${f.key}`}
+                onChange={(e) => onChange({ ...draft, fields: { ...draft.fields, [f.key]: e.target.value } })}
+              />
+              {be.id === 'gateway' && f.key === 'baseUrl' && (
+                <GatewayV1Note value={draft.fields.baseUrl} testId={`${testPrefix}-gateway-v1-note`} />
+              )}
+            </div>
           ),
         )}
         <TextInput
