@@ -220,7 +220,9 @@ async function world(
       scopedProbe: () =>
         o.probeOk === false ? { ok: false, reason: 'bwrap is missing' } : { ok: true, reason: '' },
       seatbeltProbe: () =>
-        o.seatbeltOk ? { ok: true, reason: '' } : { ok: false, reason: 'sandbox-exec is missing (macOS only)' },
+        o.seatbeltOk
+          ? { ok: true, reason: '' }
+          : { ok: false, reason: 'sandbox-exec is missing (macOS only)' },
       macLaunch: async (l) => {
         macLaunches.push(l);
         const c = l.cmd(45678);

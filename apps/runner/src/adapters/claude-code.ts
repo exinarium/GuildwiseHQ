@@ -55,12 +55,7 @@ import {
   type ModelCredential,
   modelProxyPlan,
 } from '../box/launch.ts';
-import {
-  launchMacBox,
-  launchMacScopedBox,
-  macBoxMissing,
-  probeMacScopedBox,
-} from '../box/macos-launch.ts';
+import { launchMacBox, launchMacScopedBox, macBoxMissing, probeMacScopedBox } from '../box/macos-launch.ts';
 import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';

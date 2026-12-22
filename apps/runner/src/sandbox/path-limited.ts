@@ -43,7 +43,9 @@ export function pathLimitedEnforcement(i: {
     if (!sb.ok)
       return {
         kind: 'refused',
-        reason: pathLimitedEditRefusal(`the runner's macOS sandbox (Seatbelt) cannot start here (${sb.reason})`),
+        reason: pathLimitedEditRefusal(
+          `the runner's macOS sandbox (Seatbelt) cannot start here (${sb.reason})`,
+        ),
       };
     return { kind: 'seatbelt' };
   }

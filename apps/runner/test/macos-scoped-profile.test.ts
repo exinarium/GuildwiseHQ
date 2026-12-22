@@ -93,8 +93,7 @@ describe('macScopedProfile: the Seatbelt profile of a path-limited session', () 
     expect(ls[reopen]).toContain(`(subpath ${JSON.stringify(w.wt)})`);
 
     // writes: the working folder denied, the scope folders and files allowed after it
-    const write = (verb: 'allow' | 'deny', target: string) =>
-      indexOf(ls, `(${verb} file-write* ${target})`);
+    const write = (verb: 'allow' | 'deny', target: string) => indexOf(ls, `(${verb} file-write* ${target})`);
     const sub = (p: string) => `(subpath ${JSON.stringify(p)})`;
     const litf = (p: string) => `(literal ${JSON.stringify(p)})`;
     const cwdDeny = write('deny', sub(w.wt));
@@ -107,7 +106,8 @@ describe('macScopedProfile: the Seatbelt profile of a path-limited session', () 
     // a file outside the scope is never named writable
     expect(p).not.toContain(join(w.wt, 'src'));
     // the runtime's own paths: home, temp, scratch, the config dir
-    for (const d of ['home', 'tmp', 'scratch', 'cfg']) expect(write('allow', sub(join(w.t, d)))).toBeGreaterThan(0);
+    for (const d of ['home', 'tmp', 'scratch', 'cfg'])
+      expect(write('allow', sub(join(w.t, d)))).toBeGreaterThan(0);
     // the protected git paths: the worktree's `.git` file and the admin folder's config are denied AFTER the allows over them
     const dotGit = write('deny', litf(join(w.wt, '.git')));
     expect(dotGit).toBeGreaterThan(cwdDeny);
@@ -197,8 +197,16 @@ describe('probeMacScopedBox: fail closed', () => {
       () => ({ status: 65, stderr: 'sandbox-exec: syntax error\nmore' }),
       () => true,
     );
-    expect(rejected).toEqual({ ok: false, reason: 'the Seatbelt profile was rejected: sandbox-exec: syntax error' });
-    const escaped = probeMacScopedBox('darwin', Date.now, () => ({ status: 1, stderr: '' }), () => true);
+    expect(rejected).toEqual({
+      ok: false,
+      reason: 'the Seatbelt profile was rejected: sandbox-exec: syntax error',
+    });
+    const escaped = probeMacScopedBox(
+      'darwin',
+      Date.now,
+      () => ({ status: 1, stderr: '' }),
+      () => true,
+    );
     expect(escaped.ok).toBe(false);
     expect(escaped.reason).toMatch(/does not keep writes inside the allowed paths \(exit 1\)/);
   });
@@ -219,7 +227,9 @@ describe('probeMacScopedBox: fail closed', () => {
     expect(c?.bin).toBe(SANDBOX_EXEC);
     expect(c?.args.slice(2)).toEqual(['/bin/sh', '-c', 'touch in/x && ! touch out/y 2>/dev/null']);
     expect(c?.profile).toContain(`(deny file-write* (subpath ${JSON.stringify(c?.cwd)}))`);
-    expect(c?.profile).toContain(`(allow file-write* (subpath ${JSON.stringify(join(c?.cwd as string, 'in'))}))`);
+    expect(c?.profile).toContain(
+      `(allow file-write* (subpath ${JSON.stringify(join(c?.cwd as string, 'in'))}))`,
+    );
     resetMacScopedProbe();
   });
 });
@@ -251,30 +261,33 @@ describe('launchMacScopedBox: fail closed', () => {
       ).rejects.toThrow(/credential cannot be kept from the agent's commands in the macOS sandbox/);
   });
 
-  it.skipIf(!canListenUnix)('writes the profile and wraps the command in sandbox-exec, the command built on the bridge port', async () => {
-    const w = world();
-    let seen = 0;
-    const l = await launchMacScopedBox({
-      ...base,
-      sandbox: w.plan,
-      missing: () => null,
-      cmd: (port) => {
-        seen = port;
-        return { bin: '/bin/echo', args: ['hi'], env: { A: `http://127.0.0.1:${port}/x` } };
-      },
-    });
-    try {
-      expect(l.command.bin).toBe(SANDBOX_EXEC);
-      expect(l.command.args[0]).toBe('-f');
-      expect(l.command.args.slice(2)).toEqual(['/bin/echo', 'hi']);
-      expect(seen).toBeGreaterThan(0);
-      expect(l.command.env.A).toBe(`http://127.0.0.1:${seen}/x`);
-      expect(l.command.env.HTTPS_PROXY).toBe(`http://127.0.0.1:${seen}`);
-      const profile = readFileSync(l.command.args[1] as string, 'utf8') as string;
-      expect(profile).toContain(`(allow network-outbound (remote ip "localhost:${seen}"))`);
-      expect(profile).toContain(`(deny file-write* (subpath ${JSON.stringify(w.wt)}))`);
-    } finally {
-      await l.cleanup();
-    }
-  });
+  it.skipIf(!canListenUnix)(
+    'writes the profile and wraps the command in sandbox-exec, the command built on the bridge port',
+    async () => {
+      const w = world();
+      let seen = 0;
+      const l = await launchMacScopedBox({
+        ...base,
+        sandbox: w.plan,
+        missing: () => null,
+        cmd: (port) => {
+          seen = port;
+          return { bin: '/bin/echo', args: ['hi'], env: { A: `http://127.0.0.1:${port}/x` } };
+        },
+      });
+      try {
+        expect(l.command.bin).toBe(SANDBOX_EXEC);
+        expect(l.command.args[0]).toBe('-f');
+        expect(l.command.args.slice(2)).toEqual(['/bin/echo', 'hi']);
+        expect(seen).toBeGreaterThan(0);
+        expect(l.command.env.A).toBe(`http://127.0.0.1:${seen}/x`);
+        expect(l.command.env.HTTPS_PROXY).toBe(`http://127.0.0.1:${seen}`);
+        const profile = readFileSync(l.command.args[1] as string, 'utf8') as string;
+        expect(profile).toContain(`(allow network-outbound (remote ip "localhost:${seen}"))`);
+        expect(profile).toContain(`(deny file-write* (subpath ${JSON.stringify(w.wt)}))`);
+      } finally {
+        await l.cleanup();
+      }
+    },
+  );
 });

@@ -33,9 +33,9 @@ import {
   isCodexAuthFailureText,
 } from '../src/adapters/codex-stream-parser.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
-import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { ChatStartInput, RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
+import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { protectedGitPaths } from '../src/git/harden.ts';
@@ -1445,7 +1445,9 @@ describe('codex in the runner harness sandbox: the adapter', () => {
         host: {
           platform: 'darwin',
           seatbeltProbe: () =>
-            seatbeltOk ? { ok: true, reason: 'test' } : { ok: false, reason: 'sandbox-exec is missing (macOS only)' },
+            seatbeltOk
+              ? { ok: true, reason: 'test' }
+              : { ok: false, reason: 'sandbox-exec is missing (macOS only)' },
           sandboxProbe: async () => {
             throw new Error("Codex's own sandbox must not be probed for a path-limited session");
           },

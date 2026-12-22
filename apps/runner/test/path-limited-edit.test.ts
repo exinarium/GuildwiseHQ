@@ -127,36 +127,44 @@ describe('pathLimitedEnforcement: the whole table', () => {
     ['codex', 'harness'],
     ['gemini', undefined],
     ['opencode', undefined],
-  ] as const)('darwin: %s (%s) gets the Seatbelt box when it starts, the refusal when not', (runtime, codexSandbox) => {
-    const base = { runtime, platform: 'darwin' as const, ...(codexSandbox ? { codexSandbox } : {}) };
-    // the bwrap probe is never asked on macOS
-    const probe = () => {
-      throw new Error('the bwrap probe must not run on macOS');
-    };
-    expect(pathLimitedEnforcement({ ...base, probe, seatbeltProbe: sbUp })).toEqual({ kind: 'seatbelt' });
-    const down = pathLimitedEnforcement({ ...base, probe, seatbeltProbe: sbDown });
-    expect(down.kind).toBe('refused');
-    if (down.kind === 'refused') {
-      expect(down.reason).toBe(
-        "path-limited edit cannot be enforced on this workstation: the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
-      );
-      expect(down.reason).not.toMatch(VENDOR);
-    }
-    const thrown = pathLimitedEnforcement({
-      ...base,
-      probe,
-      seatbeltProbe: () => {
-        throw new Error('profile rejected');
-      },
-    });
-    expect(thrown).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/Seatbelt.*profile rejected/) });
-  });
+  ] as const)(
+    'darwin: %s (%s) gets the Seatbelt box when it starts, the refusal when not',
+    (runtime, codexSandbox) => {
+      const base = { runtime, platform: 'darwin' as const, ...(codexSandbox ? { codexSandbox } : {}) };
+      // the bwrap probe is never asked on macOS
+      const probe = () => {
+        throw new Error('the bwrap probe must not run on macOS');
+      };
+      expect(pathLimitedEnforcement({ ...base, probe, seatbeltProbe: sbUp })).toEqual({ kind: 'seatbelt' });
+      const down = pathLimitedEnforcement({ ...base, probe, seatbeltProbe: sbDown });
+      expect(down.kind).toBe('refused');
+      if (down.kind === 'refused') {
+        expect(down.reason).toBe(
+          "path-limited edit cannot be enforced on this workstation: the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+        );
+        expect(down.reason).not.toMatch(VENDOR);
+      }
+      const thrown = pathLimitedEnforcement({
+        ...base,
+        probe,
+        seatbeltProbe: () => {
+          throw new Error('profile rejected');
+        },
+      });
+      expect(thrown).toMatchObject({
+        kind: 'refused',
+        reason: expect.stringMatching(/Seatbelt.*profile rejected/),
+      });
+    },
+  );
 
   it('linux never asks the Seatbelt probe; win32 keeps its refusal', () => {
     const seatbeltProbe = () => {
       throw new Error('must not run');
     };
-    expect(pathLimitedEnforcement({ runtime: 'claude-code', platform: 'linux', probe: up, seatbeltProbe })).toEqual({
+    expect(
+      pathLimitedEnforcement({ runtime: 'claude-code', platform: 'linux', probe: up, seatbeltProbe }),
+    ).toEqual({
       kind: 'runner-box',
     });
     expect(

@@ -2001,7 +2001,7 @@ Gaps, said plainly: the Gemini login files must exist inside the box for the CLI
 | Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes | yes (shell limited to `aom` by the box) | no: a shell limited to aom | yes (shell limited to `aom`) | yes (same) | no: shell and edit tools |
 | Business roles (office work) | yes | yes | yes | yes | yes | yes | yes |
 | Tester (browser; its E2E write scope is held by the commit guard) | yes | yes (a gateway with a local model too) | yes | yes | yes | yes | no: shell and edit tools |
-| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2); no on macOS: writes limited to certain paths | same as a Claude model | yes | no: writes limited to certain paths | yes (Linux, WSL2) | yes (Linux, WSL2) | no: shell and edit tools |
+| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2) and its Seatbelt box (macOS) | same as a Claude model (macOS: gateway only; Bedrock and Vertex refused) | yes | yes in the runner's Seatbelt box with an API key (a ChatGPT login refused) | yes (Linux, WSL2) | yes (Linux, WSL2) | no: shell and edit tools |
 | DevOps | yes | yes on a gateway (local models too: requests in the inner and outer box; chats, release prep and scans refused); no on Bedrock or Vertex: approval ceiling, worktree protection, grant folders | no: approval ceiling, worktree protection, grant folders | no: approval ceiling, worktree protection, grant folders | no: approval ceiling, worktree protection, grant folders | yes in the inner box (Linux, WSL2); outer-box work and release prep refused (approval ceiling), scans refused (all three) | no: shell and edit tools |
 | CEO | yes (restricted and full power) | yes, restricted¹ | yes, restricted¹ | no: a shell limited to aom | yes, restricted¹ | yes, restricted¹ | yes, restricted¹ (its typed `aom` tool) |
 
@@ -2034,9 +2034,11 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   run on a workstation with bubblewrap confirms it. With `mayCommit` the git admin folder, `objects`, `refs` and `logs` are
   writable as for a builder; `config`, `hooks` and the pointers stay read-only.
 - **Which enforcement** (`pathLimitedEnforcement`, `apps/runner/src/sandbox/path-limited.ts`, table pinned by
-  `apps/runner/test/path-limited-edit.test.ts`): Linux/WSL2 with a passing sandbox probe: the runner's box. Any other platform,
-  a failing probe, or Codex in its own profile (`sandbox: 'native'`, macOS): **refused**, never started unconfined, with
-  `path-limited edit cannot be enforced on this workstation: <reason>` (the reason never names the vendor). The CLIs' own
+  `apps/runner/test/path-limited-edit.test.ts`): Linux/WSL2 with a passing sandbox probe: the runner's box (`runner-box`).
+  macOS with a passing Seatbelt probe: the runner's Seatbelt box (`seatbelt`, every runtime, Codex's own profile replaced; see
+  "Path-limited edit on macOS"). Any other platform, a failing probe, or Codex in its own profile on Linux (`sandbox: 'native'`):
+  **refused**, never started unconfined, with `path-limited edit cannot be enforced on this workstation: <reason>` (the reason
+  never names the vendor). The CLIs' own
   sandboxes (Codex's profile, Gemini's) are not counted as equivalent: no test proves them. The runner's sandbox mode setting
   (`off`) does not apply to these sessions.
 - **Who is path-limited.** An edit role with a **non-empty** `writableGlobs` (not the tester, not a browser role). An edit
@@ -2059,10 +2061,41 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   credential added outside), a gateway through a `/gateway` route (its token added outside; a workstation's local or LAN
   endpoint is allowed as the upstream, an organization's must be public https), Bedrock and Vertex by their own hosts with the
   credential removed from every command claude starts and the Vertex key file hidden from the shell. Inside the box `WebFetch`
-  reaches only the allowed hosts. On macOS the architect and the writer on Claude Code are refused with the guarantee-based
-  message (the runner's sandbox is Linux-only; owner decision on this card).
+  reaches only the allowed hosts. On macOS the same plan runs in the runner's Seatbelt box (below); Bedrock and Vertex are
+  refused there (their credential cannot be kept from the commands claude starts).
 - **Merges.** A merge that conflicts in files outside the scope cannot be resolved inside the box (the write fails); the guard
   still rejects out-of-scope changes at the shift end. Aborting such a merge automatically is a follow-up.
+
+#### Path-limited edit on macOS (Seatbelt)
+
+On macOS the write scope is enforced by a `sandbox-exec` profile (`macScopedProfile`, `apps/runner/src/box/macos-profile.ts`)
+generated from the **same mount plan** as the Linux box (`harnessMounts`), every path resolved to its real path first
+(`/tmp`, `/var` are links to `/private/...`). `launchMacScopedBox` (`box/macos-launch.ts`) starts the egress proxy, a
+runner-side loopback bridge to it, writes the profile and wraps the command. The DevOps profile is not changed.
+
+- **Reads:** the whole filesystem, minus the runner's data directory, the owner's secret paths, `~/.claude`, `~/.claude.json`
+  and the keychains; every path the plan mounts is re-opened; the masked secret files of reference repositories stay denied.
+- **Writes:** the mounts in bubblewrap's order (parents first); a writable bind allows, a read-only bind or mask denies, and
+  the last matching rule wins. So the working folder is read-only, the scope folders and files are writable, and the
+  protected git paths, the ref fence and the session's own settings are read-only again over their writable parents. Besides
+  the mounts only `/dev/null`, `/dev/tty`, `/dev/stdout`, `/dev/stderr` and `/dev/dtracehelper`. `/tmp` is **not** writable:
+  `TMPDIR` is the session's own temp folder. A write outside fails with `EPERM`.
+- **Processes and network:** programs only from the system and developer-tool folders and the mounted paths; signals and
+  process info only inside the box; the DevOps profile's `mach-lookup` allowlist; network only to the bridge's loopback port
+  and the runner's IPC socket. The bridge port is visible to other local processes, so every route checks a per-session
+  stand-in bearer.
+- **Probe, fail closed:** `probeMacScopedBox` runs `sandbox-exec` with a one-folder scope; a write inside must work and a write
+  next to it must fail (cached ten minutes). If `sandbox-exec` is missing, the profile is rejected or the outside write works,
+  the role is refused: `the runner's macOS sandbox (Seatbelt) cannot start here (<cause>)`. No session runs without it.
+- **No shell shim:** macOS has no second sandbox for the shell, so a launch that needs a file or variable hidden from the agent's
+  commands is refused: Claude Code with Bedrock or Vertex, Codex with a ChatGPT login (an API key runs), a role without a
+  shell on Codex. Claude Code direct and gateway run. Gemini CLI and opencode have no macOS box for any role yet and stay
+  unavailable there.
+- **Shared rule:** `RuntimeEnvironment.osWriteLimit` (shared `runtimes.ts`): `false` refuses path-limited edit on every runtime
+  with `OS_WRITE_LIMIT_MISSING_REASON`; `true` lets Codex in its own sandbox on macOS run these roles (the runner's box
+  replaces its profile). The server and the web pass nothing and let the role through; the runner decides with the probe.
+- Not run on a Mac in CI: the profile text, the probe's failure paths and the selector are unit tested on Linux; Mac QA is
+  required.
 
 ### Provider keys: workstation and organization
 

@@ -13,19 +13,11 @@ import { connect, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathLimitedEditRefusal } from '@aom/shared';
-import {
-  type HarnessLaunch,
-  type LaunchedHarness,
-  SHELL_DOMAINS,
-} from '../adapters/harness-session.ts';
+import { type HarnessLaunch, type LaunchedHarness, SHELL_DOMAINS } from '../adapters/harness-session.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { harnessMounts, type Mount, proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { isModelApiHost } from './launch.ts';
-import {
-  type MacProfileInput,
-  macDevopsProfile,
-  macScopedProfile,
-} from './macos-profile.ts';
+import { type MacProfileInput, macDevopsProfile, macScopedProfile } from './macos-profile.ts';
 
 /**
  * quiet-approvals phase B, S5: the DevOps boxes on macOS. The inner and the outer box are alternative Seatbelt profiles
@@ -185,7 +177,10 @@ export async function launchMacScopedBox(l: MacScopedLaunch): Promise<LaunchedHa
     });
     bridge = await startTcpBridge(socketPath);
     const rp = l.realpath ?? realpathSync;
-    const { mounts, fileDests } = resolvedMounts(harnessMounts({ ...l.sandbox, proxySocket: socketPath }), rp);
+    const { mounts, fileDests } = resolvedMounts(
+      harnessMounts({ ...l.sandbox, proxySocket: socketPath }),
+      rp,
+    );
     const file = join(dir, 'scoped.sb');
     writeFileSync(
       file,
@@ -234,7 +229,8 @@ export function probeMacScopedBox(
   const missing = macBoxMissing(exists);
   if (missing) return { ok: false, reason: missing };
   const t = now();
-  if (!run && scopedProbeCache && t - scopedProbeCache.at < SCOPED_PROBE_TTL_MS) return scopedProbeCache.result;
+  if (!run && scopedProbeCache && t - scopedProbeCache.at < SCOPED_PROBE_TTL_MS)
+    return scopedProbeCache.result;
   let result: { ok: boolean; reason: string };
   const dir = realOrSelf(mkdtempSync(join(tmpdir(), 'aom-sprobe-')));
   try {
@@ -254,9 +250,13 @@ export function probeMacScopedBox(
       mayCommit: false,
     });
     const file = join(dir, 'p.sb');
-    writeFileSync(file, macScopedProfile({ mounts, hiddenReads: [], home: join(dir, 'home'), proxyPort: 1 }), {
-      mode: 0o600,
-    });
+    writeFileSync(
+      file,
+      macScopedProfile({ mounts, hiddenReads: [], home: join(dir, 'home'), proxyPort: 1 }),
+      {
+        mode: 0o600,
+      },
+    );
     const args = ['-f', file, '/bin/sh', '-c', 'touch in/x && ! touch out/y 2>/dev/null'];
     const r = run
       ? run(SANDBOX_EXEC, args, cwd)

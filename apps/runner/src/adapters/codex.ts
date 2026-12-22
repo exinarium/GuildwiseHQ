@@ -25,8 +25,8 @@ import {
   pathLimitedEditRefusal,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import { launchMacScopedBox, probeMacScopedBox } from '../box/macos-launch.ts';
+import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence } from '../git/harden.ts';
@@ -1517,13 +1517,7 @@ export class CodexAdapter implements RuntimeAdapter {
           `runtime_role_refused: ${pathLimitedEditRefusal('a shell limited to aom cannot be enforced in the macOS sandbox')}`,
         );
       const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
-      const {
-        hiddenFromShell: _h,
-        unsetForShell: _u,
-        replaceShell: _r,
-        cmd: _c,
-        ...rest
-      } = launch;
+      const { hiddenFromShell: _h, unsetForShell: _u, replaceShell: _r, cmd: _c, ...rest } = launch;
       harness = await (this.host.macLaunch ?? launchMacScopedBox)({
         ...rest,
         hiddenReads: [root, ...HOME_SECRETS.map((p) => join(this.realHome(), p))],
