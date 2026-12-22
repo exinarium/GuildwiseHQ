@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { storeSafetyState } from '../src/commands/safety.ts';
 import type { Pool } from '../src/db/pool.ts';
+import { EndpointLoad } from '../src/dispatcher/endpoint-load.ts';
 import { rebuildProjections, unsavedCascadeTargets } from '../src/projections/rebuild.ts';
 import { closeAdminPool, inRolledBackTransaction, q } from './helpers/db.ts';
-import { createWorld, type World } from './helpers/world.ts';
+import { createWorld, ok, type World } from './helpers/world.ts';
 
 let w: World;
 beforeAll(async () => {
@@ -158,6 +159,80 @@ describe('projections:rebuild keeps operational data', () => {
     // a second rebuild neither loses nor duplicates rows
     await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
     expect(await snapshot()).toEqual(before);
+  });
+
+  it('the per-endpoint shift limits of a workstation are the same after a rebuild', async () => {
+    const ws = w.workstationId;
+    const eps = ['127.0.0.1:8080', '127.0.0.1:8081'];
+    await q(`UPDATE workstations SET runtimes = $2::jsonb WHERE id = $1`, [
+      ws,
+      JSON.stringify([
+        {
+          id: 'direct-model',
+          endpoints: [
+            { endpoint: eps[0], uses: [{ scope: 'gateway' }], probe: 'ok' },
+            { endpoint: eps[1], uses: [{ scope: 'gateway', account: 'second' }], probe: 'ok' },
+          ],
+        },
+      ]),
+    ]);
+    const put = (body: Record<string, unknown>) =>
+      ok(w.t.req('PUT', `/api/workstations/${ws}/local-endpoints`, { cookie: w.owner.cookie, body }));
+    await put({ endpoint: eps[0], maxShifts: 2, contextTokens: null });
+    await put({ endpoint: eps[1], maxShifts: 5, contextTokens: 32768 });
+    await put({ endpoint: eps[0], maxShifts: 3, contextTokens: 8192 }); // a later change wins
+
+    const rowsOf = () =>
+      q(
+        `SELECT workstation_id, endpoint, max_shifts, context_tokens, updated_at, updated_by
+           FROM workstation_endpoint_settings WHERE workstation_id = $1 ORDER BY endpoint`,
+        [ws],
+      );
+    const page = async () =>
+      (
+        (await ok(w.t.req('GET', '/api/workstations', { cookie: w.owner.cookie }))) as {
+          workstations: Array<{ id: string; localEndpointSettings: unknown }>;
+        }
+      ).workstations.find((x) => x.id === ws)?.localEndpointSettings;
+    const limits = async () => {
+      const load = await EndpointLoad.load(w.t.app.ctx.pool, [ws]);
+      const shift = (accountKey: string) => ({
+        runtime: 'claude-code',
+        model: 'gateway:qwen3',
+        accountKey,
+        orgId: null,
+      });
+      return ['main', 'second'].map((k) => load.endpointOf(ws, shift(k)));
+    };
+
+    const before = { rows: await rowsOf(), page: await page(), limits: await limits() };
+    expect(before.rows).toHaveLength(2);
+    expect(before.rows.map((r) => [r.endpoint, r.max_shifts, r.context_tokens, r.updated_by])).toEqual([
+      [eps[0], 3, 8192, w.owner.id],
+      [eps[1], 5, 32768, w.owner.id],
+    ]);
+    expect(before.page).toEqual([
+      { endpoint: eps[0], maxShifts: 3, contextTokens: 8192 },
+      { endpoint: eps[1], maxShifts: 5, contextTokens: 32768 },
+    ]);
+    expect(before.limits).toEqual([
+      { endpoint: eps[0], limit: 3 },
+      { endpoint: eps[1], limit: 5 },
+    ]);
+
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
+    expect({ rows: await rowsOf(), page: await page(), limits: await limits() }).toEqual(before);
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
+    expect({ rows: await rowsOf(), page: await page(), limits: await limits() }).toEqual(before);
+  });
+
+  it('refuses a rebuild that would empty an unsaved table that references workstations', async () => {
+    await inRolledBackTransaction(async (db) => {
+      await db.query(
+        'CREATE TABLE rebuild_guard_ws_probe (workstation_id uuid NOT NULL REFERENCES workstations(id) ON DELETE CASCADE)',
+      );
+      expect(await unsavedCascadeTargets(db)).toEqual(['rebuild_guard_ws_probe']);
+    });
   });
 
   it('refuses a rebuild that would empty an unsaved operational table, and empties nothing', async () => {
