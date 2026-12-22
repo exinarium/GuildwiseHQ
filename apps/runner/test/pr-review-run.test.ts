@@ -1,15 +1,18 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type PrReviewRunPayload, PrReviewRunPayloadSchema, ReviewerRunSpecSchema } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChatStartInput, RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { BASELINE_PROMPT } from '../src/review/benchmark/baseline-prompt.ts';
+import { numberDiffForReviewer } from '../src/review/diff-lines.ts';
 import { PrReviewCommands } from '../src/review/pr-review-commands.ts';
 import { ReviewHeadMovedError, SymlinkNeutralisationError } from '../src/review/review-checkout.ts';
 import type { ReviewerRun } from '../src/review/reviewer-sandbox.ts';
 import { MemoryReviewerTokenStore } from '../src/review/reviewer-tokens.ts';
 import { anchoredLines, parseReviewerOutput, runPrReview } from '../src/review/run.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
+import { FIXTURE } from './review-diff-fixture.ts';
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -200,6 +203,52 @@ describe('the run payload and the diff', () => {
     const two = `===REVIEW-JSON===\n{"summary":"old","findings":[]}\nmore\n===REVIEW-JSON===\n\`\`\`json\n{"summary":"new","findings":[]}\n\`\`\``;
     expect(parseReviewerOutput(two)?.summary).toBe('new');
     expect(parseReviewerOutput('===REVIEW-JSON===\n{"summary":1}')).toBeNull();
+  });
+});
+
+describe('new-file line numbers in the reviewer diff', () => {
+  const scratchDiff = () =>
+    readFileSync(join((fx.prepared[0] as ReviewerRun).sandbox.scratch, 'pr.diff'), 'utf8');
+
+  it('the reviewer reads the numbered diff, and findings on new-file lines stay on those lines, anchored', async () => {
+    fx.deps.diff = async () => FIXTURE;
+    fx.setScript(async function* () {
+      yield {
+        kind: 'final',
+        text: answer([f('src/cart.ts', 55, 'Quantity zero'), f('src/cart.ts', 136, 'Odd line')]),
+      } as RuntimeEvent;
+      yield { kind: 'exit', code: 0 } as RuntimeEvent;
+    });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(scratchDiff()).toBe(numberDiffForReviewer(FIXTURE));
+    expect(scratchDiff()).toContain('    55 | +  if (quantity <= 0) {');
+    expect(out.outcome).toBe('completed');
+    if (out.outcome !== 'completed') return;
+    expect(out.findings.map((x) => [x.line, x.anchored])).toEqual([
+      [55, true],
+      [136, true],
+    ]);
+  });
+
+  it('a line that is a diff-file position, not a new-file line, keeps its number and is not anchored (never moved)', async () => {
+    fx.deps.diff = async () => FIXTURE;
+    fx.setScript(async function* () {
+      // position 10 of the diff file is the `quantity <= 0` row; the file has no changed line 10
+      yield { kind: 'final', text: answer([f('src/cart.ts', 10, 'Diff position')]) } as RuntimeEvent;
+      yield { kind: 'exit', code: 0 } as RuntimeEvent;
+    });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(out.outcome).toBe('completed');
+    if (out.outcome !== 'completed') return;
+    expect(out.findings).toHaveLength(1);
+    expect(out.findings[0]).toMatchObject({ path: 'src/cart.ts', line: 10, anchored: false });
+  });
+
+  it('the baseline renderers still get the raw diff', async () => {
+    fx.deps.diff = async () => FIXTURE;
+    fx.deps.renderers = BASELINE_PROMPT.renderers;
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(scratchDiff()).toBe(FIXTURE);
   });
 });
 
