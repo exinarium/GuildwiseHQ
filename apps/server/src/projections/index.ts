@@ -235,6 +235,8 @@ export const PROJECTION_TABLES = [
   'video_topics',
   'render_workers',
   'workstations',
+  // the owner's limit and window per local model endpoint (migration 3061): only ever written by WorkstationEndpointSettingsSet
+  'workstation_endpoint_settings',
   'workstation_passkeys',
   'workstation_org_serving',
   'projects',
