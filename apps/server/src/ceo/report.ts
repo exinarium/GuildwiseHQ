@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
-  type ActionClass,
   agreementScores,
   CEO_OUTCOME,
   CeoDoneDataSchema,
   CeoReportDataSchema,
-  CLASS_LABEL,
+  type DecidedSection,
   type DeskActor,
   type FloorDigest,
   localParts,
   type RunnerToServerOf,
+  renderDecidedMarkdown,
   renderFloorReportFallback,
   streamId,
   sumScores,
@@ -21,9 +21,10 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { ceoReportMail } from '../mail/ceo.ts';
+import { ceoReportMail, decidedForMail } from '../mail/ceo.ts';
 import { backlogNoticeLines, unreportedSuggestions } from './backlog-report.ts';
 import { ensureCeoThread } from './chat.ts';
+import { decidedForYou } from './decided-for-you.ts';
 import { buildFloorDigest } from './digest.ts';
 import { listOpenRepeats } from './jobs.ts';
 import { listOrderTurns } from './order-turns.ts';
@@ -33,6 +34,16 @@ import { loadCeo } from './state.ts';
 import { topicsReportLines } from './topics.ts';
 
 const systemBy: DeskActor = { kind: 'system' };
+
+/** The CEO's real name (the words of the section say "Ada"). */
+async function ceoNameOf(db: Queryable, orgId: string): Promise<string> {
+  const r = await one<{ name: string }>(
+    db,
+    `SELECT a.name FROM agents a JOIN ceo_settings c ON c.agent_id = a.id WHERE c.org_id=$1`,
+    [orgId],
+  ).catch(() => null);
+  return r?.name ?? 'Ada';
+}
 
 async function actionsOfDay(db: Queryable, orgId: string, now: Date) {
   return rows(
@@ -49,8 +60,8 @@ export async function renderCeoReportFallback(
   orgId: string,
   digest: FloorDigest,
   now: Date,
+  origin?: string,
 ): Promise<string> {
-  const acts = await actionsOfDay(db, orgId, now);
   const pending = await rows(
     db,
     `SELECT title FROM desk_items WHERE org_id=$1 AND status='open' AND subkind='ceo_recommendation' ORDER BY created_at LIMIT 20`,
@@ -64,14 +75,7 @@ export async function renderCeoReportFallback(
     '## Needs you',
     pending.length ? pending.map((p) => `- ${p.title}`).join('\n') : '- none',
     '',
-    '## Decisions the CEO took in the last 24 hours',
-    acts
-      .filter((a) => a.mode === 'decided')
-      .map(
-        (a) =>
-          `- ${CLASS_LABEL[a.class as ActionClass] ?? a.class}: ${a.subject_label}${a.status === 'undone' ? ' (undone)' : ''}`,
-      )
-      .join('\n') || '- none',
+    ...renderDecidedMarkdown(await decidedForYou(db, orgId), await ceoNameOf(db, orgId), origin),
     '',
     renderFloorReportFallback(digest).replace(/^# .*\n/, ''),
   ];
@@ -110,6 +114,7 @@ export async function postCeoReport(
   const digest = await buildFloorDigest(db, orgId, now, input.localDate);
   const thread = await ensureCeoThread(db, orgId);
   const acts = await actionsOfDay(db, orgId, now);
+  const decidedSection = await decidedForYou(db, orgId);
   // Repeated off-board jobs (4+ in 7 days, 10+ in 30): found now if the job log has not raised them yet, listed in the report.
   const found = await detectRepeats(db, orgId, now);
   if (found.length) await ctx.store.append(found, input.tx ? { tx: input.tx } : {});
@@ -186,6 +191,8 @@ export async function postCeoReport(
                 undoable: a.undoable,
                 correctable: a.mode === 'decided',
               })),
+              decidedForYou: decidedSection.decided,
+              handledByTeam: decidedSection.handled,
               repeats,
               orderTurns,
               scores,
@@ -212,6 +219,26 @@ export async function postCeoReport(
       actor: input.agentId ? agentActor(input.agentId) : SYSTEM_ACTOR,
       scope: orgScope(orgId),
     },
+    ...(decidedSection.decided.length || decidedSection.handled.entries.length
+      ? [
+          {
+            streamId: streamId.ceo(orgId),
+            event: {
+              type: 'InvolvementDecisionsReported',
+              payload: {
+                orgId,
+                deskItemId,
+                decisionIds: [
+                  ...decidedSection.decided.map((d) => d.decisionId),
+                  ...decidedSection.handled.entries.map((d) => d.decisionId),
+                ],
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: orgScope(orgId),
+          } satisfies AppendInput,
+        ]
+      : []),
     ...(suggestions.rows.length
       ? [
           {
@@ -242,6 +269,8 @@ export async function postCeoReport(
     `${input.report}${backlogText ? `\n${backlogText}` : ''}`,
     input.localDate,
     input.fallback,
+    decidedSection,
+    deskItemId,
   ).catch((err) => ctx.log.error({ err }, 'ceo report mail failed'));
 }
 
@@ -251,6 +280,8 @@ async function sendReportMail(
   report: string,
   localDate: string,
   fallback: boolean,
+  decided: DecidedSection,
+  deskItemId: string,
 ): Promise<void> {
   const ceo = await loadCeo(ctx.pool, orgId);
   const ownerId = await orgOwnerId(ctx.pool, orgId);
@@ -268,6 +299,8 @@ async function sendReportMail(
       localDate,
       report,
       fallback,
+      // A fallback report already carries the section in its text.
+      ...(fallback ? {} : { decided: decidedForMail(decided, deskItemId) }),
     }),
     orgId,
     kind: 'ceo.report',
@@ -337,7 +370,7 @@ export async function postFallbackReview(
   const found = await detectRepeats(ctx.pool, orgId, now);
   if (found.length) await ctx.store.append(found);
   const digest = await buildFloorDigest(ctx.pool, orgId, now, localDate);
-  const text = await renderCeoReportFallback(ctx.pool, orgId, digest, now);
+  const text = await renderCeoReportFallback(ctx.pool, orgId, digest, now, ctx.config.publicOrigin);
   await postCeoReport(ctx, ctx.pool, orgId, { report: text, localDate, fallback: true });
   await exec(ctx.pool, `UPDATE ceo_wakes SET status='done', done_at=$2 WHERE id = ANY($1::uuid[])`, [
     wakeIds,

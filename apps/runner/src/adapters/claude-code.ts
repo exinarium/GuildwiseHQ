@@ -15,7 +15,13 @@ import {
 import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { CARD_ATTACHMENTS_DIR, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
+import {
+  CARD_ATTACHMENTS_DIR,
+  type ClaudeAccountInfo,
+  isPathLimitedEdit,
+  MAIN_ACCOUNT,
+  pathLimitedEditRefusal,
+} from '@aom/shared';
 import { execa } from 'execa';
 import type { z } from 'zod';
 import { probeBwrap } from '../box/bwrap.ts';
@@ -66,15 +72,33 @@ import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { shieldCommand } from '../sandbox/main-clone-shield.ts';
+import { harnessWriteScope } from '../sandbox/path-limited.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
+  backendModelAccess,
+  closeScopedConfigDir,
+  directModelAccess,
+  openScopedConfigDir,
+  type ScopedModelAccess,
+  scopedClaudeEnv,
+  scopedClaudeSandbox,
+} from './claude-scoped-box.ts';
+import {
   BRIDGE_PORT,
+  harnessTestServices,
   launchInHarnessSandbox,
   probeDevopsBox,
   probeHarnessSandbox,
   SHELL_DOMAINS,
 } from './harness-session.ts';
+
+/** Path-limited edit: can the runner's sandbox start here (bubblewrap, then the harness sandbox's own self-test)? */
+export function scopedBoxProbe(platform: NodeJS.Platform): { ok: boolean; reason: string } {
+  const b = probeBwrap();
+  return b.ok ? probeHarnessSandbox(platform) : { ok: false, reason: b.reason };
+}
 
 /** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
 export function cardWorktreeRoots(worktrees: string): string[] {
@@ -780,6 +804,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       modelCapture?: ModelCapture;
       /** Test hook (gate-fixes-3 B-1): runs right after the outer box's writer entry is added, before the pins are read. */
       afterToolchainWriter?: () => void;
+      /** Test hook: the sandbox probe of a path-limited session (default: bubblewrap and the harness sandbox). */
+      scopedProbe?: () => { ok: boolean; reason: string };
+      /** Test hook: the checked Claude Code binary of a path-limited session (default: `boxedBin`). Never passed by registry.ts. */
+      scopedBin?: () => { path: string; real: string };
+      /** Test hook: the harness launch of a path-limited session (default: `launchInHarnessSandbox`). */
+      launch?: typeof launchInHarnessSandbox;
     } = {},
   ) {
     this.registry =
@@ -1085,6 +1115,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       protectedBranches: guard.protectedBranches ?? [],
       approvedCommands: guard.approvedCommands ?? [],
       ...(guard.readOnlyScan ? { readOnlyScan: true } : {}),
+      ...(guard.readOnlyScan && sandbox ? { scratch: sandbox.scratch } : {}),
       ...(guard.shiftKind ? { shiftKind: guard.shiftKind } : {}),
       frozenBranches: guard.frozenBranches ?? [],
       ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
@@ -1712,18 +1743,49 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (input.devopsBox) this.assertBox();
     else if (input.agent.isDevops && input.devopsGuard?.readOnlyScan === true) this.assertScanSandbox();
     else if (!input.agent.isDevops) this.assertCanRun();
+    // path-limited edit (architect, writer): the runner's sandbox with a write scope, or a refusal naming the guarantee
+    // (never an unconfined start); decided before any credential file is written
+    const scope = this.pathLimitedScope(input);
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
     const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account);
     // The Vertex key file exists from here on: whatever fails before the process runs (and so before its exit hook can remove
     // the file) removes it.
     try {
-      return await this.startShiftSession(input, account, bk);
+      return await this.startShiftSession(input, account, bk, scope ?? undefined);
     } catch (err) {
       bk?.cleanup();
       this.dropGuardFile(input, 'shift', input.devopsGuard?.sessionRef);
       throw err;
     }
+  }
+
+  /**
+   * Path-limited edit (docs/RUNNER.md): the write scope of an architect's or writer's card shift, or a thrown
+   * `runtime_role_refused: path-limited edit cannot be enforced on this workstation: <reason>` (macOS, no working sandbox, a
+   * scope too large). Null for every other session (unchanged).
+   */
+  pathLimitedScope(
+    input: Pick<ShiftStartInput, 'agent' | 'cwd' | 'kind' | 'writeScopeGlobs' | 'devopsBox' | 'boxRequestId'>,
+  ): WriteScope | null {
+    const a = input.agent;
+    const platform = this.host.platform ?? process.platform;
+    return harnessWriteScope({
+      pathLimited:
+        !a.isDevops &&
+        !input.devopsBox &&
+        !input.boxRequestId &&
+        input.kind !== 'devops' &&
+        input.kind !== 'ceo' &&
+        a.permissions.allowedTools.includes('edit') &&
+        isPathLimitedEdit(a),
+      runtime: 'claude-code',
+      platform,
+      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
+      cwd: input.cwd,
+      globs: input.writeScopeGlobs ?? a.permissions.writableGlobs ?? [],
+      warn: (m) => process.stderr.write(`WARN path-limited edit: ${m}\n`),
+    });
   }
 
   /**
@@ -2392,9 +2454,26 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     input: ShiftStartInput,
     account: ReturnType<ClaudeCodeAdapter['account']>,
     bk: ReturnType<ClaudeCodeAdapter['backendSession']>,
+    /** Path-limited edit: the whole claude process runs in the runner's sandbox with this write scope. */
+    scope?: WriteScope,
   ): Promise<RuntimeSession> {
     // quiet-approvals phase B: a DevOps request session runs in the box the runner builds (fail closed)
     if (input.boxRequestId && input.agent.isDevops && !bk) return this.startBoxedSession(input, account);
+    // path-limited edit: the box gets a config dir of its own, never the agent's shared one (other sessions' transcripts and
+    // settings, a chat's private login copy); its transcripts go back to the agent's dir when the session ends
+    let closeScoped = () => {};
+    if (scope) {
+      const agentConfigDir = input.sandbox.configDir;
+      const scopedDir = openScopedConfigDir({
+        agentDir: dirname(input.sandbox.home),
+        agentConfigDir,
+        sessionRef: input.shiftId,
+        cwd: input.cwd,
+        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+      });
+      closeScoped = () => closeScopedConfigDir(scopedDir, agentConfigDir);
+      input = { ...input, sandbox: { ...input.sandbox, configDir: scopedDir } };
+    }
     const dir = input.sandbox.configDir;
     await mkdir(dir, { recursive: true });
     const guard =
@@ -2433,6 +2512,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           input.agent.roleKey,
           input.agent.isDevops,
         );
+    // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
+    if (scope) delete settings.sandbox;
     if (settings.sandbox)
       for (const d of shadowedWrites(settings.sandbox.filesystem, input.cwd))
         process.stderr.write(
@@ -2444,6 +2525,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const end = () => {
       own.remove();
       lease?.release();
+      closeScoped();
     };
     try {
       input = this.prepareSkills(dir, own.dir, input, settings, (l) => {
@@ -2463,7 +2545,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       );
       const instructionsFile = this.writeSessionInstructions(dir, own.dir, input.instructionsMarkdown);
       // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
-      if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
+      // A path-limited box never holds the Claude login either: the model route adds it outside the box.
+      if (bk || scope) rmSync(join(dir, '.credentials.json'), { force: true });
       else await this.linkCredentials(dir, used, account.key);
 
       const cmd = buildClaudeCommand(
@@ -2490,7 +2573,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       );
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
-      const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
+      if (scope) {
+        return await this.spawnScoped(input, { cmd, dir, ownDir: own.dir, scope, bk, parser, hooks, end });
+      }
       // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
       const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
@@ -2529,6 +2615,107 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       end();
       throw err;
     }
+  }
+
+  /**
+   * Path-limited edit on Linux: the whole claude process in the runner's harness sandbox. The working folder is read-only
+   * except the write scope; the model through an egress-proxy route (direct Anthropic and gateways, local models included),
+   * Bedrock and Vertex by their own hosts with the credential kept from the commands claude starts. Fails closed.
+   */
+  private async spawnScoped(
+    input: ShiftStartInput,
+    s: {
+      cmd: ReturnType<typeof buildClaudeCommand>;
+      dir: string;
+      ownDir: string;
+      scope: WriteScope;
+      bk: ReturnType<ClaudeCodeAdapter['backendSession']>;
+      parser: ClaudeStreamParser;
+      hooks: Partial<ReturnType<ClaudeCodeAdapter['sessionHooks']>>;
+      end: () => void;
+    },
+  ): Promise<RuntimeSession> {
+    const { cmd, bk, parser, hooks } = s;
+    const bin = this.host.scopedBin?.() ?? this.boxedBin();
+    let access: ScopedModelAccess;
+    if (bk)
+      access = backendModelAccess({
+        backend: bk.backend,
+        source: bk.source,
+        env: bk.env,
+        bridgePort: BRIDGE_PORT,
+      });
+    else {
+      const cred = this.modelCredential(input.account);
+      if (!cred)
+        throw new Error(
+          `runtime_role_refused: ${pathLimitedEditRefusal('no Claude credential the runner can carry to the model was found here')}`,
+        );
+      const mr = this.modelRoute('none');
+      access = directModelAccess(modelProxyPlan(cred, mr.upstream, mr.opts), BRIDGE_PORT);
+    }
+    const policy = this.policy(input, input.cwd, false);
+    const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
+    const nuget = userNugetPackages(this.realHome());
+    const linux = (this.host.platform ?? process.platform) === 'linux';
+    const sandbox = scopedClaudeSandbox({
+      cwd: input.cwd,
+      writeScope: s.scope,
+      sandbox: input.sandbox,
+      ownDir: s.ownDir,
+      claudeBin: bin.real,
+      aomReadPaths: policy.aomReadPaths.length ? policy.aomReadPaths : [this.paths?.bin ?? join(root, 'bin')],
+      toolchainReadDirs: policy.toolchainReadPaths ?? [],
+      readonly: [...(input.addDirs ?? []), ...cardAttachmentDirs(input.sandbox), ...access.hiddenFiles],
+      readDirs: input.readDirs ?? [],
+      gitDirs: gitDirsOf(input.cwd),
+      mayCommit: input.agent.permissions.allowedTools.includes('edit') && input.agent.permissions.mayCommit,
+      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+      ...(nuget ? { nugetFallbackDir: nuget } : {}),
+      ...(linux ? { linux: { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() } } : {}),
+    });
+    const testServices = harnessTestServices(input, input.agent.roleKey, false);
+    const launch = await (this.host.launch ?? launchInHarnessSandbox)({
+      routes: access.routes,
+      cliHosts: access.cliHosts,
+      extraHosts: this.cfg.extraAllowedDomains,
+      ...(this.host.providers?.endpoints().length
+        ? { privateEndpoints: this.host.providers.endpoints() }
+        : {}),
+      ...(testServices ? { testServices } : {}),
+      ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
+      ...(access.hiddenFiles.length ? { hiddenFromShell: access.hiddenFiles } : {}),
+      ...(access.unsetForShell.length ? { unsetForShell: access.unsetForShell } : {}),
+      sandbox,
+      // the install is bound by its real folder: start it by its checked real path
+      cmd: { bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, access) },
+    });
+    return spawnSession({
+      bin: launch.command.bin,
+      args: launch.command.args,
+      cwd: input.cwd,
+      env: launch.command.env,
+      inheritEnv: false,
+      ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+      parseLine: (l) => parser.parseLine(l),
+      usage: () =>
+        bk
+          ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
+          : parser.usage(),
+      contextTokens: () => parser.contextTokens(),
+      logFile: input.logFile,
+      exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+      ...hooks,
+      onExit: async (r) => {
+        try {
+          await hooks.onExit?.(r);
+        } finally {
+          await launch.cleanup();
+          bk?.cleanup();
+          s.end();
+        }
+      },
+    });
   }
 
   /** The chat's transcript is in the agent's config dir (copied next to `cwd` when it was kept under another folder). */
@@ -3080,8 +3267,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     configDir: string,
     parser: ClaudeStreamParser,
     account: ClaudeAccount,
+    /** False for a path-limited box: its config dir never held the login, so nothing in it is copied back. */
+    harvest = true,
   ): Pick<Parameters<typeof spawnSession>[0], 'authFailure' | 'usageLimit' | 'onExit'> {
-    const paths = account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
+    const paths = harvest && account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
     return {
       authFailure: (stderr) => parser.authFailure || isAuthFailureText(stderr),
       usageLimit: (stderr) =>

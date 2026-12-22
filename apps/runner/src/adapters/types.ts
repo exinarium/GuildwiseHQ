@@ -4,6 +4,7 @@ import type {
   ClaudeAccountInfo,
   DevopsAuditEntry,
   ReportedBackend,
+  ReportedEndpoint,
   ReportedKey,
   ReportedModel,
   ReportedProvider,
@@ -39,6 +40,8 @@ export interface RuntimeCapabilities {
   keys?: ReportedKey[];
   /** Direct-model: the private-endpoint allow-list of this workstation (exact host:port entries). */
   privateEndpoints?: string[];
+  /** Direct-model: the local model endpoints, what uses each and the context window they report. */
+  endpoints?: ReportedEndpoint[];
   /** Claude Code: the backends (Bedrock, Vertex, gateway) with a credential on this workstation, with their models. */
   backends?: ReportedBackend[];
   /** Gemini CLI, opencode: the models this workstation offers. */
@@ -126,6 +129,11 @@ export interface ShiftStartInput {
   instructionsMarkdown: string;
   /** Worktree path or agent scratch dir. */
   cwd: string;
+  /**
+   * Path-limited edit: the globs the session may write (the guard's `effectiveWritableGlobs`: the role's globs plus the
+   * architect's investigation folder and report path). Absent: the role's own `writableGlobs`.
+   */
+  writeScopeGlobs?: string[];
   sandbox: Pick<Sandbox, 'home' | 'configDir' | 'scratch' | 'tmp' | 'cacheRoot'>;
   agent: AgentRuntimeSpec;
   /** AOM_IPC_URL, AOM_SHIFT_TOKEN, AOM_SHIFT_ID, AOM_SHIFT_ENV_FILE, PATH prefix, plus the sandbox env. */

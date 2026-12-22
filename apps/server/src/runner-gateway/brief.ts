@@ -40,6 +40,7 @@ import {
   type ShiftBrief,
   type SuiteJobSummary,
   scrubRemoteUrl,
+  shiftModelFor,
   streamId,
   unfinishedAcceptedNote,
   unfinishedSuites,
@@ -147,7 +148,7 @@ export function withCardModel(
   o: { model: string; effort?: string; runtime?: string } | null,
 ): AgentRuntimeSpec {
   if (!o || (o.runtime && o.runtime !== spec.runtime)) return spec;
-  return { ...spec, model: o.model, effort: o.effort ?? spec.effort };
+  return { ...spec, model: shiftModelFor(spec.runtime, spec.model, o), effort: o.effort ?? spec.effort };
 }
 
 /** Name of the person who last sent the card back from manual QA (null: it was never sent back). */
@@ -1187,6 +1188,8 @@ export async function devopsCardBrief(
     fields,
     project: project ? { key: project.key, name: project.name } : undefined,
     repo: repo?.name,
+    ...(card.branch_name ? { branch: String(card.branch_name).slice(0, 300) } : {}),
+    ...(card.worktree_path ? { worktreePath: String(card.worktree_path).slice(0, 4000) } : {}),
     ...(repo?.remote_url_normalized ? { remoteUrlNormalized: repo.remote_url_normalized as string } : {}),
     attachments: await briefAttachments(ctx.pool, card.id),
     comments: comments.reverse().map((m) => ({
@@ -1569,6 +1572,7 @@ export async function buildDevopsShiftStart(
         id: req.requested_by_id,
         name: req.requested_by_name ?? undefined,
       },
+      ...(req.origin ? { origin: req.origin } : {}),
       card,
       workstationName: ws.name,
       ...(fromWorkstationOwner ? { fromWorkstationOwner: true } : {}),

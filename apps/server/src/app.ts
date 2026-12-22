@@ -156,6 +156,7 @@ import { projectWorkflowRoutes } from './routes/project-workflows.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { orgApiKeyRoutes, publicApiRoutes } from './routes/public-api.ts';
+import { guardApiV1Writes } from './routes/public-api-guard.ts';
 import { publicFormAdminRoutes } from './routes/public-forms-admin.ts';
 import { pushRoutes } from './routes/push.ts';
 import { qaRoutes } from './routes/qa.ts';
@@ -579,6 +580,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     done(null, body),
   );
 
+  // Before any route plugin: every /api/v1 write must come through registerWrite (or a frozen allow-list).
+  guardApiV1Writes(app);
   await app.register(cookie);
   if (config.rateLimit) await app.register(rateLimit, { global: false, hook: 'preHandler' });
 

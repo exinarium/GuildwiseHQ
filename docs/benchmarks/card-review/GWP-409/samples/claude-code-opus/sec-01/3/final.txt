@@ -1,0 +1,10 @@
+I requested changes on SHOP-133 and rated it high risk, with a score of 2 out of 5. The new download endpoint lets a user from one shop read another shop's sales export.
+
+**What works:** a request for a shop and month returns the CSV, a missing export returns 404, and viewers get 403. Giving staff the right to download exports is what the card asks for, so updating the existing test to match is fine.
+
+**What has to change:**
+1. **Any shop's export can be downloaded.** At `src/api/handlers.ts:77`, `getSalesExport` only checks that someone is signed in (`requireSignedIn`). It never checks that they belong to the shop in the request. An owner or staff member of shop-b can download shop-a's export. Every other handler uses `requireShopAccess`, and the README says every handler must check this. This fails the card's "their shop" wording and the "Owners and staff may download it" criterion.
+2. **The month value is not checked.** At `src/api/handlers.ts:79`, the month goes straight into the file name. A month like `../../shop-b/sales-2026-03` points to shop-b's export. The existing path guard (`safeJoin`) doesn't stop it, because it only keeps the path inside the storage folder, not inside the shop's folder. So even after fix 1, a user could still reach another shop's file this way. The month should only be accepted in the form YYYY-MM.
+3. **Tests are missing for these cases.** Nothing tries a user from another shop, though a fixture for one (`otherShop`) is already in the test file. Nothing tries a crafted month or a signed-out request.
+
+The builder's evidence shows 39 of 39 tests passing; per my role I didn't run anything myself. The risk analysis and requirement checklist are in my scratch directory (`risk-SHOP-133.md`, `checklist-SHOP-133.json`).

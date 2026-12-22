@@ -1,6 +1,7 @@
 import {
   BACKEND_IDS,
   backendDef,
+  type LocalEndpointSetting,
   normalizeEndpoint,
   type ProviderKeyId,
   type SetProviderKeyRequest,
@@ -90,6 +91,15 @@ export function useSetPrivateEndpoints(workstationId: string) {
   return useMutation({
     mutationFn: (endpoints: string[]) =>
       put(`/workstations/${workstationId}/private-endpoints`, { endpoints }),
+    onSuccess: () => refreshSoon(qc, workstationId),
+  });
+}
+
+/** The owner's limit and manual context window for one local model endpoint of the workstation. */
+export function useSetLocalEndpointSettings(workstationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: LocalEndpointSetting) => put(`/workstations/${workstationId}/local-endpoints`, body),
     onSuccess: () => refreshSoon(qc, workstationId),
   });
 }

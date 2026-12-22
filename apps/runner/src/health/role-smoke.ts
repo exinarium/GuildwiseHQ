@@ -84,9 +84,16 @@ const CASES: Record<string, SmokeCase> = {
     argv: ['test', 'pass', '--evidence', 'smoke test'],
     expect: (r) => r.kind === 'outcome' && r.outcomeId === 'pass',
   },
+  // the close in the file form: a box shift in don't-ask mode is denied a line with paths, $, ~ or backticks on it.
   devops: {
-    files: {},
-    argv: ['devops-done', '--summary', 'smoke test'],
+    files: { 'devops-summary.md': 'smoke test\n', 'devops-commands.txt': 'true\n' },
+    argv: [
+      'devops-done',
+      '--summary-file',
+      '{scratch}/devops-summary.md',
+      '--commands-file',
+      '{scratch}/devops-commands.txt',
+    ],
     expect: (r) => r.kind === 'outcome' && r.outcomeId === 'devops_done',
   },
 };

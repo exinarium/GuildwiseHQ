@@ -1058,6 +1058,18 @@ describe('who may run what: the role check is the same for every harness runtime
     expect(builder.status).toBe(201);
     const oc = await hireWith('builder', 'opencode', 'openai/gpt-5');
     expect(oc.status).toBe(201);
+    // path-limited edit is enforced by the runner's sandbox: the architect and the writer are hired on every runtime,
+    // the Claude Code gateway with a local model included
+    for (const role of ['architect', 'writer'])
+      for (const [rt, model] of [
+        ['opencode', 'openai/gpt-5'],
+        ['gemini', 'gemini-2.5-pro'],
+        ['codex', 'gpt-6.1-sol'],
+        ['claude-code', 'gateway:qwen3-coder'],
+      ] as const) {
+        const res = await hireWith(role, rt, model);
+        expect(res.status, `${role} on ${rt}: ${JSON.stringify(res.body)}`).toBe(201);
+      }
   });
 
   it('refuses a Bedrock, Vertex or gateway model for the roles that work with the owner’s own login, and lets a builder have one', async () => {

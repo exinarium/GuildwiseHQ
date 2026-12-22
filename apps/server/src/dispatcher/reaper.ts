@@ -1,4 +1,5 @@
 import { getStage, streamId } from '@aom/shared';
+import { sweepIdempotency } from '../api-keys/idempotency.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import { endBaTaskShift } from '../commands/ba-tasks.ts';
@@ -54,6 +55,9 @@ export class Reaper {
         this.lastInboxPrune = t;
         await pruneRunnerInbox(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'runner inbox prune failed'),
+        );
+        await sweepIdempotency(this.ctx).catch((err) =>
+          this.ctx.log.error({ err }, 'idempotency sweep failed'),
         );
         await pruneRelayRequests(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'relay requests prune failed'),

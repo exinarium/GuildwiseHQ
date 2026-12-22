@@ -1,5 +1,14 @@
-import { choiceLabel, type DeskItemDto } from '@aom/shared';
+import {
+  changeHref,
+  chipText,
+  choiceLabel,
+  DECIDED_FOR_YOU,
+  type DecidedEntry,
+  type DeskItemDto,
+  withCeoName,
+} from '@aom/shared';
 import { Bot } from 'lucide-react';
+import { useEffect } from 'react';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { Reword } from '../../components/Reword.tsx';
 import { agreementText, classLabel, MODE_LABEL, pct } from '../../lib/ceo.ts';
@@ -89,10 +98,10 @@ export function CeoRecommendation({
 
 /** The daily report: what the CEO did in the last 24 hours (Undo for the Owner) and the training scores. */
 export function CeoReportBlock({ item }: { item: DeskItemDto }) {
-  return item.ceoReport ? <CeoReportBody report={item.ceoReport} /> : null;
+  return item.ceoReport ? <CeoReportBody report={item.ceoReport} name={item.ceo?.agentName ?? ''} /> : null;
 }
 
-function CeoReportBody({ report: r }: { report: NonNullable<DeskItemDto['ceoReport']> }) {
+function CeoReportBody({ report: r, name }: { report: NonNullable<DeskItemDto['ceoReport']>; name: string }) {
   const { reword } = useOrgTerms();
   const owner = useActiveOrgRole() === 'owner';
   const totals = r.scores.reduce((a, s) => ({ agreed: a.agreed + s.agreed, total: a.total + s.total }), {
@@ -162,6 +171,7 @@ function CeoReportBody({ report: r }: { report: NonNullable<DeskItemDto['ceoRepo
           </ul>
         )}
       </div>
+      <DecidedForYouSection entries={r.decidedForYou ?? []} owner={owner} name={name} />
       {r.orderTurns && r.orderTurns.length > 0 && (
         <div data-testid="ceo-report-order-turns">
           <h3 className="text-sm font-semibold text-fg">
@@ -197,6 +207,80 @@ function CeoReportBody({ report: r }: { report: NonNullable<DeskItemDto['ceoRepo
       )}
       {r.repeats && <RepeatsSection repeats={r.repeats} owner={owner} />}
       <TopicsReportSection />
+    </div>
+  );
+}
+
+/** "Decided for you" (GW2-07 4.2): each decision taken for the owner, with Correct this and Show the change. */
+export function DecidedForYouSection({
+  entries,
+  owner,
+  name = '',
+}: {
+  entries: DecidedEntry[];
+  owner: boolean;
+  name?: string;
+}) {
+  // The e-mail's "Correct this" link ends in #decided-<id>: bring that entry into view once the section is shown.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the entries load
+  useEffect(() => {
+    const id = window.location.hash.replace(/^#/, '');
+    if (id.startsWith('decided-')) document.getElementById(id)?.scrollIntoView?.({ block: 'center' });
+  }, [entries]);
+  return (
+    <div data-testid="ceo-report-decided">
+      <h3 className="text-sm font-semibold text-fg">{DECIDED_FOR_YOU.heading}</h3>
+      {entries.length === 0 ? (
+        <p className="text-sm text-subtle">{withCeoName(DECIDED_FOR_YOU.empty, name)}</p>
+      ) : (
+        <ul className="mt-1 divide-y divide-line">
+          {entries.map((e) => {
+            const href = changeHref(e);
+            const chip = chipText(e);
+            return (
+              <li
+                key={e.decisionId}
+                id={`decided-${e.decisionId}`}
+                className="py-1.5 text-sm target:bg-surface"
+                data-testid="ceo-report-decided-entry"
+              >
+                <p className="text-fg">{e.what}</p>
+                <p className="text-muted">{e.why}</p>
+                <span className="flex flex-wrap items-center gap-2 text-xs text-subtle">
+                  {chip && <span>{chip}</span>}
+                  {!e.reversible && <Badge tone="amber">{DECIDED_FOR_YOU.cantUndoChip}</Badge>}
+                  {e.corrected && <Badge tone="blue">Corrected</Badge>}
+                </span>
+                <span className="mt-1 flex flex-wrap items-center gap-2">
+                  {owner && !e.corrected && (
+                    <CorrectButton
+                      label={DECIDED_FOR_YOU.correct}
+                      testId={`report-decided-correct-${e.decisionId}`}
+                      target={{
+                        ...(e.actionId ? { actionId: e.actionId } : {}),
+                        involvementDecisionId: e.decisionId,
+                        ...(e.reversible ? {} : { irreversible: true }),
+                        label: e.what,
+                        ...(e.undoable && !e.undone ? { undoLabel: '' } : {}),
+                        ...(e.instead.length ? { instead: e.instead } : {}),
+                      }}
+                    />
+                  )}
+                  {href && (
+                    <a
+                      className="text-sm text-accent underline"
+                      href={href}
+                      data-testid={`report-decided-change-${e.decisionId}`}
+                    >
+                      {DECIDED_FOR_YOU.showChange}
+                    </a>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

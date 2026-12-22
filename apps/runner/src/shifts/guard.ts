@@ -569,7 +569,9 @@ async function committedPathsIn(
  * The globs a role may change, or null for the whole worktree. Testers use the project's E2E globs (resolved by the
  * runner); every other role, built-in or custom, uses its definition's `writableGlobs` (an empty list means nothing).
  */
-export function effectiveWritableGlobs(input: GuardInput): string[] | null {
+export function effectiveWritableGlobs(
+  input: Pick<GuardInput, 'roleKey' | 'e2eGlobs' | 'permissions' | 'extraWritableGlobs'>,
+): string[] | null {
   if (input.roleKey === 'tester') return input.e2eGlobs.length ? input.e2eGlobs : ['!**'];
   const g = input.permissions.writableGlobs;
   if (g === undefined || g === null) return null;

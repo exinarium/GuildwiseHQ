@@ -175,6 +175,8 @@ Every operation is in section 8 with its full shape. This is the map (test plan 
 
 ### 5.1 The list
 
+Built: see `docs/API.md`, "Writes: idempotency keys and the never-list".
+
 No scope reaches these, including `desk:answer:all`. Each is refused with 403 `never_by_key`, `details.reason` = the code in the first column, and the message "Only the owner can do this, in Guildwise" (plus where).
 
 | Code | Never by a key | How it is enforced |
@@ -372,6 +374,8 @@ A 429 is audited. It does not count towards the limits and does not touch the id
 - Paging is done by a small helper `keysetPage(db, baseSql, params, sort, cursor, limit)` (new, API-2). Today's queries (`listDesk`, `listBacklog`, `searchCards`, `listCiRuns`, `listDeployRuns`, `listActions`, thread messages) gain an optional `{ after, limit }` and keep their current callers unchanged.
 
 ### 7.3 Idempotency keys (every write)
+
+Built: see `docs/API.md`, "Writes: idempotency keys and the never-list".
 
 - Header `Idempotency-Key`: 1 to 128 characters from `[A-Za-z0-9_.:-]`. It is **required** on every POST, PATCH and DELETE; without it the response is 400 `idempotency_key_required`. Webhook ping and rotate are no exception.
 - Store (new): `api_idempotency(key_id, idem_key, request_hash, state 'in_flight'|'done', response_status, response_body jsonb, created_at, expires_at, PRIMARY KEY (key_id, idem_key))`. `request_hash` = sha256 of method, route template, path parameters and the canonical JSON body. The row is inserted with `in_flight` before the handler runs and finished in `onSend`.

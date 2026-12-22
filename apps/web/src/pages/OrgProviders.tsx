@@ -17,6 +17,7 @@ import {
   detailOf,
   draftProblem,
   emptyDraft,
+  endpointOf,
   parseModelIds,
   secretOf,
 } from '../components/providers/CredentialFields.tsx';
@@ -549,11 +550,7 @@ function SetKeyDialog({
                   currentGeneration: p.generation,
                   models: parseModelIds(draft.models),
                   ...(detailOf(p.provider, draft) ? { detail: detailOf(p.provider, draft) } : {}),
-                  ...(draft.baseUrl.trim()
-                    ? { baseUrl: draft.baseUrl.trim() }
-                    : draft.fields.baseUrl?.trim()
-                      ? { baseUrl: draft.fields.baseUrl.trim() }
-                      : {}),
+                  ...(endpointOf(p.provider, draft) ? { baseUrl: endpointOf(p.provider, draft) } : {}),
                 },
                 { onSuccess: onDone },
               )

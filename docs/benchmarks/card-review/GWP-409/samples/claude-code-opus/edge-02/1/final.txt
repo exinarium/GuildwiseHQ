@@ -1,0 +1,23 @@
+I sent SHOP-647 back for changes: page numbering is off by one, so page 1 returns the second page of results instead of the first.
+
+- **The bug:** in `src/catalog/search.ts:23`, `results.slice(page * pageSize, (page + 1) * pageSize)` counts pages from 0. With 5 products and a page size of 2, page 1 returns products 3–4. The last real page (page 3, which should hold product 5) comes back empty. The fix is `slice((page - 1) * pageSize, page * pageSize)`.
+- **Why the tests pass anyway:** the new test in `test/catalog.test.ts` only checks how many results come back, never which ones, so the builder's 39 of 39 passing doesn't catch this. The check for the default page size is also meaningless: it asserts "20 or fewer" over only 5 products. I asked for tests that check:
+  - page 1 holds the first products in name order;
+  - the last partial page holds the remainder;
+  - over more than 20 products, the default page size returns exactly 20;
+  - a page past the end is empty.
+
+Against the acceptance criteria:
+
+| Criterion | Verdict | Why |
+|---|---|---|
+| Accepts page and pageSize; page 1 is the first page | Not met | Page 1 returns the second page |
+| pageSize defaults to 20 | Met | Code defaults to 20, but its test doesn't really check it |
+| Without a page, all results are returned as before | Met | That path is unchanged |
+| A page past the end is empty | Met | Holds, but the last real page is wrongly empty too until the fix |
+
+I rated the risk medium and the score 2 of 5. Nothing else calls `searchProducts` yet, so existing behaviour is unaffected. The damage would come when the product screen's page selector uses it, because users would never see the first page of results.
+
+Bad input such as page 0, negative pages or a page size of 0 isn't validated. The card doesn't ask for that, so I didn't block on it.
+
+The checklist and risk analysis are in my scratch directory as `checklist-SHOP-647.json` and `risk-SHOP-647.md`.
