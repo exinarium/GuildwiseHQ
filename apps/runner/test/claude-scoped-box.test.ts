@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -188,6 +189,9 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
   const cwd = join(t, 'data', 'worktrees', 'P4-98eeafb0', 'P4-3');
   mkdirSync(cwd, { recursive: true });
   writeFileSync(join(cwd, 'README.md'), 'r');
+  // a real card worktree is a git repository: the write scope finds the existing files a glob such as `*.md` matches with
+  // `git ls-files`, so without one README.md is not in the scope and a write to it fails in the box
+  execFileSync('git', ['init', '-q', cwd], { stdio: 'ignore' });
   const paths = runnerPaths(join(t, 'data'));
   const sandbox = await ensureSandbox(paths, A, 'Bob');
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
