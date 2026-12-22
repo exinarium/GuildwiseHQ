@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
   agreementScores,
-  type DecidedSection,
-  renderDecidedMarkdown,
   CEO_OUTCOME,
   CeoDoneDataSchema,
   CeoReportDataSchema,
+  type DecidedSection,
   type DeskActor,
   type FloorDigest,
   localParts,
   type RunnerToServerOf,
+  renderDecidedMarkdown,
   renderFloorReportFallback,
   streamId,
   sumScores,
@@ -75,11 +75,7 @@ export async function renderCeoReportFallback(
     '## Needs you',
     pending.length ? pending.map((p) => `- ${p.title}`).join('\n') : '- none',
     '',
-    ...renderDecidedMarkdown(
-      await decidedForYou(db, orgId),
-      await ceoNameOf(db, orgId),
-      origin,
-    ),
+    ...renderDecidedMarkdown(await decidedForYou(db, orgId), await ceoNameOf(db, orgId), origin),
     '',
     renderFloorReportFallback(digest).replace(/^# .*\n/, ''),
   ];

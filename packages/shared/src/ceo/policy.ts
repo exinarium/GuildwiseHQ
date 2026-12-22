@@ -482,8 +482,7 @@ export function evaluatePolicy(policy: CeoPolicy, cls: string, input: PolicyInpu
       v = { ...v, reason: `${v.reason}; go with your recommendations does not apply: ${blocker}` };
     } else {
       const w = evaluateBase(policy, cls, input, new Set(LIFTABLE_CAUSES));
-      v =
-        w.verdict === 'allow' ? { verdict: 'allow', reason: GO_WITH_REASON, lifted: v.cause } : w;
+      v = w.verdict === 'allow' ? { verdict: 'allow', reason: GO_WITH_REASON, lifted: v.cause } : w;
     }
   }
   if (

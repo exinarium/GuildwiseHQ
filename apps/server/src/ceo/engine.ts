@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  askMeKindOf,
   type CeoActionMode,
   type CeoActionName,
   type CeoInverse,
   type CeoPolicy,
   type CeoRpc,
-  askMeKindOf,
   ceoLimitText,
   deskMode,
   evaluatePolicy,

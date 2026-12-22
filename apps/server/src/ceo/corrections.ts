@@ -72,10 +72,11 @@ export async function recordCorrection(
   }
   // "Decided for you": the correction is recorded against the decision; its action is the corrected action.
   const decision = req.involvementDecisionId
-    ? await one(ctx.pool, 'SELECT id, action_id, matter FROM involvement_decisions WHERE id=$1 AND org_id=$2', [
-        req.involvementDecisionId,
-        orgId,
-      ])
+    ? await one(
+        ctx.pool,
+        'SELECT id, action_id, matter FROM involvement_decisions WHERE id=$1 AND org_id=$2',
+        [req.involvementDecisionId, orgId],
+      )
     : undefined;
   if (req.involvementDecisionId && !decision) throw notFound('that decision was not found');
   if (decision?.action_id && !req.actionId) req = { ...req, actionId: decision.action_id as string };

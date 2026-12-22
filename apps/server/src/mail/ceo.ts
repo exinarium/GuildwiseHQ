@@ -1,4 +1,4 @@
-import { changeHref, DECIDED_FOR_YOU, type DecidedSection, chipText, withCeoName } from '@aom/shared';
+import { changeHref, chipText, DECIDED_FOR_YOU, type DecidedSection, withCeoName } from '@aom/shared';
 import { brandedMail, esc, type MailBlock } from './layout.ts';
 import type { MailMessage } from './mailer.ts';
 

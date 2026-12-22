@@ -96,7 +96,10 @@ export function chipText(e: {
 }
 
 /** Where "Show the change" goes: a PR (https only), a card's diff at the decided commit, or what the decision touched. */
-export function changeHref(e: { subject: DecidedSubject | null; change: DecidedChange | null }): string | null {
+export function changeHref(e: {
+  subject: DecidedSubject | null;
+  change: DecidedChange | null;
+}): string | null {
   const c = e.change;
   if (c) {
     if (c.kind === 'pull_request') return c.url && /^https:\/\//i.test(c.url) ? c.url : null;

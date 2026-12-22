@@ -1,4 +1,4 @@
-import { type DecidedEntry, type DecidedSection, type HandledEntry } from '@aom/shared';
+import type { DecidedEntry, DecidedSection, HandledEntry } from '@aom/shared';
 import { type Queryable, type Row, rows } from '../db/sql.ts';
 
 /** The decisions taken for the owner that no daily report has listed yet (GW2-07 4.2). */
@@ -9,19 +9,27 @@ const ref = (cards: Map<string, string>, id: unknown): string | null =>
 async function cardRefs(db: Queryable, ids: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!ids.length) return out;
-  for (const r of await rows<{ id: string; ref: string }>(db, 'SELECT id, ref FROM cards WHERE id = ANY($1::uuid[])', [ids]))
+  for (const r of await rows<{ id: string; ref: string }>(
+    db,
+    'SELECT id, ref FROM cards WHERE id = ANY($1::uuid[])',
+    [ids],
+  ))
     out.set(r.id, r.ref);
   return out;
 }
 
 function shape(r: Row, cards: Map<string, string>) {
   const s = (r.subject ?? {}) as { kind?: string; id?: string; label?: string };
-  const c = r.change as { kind: 'card_diff' | 'commit' | 'pull_request' | 'design_report'; cardId?: string; sha?: string; url?: string } | null;
-  const cardRef = ref(cards, r.card_id) ?? ref(cards, c?.cardId) ?? (s.kind === 'card' ? ref(cards, s.id) : null);
+  const c = r.change as {
+    kind: 'card_diff' | 'commit' | 'pull_request' | 'design_report';
+    cardId?: string;
+    sha?: string;
+    url?: string;
+  } | null;
+  const cardRef =
+    ref(cards, r.card_id) ?? ref(cards, c?.cardId) ?? (s.kind === 'card' ? ref(cards, s.id) : null);
   return {
-    subject: s.kind
-      ? { kind: s.kind, id: s.id ?? '', label: s.label ?? '', cardRef }
-      : null,
+    subject: s.kind ? { kind: s.kind, id: s.id ?? '', label: s.label ?? '', cardRef } : null,
     change: c
       ? { kind: c.kind, cardId: c.cardId ?? null, cardRef, sha: c.sha ?? null, url: c.url ?? null }
       : null,
@@ -53,11 +61,15 @@ export async function decidedForYou(db: Queryable, orgId: string): Promise<Decid
                         ORDER BY created_at LIMIT 10)`,
     [orgId],
   );
-  const ids = [...decidedRows, ...handledRows].flatMap((r) => [r.card_id, (r.change as any)?.cardId]).filter(Boolean) as string[];
+  const ids = [...decidedRows, ...handledRows]
+    .flatMap((r) => [r.card_id, (r.change as any)?.cardId])
+    .filter(Boolean) as string[];
   const cards = await cardRefs(db, [...new Set(ids)]);
   const decided: DecidedEntry[] = decidedRows.map((r) => {
     const { subject, change } = shape(r, cards);
-    const options = Array.isArray(r.item_options) ? (r.item_options as Array<{ id: string; label?: string }>) : [];
+    const options = Array.isArray(r.item_options)
+      ? (r.item_options as Array<{ id: string; label?: string }>)
+      : [];
     const answered = String(r.matter).includes('answer_question') && subject?.kind === 'desk';
     return {
       decisionId: r.id,
@@ -92,7 +104,9 @@ export async function decidedForYou(db: Queryable, orgId: string): Promise<Decid
     handled: {
       entries: handled,
       more: total,
-      moreWhat: String(rest[0]?.matter ?? '').replace(/^section3:/, '').replaceAll('_', ' '),
+      moreWhat: String(rest[0]?.matter ?? '')
+        .replace(/^section3:/, '')
+        .replaceAll('_', ' '),
     },
   };
 }
