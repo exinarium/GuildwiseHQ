@@ -1,3 +1,4 @@
+import type { InvolvementKind } from '../ceo/involvement-schema.ts';
 import { reservedKeyOfDesk } from '../ceo/policy.ts';
 import { type DeskLevelFacts, deskLevelOf } from '../desk/levels.ts';
 import { DESK_SUBKIND } from '../testing/index.ts';
@@ -17,14 +18,6 @@ export type NeverReason =
   | 'plan_approval'
   | 'budget_extension'
   | 'not_environment';
-
-export type InvolvementKind =
-  | 'design_approval'
-  | 'hiring'
-  | 'recipe_approval'
-  | 'release_test'
-  | 'release_production'
-  | 'sensitive_code';
 
 export interface KeyDeskFacts extends DeskLevelFacts {
   /** Whether the owner keeps this kind of decision at their involvement level (until levels are built: always true). */
