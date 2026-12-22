@@ -23,8 +23,10 @@ import { projectScope } from '../commands/common.ts';
 import { openItemForSubject } from '../commands/desk-coalesce.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import type { Tx } from '../db/tx.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { truncate } from './actions.ts';
+import { defaultSituation, recordDecisionIn, triageDecisionRef } from './decision-memory.ts';
 import { actAsAda } from './operator.ts';
 import type { CeoState } from './state.ts';
 
@@ -288,6 +290,38 @@ const triagedEvent = (
   scope: projectScope(run.orgId, run.projectId),
 });
 
+/**
+ * The verdict event and, for a park or next-batch verdict Ada acted on, her decision memory, in one transaction. Drop and
+ * release now get theirs from the engine with the action; a park or next batch changes nothing, so it has no action.
+ */
+async function appendVerdict(
+  ctx: Ctx,
+  ceo: CeoState,
+  run: TriageRunInput,
+  item: { id: string; title: string },
+  level: InvolvementLevel,
+  rec: Recorded,
+): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    await ctx.store.append([triagedEvent(ctx, ceo, run, item.id, level, rec)], { tx });
+    if (rec.state === 'acted' && (rec.verdict === 'park' || rec.verdict === 'next_batch') && ceo.agentId)
+      await recordDecisionIn(ctx, tx, {
+        orgId: run.orgId,
+        ceoAgentId: ceo.agentId,
+        cls: 'backlog.manage',
+        what: rec.verdict === 'park' ? 'Park a backlog item' : 'Keep a backlog item for the next batch',
+        reason: `Backlog triage: ${rec.reason}`,
+        subjectKind: 'backlog_item',
+        subjectId: item.id,
+        subjectLabel: `${run.projectKey}: ${truncate(item.title, 80)}`,
+        situation: defaultSituation('backlog.manage', 'backlog_item', item.id),
+        refs: [],
+        level: involvementOf(ceo.storedPolicy ?? ceo.policy).level,
+        sourceRef: triageDecisionRef(run.runKey, item.id),
+      });
+  });
+}
+
 export async function runBacklogTriage(
   ctx: Ctx,
   ceo: CeoState,
@@ -374,7 +408,7 @@ export async function runBacklogTriage(
       ? await carry(p.item_id, p.title, base)
       : { ...base, state: 'suggested' as const, why: 'it changed meanwhile' };
     if (res === 'limit') break;
-    await ctx.store.append([triagedEvent(ctx, ceo, run, p.item_id, level, res)]);
+    await appendVerdict(ctx, ceo, run, { id: p.item_id, title: p.title }, level, res);
   }
 
   // 2. Items with no verdict in this run.
@@ -438,7 +472,7 @@ export async function runBacklogTriage(
         if (res === 'limit') rec = { ...base, state: 'pending' };
         else rec = res;
       }
-      await ctx.store.append([triagedEvent(ctx, ceo, run, item.id, level, rec)]);
+      await appendVerdict(ctx, ceo, run, item, level, rec);
     }
   }
 
@@ -608,6 +642,39 @@ function ownerEvent(row: Row, state: TriageState, userId: string): AppendInput {
     actor: { kind: 'user', id: userId },
     scope: { orgId: row.org_id, projectId: row.project_id, audience: 'project' as const },
   };
+}
+
+/**
+ * The owner's undo of a park or next-batch verdict Ada acted on: the item stays open and is the owner's (`owner_kept`), so
+ * a later run only suggests closing it until it changes. A park or next batch changed nothing on the item, so there is
+ * nothing else to reverse. Returns what happened, in words.
+ */
+export async function keepTriagedItem(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  runKey: string,
+  itemId: string,
+): Promise<string> {
+  return withAppendTx(ctx.pool, async (tx) => {
+    const row = await one(tx, `SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key=$2 FOR UPDATE`, [
+      itemId,
+      runKey,
+    ]);
+    if (!row) return 'Not undone: that verdict was not found.';
+    if (row.state === 'owner_kept') return 'Not undone: the item is already kept open.';
+    if (row.state !== 'acted' || (row.verdict !== 'park' && row.verdict !== 'next_batch'))
+      return 'Not undone: the verdict was not a park or next batch Ada acted on.';
+    const open = await one(tx, `SELECT 1 FROM backlog_items WHERE id=$1 AND status='open'`, [itemId]);
+    if (!open) return 'Not undone: the item is no longer open.';
+    const later = await one(
+      tx,
+      `SELECT 1 FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key <> $2 AND created_at > $3 LIMIT 1`,
+      [itemId, runKey, row.created_at],
+    );
+    if (later) return 'Not undone: a later triage run gave the item a new verdict.';
+    await ctx.store.append([ownerEvent(row, 'owner_kept', user.id)], { tx });
+    return 'Kept open: Ada will not park it again unless it changes.';
+  });
 }
 
 /** After the answer commits: the suggested verdicts are applied as the owner, one transaction per item. */

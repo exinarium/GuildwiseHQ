@@ -102,8 +102,10 @@ export const CorrectCeoRequestSchema = z
     involvementDecisionId: z.uuid().optional(),
     /** Accept the way back on offer for a decision that cannot be undone (GW2-07 4.3): unticked is a decline. */
     compensate: z.boolean().default(false),
+    /** A decision memory of Ada's this corrects (a decision with no action, such as a triage park or next batch). */
+    decisionId: z.uuid().optional(),
   })
-  .refine((v) => v.actionId || v.orderTurnId || v.chatMessageId || v.deskItemId || v.text, {
+  .refine((v) => v.actionId || v.orderTurnId || v.chatMessageId || v.deskItemId || v.decisionId || v.text, {
     message: 'say what is corrected',
   })
   .refine((v) => v.remedy !== 'redo' || !!v.redo, {

@@ -191,6 +191,23 @@ export async function onUndo(ctx: Ctx, orgId: string, userId: string, a: Row): P
   });
 }
 
+/**
+ * An undo of a decision with no action (a park or next-batch triage verdict): a correction candidate about the decision
+ * memory, as for an undone action.
+ */
+export async function onTriageUndo(ctx: Ctx, orgId: string, userId: string, memory: Row): Promise<void> {
+  const subject = memory.subject_kind ? `${memory.subject_kind}:${memory.class}` : `class:${memory.class}`;
+  await observe(ctx, orgId, userId, {
+    about: memory.id as string,
+    cls: memory.class,
+    scope: subject,
+    text: `Correction: the owner undid Ada's decision "${String(memory.text).slice(0, 200)}"`,
+    source: 'owner_undo',
+    sourceRef: String(memory.source_ref),
+    kind: 'correction',
+  });
+}
+
 /** A person decided an item Ada recommended on: accepted when it is her choice, otherwise answered differently. */
 export async function onOwnerDecided(
   ctx: Ctx,
