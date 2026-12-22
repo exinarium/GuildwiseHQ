@@ -501,11 +501,27 @@ async function devopsStatus(ctx: Ctx, orgId: string, requestId: string): Promise
       ORDER BY created_at DESC, event_seq DESC LIMIT 6`,
     [r.thread_id],
   );
+  const handoff = await one(
+    ctx.pool,
+    `SELECT data FROM thread_messages WHERE thread_id=$1 AND kind='handoff' ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
+    [r.thread_id],
+  );
+  const handed: unknown = handoff?.data?.commands;
+  const cancel =
+    r.status === 'cancelled'
+      ? await one(
+          ctx.pool,
+          `SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='system' ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
+          [r.thread_id],
+        )
+      : undefined;
   return {
     requestId: r.id,
     status: r.status,
     done: r.status === 'done' || r.status === 'failed' || r.status === 'cancelled',
     summary: r.result_summary ?? null,
+    commands: Array.isArray(handed) ? handed.map(String) : [],
+    ...(cancel ? { reason: String(cancel.body).slice(0, 500) } : {}),
     progress: lines
       .reverse()
       .filter((l) => l.author_kind !== 'user')

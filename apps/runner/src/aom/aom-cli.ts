@@ -19,6 +19,7 @@ import {
   IPC_SESSION_PATH,
   type IpcReportResponse,
   type IpcRpcResponse,
+  isDevopsRequestTerminal,
   type LedgerMatch,
   PREP_OUTCOME,
   parseCommandLine,
@@ -1184,21 +1185,22 @@ async function ceoDevops(ctx: AomContext, p: Parsed): Promise<number> {
       status?: string;
       summary?: string;
       progress?: string[];
+      commands?: string[];
+      reason?: string;
     };
     for (const line of (s.progress ?? []).slice(seen)) ctx.io.out(`DevOps: ${line}\n`);
     seen = s.progress?.length ?? seen;
     if (s.status && s.status !== last) {
       last = s.status;
-      if (s.status !== 'done' && s.status !== 'failed')
-        ctx.io.out(`DevOps request ${requestId}: ${s.status}\n`);
+      if (!isDevopsRequestTerminal(s.status)) ctx.io.out(`DevOps request ${requestId}: ${s.status}\n`);
     }
-    if (s.status === 'done') {
-      ctx.io.out(`DevOps is done: ${s.summary ?? 'no summary'}\n`);
-      return 0;
-    }
-    if (s.status === 'failed') {
-      ctx.io.out(`DevOps failed: ${s.summary ?? 'no summary'}\n`);
-      return 1;
+    if (isDevopsRequestTerminal(s.status)) {
+      const cmds = s.commands?.length ? `\nCommands:\n${s.commands.map((c) => `- ${c}`).join('\n')}` : '';
+      if (s.status === 'done') ctx.io.out(`DevOps is done: ${s.summary ?? 'no summary'}${cmds}\n`);
+      else if (s.status === 'cancelled')
+        ctx.io.out(`DevOps request cancelled: ${s.reason ?? s.summary ?? 'no reason given'}${cmds}\n`);
+      else ctx.io.out(`DevOps failed: ${s.summary ?? 'no summary'}${cmds}\n`);
+      return s.status === 'done' ? 0 : 1;
     }
     if (now() >= deadline) {
       ctx.io.out(`still running: request ${requestId}; I'll follow up\n`);
@@ -2547,7 +2549,14 @@ const VERBS: Record<string, Verb> = {
   },
   'devops-done': async (ctx, p) => {
     const summary = textFlag(ctx, p, 'summary', true) as string;
-    return report(ctx, outcome('devops_done', summary, { summary, commands: many(p, 'command') }));
+    // File form: a close line that names only files in the scratch folder is not asked about by a box shift in
+    // don't-ask mode (paths, $HOME, ~ and backticks on the line are).
+    const file = one(p, 'commands-file');
+    const commands = [
+      ...many(p, 'command'),
+      ...(file !== undefined ? readCommands(ctx.readFile(file)) : []),
+    ].slice(0, 200);
+    return report(ctx, outcome('devops_done', summary, { summary, commands }));
   },
   /** GWP-34: the request is no longer needed (already in place). A terminal report; nothing the request asks for runs. */
   'devops-not-needed': async (ctx, p) => {
@@ -3357,6 +3366,7 @@ export const USAGE = `usage: aom <verb> [options]
   devops-approval --action "<a>" --reason "<r>" [--command "<c>"]...   DevOps engineer: ask the manager
   devops-question --text "<q>" --reason "<r>"   DevOps engineer: ask a question (goes through the normal chain; you resume with the answer)
   devops-done --summary "<text>" [--command "<c>"]...                  DevOps engineer: request completed
+  devops-done --summary-file <path> [--commands-file <path>]            same, from files (one command per line)
   devops-not-needed --checked "<one line>" [--command "<c>"]...        DevOps engineer: the request is no longer needed (checked; nothing run)
   devops-still-needed --checked "<one line>"                           DevOps re-check of a held request: still needed (it keeps waiting)
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
