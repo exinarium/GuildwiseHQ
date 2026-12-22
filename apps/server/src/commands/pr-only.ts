@@ -254,7 +254,7 @@ export async function applyPrListResult(
       (
         await rows(
           tx,
-          'SELECT id, change_id, closed_at, changed_lines FROM pr_reviews WHERE project_repo_id=$1',
+          'SELECT id, change_id, closed_at, changed_lines, review_state FROM pr_reviews WHERE project_repo_id=$1',
           [repoId],
         )
       ).map((k) => [k.change_id as string, k]),
@@ -269,7 +269,19 @@ export async function applyPrListResult(
       const prNumber = Number(c.id);
       const pr =
         Number.isInteger(prNumber) && prNumber > 0 && c.headSha ? { prNumber, headSha: c.headSha } : null;
-      if (k && !k.closed_at && pr)
+      // a known open pull request never reviewed (recorded before requests existed, or its request was skipped) gets
+      // an opened request for its head; one already reviewed gets a follow-up on new commits
+      if (k && !k.closed_at && pr && k.review_state === 'not_reviewed')
+        opened.push({
+          projectId,
+          repoId,
+          prReviewId: k.id as string,
+          target: { kind: 'pull_request', ...pr },
+          source: 'pr_opened',
+          pickup,
+          baseBranch: c.base,
+        });
+      else if (k && !k.closed_at && pr)
         updated.push({
           prReviewId: k.id as string,
           input: {
@@ -351,7 +363,8 @@ export async function applyPrListResult(
     if (events.length) await ctx.store.append(events, { tx });
     // Review requests, after the pull requests are recorded. One per pull request and head (the dedupe key): a webhook
     // hint and the poll of the same head give one request. An updated pull request is a follow-up round, and only after
-    // a posted round on an older head; a pull request never reviewed is still covered by its opened request.
+    // a posted round on an older head. A reviewed pull request with no posted round (its round failed or timed out) is
+    // left to a review by hand, as before: there is nothing to follow up, and automatic runs never restart by themselves.
     for (const input of opened) await requestReview(tx, input, now);
     for (const u of updated) {
       const last = await previousRound(tx, u.prReviewId);

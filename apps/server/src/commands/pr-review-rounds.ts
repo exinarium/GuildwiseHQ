@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  configuredForPrReview,
   GitRefSchema,
   type OrgRole,
   PR_REVIEW_CAPABILITY,
@@ -21,7 +22,7 @@ import { conflict } from '../errors.ts';
 import { latestRecordedReplay } from '../queries/pr-replays.ts';
 import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
-import { loadPrReviewRepoSettings } from '../review/repo-settings.ts';
+import { loadPrReviewRepoSettings, parseStoredPrReviewSettings } from '../review/repo-settings.ts';
 import { pickReviewerWorkstation, reviewerGate } from '../review/reviewer-gate.ts';
 import { reviewersFor } from '../review/reviewers-for.ts';
 import { reviewWorkItemFor } from '../review/work-item.ts';
@@ -136,7 +137,7 @@ export async function startPrReviewRound(
   const row = await one(
     tx,
     `SELECT pr.id, pr.project_repo_id, pr.change_id, pr.title, pr.base_branch, pr.review_state, pr.closed_at,
-            pr.url, pr.head_branch, r.remote_url_normalized, r.pr_only
+            pr.url, pr.head_branch, r.remote_url_normalized, r.pr_only, r.pr_review_settings
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id
       WHERE pr.id=$1 AND pr.project_id=$2 FOR UPDATE OF pr`,
     [input.prReviewId, input.projectId],
@@ -144,7 +145,12 @@ export async function startPrReviewRound(
   if (!row) return { started: false, reason: 'gone' };
   if (row.closed_at) return { started: false, reason: 'closed' };
   const followUp = input.followUp === true && row.review_state === 'reviewed';
-  if ((row.review_state !== 'not_reviewed' && !followUp) || !row.pr_only)
+  // PR-only, or settings that turn on the pull request or merge trigger
+  const configured = configuredForPrReview(
+    row.pr_only === true,
+    parseStoredPrReviewSettings(row.pr_review_settings),
+  );
+  if ((row.review_state !== 'not_reviewed' && !followUp) || !configured)
     return { started: false, reason: 'not_eligible' };
   let rerunOfRunId: string | null = null;
   let previous: PreviousRound | undefined;

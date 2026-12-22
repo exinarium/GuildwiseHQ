@@ -1,10 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { PR_REVIEW_REPO_SETTINGS_TODAY, type PrReviewRepoSettings } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { dispatchPrReviews } from '../src/commands/pr-review-runs.ts';
 import {
   endRequestsOfRound,
+  linkQueuedRequestsToRound,
   listQueuedRequests,
   markRequestStarted,
   requestReview,
+  requestStateOfRound,
+  settleEndedRequests,
   skipRequest,
 } from '../src/review/requests.ts';
 import { closeAdminPool } from './helpers/db.ts';
@@ -186,5 +191,142 @@ describe('requestReview', () => {
       { state: 'posted', reason: 'unchanged' },
       { state: 'skipped', reason: 'closed' },
     ]);
+  });
+
+  const addPr = async (n: number, state = 'not_reviewed') => {
+    const id = randomUUID();
+    await db().query(
+      `INSERT INTO pr_reviews (id, project_id, project_repo_id, change_id, url, title, author, head_branch, base_branch,
+                               opened_at, recorded_at, review_state, changed_lines)
+       VALUES ($1,$2,$3,$4,$5,$6,'dev',$7,'main',$8,$8,$9,10)`,
+      [
+        id,
+        w.projectId,
+        w.repoId,
+        String(n),
+        `https://github.com/acme/toy/pull/${n}`,
+        `Change ${n}`,
+        `feature/${n}`,
+        now,
+        state,
+      ],
+    );
+    return id;
+  };
+  const addRound = async (prReviewId: string, state: string, code: string | null = null) => {
+    const id = randomUUID();
+    await db().query(
+      `INSERT INTO pr_review_rounds (id, pr_review_id, project_id, reviewers, trigger, workstation_id, state, started_at, end_code)
+       VALUES ($1,$2,$3,ARRAY['first'],'auto',$4,$5,$6,$7)`,
+      [id, prReviewId, w.projectId, w.workstationId, state, now, code],
+    );
+    return id;
+  };
+  const stateOf = async (requestId: string) =>
+    (await db().query('SELECT state, reason, round_id FROM pr_review_requests WHERE id=$1', [requestId]))
+      .rows[0];
+
+  it('a started round answers every queued request of its pull request, and ends them when it ends', async () => {
+    const prId = await addPr(301);
+    const opened = await requestReview(
+      db(),
+      {
+        ...base(),
+        prReviewId: prId,
+        target: pr(A, 301),
+        source: 'pr_opened',
+        pickup: 'webhook',
+        baseBranch: 'main',
+      },
+      now,
+    );
+    const moved = await requestReview(
+      db(),
+      {
+        ...base(),
+        prReviewId: prId,
+        target: pr(B, 301),
+        source: 'pr_opened',
+        pickup: 'poll',
+        baseBranch: 'main',
+      },
+      now,
+    );
+    const roundId = await addRound(prId, 'running');
+    const linked = await linkQueuedRequestsToRound(db(), prId, roundId, now);
+    expect(linked.sort()).toEqual(
+      [(opened as { requestId: string }).requestId, (moved as { requestId: string }).requestId].sort(),
+    );
+    // still running: nothing ends
+    expect(await settleEndedRequests(db(), w.projectId, later)).toBe(0);
+    await db().query(`UPDATE pr_review_rounds SET state='posted' WHERE id=$1`, [roundId]);
+    expect(await settleEndedRequests(db(), w.projectId, later)).toBe(2);
+    expect(await stateOf((opened as { requestId: string }).requestId)).toMatchObject({
+      state: 'posted',
+      reason: null,
+      round_id: roundId,
+    });
+  });
+
+  it('a round that failed or timed out ends its requests as failed with the reason', async () => {
+    const prId = await addPr(302);
+    const r = await requestReview(
+      db(),
+      {
+        ...base(),
+        prReviewId: prId,
+        target: pr(A, 302),
+        source: 'pr_opened',
+        pickup: 'poll',
+        baseBranch: 'main',
+      },
+      now,
+    );
+    const roundId = await addRound(prId, 'timed_out', 'checkout');
+    await linkQueuedRequestsToRound(db(), prId, roundId, now);
+    await settleEndedRequests(db(), w.projectId, later);
+    expect(await stateOf((r as { requestId: string }).requestId)).toMatchObject({
+      state: 'failed',
+      reason: 'timed_out: checkout',
+    });
+  });
+
+  it('the dispatcher skips a follow-up with no posted review, and holds one past the daily cap', async () => {
+    const prId = await addPr(303, 'reviewed');
+    const r = await requestReview(
+      db(),
+      {
+        ...base(),
+        prReviewId: prId,
+        target: pr(B, 303),
+        source: 'pr_updated',
+        pickup: 'poll',
+        baseBranch: 'main',
+      },
+      now,
+    );
+    const requestId = (r as { requestId: string }).requestId;
+    await db().query('UPDATE projects SET pr_review_daily_cap=0 WHERE id=$1', [w.projectId]);
+    try {
+      await dispatchPrReviews(w.t.app.ctx);
+      expect(await stateOf(requestId)).toMatchObject({ state: 'queued' });
+    } finally {
+      await db().query('UPDATE projects SET pr_review_daily_cap=20 WHERE id=$1', [w.projectId]);
+    }
+    await dispatchPrReviews(w.t.app.ctx);
+    expect(await stateOf(requestId)).toMatchObject({
+      state: 'skipped',
+      reason: 'no posted review to follow up',
+    });
+  });
+});
+
+describe('requestStateOfRound', () => {
+  it('posted and unchanged are posted; any other end is failed; running is not an end', () => {
+    expect(requestStateOfRound('posted')).toEqual({ state: 'posted', reason: null });
+    expect(requestStateOfRound('unchanged')).toEqual({ state: 'posted', reason: 'unchanged' });
+    expect(requestStateOfRound('model_error')).toEqual({ state: 'failed', reason: 'model_error' });
+    expect(requestStateOfRound('running')).toBeNull();
+    expect(requestStateOfRound('posting')).toBeNull();
   });
 });

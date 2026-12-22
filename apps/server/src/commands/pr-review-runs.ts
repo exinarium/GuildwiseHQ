@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   applyRepoFindingsPolicy,
+  autoReviewsLeft,
+  effectivePrReviewRepoSettings,
   type FindingDisposition,
   type FindingKind,
   findingLabel,
@@ -11,6 +13,7 @@ import {
   mergeFindings,
   normaliseKind,
   type OrgRole,
+  PR_REVIEW_DAILY_CAP_DEFAULT,
   PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   type PrReviewDto,
@@ -38,13 +41,19 @@ import { type AdvisoryFinding, buildAdvisoryPost, repeatsOfEarlier } from '../re
 import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
 import { loadPrReviewRepoSettings, loadPrReviewSettingsOfPr } from '../review/repo-settings.ts';
+import {
+  linkQueuedRequestsToRound,
+  listQueuedRequests,
+  settleEndedRequests,
+  skipRequest,
+} from '../review/requests.ts';
 import { reviewerTokenStates } from '../review/reviewer-gate.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
 import { ownerPendingOf } from './owner-pending.ts';
 import { applyReplayRunResult, timeOutReplayRun } from './pr-replays.ts';
-import { prReviewQueue, requireSpendOwner } from './pr-review-cap.ts';
+import { autoReviewsUsed, prReviewQueue, requireSpendOwner, reviewDayFor } from './pr-review-cap.ts';
 import { RUN_GRACE_MS, type StartResult, startPrReviewRound } from './pr-review-rounds.ts';
 import { loadSizeContext, onPrReviewTimedOut, resolveTimedOutTwice, verdictOf } from './pr-size-check.ts';
 
@@ -83,7 +92,9 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
     ctx.pool,
     `SELECT DISTINCT p.id FROM project_repos r JOIN projects p ON p.id = r.project_id
        JOIN organizations o ON o.id = p.org_id
-      WHERE r.pr_only AND r.removed_at IS NULL AND p.status='active' AND NOT COALESCE(o.simulation, false)`,
+      WHERE (r.pr_only OR EXISTS (SELECT 1 FROM pr_review_requests q
+                                   WHERE q.project_repo_id = r.id AND q.state IN ('queued','started')))
+        AND r.removed_at IS NULL AND p.status='active' AND NOT COALESCE(o.simulation, false)`,
   );
   let started = 0;
   for (const p of projects) {
@@ -102,6 +113,9 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
 async function dispatchProject(ctx: Ctx, projectId: string): Promise<string[]> {
   return withAppendTx(ctx.pool, async (tx) => {
     await one(tx, 'SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+    const now = ctx.clock.now();
+    // requests whose round finished end first, so a follow-up of the same pull request may start below
+    await settleEndedRequests(tx, projectId, now);
     const queue = await prReviewQueue(tx, ctx, projectId);
     const targets: string[] = [];
     for (const item of queue.items) {
@@ -113,10 +127,56 @@ async function dispatchProject(ctx: Ctx, projectId: string): Promise<string[]> {
         requestedBy: null,
         enforceConcurrency: true,
       });
-      if (r.started) targets.push(r.target); // not started (concurrency): keeps its place in the window
+      if (r.started) {
+        targets.push(r.target);
+        await linkQueuedRequestsToRound(tx, item.prReviewId, r.roundId, now);
+      } // not started (concurrency): keeps its place in the window
     }
+    targets.push(...(await startQueuedFollowUps(ctx, tx, projectId, now)));
     return targets;
   });
+}
+
+/**
+ * The queued follow-up requests (an updated pull request): a follow-up round on the new commits, inside the same
+ * daily cap as the first reviews (an automatic request counts; a manual one never does). A request that cannot start
+ * for good (closed, never posted, gone) is skipped with the reason; one that waits (concurrency, no workstation)
+ * stays queued.
+ */
+async function startQueuedFollowUps(ctx: Ctx, tx: Tx, projectId: string, now: Date): Promise<string[]> {
+  const queued = (await listQueuedRequests(tx, projectId)).filter((q) => q.followUp && q.prReviewId);
+  if (!queued.length) return [];
+  const project = await one(tx, 'SELECT org_id, pr_review_daily_cap FROM projects WHERE id=$1', [projectId]);
+  const cap = Number(project?.pr_review_daily_cap ?? PR_REVIEW_DAILY_CAP_DEFAULT);
+  const day = await reviewDayFor(tx, project?.org_id as string, now);
+  let left = autoReviewsLeft(await autoReviewsUsed(tx, projectId, day), cap);
+  const targets: string[] = [];
+  for (const q of queued) {
+    const prReviewId = q.prReviewId as string;
+    if (q.capClass === 'auto' && left <= 0) continue; // past the cap: waits for a following day
+    const r = await startPrReviewRound(ctx, tx, {
+      projectId,
+      prReviewId,
+      trigger: q.capClass,
+      requestedBy: null,
+      enforceConcurrency: q.capClass === 'auto',
+      followUp: true,
+    });
+    if (r.started) {
+      targets.push(r.target);
+      if (q.capClass === 'auto') left--;
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, now);
+      continue;
+    }
+    if (r.reason === 'gone' || r.reason === 'closed' || r.reason === 'not_eligible')
+      await skipRequest(
+        tx,
+        q.id,
+        r.reason === 'not_eligible' ? 'no posted review to follow up' : r.reason,
+        now,
+      );
+  }
+  return targets;
 }
 
 /**
@@ -135,6 +195,10 @@ export async function triggerPrReview(
   await withAppendTx(ctx.pool, async (tx) => {
     await requireSpendOwner(tx, user, org, projectId);
     await one(tx, 'SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+    // the repository's settings may turn reviews by hand off
+    const settings = effectivePrReviewRepoSettings(await loadPrReviewSettingsOfPr(tx, prReviewId));
+    if (!settings.triggers.manual)
+      throw conflict('trigger_off', 'Manual reviews are turned off for this repository');
     const r = await startPrReviewRound(ctx, tx, {
       projectId,
       prReviewId,
@@ -147,6 +211,8 @@ export async function triggerPrReview(
     });
     if (r.started) {
       target = r.target;
+      // a queued request of this pull request (opened, updated) is answered by this round
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, ctx.clock.now());
       // the owner acted on a "timed out twice" item by re-running: it stops waiting for them
       await resolveTimedOutTwice(ctx, tx, prReviewId, 'owner_acted', user.id);
       return;

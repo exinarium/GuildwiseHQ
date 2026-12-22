@@ -167,6 +167,61 @@ export async function endRequestsOfRound(
   return ended.map((r) => r.id as string);
 }
 
+/**
+ * A round started on a pull request: every queued request of that pull request is answered by it (the opened request,
+ * an updated one, a manual one). Returns the ids it linked.
+ */
+export async function linkQueuedRequestsToRound(
+  tx: Queryable,
+  prReviewId: string,
+  roundId: string,
+  now: Date,
+): Promise<string[]> {
+  const linked = await rows(
+    tx,
+    `UPDATE pr_review_requests SET state='started', round_id=$2, started_at=$3
+      WHERE pr_review_id=$1 AND state='queued' RETURNING id`,
+    [prReviewId, roundId, now],
+  );
+  return linked.map((r) => r.id as string);
+}
+
+/** The request state a finished round gives: posted (also `unchanged`: nothing new to say), otherwise failed. */
+export function requestStateOfRound(
+  roundState: string,
+): { state: 'posted' | 'failed'; reason: string | null } | null {
+  if (roundState === 'running' || roundState === 'posting') return null;
+  if (roundState === 'posted') return { state: 'posted', reason: null };
+  if (roundState === 'unchanged') return { state: 'posted', reason: 'unchanged' };
+  return { state: 'failed', reason: roundState };
+}
+
+/**
+ * Ends the started requests of a project whose round has finished, whatever way it ended (posted, unchanged, failed,
+ * timed out, swept). Findings never decide the state. Returns the number ended.
+ */
+export async function settleEndedRequests(tx: Queryable, projectId: string, now: Date): Promise<number> {
+  const started = await rows(
+    tx,
+    `SELECT q.id, x.state, x.end_code FROM pr_review_requests q JOIN pr_review_rounds x ON x.id = q.round_id
+      WHERE q.project_id=$1 AND q.state='started' AND x.state NOT IN ('running','posting')`,
+    [projectId],
+  );
+  let n = 0;
+  for (const r of started) {
+    const end = requestStateOfRound(r.state as string);
+    if (!end) continue;
+    const reason = end.state === 'failed' && r.end_code ? `${end.reason}: ${r.end_code}` : end.reason;
+    await exec(
+      tx,
+      `UPDATE pr_review_requests SET state=$2, reason=$3, ended_at=$4 WHERE id=$1 AND state='started'`,
+      [r.id, end.state, reason, now],
+    );
+    n++;
+  }
+  return n;
+}
+
 /** A queued request that will not start (its pull request closed, or no review was ever posted to follow up). */
 export async function skipRequest(
   tx: Queryable,
