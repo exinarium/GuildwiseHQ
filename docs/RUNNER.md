@@ -2652,6 +2652,22 @@ they share one total (below).
   its own limit says so. The runner logs the total and its reason at each handoff, and the Environments page shows it
   ("Total handoff budget: 20 min (sum 30 min, capped at 20)"). A cap above 20 minutes is for large suites: the checks
   come out of the card's shift.
+- **Timeout retry (GWP-454).** At a builder's, tester's or writer's handoff (`RunChecksInput.timeoutRetry`, passed only
+  by `ShiftSupervisor.handoffChecks`), a run stopped at its own limit (every check, the assistant pack check, every unit
+  and guard run) runs once more with `timeoutRetryMin(limit)` = min(2 x limit, `CHECK_TIMEOUT_MAX_MIN` = 10) minutes
+  before its result counts; a 10-minute run is retried at 10. Not retried: a run cut by the handoff budget (its "budget
+  ran out" text stays), findings, a unit run with a failure seen before the cut, a run that could not start, a stopped
+  shift. Before the retry the runner SIGKILLs the first run's process group and waits up to 5 s until it is gone
+  (`reapGroup`; it skips the retry if the group stays). The retry launches afresh (key suffix `r`, new tmp dir, run id
+  and forwarders) and writes `<check>-<sha8>-retry.log`. It moves the handoff deadline by its own limit, so it is never
+  cut by the budget and later runs lose no time; all retries of one handoff add at most the handoff budget again (worst
+  case twice the budget; without allowance left the row says "not retried"). At most one retry per run per `aom handoff`.
+  The progress line says when a retry starts; the row's `timeoutRetry` evidence field holds both limits; the summary
+  says "passed on retry" or "timed out after 5 minutes, retried with 10 minutes, timed out again" (a unit run keeps the
+  GWP-118 "not finished, no failures" prefix); the accepted summary adds "Timeout retries added up to N min". A refusal
+  for a timed-out row and the "cannot run" desk alert (`brokenCheckAlertBody`) name the limit field
+  (`checkTimeLimitHint`). The conflict pre-move step, post-merge runs, regression units, CI jobs and the pack
+  regeneration never retry.
 - **One run, many short waits.** An agent's shell command is capped (15 minutes for Claude Code) and a command that is
   silent for 20 minutes trips the idle watchdog, so a total of 20 minutes or more cannot be one blocking `aom handoff`.
   The checks therefore run once in the background of the shift (`ActiveShift.checksInFlight`), and one `aom handoff` call
