@@ -494,15 +494,29 @@ async function carryOut(
       return { ...base, verdict: kept.verdict, outcome: kept.outcome, did: r.message, why: f.act.reason };
   }
   if (r.status === 'executed' || r.status === 'duplicate') {
-    const label = (r.result?.cards as Array<{ ref: string }> | undefined)?.[0]?.ref;
+    const card = (r.result?.cards as Array<{ id?: string; ref: string }> | undefined)?.[0];
+    // The environment problem links to the DevOps request Ada's answer filed, not to the question it answered.
+    const request =
+      f.kind === 'environment' && f.subject.kind === 'desk'
+        ? await devopsRequestOf(ctx, ceo.orgId, f.subject.id)
+        : undefined;
     return {
       ...base,
       verdict: 'act',
       outcome: 'acted',
-      did: r.message,
+      did: request ? `Sent it to DevOps (request ${String(request.id).slice(0, 8)}).` : r.message,
       why: f.act.reason,
       actionId: r.actionId,
-      ...(label ? { subjectKind: 'card', linkLabel: label } : {}),
+      ...(card?.ref
+        ? { subjectKind: 'card', linkLabel: card.ref, ...(card.id ? { subjectId: card.id } : {}) }
+        : {}),
+      ...(request
+        ? {
+            subjectKind: 'devops',
+            subjectId: request.id,
+            linkLabel: `DevOps request ${String(request.id).slice(0, 8)}`,
+          }
+        : {}),
     };
   }
   if (r.status === 'recommended')
@@ -515,6 +529,15 @@ async function carryOut(
       actionId: r.actionId,
     };
   return { ...base, verdict: 'act', outcome: 'failed', did: `${f.act.action} was refused.`, why: r.message };
+}
+
+/** The DevOps request an answer to an environment question filed (the request keeps the question in its context). */
+async function devopsRequestOf(ctx: Ctx, orgId: string, deskItemId: string) {
+  return one<{ id: string }>(
+    ctx.pool,
+    `SELECT id FROM devops_requests WHERE org_id=$1 AND context->>'deskItemId'=$2 ORDER BY created_at DESC LIMIT 1`,
+    [orgId, deskItemId],
+  ).catch(() => undefined);
 }
 
 async function actAsAda(ctx: Ctx, ceo: CeoState, f: Found) {

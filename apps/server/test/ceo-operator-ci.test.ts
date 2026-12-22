@@ -174,7 +174,7 @@ describe('the operator loop on a failing CI streak', () => {
     expect(text).toContain(SHA_A.slice(0, 7));
     const rows = await logRows();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ outcome: 'acted' });
+    expect(rows[0]).toMatchObject({ outcome: 'acted', subject_kind: 'card', subject_id: card?.cardId });
     expect(
       (
         await q(

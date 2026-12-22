@@ -92,5 +92,8 @@ describe('the operator loop on an environment problem', () => {
     const rows = await logRows();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ outcome: 'acted' });
+    // the report links the request it filed, not the question it answered
+    expect(rows[0]).toMatchObject({ subject_kind: 'devops', subject_id: reqs[0]?.id });
+    expect(rows[0]?.did).toContain(`request ${String(reqs[0]?.id).slice(0, 8)}`);
   });
 });
