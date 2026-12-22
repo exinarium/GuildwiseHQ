@@ -76,6 +76,8 @@ const config = defineConfig({
     { name: 'involvement', testMatch: 'involvement.spec.ts', dependencies: ['auth'] },
     // Involvement levels on the Desk: a Check-ins organization with a reachable CEO on a paired mock runner.
     { name: 'involvement-routing', testMatch: 'involvement-routing.spec.ts', dependencies: ['auth'] },
+    // Ada as the operator: the watch loop acts within the involvement level and lists it in the daily report
+    { name: 'operator-loop', testMatch: 'operator-loop.spec.ts', dependencies: ['auth'] },
     // "How involved do you want to be?" in setup: the hub step and page, Settings > Ada closing it, a scripted computer's answer.
     { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },

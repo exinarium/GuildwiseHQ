@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
 import { DecidedChangeSchema, DecidedEntrySchema, DecidedSubjectSchema } from '../ceo/decided-for-you.ts';
+import { OPERATOR_KINDS } from '../ceo/operator.ts';
 import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
 import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
 import { DeskDecisionDevice, DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
@@ -405,6 +406,24 @@ export const DeskItemDtoSchema = z.object({
             commands: z.array(z.string()),
             ask: z.string().nullable(),
             corrected: z.boolean(),
+          }),
+        )
+        .optional(),
+      /** What the operator loop did in the last 24 hours ("What I did"): each action with its link and reason. */
+      operator: z
+        .array(
+          z.object({
+            key: z.string(),
+            kind: z.enum(OPERATOR_KINDS),
+            at: z.string(),
+            saw: z.string(),
+            did: z.string(),
+            outcome: z.enum(['acted', 'woke_ada', 'left_for_owner', 'reported', 'failed']),
+            link: z
+              .object({ kind: z.enum(['card', 'devops', 'desk', 'ci']), id: z.string(), label: z.string() })
+              .optional(),
+            why: z.string().optional(),
+            actionId: z.string().optional(),
           }),
         )
         .optional(),
