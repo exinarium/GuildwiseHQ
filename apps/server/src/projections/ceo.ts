@@ -255,6 +255,14 @@ export const ceoProjectors: Record<string, Projector> = {
       ],
     );
   },
+  InvolvementDecisionsReported: async (tx, e) => {
+    const p = ev<'InvolvementDecisionsReported'>(e).payload;
+    await exec(
+      tx,
+      'UPDATE involvement_decisions SET reported_in=$2 WHERE id = ANY($1::uuid[]) AND reported_in IS NULL',
+      [p.decisionIds, p.deskItemId],
+    );
+  },
   CeoActionTaken: async (tx, e) => {
     const p = ev<'CeoActionTaken'>(e).payload;
     const status = p.mode === 'decided' ? 'done' : p.mode;

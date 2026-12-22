@@ -123,6 +123,11 @@ const AnswerP = z
 
 const answer: ActionDef<z.infer<typeof AnswerP>> = {
   cls: 'desk.answer_question',
+  // An answer that performs its action (tester loop, needs-split question) returns no inverse: never lifted.
+  undoable: (_p, pr) => {
+    const sub = (pr.data?.item as { subkind?: string } | undefined)?.subkind;
+    return sub !== DESK_SUBKIND.testerLoop && sub !== NEEDS_SPLIT_QUESTION_SUBKIND;
+  },
   schema: AnswerP,
   describe: (p, pr) =>
     `Answer "${pr.subjectLabel}" with ${p.option ? `option ${p.option}` : `"${truncate(p.text ?? '', 80)}"`}`,
@@ -190,6 +195,8 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
           ? 'decide'
           : tableMode,
       reservedKey: involvementReservedKey(env.ceo.policy, item.kind, item.subkind),
+      // The card's own owner decides: "go with your recommendations" does not overrule them.
+      ...(foreignOwner ? { ownerKeeps: 'card_owner' } : {}),
       // A loop, a park or a stop-loss is released from what the card shows (its thread, handoffs, usage), not from a cited
       // ledger entry: the CEO acts on it without one (owner decision, 22 Oct).
       needsEvidence: !branchDelegated && !LOOP_RELEASE_SUBKINDS.includes(item.subkind),
@@ -592,6 +599,7 @@ const releaseBackoffAction: ActionDef<z.infer<typeof CardP>> = {
 const PriorityP = z.object({ card: z.string().min(1).max(40), to: z.coerce.number().int().min(1).max(9) });
 const priority: ActionDef<z.infer<typeof PriorityP>> = {
   cls: 'card.reprioritise',
+  undoable: true,
   schema: PriorityP,
   describe: (p, pr) => `Set the priority of ${pr.subjectLabel} to ${p.to}`,
   async prepare(env, p) {
@@ -743,6 +751,7 @@ function agentPrepare(
 
 const pauseAgent: ActionDef<z.infer<typeof AgentP>> = {
   cls: 'agent.pause',
+  undoable: true,
   schema: AgentP,
   describe: (p, pr) => `Pause ${pr.subjectLabel}${p.reason ? ` (${p.reason})` : ''}`,
   prepare: agentPrepare((a) => (a.paused_at ? 'the agent is already paused' : undefined)),
@@ -775,6 +784,7 @@ const pauseAgent: ActionDef<z.infer<typeof AgentP>> = {
 
 const resumeAgent: ActionDef<z.infer<typeof AgentP>> = {
   cls: 'agent.resume',
+  undoable: true,
   schema: AgentP,
   describe: (_p, pr) => `Resume ${pr.subjectLabel}`,
   prepare: agentPrepare((a) => (a.paused_at ? undefined : 'the agent is not paused')),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
+import { DecidedChangeSchema, DecidedEntrySchema, DecidedSubjectSchema } from '../ceo/decided-for-you.ts';
 import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
 import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
 import { DeskDecisionDevice, DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
@@ -358,6 +359,24 @@ export const DeskItemDtoSchema = z.object({
           correctable: z.boolean().optional(),
         }),
       ),
+      /** "Decided for you": the decisions taken for the owner since the last report (GW2-07 4.2). */
+      decidedForYou: z.array(DecidedEntrySchema).optional(),
+      /** "Handled by the team": what the team closed without asking (GW2-07 3). */
+      handledByTeam: z
+        .object({
+          entries: z.array(
+            z.object({
+              decisionId: z.uuid(),
+              at: z.string(),
+              what: z.string(),
+              subject: DecidedSubjectSchema.nullable(),
+              change: DecidedChangeSchema.nullable(),
+            }),
+          ),
+          more: z.number().int(),
+          moreWhat: z.string(),
+        })
+        .optional(),
       /** Off-board jobs that keep coming back ("Things you keep asking me"). */
       repeats: z
         .array(
