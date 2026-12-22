@@ -5,6 +5,7 @@ import { PR_REVIEW_TIMEOUT_MS, PrReviewRunPayloadSchema, type PrReviewRunResult 
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { ForgeEnv } from '../../forge/types.ts';
+import type { IpcServer } from '../../ipc/server.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { PrReviewCommands } from '../pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
@@ -12,7 +13,13 @@ import { BASELINE_PROMPT } from './baseline-prompt.ts';
 import { reviewStage } from './card-brief.ts';
 import { CARD_SCORING_RULE } from './card-findings.ts';
 import { type CardSampleOutcome, runCardReviewSample, sampleDir, startCardIpc } from './card-run.ts';
-import { type CardStagedCase, cardOf, stageCardCase } from './card-stage.ts';
+import {
+  type CardStagedCase,
+  cardOf,
+  createCheckoutRoot,
+  removeCheckoutRoot,
+  stageCardCase,
+} from './card-stage.ts';
 import { classifySample, contaminationOf } from './classify.ts';
 import {
   cardReviewFingerprint,
@@ -79,6 +86,19 @@ export interface BenchmarkOptions {
   now?: () => Date;
   /** Which reviewer is measured (absent: pr-review). */
   target?: BenchmarkTarget;
+  /**
+   * Aborting ends a card-review run: the running review is stopped, the run's checkout root is removed and the run
+   * rejects with RunInterrupted; no result.json is written. The pr-review target ignores it.
+   */
+  signal?: AbortSignal;
+}
+
+/** A card-review run ended by its abort signal: nothing of the interrupted sample is scored, no result.json is written. */
+export class RunInterrupted extends Error {
+  override name = 'RunInterrupted';
+  constructor() {
+    super('the benchmark run was interrupted');
+  }
 }
 
 /** How many review calls a run makes. */
@@ -352,16 +372,27 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
   const timeoutMs = opts.timeoutMs ?? reviewStage().maxShiftMinutes * 60_000;
   mkdirSync(opts.out, { recursive: true });
 
+  const { signal } = opts;
+  const stopIfAborted = () => {
+    if (signal?.aborted) throw new RunInterrupted();
+  };
   const root = stageRoot(opts.paths.root, set.checksum);
   const staged = new Map<string, { pr: StagedCase; card: CardStagedCase }>();
   for (const entry of set.manifest.cases) {
+    stopIfAborted();
     const pr = await stageCase(set, entry, root);
     staged.set(entry.id, { pr, card: await stageCardCase(set, entry, pr, root) });
   }
+  stopIfAborted();
 
-  const ipc = await startCardIpc();
+  // this run's own checkout root, never the live worktrees folder; removed when the run ends, however it ends
+  const checkoutRoot = createCheckoutRoot(opts.paths.root);
+  const onExit = () => removeCheckoutRoot(opts.paths.root, checkoutRoot);
+  process.once('exit', onExit);
+  let ipc: IpcServer | undefined;
   const samples: SampleRecord[] = [];
   try {
+    ipc = await startCardIpc();
     for (const m of opts.models) {
       const adapter = opts.adapters.get(m.runtime);
       for (const entry of set.manifest.cases) {
@@ -370,6 +401,7 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
         for (let n = 1; n <= opts.samples; n++) {
           const rel = join('samples', `${m.runtime}-${m.model}`, entry.id, String(n));
           const dir = sampleDir(opts.out, rel);
+          stopIfAborted();
           log(`${m.runtime}/${m.model} ${entry.id} #${n}: reviewing (card)`);
           let o: CardSampleOutcome;
           try {
@@ -378,6 +410,8 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
               adapter,
               ipc,
               paths: opts.paths,
+              checkoutRoot,
+              ...(signal ? { signal } : {}),
               runtime: m.runtime,
               model: m.model,
               card,
@@ -404,6 +438,8 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
               noVerdict: 'error',
             };
           }
+          // an interrupted sample is not a result: it is neither recorded nor classified
+          stopIfAborted();
           const contamination = contaminationOf(o.events, {
             setRoot: set.root,
             ...('expectedFinding' in entry ? { expectedFinding: entry.expectedFinding } : {}),
@@ -465,7 +501,12 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
       }
     }
   } finally {
-    await ipc.stop();
+    try {
+      await ipc?.stop();
+    } finally {
+      removeCheckoutRoot(opts.paths.root, checkoutRoot);
+      process.removeListener('exit', onExit);
+    }
   }
 
   const source = sourceState(opts.sourceDir ?? import.meta.dirname, MEASURED_PATHS_CARD);
