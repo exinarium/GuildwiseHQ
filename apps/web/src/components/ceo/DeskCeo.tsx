@@ -8,6 +8,7 @@ import {
   withCeoName,
 } from '@aom/shared';
 import { Bot } from 'lucide-react';
+import { useEffect } from 'react';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { Reword } from '../../components/Reword.tsx';
 import { agreementText, classLabel, MODE_LABEL, pct } from '../../lib/ceo.ts';
@@ -220,6 +221,12 @@ export function DecidedForYouSection({
   owner: boolean;
   name?: string;
 }) {
+  // The e-mail's "Correct this" link ends in #decided-<id>: bring that entry into view once the section is shown.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the entries load
+  useEffect(() => {
+    const id = window.location.hash.replace(/^#/, '');
+    if (id.startsWith('decided-')) document.getElementById(id)?.scrollIntoView?.({ block: 'center' });
+  }, [entries]);
   return (
     <div data-testid="ceo-report-decided">
       <h3 className="text-sm font-semibold text-fg">{DECIDED_FOR_YOU.heading}</h3>
@@ -231,7 +238,12 @@ export function DecidedForYouSection({
             const href = changeHref(e);
             const chip = chipText(e);
             return (
-              <li key={e.decisionId} className="py-1.5 text-sm" data-testid="ceo-report-decided-entry">
+              <li
+                key={e.decisionId}
+                id={`decided-${e.decisionId}`}
+                className="py-1.5 text-sm target:bg-surface"
+                data-testid="ceo-report-decided-entry"
+              >
                 <p className="text-fg">{e.what}</p>
                 <p className="text-muted">{e.why}</p>
                 <span className="flex flex-wrap items-center gap-2 text-xs text-subtle">

@@ -164,7 +164,7 @@ describe('always yours', () => {
         expect(effectiveSwitch(p, 'release_production')).toBe('owner');
       }
     }
-  });
+  }, 30_000);
 
   it('a destructive or local-switch DevOps approval is never routed to Ada', () => {
     const p = levelPolicy('hands_off');

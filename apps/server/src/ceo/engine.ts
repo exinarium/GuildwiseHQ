@@ -654,8 +654,6 @@ export async function runAction(
     const lifted = !!verdict.lifted;
     if (lifted && !executed.inverse)
       console.warn(`ceo action ${rpc.action} was lifted as undoable but returned no inverse`);
-    const reserved = prepared.reservedKey ?? null;
-    const reviewed = !origin.acceptedFrom && (REVIEWED_CLASSES.has(eff.cls) || !!reserved);
     const storedState = stored ?? env.ceo.policy;
     const decisionEvents = lifted
       ? [
@@ -667,14 +665,7 @@ export async function runAction(
         ]
       : stored && (prepared.involvement || heldBack)
         ? [involvementDecisionEvent(env, stored, def, params, prepared, rpc.reason, executed)]
-        : reviewed
-          ? [
-              involvementDecisionEvent(env, storedState, def, params, prepared, rpc.reason, executed, {
-                basis: reserved && storedState.delegated.includes(reserved) ? 'handover' : 'policy',
-                matter: reserved ?? `class:${eff.cls}`,
-              }),
-            ]
-          : [];
+        : [];
     await ctx.store.append([
       auditEvent(env, origin, eff, call, prepared, 'decided', verdict, key, {
         result: executed.result,
