@@ -87,7 +87,9 @@ export function readDeskRoutes(ctx: Ctx) {
       );
       // The web query pages over everything the operator sees: keep the key's projects and page on until full.
       const kept: Awaited<ReturnType<typeof listDeskHistory>>['entries'] = [];
-      let cursor: string | undefined = after ? encodeHistoryCursor(strAt(after, 0), uuidAt(after, 1)) : undefined;
+      let cursor: string | undefined = after
+        ? encodeHistoryCursor(strAt(after, 0), uuidAt(after, 1))
+        : undefined;
       let more = false;
       for (let batch = 0; batch < 10; batch++) {
         const res = await listDeskHistory(ctx.pool, key.operatorUserId, key.orgId, {
@@ -103,7 +105,11 @@ export function readDeskRoutes(ctx: Ctx) {
       const page = kept.slice(0, limit);
       const last = page[page.length - 1];
       const next =
-        kept.length > limit && last ? { at: last.decidedAt, id: last.id } : more ? decodeHistoryCursor(cursor) : null;
+        kept.length > limit && last
+          ? { at: last.decidedAt, id: last.id }
+          : more
+            ? decodeHistoryCursor(cursor)
+            : null;
       return {
         data: page.map((e) => ({
           id: e.id,

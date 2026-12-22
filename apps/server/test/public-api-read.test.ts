@@ -296,13 +296,19 @@ describe('public API reads: desk, backlog, delivery, Ada', () => {
   });
 
   it('keeps Desk history to the key projects, walks it and shows the real keyMayAct facts', async () => {
-    const mk = async (cardId: string, title: string, status: string, data: unknown) => {
+    const mk = async (
+      cardId: string,
+      title: string,
+      status: string,
+      data: unknown,
+      subkind: string | null = null,
+    ) => {
       await q(`UPDATE cards SET decision_policy='any_manager' WHERE id=$1`, [cardId]);
       const r = await q(
-        `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, status, title, data, answered_at, created_at, updated_at)
-         SELECT gen_random_uuid(), org_id, project_id, id, 'question', $3, $2, $4::jsonb, CASE WHEN $3='open' THEN NULL ELSE now() END, now(), now()
+        `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, subkind, status, title, data, answered_at, created_at, updated_at)
+         SELECT gen_random_uuid(), org_id, project_id, id, 'question', $5, $3, $2, $4::jsonb, CASE WHEN $3='open' THEN NULL ELSE now() END, now(), now()
          FROM cards WHERE id=$1 RETURNING id`,
-        [cardId, title, status, JSON.stringify(data)],
+        [cardId, title, status, JSON.stringify(data), subkind],
       );
       return r[0]?.id as string;
     };
@@ -349,14 +355,20 @@ describe('public API reads: desk, backlog, delivery, Ada', () => {
     for (const id of ownIds) expect(seen).toContain(id);
     const wide = await get(all, '/api/v1/desk/history?limit=200');
     expect(wide.body.data.map((e: any) => e.id)).toContain(foreign);
-    expect((await get(limited, '/api/v1/desk/history?cursor=garbage')).body.error.code).toBe('invalid_cursor');
+    expect((await get(limited, '/api/v1/desk/history?cursor=garbage')).body.error.code).toBe(
+      'invalid_cursor',
+    );
     expect((await get(limited, `/api/v1/desk/history?projectId=${secondProject}`)).status).toBe(404);
 
     const answerKey = await key(a, ['desk:read', 'desk:answer:all'], [a.projectId]);
     const plain = await mk((await a.card({ title: 'Plain open' })).id, 'Plain open', 'open', {});
-    const decided = await mk((await a.card({ title: 'CEO open' })).id, 'CEO open', 'open', {
-      ceoDecision: { class: 'x' },
-    });
+    const decided = await mk(
+      (await a.card({ title: 'CEO open' })).id,
+      'CEO open',
+      'open',
+      { ceoDecision: { class: 'x' } },
+      'ceo_decision',
+    );
     const list = await get(answerKey, '/api/v1/desk?limit=200');
     const byId = new Map(list.body.data.map((d: any) => [d.id, d]));
     expect((byId.get(plain) as any).keyMayAct).toBe(true);
