@@ -5,6 +5,8 @@ export * from './errors.ts';
 export * from './events.ts';
 export * from './never.ts';
 export * from './never-list.ts';
+export * from './openapi.ts';
+export * from './openapi-docs.ts';
 export * from './operations.ts';
 export * from './read.ts';
 export * from './runs.ts';
