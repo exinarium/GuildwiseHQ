@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RUNNER_PRIVATE } from '../src/adapters/claude-policy.ts';
@@ -225,6 +226,24 @@ describe('build inputs and decision', () => {
     expect(b.key).not.toBe(a.key); // .gitignore is a tracked source
     writeFileSync(join(t.wt, 'dist/out.js'), 'built again\n');
     expect((await buildInputs(t.wt, ex)).key).toBe(b.key);
+  });
+
+  it('FIFOs and link cycles are never read: under e2e/ they are ignored, elsewhere they count by link text', async () => {
+    const t = setup();
+    const ex = excludedFromBuild(['e2e/**']);
+    const a = await buildInputs(t.wt, ex);
+    execFileSync('mkfifo', [join(t.wt, 'e2e/p')]);
+    symlinkSync('/dev/zero', join(t.wt, 'e2e/z'));
+    symlinkSync('..', join(t.wt, 'e2e/loop'));
+    expect((await buildInputs(t.wt, ex)).key).toBe(a.key);
+    // outside e2e/: a FIFO is skipped, a link is hashed by its target text and never followed
+    execFileSync('mkfifo', [join(t.wt, 'apps/p')]);
+    expect((await buildInputs(t.wt, ex)).key).toBe(a.key);
+    symlinkSync('..', join(t.wt, 'apps/loop'));
+    const b = await buildInputs(t.wt, ex);
+    expect(b.key).not.toBe(a.key);
+    symlinkSync('/dev/zero', join(t.wt, 'apps/loop2'));
+    expect((await buildInputs(t.wt, ex)).key).not.toBe(b.key);
   });
 
   it('decideBuild', () => {

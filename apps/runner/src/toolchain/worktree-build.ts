@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import {
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -117,27 +118,42 @@ const DEP_FILES = new Set([
   'packages.lock.json',
 ]);
 
-/** Files under a changed path (a new folder is listed as one entry by `git status`); a missing path is kept (deleted). */
-function filesUnder(root: string, rel: string, out: string[]): void {
+interface DirtyEntry {
+  path: string;
+  kind: 'file' | 'link' | 'missing';
+}
+
+/**
+ * Files under a changed path (a new folder is listed as one entry by `git status`). Excluded paths are never touched,
+ * links are not followed (their target text counts) and anything that is not a regular file or folder (FIFO, socket,
+ * device) is skipped, so a tester-written entry under e2e/ cannot block or exhaust the runner.
+ */
+function filesUnder(root: string, rel: string, excluded: (path: string) => boolean, out: DirtyEntry[]): void {
   const clean = rel.replace(/\/+$/, '');
-  let isDir = false;
+  if (excluded(clean) || excluded(`${clean}/_`)) return;
+  let st: ReturnType<typeof lstatSync>;
   try {
-    isDir = statSync(join(root, clean)).isDirectory();
+    st = lstatSync(join(root, clean));
   } catch {
-    out.push(clean);
+    out.push({ path: clean, kind: 'missing' });
     return;
   }
-  if (!isDir) {
-    out.push(clean);
+  if (st.isSymbolicLink()) {
+    out.push({ path: clean, kind: 'link' });
     return;
   }
+  if (st.isFile()) {
+    out.push({ path: clean, kind: 'file' });
+    return;
+  }
+  if (!st.isDirectory()) return;
   let names: string[] = [];
   try {
     names = readdirSync(join(root, clean));
   } catch {
     return;
   }
-  for (const n of names) if (n !== '.git') filesUnder(root, `${clean}/${n}`, out);
+  for (const n of names) if (n !== '.git') filesUnder(root, `${clean}/${n}`, excluded, out);
 }
 
 /**
@@ -160,13 +176,16 @@ export async function buildInputs(
       const path = e.slice(tab + 1);
       if (!excluded(path)) lines.push(`T ${e.slice(0, tab)} ${path}`);
     }
-  const dirty: string[] = [];
-  for (const c of await changedPaths(worktree)) filesUnder(worktree, c.path, dirty);
-  for (const path of new Set(dirty)) {
-    if (excluded(path)) continue;
+  const dirty: DirtyEntry[] = [];
+  for (const c of await changedPaths(worktree)) filesUnder(worktree, c.path, excluded, dirty);
+  const seen = new Set<string>();
+  for (const { path, kind } of dirty) {
+    if (seen.has(path) || excluded(path)) continue;
+    seen.add(path);
     let h = 'deleted';
     try {
-      h = sha(readFileSync(join(worktree, path)).toString('latin1'));
+      if (kind === 'link') h = `link:${sha(readlinkSync(join(worktree, path)))}`;
+      else if (kind === 'file') h = sha(readFileSync(join(worktree, path)).toString('latin1'));
     } catch {
       // deleted or unreadable
     }
