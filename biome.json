@@ -19,6 +19,7 @@
       "!benchmarks/review-defects/cases",
       "!benchmarks/review-defects/oracles",
       "!benchmarks/review-defects/manifest.json",
+      "!benchmarks/review-defects/results",
       "!.claude",
       "!.mcp.json",
       "!**/*.md",

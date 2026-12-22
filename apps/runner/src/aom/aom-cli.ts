@@ -1742,59 +1742,6 @@ const VERBS: Record<string, Verb> = {
     const runs = r.runs ?? r.result?.runs ?? [];
     return r.status === 'refused' || (runs.length > 0 && runs.every((x) => x.status === 'refused')) ? 1 : 0;
   },
-  /**
-   * `aom maintenance containers [--dry-run]`, `aom maintenance ci-rerun ...` and `aom maintenance vault-file ...` (DevOps): routine upkeep under the
-   * maintenance permission of this computer. The runner checks the permission first and decides what is removed.
-   */
-  maintenance: async (ctx, p) => {
-    const sub = p.positionals[0];
-    if (sub === 'containers') {
-      const r = (await rpc(ctx, 'maintenance.containers', has(p, 'dry-run') ? { dryRun: true } : {})) as {
-        message?: string;
-        removed?: Array<{ name: string; image: string; ageDays: number; ok: boolean; error?: string }>;
-      };
-      ctx.io.out(`${r.message ?? 'Done.'}\n`);
-      for (const x of r.removed ?? [])
-        ctx.io.out(
-          x.ok
-            ? `  ${x.name} (${x.image}, ${x.ageDays} days old)\n`
-            : `  ${x.name}: could not be removed (${x.error ?? 'failed'})\n`,
-        );
-      return (r.removed ?? []).some((x) => !x.ok) ? 1 : 0;
-    }
-    if (sub === 'ci-rerun') {
-      const params: Record<string, unknown> = {};
-      for (const k of ['card', 'env', 'repo', 'project', 'commit', 'branch']) {
-        const v = one(p, k);
-        if (v) params[k] = v;
-      }
-      const r = (await rpc(ctx, 'maintenance.ci_rerun', params)) as { message?: string };
-      ctx.io.out(`${r.message ?? 'CI re-run requested.'}\n`);
-      return 0;
-    }
-    if (sub === 'vault-file') {
-      const usage =
-        'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<title>"] [--card REF] [--tags a,b]';
-      if (!one(p, 'file') || !one(p, 'project') || !one(p, 'to')) throw new UsageError(usage);
-      const tags = String(one(p, 'tags') ?? '')
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
-      const r = await rpc(ctx, 'maintenance.vault_file', {
-        file: resolvePath(one(p, 'file') as string),
-        project: one(p, 'project'),
-        to: one(p, 'to'),
-        ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
-        ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
-        tags,
-      });
-      ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r)}\n`);
-      return 0;
-    }
-    throw new UsageError(
-      'usage: aom maintenance containers [--dry-run] | aom maintenance vault-file --file <path> --project KEY --to docs/<name> | aom maintenance ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>])',
-    );
-  },
   /** `aom recipe save --dir <scratch> --project KEY` (DevOps, in a recipe request): copy the drafted recipe into the project vault. */
   recipe: async (ctx, p) => {
     if (p.positionals[0] !== 'save' || !one(p, 'dir') || !one(p, 'project'))
@@ -2868,6 +2815,83 @@ const VERBS: Record<string, Verb> = {
     if (has(p, 'json')) ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
     else ctx.io.out(renderFetchPinned(r));
     return r.exitCode;
+  },
+  /**
+   * `aom maintenance containers`, `ci-rerun` and `vault-file ...` are routine upkeep (leftover test containers, CI re-run, a document into the project vault). `aom maintenance benchmark ...`: DevOps, with the maintenance permission on for the organization on this computer. The runner
+   * runs the review benchmark with the main sign-in, or puts back a tool folder a DevOps run changed.
+   */
+  maintenance: async (ctx, p) => {
+    const sub = p.positionals[0];
+    if (sub === 'containers') {
+      const r = (await rpc(ctx, 'maintenance.containers', has(p, 'dry-run') ? { dryRun: true } : {})) as {
+        message?: string;
+        removed?: Array<{ name: string; image: string; ageDays: number; ok: boolean; error?: string }>;
+      };
+      ctx.io.out(`${r.message ?? 'Done.'}\n`);
+      for (const x of r.removed ?? [])
+        ctx.io.out(
+          x.ok
+            ? `  ${x.name} (${x.image}, ${x.ageDays} days old)\n`
+            : `  ${x.name}: could not be removed (${x.error ?? 'failed'})\n`,
+        );
+      return (r.removed ?? []).some((x) => !x.ok) ? 1 : 0;
+    }
+    if (sub === 'ci-rerun') {
+      const params: Record<string, unknown> = {};
+      for (const k of ['card', 'env', 'repo', 'project', 'commit', 'branch']) {
+        const v = one(p, k);
+        if (v) params[k] = v;
+      }
+      const r = (await rpc(ctx, 'maintenance.ci_rerun', params)) as { message?: string };
+      ctx.io.out(`${r.message ?? 'CI re-run requested.'}\n`);
+      return 0;
+    }
+    if (sub === 'vault-file') {
+      const vaultUsage =
+        'usage: aom maintenance vault-file --file <path> --project KEY --to docs/<name> [--title "<title>"] [--card REF] [--tags a,b]';
+      if (!one(p, 'file') || !one(p, 'project') || !one(p, 'to')) throw new UsageError(vaultUsage);
+      const tags = String(one(p, 'tags') ?? '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const v = await rpc(ctx, 'maintenance.vault_file', {
+        file: resolvePath(one(p, 'file') as string),
+        project: one(p, 'project'),
+        to: one(p, 'to'),
+        ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
+        ...(one(p, 'card') ? { card: one(p, 'card') } : {}),
+        tags,
+      });
+      ctx.io.out(`${typeof v === 'string' ? v : JSON.stringify(v)}\n`);
+      return 0;
+    }
+    const usage =
+      'usage: aom maintenance containers [--dry-run] | ci-rerun (--card <REF> | --env <env> [--project KEY] | --repo <name> [--project KEY] [--commit <sha> | --branch <name>]) | vault-file --file <path> --project KEY --to docs/<name> | benchmark --model <id> [--model <id>]... [--samples <1-20>] [--cases <id,id>] [--commit <sha>] [--dry-run] | benchmark-status <run id> [--wait <minutes>] | restore-points | restore --folder <full path> [--point <id>]';
+    let r: unknown;
+    if (sub === 'benchmark') {
+      const samples = one(p, 'samples');
+      r = await rpc(ctx, 'maintenance.benchmark.start', {
+        model: p.flags.get('model') ?? [],
+        ...(samples !== undefined ? { samples: Number(samples) } : {}),
+        ...(one(p, 'cases') ? { cases: one(p, 'cases') } : {}),
+        ...(one(p, 'commit') ? { commit: one(p, 'commit') } : {}),
+        ...(has(p, 'dry-run') ? { dryRun: true } : {}),
+      });
+    } else if (sub === 'benchmark-status' && p.positionals[1]) {
+      const wait = one(p, 'wait');
+      r = await rpc(ctx, 'maintenance.benchmark.status', {
+        runId: p.positionals[1],
+        ...(wait !== undefined ? { wait: Number(wait) } : {}),
+      });
+    } else if (sub === 'restore-points') r = await rpc(ctx, 'maintenance.restore.list');
+    else if (sub === 'restore' && one(p, 'folder'))
+      r = await rpc(ctx, 'maintenance.restore', {
+        folder: one(p, 'folder'),
+        ...(one(p, 'point') ? { point: one(p, 'point') } : {}),
+      });
+    else throw new UsageError(usage);
+    ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+    return 0;
   },
   /** `aom toolchain list|add|remove`: tools sandboxed agents may use (the DevOps engineer registers what it installed). */
   toolchain: async (ctx, p) => {

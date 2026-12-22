@@ -8,6 +8,7 @@ import type { ForgeEnv } from '../../forge/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { PrReviewCommands } from '../pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
+import { BASELINE_PROMPT } from './baseline-prompt.ts';
 import { classifySample, contaminationOf } from './classify.ts';
 import { promptFingerprint, sha256, sourceState } from './fingerprint.ts';
 import { whileAlive } from './keep-alive.ts';
@@ -15,11 +16,13 @@ import type { BenchSet } from './manifest.ts';
 import {
   type BenchmarkResult,
   MEASURED_PATH,
+  type PromptSource,
   RESULT_SCHEMA,
   REVIEWER_INPUTS,
+  REVIEWER_INPUTS_CURRENT,
   renderReport,
 } from './report.ts';
-import { SEEDED_CATEGORIES } from './set.ts';
+import { type BenchmarkCase, CATEGORY_KIND, intentOf, SEEDED_CATEGORIES } from './set.ts';
 import { type StagedCase, stageCase, stageRoot } from './stage.ts';
 import { type SampleRecord, summariseModel } from './summarise.ts';
 import { rawTextOf, teeAdapter } from './tee.ts';
@@ -51,6 +54,8 @@ export interface BenchmarkOptions {
   sourceDir?: string;
   /** Whether a subset of the cases was selected. */
   partial?: boolean;
+  /** Which reviewer prompt: the current one (default) or the pinned baseline (before intent review). */
+  prompt?: 'current' | 'baseline';
   now?: () => Date;
 }
 
@@ -70,6 +75,32 @@ export function planLine(
 }
 
 const write = (file: string, data: string) => writeFileSync(file, data);
+
+/**
+ * The intent fields of a case's run payload: the PR body and the linked card, read from pr.md and card.md only. The
+ * baseline prompt gets none (the reviewer before intent review never saw them).
+ */
+export function intentPayload(
+  setRoot: string,
+  entry: Pick<BenchmarkCase, 'card' | 'pr'>,
+  prompt: 'current' | 'baseline',
+): {
+  prBody?: string;
+  workItem?: { source: 'card'; title: string; description: string; criteria: string[] };
+} {
+  if (prompt === 'baseline') return {};
+  const intent = intentOf(setRoot, entry);
+  return {
+    // a case without pr.md (set 1.0) is a pull request with an empty description, never a host lookup
+    prBody: intent.prBody ?? '',
+    workItem: {
+      source: 'card',
+      title: intent.card.title,
+      description: intent.card.description,
+      criteria: intent.card.acceptanceCriteria,
+    },
+  };
+}
 const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
 
 /**
@@ -88,6 +119,9 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
   const startedAt = now().toISOString();
   const { set } = opts;
   const timeoutMs = opts.timeoutMs ?? PR_REVIEW_TIMEOUT_MS;
+  const prompt = opts.prompt ?? 'current';
+  const promptSource: PromptSource =
+    prompt === 'baseline' ? { label: 'baseline', commit: BASELINE_PROMPT.commit } : { label: 'current' };
   mkdirSync(opts.out, { recursive: true });
 
   // stage every case once (reused by every model and sample)
@@ -113,6 +147,7 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
       throw new Error('the review benchmark makes no HTTP call');
     }) as unknown as typeof fetch,
     log,
+    ...(prompt === 'baseline' ? { renderers: BASELINE_PROMPT.renderers } : {}),
   });
 
   const samples: SampleRecord[] = [];
@@ -139,6 +174,7 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
           model: m.model,
           timeoutMs,
           offline: true,
+          ...intentPayload(set.root, entry, prompt),
           replay: {
             replayId: randomUUID(),
             replayPrId: randomUUID(),
@@ -210,6 +246,9 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
           runId,
           verdict: c.verdict,
           findingClasses: c.findingClasses,
+          findingKinds: c.findingKinds,
+          falseAlarmKinds: c.falseAlarmKinds,
+          extraByKind: c.extraByKind,
           underRated: c.underRated,
           extraFindings: c.extraFindings,
           extraFindingsAtOrAboveBlocking: c.extraFindingsAtOrAboveBlocking,
@@ -237,11 +276,12 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
         blockingSeverity: set.manifest.blockingSeverity,
       },
       path: MEASURED_PATH,
-      inputs: REVIEWER_INPUTS,
+      inputs: prompt === 'baseline' ? REVIEWER_INPUTS : REVIEWER_INPUTS_CURRENT,
       guildwiseCommit: source.commit,
       dirty: source.dirty,
       dirtyPaths: source.dirtyPaths,
-      prompt: promptFingerprint(),
+      prompt: prompt === 'baseline' ? promptFingerprint(BASELINE_PROMPT.renderers) : promptFingerprint(),
+      promptSource,
       models: opts.models,
       samples: opts.samples,
       timeoutMs,
@@ -251,7 +291,7 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
       finishedAt: now().toISOString(),
     },
     models: opts.models.map((m) =>
-      summariseModel(m.runtime, m.model, set.manifest.cases, samples, SEEDED_CATEGORIES),
+      summariseModel(m.runtime, m.model, set.manifest.cases, samples, SEEDED_CATEGORIES, CATEGORY_KIND),
     ),
     samples,
   };

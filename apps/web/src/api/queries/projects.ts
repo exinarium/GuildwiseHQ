@@ -1,5 +1,6 @@
 import {
   type AddRepoRequest,
+  type CiComparisonReport,
   type ConvertPreview,
   ConvertPreviewSchema,
   type ConvertProjectRequest,
@@ -338,6 +339,8 @@ export interface SuiteRunView {
   commit: string | null;
   attempt: number;
   reason: string | null;
+  /** What the failures were compared with in CI on the same commit (GWP-385). */
+  ciComparison?: CiComparisonReport | null;
   progress: {
     phase?: string;
     batch?: { seq: number; of: number; targets: string[] };

@@ -16,6 +16,7 @@ import {
 import { rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import type { HostedCiEvidence } from '@aom/shared';
 import {
   type AgentRuntimeSpec,
   ASSISTANT_PACK_GENERATOR_PATH,
@@ -334,6 +335,8 @@ import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import { type MaintenanceDeps, type MaintenanceScope, maintenanceScope } from '../maintenance/deps.ts';
+import type { MaintenanceShift, OutsideRunWrites } from '../maintenance/handler.ts';
+import { isMaintenanceRpc } from '../maintenance/rpc.ts';
 import { maintenanceVaultFile, vaultFileRequest } from '../maintenance/vault-file.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
@@ -569,6 +572,29 @@ export interface SupervisorDeps {
   /** A scratch `.git` holds real content (kept as it is): the Desk alert. Raised once per agent and path until it changes. */
   onScratchGitContent?: (agentId: string, path: string, summary: string) => void;
   /**
+   * The maintenance permission's runner-side actions (`aom maintenance ...`). A verb reaches `handle` only from a DevOps
+   * shift whose organization has the permission on for the verb's kind; otherwise it takes today's path unchanged.
+   */
+  maintenance?: MaintenanceDeps & {
+    allowed: (orgId: string, method: string) => boolean;
+    handle: (s: MaintenanceShift, method: string, params: Record<string, unknown>) => Promise<IpcRpcResponse>;
+    /** Before an approved outside run starts (records restore points only with the permission on). */
+    recordOutsideRun?: (run: OutsideRunWrites) => void;
+    endOutsideRun?: (shiftId: string) => void;
+    /** The DevOps note section when the permission is on for this organization (null: off, the note stays as today). */
+    noteSection?: (orgId: string) => string | null;
+  };
+  /**
+   * GWP-385: the GitHub Actions results for the commit a suite card's unit suites ran at, read with the runner's own
+   * forge credentials. Absent (an older wiring): the report carries no hosted evidence and bugs are filed as before.
+   */
+  hostedCi?: (i: {
+    remoteUrlNormalized: string;
+    commit: string;
+    worktree: string;
+    onlyFiles: string[];
+  }) => Promise<HostedCiEvidence>;
+  /**
    * UAT 1.10.0 finding 3: a DevOps shift asks for approval (`aom devops-approval`); the runner checks whether a switch of
    * this workstation that is off explains it, to show that on Approvals on this computer.
    */
@@ -664,8 +690,6 @@ export interface SupervisorDeps {
     params: Record<string, unknown>,
     maintenance?: MaintenanceScope,
   ) => Promise<IpcRpcResponse>;
-  /** The maintenance permission of this computer (grant check, DevOps log). Absent: counts as off. */
-  maintenance?: MaintenanceDeps;
   /** `aom deploy probe` (DevOps in a scan): the fixed read-only probe, answered on this workstation. */
   deployProbe?: (
     shiftId: string,
@@ -992,6 +1016,8 @@ interface ActiveShift {
   };
   /** A suite card's unit suites, run by the runner in the background (tester shifts with `brief.regressionUnits`). */
   regressionUnits?: RegressionUnits;
+  /** The hosted CI evidence for `startSha`, collected once the unit suites finished with failures (GWP-385). */
+  hostedCi?: Promise<HostedCiEvidence>;
   /** A suite card's tester: the suite job's results copied into the shift's scratch (null: the job folder is not here). */
   suiteResults?: SuiteResultsCopy | null;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
@@ -1443,6 +1469,13 @@ export class ShiftSupervisor {
       }
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
+      if (outside) {
+        try {
+          this.deps.maintenance?.endOutsideRun?.(msg.shiftId);
+        } catch (err) {
+          this.log.warn(`shift ${msg.shiftId}: tool folder states not checked: ${String(err)}`);
+        }
+      }
       // every outcome (done, crash, stop, timeout): the agent's per-shift temp content goes (backlog #81)
       shift.releaseTmp?.();
       if (shift.sandbox) {
@@ -2673,6 +2706,11 @@ export class ShiftSupervisor {
     }
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
     if (s.devopsMode === 'box') texts.instructions += `\n${DEVOPS_BOX_NOTE}\n`;
+    // the maintenance permission's verbs, only when it is on for this organization at shift start (off: as today)
+    if (msg.kind === 'devops' && msg.orgId && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
+      const section = this.deps.maintenance?.noteSection?.(msg.orgId);
+      if (section) texts.instructions += `\n${section}\n`;
+    }
     // GWP-34: the re-check of a request that is picked up again (facts from the server and the runner, text from here)
     if (msg.kind === 'devops' && msg.devops && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
       const sr = msg.devops.recheck;
@@ -2894,6 +2932,20 @@ export class ShiftSupervisor {
     // gate-fixes-2 D2: a session in a card worktree can write the clone's shared .git (Claude's, Codex's and the harness
     // box's git write scope): it counts as a writer from before its sandbox starts until its process is dead
     if (s.worktree && !s.releaseWriter) s.releaseWriter = await writerStart(s.worktree.path);
+    // the maintenance permission: the state of the tool folders an approved outside run can write is recorded first
+    if (s.devopsMode === 'outside' && msg.devops && msg.orgId && this.deps.maintenance?.recordOutsideRun) {
+      const tw = this.deps.toolchainWrite?.() ?? null;
+      try {
+        this.deps.maintenance.recordOutsideRun({
+          shiftId: msg.shiftId,
+          orgId: msg.orgId,
+          requestId: msg.devops.requestId,
+          folders: [...(tw ? [tw.dir] : []), ...(s.onceWriteFolders ?? []), ...alwaysWrite],
+        });
+      } catch (err) {
+        this.log.warn(`shift ${msg.shiftId}: tool folder states not recorded: ${String(err)}`);
+      }
+    }
     try {
       s.session = await adapter.start({
         shiftId: msg.shiftId,
@@ -3735,6 +3787,29 @@ export class ShiftSupervisor {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
       rpc: async (req: IpcRpcRequest) => {
+        // the maintenance permission: answered by the runner only for a DevOps shift of an organization that has it on
+        // for the verb's kind; otherwise the verb falls through untouched (the box refusal, or the server), as today
+        if (
+          isMaintenanceRpc(req.method) &&
+          s.msg.kind === 'devops' &&
+          s.msg.agent.isDevops === true &&
+          s.msg.orgId &&
+          this.deps.maintenance?.allowed(s.msg.orgId, req.method) === true
+        )
+          return this.deps.maintenance.handle(
+            {
+              shiftId: s.msg.shiftId,
+              orgId: s.msg.orgId,
+              requestId: s.msg.devops?.requestId ?? '',
+              remoteNormalized: s.msg.devops?.card?.remoteUrlNormalized ?? '',
+              requestDir:
+                s.sandbox && s.msg.devops?.requestId
+                  ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId)
+                  : null,
+            },
+            req.method,
+            req.params ?? {},
+          );
         // T3: a read-only scan reaches only its read-only verbs, whatever its shell managed to run.
         if (isReadOnlyScan(s.msg) && !SCAN_RPC_ALLOWED.has(req.method))
           return {
@@ -6425,10 +6500,39 @@ export class ShiftSupervisor {
     );
     void s.regressionUnits
       .start()
+      .then(() => this.collectHostedCi(s))
       .catch((err) => this.log.warn(`unit suites of ${s.msg.brief.card.ref} failed`, err))
       .finally(() => {
         for (const t of tmps) rmSync(t, { recursive: true, force: true });
       });
+  }
+
+  /** Starts reading GitHub Actions for the unit suites' commit when at least one suite failed (nothing to compare otherwise). */
+  private collectHostedCi(s: ActiveShift): void {
+    const units = s.regressionUnits;
+    const collect = this.deps.hostedCi;
+    const wt = s.worktree;
+    const remote = s.msg.worktree?.remoteUrlNormalized;
+    if (!units || !collect || !wt || !s.startSha || !remote || s.hostedCi) return;
+    const failing = [...units.runs.values()].filter((r) => r.status === 'failed').flatMap((r) => r.failing);
+    if (!failing.length) return;
+    s.hostedCi = collect({
+      remoteUrlNormalized: remote,
+      commit: s.startSha,
+      worktree: wt.path,
+      onlyFiles: [...new Set(failing)].slice(0, 500),
+    }).catch(
+      (err): HostedCiEvidence => ({
+        source: 'hosted',
+        state: 'unavailable',
+        commit: s.startSha!,
+        detail: `GitHub Actions could not be read: ${err instanceof Error ? err.message : String(err)}`.slice(
+          0,
+          300,
+        ),
+        jobs: [],
+      }),
+    );
   }
 
   /** Prepares a worktree whose dependencies were never prepared, once per shift, before the checks (offline, no network). */
@@ -7164,6 +7268,11 @@ export class ShiftSupervisor {
         const { e2eChanges: _forged, ...clean } = toSend.data;
         toSend = { ...toSend, data: clean };
       }
+      // GWP-385: the hosted CI evidence is the runner's measurement too: an agent-sent value is dropped first.
+      if (outcome.data === 'testEvidence' && toSend.data && 'hostedCi' in toSend.data) {
+        const { hostedCi: _forged, ...clean } = toSend.data;
+        toSend = { ...toSend, data: clean };
+      }
       // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
       if (report.outcomeId === 'devops_done' && toSend.data)
         toSend = await this.withRequestContainers(s, toSend);
@@ -7202,6 +7311,22 @@ export class ShiftSupervisor {
           const sections = s.regressionUnits.failSections();
           if (sections)
             toSend = { ...toSend, note: `${report.note.trimEnd()}\n\n${sections}`.slice(0, 20000) };
+          if (s.hostedCi) {
+            const waited = await Promise.race([
+              s.hostedCi,
+              new Promise<null>((res) => setTimeout(() => res(null), 120_000).unref?.()),
+            ]);
+            const hostedCi: HostedCiEvidence =
+              waited ??
+              ({
+                source: 'hosted',
+                state: 'unavailable',
+                commit: s.startSha ?? '',
+                detail: 'CI evidence was still being collected',
+                jobs: [],
+              } as HostedCiEvidence);
+            toSend = { ...toSend, data: { ...toSend.data, hostedCi } };
+          }
         }
       }
 

@@ -43,6 +43,7 @@ import { iso, one, type Row, rows } from '../db/sql.ts';
 import { conflict, notFound } from '../errors.ts';
 import { type EffectivePin, effectivePin } from '../platform-team/pins.ts';
 import { releaseDocsPrepViewFor } from '../release/docs-prep.ts';
+import { parseStoredPrReviewSettings } from '../review/repo-settings.ts';
 import { reviewerTokenStates } from '../review/reviewer-gate.ts';
 import { referenceRepoCandidates, referenceRepoDtos } from '../runner-gateway/read-repos.ts';
 import {
@@ -481,6 +482,7 @@ export async function getProjectDetail(
         : null,
       reviewerToken: r.pr_only ? (reviewerTokens.get(r.id) ?? 'missing') : null,
       mainBranch: r.main_branch ?? null,
+      prReviewSettings: parseStoredPrReviewSettings(r.pr_review_settings),
       componentRules: ComponentRulesSchema.catch([]).parse(r.component_rules ?? []),
       workingBranchCreated: r.working_branch_created_at
         ? {

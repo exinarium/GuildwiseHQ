@@ -2077,6 +2077,10 @@ export function buildProgram(): Command {
     .option('--cases <ids>', 'only these case ids, comma separated (the report marks the run partial)')
     .option('--out <dir>', 'the output folder (default <set>/results/<UTC stamp>)')
     .option('--dry-run', 'print the plan and stop')
+    .option(
+      '--prompt <which>',
+      'current (default) or baseline: the pinned reviewer prompt from before intent review',
+    )
     .option('--yes', 'start without asking')
     .option(...pairingOpt)
     .option(...dataDirOpt)
@@ -2098,6 +2102,7 @@ export function buildProgram(): Command {
       'flag a model whose catch or false-alarm rate moved more than this (default 15)',
     )
     .option('--force', 'compare runs of different set versions or prompts (marked NOT COMPARABLE)')
+    .option('--prompts', 'compare two prompts on the same set (difference intervals per category)')
     .option('--out <dir>', 'also write compare.json and compare.md here')
     .action(async (a: string, b: string, opts: CompareBenchmarkArgs) => {
       const m = await loadReviewBenchmark();

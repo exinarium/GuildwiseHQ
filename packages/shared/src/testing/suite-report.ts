@@ -69,6 +69,7 @@ const TEST = /^\s*Test:\s*(\S.*)$/i;
 export function parseSuiteBugs(
   note: string,
   fallbackTitle: string,
+  max: number = SUITE_BUGS_MAX,
 ): { preamble: string; bugs: SuiteBug[]; overflow: number } {
   const lines = note.split(/\r?\n/);
   const pre: string[] = [];
@@ -107,7 +108,6 @@ export function parseSuiteBugs(
   }
   const bugs: SuiteBug[] = [];
   const byKey = new Map<string, SuiteBug>();
-  let overflow = 0;
   for (const s of sections) {
     const body = s.body.join('\n').trim();
     const tk = titleKey(s.title);
@@ -115,13 +115,6 @@ export function parseSuiteBugs(
     const same = byKey.get(failureKey);
     if (same) {
       same.body = [same.body, body].filter(Boolean).join('\n\n');
-      continue;
-    }
-    if (bugs.length >= SUITE_BUGS_MAX) {
-      overflow++;
-      const last = bugs.at(-1)!;
-      const extra = [`Bug: ${s.title}`, s.test ? `Test: ${s.test}` : '', body].filter(Boolean).join('\n');
-      last.body = [last.body, extra].filter(Boolean).join('\n\n');
       continue;
     }
     const bug: SuiteBug = {
@@ -134,5 +127,22 @@ export function parseSuiteBugs(
     bugs.push(bug);
     byKey.set(failureKey, bug);
   }
-  return { preamble, bugs, overflow };
+  return { preamble, ...capSuiteBugs(bugs, max) };
+}
+
+/** Keeps at most `max` bugs; the rest are appended to the last kept bug and counted in `overflow`. */
+export function capSuiteBugs(
+  all: SuiteBug[],
+  max: number = SUITE_BUGS_MAX,
+): { bugs: SuiteBug[]; overflow: number } {
+  const bugs = all.slice(0, max).map((b) => ({ ...b }));
+  const last = bugs.at(-1);
+  let overflow = 0;
+  for (const b of all.slice(max)) {
+    if (!last) break;
+    overflow++;
+    const extra = [`Bug: ${b.title}`, b.test ? `Test: ${b.test}` : '', b.body].filter(Boolean).join('\n');
+    last.body = [last.body, extra].filter(Boolean).join('\n\n');
+  }
+  return { bugs, overflow };
 }
