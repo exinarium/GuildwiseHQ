@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { designHoldsKeptForAda, escalateDesignToOwner } from '../src/ceo/design-hold.ts';
 import { sweep } from '../src/ceo/signals.ts';
 import { SYSTEM_ACTOR } from '../src/commands/common.ts';
-import { appoint, keepOnline } from './helpers/ceo.ts';
+import { appoint, ceo, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -16,9 +16,10 @@ let w: World;
 let org: string;
 let ownerUserId: string;
 let ceoAgentId: string;
+let runner: Awaited<ReturnType<World['connectRunner']>>;
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false', AOM_MOCK_UI: 'true' } });
-  await w.connectRunner({ capabilities: ['ceo:1'] });
+  runner = await w.connectRunner({ capabilities: ['ceo:1'] });
   await appoint(w, 'Ada Prime');
   org = w.owner.id;
   ownerUserId = (await q('SELECT owner_user_id FROM organizations WHERE id=$1', [org]))[0]!
@@ -132,5 +133,24 @@ describe('a design approval held for Ada', () => {
     );
     expect(n).toBe(1);
     expect((await row(id)).triage).not.toBe('pending');
+  });
+
+  it('Hands-off: a recommendation on the held design approval is refused, so it never reaches the owner', async () => {
+    await keepOnline(w);
+    await set(involvementPreset('hands_off'));
+    const id = await askDesignGate();
+    await wakeNow(w);
+    const { shiftId } = await startCeoShift(w, runner);
+    const resp = await ceo(runner, shiftId, {
+      op: 'recommend',
+      item: id,
+      text: 'approve it',
+      reason: 'looks fine',
+      confidence: 0.6,
+      evidence: [],
+    });
+    expect(resp.ok, JSON.stringify(resp)).toBe(true);
+    expect(resp.result).toMatchObject({ status: 'refused', message: expect.stringContaining('hands-off') });
+    expect(await row(id)).toMatchObject({ triage: 'pending', held_for: 'approval_step' });
   });
 });

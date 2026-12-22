@@ -1,7 +1,7 @@
 import { DESIGN_GATE_STAGE, type DesignApprovalDoc, DesignApprovalReviewSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { workflowView } from '../src/commands/cards.ts';
-import { applyDesignReview, designHandoffEvents } from '../src/commands/design-approval.ts';
+import { applyDesignReview, designHandoffEvents, reviewerGoneEvents } from '../src/commands/design-approval.ts';
 import type { AppendInput } from '../src/eventstore/types.ts';
 
 const DESIGNER = '00000000-0000-4000-8000-000000000001';
@@ -91,10 +91,39 @@ describe('design review report (code v9)', () => {
       outcome: 'approve',
       rework: false,
     });
-    expect(types(r)).toEqual(['DesignApprovalDecided', 'ThreadMessagePosted']);
+    expect(types(r)).toEqual(['DesignApprovalDecided', 'ThreadMessagePosted', 'InvolvementDecisionTaken']);
     const decided = r.ok ? (r.events[0]!.event.payload as Record<string, any>) : {};
     expect(decided.decision).toBe('approved');
     expect(decided.by).toMatchObject({ role: 'architect', agentId: REVIEWER, name: 'Grace' });
+  });
+
+  it('an approval is reported under "Decided for you" at the owner\'s level', () => {
+    const r = applyDesignReview({
+      card: card(doc()),
+      agent: { id: REVIEWER, name: 'Grace' },
+      outcomeId: 'approve',
+      data: DesignApprovalReviewSchema.parse({ note: 'fits the card' }),
+      note: '',
+      startSha: null,
+      headSha: null,
+      mk,
+      level: 'check_ins',
+    });
+    const decision = r.ok ? r.events.find((e) => e.event.type === 'InvolvementDecisionTaken') : undefined;
+    expect(decision?.event.payload).toMatchObject({
+      section: 'decided',
+      matter: 'design_approval',
+      basis: 'switch',
+      level: 'check_ins',
+      what: 'Architect Grace approved the design of GWP-1',
+      why: 'fits the card',
+      change: { kind: 'design_report', cardId: CARD },
+    });
+  });
+
+  it('a send-back records no decision for the owner', () => {
+    const r = run({ outcomeId: 'send_back', data: { reasons: ['No migration plan'] } });
+    expect(types(r)).not.toContain('InvolvementDecisionTaken');
   });
 
   it('the first send-back goes back to the designer with the reasons on the thread', () => {
@@ -149,6 +178,23 @@ describe('design hand-off routing events', () => {
   });
   it("the owner's route adds no event (today's gate)", () => {
     expect(designHandoffEvents(card(null), { ...route, route: 'owner' }, mk)).toEqual([]);
+  });
+});
+
+describe('reviewer gone', () => {
+  it('hands the queued review to Ada at the gate with the reason recorded', () => {
+    const ev = reviewerGoneEvents(card(doc()), mk);
+    expect(ev.map((e) => e.event.type)).toEqual([
+      'DesignApprovalEscalated',
+      'StageCompleted',
+      'ThreadMessagePosted',
+    ]);
+    expect(ev[0]!.event.payload).toMatchObject({ from: 'architect', to: 'ada', reason: 'reviewer_gone' });
+    expect(ev[1]!.event.payload).toMatchObject({
+      fromStage: 'design_review',
+      toStage: DESIGN_GATE_STAGE,
+      outcome: 'to_ada',
+    });
   });
 });
 
