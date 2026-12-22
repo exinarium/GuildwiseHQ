@@ -88,9 +88,13 @@ const pinBump: ActionDef<z.infer<typeof PinP>> = {
       [d.repoId, d.projectId],
     );
     if (!recipe || !deployRepo) return { ...base, refuse: 'the deploy repository is gone or has no recipe' };
+    // An environment that names no repository deploys the first repository by name (as the deploy itself resolves it).
+    const defaultRepo = await envRepo(env.ctx.pool, d.projectId, null);
     const envs = recipe.environments
       .filter(
-        (e) => e.triggers.includes('after_merge') && e.repo?.toLowerCase() === deployRepo.name.toLowerCase(),
+        (e) =>
+          e.triggers.includes('after_merge') &&
+          (e.repo ? e.repo.toLowerCase() === deployRepo.name.toLowerCase() : defaultRepo?.id === d.repoId),
       )
       .map((e) => e.name);
     if (!envs.length)

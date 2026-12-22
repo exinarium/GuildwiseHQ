@@ -210,6 +210,11 @@ export async function applySubmodulePinResult(
     subjectKey: pinSubject(projectId, repoId),
     title: `${project.key}: the pin in ${repo?.name ?? 'the deploy repository'} could not be updated`,
     body: `A card merged, but ${repo?.name ?? 'the deploy repository'} could not be pointed at the merge, so ${envs.join(', ') || 'the environment'} was not deployed (it would run code that does not match the merge). ${why}${r?.protectedBranch ? ' The working branch is protected: let the runner push to it, or move the pin by hand.' : ''}`,
-    data: { projectId, repoId, error: why },
+    data: {
+      projectId,
+      repoId,
+      ...(typeof payload.sourceRepoId === 'string' ? { sourceRepoId: payload.sourceRepoId } : {}),
+      error: why,
+    },
   });
 }

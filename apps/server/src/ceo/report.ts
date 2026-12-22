@@ -58,6 +58,13 @@ async function actionsOfDay(db: Queryable, orgId: string, now: Date) {
   );
 }
 
+/** Puts the "What I did" section before the first later section of the report (Decided for you), else at the end. */
+export function placeOperatorSection(report: string, section: string): string {
+  if (/^## What I did\b/m.test(report)) return report;
+  const at = report.search(/^## (Decided for you|Handled by the team)\b/m);
+  return at < 0 ? `${report}\n\n${section}` : `${report.slice(0, at)}${section}\n\n${report.slice(at)}`;
+}
+
 /** The deterministic part of a CEO report when no CEO wrote it (the floor facts plus the CEO's activity). */
 export async function renderCeoReportFallback(
   db: Queryable,
@@ -155,8 +162,12 @@ export async function postCeoReport(
   // "What I did": the server writes it from the operator log, so Ada cannot leave it out (and the fallback has it too).
   // A fallback report already carries the section.
   const operatorEntries = await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000));
-  const operatorText = input.fallback ? '' : `\n\n${renderOperatorSection(operatorEntries)}`;
-  const body = `${input.report.trim()}${operatorText}${topicsText ? `\n${topicsText}` : ''}${backlogText}\n\n---\n${facts}${spendLine}`;
+  const operatorSection = renderOperatorSection(operatorEntries);
+  // Order: Needs you, What I did, Decided for you, Handled by the team: before the decided section when the report has one.
+  const reportText = input.fallback
+    ? input.report.trim()
+    : placeOperatorSection(input.report.trim(), operatorSection);
+  const body = `${reportText}${topicsText ? `\n${topicsText}` : ''}${backlogText}\n\n---\n${facts}${spendLine}`;
   const open = digest.signals.filter((s) => s.status === 'open');
   const events: AppendInput[] = [
     ...thread.events,
@@ -277,7 +288,7 @@ export async function postCeoReport(
   void sendReportMail(
     ctx,
     orgId,
-    `${input.report}${operatorText}${backlogText ? `\n${backlogText}` : ''}`,
+    `${input.fallback ? input.report : placeOperatorSection(input.report, operatorSection)}${backlogText ? `\n${backlogText}` : ''}`,
     input.localDate,
     input.fallback,
     decidedSection,

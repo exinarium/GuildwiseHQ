@@ -306,94 +306,92 @@ export async function createCiFixCardIn(
   acting: CardActing = {},
 ): Promise<CiFixCardsResponse> {
   const projectId = String(project.id);
-  {
-    const streak = await one(
-      tx,
-      `SELECT streak_id, opened_at FROM ci_streaks WHERE project_id=$1 AND env=$2 AND closed_at IS NULL FOR UPDATE`,
-      [projectId, env],
-    );
-    if (!streak) throw conflict('ci_not_failing', `CI is not failing for ${env}: there is nothing to fix`);
-    const names = new Map<string, string>(
-      (await rows(tx, 'SELECT id, name FROM project_repos WHERE project_id=$1', [projectId])).map((r) => [
-        r.id,
-        r.name,
-      ]),
-    );
-    const live = await liveFixCards(tx, streak.streak_id);
-    if (live.length)
-      return {
-        created: false,
-        cards: live.map((c) => ({
-          id: c.id,
-          ref: c.ref,
-          repoName: c.repoId ? (names.get(c.repoId) ?? null) : null,
-        })),
-      };
-    const facts = await holdFailureFacts(tx, project, env, iso(streak.opened_at));
-    if (!facts.repos.length)
-      throw conflict('ci_running', `CI is running again for ${env}: wait for the result`);
-    const cardType = (await resolveCardWorkflow(tx, project, 'bug').catch(() => null)) ? 'bug' : 'feature';
-    const plan: Array<{ only: string | undefined; repoId: string }> =
-      split === 'per_repo' && facts.repos.length > 1
-        ? facts.repos.map((r) => ({ only: r.repoId, repoId: r.repoId }))
-        : [{ only: undefined, repoId: (facts.repos[0] as CiFailureRepo).repoId }];
-    const made: Array<{ cardId: string; ref: string; repoId: string | null }> = [];
-    for (const p of plan) {
-      const draft = ciFixCardDraft(facts, p.only);
-      const c = await createCardIn(
-        ctx,
-        tx,
-        user,
-        { projectId, title: draft.title, cardType, fields: draft.fields, repoId: p.repoId },
-        { origin: 'manual', ...acting },
-      );
-      made.push({ cardId: c.cardId, ref: c.ref, repoId: p.only ?? null });
-    }
-    const comments = [];
-    for (const m of made) {
-      const card = await one(tx, 'SELECT id, org_id, project_id FROM cards WHERE id=$1', [m.cardId]);
-      if (card)
-        comments.push(
-          cardMessage(
-            card,
-            { kind: 'system' },
-            'system',
-            `Created from the failing CI of ${facts.envLabel}. Later manual runs add their failures here.`,
-            { ciStreakId: streak.streak_id },
-          ),
-        );
-    }
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.project(projectId),
-          event: {
-            type: 'CiFixCardsCreated' as const,
-            payload: {
-              orgId: project.org_id,
-              projectId,
-              env,
-              streakId: streak.streak_id,
-              cards: made,
-              by: user.id,
-            },
-          },
-          actor: userActor(user.id),
-          scope: projectScope(project.org_id, projectId),
-        },
-        ...comments,
-      ],
-      { tx },
-    );
+  const streak = await one(
+    tx,
+    `SELECT streak_id, opened_at FROM ci_streaks WHERE project_id=$1 AND env=$2 AND closed_at IS NULL FOR UPDATE`,
+    [projectId, env],
+  );
+  if (!streak) throw conflict('ci_not_failing', `CI is not failing for ${env}: there is nothing to fix`);
+  const names = new Map<string, string>(
+    (await rows(tx, 'SELECT id, name FROM project_repos WHERE project_id=$1', [projectId])).map((r) => [
+      r.id,
+      r.name,
+    ]),
+  );
+  const live = await liveFixCards(tx, streak.streak_id);
+  if (live.length)
     return {
-      created: true,
-      cards: made.map((m) => ({
-        id: m.cardId,
-        ref: m.ref,
-        repoName: m.repoId ? (names.get(m.repoId) ?? null) : null,
+      created: false,
+      cards: live.map((c) => ({
+        id: c.id,
+        ref: c.ref,
+        repoName: c.repoId ? (names.get(c.repoId) ?? null) : null,
       })),
     };
+  const facts = await holdFailureFacts(tx, project, env, iso(streak.opened_at));
+  if (!facts.repos.length)
+    throw conflict('ci_running', `CI is running again for ${env}: wait for the result`);
+  const cardType = (await resolveCardWorkflow(tx, project, 'bug').catch(() => null)) ? 'bug' : 'feature';
+  const plan: Array<{ only: string | undefined; repoId: string }> =
+    split === 'per_repo' && facts.repos.length > 1
+      ? facts.repos.map((r) => ({ only: r.repoId, repoId: r.repoId }))
+      : [{ only: undefined, repoId: (facts.repos[0] as CiFailureRepo).repoId }];
+  const made: Array<{ cardId: string; ref: string; repoId: string | null }> = [];
+  for (const p of plan) {
+    const draft = ciFixCardDraft(facts, p.only);
+    const c = await createCardIn(
+      ctx,
+      tx,
+      user,
+      { projectId, title: draft.title, cardType, fields: draft.fields, repoId: p.repoId },
+      { origin: 'manual', ...acting },
+    );
+    made.push({ cardId: c.cardId, ref: c.ref, repoId: p.only ?? null });
   }
+  const comments = [];
+  for (const m of made) {
+    const card = await one(tx, 'SELECT id, org_id, project_id FROM cards WHERE id=$1', [m.cardId]);
+    if (card)
+      comments.push(
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          `Created from the failing CI of ${facts.envLabel}. Later manual runs add their failures here.`,
+          { ciStreakId: streak.streak_id },
+        ),
+      );
+  }
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.project(projectId),
+        event: {
+          type: 'CiFixCardsCreated' as const,
+          payload: {
+            orgId: project.org_id,
+            projectId,
+            env,
+            streakId: streak.streak_id,
+            cards: made,
+            by: user.id,
+          },
+        },
+        actor: userActor(user.id),
+        scope: projectScope(project.org_id, projectId),
+      },
+      ...comments,
+    ],
+    { tx },
+  );
+  return {
+    created: true,
+    cards: made.map((m) => ({
+      id: m.cardId,
+      ref: m.ref,
+      repoName: m.repoId ? (names.get(m.repoId) ?? null) : null,
+    })),
+  };
 }
 
 // ------------------------------------------------------------------------------------------------ settling
