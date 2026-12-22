@@ -120,9 +120,9 @@ export function storesResponse(status: number, payload: string): boolean {
   return true;
 }
 
-/** A response carrying a secret is never stored (secrets safety net). */
+/** A response carrying a secret (a key, an API token, a webhook signing secret) is never stored (secrets safety net). */
 const carriesSecret = (payload: string): boolean =>
-  containsPlaintextKey(payload) || /\bgw[ok]_[A-Za-z0-9_-]{20,}/.test(payload);
+  containsPlaintextKey(payload) || /\b(?:gw[ok]|whsec)_[A-Za-z0-9_-]{20,}/.test(payload);
 
 /** Finishes the row this request claimed (an onSend hook). Kept responses become `done`; anything else frees the key. */
 export async function finishIdempotency(
