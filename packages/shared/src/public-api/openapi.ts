@@ -243,7 +243,10 @@ export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenA
       : '';
 
     const success = String(doc.status ?? 200);
-    const okHeaders: Json = {};
+    const okHeaders: Json = {
+      'RateLimit-Limit': { $ref: '#/components/headers/RateLimitLimit' },
+      'RateLimit-Remaining': { $ref: '#/components/headers/RateLimitRemaining' },
+    };
     if (write) okHeaders['Idempotent-Replayed'] = { $ref: '#/components/headers/IdempotentReplayed' };
     if (doc.location)
       okHeaders.Location = { description: 'The URL of the new resource.', schema: { type: 'string' } };
@@ -314,9 +317,17 @@ export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenA
   for (const [code, text] of Object.entries(ERROR_TEXT))
     responsesComponent[`Error${code}`] = {
       description: text,
-      ...(code === '429' || code === '409'
-        ? { headers: { 'Retry-After': { schema: { type: 'integer' } } } }
-        : {}),
+      ...(code === '429'
+        ? {
+            headers: {
+              'Retry-After': { schema: { type: 'integer' } },
+              'RateLimit-Limit': { $ref: '#/components/headers/RateLimitLimit' },
+              'RateLimit-Remaining': { $ref: '#/components/headers/RateLimitRemaining' },
+            },
+          }
+        : code === '409'
+          ? { headers: { 'Retry-After': { schema: { type: 'integer' } } } }
+          : {}),
       content: {
         'application/json': {
           schema: { $ref: toRef('ErrorBody') },
@@ -370,11 +381,20 @@ export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenA
           in: 'header',
           required: true,
           description:
-            'Required on every write. The same key with the same request replays the stored response (`Idempotent-Replayed: true`).',
+            'Required on every write. The same key with the same request replays the stored response (`Idempotent-Replayed: true`). Except create and rotate-secret: their answer carries a secret, which is never stored, so a repeat with the same key runs again and returns a new subscription or secret.',
           schema: { type: 'string', pattern: IDEMPOTENCY_PATTERN },
         },
       },
       headers: {
+        RateLimitLimit: {
+          description:
+            'The limit of the rate window nearest its limit for this rate class (the same window a 429 reports). Sent on every answer after the key check.',
+          schema: { type: 'integer' },
+        },
+        RateLimitRemaining: {
+          description: 'Requests left in that window, this one counted; 0 on a 429.',
+          schema: { type: 'integer' },
+        },
         IdempotentReplayed: {
           description: '`true` when the response is a replay of the first request.',
           schema: { type: 'string', enum: ['true'] },

@@ -398,6 +398,8 @@ export async function authenticateOrgKey(
       throw e;
     }
   }
+  // The window nearest its limit; its headers go on every answer after this check, as the 429 carries them.
+  let tightest: { limit: number; remaining: number } | null = null;
   for (const w of RATE[op.rateClass]) {
     const n = (
       await one(
@@ -420,6 +422,13 @@ export async function authenticateOrgKey(
         }),
       );
     }
+    // This request's own log row is inserted below, so it counts here.
+    const remaining = Math.max(0, w.limit - n - 1);
+    if (!tightest || remaining < tightest.remaining) tightest = { limit: w.limit, remaining };
+  }
+  if (tightest) {
+    void reply.header('ratelimit-limit', String(tightest.limit));
+    void reply.header('ratelimit-remaining', String(tightest.remaining));
   }
   void reply.header('guildwise-api-version', '1');
   const log = await one(

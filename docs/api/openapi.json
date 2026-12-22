@@ -102,6 +102,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -187,6 +193,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -272,6 +284,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -355,6 +373,12 @@
           "201": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               },
@@ -463,6 +487,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -539,6 +571,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -608,6 +646,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -684,6 +730,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -738,6 +790,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -808,6 +868,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -870,6 +938,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -953,6 +1029,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1063,6 +1147,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1128,6 +1220,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1202,6 +1302,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -1301,6 +1407,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1367,6 +1481,12 @@
           "201": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               },
@@ -1456,6 +1576,12 @@
           "201": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -1546,6 +1672,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1624,6 +1758,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1720,6 +1862,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1803,6 +1953,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1868,6 +2026,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1932,6 +2098,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2024,6 +2198,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2088,6 +2270,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2180,6 +2370,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2243,6 +2441,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2325,6 +2531,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2391,6 +2605,12 @@
           "202": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -2467,6 +2687,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2543,6 +2771,12 @@
           "201": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -2626,6 +2860,12 @@
           "202": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -2699,6 +2939,12 @@
           "201": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -2754,6 +3000,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2830,6 +3084,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -2901,6 +3161,12 @@
           "204": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -2961,6 +3227,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3027,6 +3301,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -3100,6 +3380,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -3183,6 +3469,12 @@
           "200": {
             "description": "Success.",
             "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               }
@@ -3280,6 +3572,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3373,6 +3673,14 @@
         "responses": {
           "200": {
             "description": "A server-sent event stream.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -3500,6 +3808,14 @@
         "responses": {
           "200": {
             "description": "Success.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimitLimit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimitRemaining"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3571,7 +3887,7 @@
         "name": "Idempotency-Key",
         "in": "header",
         "required": true,
-        "description": "Required on every write. The same key with the same request replays the stored response (`Idempotent-Replayed: true`).",
+        "description": "Required on every write. The same key with the same request replays the stored response (`Idempotent-Replayed: true`). Except create and rotate-secret: their answer carries a secret, which is never stored, so a repeat with the same key runs again and returns a new subscription or secret.",
         "schema": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
@@ -3579,6 +3895,18 @@
       }
     },
     "headers": {
+      "RateLimitLimit": {
+        "description": "The limit of the rate window nearest its limit for this rate class (the same window a 429 reports). Sent on every answer after the key check.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "RateLimitRemaining": {
+        "description": "Requests left in that window, this one counted; 0 on a 429.",
+        "schema": {
+          "type": "integer"
+        }
+      },
       "IdempotentReplayed": {
         "description": "`true` when the response is a replay of the first request.",
         "schema": {
@@ -3719,6 +4047,12 @@
             "schema": {
               "type": "integer"
             }
+          },
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimitLimit"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimitRemaining"
           }
         },
         "content": {
