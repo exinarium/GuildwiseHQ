@@ -4,6 +4,7 @@ import {
   agentPlacementProblem,
   CEO_EFFECTIVE_PERMISSIONS,
   CEO_DEGRADED_FULL_POWER_OFF,
+  CEO_DEGRADED_FULL_POWER_RUNTIME,
   CEO_FULL_POWER_CAPABILITY,
   CEO_QUEUE_STALE_HOURS,
   type ChatContext,
@@ -460,7 +461,9 @@ export function replyData(
     ...(msg.degraded ? { degraded: msg.degraded } : {}),
     ...(msg.degraded === CEO_DEGRADED_FULL_POWER_OFF
       ? { notice: 'Full power is off on this workstation: this reply ran in the restricted mode.' }
-      : {}),
+      : msg.degraded === CEO_DEGRADED_FULL_POWER_RUNTIME
+        ? { notice: 'Full power needs Claude Code with a Claude model: this reply ran in the restricted mode.' }
+        : {}),
   };
 }
 

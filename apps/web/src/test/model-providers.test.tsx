@@ -251,7 +251,11 @@ describe('model pickers with direct providers', () => {
     );
     await user.click(screen.getByTestId('model-chip'));
     expect(screen.getByText('OpenAI (direct)')).toBeInTheDocument();
-    expect(screen.getByTestId('direct-note')).toHaveTextContent('no tools');
+    // GWP-444: the CEO acts on a direct model through its aom tool; only full power needs Claude Code
+    expect(screen.getByTestId('restricted-note')).toHaveTextContent(
+      'Acts through Guildwise only; full power needs Claude Code.',
+    );
+    expect(screen.queryByText(/Conversation only/)).toBeNull();
     await user.click(screen.getByLabelText('GPT-5 mini'));
     await user.click(screen.getByRole('button', { name: 'This message' }));
     await user.click(screen.getByTestId('model-apply'));
