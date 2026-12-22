@@ -1,3 +1,4 @@
+import { agentPlacementProblem, CEO_EFFECTIVE_PERMISSIONS, isCeoRole } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMoveTargets, useRehomeAgent } from '../../api/queries/members.ts';
@@ -13,6 +14,8 @@ export type MovableAgent = {
   runtime: string;
   model: string;
   isDevops: boolean;
+  /** The agent's role: the CEO's fixed profile lets the dialog say before the move where it cannot run. */
+  roleKey?: string;
 };
 
 /**
@@ -38,6 +41,15 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
         ? agent.runtime
         : (runtimes[0] ?? agent?.runtime ?? '');
   const runtimeChanges = !!agent && !!station && !runtime && effRuntime !== agent.runtime;
+  const effModel = model.trim() || agent?.model;
+  // The CEO's profile is fixed (read, its scratch, a shell limited to aom): the shared rule says here what the server would.
+  const ceoProblem =
+    agent?.roleKey && isCeoRole({ roleKey: agent.roleKey })
+      ? agentPlacementProblem(effRuntime, effModel, {
+          roleKey: agent.roleKey,
+          permissions: CEO_EFFECTIVE_PERMISSIONS,
+        })
+      : null;
   const rehomeUnsandboxed = !!station && isRuntimeUnsandboxed(station.runtimes, effRuntime);
   const [rehomeAck, setRehomeAck] = useState(false);
   const devopsThere = agent?.isDevops && station?.devops ? station.devops : null;
@@ -123,6 +135,11 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
               {agent.runtime} is not available on {station.name}: the agent will use {effRuntime}.
             </p>
           )}
+          {ceoProblem && (
+            <p role="alert" className="text-sm text-danger" data-testid="move-runtime-problem">
+              {ceoProblem}
+            </p>
+          )}
           <TextInput
             label="Model"
             placeholder={agent.model}
@@ -148,7 +165,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
           <ErrorBox error={rehome.error ?? targets.error} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={close}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={rehome.isPending || !eff || !!devopsThere}>
+            <Button type="submit" variant="primary" disabled={rehome.isPending || !eff || !!devopsThere || !!ceoProblem}>
               {rehoming ? 'Re-home' : 'Move'}
             </Button>
           </div>
