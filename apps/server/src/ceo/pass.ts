@@ -16,7 +16,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { subjectProjectPaused } from '../dispatcher/project-hold.ts';
-import { agentSpecFor, shiftVault } from '../runner-gateway/brief.ts';
+import { agentSpecFor, shiftVaults } from '../runner-gateway/brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { buildCeoBrief } from './brief.ts';
 import { carrierProject } from './carrier.ts';
@@ -136,7 +136,9 @@ async function buildCeoShiftStart(
     standingOrders: [],
     ledger: [],
   };
-  const vault = projectId ? await shiftVault(ctx, agent, projectId) : null;
+  // `vault` stays the one vault writes go to; `vaults` lists every vault the shift reads (the organization vault and
+  // the project's own), as for a question shift of the same project.
+  const vaults = projectId ? await shiftVaults(ctx, agent, projectId) : { vault: null };
   return {
     shiftId,
     claimId: randomUUID(),
@@ -148,7 +150,7 @@ async function buildCeoShiftStart(
     orgId: agent.org_id,
     maxShiftMinutes: maxMinutes,
     ceo: ceoShift,
-    vault,
+    ...vaults,
     ...(await orgGraphScopeFor(ctx, agent.org_id).then((orgGraph) => (orgGraph ? { orgGraph } : {}))),
   };
 }

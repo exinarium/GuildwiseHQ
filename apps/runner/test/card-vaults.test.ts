@@ -170,6 +170,34 @@ describe('policy: both vaults of a builder are read-only folders', () => {
     }
     expect(fs?.allowRead.some((p) => p.endsWith('.env') || p.endsWith('.pem'))).toBe(false);
   });
+
+  it('a CEO shift: the organization vault and the project vault are both read-only, secret files denied', () => {
+    const base = tmp('aom-vaults-');
+    const dirs = ['vault-org', 'vault-prj'].map((id) => {
+      const root = join(base, id);
+      mkdirSync(join(root, 'projects/toy'), { recursive: true });
+      writeFileSync(join(root, 'standing-orders.md'), 'rules\n');
+      writeFileSync(join(root, '.env'), 'SECRET=1\n');
+      writeFileSync(join(root, 'projects/toy/server.pem'), 'x\n');
+      return root;
+    });
+    const ceo = BUILTIN_ROLES.find((r) => r.key === 'ceo');
+    const s = buildShiftSettings(
+      (ceo as NonNullable<typeof ceo>).permissions,
+      policyCtx({ readDirs: dirs }),
+      POLICY_PATHS,
+      'ceo',
+    );
+    const fs = s.sandbox?.filesystem;
+    for (const d of dirs) {
+      expect(s.permissions.additionalDirectories).toContain(d);
+      expect(s.permissions.deny).toContain(`Edit(//${d.slice(1)}/**)`);
+      expect(s.permissions.deny).toContain(`Read(//${d.slice(1)}/**/.env)`);
+      expect(s.permissions.deny).toContain(`Read(//${d.slice(1)}/**/*.pem)`);
+      expect(fs?.denyWrite).toContain(d);
+      expect(fs?.allowWrite).not.toContain(d);
+    }
+  });
 });
 
 describe('shiftVaultsOf: which vaults a shift reads', () => {
@@ -185,8 +213,12 @@ describe('shiftVaultsOf: which vaults a shift reads', () => {
       expect(shiftVaultsOf({ kind, vault: null })).toEqual([]);
     }
   });
-  it('CEO keeps its single vault, even if a list is present; devops reads none', () => {
-    expect(shiftVaultsOf({ kind: 'ceo', vault: PRJ, vaults: [PRJ, ORG] })).toEqual([PRJ]);
-    expect(shiftVaultsOf({ kind: 'devops', vault: PRJ })).toEqual([]);
+  it('CEO: the organization vault and the project vault; an older server falls back to its single vault', () => {
+    expect(shiftVaultsOf({ kind: 'ceo', vault: PRJ, vaults: [ORG, PRJ] })).toEqual([ORG, PRJ]);
+    expect(shiftVaultsOf({ kind: 'ceo', vault: ORG })).toEqual([ORG]);
+    expect(shiftVaultsOf({ kind: 'ceo', vault: null })).toEqual([]);
+  });
+  it('devops reads none', () => {
+    expect(shiftVaultsOf({ kind: 'devops', vault: PRJ, vaults: [ORG, PRJ] })).toEqual([]);
   });
 });
