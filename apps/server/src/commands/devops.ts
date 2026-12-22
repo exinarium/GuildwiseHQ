@@ -46,6 +46,7 @@ import { badRequest, conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { cardThreadNote } from './devops-ada.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
@@ -1120,9 +1121,10 @@ export async function resolveDevOpsApproval(
   resolution: 'approved' | 'rejected',
   note?: string,
   scope?: 'once' | 'always',
+  involvement?: { level: string; kind: string },
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
-    const r = await resolveDevOpsApprovalIn(ctx, tx, user, requestId, resolution, note, scope);
+    const r = await resolveDevOpsApprovalIn(ctx, tx, user, requestId, resolution, note, scope, involvement);
     if (r.final)
       await closeDeskItemIn(
         ctx,
@@ -1149,6 +1151,7 @@ export async function resolveDevOpsApprovalIn(
   resolution: 'approved' | 'rejected',
   note?: string,
   scope?: 'once' | 'always',
+  involvement?: { level: string; kind: string },
 ): Promise<{ deskItemId: string; final: boolean; always: boolean }> {
   const r = await one(
     tx,
@@ -1284,14 +1287,34 @@ export async function resolveDevOpsApprovalIn(
         streamId: streamId.thread(requestId),
         event: {
           type: 'DevOpsApprovalResolved',
-          payload: { requestId, deskItemId: ap.deskItemId, resolution, resolvedBy: user.id, note },
+          payload: {
+            requestId,
+            deskItemId: ap.deskItemId,
+            resolution,
+            resolvedBy: user.id,
+            note,
+            ...(involvement ? { involvement } : {}),
+          },
         },
         actor: userActor(user.id),
         scope: orgScope(r.org_id),
       },
-      message(`${resolution === 'approved' ? 'Approved' : 'Rejected'}${note ? `: ${note}` : ''}`, {
-        resolution,
-      }),
+      message(
+        `${involvement ? `${resolution === 'approved' ? 'Approved' : 'Rejected'} by Ada: your involvement level is ${involvement.level.replace('_', '-')} (DevOps work outside the private space: Ada decides)` : resolution === 'approved' ? 'Approved' : 'Rejected'}${note ? `: ${note}` : ''}`,
+        { resolution, ...(involvement ? { involvement } : {}) },
+      ),
+      // The card's thread says it too, so the owner sees afterwards why nobody asked (requirement 6).
+      ...(involvement && r.card_id
+        ? await (async () => {
+            const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [r.card_id]);
+            const cmds = ((ap as { commands?: string[] }).commands ?? []).slice(0, 10);
+            return cardThreadNote(
+              card,
+              `DevOps outside the private space ${resolution === 'approved' ? 'approved' : 'rejected'} by Ada: your involvement level is ${involvement.level.replace('_', '-')}.${cmds.length ? ` Commands: ${cmds.join('; ').slice(0, 500)}` : ''}`,
+              { devopsRequestId: requestId, involvement },
+            );
+          })()
+        : []),
     ],
     { tx },
   );

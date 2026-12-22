@@ -5,6 +5,7 @@ import { one, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
+import { adaHold, cardThreadNote, isAdaRequest } from './devops-ada.ts';
 import { nextRoute } from './escalation.ts';
 import type { WsRef } from './shifts.ts';
 
@@ -103,7 +104,14 @@ export async function devopsQuestionEvents(
 ): Promise<{ deskItemId: string; events: AppendInput[] }> {
   const deskItemId = randomUUID();
   const text = data.action.replace(/^\s*question:\s*/i, '').trim() || data.action;
-  const route = req.card_id
+  // Ada's own request: a question is held for her first (switch "environment problem" at Ada), off the owner's Desk.
+  const hold = (await isAdaRequest(tx, req))
+    ? await adaHold(tx, req.org_id, ctx.clock.now(), 'devops_question')
+    : undefined;
+  const card = hold && req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : undefined;
+  const route = hold
+    ? ({ routedTo: 'manager', level: 'desk' } as const)
+    : req.card_id
     ? await nextRoute(ctx, tx, {
         orgId: req.org_id,
         projectId: (project?.id as string | undefined) ?? null,
@@ -141,11 +149,35 @@ export async function devopsQuestionEvents(
             pinned: false,
             data: { devopsRequestId: req.id },
             addresseeUserId: ws.userId,
+            ...(hold ? { triage: hold } : {}),
           },
         },
         actor: agentActor(agent.id),
         scope,
       },
+      ...(hold
+        ? [
+            ...cardThreadNote(card, `Question from DevOps held for Ada (your involvement level): ${text.slice(0, 300)}`, {
+              devopsRequestId: req.id,
+            }),
+            {
+              streamId: streamId.thread(req.id),
+              event: {
+                type: 'ThreadMessagePosted',
+                payload: {
+                  threadId: req.thread_id,
+                  messageId: randomUUID(),
+                  authorKind: 'system',
+                  kind: 'system',
+                  body: 'Question held for Ada (your involvement level). She answers it, or it goes to the owner if she cannot.',
+                  data: {},
+                },
+              },
+              actor: SYSTEM_ACTOR,
+              scope: orgScope(req.org_id),
+            } satisfies AppendInput,
+          ]
+        : []),
       {
         streamId: streamId.thread(req.id),
         event: {

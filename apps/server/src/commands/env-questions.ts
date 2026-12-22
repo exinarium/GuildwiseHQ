@@ -186,10 +186,12 @@ export async function environmentQuestionAnswered(
   item: Row,
   optionId: string | undefined,
   answer: string,
-  by: { user: { id: string; displayName: string }; actor: Actor },
+  by: { user: { id: string; displayName: string }; actor: Actor; agent?: { id: string; name: string } },
   unblockedCardIds: string[],
 ): Promise<void> {
   if (item.subkind !== DESK_SUBKIND.environmentProblem) return;
+  // Ada's own answer files the request as hers (origin ceo); the owner's path is unchanged.
+  const who = by.agent ? by.agent.name : 'The owner';
   const key = (item.subject_key as string | null) ?? undefined;
   const data = (item.data ?? {}) as { workstationId?: string; target?: string };
   if (optionId === ENV_OPTION_DEVOPS) {
@@ -201,11 +203,14 @@ export async function environmentQuestionAnswered(
         orgId: item.org_id,
         strictOrg: true,
         summary:
-          `${item.title}${item.doing ? `\nWhat it was doing: ${item.doing}` : ''}${(item.data as { postMerge?: unknown } | null)?.postMerge && item.body ? `\n${String(item.body).slice(0, 4000)}` : ''}\nOwner: ${answer}`.slice(
+          `${item.title}${item.doing ? `\nWhat it was doing: ${item.doing}` : ''}${(item.data as { postMerge?: unknown } | null)?.postMerge && item.body ? `\n${String(item.body).slice(0, 4000)}` : ''}\n${by.agent ? by.agent.name : 'Owner'}: ${answer}`.slice(
             0,
             19000,
           ),
-        requestedBy: { kind: 'user', id: by.user.id, name: by.user.displayName },
+        requestedBy: by.agent
+          ? { kind: 'agent', id: by.agent.id, name: by.agent.name }
+          : { kind: 'user', id: by.user.id, name: by.user.displayName },
+        ...(by.agent ? { origin: 'ceo' as const } : {}),
         ...(item.card_id ? { cardId: item.card_id } : {}),
         context: { deskItemId: item.id },
         ...(key ? { problemKey: key } : {}),
@@ -237,7 +242,7 @@ export async function environmentQuestionAnswered(
           c,
           { kind: 'system' },
           'system',
-          `The owner sent the environment problem to DevOps; ${c.ref} is parked until the request completes.${await devopsQueueSentence(tx, requestId, { asWaited: true, now: ctx.clock.now() })}`,
+          `${who} sent the environment problem to DevOps; ${c.ref} is parked until the request completes.${await devopsQueueSentence(tx, requestId, { asWaited: true, now: ctx.clock.now() })}`,
           { requestId, problem },
         ),
       );

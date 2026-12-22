@@ -16,6 +16,7 @@ import { resolveDevOpsApproval } from '../commands/devops.ts';
 import { isHighRisk } from '../commands/review-risk.ts';
 import { one, type Row } from '../db/sql.ts';
 import { refuse, truncate } from './actions.ts';
+import { involvementLevelOf } from './involvement.ts';
 import type { ActionDef, Prepared } from './types.ts';
 
 /**
@@ -148,6 +149,8 @@ const approveDevops: ActionDef<ApproveDevopsParams> = {
       requestId,
       p.decision === 'approve' ? 'approved' : 'rejected',
       p.note,
+      undefined,
+      { level: await involvementLevelOf(env.ctx.pool, env.orgId), kind: 'devops_outside' },
     );
     return {
       message: `${p.decision === 'approve' ? 'Approved' : 'Rejected'} the DevOps request.`,
