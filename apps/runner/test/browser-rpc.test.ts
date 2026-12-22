@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -8,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { BROWSER_SCREENSHOT_SOURCE, RpcMethodSchema, TESTER_OWN_CARD_SOURCES } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseArgs } from '../src/aom/aom-cli.ts';
@@ -23,7 +24,15 @@ import {
   writeScreenshot,
 } from '../src/browser/rpc.ts';
 import type { BrowserScope } from '../src/browser/scope.ts';
-import { BrowserService, type BrowserSession, type BrowserShiftContext } from '../src/browser/service.ts';
+import {
+  type BoxedBrowserDeps,
+  BROWSER_PROXY_BYPASS,
+  BrowserService,
+  type BrowserSession,
+  type BrowserShiftContext,
+  browserEnv,
+  launchBoxedBrowserWith,
+} from '../src/browser/service.ts';
 import { browserBoxTools, browserToolStatus } from '../src/browser/status.ts';
 import { browserShift } from '../src/shifts/supervisor.ts';
 
@@ -298,6 +307,117 @@ describe('browser service', () => {
     release();
     await Promise.all([a, b]);
     expect(order).toEqual(['goto start', 'goto end', 'click']);
+  });
+
+  it('launches Chromium through the private launcher, with loopback off the proxy and a minimal env', async () => {
+    const launches: Array<{ dir: string; o: Record<string, unknown> }> = [];
+    const context = {
+      pages: () => [],
+      newPage: async () => fakePage().page,
+      on: () => undefined,
+      close: async () => undefined,
+    };
+    const load = vi.fn(async () => ({
+      chromium: {
+        launchPersistentContext: async (d: string, o: Record<string, unknown>) => {
+          launches.push({ dir: d, o });
+          // the launcher exists while Chromium runs
+          expect(existsSync(o.executablePath as string)).toBe(true);
+          return context;
+        },
+      },
+    }));
+    const proxyOpts: Array<Record<string, unknown>> = [];
+    let proxyClosed = false;
+    let forwardsClosed = false;
+    const deps = {
+      load,
+      startProxy: (async (o: Record<string, unknown>) => {
+        proxyOpts.push(o);
+        return {
+          close: async () => {
+            proxyClosed = true;
+          },
+          denied: () => [],
+          asked: () => [],
+        };
+      }) as unknown as NonNullable<BoxedBrowserDeps['startProxy']>,
+      startForwards: (async (_d: string, ports: number[]) => ({
+        spec: '',
+        sockets: ports.map((port) => ({ port, socket: `/x/${port}.sock` })),
+        close: () => {
+          forwardsClosed = true;
+        },
+      })) as unknown as NonNullable<BoxedBrowserDeps['startForwards']>,
+    };
+    process.env.AOM_TEST_SECRET_FOR_BROWSER = 'secret-value';
+    try {
+      const s = await launchBoxedBrowserWith(ready, shiftCtx(), deps);
+      expect(load).toHaveBeenCalledWith('/b');
+      expect(launches).toHaveLength(1);
+      const { dir: profile, o } = launches[0] as { dir: string; o: Record<string, unknown> };
+      const sessionDir = dirname(profile);
+      expect(basename(sessionDir).startsWith('aom-br-')).toBe(true);
+      expect(sessionDir.startsWith(dir)).toBe(false);
+      expect(o.executablePath).toBe(join(sessionDir, 'chrome-launcher.sh'));
+      // the browser's own proxy: the private socket, the target hosts and test services only
+      expect(proxyOpts).toHaveLength(1);
+      expect(proxyOpts[0]).toMatchObject({
+        socketPath: join(sessionDir, 'proxy.sock'),
+        allowedHosts: ['devbox.example.com'],
+        testServices: ['127.0.0.1:5433'],
+      });
+      // env ports get a direct in-box listener, test services a bridge to the proxy
+      const script = readFileSync(o.executablePath as string, 'utf8');
+      expect(script).toContain('TCP-LISTEN:5173,bind=127.0.0.1');
+      expect(script).toContain('PROXY:127.0.0.1:127.0.0.1:5433,proxyport=3128');
+      const proxy = o.proxy as { server: string; bypass: string };
+      expect(proxy.server).toBe('http://127.0.0.1:3128');
+      const bypass = proxy.bypass.split(',').map((h) => h.trim());
+      expect(bypass).toContain('127.0.0.1');
+      expect(bypass).toContain('localhost');
+      expect(BROWSER_PROXY_BYPASS).toBe(proxy.bypass);
+      const env = o.env as Record<string, string>;
+      expect(env).toEqual(browserEnv(sessionDir));
+      expect(env.HOME).toBe(join(sessionDir, 'home'));
+      expect(Object.values(env)).not.toContain('secret-value');
+      expect(env).not.toHaveProperty('AOM_TEST_SECRET_FOR_BROWSER');
+      await s.close();
+      expect(existsSync(sessionDir)).toBe(false);
+      expect(proxyClosed).toBe(true);
+      expect(forwardsClosed).toBe(true);
+    } finally {
+      delete process.env.AOM_TEST_SECRET_FOR_BROWSER;
+    }
+  });
+
+  it('removes the session folder when the launch fails', async () => {
+    let seen = '';
+    const load = async () => ({
+      chromium: {
+        launchPersistentContext: async (d: string) => {
+          seen = dirname(d);
+          throw new Error('no chromium');
+        },
+      },
+    });
+    await expect(
+      launchBoxedBrowserWith(ready, shiftCtx(), {
+        load,
+        startProxy: (async () => ({
+          close: async () => undefined,
+          denied: () => [],
+          asked: () => [],
+        })) as unknown as NonNullable<BoxedBrowserDeps['startProxy']>,
+        startForwards: (async () => ({
+          spec: '',
+          sockets: [],
+          close: () => undefined,
+        })) as unknown as NonNullable<BoxedBrowserDeps['startForwards']>,
+      }),
+    ).rejects.toThrow('no chromium');
+    expect(seen).not.toBe('');
+    expect(existsSync(seen)).toBe(false);
   });
 });
 

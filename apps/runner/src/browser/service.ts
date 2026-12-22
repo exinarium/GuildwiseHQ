@@ -5,7 +5,13 @@ import type { IpcRpcResponse } from '@aom/shared';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
 import { type EgressProxy, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { loadPlaywright } from '../storage/pdf.ts';
-import { browserBoxArgs, browserDirOf, chromeLauncherScript, launcherPath } from './box.ts';
+import {
+  BROWSER_PROXY_PORT,
+  browserBoxArgs,
+  browserDirOf,
+  chromeLauncherScript,
+  launcherPath,
+} from './box.ts';
 import type { BrowserToolState } from './note.ts';
 import { type BrowserOpContext, type BrowserPage, browserRpc } from './rpc.ts';
 import { type BrowserScope, describeScope, scopePorts } from './scope.ts';
@@ -201,10 +207,54 @@ interface PwChromium {
 }
 
 /**
+ * Loopback stays off the proxy: in the box, 127.0.0.1 only has the private listeners (environment forwards and the
+ * test-service bridges), so Chromium connects to them directly. Without an explicit loopback entry Playwright adds
+ * `<-loopback>` and Chromium would send loopback requests to the egress proxy, which refuses them.
+ */
+export const BROWSER_PROXY_BYPASS = '127.0.0.1,localhost,[::1]';
+
+/** The browser process starts with this environment only, never the runner's own (tokens, keys, paths). */
+export const browserEnv = (sessionDir: string): Record<string, string> => ({
+  HOME: join(sessionDir, 'home'),
+  PATH: '/usr/bin:/bin',
+  LANG: 'C.UTF-8',
+});
+
+/** The launch options given to Playwright (exported for the tests). */
+export function browserLaunchOptions(launcher: string, sessionDir: string): Record<string, unknown> {
+  return {
+    executablePath: launcher,
+    headless: true,
+    acceptDownloads: false,
+    proxy: { server: `http://127.0.0.1:${BROWSER_PROXY_PORT}`, bypass: BROWSER_PROXY_BYPASS },
+    env: browserEnv(sessionDir),
+    args: LAUNCH_ARGS,
+    viewport: { width: 1280, height: 800 },
+  };
+}
+
+/**
  * Launches Chromium in the runner's browser box. Everything the launch needs (launcher, profile, proxy socket, forward
  * sockets) is in a runner-private 0700 folder: never a folder the agent can write, since the launcher runs unsandboxed.
  */
-export const launchBoxedBrowser: LaunchBrowser = async (st, ctx) => {
+export const launchBoxedBrowser: LaunchBrowser = (st, ctx) => launchBoxedBrowserWith(st, ctx);
+
+/** What `launchBoxedBrowserWith` starts; replaceable in tests. */
+export interface BoxedBrowserDeps {
+  load?: (browsersPath: string) => Promise<unknown>;
+  startProxy?: typeof startEgressProxy;
+  startForwards?: typeof startForwards;
+}
+
+/** `launchBoxedBrowser` with the Playwright loader, proxy and forwards replaceable (tests). */
+export const launchBoxedBrowserWith = async (
+  st: Parameters<LaunchBrowser>[0],
+  ctx: BrowserShiftContext,
+  deps: BoxedBrowserDeps = {},
+): Promise<BrowserSession> => {
+  const load = deps.load ?? loadPlaywright;
+  const startProxy = deps.startProxy ?? startEgressProxy;
+  const startFwd = deps.startForwards ?? startForwards;
   const sessionDir = mkdtempSync(join(tmpdir(), 'aom-br-'));
   let proxy: EgressProxy | undefined;
   let forwards: EnvForwards | undefined;
@@ -226,13 +276,13 @@ export const launchBoxedBrowser: LaunchBrowser = async (st, ctx) => {
     const launcher = launcherPath(sessionDir, ctx.agentDirs);
     mkdirSync(join(sessionDir, 'home'), { mode: 0o700 });
     const proxySocket = join(sessionDir, 'proxy.sock');
-    proxy = await startEgressProxy({
+    proxy = await startProxy({
       socketPath: proxySocket,
       allowedHosts: ctx.scope.targetHosts,
       testServices: ctx.scope.testServices,
       onDeny: (host) => push(`refused host: ${host} (not reachable from this shift)`),
     });
-    forwards = await startForwards(sessionDir, ctx.scope.envPorts, ctx.allowedPorts);
+    forwards = await startFwd(sessionDir, ctx.scope.envPorts, ctx.allowedPorts);
     const input = {
       sessionDir,
       browserDir: browserDirOf(st.executablePath),
@@ -244,15 +294,11 @@ export const launchBoxedBrowser: LaunchBrowser = async (st, ctx) => {
     writeFileSync(launcher, chromeLauncherScript(input, browserBoxArgs(input, existsSync), st.tools), {
       mode: 0o700,
     });
-    const pw = (await loadPlaywright(st.browsersPath)) as unknown as PwChromium;
-    const context = await pw.chromium.launchPersistentContext(join(sessionDir, 'profile'), {
-      executablePath: launcher,
-      headless: true,
-      acceptDownloads: false,
-      proxy: { server: `http://127.0.0.1:3128` },
-      args: LAUNCH_ARGS,
-      viewport: { width: 1280, height: 800 },
-    });
+    const pw = (await load(st.browsersPath)) as PwChromium;
+    const context = await pw.chromium.launchPersistentContext(
+      join(sessionDir, 'profile'),
+      browserLaunchOptions(launcher, sessionDir),
+    );
     let alive = true;
     const watch = (p: PwEventPage) => {
       p.on('console', (m) => {

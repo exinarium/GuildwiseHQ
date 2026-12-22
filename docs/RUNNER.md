@@ -3397,7 +3397,10 @@ shim). Actions: `open <url>`, `snapshot [--text]`, `click <selector>`, `fill <se
   the pinned browser folder read-only and a runner-private 0700 session folder (`mkdtemp`, outside every agent folder) holding
   the launcher, the profile and the sockets. Not bound: the worktree, the agent's home, tmp and caches, toolchains, the IPC
   socket, the runner's data and secret folders. The launcher bridges, inside the box, the browser's own egress proxy and one
-  listener per forwarded port; its background `socat` children close fds 3 and 4 (Playwright's debugging pipe).
+  listener per forwarded port; its background `socat` children close fds 3 and 4 (Playwright's debugging pipe). Chromium is
+  started with loopback off the proxy (`127.0.0.1,localhost,[::1]` bypass), so it connects straight to those in-box listeners
+  (environment ports through the private forwards, test services through the bridges to the proxy), and with a minimal
+  environment (`HOME` in the session folder, `PATH`, `LANG`), never the runner's own.
 - **Network.** Only the shift's local environment ports, its allowed local test services and a deployed target's hosts
   (`browser/scope.ts`, `urlProblem`). Only `http`/`https` (and `about:blank`); `file:`, `chrome:` and other loopback addresses
   are refused. A server the agent starts in its own shell is not reachable by the browser box (use in-shell Playwright for that).
