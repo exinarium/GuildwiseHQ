@@ -42,14 +42,25 @@ let secret = '';
 
 test.beforeAll(async () => {
   admin = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Origin: BASE_URL } });
-  const login = await admin.post('/api/auth/login', { data: { email: ADMIN.email, password: ADMIN.password } });
+  const login = await admin.post('/api/auth/login', {
+    data: { email: ADMIN.email, password: ADMIN.password },
+  });
   expect(login.ok(), await login.text()).toBeTruthy();
-  const key = `J${Math.floor(Math.random() * 90 + 10)}${tag.slice(-3).toUpperCase().replace(/[^A-Z]/g, 'X')}`;
-  const proj = await admin.post('/api/projects', { data: { key: key.slice(0, 6), name: `API journey ${tag}` } });
+  const key = `J${Math.floor(Math.random() * 90 + 10)}${tag
+    .slice(-3)
+    .toUpperCase()
+    .replace(/[^A-Z]/g, 'X')}`;
+  const proj = await admin.post('/api/projects', {
+    data: { key: key.slice(0, 6), name: `API journey ${tag}` },
+  });
   expect(proj.status(), await proj.text()).toBe(201);
   projectId = (await proj.json()).project.id;
   const add = await admin.post(`/api/projects/${projectId}/repos`, {
-    data: { name: 'journey-repo', remoteUrl: 'https://example.invalid/journey-repo.git', workingBranch: 'main' },
+    data: {
+      name: 'journey-repo',
+      remoteUrl: 'https://example.invalid/journey-repo.git',
+      workingBranch: 'main',
+    },
   });
   expect(add.status(), await add.text()).toBe(201);
   const repos = (await add.json()).repos as { id: string; name: string }[];
@@ -76,7 +87,9 @@ test.afterAll(async () => {
   for (const id of [keyId, roKeyId]) {
     if (id) await admin.post(`/api/org/api-keys/${id}/revoke`).catch(() => undefined);
   }
-  await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1 AND status='open'`, [deskId]).catch(() => undefined);
+  await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1 AND status='open'`, [deskId]).catch(
+    () => undefined,
+  );
   await api?.dispose();
   await readOnly?.dispose();
   await admin?.dispose();
@@ -104,7 +117,13 @@ test('the key acts as its own operator and sees its project and repository', asy
 test('the key files a card with a repository', async () => {
   const res = await api.post('/api/v1/cards', {
     headers: idem(),
-    data: { projectId, title: `Journey card ${tag}`, description: 'Filed through the key', repoId, specify: false },
+    data: {
+      projectId,
+      title: `Journey card ${tag}`,
+      description: 'Filed through the key',
+      repoId,
+      specify: false,
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   const body = await res.json();
@@ -218,7 +237,10 @@ test('the guide reads of example 3 answer for CI, deploys and backlog', async ()
   });
   expect(add.status(), await add.text()).toBe(201);
   const id = (await add.json()).id;
-  const drop = await api.post(`/api/v1/backlog/${id}/drop`, { headers: idem(), data: { reason: 'Not needed' } });
+  const drop = await api.post(`/api/v1/backlog/${id}/drop`, {
+    headers: idem(),
+    data: { reason: 'Not needed' },
+  });
   expect(drop.status(), await drop.text()).toBe(200);
   expect((await drop.json()).status).toBe('dropped');
 });
@@ -237,9 +259,10 @@ test('a never-list action is 403 never_by_key and the card is unchanged', async 
   expect(err.message).toContain('Only the owner can do this');
   const after = JSON.stringify((await (await admin.get(`/api/cards/${cardId}`)).json()).card ?? {});
   expect(after).toBe(before);
-  const rows = await q<{ completion_action: string | null }>('SELECT completion_action FROM cards WHERE id=$1', [
-    cardId,
-  ]).catch(() => []);
+  const rows = await q<{ completion_action: string | null }>(
+    'SELECT completion_action FROM cards WHERE id=$1',
+    [cardId],
+  ).catch(() => []);
   if (rows[0]) expect(rows[0].completion_action).not.toBe('merge');
 });
 
