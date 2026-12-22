@@ -227,6 +227,7 @@ const config = defineConfig({
     { name: 'org-webhooks', testMatch: 'org-webhooks.spec.ts', dependencies: ['auth'] },
     { name: 'ada-api-messages', testMatch: 'ada-api-messages.spec.ts', dependencies: ['auth'] },
     { name: 'public-api-read', testMatch: 'public-api-read.spec.ts', dependencies: ['auth'] },
+    { name: 'public-api-runs', testMatch: 'public-api-runs.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },
