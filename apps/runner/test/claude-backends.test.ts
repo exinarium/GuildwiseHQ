@@ -376,7 +376,9 @@ describe('the environment of a backend session', () => {
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toBe(
       backendRoleRefusal({ roleKey: 'ceo' })?.message,
     );
-    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toContain(ROLE_GUARANTEE_TEXT.own_guard);
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toContain(
+      ROLE_GUARANTEE_TEXT.own_guard,
+    );
     for (const model of ['bedrock:m', 'vertex:m']) {
       const p = backendRoleProblem({ model, roleKey: 'x', isDevops: true });
       expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);
