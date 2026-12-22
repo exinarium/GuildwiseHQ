@@ -58,7 +58,7 @@ export interface Prepared {
   involvement?:
     | {
         matter: string;
-        basis: 'level' | 'switch' | 'go_with_recommendations' | 'handover';
+        basis: 'level' | 'switch' | 'go_with_recommendations' | 'handover' | 'policy';
         change?: {
           kind: 'card_diff' | 'commit' | 'pull_request' | 'design_report';
           cardId?: string;
@@ -66,6 +66,8 @@ export interface Prepared {
         };
       }
     | undefined;
+  /** A switch at "Ask me" keeps this for the owner (the switch label): "go with your recommendations" never lifts it. */
+  ownerKeeps?: string | undefined;
   /** The agent the action is about, for per-agent counters. */
   targetAgentId?: string | undefined;
 }
@@ -78,6 +80,8 @@ export interface Executed {
 
 export interface ActionDef<P = any> {
   cls: ActionClass;
+  /** The action returns an inverse the owner can undo. Absent counts as irreversible: "go with your recommendations" never lifts it (GW2-07 4.3). */
+  undoable?: boolean | ((p: P, prepared: Prepared) => boolean) | undefined;
   /** Refusals (prepare's or the command's) are written to the audit log too, under their own idempotency key. */
   auditRefusals?: boolean | undefined;
   /** Human sentence for a recommendation: "Pause Ada (3 failed shifts)". */

@@ -13,9 +13,10 @@ import {
 } from '@aom/shared';
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
 import { createContext, type FormEvent, type ReactNode, useContext, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useMentionable } from '../api/queries/agent-ux.ts';
 import { useWorkflows } from '../api/queries/agents.ts';
+import { useCardDiff } from '../api/queries/approval.ts';
 import { useMe } from '../api/queries/auth.ts';
 import {
   missingFromError,
@@ -47,6 +48,7 @@ import { MentionBox } from '../components/cards/MentionBox.tsx';
 import { MoveToSheet } from '../components/cards/MoveToSheet.tsx';
 import { DependenciesPanel } from '../components/DependenciesPanel.tsx';
 import { CardDesignGateSwitch, DesignApprovalHistory } from '../components/DesignGatePanel.tsx';
+import { DiffView } from '../components/DiffView.tsx';
 import { DelegationStep } from '../components/delegation/DelegationSteps.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
@@ -91,6 +93,7 @@ import {
   PageSkeleton,
   Panel,
   Select,
+  Spinner,
   Stepper,
   Tabs,
   TextArea,
@@ -237,6 +240,7 @@ export function CardDetailView({
   const [confirm, setConfirm] = useState<'release' | 'rehome' | null>(null);
   const mobile = useIsMobile();
   const [tab, setTab] = useState<CardTab>('brief');
+  const changeParam = useSearchParams()[0].get('change');
   const [actionsOpen, setActionsOpen] = useState(false);
   const toast = useToast();
   const mockUi = me.data?.features?.mockUi ?? false;
@@ -528,6 +532,9 @@ export function CardDetailView({
         </Callout>
       ))}
 
+      {changeParam && (
+        <ShownChange cardId={card.id} change={changeParam} handoffs={handoffs} transitions={transitions} />
+      )}
       <NeedsSplitPanel needsSplit={data.needsSplit} />
       <SplitLinks splitInto={data.splitInto} splitFrom={data.splitFrom} />
       <SubworkflowWaitLine data={data.subworkflows} />
@@ -1062,6 +1069,61 @@ export function CardDetailView({
         waitingOn={cancellableChildren(card.status, data.subworkflows)}
       />
     </div>
+  );
+}
+
+/** "Show the change" from the report: the handoff and the stage move that carry the decided commit (or the latest ones). */
+export function ShownChange({
+  cardId,
+  change,
+  handoffs,
+  transitions,
+}: {
+  cardId: string;
+  change: string;
+  handoffs: CardDetailResponse['handoffs'];
+  transitions: CardDetailResponse['transitions'];
+}) {
+  const sha = change === 'latest' ? null : change;
+  const match = sha
+    ? handoffs.filter((h) => JSON.stringify(h.data).includes(sha) || h.note.includes(sha))
+    : [];
+  const handoff = match.at(-1) ?? handoffs.at(-1);
+  const transition = transitions.at(-1);
+  const diff = useCardDiff(cardId, true, sha);
+  return (
+    <section
+      id="shown-change"
+      aria-label="The change"
+      data-testid="shown-change"
+      className="my-3 rounded-card border border-accent bg-surface p-3 text-sm"
+    >
+      <h3 className="font-semibold">The change this decision made</h3>
+      {sha && <p className="font-mono text-xs text-subtle">{sha}</p>}
+      {handoff ? (
+        <p className="mt-1">
+          <span className="text-subtle">
+            {handoff.stage} · {handoff.outcome}
+            {sha && match.length === 0 ? ' (latest handoff)' : ''}:
+          </span>{' '}
+          {handoff.note}
+        </p>
+      ) : (
+        <p className="mt-1 text-subtle">No handoff recorded yet.</p>
+      )}
+      {transition && (
+        <p className="mt-1 text-subtle">
+          Latest move: {transition.fromStage ?? 'start'} → {transition.toStage}
+          {transition.reason ? ` (${transition.reason})` : ''}
+        </p>
+      )}
+      {diff.isLoading && <Spinner label="Loading the diff" />}
+      {diff.data && (
+        <div className="mt-2" data-testid="shown-change-diff">
+          <DiffView diff={diff.data.body} truncated={diff.data.truncated} />
+        </div>
+      )}
+    </section>
   );
 }
 

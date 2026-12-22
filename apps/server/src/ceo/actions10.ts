@@ -80,6 +80,7 @@ const approveStep: ActionDef<ApproveStepParams> = {
       ...base,
       // 'recommend' when the owner keeps this kind: the engine puts the call on the Desk instead of deciding.
       deskMode: route === 'ada' ? 'decide' : 'recommend',
+      ...(route === 'ada' ? {} : { ownerKeeps: matter }),
       reservedKey: null,
       ...(design && designGateMustStayWithAda({ level: involvementOf(stored).level, designGate: true })
         ? { noRecommendation: 'at hands-off you decide designs: approve or send back' }
@@ -169,6 +170,7 @@ const approveDevops: ActionDef<ApproveDevopsParams> = {
     return {
       ...base,
       deskMode: route === 'ada' ? 'decide' : 'recommend',
+      ...(route === 'ada' ? {} : { ownerKeeps: 'devops_outside' }),
       reservedKey: involvementReservedKey(stored, 'approval', 'devops', facts),
       data: { item, requestId: data.devopsRequestId },
       involvement: { matter: 'devops_outside', basis: switchBasis(stored, 'devops_outside') },

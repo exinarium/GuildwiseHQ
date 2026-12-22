@@ -162,6 +162,11 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
         e.createdAt,
       ],
     );
+    if (p.involvementDecisionId)
+      await exec(tx, 'UPDATE involvement_decisions SET correction_id=$2 WHERE id=$1', [
+        p.involvementDecisionId,
+        p.correctionId,
+      ]);
   },
   CeoCorrectionEdited: async (tx, e) => {
     const p = ev<'CeoCorrectionEdited'>(e).payload;
