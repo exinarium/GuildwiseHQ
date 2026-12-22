@@ -122,7 +122,9 @@ Packages already restored in your own NuGet folder are reused too, read-only. Be
 
 ## Agent toolchains {#toolchains}
 
-Agents use the tools found under your home (several .NET SDKs, Node, Go, Python, Java) and any the DevOps engineer registers. The Workstations page lists them; you can remove a registered one. A tool you want agents to have, such as .NET 10, is installed by asking DevOps.
+Agents use the tools found under your home (several .NET SDKs, Node, Go, Python, Java) and any the DevOps engineer registers.
+
+The Workstations page lists them; you can remove a registered one. A tool you want agents to have, such as .NET 10, is installed by asking DevOps.
 
 ## Windows {#windows}
 
@@ -190,7 +192,9 @@ A **plain git** server needs no connection, but no pull request is opened: the b
 
 ## Keep the code on this computer {#local-code}
 
-You do not need a GitHub account to start. When you create a code project and no git host is connected, **Code lives in** offers **Keep it on {computer} for now**. Your computer makes a git repository for the project and keeps it in a private folder of the runner; the team works on it exactly as it would on a hosted repository, and no terminal step is needed.
+You do not need a GitHub account to start.
+
+When you create a code project and no git host is connected, **Code lives in** offers **Keep it on {computer} for now**. Your computer makes a git repository for the project and keeps it in a private folder of the runner; the team works on it exactly as it would on a hosted repository, and no terminal step is needed.
 
 What it limits:
 

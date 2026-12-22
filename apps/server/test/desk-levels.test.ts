@@ -38,6 +38,11 @@ function knownSubkinds(): Set<string> {
   const out = new Set<string>();
   for (const [name, value] of Object.entries(shared)) {
     if (!/SUBKIND/.test(name) || name === 'DESK_SUBKIND_LEVEL') continue;
+    // a map from a sub-kind to something else (INVOLVEMENT_SUBKIND_KIND: sub-kind -> involvement switch): its keys are the sub-kinds
+    if (/SUBKIND_KIND$/.test(name) && value && typeof value === 'object') {
+      for (const k of Object.keys(value)) out.add(k);
+      continue;
+    }
     if (typeof value === 'string') out.add(value);
     else if (value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Set))
       for (const v of Object.values(value)) if (typeof v === 'string') out.add(v);
@@ -95,6 +100,22 @@ describe('Desk levels: completeness', () => {
   it('the source scan picks up the string values of server-side sub-kind maps', () => {
     const src = "export const NEW_THING_DESK = { a: 'new_thing_a', b: 'new_thing_b' } as const;";
     expect(subkindsInSource(src)).toEqual(['new_thing_a', 'new_thing_b']);
+  });
+
+  it('reads the sub-kinds of a sub-kind -> switch map from its keys, and lists them all', () => {
+    const known = knownSubkinds();
+    for (const s of Object.keys(shared.INVOLVEMENT_SUBKIND_KIND)) expect(known.has(s), s).toBe(true);
+    // the involvement switch names are not desk sub-kinds
+    for (const s of ['budget_extension', 'finish_without', 'release_test'])
+      expect(known.has(s), s).toBe(false);
+  });
+
+  it('the backlog triage question is a routine plan approval and a switched-off webhook a notice', () => {
+    expect(deskLevelOf(rowFacts('escalation', 'backlog_triage'))).toMatchObject({
+      level: 'routine',
+      reason: 'plan',
+    });
+    expect(deskLevelOf(rowFacts('alert', 'webhook_disabled'))).toMatchObject({ reason: 'notice' });
   });
 
   it('has a sentence for every reason and every table row', () => {

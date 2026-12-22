@@ -133,6 +133,8 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   taste_rule: 'plan',
   project_skills_review: 'plan', // PROJECT_SKILLS_REVIEW_SUBKIND (server)
   pack_review_ready: 'plan', // PACK_REVIEW_READY_SUBKIND (server)
+  // Ada's backlog triage: approving her plan sends backlog items to the board or drops them (a drop can be undone)
+  [DESK_SUBKIND.backlogTriage]: 'plan',
 
   // ---- retries inside the private space
   [DESK_SUBKIND.testEnvironment]: 'retry',
@@ -184,6 +186,7 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   [DESK_SUBKIND.formOfflineLink]: 'notice',
   [DESK_SUBKIND.formOfflineHoldExpired]: 'notice',
   [DESK_SUBKIND.formPdfMissing]: 'notice',
+  webhook_disabled: 'notice', // an outgoing webhook switched off after failed deliveries (server, public API)
 
   // ---- merges (into main or any other branch)
   [DESK_SUBKIND.largeMerge]: 'merge',
