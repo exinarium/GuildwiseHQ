@@ -88,6 +88,11 @@ export function InvolvementChoice({
           ))}
         </ul>
       </div>
+      {busy && (
+        <p className="note" role="status" data-testid="involvement-saving">
+          {involvementWords.saving}
+        </p>
+      )}
       {view.state === 'failed' && (
         <div className="callout" role="alert">
           <strong>{involvementWords.failedTitle}</strong> {view.detail || W.failed}

@@ -262,14 +262,20 @@ export class Controller {
     }
   }
 
-  /** What the runner says about the involvement question. A save in flight keeps its line; an older runner stays unknown. */
+  /**
+   * What the runner says about the involvement question; an older runner stays unknown. A save in flight stays
+   * `saving` only while the runner also says so: a stored level shows as set, and a question asked again means the
+   * server did not take the answer.
+   */
   private async readInvolvement(
     api: NonNullable<ReturnType<ControllerDeps['api']>>,
   ): Promise<Partial<ControllerState>> {
-    if (!api.involvement || this.state.involvement.state === 'saving') return {};
+    if (!api.involvement) return {};
     try {
       const s = await api.involvement();
       const cur = this.state.involvement;
+      if (cur.state === 'saving' && s.state === 'ask' && s.orgId === cur.orgId)
+        return { involvement: { ...cur, state: 'failed', detail: '' } };
       // a failed save stays on screen with its reason while the question is still open
       if (cur.state === 'failed' && s.state === 'ask') return {};
       return { involvement: involvementViewOf(s, cur.state === 'dismissed' ? cur.orgId : null) };

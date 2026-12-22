@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AppApiClient, type Fetch } from '../src/core/app-api-client.ts';
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
-import { involvementViewOf } from '../src/core/involvement-step.ts';
+import { involvementViewOf, involvementWords } from '../src/core/involvement-step.ts';
 import { InvolvementChoice } from '../src/renderer/InvolvementChoice.tsx';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
@@ -77,6 +77,42 @@ describe('the involvement line of the app', () => {
     await t.c.chooseInvolvement(answer);
     expect(t.posts).toEqual([{ ...answer, orgId: ORG }]);
     expect(t.c.get().involvement.state).toBe('saving');
+  });
+
+  it('leaves saving once the runner reports the stored level, and the connected screen comes back', async () => {
+    const plain = setup({ involvement: { status: 200, body: { state: 'none' } } });
+    await plain.c.refresh();
+    const t = setup();
+    await t.c.refresh();
+    await t.c.chooseInvolvement({ level: 'hands_off' });
+    await t.c.refresh();
+    // the runner still waits for the server: the line keeps saving
+    expect(t.c.get().involvement.state).toBe('saving');
+    expect(t.c.get().view.connected).toBe(false);
+    t.set({ status: 200, body: { state: 'set', orgId: ORG, orgName: 'Acme', level: 'hands_off' } });
+    await t.c.refresh();
+    expect(t.c.get().involvement).toMatchObject({ state: 'set', level: 'hands_off' });
+    expect(t.c.get().view.connected).toBe(plain.c.get().view.connected);
+  });
+
+  it('a question asked again while saving means the server did not take the answer: failed, try again', async () => {
+    const t = setup();
+    await t.c.refresh();
+    await t.c.chooseInvolvement({ level: 'hands_off' });
+    t.set({ status: 200, body: { state: 'ask', orgId: ORG, orgName: 'Acme', level: 'check_ins' } });
+    await t.c.refresh();
+    expect(t.c.get().involvement).toMatchObject({ state: 'failed', orgId: ORG });
+    await t.c.chooseInvolvement({ level: 'hands_on' });
+    expect(t.posts).toHaveLength(2);
+  });
+
+  it('nothing left to ask while saving releases the line', async () => {
+    const t = setup();
+    await t.c.refresh();
+    await t.c.chooseInvolvement({ level: 'check_ins' });
+    t.set({ status: 200, body: { state: 'none' } });
+    await t.c.refresh();
+    expect(t.c.get().involvement.state).toBe('unknown');
   });
 
   it('"Not now" hides the question for this window and sends nothing', async () => {
@@ -157,6 +193,11 @@ describe('the involvement block', () => {
     expect(h.indexOf('aria-pressed="true"')).toBeGreaterThan(
       h.indexOf(INVOLVEMENT_WORDS.levels.hands_off.title),
     );
+  });
+
+  it('says it is saving while the answer is on its way', () => {
+    expect(html({ ...view, state: 'saving' } as never)).toContain(involvementWords.saving);
+    expect(html()).not.toContain(involvementWords.saving);
   });
 
   it('renders nothing while there is nothing to ask', () => {
