@@ -8,6 +8,7 @@ import {
   CLASS_LABEL,
   sumScores,
 } from '@aom/shared';
+import { compensationsFor } from '../ceo/compensation.ts';
 import { ceoGate } from '../ceo/gate.ts';
 import { ceoFailures } from '../ceo/shift.ts';
 import { CEO_CAPABILITY, ceoReachable, loadCeo } from '../ceo/state.ts';
@@ -96,8 +97,9 @@ export async function listActions(
   );
   const more = list.length > q.limit;
   const page = list.slice(0, q.limit);
+  const comp = await compensationsFor(db, orgId, { actionIds: page.map((a) => a.id as string) });
   return {
-    actions: page.map(toActionDto),
+    actions: page.map((a) => ({ ...toActionDto(a), compensation: comp.byAction.get(a.id as string) ?? null })),
     next: more ? (iso(page[page.length - 1]?.created_at) ?? null) : null,
   };
 }

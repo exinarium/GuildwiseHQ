@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
+import { CompensationResultSchema } from '../ceo/compensation.ts';
 import { DecidedChangeSchema, DecidedEntrySchema, DecidedSubjectSchema } from '../ceo/decided-for-you.ts';
 import { OPERATOR_KINDS } from '../ceo/operator.ts';
 import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
@@ -296,6 +297,8 @@ export const DeskItemDtoSchema = z.object({
           text: z.string(),
           at: IsoTime,
           applied: z.string().nullable(),
+          /** The way back the owner took with the correction (a revert card, the previous release, a new hire). */
+          compensation: CompensationResultSchema.nullable().optional(),
           /** pending: the BA is analysing; analysed: the CEO's turn; lesson: the BA finalises; done: concluded. */
           review: z.enum(['pending', 'analysed', 'lesson', 'done']),
           analysis: z.string().nullable(),
@@ -629,8 +632,20 @@ export const CorrectCeoDecisionRequestSchema = z.object({
   correction: z.string().trim().min(1).max(4000),
   /** Also undo the decision now, where there is a clean way (re-open the question the CEO answered). */
   applyNow: z.boolean().default(false),
+  /** Accept the way back on offer for a decision that cannot be undone (GW2-07 4.3): unticked is a decline. */
+  compensate: z.boolean().default(false),
+}).refine((v) => !v.compensate || !v.applyNow, {
+  message: 'take one way back at a time: undo or the offer',
+  path: ['compensate'],
 });
 export type CorrectCeoDecisionRequest = z.infer<typeof CorrectCeoDecisionRequestSchema>;
+export const CorrectCeoDecisionResponseSchema = z.object({
+  reviewId: z.uuid(),
+  memoryId: z.uuid(),
+  applied: z.string().nullable(),
+  compensation: CompensationResultSchema.nullable(),
+});
+export type CorrectCeoDecisionResponse = z.infer<typeof CorrectCeoDecisionResponseSchema>;
 
 /** `POST /api/desk/ceo-decisions/acknowledge-all` */
 export const AcknowledgeAllCeoDecisionsResponseSchema = z.object({ acknowledged: z.number().int() });

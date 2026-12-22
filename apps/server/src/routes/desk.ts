@@ -121,7 +121,7 @@ export function deskRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         const r = await correctCeoDecision(ctx, s.user, req.params.id, req.body);
-        return { item: await dto(s.user.id, req.params.id), applied: r.applied };
+        return { item: await dto(s.user.id, req.params.id), applied: r.applied, compensation: r.compensation };
       },
     );
 

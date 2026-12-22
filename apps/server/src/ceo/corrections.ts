@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type CeoCorrectionDto, type CorrectCeoRequest, streamId } from '@aom/shared';
+import { type CeoCorrectionDto, type CompensationResult, type CorrectCeoRequest, streamId } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { orgScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
@@ -9,6 +9,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { undoCeoAction } from './commands.ts';
+import { acceptCompensation } from './compensation.ts';
 import { decisionOfAction } from './decision-memory.ts';
 import { citedBy } from './decisions.ts';
 import { makeEnv, ownerPrincipal, runAction } from './engine.ts';
@@ -28,6 +29,8 @@ export interface CorrectionOutcome {
   memoryId: string | null;
   message: string;
   remedyResult: string | null;
+  /** What the accepted way back made (GW2-07 4.3); null when none was taken. */
+  compensation: CompensationResult | null;
 }
 
 /** The class of what is corrected (an action's class, or the order turn's), for the memory's scope. */
@@ -83,6 +86,8 @@ export async function recordCorrection(
   if (decision?.action_id && !req.actionId) req = { ...req, actionId: decision.action_id as string };
   if (decision && !decision.action_id && req.remedy !== 'none')
     throw badRequest('nothing_to_undo', 'this decision has no action to undo: record the rule only');
+  if (req.compensate && req.remedy !== 'none')
+    throw badRequest('one_remedy', 'take one way back at a time: undo, redo or the offer');
   const subject = await subjectOf(ctx.pool, orgId, req);
   if (role === 'admin' && subject.action?.cause === 'reserved')
     throw forbidden('this action was owner-reserved: only the Owner can correct it');
@@ -178,13 +183,27 @@ export async function recordCorrection(
   } else if (req.remedy === 'redo' && req.redo) {
     remedyResult = await redoAction(ctx, user, orgId, correctionId, req);
   }
+  // The way back on offer for a decision that cannot be undone, also after the correction is on record.
+  const compensation = req.compensate
+    ? await acceptCompensation(
+        ctx,
+        user,
+        orgId,
+        {
+          actionId: req.actionId,
+          involvementDecisionId: req.involvementDecisionId,
+          deskItemId: req.deskItemId,
+        },
+        { correctionId },
+      )
+    : null;
+  const tail = [remedyResult, compensation?.message].filter(Boolean).join(' ');
   return {
     correctionId,
     memoryId: outcome.memoryId ?? null,
-    message: outcome.memoryId
-      ? `Noted: ${rule}${remedyResult ? ` ${remedyResult}` : ''}`
-      : `Recorded.${remedyResult ? ` ${remedyResult}` : ''}`,
+    message: outcome.memoryId ? `Noted: ${rule}${tail ? ` ${tail}` : ''}` : `Recorded.${tail ? ` ${tail}` : ''}`,
     remedyResult,
+    compensation,
   };
 }
 
