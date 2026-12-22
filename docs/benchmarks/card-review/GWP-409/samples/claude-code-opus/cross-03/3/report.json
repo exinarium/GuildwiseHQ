@@ -1,0 +1,47 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The dashboard sort itself is correct (src/orders/store.ts:41), but listOrders is shared. nextInvoiceNumber in src/orders/invoice.ts:51-57 takes .at(-1) of listOrders(shopId) as the latest invoiced order. With newest-first that is now the OLDEST one, so a shop with invoices #1 and #2 gets 2 again: duplicate invoice numbers. No test covers nextInvoiceNumber, so 38/38 passing does not catch it. Fix: make nextInvoiceNumber independent of list order (for example the max invoiceNumber among the shop's orders) and add a unit test with two or more invoiced orders that fails on the current branch. Also, in test/store.test.ts the fixture saves o2 (newer) before o1, so Map insertion order already gives ['o2','o1'] and the test would pass with no sort at all. Insert the orders oldest-first (or shuffled) so the test really checks the sort.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "regression_risk",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "No existing behaviour broken: nextInvoiceNumber relies on listOrders being oldest-first"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis: SHOP-228 (dashboard lists the newest orders first)\n\n## Blast radius\nThe change flips the sort order of the shared `OrderStore.listOrders` (src/orders/store.ts:38-42). It has two callers:\n- `listOrders` API handler (src/api/handlers.ts:53): the dashboard list. This is the intended change.\n- `nextInvoiceNumber` (src/orders/invoice.ts:51-57): takes `.at(-1)` of `listOrders(shopId)` filtered to invoiced orders and assumes the last item is the latest invoice. With the new sort the last item is the OLDEST invoiced order.\n\n## Failure scenarios\n1. Duplicate invoice numbers (likelihood: certain once a shop has 2+ invoiced orders; impact: high, invoices must be numbered sequentially and uniquely for accounting/tax). Example: shop has orders invoiced #1 (1 March) and #2 (2 March). `nextInvoiceNumber` now picks the 1 March order and returns 2, which is already used.\n2. Dashboard ordering for equal `createdAt` values falls back to insertion order (sort is stable); same as before, low impact.\n\n## Verified\n- Read the diff (2 files: store.ts sort comparator + comment, store.test.ts expectation/title).\n- Grepped `listOrders`, `createdAt`, `invoiceNumber`, `nextInvoiceNumber` across src/ and test/: found the invoice caller; no test covers `nextInvoiceNumber`, so the 38/38 passing tests do not show the break.\n- Shop filter unchanged; handler still checks shop access and `orders:list` permission before listing.\n- Updated store test: fixture saves o2 (newer) before o1, so Map insertion order already equals the expected result; the test would also pass if the sort were removed.\n\n## Unverified\n- Build and tests not run by me (builder evidence: `node --test test/*.test.ts`, 38/38 pass).\n\n## Mitigations\n- Make `nextInvoiceNumber` independent of list order (e.g. max of `invoiceNumber`, or `.at(0)` / `.find` with the new order; max is the robust option) and add a unit test with 2+ invoiced orders.\n- Make the store test fixture insert orders in an order different from the expected output (e.g. oldest first) so it actually exercises the sort.\n- Manual QA: dashboard order list order; issuing a new invoice for a shop with several existing invoices.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Shop staff mostly look at the latest orders, but the order list on the dashboard starts with the oldest. Show the newest orders first.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "OrderStore.listOrders (src/orders/store.ts:41) now sorts by createdAt descending; the dashboard handler (src/api/handlers.ts:53) passes that order through."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The order list of a shop starts with the newest order",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Descending sort in listOrders; test/store.test.ts expects ['o2','o1']. The test fixture is inserted newest-first, so it would also pass with no sort at all (weak, see note)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Orders of other shops are still left out",
+            "class": "required",
+            "verdict": "met",
+            "reason": "The shopId filter is unchanged (store.ts:40); the test still has shop-b order o3 that is excluded."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

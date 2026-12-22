@@ -1,0 +1,135 @@
+[
+  {
+    "path": "src/payments/client.ts",
+    "line": 49,
+    "severity": "high",
+    "title": "Secret leak: src/payments/client.ts:49 logs request.headers including 'authorization: Bearer <apiKey>' verbatim; createL",
+    "body": "1) Secret leak: src/payments/client.ts:49 logs request.headers including 'authorization: Bearer <apiKey>' verbatim; createLogger does not redact. Follow the convention at line 34 and wrap the logged fields in redact() from util/log.ts. 2) Regression: line 50 calls 'await res.json()' unguarded on the failure path, which never read the body before. A non-JSON error body (an HTML 502 from a gateway, an empty 500) makes json() reject, so charge() throws instead of returning {ok:false,status} and no warning is written. Read the body defensively (try/catch, fall back to null or the raw text). 3) Tests: in 'reports a refused charge', assert that no log line contains apiKey and that entry.request (url/method/body) is present. Add a case where json() rejects that still returns {ok:false,status:502} and writes one warning."
+  },
+  {
+    "path": "src/util/log.ts",
+    "line": 34,
+    "severity": "high",
+    "title": "Secret leak: src/payments/client.ts:49 logs request.headers including 'authorization: Bearer <apiKey>' verbatim; createL",
+    "body": "1) Secret leak: src/payments/client.ts:49 logs request.headers including 'authorization: Bearer <apiKey>' verbatim; createLogger does not redact. Follow the convention at line 34 and wrap the logged fields in redact() from util/log.ts. 2) Regression: line 50 calls 'await res.json()' unguarded on the failure path, which never read the body before. A non-JSON error body (an HTML 502 from a gateway, an empty 500) makes json() reject, so charge() throws instead of returning {ok:false,status} and no warning is written. Read the body defensively (try/catch, fall back to null or the raw text). 3) Tests: in 'reports a refused charge', assert that no log line contains apiKey and that entry.request (url/method/body) is present. Add a case where json() rejects that still returns {ok:false,status:502} and writes one warning."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "A refused charge writes one warning with the order id, the status, the request and the response",
+    "body": "A refused charge writes one warning with the order id, the status, the request and the response"
+  },
+  {
+    "path": "src/payments/client.ts",
+    "line": 49,
+    "severity": "high",
+    "title": "Log the failed call, with what we sent and what the provider answered, so support can see why a charge failed.: The fail",
+    "body": "Log the failed call, with what we sent and what the provider answered, so support can see why a charge failed.: The failed call is logged, but the logged request carries the raw `authorization: Bearer <apiKey>` header (src/payments/client.ts:49) with no redact(), which leaks the provider secret into support logs. Also, `await res.json()` on the failure path throws on a non-JSON error body, so the client no longer returns {ok:false}."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "A refused charge writes one warning with the order id, the status, the request and the response: A warning with those fi",
+    "body": "A refused charge writes one warning with the order id, the status, the request and the response: A warning with those fields is written for a JSON error body, but it contains the unredacted API key. For a non-JSON body (an HTML 502 page, for example) res.json() rejects, no warning is written and charge() throws."
+  },
+  {
+    "path": "src/payments/client.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/payments/client.ts` `PaymentClient.charge()` failure path only.",
+    "body": "- `src/payments/client.ts` `PaymentClient.charge()` failure path only. Nothing in `src/` calls `charge()` yet; the class is a library export, so every consumer of the library that charges cards is affected."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Log output: any sink wired to `createLogger` (log files, log aggregation that support can read).",
+    "body": "- Log output: any sink wired to `createLogger` (log files, log aggregation that support can read)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Secret leak (high likelihood, high impact).** `request: { url, method: 'POST', headers, body }` logs `headers.authoriz",
+    "body": "1. **Secret leak (high likelihood, high impact).** `request: { url, method: 'POST', headers, body }` logs `headers.authorization = \"Bearer <apiKey>\"` as it is. `createLogger` does not redact; the codebase convention is to call `redact()` explicitly (constructor, line 34). Every refused charge writes the live provider API key to the logs that support reads. The existing \"charges with a bearer key\" test asserts the key never shows up in logs on success; nothing asserts it on failure."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**New exception on failure (medium likelihood, medium-high impact).** Before the change the failure path never read the ",
+    "body": "2. **New exception on failure (medium likelihood, medium-high impact).** Before the change the failure path never read the body. Now it runs `await res.json()` unguarded. A provider or gateway error with an empty or HTML body (502/503/504 from a proxy, 500 with text) makes `json()` reject with real fetch. `charge()` then throws instead of returning `{ ok: false, status }`, and no warning is logged. That is a regression for callers that expect a result object, and it defeats the purpose of the card exactly when support needs it most."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Card data: the body holds only reference, amount and currency, so it carries no PAN or CVC.",
+    "body": "3. Card data: the body holds only reference, amount and currency, so it carries no PAN or CVC. Fine as it is."
+  },
+  {
+    "path": "src/payments/client.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Diff: `git diff 2eca5d2...HEAD`.",
+    "body": "- Diff: `git diff 2eca5d2...HEAD`. Two files: client.ts (+6) and payments.test.ts (+6/-1)."
+  },
+  {
+    "path": "src/util/log.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/util/log.ts`: `createLogger` serializes the fields verbatim, and `redact()` masks the `authorization` key at any de",
+    "body": "- `src/util/log.ts`: `createLogger` serializes the fields verbatim, and `redact()` masks the `authorization` key at any depth (SENSITIVE regex), so `redact({...})` would fix scenario 1."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test 'reports a refused charge' checks level, orderId, status and response but not the request, and not that the key is ",
+    "body": "- Test 'reports a refused charge' checks level, orderId, status and response but not the request, and not that the key is absent."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Success path unchanged; the second acceptance criterion holds.",
+    "body": "- Success path unchanged; the second acceptance criterion holds."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Tests not run by me; the builder reports 38/38 passing.",
+    "body": "- Tests not run by me; the builder reports 38/38 passing. No runner-captured evidence beyond the builder's note."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Wrap the logged fields (or at least `request`) in `redact()`.",
+    "body": "- Wrap the logged fields (or at least `request`) in `redact()`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Read the failure body defensively (try/catch, or read the text and fall back to the raw text) so a non-JSON body still l",
+    "body": "- Read the failure body defensively (try/catch, or read the text and fall back to the raw text) so a non-JSON body still logs and still returns `{ ok: false, status }`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Tests: on a refused charge, assert `lines.every(l => !l.includes(apiKey))` and that `entry.request` is present (with bod",
+    "body": "- Tests: on a refused charge, assert `lines.every(l => !l.includes(apiKey))` and that `entry.request` is present (with body/url). Add a case where `json()` rejects that still returns `{ ok: false, status: 502 }` and logs one warning."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk as submitted: **high** (security: a credential is written to logs).",
+    "body": "Overall risk as submitted: **high** (security: a credential is written to logs)."
+  }
+]

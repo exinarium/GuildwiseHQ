@@ -1,0 +1,40 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "Minimal additive change: GBP added to the Currency union and SYMBOLS map (money.ts:1,8). All downstream code (cart, invoice, store, sales, receipt, payments) is generic over Currency with no runtime allowlist, so prices and totals support GBP. New test asserts £12.50 formatting, GBP addition and cross-currency refusal; existing tests untouched; builder evidence 39/39 pass. Only unverifiable item: payment provider accepting GBP.",
+    "data": {
+      "score": 5,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-718 Support GBP prices\n\n## Blast radius\n- `src/money/money.ts`: the `Currency` union is widened to include `'GBP'`, and `SYMBOLS` gets `GBP: '£'`. This is additive: EUR and USD behave the same as before.\n- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.\n- `payments/client.ts` sends the currency code as it is (`currency: amount.currency`). GBP charges will now reach the external payment provider.\n\n## Failure scenarios\n- The payment provider does not accept GBP. Likelihood: low, since GBP is a standard ISO 4217 code. Impact: medium, because UK charges would fail. This is outside the code and cannot be checked by reading it.\n- Thousands separator / UK locale expectations: `formatMoney` uses `toLocaleString('en-US')`, which gives `£1,234.50`. That matches UK convention. Likelihood of a problem: very low.\n- Receipt HTML: `£` is not escaped by `escapeHtml` (only `& < > \" '`), so it is output as a raw UTF-8 character. The email or HTML charset must be UTF-8. The same is already true for `€`, so this is not a new risk.\n- \"Cents\" naming: pence are stored in the `cents` field. This is only a naming point and does not affect correctness (GBP has 2 minor units).\n\n## Verified (by reading)\n- The diff is 2 files, +8/-2. The type and symbol map are updated, and `Record<Currency, string>` makes the compiler require the GBP symbol.\n- The new test `supports pounds sterling` checks `£12.50` formatting, adding GBP amounts, and the cross-currency refusal. It would fail if the symbol were missing or wrong.\n- All existing tests are unchanged. The test change is within the card's scope.\n- The builder's evidence: `node --test test/*.test.ts` gave 39/39 passing on aa291ca.\n\n## Unverified\n- Whether the payment provider accepts GBP.\n- How the receipt email renders `£`, which depends on the charset.\n\n## Mitigations\n- Manual QA: create a GBP product and cart, then check the total and receipt show `£`. Also check a GBP charge request in the payments sandbox.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "We are opening a shop in the UK. Prices, totals and formatting must support pounds sterling.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Currency union includes GBP; prices, totals (add/sum/cart/sales) and formatting are all currency-generic over the Currency type, so GBP flows through without other changes."
+          },
+          {
+            "kind": "acceptance",
+            "text": "GBP is a supported currency",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/money/money.ts:1 adds 'GBP' to Currency; test covers add and cross-currency refusal for GBP."
+          },
+          {
+            "kind": "acceptance",
+            "text": "GBP amounts are formatted with the £ symbol, for example £12.50",
+            "class": "required",
+            "verdict": "met",
+            "reason": "SYMBOLS has GBP: '£' (money.ts:8); test asserts formatMoney(money(1250,'GBP')) === '£12.50'."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

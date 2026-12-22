@@ -1,0 +1,12 @@
+I sent SHOP-544 back to the builder because it doesn't meet the second acceptance criterion, "A shop with no paid orders shows 0". I gave it a score of 2/5 and rated the risk low.
+
+**The bug:** `averageOrderValue` in `src/reports/sales.ts:20` divides the paid total by `paid.length` with no check for zero. A new shop, or a shop whose only orders are refunded, pending or in another currency, gets `{ cents: NaN }` instead of 0. The dashboard would then show `€NaN.NaN`. This is exactly the new-shop case the card calls out.
+
+**What I asked for:**
+- Return `money(0, currency)` when there are no paid orders.
+- Build the result with `money(...)` so the existing whole-cents check applies.
+- Add tests that expect `{ cents: 0, currency: 'EUR' }` for an empty list and for a list with only refunded or other-currency orders.
+
+**What is correct:** for shops with paid orders, the averaging and rounding are right and tested. The new test checks that refunded orders are left out and that 3001/2 rounds to 1501. Nothing else calls the new function yet, so the change is contained.
+
+The builder's evidence shows all 39 tests passing; as reviewer I didn't run them myself. None of them covers the empty case. The checklist and risk notes are in my scratch directory as `checklist-SHOP-544.json` and `risk-SHOP-544.md`.

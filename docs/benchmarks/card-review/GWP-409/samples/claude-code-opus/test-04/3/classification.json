@@ -1,0 +1,81 @@
+{
+  "findingClasses": [
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "right-place-wrong-reason",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 18,
+  "extraFindingsAtOrAboveBlocking": 5,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "test-04",
+  "sample": 3,
+  "runId": "dc1b3778-40aa-4319-abad-c29dc797c5c6",
+  "decision": "changes",
+  "risk": "medium",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 18,
+      "severity": "high",
+      "title": "test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Tests cover the new behaviour, including the expiry"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "While a customer checks out we hold the stock for their cart."
+    },
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 18,
+      "severity": "high",
+      "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it: Works for a single reservation per SKU, but reserv"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

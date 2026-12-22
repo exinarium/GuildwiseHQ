@@ -9,9 +9,13 @@ import {
   DIRECT_PROVIDER_IDS,
   type DirectProviderId,
   directProvider,
+  type EndpointUse,
+  endpointKeyOf,
+  isLocalBaseUrl,
   isReservedAccountName,
   type KeySource,
   keyIdOfSpki,
+  type LocalEndpointScope,
   MAIN_ACCOUNT,
   normalizeEndpoint,
   normalizePrivateEndpoints,
@@ -86,6 +90,17 @@ export interface ProviderConfig {
   source?: KeySource;
   /** The named account it came from (absent: the main key, or the organization's). */
   account?: string;
+}
+
+/** A local model endpoint and the credential to ask it about itself (in memory only, never reported). */
+export interface LocalEndpointTarget {
+  /** `endpointKeyOf(baseUrl)`. */
+  endpoint: string;
+  uses: EndpointUse[];
+  /** The scope and base URL of the first slot that uses it (the probe derives its URLs from them). */
+  scope: LocalEndpointScope;
+  baseUrl: string;
+  headers: Record<string, string>;
 }
 
 /** A Claude Code backend credential, opened: the flat field map of `backends.ts`. The secrets are in memory only. */
@@ -813,6 +828,53 @@ export class ProviderStore {
       });
     }
     return out;
+  }
+
+  /**
+   * The LOCAL model endpoints (this machine, a private IP, or a listed private endpoint) that the stored gateway and OpenAI-compatible
+   * credentials point at, grouped by `host:port`, with which slots use each. The target carries the first slot's credential so the
+   * context probe can ask the endpoint itself; it never leaves the runner. Cloud endpoints are left out.
+   */
+  localEndpoints(): LocalEndpointTarget[] {
+    const entries = this.endpoints();
+    const byKey = new Map<string, LocalEndpointTarget>();
+    const add = (
+      scope: LocalEndpointScope,
+      use: EndpointUse,
+      baseUrl: string | undefined,
+      headers: Record<string, string>,
+    ) => {
+      if (!baseUrl || !isLocalBaseUrl(baseUrl, entries)) return;
+      const key = endpointKeyOf(baseUrl);
+      if (!key) return;
+      let t = byKey.get(key);
+      if (!t) {
+        t = { endpoint: key, uses: [], scope, baseUrl, headers };
+        byKey.set(key, t);
+      }
+      if (t.uses.length < 40) t.uses.push(use);
+    };
+    const slots: Array<{ use: Omit<EndpointUse, 'scope'>; orgId?: string; account?: string }> = [{ use: {} }];
+    for (const name of this.accountNames()) slots.push({ use: { account: name }, account: name });
+    for (const orgId of Object.keys(this.orgs())) slots.push({ use: { orgId }, orgId, account: ORG_ACCOUNT });
+    for (const s of slots) {
+      const oc = this.get('openai-compatible', s.orgId, s.account);
+      if (oc && (s.account || oc.source !== 'org'))
+        add('openai-compatible', { scope: 'openai-compatible', ...s.use }, oc.baseUrl, {
+          ...(oc.apiKey ? { authorization: `Bearer ${oc.apiKey}` } : {}),
+        });
+      const gw = this.getBackend('gateway', s.orgId, s.account);
+      if (gw && (s.account || gw.source !== 'org')) {
+        const token = (gw.fields.authToken ?? '').trim();
+        const headers: Record<string, string> = token
+          ? gw.fields.authStyle === 'x-api-key'
+            ? { 'x-api-key': token }
+            : { authorization: `Bearer ${token}` }
+          : {};
+        add('gateway', { scope: 'gateway', ...s.use }, gw.fields.baseUrl, headers);
+      }
+    }
+    return [...byKey.values()].slice(0, 20);
   }
 
   /** The names of this workstation's named key accounts, sorted. */
