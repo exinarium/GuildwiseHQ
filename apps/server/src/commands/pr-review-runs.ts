@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   applyRepoFindingsPolicy,
+  autoReviewsLeft,
+  effectivePrReviewRepoSettings,
   type FindingDisposition,
   type FindingKind,
   findingLabel,
@@ -11,6 +13,7 @@ import {
   mergeFindings,
   normaliseKind,
   type OrgRole,
+  PR_REVIEW_DAILY_CAP_DEFAULT,
   PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_TIMEOUT_MS,
   type PrReviewDto,
@@ -27,6 +30,8 @@ import {
   prReviewMarker,
   type ReviewAssessment,
   ReviewAssessmentSchema,
+  rangeChangeId,
+  rangeTitle,
   renderReviewBody,
   streamId,
 } from '@aom/shared';
@@ -34,17 +39,29 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
-import { type AdvisoryFinding, buildAdvisoryPost, repeatsOfEarlier } from '../review/advisory-post.ts';
+import {
+  type AdvisoryFinding,
+  buildAdvisoryPost,
+  buildCommitRangePost,
+  repeatsOfEarlier,
+} from '../review/advisory-post.ts';
 import { manualReviewAction } from '../review/manual-action.ts';
 import { mayStart } from '../review/may-start.ts';
 import { loadPrReviewRepoSettings, loadPrReviewSettingsOfPr } from '../review/repo-settings.ts';
+import {
+  linkQueuedRequestsToRound,
+  listQueuedRequests,
+  settleEndedRequests,
+  skipRequest,
+} from '../review/requests.ts';
 import { reviewerTokenStates } from '../review/reviewer-gate.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
 import { ownerPendingOf } from './owner-pending.ts';
+import { PR_REVIEW_POLL_SQL } from './pr-only.ts';
 import { applyReplayRunResult, timeOutReplayRun } from './pr-replays.ts';
-import { prReviewQueue, requireSpendOwner } from './pr-review-cap.ts';
+import { autoReviewsUsed, prReviewQueue, requireSpendOwner, reviewDayFor } from './pr-review-cap.ts';
 import { RUN_GRACE_MS, type StartResult, startPrReviewRound } from './pr-review-rounds.ts';
 import { loadSizeContext, onPrReviewTimedOut, resolveTimedOutTwice, verdictOf } from './pr-size-check.ts';
 
@@ -83,7 +100,9 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
     ctx.pool,
     `SELECT DISTINCT p.id FROM project_repos r JOIN projects p ON p.id = r.project_id
        JOIN organizations o ON o.id = p.org_id
-      WHERE r.pr_only AND r.removed_at IS NULL AND p.status='active' AND NOT COALESCE(o.simulation, false)`,
+      WHERE (r.pr_only OR ${PR_REVIEW_POLL_SQL} OR EXISTS (SELECT 1 FROM pr_review_requests q
+                                   WHERE q.project_repo_id = r.id AND q.state IN ('queued','started')))
+        AND r.removed_at IS NULL AND p.status='active' AND NOT COALESCE(o.simulation, false)`,
   );
   let started = 0;
   for (const p of projects) {
@@ -98,10 +117,27 @@ export async function dispatchPrReviews(ctx: Ctx): Promise<number> {
   return started;
 }
 
+/**
+ * The same pass for one project, now (a webhook-driven list, a step or a schedule asked for a review): the review starts
+ * within seconds instead of on the next tick. The tick stays as the safety net. Returns the rounds started.
+ */
+export async function dispatchProjectNow(ctx: Ctx, projectId: string): Promise<number> {
+  const targets = await dispatchProject(ctx, projectId).catch((err) => {
+    ctx.log.error({ err, projectId }, 'starting pull request reviews failed');
+    return [] as string[];
+  });
+  for (const target of new Set(targets))
+    void Promise.resolve(ctx.services.gateway.deliverPending(target)).catch(() => undefined);
+  return targets.length;
+}
+
 /** One project, one transaction: the project row lock keeps two passes (or a pass and a manual trigger) from both using the last slot. */
 async function dispatchProject(ctx: Ctx, projectId: string): Promise<string[]> {
   return withAppendTx(ctx.pool, async (tx) => {
     await one(tx, 'SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+    const now = ctx.clock.now();
+    // requests whose round finished end first, so a follow-up of the same pull request may start below
+    await settleEndedRequests(tx, projectId, now);
     const queue = await prReviewQueue(tx, ctx, projectId);
     const targets: string[] = [];
     for (const item of queue.items) {
@@ -113,10 +149,187 @@ async function dispatchProject(ctx: Ctx, projectId: string): Promise<string[]> {
         requestedBy: null,
         enforceConcurrency: true,
       });
-      if (r.started) targets.push(r.target); // not started (concurrency): keeps its place in the window
+      if (r.started) {
+        targets.push(r.target);
+        await linkQueuedRequestsToRound(tx, item.prReviewId, r.roundId, now);
+      } // not started (concurrency): keeps its place in the window
     }
+    // range requests first get their subject (a merged pull request, or a range subject row)
+    await resolveRangeSubjects(ctx, tx, projectId, now);
+    targets.push(...(await startQueuedFollowUps(ctx, tx, projectId, now)));
+    targets.push(...(await startQueuedRanges(ctx, tx, projectId, now)));
     return targets;
   });
+}
+
+/**
+ * The queued follow-up requests (an updated pull request): a follow-up round on the new commits, inside the same
+ * daily cap as the first reviews (an automatic request counts; a manual one never does). A request that cannot start
+ * for good (closed, never posted, gone) is skipped with the reason; one that waits (concurrency, no workstation)
+ * stays queued.
+ */
+async function startQueuedFollowUps(ctx: Ctx, tx: Tx, projectId: string, now: Date): Promise<string[]> {
+  const queued = (await listQueuedRequests(tx, projectId)).filter((q) => q.followUp && q.prReviewId);
+  if (!queued.length) return [];
+  const project = await one(tx, 'SELECT org_id, pr_review_daily_cap FROM projects WHERE id=$1', [projectId]);
+  const cap = Number(project?.pr_review_daily_cap ?? PR_REVIEW_DAILY_CAP_DEFAULT);
+  const day = await reviewDayFor(tx, project?.org_id as string, now);
+  let left = autoReviewsLeft(await autoReviewsUsed(tx, projectId, day), cap);
+  const targets: string[] = [];
+  for (const q of queued) {
+    const prReviewId = q.prReviewId as string;
+    if (q.capClass === 'auto' && left <= 0) continue; // past the cap: waits for a following day
+    const r = await startPrReviewRound(ctx, tx, {
+      projectId,
+      prReviewId,
+      trigger: q.capClass,
+      requestedBy: null,
+      enforceConcurrency: q.capClass === 'auto',
+      followUp: true,
+    });
+    if (r.started) {
+      targets.push(r.target);
+      if (q.capClass === 'auto') left--;
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, now);
+      continue;
+    }
+    if (r.reason === 'gone' || r.reason === 'closed' || r.reason === 'not_eligible')
+      await skipRequest(
+        tx,
+        q.id,
+        r.reason === 'not_eligible' ? 'no posted review to follow up' : r.reason,
+        now,
+      );
+  }
+  return targets;
+}
+
+/**
+ * A queued commit range request (a merge, a step, a schedule) gets its subject: the open pull request the merge came
+ * from when one is recorded (reviewed as that pull request: a follow-up when it was reviewed), otherwise a range subject
+ * row (`PrReviewRangeRecorded`), reviewed once and posted as a commit comment on the head.
+ */
+export async function resolveRangeSubjects(ctx: Ctx, tx: Tx, projectId: string, now: Date): Promise<number> {
+  const open = (await listQueuedRequests(tx, projectId)).filter(
+    (q) => q.target.kind === 'commit_range' && !q.prReviewId,
+  );
+  let n = 0;
+  for (const q of open) {
+    if (q.target.kind !== 'commit_range') continue;
+    const t = q.target;
+    if (t.mergedPr !== null) {
+      const pr = await one(
+        tx,
+        `SELECT id, review_state FROM pr_reviews
+          WHERE project_repo_id=$1 AND change_id=$2 AND subject_kind='pull_request' AND closed_at IS NULL`,
+        [q.repoId, String(t.mergedPr)],
+      );
+      if (pr) {
+        await exec(tx, 'UPDATE pr_review_requests SET pr_review_id=$2, follow_up=$3 WHERE id=$1', [
+          q.id,
+          pr.id,
+          pr.review_state === 'reviewed',
+        ]);
+        n++;
+        continue;
+      }
+    }
+    const changeId = rangeChangeId(t.branch, t.headSha);
+    let subject = await one(tx, 'SELECT id FROM pr_reviews WHERE project_repo_id=$1 AND change_id=$2', [
+      q.repoId,
+      changeId,
+    ]);
+    if (!subject) {
+      const repo = await one(
+        tx,
+        'SELECT r.remote_url_normalized, p.org_id FROM project_repos r JOIN projects p ON p.id = r.project_id WHERE r.id=$1',
+        [q.repoId],
+      );
+      if (!repo) {
+        await skipRequest(tx, q.id, 'gone', now);
+        continue;
+      }
+      const prReviewId = randomUUID();
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.project(projectId),
+            event: {
+              type: 'PrReviewRangeRecorded',
+              payload: {
+                projectId,
+                repoId: q.repoId,
+                prReviewId,
+                branch: t.branch,
+                baseSha: t.baseSha,
+                headSha: t.headSha,
+                mergedPr: t.mergedPr,
+                title: rangeTitle(q.source, t.branch, t.baseSha, t.headSha),
+                url: commitUrlOf(repo.remote_url_normalized as string, t.headSha),
+                at: now.toISOString(),
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: projectScope(repo.org_id as string, projectId),
+          },
+        ],
+        { tx },
+      );
+      subject = { id: prReviewId };
+    }
+    await exec(tx, 'UPDATE pr_review_requests SET pr_review_id=$2, follow_up=false WHERE id=$1', [
+      q.id,
+      subject.id,
+    ]);
+    n++;
+  }
+  return n;
+}
+
+/** The web address of a commit on GitHub (empty for another host: the subject row still works without it). */
+export function commitUrlOf(remoteUrlNormalized: string, sha: string): string {
+  const m = /^github\.com\/([^/\s]+)\/([^/\s]+)$/.exec(remoteUrlNormalized);
+  return m ? `https://github.com/${m[1]}/${m[2]}/commit/${sha}` : '';
+}
+
+/**
+ * The queued requests on a range subject: one round each, inside the same daily cap as the other automatic reviews
+ * (a step, a merge and a schedule count; a manual one never does). One that cannot start for good is skipped with the
+ * reason; one that waits (concurrency, no range-capable workstation) stays queued.
+ */
+async function startQueuedRanges(ctx: Ctx, tx: Tx, projectId: string, now: Date): Promise<string[]> {
+  const queued = (await listQueuedRequests(tx, projectId)).filter(
+    (q) => q.target.kind === 'commit_range' && q.prReviewId && !q.followUp,
+  );
+  if (!queued.length) return [];
+  const project = await one(tx, 'SELECT org_id, pr_review_daily_cap FROM projects WHERE id=$1', [projectId]);
+  const cap = Number(project?.pr_review_daily_cap ?? PR_REVIEW_DAILY_CAP_DEFAULT);
+  const day = await reviewDayFor(tx, project?.org_id as string, now);
+  let left = autoReviewsLeft(await autoReviewsUsed(tx, projectId, day), cap);
+  const targets: string[] = [];
+  for (const q of queued) {
+    const prReviewId = q.prReviewId as string;
+    const subject = await one(tx, 'SELECT subject_kind FROM pr_reviews WHERE id=$1', [prReviewId]);
+    // a merge linked to its open pull request is started by the pull request passes
+    if (subject?.subject_kind !== 'commit_range') continue;
+    if (q.capClass === 'auto' && left <= 0) continue; // past the cap: waits for a following day
+    const r = await startPrReviewRound(ctx, tx, {
+      projectId,
+      prReviewId,
+      trigger: q.capClass,
+      requestedBy: null,
+      enforceConcurrency: q.capClass === 'auto',
+    });
+    if (r.started) {
+      targets.push(r.target);
+      if (q.capClass === 'auto') left--;
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, now);
+      continue;
+    }
+    if (r.reason === 'gone' || r.reason === 'closed' || r.reason === 'not_eligible')
+      await skipRequest(tx, q.id, r.reason === 'not_eligible' ? 'already reviewed' : r.reason, now);
+  }
+  return targets;
 }
 
 /**
@@ -135,6 +348,10 @@ export async function triggerPrReview(
   await withAppendTx(ctx.pool, async (tx) => {
     await requireSpendOwner(tx, user, org, projectId);
     await one(tx, 'SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+    // the repository's settings may turn reviews by hand off
+    const settings = effectivePrReviewRepoSettings(await loadPrReviewSettingsOfPr(tx, prReviewId));
+    if (!settings.triggers.manual)
+      throw conflict('trigger_off', 'Manual reviews are turned off for this repository');
     const r = await startPrReviewRound(ctx, tx, {
       projectId,
       prReviewId,
@@ -147,6 +364,8 @@ export async function triggerPrReview(
     });
     if (r.started) {
       target = r.target;
+      // a queued request of this pull request (opened, updated) is answered by this round
+      await linkQueuedRequestsToRound(tx, prReviewId, r.roundId, ctx.clock.now());
       // the owner acted on a "timed out twice" item by re-running: it stops waiting for them
       await resolveTimedOutTwice(ctx, tx, prReviewId, 'owner_acted', user.id);
       return;
@@ -504,7 +723,7 @@ async function mergeAndPostRound(
   const assessment = withAssessment ? ReviewAssessmentSchema.safeParse(withAssessment.assessment) : undefined;
   const spec = await one(
     tx,
-    `SELECT r.remote_url_normalized, r.id AS repo_id, pr.change_id, pr.base_branch
+    `SELECT r.remote_url_normalized, r.id AS repo_id, pr.change_id, pr.base_branch, pr.subject_kind
        FROM pr_reviews pr JOIN project_repos r ON r.id = pr.project_repo_id WHERE pr.id=$1`,
     [prReviewId],
   );
@@ -515,6 +734,43 @@ async function mergeAndPostRound(
     'SELECT 1 AS x FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY (capabilities)',
     [postTo, PR_REVIEW_FOLLOWUP_CAPABILITY],
   );
+  const findingsToPost = ordered.map(
+    (o): AdvisoryFinding => ({
+      findingId: o.id,
+      path: o.path,
+      line: o.line,
+      anchored: o.anchored,
+      severity: o.severity,
+      title: o.title,
+      body: o.body,
+      kind: o.kind,
+      secondOpinion: o.secondOpinion,
+      secondOpinionReason: o.secondOpinionReason,
+      disposition: o.disposition,
+    }),
+  );
+  if (spec.subject_kind === 'commit_range') {
+    // a merged or requested commit range: one commit comment on its head (no pull request to review)
+    const post = buildCommitRangePost(
+      {
+        roundId,
+        summary: first.summary as string,
+        headSha: first.head_sha as string,
+        baseSha: first.base_sha as string,
+        assessment: assessment?.success ? assessment.data : null,
+      },
+      {
+        projectId,
+        projectRepoId: spec.repo_id as string,
+        remoteUrlNormalized: spec.remote_url_normalized as string,
+        baseRef: spec.base_branch as string,
+      },
+      findingsToPost,
+      { kinds: settings?.postedKinds, houseRules: houseRulesOf(runs) },
+    );
+    await enqueueReviewPost(tx, first, postTo, post, new Date(now.getTime() + POST_WAIT_MS));
+    return postTo;
+  }
   if (advisory) {
     const post = buildAdvisoryPost(
       {
@@ -531,21 +787,7 @@ async function mergeAndPostRound(
         prNumber: Number(spec.change_id),
         baseRef: spec.base_branch as string,
       },
-      ordered.map(
-        (o): AdvisoryFinding => ({
-          findingId: o.id,
-          path: o.path,
-          line: o.line,
-          anchored: o.anchored,
-          severity: o.severity,
-          title: o.title,
-          body: o.body,
-          kind: o.kind,
-          secondOpinion: o.secondOpinion,
-          secondOpinionReason: o.secondOpinionReason,
-          disposition: o.disposition,
-        }),
-      ),
+      findingsToPost,
       followUpOf
         ? {
             sinceSha: (round.since_sha as string | null) ?? (first.head_sha as string),
@@ -1064,7 +1306,7 @@ export async function listPrReviews(
        LEFT JOIN pr_review_rounds prev ON prev.id = rd.rerun_of_round_id
        LEFT JOIN pr_split_notices nt ON nt.id = (
               SELECT y.id FROM pr_split_notices y WHERE y.pr_review_id = pr.id ORDER BY y.created_at DESC LIMIT 1)
-      WHERE pr.project_id=$1
+      WHERE pr.project_id=$1 AND pr.subject_kind='pull_request'
       ORDER BY (pr.closed_at IS NULL) DESC, pr.opened_at DESC, pr.change_id DESC
       LIMIT 200`,
     [projectId],

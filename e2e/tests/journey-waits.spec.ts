@@ -281,7 +281,12 @@ test('timeouts: escalate asks the desk, remind sends a reminder then cancels, go
   );
   await page.goto('/desk');
   await expect(page.getByTestId('journey-escalation-desk-item')).toBeVisible();
-  await expect(page.getByText('"docs" for Eve Escalate timed out. What should happen?')).toBeVisible();
+  // the Desk shows the item's title in its row and, with the item open, as the detail heading
+  await expect(
+    page
+      .getByTestId('desk-row-title')
+      .filter({ hasText: '"docs" for Eve Escalate timed out. What should happen?' }),
+  ).toBeVisible();
   // the desk buttons themselves are checked in the last test; continue from the instance page here
   await page.goto(`/journeys/instances/${esc}`);
   await page.getByTestId(`wait-${escWait.id}`).getByRole('button', { name: 'Continue now' }).click();
@@ -368,8 +373,12 @@ test('a gate shows on the desk: approve follows the approved handoff, reject (wi
   expect((await openDeskItems(yes)).map((d) => d.subkind)).toEqual(['journey_gate']);
 
   // both gates show on the desk (the desk buttons are checked in the last test); approve from the instance page
+  // the Desk lists both items; only the open one shows its gate panel
   await page.goto('/desk');
-  await expect(page.getByTestId('journey-gate-desk-item')).toHaveCount(2);
+  for (const inst of [yes, no])
+    for (const d of await openDeskItems(inst))
+      await expect(page.getByTestId(`desk-card-${d.id}`)).toBeVisible();
+  await expect(page.getByTestId('journey-gate-desk-item')).toHaveCount(1);
   await page.goto(`/journeys/instances/${yes}`);
   await page.getByTestId('instance-waits').getByRole('button', { name: 'Approve' }).click();
   await instanceAt(yes, 'lease', 'open');

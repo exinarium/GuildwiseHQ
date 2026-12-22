@@ -67,7 +67,8 @@ export async function loadDefinition(
 export const kindOf = (
   def: JourneyDefinition,
   stepId: string,
-): 'workflow' | 'wait' | 'gate' | 'webhook_call' => getJourneyStep(def, stepId)?.kind ?? 'workflow';
+): 'workflow' | 'wait' | 'gate' | 'webhook_call' | 'pr_review' =>
+  getJourneyStep(def, stepId)?.kind ?? 'workflow';
 
 export function alert(inst: Row, title: string, body: string): { deskItemId: string; event: AppendInput } {
   const deskItemId = randomUUID();
@@ -129,6 +130,8 @@ export async function advanceIn(
   result: 'done' | 'cancelled' | 'skipped',
   card: Row | null,
   outcome?: 'approved' | 'rejected' | 'failed',
+  /** Why a step failed (kept on the event; a 'Review on GitHub' step that could not run or post). */
+  reason?: string,
 ): Promise<void> {
   const record = (await one(tx, 'SELECT * FROM journey_records WHERE id=$1', [inst.record_id])) as Row;
   const visits = Number(
@@ -148,6 +151,7 @@ export async function advanceIn(
         result,
         ...(outcome ? { outcome } : {}),
         ...(card ? { cardId: card.id } : {}),
+        ...(reason ? { reason: reason.slice(0, 500) } : {}),
       },
     }),
   ];
@@ -388,6 +392,8 @@ export async function continuePlaceholder(
     const kind = kindOf(def, run.step_id);
     if (kind === 'webhook_call')
       throw conflict('call_running', 'This step is a webhook call that is still running.');
+    if (kind === 'pr_review')
+      throw conflict('review_running', 'This step is a PR review that is still running.');
     const wait = await one(
       tx,
       `SELECT id, kind FROM journey_waits WHERE instance_id=$1 AND visit=$2 AND status IN ('open','escalated')`,

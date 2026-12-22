@@ -486,8 +486,11 @@ export const cardEvents = [
         prUrl: z.string().optional(),
         pushedBranch: z.string().optional(),
       }),
-      /** `done`, or the first manual QA stage when the project has manual QA on (docs/design/manual-qa.md). */
-      toStage: z.enum(['done', 'qa_steps', 'manual_qa']),
+      /**
+       * `done`, the first manual QA stage when the project has manual QA on (docs/design/manual-qa.md), or a
+       * 'Review on GitHub' server stage of the workflow.
+       */
+      toStage: z.union([z.enum(['done', 'qa_steps', 'manual_qa']), Stage]),
       /** A card pinned to an older built-in version moves to this one when it enters manual QA (same stages up to Finalize). */
       workflowVersionId: Id.optional(),
     }),

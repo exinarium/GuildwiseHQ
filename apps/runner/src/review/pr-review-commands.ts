@@ -22,7 +22,7 @@ import type { RunnerPaths } from '../paths.ts';
 import { wipeAgent } from '../sandbox/sandbox.ts';
 import { postPrNotice } from './notice.ts';
 import { postPrReview } from './post.ts';
-import { resolveReplayBase } from './replay-base.ts';
+import { resolveRangeHeads, resolveReplayBase } from './replay-base.ts';
 import { GitHubReviewPoster } from './review-poster.ts';
 import { disposeReviewerRun, prepareReviewerRun } from './reviewer-sandbox.ts';
 import type { ReviewerTokenStore } from './reviewer-tokens.ts';
@@ -207,6 +207,16 @@ export class PrReviewCommands {
               prNumber: p.prNumber,
               headSha: p.replay.headSha,
               mergeCommitSha: p.replay.mergeCommitSha,
+              auth: e.gitAuth,
+            });
+          }
+          if (p.range) {
+            // a merged or requested commit range on a branch: read from git, not from a pull request
+            return resolveRangeHeads({
+              repoPath: repo.localPath,
+              branch: p.range.branch,
+              baseSha: p.range.baseSha,
+              headSha: p.range.headSha,
               auth: e.gitAuth,
             });
           }

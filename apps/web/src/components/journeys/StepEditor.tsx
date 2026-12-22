@@ -124,7 +124,7 @@ function HandoffRow({
               <option value="rejected">rejected</option>
             </>
           )}
-          {def.steps.find((x) => x.id === h.from)?.kind === 'webhook_call' && (
+          {['webhook_call', 'pr_review'].includes(def.steps.find((x) => x.id === h.from)?.kind ?? '') && (
             <option value="failed">failed</option>
           )}
         </Select>
