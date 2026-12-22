@@ -101,7 +101,6 @@ export function scopedBoxProbe(platform: NodeJS.Platform): { ok: boolean; reason
   return b.ok ? probeHarnessSandbox(platform) : { ok: false, reason: b.reason };
 }
 
-/** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
 /** GWP-443: the backend part of a boxed session's environment (model pins only); the backend's credential never enters. */
 function boxedBackendSessionEnv(
   env: Record<string, string>,
@@ -123,6 +122,7 @@ type BoxAgent = { model: string; orgId?: string; account?: string };
 
 type BackendSession = NonNullable<ReturnType<ClaudeCodeAdapter['backendSession']>>;
 
+/** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
 export function cardWorktreeRoots(worktrees: string): string[] {
   const out: string[] = [];
   try {

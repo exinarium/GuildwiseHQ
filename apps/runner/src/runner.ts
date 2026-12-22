@@ -5672,7 +5672,7 @@ export class Runner {
     if (!toolDownloadsAllowed(policy))
       return {
         ok: false,
-        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`)}`,
+        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`, devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer'))}`,
       };
     // tool-pin-lib N2: env.ensure runs one at a time and can take up to 30 minutes; the box's request is answered now
     // instead of timing out silently behind it

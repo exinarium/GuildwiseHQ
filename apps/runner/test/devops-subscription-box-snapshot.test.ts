@@ -5,6 +5,9 @@ import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { boxedClaudeEnv, boxSandbox, type ModelCredential, modelProxyPlan } from '../src/box/launch.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { cleanupTmp, tmp } from './helpers.ts';
+
+cleanupTmp();
 
 /**
  * The DevOps box of a Claude subscription is unchanged by the move of the box helpers and by the backend routes: what the box
@@ -69,8 +72,7 @@ function plan(level: 'inner' | 'outer') {
 }
 
 function snapshot() {
-  const t = join(REPO, 'node_modules', '.cache', 'box-snapshot');
-  mkdirSync(t, { recursive: true });
+  const t = tmp('aom-box-snapshot-');
   const adapter = new ClaudeCodeAdapter(
     ClaudeRuntimeConfigSchema.parse({ bin: '/usr/bin/true', authMode: 'api_key', apiKey: 'sk-ant-test-key' }),
     runnerPaths(join(t, 'data')),

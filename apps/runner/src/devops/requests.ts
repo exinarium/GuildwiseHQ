@@ -233,9 +233,17 @@ export const insideBoxRpc = (method: string): boolean =>
 
 export const OUTSIDE_HINT = 'aom devops-outside --needs <what> --why <why> [--write <full path>]...';
 
-/** The one sentence a refused verb gets in the box. */
-export const boxRefusal = (what: string): string =>
-  `\`${what}\` needs outside the box: \`${OUTSIDE_HINT}\` (the owner says yes once on this computer).`;
+/** What a box session that cannot leave the box does instead of asking: report what was not done. */
+export const NO_OUTSIDE_REPORT = 'Report what could not be done in `aom devops-done`.';
+
+/**
+ * The one sentence a refused verb gets in the box. `outerProblem`: why this runtime cannot work outside the box (GWP-443,
+ * `devopsWorkProblem(..., 'outer')`); then the way out is not offered, since no yes could run it.
+ */
+export const boxRefusal = (what: string, outerProblem?: string | null): string =>
+  outerProblem
+    ? `\`${what}\` needs outside the box, which this request cannot reach: ${outerProblem}. ${NO_OUTSIDE_REPORT}`
+    : `\`${what}\` needs outside the box: \`${OUTSIDE_HINT}\` (the owner says yes once on this computer).`;
 
 /**
  * card 22: the tool and clone lines of both DevOps notes (in the box and outside it): a pinned toolchain comes from
@@ -246,30 +254,47 @@ const TOOLCHAIN_AND_CLONES = `- A tool the repository pins (Node, pnpm, Python, 
 - The runner clones a project's repositories on this computer itself: do not clone them. A clone of your own is for your own work only (the runner never uses it, and never clones into a folder you were given): it asks for the exact new folder, one per repository, never the repository's own name in the code folder, in this shape only: \`git clone [--depth N] [-b name] <url> /full/path/<new folder>\`.
 - The SHA-256 of an upstream file to pin (a release tarball, a binary) comes from \`aom fetch-pinned --url <file> --sig <signature URL>\` (or \`--checksums <SHA256SUMS URL>\`): the runner downloads it outside your sandbox, checks it against the project's pinned keys and prints the verified hash. Never ask the owner for a hash; raise a Desk question only when it refuses an unknown key (name the fingerprint it prints) or a check fails.`;
 
-/** The runner's own section for a DevOps shift inside the box (replaces nothing the server wrote; added last). */
-export const DEVOPS_BOX_NOTE = `# You work inside the safety box
-
-This request runs inside a sandbox like a builder's, without asking the owner:
-- You can read the project's clones (read-only), and write only in your working folder and your scratch folder.
-- You have a shell with package registries reachable, but no web tools, no Docker, no ssh keys and no publishing to a git host.
-- \`aom toolchain ensure <tool>\` downloads a tool the project needs (checksum-verified), when this computer allows it.
-  For a catalogued tool (${versionPinnedToolNames().join(', ')}) use it FIRST, even when the project does not use the tool:
-  it needs no question. Any other download (a GitHub release, an installer script) goes to \`aom devops-outside\` at once.
-${TOOLCHAIN_AND_CLONES}
-- Inspections, reading logs and configuration, and preparing changes all work here.
-
-First check that the problem still exists (see "Before you ask for more access"); if it is already fixed, end with
-\`aom devops-done --summary "Already fixed: <what you checked>"\` and ask for nothing.
-
-If the request needs something the box does not allow (Docker, a deploy, git writes in a clone, publishing a branch, an
+/**
+ * The runner's own section for a DevOps shift inside the box (replaces nothing the server wrote; added last).
+ * `outerProblem`: why this runtime cannot work outside the box (GWP-443); the note then never offers `aom devops-outside`.
+ */
+export function devopsBoxNote(outerProblem?: string | null): string {
+  const otherDownload = outerProblem
+    ? 'Any other download (a GitHub release, an installer script) cannot be done from this request: name it in `aom devops-done`.'
+    : 'Any other download (a GitHub release, an installer script) goes to `aom devops-outside` at once.';
+  const wayOut = outerProblem
+    ? `If the request needs something the box does not allow (Docker, a deploy, git writes in a clone, publishing a branch, an
+install outside your folders, a remote host), do not try to work around it. This request cannot leave the box: ${outerProblem}.
+Do what works in the box, then end with \`aom devops-done\` and say exactly what could not be done and what it needs.
+A plain write error in the box asks nobody; \`aom devops-outside\` is not available here.`
+    : `If the request needs something the box does not allow (Docker, a deploy, git writes in a clone, publishing a branch, an
 install outside your folders, a remote host), do not try to work around it. Run:
 
     ${OUTSIDE_HINT}
 
 That ends this session and asks the owner once on this computer; after the yes the request continues outside the box.
 To write in a folder outside the box, name each one by its full path with \`--write <full path>\` (at most 8): the same yes
-then opens it for this request, when this computer allows it. A plain write error in the box asks nobody.
+then opens it for this request, when this computer allows it. A plain write error in the box asks nobody.`;
+  return `# You work inside the safety box
+
+This request runs inside a sandbox like a builder's, without asking the owner:
+- You can read the project's clones (read-only), and write only in your working folder and your scratch folder.
+- You have a shell with package registries reachable, but no web tools, no Docker, no ssh keys and no publishing to a git host.
+- \`aom toolchain ensure <tool>\` downloads a tool the project needs (checksum-verified), when this computer allows it.
+  For a catalogued tool (${versionPinnedToolNames().join(', ')}) use it FIRST, even when the project does not use the tool:
+  it needs no question. ${otherDownload}
+${TOOLCHAIN_AND_CLONES}
+- Inspections, reading logs and configuration, and preparing changes all work here.
+
+First check that the problem still exists (see "Before you ask for more access"); if it is already fixed, end with
+\`aom devops-done --summary "Already fixed: <what you checked>"\` and ask for nothing.
+
+${wayOut}
 Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual; \`aom devops-approval\` is not used here.`;
+}
+
+/** The box note of a runtime that can work outside the box after a yes (Claude Code). */
+export const DEVOPS_BOX_NOTE = devopsBoxNote(null);
 
 /** What the runner knows about a request that is picked up again. Facts only: no server text is interpolated. */
 export interface RecheckFacts {
