@@ -113,6 +113,8 @@
       "Read(/<T>/data/toolchains.json/**)",
       "Read(/<T>/data/vaults.json)",
       "Read(/<T>/data/vaults.json/**)",
+      "Read(/<T>/data/worktree-builds)",
+      "Read(/<T>/data/worktree-builds/**)",
       "Read(/<T>/data/worktrees/P4-98eeafb0/P4-4/**/.env.*)",
       "Read(/<T>/data/worktrees/P4-98eeafb0/P4-4/**/.env)",
       "Read(/<T>/data/worktrees/P4-98eeafb0/P4-4/**/.git-credentials)",
@@ -172,6 +174,7 @@
         "<T>/data/status.json",
         "<T>/data/toolchains.json",
         "<T>/data/vaults.json",
+        "<T>/data/worktree-builds",
         "<T>/data/worktrees/P4-98eeafb0/P4-4"
       ],
       "denyRead": ["<T>/data"],
