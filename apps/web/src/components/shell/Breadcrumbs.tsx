@@ -141,6 +141,7 @@ export function crumbsFor(
     ['/settings/ai', () => [{ label: 'Settings', to: '/settings' }, { label: 'AI accounts' }]],
     ['/settings/code', () => [{ label: 'Settings', to: '/settings' }, { label: 'Code hosting' }]],
     ['/settings/devices', () => [{ label: 'Settings', to: '/settings' }, { label: 'Phones and watches' }]],
+    ['/settings/ada', () => [{ label: 'Settings', to: '/settings' }, { label: 'Ada' }]],
     ['/settings/account', () => [{ label: 'Settings', to: '/settings' }, { label: 'Your account' }]],
     ['/settings/more', () => [{ label: 'Settings', to: '/settings' }, { label: 'More pages' }]],
   ];

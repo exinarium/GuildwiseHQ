@@ -73,18 +73,19 @@ test('with no computer the overview shows the "not set up" lines, each with one 
   }
 });
 
-test('the six sections are in the Settings navigation, in order', async () => {
+test('the sections are in the Settings navigation, in order', async () => {
   await page.goto('/settings');
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
   await expect(nav).toBeVisible();
   const names = (await nav.getByRole('link').allTextContents()).map((t) => t.trim());
-  expect(names.slice(0, 7)).toEqual([
+  expect(names.slice(0, 8)).toEqual([
     'Overview',
     'Computers',
     'AI accounts',
     'Code hosting',
     'Tools',
     'Phones and watches',
+    'Ada',
     'Organization',
   ]);
   expect(names).toContain('Your account');
