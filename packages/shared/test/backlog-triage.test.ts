@@ -266,6 +266,18 @@ describe('renderTriageLines', () => {
     expect(lines.join('\n')).toContain('Left for you: "C" (billing is always yours).');
     expect(lines.join('\n')).toContain('I suggest: "D": next batch (because).');
   });
+  it('keeps owner_kept and pending items out of the verdict lines', () => {
+    const text = renderTriageLines([
+      e({ title: 'K', verdict: 'release_now', state: 'owner_kept' }),
+      e({ title: 'P', verdict: 'drop', state: 'pending' }),
+      e({ title: 'O', verdict: 'drop', state: 'owner_decided' }),
+    ]).join('\n');
+    expect(text).toContain('You kept open: "K".');
+    expect(text).toContain('Waiting for the hourly limit: "P": dropped');
+    expect(text).toContain('Dropped: "O" (because).');
+    expect(text).not.toContain('Released now');
+    expect(text).not.toContain('Dropped: "P"');
+  });
   it('renderOperatorSection prints the triage children and the in_progress wording', () => {
     const md = renderOperatorSection([
       {

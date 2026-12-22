@@ -349,13 +349,20 @@ export function renderTriageLines(entries: readonly TriageReportEntry[]): string
     out.push(
       `Backlog${label ? ` after ${label}` : ''} (${list.length} ${list.length === 1 ? 'item' : 'items'}):`,
     );
-    const mine = list.filter((e) => e.state !== 'with_owner' && e.state !== 'suggested');
+    const mine = list.filter((e) => e.state === 'acted' || e.state === 'owner_decided');
+    const kept = list.filter((e) => e.state === 'owner_kept');
+    const waiting = list.filter((e) => e.state === 'pending');
     const owner = list.filter((e) => e.state === 'with_owner');
     const suggested = list.filter((e) => e.state === 'suggested');
     for (const v of TRIAGE_VERDICTS) {
       const these = mine.filter((e) => e.verdict === v);
       if (these.length) out.push(`  ${VERDICT_LABEL[v]}: ${these.map(entryText).join('. ')}.`);
     }
+    if (kept.length) out.push(`  You kept open: ${kept.map((e) => q(e.title)).join('. ')}.`);
+    if (waiting.length)
+      out.push(
+        `  Waiting for the hourly limit: ${waiting.map((e) => `${q(e.title)}: ${VERDICT_LABEL[e.verdict].toLowerCase()}`).join('. ')}.`,
+      );
     if (owner.length)
       out.push(`  Left for you: ${owner.map((e) => `${q(e.title)} (${e.why ?? e.reason})`).join('. ')}.`);
     if (suggested.length)

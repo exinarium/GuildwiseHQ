@@ -448,7 +448,7 @@ export async function runBacklogTriage(
   const counts: Record<string, number> = {};
   for (const r of await rows<{ k: string; n: number }>(
     db,
-    `SELECT CASE WHEN state IN ('with_owner','suggested','owner_kept') THEN state ELSE verdict END AS k, count(*)::int AS n
+    `SELECT CASE WHEN state IN ('with_owner','suggested','owner_kept','pending') THEN state ELSE verdict END AS k, count(*)::int AS n
        FROM backlog_triage_verdicts WHERE run_key=$1 GROUP BY 1`,
     [run.runKey],
   ))
