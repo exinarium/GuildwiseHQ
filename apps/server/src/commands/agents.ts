@@ -268,7 +268,8 @@ export async function sandboxGate(
   acknowledged: boolean | undefined,
   /**
    * The agent's role (and model), when known: a CLI harness runtime refuses the roles its sandbox cannot confine
-   * (`runtimeRoleProblem`), and a Bedrock, Vertex or gateway model the roles that work with the owner's own login.
+   * (`runtimeRoleProblem`), and a Bedrock, Vertex or gateway model follows the shared backend rule (DevOps runs on a gateway
+   * or Bedrock in the runner's safety box; `claudeBackendRoleProblem`).
    */
   role?: { roleKey: string; isDevops?: boolean; permissions?: AgentPermissions; model?: string },
 ): Promise<UnsandboxedAck | undefined> {

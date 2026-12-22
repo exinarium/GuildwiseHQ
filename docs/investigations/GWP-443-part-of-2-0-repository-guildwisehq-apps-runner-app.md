@@ -398,7 +398,7 @@ Build option B in this order:
 3. `launchDevopsBox` and the opencode adapter.
 4. The guard shell.
 5. Gemini and Codex.
-6. Claude backends in the box: gateway, then Bedrock, then Vertex.
+6. Claude backends in the box: gateway, then Bedrock, then Vertex. Gateway: done (GWP-443). Bedrock: done (GWP-521).
 7. Docs.
 
 The change is large: several modules, more than 200 lines, and the security-relevant box code.

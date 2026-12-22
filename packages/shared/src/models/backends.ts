@@ -90,7 +90,7 @@ export const BACKENDS: readonly BackendDef[] = [
       },
     ],
     dataNote:
-      "Requests go from this workstation straight to Amazon Bedrock in your AWS account with the credentials you enter. Guildwise never sees them or the traffic. Anthropic's usage limits of a Claude subscription do not apply; AWS bills the tokens.",
+      "Requests go from this workstation straight to Amazon Bedrock in your AWS account with the credentials you enter. Guildwise never sees them or the traffic. Anthropic's usage limits of a Claude subscription do not apply; AWS bills the tokens. A DevOps engineer's requests go through this workstation's runner, which signs them; the credential never enters its safety box.",
     models: [
       { id: 'us.anthropic.claude-opus-5-5', label: 'Claude Opus 5.5 (US profile)', tier: 'large' },
       { id: 'us.anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (US profile)', tier: 'medium' },
