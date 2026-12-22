@@ -341,6 +341,8 @@ export const DevopsShiftSchema = z.object({
       status: z.enum(['open', 'answered']),
       answer: z.string().max(4000).optional(),
       answeredAt: z.string().max(100).optional(),
+      /** Answered through a public API key, not by the owner: the answer is outside content. */
+      answeredByKey: z.boolean().optional(),
     })
     .optional(),
   /**

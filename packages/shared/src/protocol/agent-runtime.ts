@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PackAgentBriefSchema } from '../capabilities/pack-team.ts';
+import { BackendIdSchema } from '../models/backends.ts';
 import { AgentPermissionsSchema, Seniority } from '../roles/schema.ts';
 
 /**
@@ -21,5 +22,10 @@ export const AgentRuntimeSpecSchema = z.object({
   packScriptsGated: z.boolean().optional(),
   /** Additive: the agent works as an agent of a pack (hired onto a seat); its instructions carry a fenced block saying so. */
   packAgent: PackAgentBriefSchema.optional(),
+  /**
+   * Additive: the workstation's owner switched every agent of this workstation to this backend and model, and the
+   * switch chose `model`. The runner then lets the CEO and DevOps run on that backend too.
+   */
+  workstationOverride: z.object({ backend: BackendIdSchema, model: z.string() }).optional(),
 });
 export type AgentRuntimeSpec = z.infer<typeof AgentRuntimeSpecSchema>;

@@ -1,10 +1,11 @@
 import type { Workability } from '@aom/shared';
-import { getStage, shiftModelFor } from '@aom/shared';
+import { getStage } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
 import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
+import { shiftRouteOf } from '../workstations/model-route.ts';
 
 /** A queued card nobody free took for this long is reported as "waiting: everyone is busy" (shorter is plain queueing). */
 const BUSY_REPORT_AFTER_MS = 10 * 60_000;
@@ -47,14 +48,15 @@ const E = eligibility(AGENT_REFS);
 
 const AGENTS_SQL = `
 SELECT c.id AS card_id, a.id AS agent_id, ws.id AS workstation_id, ws.name AS workstation_name, a.name, a.capacity,
-       a.runtime, a.model, a.org_id AS agent_org_id,
+       a.runtime, a.model, a.org_id AS agent_org_id, ws.model_override AS ws_model_override, ws.runtimes AS ws_runtimes,
        (a.seniority = 'senior') AS is_senior,
        (${E.senior}) AS senior_ok, (${E.reviewGuard}) AS review_guard_ok, (${E.tier}) AS tier_ok,
        (${E.home}) AS home_ok, (${E.worktree}) AS worktree_ok, (${E.repo}) AS repo_ok, (${E.env}) AS env_ok,
        (${E.vault}) AS vault_ok, (${E.caps}) AS caps_ok, (${E.office}) AS office_ok, (${E.envReady}) AS env_ready,
        (ws.status = 'active' AND wu.status = 'active' AND ws.connected AND ws.last_seen_at > $2
          AND EXISTS (SELECT 1 FROM jsonb_array_elements(ws.runtimes) r
-                      WHERE r->>'id' = a.runtime AND COALESCE((r->>'available')::boolean, false))) AS online,
+                      WHERE r->>'id' = (CASE WHEN ws.model_override IS NOT NULL THEN 'claude-code' ELSE a.runtime END)
+                        AND COALESCE((r->>'available')::boolean, false))) AS online,
        ((SELECT count(*) FROM cards x WHERE x.claimed_by_agent_id = a.id AND x.claim_id IS NOT NULL) >= a.capacity) AS busy
   FROM cards c
   JOIN projects p ON p.id = c.project_id
@@ -208,9 +210,20 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     if (notBusy.length > 0) {
       const load = await endpoints();
       const held = notBusy.map((a) => {
+        // the same route the start computes: the workstation switch, a reachable card choice, or the agent's own model
+        const route = shiftRouteOf(
+          {
+            runtime: a.runtime,
+            model: a.model,
+            runtimes: a.ws_runtimes ?? [],
+            org_id: a.agent_org_id ?? null,
+            ws_model_override: a.ws_model_override,
+          },
+          c.model_override ?? null,
+          now,
+        );
         const ident = {
-          runtime: a.runtime as string,
-          model: shiftModelFor(a.runtime, a.model, c.model_override ?? null),
+          ...route,
           accountKey: 'main',
           orgId: a.agent_org_id as string,
         };

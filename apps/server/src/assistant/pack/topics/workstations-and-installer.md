@@ -21,5 +21,6 @@ What a workstation is, the Add a workstation wizard, installing by hand, Claude 
 - Approvals on the workstation: The runner no longer believes everything the server sends. Some things are held until you say yes on the machine, in a terminal:
 - Passkey approvals: On the computer itself, the approval passkey created during setup in the Guildwise app (Windows Hello, Touch ID or a security key) signs you in to Approvals on this computer at http://localhost:<port> and approves or refuses each held item with one touch. It stays on that computer.…
 - Signed runners: A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update. The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.
+- Run every agent on one backend: Under Workstations → Model providers, the workstation's owner can turn on Run every agent on this workstation on one backend and model and pick a backend that is set up there (a gateway, Bedrock or Vertex AI) and a model.…
 - Unpairing: If a workstation goes away (you sold the computer, decommissioned a server), go to Workstations and click Unpair on its card, then confirm.
 - Retiring a workstation: Owners and Admins can click Retire on a workstation's card to hand its agents over before it goes.

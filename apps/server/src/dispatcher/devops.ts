@@ -10,6 +10,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { buildDevopsShiftStart } from '../runner-gateway/brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { mainUsable } from './accounts.ts';
 import { projectPausedSql } from './project-hold.ts';
 
@@ -137,7 +138,7 @@ export async function devopsPass(
   const onlineSince = new Date(ctx.clock.now().getTime() - ONLINE_WINDOW_MS);
   const queued = await rows(
     ctx.pool,
-    `SELECT r.id, r.org_id, r.workstation_id, r.devops_agent_id, r.card_id, a.runtime, w.runtimes, ${waitedSql('$2')} AS waited, ${HELD_SQL} AS held, ${BEHIND_LOCAL_HOLD_SQL} AS behind_hold
+    `SELECT r.id, r.org_id, r.workstation_id, r.devops_agent_id, r.card_id, a.runtime, a.model, w.runtimes, w.model_override AS ws_model_override, ${waitedSql('$2')} AS waited, ${HELD_SQL} AS held, ${BEHIND_LOCAL_HOLD_SQL} AS behind_hold
        FROM devops_requests r
        JOIN agents a ON a.id = r.devops_agent_id AND a.status = 'active'
        JOIN workstations w ON w.id = r.workstation_id AND w.status = 'active' AND w.connected AND w.last_seen_at > $1
@@ -181,7 +182,9 @@ export async function devopsPass(
     const req = { cardId: (r.card_id as string | null) ?? null, waited: r.held === true };
     if (!devopsLane(open, req, ctx.clock.now())) continue;
     // DevOps always runs on the workstation's main account (docs/design/claude-accounts.md D2).
-    if (!mainUsable(r.runtimes, r.runtime, ctx.clock.now())) continue;
+    // The workstation's switch (GWP-462) decides the runtime whose main account must be usable.
+    const eff = effectiveAgentRow(r as typeof r & { runtime: string; model: string });
+    if (!mainUsable(eff.runtimes, eff.runtime, ctx.clock.now(), eff.model)) continue;
     const conn = ctx.services.runners.get(r.workstation_id);
     if (!conn || !conn.reconciled) continue;
     // Every app repository on the workstation is worked as its app; a runner that cannot honour that gets no DevOps

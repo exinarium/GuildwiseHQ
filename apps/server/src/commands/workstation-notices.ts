@@ -179,9 +179,14 @@ export async function syncClaudeAuthNotice(
   ws: WsRef,
   runtimes: Array<{ id: string; auth?: string | undefined }>,
 ): Promise<void> {
-  const expired = runtimes.some((r) => r.id === 'claude-code' && r.auth === 'expired');
-  const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
+  const w = await one<{ name: string; model_override: unknown }>(
+    ctx.pool,
+    'SELECT name, model_override FROM workstations WHERE id=$1',
+    [ws.id],
+  );
   if (!w) return;
+  // While every agent runs on another backend (GWP-462) no shift needs the Claude sign-in: no false alarm, close it.
+  const expired = !w.model_override && runtimes.some((r) => r.id === 'claude-code' && r.auth === 'expired');
   const text = claudeAuthText(w.name);
   const key = `claude_auth:${ws.id}`;
   const mails = await withAppendTx(ctx.pool, async (tx) =>

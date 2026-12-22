@@ -308,6 +308,13 @@ async function pre(
     if (!c || ['done', 'cancelled'].includes(c.status)) return 'the card is closed already';
     if (c.claim_id) return 'an agent has started on the card';
   }
+  if (name === 'backlog-reopen') {
+    const b = await one(tx, 'SELECT status FROM backlog_items WHERE id=$1 AND org_id=$2', [
+      params.item,
+      orgId,
+    ]);
+    if (b?.status !== 'dropped') return 'the item is not dropped any more';
+  }
   if (name === 'dismiss-item') {
     const d = await one(tx, 'SELECT status FROM desk_items WHERE id=$1 AND org_id=$2', [params.item, orgId]);
     if (d?.status !== 'open') return 'the owner already decided it';
@@ -372,12 +379,18 @@ async function runInverse(
     case 'dismiss-item':
       await dismissInto(ctx, user, p.item);
       return 'The proposal is withdrawn.';
+    case 'backlog-reopen': {
+      const { reopenBacklogItem } = await import('../commands/backlog.ts');
+      await reopenBacklogItem(ctx, user, p.item, 'The owner undid the CEO dropping it.');
+      return 'The item is back on the backlog.';
+    }
     default:
       throw conflict('not_reversible', `no undo for ${inv.action}`);
   }
 }
 
 const OUTSIDE_TX = new Set([
+  'backlog-reopen',
   'priority',
   'model',
   'seniority',

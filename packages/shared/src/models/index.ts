@@ -7,3 +7,4 @@ export * from './key-seal.ts';
 export * from './local-endpoints.ts';
 export * from './private-endpoints.ts';
 export * from './runtimes.ts';
+export * from './workstation-override.ts';

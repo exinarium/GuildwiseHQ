@@ -817,6 +817,19 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
     expect(store.match(lost)?.requestId).toBe(m.devops.requestId);
   });
 
+  it('devops.origin: a shift start that differs only in origin gets another key and does not reuse the earlier approval', () => {
+    const base = realShaped();
+    const m = { ...base, devops: { ...base.devops, origin: 'card' } };
+    const other = { ...base, devops: { ...base.devops, origin: 'conflict' } };
+    expect(ShiftStartSchema.safeParse(m).success).toBe(true);
+    expect(ShiftStartSchema.safeParse(other).success).toBe(true);
+    expect(r2Key(other)).not.toBe(r2Key(m));
+    expect(r2Key({ ...m })).toBe(r2Key(m));
+    const store = recorded(m);
+    expect(store.match(m)?.requestId).toBe(m.devops.requestId);
+    expect(store.match(other)).toBeUndefined();
+  });
+
   it('each field family that decides what the job may do changes the key (one change per family)', () => {
     const m = realShaped();
     const k = r2Key(m);
@@ -836,6 +849,7 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
           },
         ],
       }),
+      'devops.origin': d({ origin: 'ceo' }),
       'history author': d({ history: [{ ...m.devops.history[0], authorName: 'Mallory' }] }),
       allowInstall: d({ access: { ...m.devops.access, allowInstall: true } }),
       allowDocker: d({ access: { ...m.devops.access, allowDocker: true } }),

@@ -288,7 +288,9 @@ test('AC2: a member sees the settings read-only and gets 403 on settings, run, r
 test('AC2/AC9: the owner switches release prep on; the checklist lists only the registered steps', async () => {
   await page.goto(`/projects/${projectId}/settings`);
   const panel = page.getByTestId('release-docs-prep-settings');
+  await expect(panel.getByRole('switch', { name: 'Run release prep before a release ships' })).toBeVisible();
   await expect(panel.getByTestId('release-docs-prep-readonly')).toHaveCount(0);
+  await expect(panel.locator('fieldset label').first()).toBeVisible();
   const labels = (await panel.locator('fieldset label').allInnerTexts()).map((t) => t.split('\n')[0]!.trim());
   expect(labels).toEqual([
     'Analyse changes',

@@ -11,6 +11,7 @@ import {
   isOrgManager,
   isPhaseDeskSubkind,
   type MarkDeskItemsReadResponse,
+  type OutsideMark,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
   RECOMMENDABLE_CHOICES,
@@ -27,6 +28,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { acceptRecommendation, rejectRecommendation } from '../ceo/accept.ts';
+import { applyOwnersAnswer, backlogTriageAnswered } from '../ceo/backlog-triage.ts';
 import { onOwnerAnswer, onOwnerDecided } from '../ceo/learning.ts';
 import { rememberFromDeskAnswer } from '../ceo/memory.ts';
 import { resolveCeoPermissionItem } from '../ceo/permissions.ts';
@@ -122,6 +124,7 @@ export async function answerDeskItem(
     hygieneRepo?: string;
     batchQueued?: boolean;
     item?: Row;
+    backlogTriage?: Awaited<ReturnType<typeof backlogTriageAnswered>>;
   } = {};
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
@@ -145,6 +148,9 @@ export async function answerDeskItem(
         'an approval is decided on the card: approve or send back (POST /api/cards/:id/approval/...)',
       );
     if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can answer');
+    // An outside answer (a public API key) is always a plain decision: no standing order, nothing remembered.
+    if (hooks.outside && (req.ledger.scope !== 'decision' || req.remember))
+      throw badRequest('validation_error', 'an API key answer is recorded as a decision only');
     if (req.optionId && !(item.options as Array<{ id: string }>).some((o) => o.id === req.optionId))
       throw badRequest('unknown_option', 'optionId is not one of the item options');
 
@@ -224,6 +230,7 @@ export async function answerDeskItem(
             tags: [],
             sourceDeskItemId: item.id,
             ...(vaultPath ? { vaultPath } : {}),
+            ...(hooks.outside ? { outside: hooks.outside } : {}),
           },
         },
         actor: userActor(user.id),
@@ -236,6 +243,7 @@ export async function answerDeskItem(
         events.push(
           cardMessage(card, { kind: 'user', userId: user.id }, 'answer', req.answer, {
             deskItemId: item.id,
+            ...(hooks.outside ? { outside: hooks.outside } : {}),
           }),
         );
     }
@@ -290,6 +298,8 @@ export async function answerDeskItem(
       actor: userActor(user.id),
       name: user.displayName,
     });
+    const triageAnswer = await backlogTriageAnswered(ctx, tx, item, req.optionId, user);
+    if (triageAnswer) after.backlogTriage = triageAnswer;
     // An environment problem: "Let DevOps fix it" files the one request; any other answer withdraws the open ones.
     await environmentQuestionAnswered(
       ctx,
@@ -304,6 +314,7 @@ export async function answerDeskItem(
     if (hooks.withinTx) await hooks.withinTx(tx);
     return { ledgerEntryId: entryId, unblockedCardIds: blocked.map((b) => b.card_id) };
   });
+  if (after.backlogTriage) await applyOwnersAnswer(ctx, user, after.backlogTriage);
   if (after.mapped) continueIntake(ctx, after.mapped.intake, after.mapped.projectKey);
   if (after.batchQueued) ctx.services.dispatcher.trigger();
   if (after.hygieneRepo) await runHygieneForConfirmedRepo(ctx, after.hygieneRepo);
@@ -337,6 +348,7 @@ export async function resolveDeskItem(
   await closeItem(ctx, user, id, req.resolution, {
     proof,
     withinTx: hooks.withinTx,
+    outside: hooks.outside,
     note: req.note,
     editedBody: req.editedBody,
     onDuplicate: req.onDuplicate,
@@ -351,8 +363,9 @@ export async function dismissDeskItem(
   user: AuthSession['user'],
   id: string,
   note?: string,
+  hooks: DeskTxHooks = {},
 ): Promise<void> {
-  await closeItem(ctx, user, id, 'dismissed', { note });
+  await closeItem(ctx, user, id, 'dismissed', { note, withinTx: hooks.withinTx, outside: hooks.outside });
 }
 
 /** What a close leaves to do after its transaction commits. */
@@ -387,6 +400,8 @@ interface CloseOptions {
   /** The verified passkey assertion that approves a merge or a release (GWP-259). */
   proof?: PasskeyProof | undefined;
   withinTx?: DeskTxHooks['withinTx'];
+  /** Closed through a public API key: the closing event carries the mark. */
+  outside?: DeskTxHooks['outside'];
 }
 
 /** A desk item the person may see, for the passkey challenge (the same visibility and rules as resolving it). */
@@ -401,6 +416,8 @@ export async function deskItemForPasskey(
 /** Work a caller runs inside the answer's own transaction, right before it commits; a throw rolls the answer back. */
 export interface DeskTxHooks {
   withinTx?: ((tx: Tx) => Promise<void>) | undefined;
+  /** Set when a public API key acts: the ledger entry, the thread answer and the closing event carry it as outside content. */
+  outside?: OutsideMark | undefined;
 }
 
 async function closeItem(
@@ -716,6 +733,7 @@ async function closeLockedItemIn(
               by: { kind: 'user', userId: user.id },
               ...(opts.read ? { read: true as const } : {}),
               ...(after.devopsAlways ? { scope: 'always' as const } : {}),
+              ...(opts.outside ? { outside: opts.outside } : {}),
             },
           },
           actor: userActor(user.id),

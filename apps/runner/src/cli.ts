@@ -38,6 +38,8 @@ import {
 import { loadConfig, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { requestRotatedToken } from './connection/rotate.ts';
+import { listGatewayModels, setGatewayBackend, writeOverrideRequest } from './direct/backend-cli.ts';
+import { ProviderStore } from './direct/store.ts';
 import { realDoctorProbes } from './doctor/probes.ts';
 import {
   buildReport,
@@ -2381,8 +2383,82 @@ export function buildProgram(): Command {
     .command('install <name>')
     .description(`install or update an extra as the runner user (name: ${EXTRAS.join(' | ')}); never as root`)
     .action(extrasInstall);
+  const backend = program
+    .command('backend')
+    .description('Claude Code backends of this workstation (a gateway or a local model server)');
+  backend
+    .command('set <backend>')
+    .description(
+      'register an Anthropic-compatible gateway or local model server (backend: gateway); the key is read from stdin only',
+    )
+    .requiredOption('--base-url <url>', 'the gateway URL, without /v1 (for example http://localhost:8080)')
+    .option('--auth-style <style>', 'send the key as bearer (default) or x-api-key')
+    .option('--token-stdin', 'read the key from stdin (leave out for a server that needs none)')
+    .option('--model <id>', 'the model the agents run on')
+    .option('--list-models', 'print the models the gateway lists, one per line, and store nothing')
+    .option(
+      '--request-override',
+      'ask the server to run every agent of this workstation on this gateway and model',
+    )
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(backendSet);
   registerSetupCommand(program);
   return program;
+}
+
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return '';
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(Buffer.from(c as Uint8Array));
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
+}
+
+async function backendSet(
+  id: string,
+  o: {
+    baseUrl: string;
+    authStyle?: string;
+    tokenStdin?: boolean;
+    model?: string;
+    listModels?: boolean;
+    requestOverride?: boolean;
+    dataDir?: string;
+    pairing?: string;
+  },
+): Promise<void> {
+  if (id !== 'gateway')
+    throw new Error('Only "gateway" can be set here; set Bedrock or Vertex AI in the web app.');
+  const token = o.tokenStdin ? await readStdin() : '';
+  if (o.listModels) {
+    for (const m of await listGatewayModels({ baseUrl: o.baseUrl, token, authStyle: o.authStyle }))
+      console.log(m);
+    return;
+  }
+  if (o.requestOverride && !o.model?.trim()) throw new Error('--request-override needs --model');
+  const paths = pairingPaths(o);
+  const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
+  const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
+  const r = await setGatewayBackend(
+    { store, publicKey: keys.publicKey },
+    {
+      baseUrl: o.baseUrl,
+      token,
+      ...(o.authStyle ? { authStyle: o.authStyle } : {}),
+      ...(o.model ? { model: o.model } : {}),
+    },
+  );
+  if (!r.ok) throw new Error(`The gateway was not stored: ${r.error}`);
+  if (r.note) console.log(`${r.note} Using ${r.url}`);
+  console.log(`Gateway stored: ${r.url}`);
+  if (o.requestOverride && o.model) {
+    writeOverrideRequest(paths.root, { backend: 'gateway', model: o.model.trim() });
+    console.log(
+      `Every agent of this workstation will run on ${o.model.trim()} once the runner reports to the server.`,
+    );
+  }
 }
 
 // `pnpm run dev -- --data-dir x` forwards the literal `--`; drop it so the options still parse.

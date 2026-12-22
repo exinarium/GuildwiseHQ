@@ -8,6 +8,8 @@ const ev = <
     | 'BacklogItemEdited'
     | 'BacklogItemFlagged'
     | 'BacklogItemDropped'
+    | 'BacklogItemReopened'
+    | 'BacklogItemTriaged'
     | 'BacklogItemLinked'
     | 'BacklogItemUnlinked'
     | 'BacklogItemSent'
@@ -74,9 +76,64 @@ export const backlogProjectors: Record<string, Projector> = {
     const p = ev<'BacklogItemDropped'>(e).payload;
     await exec(
       tx,
-      `UPDATE backlog_items SET status='dropped', dropped_by_card_id=$3, dropped_by_card_ref=$4, updated_at=$2
+      `UPDATE backlog_items SET status='dropped', dropped_by_card_id=$3, dropped_by_card_ref=$4, updated_at=$2,
+         drop_reason=$5, dropped_by=$6
        WHERE id=$1`,
-      [p.itemId, e.createdAt, p.cardId ?? null, p.cardRef ?? null],
+      [
+        p.itemId,
+        e.createdAt,
+        p.cardId ?? null,
+        p.cardRef ?? null,
+        p.reason ?? null,
+        p.by ?? (p.cardId ? 'card' : 'owner'),
+      ],
+    );
+  },
+
+  BacklogItemReopened: async (tx, e) => {
+    const p = ev<'BacklogItemReopened'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE backlog_items SET status='open', dropped_by_card_id=NULL, dropped_by_card_ref=NULL, drop_reason=NULL,
+         dropped_by=NULL, updated_at=$2 WHERE id=$1 AND status='dropped'`,
+      [p.itemId, e.createdAt],
+    );
+  },
+
+  BacklogItemTriaged: async (tx, e) => {
+    const p = ev<'BacklogItemTriaged'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO backlog_triage_verdicts (item_id, run_key, org_id, project_id, verdict, rule, reason, state, why,
+         repeat_of_id, card_ref, desk_item_id, level, release_label, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)
+       ON CONFLICT (item_id, run_key) DO UPDATE SET verdict=EXCLUDED.verdict, rule=EXCLUDED.rule, reason=EXCLUDED.reason,
+         state=EXCLUDED.state, why=EXCLUDED.why, repeat_of_id=EXCLUDED.repeat_of_id, card_ref=EXCLUDED.card_ref,
+         desk_item_id=COALESCE(EXCLUDED.desk_item_id, backlog_triage_verdicts.desk_item_id), level=EXCLUDED.level,
+         updated_at=EXCLUDED.updated_at`,
+      [
+        p.itemId,
+        p.runKey,
+        e.scope.orgId,
+        e.scope.projectId,
+        p.verdict,
+        p.rule,
+        p.reason,
+        p.state,
+        p.why ?? null,
+        p.repeatOfId ?? null,
+        p.cardRef ?? null,
+        p.deskItemId ?? null,
+        p.level,
+        p.releaseLabel ?? null,
+        e.createdAt,
+      ],
+    );
+    await exec(
+      tx,
+      `UPDATE backlog_items SET triage_verdict=$2, triage_state=$3, triage_reason=$4, triage_why=$5, triage_run_key=$6,
+         triage_label=$7, triaged_at=$8 WHERE id=$1`,
+      [p.itemId, p.verdict, p.state, p.reason, p.why ?? null, p.runKey, p.releaseLabel ?? null, e.createdAt],
     );
   },
 

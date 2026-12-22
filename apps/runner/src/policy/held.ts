@@ -253,6 +253,8 @@ export const JOB_KEY_FIELDS = {
     'attempt',
     // the environment question this request comes from: the owner's answer is part of the job
     'environmentProblem',
+    // where the request came from (a CEO request, a conflict the server filed, ...): it decides what the job is for, so a changed origin asks again
+    'origin',
   ],
 } as const;
 

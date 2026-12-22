@@ -21,6 +21,7 @@ import {
   designReviewBrief,
   designSendBackComments,
   devopsBriefOutcomes,
+  type ExplicitRoute,
   effectiveFeatures,
   excludedUnitSuites,
   getStage,
@@ -32,6 +33,7 @@ import {
   isSuiteCard,
   type LocalTestService,
   LocalTestServicesSchema,
+  type ModelRoute,
   type PackAgentBrief,
   type PackPersonaRef,
   packAgentBriefOf,
@@ -83,6 +85,7 @@ import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { isGated } from '../governance/gates.ts';
 import { cardLedgerEntries, standingOrdersFor } from '../queries/ledger.ts';
 import { reviewSettingsOf } from '../queries/misc.ts';
+import { routeSpec, workstationRouteContext } from '../workstations/model-route.ts';
 import { orgReadRepos, referenceReadRepos } from './read-repos.ts';
 import { localReadRepos } from './workstation-repos.ts';
 
@@ -129,8 +132,20 @@ export const briefAgent = (a: Row) => ({
  * and the runtime's skills folder from this list, in shifts and chats alike), and `browser` off when the organization has
  * the browser-tools feature switched off.
  */
-export async function agentSpecFor(ctx: Ctx, a: Row): Promise<AgentRuntimeSpec> {
-  let spec: AgentRuntimeSpec = { ...agentSpec(a), skills: await effectiveAgentSkills(ctx.pool, a) };
+export async function agentSpecFor(
+  ctx: Ctx,
+  a: Row,
+  opts: { explicit?: ExplicitRoute | null; own?: ModelRoute } = {},
+): Promise<AgentRuntimeSpec> {
+  // The model it runs on: its own (or the caller's own route), a card or chat choice, and the workstation's switch (GWP-462).
+  const route = await workstationRouteContext(ctx.pool, a.workstation_id as string | null);
+  let spec: AgentRuntimeSpec = routeSpec(
+    { ...agentSpec(a), skills: await effectiveAgentSkills(ctx.pool, a) },
+    opts.explicit ?? null,
+    { ...route, orgId: (a.org_id as string | null) ?? null },
+    ctx.clock.now(),
+    opts.own,
+  );
   // S-B1 gate `pack_scripts`: the runner asks the server before it hands this agent a pack script.
   if (await isGated(ctx.pool, a.id, 'pack_scripts')) spec = { ...spec, packScriptsGated: true };
   if (!spec.permissions.browser) return spec;
@@ -517,12 +532,15 @@ export async function buildBrief(
       // comment is outside text too; its author is the key's operator, named by the owner.
       const label = outsideLabelOf(m.data);
       const outside = label !== null;
+      // A Desk answer written through a public API key also names its source.
+      const byKey = label !== null && m.data?.source !== 'email';
       return {
         authorName: m.data?.source === 'email' ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
         kind: m.kind,
         body: m.body,
         at: iso(m.created_at) as string,
         ...(outside ? { untrusted: true } : {}),
+        ...(byKey ? { untrusted: true, untrustedSource: 'api_key' as const } : {}),
       };
     }),
     standingOrders: [
@@ -1101,7 +1119,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
     shiftId: claim.shiftId,
     claimId: claim.claimId,
     kind: 'card',
-    agent: withCardModel(await agentSpecFor(ctx, agent), await cardModelOverride(ctx, brief.card.id)),
+    agent: await agentSpecFor(ctx, agent, { explicit: await cardModelOverride(ctx, brief.card.id) }),
     brief,
     worktree,
     prepare: {
@@ -1126,6 +1144,31 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
     ...(testServices.length > 0 ? { testServices } : {}),
     ...resume,
   };
+}
+
+/**
+ * The first message of a resumed session whose question was answered. An answer written through a public API key is
+ * outside content: it is fenced and never called the owner's.
+ */
+export async function resumeQuestionOf(db: Queryable, deskItemId: string) {
+  return one(
+    db,
+    `SELECT d.title, d.answer, d.status, d.keep_blocked_until,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = d.answered_by AND u.kind='operator') AS by_key
+       FROM desk_items d WHERE d.id=$1`,
+    [deskItemId],
+  );
+}
+
+export function resumeAnswerMessage(
+  question: string,
+  answer: string,
+  byKey: boolean,
+  cardRef: string,
+): string {
+  if (!byKey)
+    return `Your question was answered while you were away.\n\nQuestion: ${question}\n\nAnswer: ${answer}\n\nContinue with ${cardRef} from where you stopped.`;
+  return `Your question was answered through a public API key while you were away, not by the owner.\n\nQuestion: ${question}\n\n${renderUntrusted('Answer written through an API key', answer)}\n\nContinue with ${cardRef} from where you stopped.`;
 }
 
 /**
@@ -1173,13 +1216,9 @@ async function cardAffinityResume(
   if (since) return { resumeSessionId: sessionId };
   let message = '';
   if (card.affinity_reason === 'question' && card.affinity_desk_item_id) {
-    const q = await one(
-      ctx.pool,
-      'SELECT title, answer, status, keep_blocked_until FROM desk_items WHERE id=$1',
-      [card.affinity_desk_item_id],
-    );
+    const q = await resumeQuestionOf(ctx.pool, card.affinity_desk_item_id);
     if (q?.status === 'answered' || q?.answer)
-      message = `Your question was answered while you were away.\n\nQuestion: ${q.title}\n\nAnswer: ${q.answer ?? ''}\n\nContinue with ${brief.card.ref} from where you stopped.`;
+      message = resumeAnswerMessage(q.title, q.answer ?? '', q.by_key === true, brief.card.ref);
   } else if (card.affinity_reason === 'review' && brief.reviewComments.length > 0) {
     const c = brief.reviewComments[brief.reviewComments.length - 1];
     if (c)
@@ -1470,14 +1509,16 @@ async function conflictChecksOf(ctx: Ctx, req: Row): Promise<Partial<ShiftBrief>
 }
 
 /** The environment question behind a request (its `problem_key`, else the desk item it names), with the owner's answer. */
-async function environmentProblemBrief(
+export async function environmentProblemBrief(
   db: Queryable,
   req: Row,
 ): Promise<{ environmentProblem?: NonNullable<DevopsShift['environmentProblem']> }> {
   const deskItemId = (req.context as { deskItemId?: string } | null)?.deskItemId;
   const item = await one(
     db,
-    `SELECT title, status, answer, answered_at FROM desk_items
+    `SELECT title, status, answer, answered_at,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = desk_items.answered_by AND u.kind='operator') AS by_key
+       FROM desk_items
       WHERE org_id=$1 AND subkind=$2 AND (($3::text IS NOT NULL AND subject_key=$3) OR ($4::uuid IS NOT NULL AND id=$4))
       ORDER BY (status='open') DESC, created_at DESC LIMIT 1`,
     [req.org_id, DESK_SUBKIND.environmentProblem, req.problem_key ?? null, deskItemId ?? null],
@@ -1488,7 +1529,11 @@ async function environmentProblemBrief(
       question: String(item.title).slice(0, 4000),
       status: item.status,
       ...(item.status === 'answered'
-        ? { answer: String(item.answer ?? '').slice(0, 4000), answeredAt: iso(item.answered_at) as string }
+        ? {
+            answer: String(item.answer ?? '').slice(0, 4000),
+            answeredAt: iso(item.answered_at) as string,
+            ...(item.by_key === true ? { answeredByKey: true } : {}),
+          }
         : {}),
     },
   };

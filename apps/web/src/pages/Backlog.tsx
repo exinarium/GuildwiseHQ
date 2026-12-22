@@ -163,6 +163,18 @@ function EditDialog({ item, onClose }: { item: BacklogItemDto; onClose: () => vo
 }
 
 /** The project's backlog: wanted work that is not in development. Nothing here is worked until it is sent to the BA. */
+const TRIAGE_WORDS: Record<string, string> = {
+  next_batch: 'Next batch',
+  park: 'Parked',
+  drop: 'Drop',
+  release_now: 'Release now',
+};
+function triageBadge(t: NonNullable<BacklogItemDto['triage']>): string {
+  if (t.state === 'with_owner') return 'Waiting for you';
+  if (t.state === 'suggested') return `Ada suggests: ${(TRIAGE_WORDS[t.verdict] ?? t.verdict).toLowerCase()}`;
+  return TRIAGE_WORDS[t.verdict] ?? t.verdict;
+}
+
 export function Backlog() {
   const { projectKey = '' } = useParams();
   const projects = useProjects();
@@ -467,6 +479,21 @@ export function Backlog() {
                 >
                   Dropped when {i.droppedByCardRef} finished
                 </Link>
+              )}
+              {i.status === 'dropped' && i.dropReason && (
+                <span className="text-sm text-muted" data-testid="backlog-drop-reason">
+                  Dropped by {i.droppedBy === 'ceo' ? 'Ada' : i.droppedBy === 'card' ? 'its card' : 'you'}:{' '}
+                  {i.dropReason}
+                </span>
+              )}
+              {i.status === 'open' && i.triage && i.triage.verdict !== 'release_now' && (
+                <span className="text-sm text-muted" data-testid="backlog-triage">
+                  <Badge tone={i.triage.state === 'with_owner' ? 'warning' : 'neutral'}>
+                    {triageBadge(i.triage)}
+                  </Badge>{' '}
+                  {i.triage.reason}
+                  {i.triage.why ? ` (${i.triage.why})` : ''}
+                </span>
               )}
               {canManage && i.status === 'open' && (
                 <Menu

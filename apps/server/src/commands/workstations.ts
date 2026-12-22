@@ -9,6 +9,7 @@ import {
   type SignedReleaseProof,
   streamId,
   type WorkstationMode,
+  type WorkstationModelOverride,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { ceoBindEvents } from '../ceo/provision.ts';
@@ -641,4 +642,110 @@ export async function syncWorkstationMode(
     }
     return want;
   });
+}
+
+/** The backend ids this workstation reports for Claude Code (`runtimes[claude-code].backends`). */
+function reportedBackendIds(runtimes: unknown): string[] {
+  const list = Array.isArray(runtimes)
+    ? (runtimes as Array<{ id?: string; backends?: Array<{ id?: string }> }>)
+    : [];
+  return (list.find((r) => r?.id === 'claude-code')?.backends ?? []).map((b) => String(b?.id ?? ''));
+}
+
+/**
+ * The workstation's owner runs every agent of this workstation on one backend and model, or turns that off (null). Agents
+ * are never written: their own models come back when it is off. The next shift of each agent picks it up.
+ */
+export async function setModelOverride(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  id: string,
+  override: WorkstationModelOverride | null,
+  opts: { allowUnreported?: boolean } = {},
+): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const ws = await one(
+      tx,
+      `SELECT user_id, mode, runtimes FROM workstations WHERE id=$1 AND status='active'`,
+      [id],
+    );
+    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (override) {
+      if (ws.mode === 'office')
+        throw new HttpError(
+          400,
+          'office_mode',
+          'this workstation does office work only and cannot run Claude Code',
+        );
+      if (!opts.allowUnreported && !reportedBackendIds(ws.runtimes).includes(override.backend))
+        throw new HttpError(
+          400,
+          'backend_not_set_up',
+          `${override.backend} is not set up on this workstation`,
+        );
+    }
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(id),
+          event: {
+            type: 'WorkstationModelOverrideSet',
+            payload: { workstationId: id, override, changedBy: user.id, source: 'settings' },
+          },
+          actor: userActor(user.id),
+          scope: userScope(user.id),
+        },
+      ],
+      { tx },
+    );
+  });
+  ctx.services.dispatcher.trigger();
+}
+
+/**
+ * The person at the workstation chose a non-Claude backend in the installer (`workstation.override.local`). Applied only
+ * when no switch is set yet, so a later choice in Settings always wins; a request id already applied is ignored.
+ */
+export async function applyLocalModelOverride(
+  ctx: Ctx,
+  workstationId: string,
+  msg: { override: WorkstationModelOverride; requestId: string },
+): Promise<boolean> {
+  const changed = await withAppendTx(ctx.pool, async (tx) => {
+    const ws = await one(
+      tx,
+      `SELECT user_id, mode, model_override FROM workstations WHERE id=$1 AND status='active' FOR UPDATE`,
+      [workstationId],
+    );
+    if (!ws || ws.mode === 'office' || ws.model_override) return false;
+    const seen = await one(
+      tx,
+      `SELECT 1 FROM events WHERE stream_id=$1 AND type='WorkstationModelOverrideSet' AND payload->>'requestId'=$2 LIMIT 1`,
+      [streamId.workstation(workstationId), msg.requestId],
+    );
+    if (seen) return false;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(workstationId),
+          event: {
+            type: 'WorkstationModelOverrideSet',
+            payload: {
+              workstationId,
+              override: msg.override,
+              changedBy: ws.user_id as string,
+              source: 'installer',
+              requestId: msg.requestId,
+            },
+          },
+          actor: { kind: 'runner', id: workstationId },
+          scope: userScope(ws.user_id as string),
+        },
+      ],
+      { tx },
+    );
+    return true;
+  });
+  if (changed) ctx.services.dispatcher.trigger();
+  return changed;
 }

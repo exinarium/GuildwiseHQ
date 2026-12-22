@@ -8,8 +8,16 @@ let w: World;
 let orgId: string;
 const logs: string[] = [];
 const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
+let seq = 0;
+/** Every write of the pipeline needs an Idempotency-Key: a fresh one per call. */
 const api = (secret: string, method: string, url: string, body?: unknown) =>
-  w.t.req(method, url, { headers: bearer(secret), ...(body !== undefined ? { body } : {}) });
+  w.t.req(method, url, {
+    headers: {
+      ...bearer(secret),
+      ...(method === 'GET' ? {} : { 'idempotency-key': `writes-${Date.now()}-${++seq}` }),
+    },
+    ...(body !== undefined ? { body } : {}),
+  });
 /** A card comment: a pipeline write, so it carries an idempotency key. */
 const comment = (secret: string, cardId: string, body: string) =>
   w.t.req('POST', `/api/v1/cards/${cardId}/comments`, {
@@ -91,6 +99,7 @@ describe('key-authenticated writes', () => {
     const { secret, key } = await mint(['backlog:write']);
     const r = await api(secret, 'POST', `/api/v1/projects/${w.projectId}/backlog`, { title: 'From a key' });
     expect(r.status).toBe(201);
+    expect(r.headers.location).toBe(`/api/v1/backlog/${r.body.id}`);
     const operator = (await q('SELECT operator_user_id FROM org_api_keys WHERE id=$1', [key.id]))[0]
       ?.operator_user_id as string;
     const ev = (
@@ -136,6 +145,8 @@ describe('key-authenticated writes', () => {
       answer: 'restarted',
     });
     expect(okEnv.status).toBe(200);
+    expect(okEnv.body.item.id).toBe(environment.id);
+    expect(okEnv.body.ledgerEntryId).toEqual(expect.any(String));
     const okAll = await api(all.secret, 'POST', `/api/v1/desk/${plain.id}/answer`, { answer: 'go ahead' });
     expect(okAll.status).toBe(200);
     const row = (await q('SELECT status FROM desk_items WHERE id=$1', [owner.id]))[0];

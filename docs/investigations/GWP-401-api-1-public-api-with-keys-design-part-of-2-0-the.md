@@ -435,7 +435,10 @@ Reads that return text written by others (card fields, thread, Desk bodies) retu
 
 ### 8.2 Writes (all need `Idempotency-Key`)
 
-Built: card create and update and card comments, see `docs/api/v1-cards-and-comments.md`.
+Built: card create and update and card comments, see `docs/api/v1-cards-and-comments.md`. The built Desk answer and
+backlog writes are documented in `docs/API.md` (sections "Desk answers" and "Backlog changes").
+
+Built (regression and test-deploy starts): see `docs/api/v1-regression-and-test-deploys.md`.
 
 | Operation | Method, path | Request | Response | Scope | Errors besides 7.4 | Reuses |
 | --- | --- | --- | --- | --- | --- | --- |

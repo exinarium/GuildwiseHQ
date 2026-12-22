@@ -481,3 +481,95 @@ describe('compileSetup: unchanged since before the shared temporary-override pat
     });
   }
 });
+
+describe('compose_up_local starts the companions that are not running', () => {
+  const withCompanions = (companions?: string[]) => {
+    const input = FIRST_ADOPTER() as unknown as {
+      environments: Array<{ steps: Array<Record<string, unknown>> }>;
+    };
+    const env = input.environments[0] as (typeof input.environments)[number];
+    env.steps = env.steps.map((s) =>
+      s.kind === 'compose_up_local' && companions ? { ...s, companions } : s,
+    );
+    return input;
+  };
+  const script = (companions?: string[]) => fileOf(compile(withCompanions(companions)), 'scripts/uat.sh');
+
+  it('default: every service outside a profile, never the app, never in dry run changed', () => {
+    const t = script();
+    expect(t).toContain('for s in $(dc config --services); do');
+    expect(t).toContain('[ "$s" != "$SERVICE" ] || continue');
+    expect(t).toContain('would "start $s (not running)"');
+    expect(t).toContain('dc up -d --no-build --no-deps "${missing_cs[@]}"');
+    expect(t).toContain('say "started companion $s"');
+    expect(t).toContain('say "no companion needed starting"');
+  });
+
+  it('an explicit list is quoted into the loop, a profiled service can be listed', () => {
+    expect(script(['caddy', 'mailpit'])).toContain("for s in 'caddy' 'mailpit'; do");
+  });
+
+  it('the dry run lists the companions before it ends and starts nothing', () => {
+    const t = script();
+    const dry = t.slice(t.indexOf('if [ "$DRY_RUN" = 1 ]; then\n  would "check'));
+    expect(dry.indexOf('would "start $s (not running)"')).toBeLessThan(dry.indexOf('exit 0'));
+    expect(dry.slice(0, dry.indexOf('exit 0'))).not.toContain(' up ');
+  });
+
+  it('a failed or stopped companion fails the deploy, and the app must run (no success with health kind none)', () => {
+    const t = script();
+    expect(t).toContain('die "a companion service did not start');
+    expect(t).toContain('svc_running "$SERVICE" || die');
+    expect(t.indexOf('find_missing_companions\nif')).toBeLessThan(t.indexOf('FINISHED=1'));
+  });
+
+  it('the script keeps the contract and the forbidden words stay out', () => {
+    const t = script();
+    expect(t).toContain('set -euo pipefail');
+    expect(t).toContain('AOM-DEPLOY');
+    for (const bad of [/\bdown\b/, /--remove-orphans/, /\bprune\b/, /\bup\b[^\n]*\s-v\b/])
+      expect(t.replace(/^#.*$/gm, '').replace(/"[^"\n]*"/g, '""')).not.toMatch(bad);
+  });
+
+  it('same input, same bytes', () => {
+    expect(script(['caddy'])).toBe(script(['caddy']));
+  });
+
+  it('the remote script is unchanged by it', () => {
+    const a = compile(withCompanions(['caddy']));
+    const b = compile();
+    expect(fileOf(a, 'scripts/production.sh')).toBe(fileOf(b, 'scripts/production.sh'));
+  });
+});
+
+describe('the already-deployed shortcut does not hide a missing companion', () => {
+  const t = fileOf(compile(), 'scripts/uat.sh');
+  const fn = (name: string) => {
+    const at = t.indexOf(`${name}() {`);
+    expect(at, name).toBeGreaterThanOrEqual(0);
+    return t.slice(at, t.indexOf('\n}\n', at) + 3);
+  };
+  const runShortcut = (running: string[]) => {
+    const fns = ['svc_running', 'find_missing_companions', 'no_companion_missing'].map(fn).join('');
+    const script = [
+      'SERVICE=app',
+      `dc() { case "$1" in --profile) shift 2;; esac; case "$1" in config) printf 'app\\ncaddy\\n';; ps) case " ${running.join(' ')} " in *" $3 "*) echo "id-$3";; esac;; esac; }`,
+      'docker() { echo true; }',
+      fns,
+      'if no_companion_missing; then echo SHORTCUT; else echo MISSING:${missing_cs[*]}; fi',
+    ].join('\n');
+    return spawnSync('bash', ['-c', script], { encoding: 'utf8' }).stdout.trim();
+  };
+
+  it('the shortcut condition includes the companion check, defined before it', () => {
+    expect(t).toMatch(/if \[ "\$PREVIOUS" = "\$TAG" \] && healthy && no_companion_missing; then/);
+    expect(t.indexOf('no_companion_missing() {')).toBeLessThan(t.indexOf('already deployed'));
+  });
+  it('a missing companion stops the shortcut; none missing allows it', () => {
+    expect(runShortcut(['app'])).toBe('MISSING:caddy');
+    expect(runShortcut(['app', 'caddy'])).toBe('SHORTCUT');
+  });
+  it('running-state lookup also tries all profiles', () => {
+    expect(fn('svc_running')).toContain("dc --profile '*' ps -q");
+  });
+});

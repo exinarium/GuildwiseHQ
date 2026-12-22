@@ -327,6 +327,10 @@ validate_flags() {
       [[ "${id}" =~ [[:cntrl:]] ]] && bad_flag "--devops-orgs holds a control character."
     done
   fi
+  if [ "${GUILDWISE_AI:-}" = gateway ]; then
+    [ -n "${GUILDWISE_GATEWAY_URL:-}" ] || bad_flag "GUILDWISE_AI=gateway needs GUILDWISE_GATEWAY_URL (the gateway or model server URL)."
+    [ -n "${GUILDWISE_GATEWAY_MODEL:-}" ] || bad_flag "GUILDWISE_AI=gateway needs GUILDWISE_GATEWAY_MODEL (the model the agents run on)."
+  fi
   case "${OPT_DEVOPS_REQUESTS}" in ''|ask|auto) ;; *) bad_flag "--devops-requests is ask or auto (got ${OPT_DEVOPS_REQUESTS})." ;; esac
   case "${OPT_WITH_YTDLP}" in ''|1|y|Y|yes|true) [ -n "${OPT_WITH_YTDLP}" ] && OPT_WITH_YTDLP=1 ;; 0|n|N|no|false) OPT_WITH_YTDLP=0 ;; *) bad_flag "GUILDWISE_WITH_YTDLP is 1 or 0 (got ${OPT_WITH_YTDLP})." ;; esac
   case "${OPT_WITH_PLAYWRIGHT_BROWSER}" in ''|1|y|Y|yes|true) [ -n "${OPT_WITH_PLAYWRIGHT_BROWSER}" ] && OPT_WITH_PLAYWRIGHT_BROWSER=1 ;; 0|n|N|no|false) OPT_WITH_PLAYWRIGHT_BROWSER=0 ;; *) bad_flag "GUILDWISE_WITH_PLAYWRIGHT_BROWSER is 1 or 0 (got ${OPT_WITH_PLAYWRIGHT_BROWSER})." ;; esac
@@ -1330,6 +1334,88 @@ detect_ai_signins() {
   return 0
 }
 
+# ---- which AI the agents use (Claude by default; another provider or a local model server instead) -----------------------
+# The runner registers the backend itself (`backend set gateway`): the key goes to it on stdin, is sealed with its own key
+# and is never written here in clear. --request-override asks the server to run every agent of this workstation on it.
+backend_supported() {
+  local h
+  h="$(runner backend set --help 2>/dev/null)" || true
+  case "${h}" in *"--request-override"*) return 0 ;; esac
+  return 1
+}
+
+# set_gateway <url> <model> <token>: 0 when the runner stored it and will ask for the switch
+set_gateway() {
+  local url="$1" model="$2" token="$3" style="${4:-}" extra=()
+  [ "${style}" = x-api-key ] && extra=(--auth-style x-api-key)
+  printf '%s' "${token}" | runner backend set gateway --base-url "${url}" --model "${model}" --token-stdin --request-override ${extra[@]+"${extra[@]}"}
+}
+
+# pick_gateway_model <url> <token>: the numbered list the gateway offers, else typed in -> prints the model id
+pick_gateway_model() {
+  local url="$1" token="$2" models=() m i=1 ans=""
+  while IFS= read -r m; do [ -n "${m}" ] && models+=("${m}"); done < <(printf '%s' "${token}" | runner backend set gateway --base-url "${url}" --token-stdin --list-models 2>/dev/null | head -n 30)
+  if [ "${#models[@]}" -gt 0 ]; then
+    say "    The server offers these models:" >&2
+    for m in "${models[@]}"; do say "      ${i}) ${m}" >&2; i=$((i + 1)); done
+    read -r -p "    Which one? Type its number or a model id [1] " ans </dev/tty || ans=""
+    ans="${ans:-1}"
+    if [[ "${ans}" =~ ^[0-9]+$ ]] && [ "${ans}" -ge 1 ] && [ "${ans}" -le "${#models[@]}" ]; then
+      printf '%s' "${models[$((ans - 1))]}"
+      return
+    fi
+    printf '%s' "${ans}"
+    return
+  fi
+  read -r -p "    Which model should the agents use? (its id, as the server names it) " ans </dev/tty || ans=""
+  printf '%s' "${ans}"
+}
+
+# choose_ai_provider: 0 when the agents were set up on another provider (skip the Claude sign-in), 1 to go on with Claude.
+# No keyboard and no GUILDWISE_AI: Claude, no menu, exactly as before.
+choose_ai_provider() {
+  local choice="" url="" token="" model="" style=""
+  if [ "${GUILDWISE_AI:-}" = gateway ]; then
+    url="${GUILDWISE_GATEWAY_URL:-}"; model="${GUILDWISE_GATEWAY_MODEL:-}"; token="${GUILDWISE_GATEWAY_TOKEN:-}"
+  else
+    [ -n "${GUILDWISE_AI:-}" ] && return 1
+    interactive || return 1
+    say ""
+    say "    Which AI should your agents use?"
+    say "      1) Claude (your Claude subscription or an Anthropic API key)"
+    say "      2) Another provider with an API key (an Anthropic-compatible service: OpenRouter, LiteLLM, your company's gateway)"
+    say "      3) A model server on this computer or your network, no account needed (llama-server, Ollama, vLLM, LM Studio)"
+    choice="$(ask_text "Which one? Type 1, 2 or 3" "1")"
+    case "${choice}" in
+      2)
+        url="$(ask_text "The provider's URL (for example https://openrouter.ai/api)" "")"
+        token="$(ask_secret "Paste the API key (it is sealed and kept only on this computer):")" || token=""
+        style="$(ask_text "Send the key as bearer or x-api-key" "bearer")" ;;
+      3)
+        note "The URL without /v1 (it is removed if you type it)."
+        url="$(ask_text "The model server's URL" "http://localhost:8080")"
+        token="$(ask_secret "Its key, if it needs one (press Enter for none):")" || token="" ;;
+      *) return 1 ;;
+    esac
+    [ -n "${url}" ] || { step_warn "No URL given: the agents stay on Claude. Set another provider later under Workstations > Model providers."; return 1; }
+  fi
+  if ! backend_supported; then
+    step_warn "Your runner is too old for this choice; set it up under Workstations > Model providers after the install"
+    return 0
+  fi
+  [ -n "${model}" ] || model="$(pick_gateway_model "${url}" "${token}")"
+  if [ -z "${model}" ]; then
+    step_warn "No model chosen. Later: guildwise-runner backend set gateway --base-url ${url} --model <id> --token-stdin --request-override"
+    return 0
+  fi
+  if set_gateway "${url}" "${model}" "${token}" "${style}" >/dev/null 2>&1; then
+    step_ok "Agents will run on ${url} / ${model} (no Claude sign-in needed)"
+  else
+    step_warn "The provider was not set up. Later: guildwise-runner backend set gateway --base-url ${url} --model ${model} --token-stdin --request-override"
+  fi
+  return 0
+}
+
 sign_in_runner_user() {
   detect_ai_signins
   if [ "${GUILDWISE_SKIP_CLAUDE:-}" = 1 ]; then
@@ -1340,6 +1426,7 @@ sign_in_runner_user() {
     step_ok "Claude is already signed in for ${RUNNER_NAME}"
     return
   fi
+  if choose_ai_provider; then return; fi
   if ! interactive; then
     step_warn "No keyboard to ask on. Sign in later as ${RUNNER_NAME}: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude"
     return
@@ -1395,6 +1482,7 @@ sign_in_to_claude() {
     step_ok "Claude is already signed in on this computer"
     return
   fi
+  if choose_ai_provider; then return; fi
   if ! have claude; then
     step_warn "Claude Code is not installed, so there is nothing to sign in to yet."
     return

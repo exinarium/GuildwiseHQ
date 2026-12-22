@@ -1,4 +1,4 @@
-import { shiftModelFor, UNLIMITED_SHIFTS } from '@aom/shared';
+import { UNLIMITED_SHIFTS } from '@aom/shared';
 import pg from 'pg';
 import { bootstrapPass } from '../bootstrap/pass.ts';
 import { ceoPass } from '../ceo/pass.ts';
@@ -21,6 +21,7 @@ import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { delegationSpecFor } from '../sessions/delegate-grants.ts';
 import { playbookGrantKeys } from '../sessions/playbooks.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow, shiftRouteOf } from '../workstations/model-route.ts';
 import { accountForAgent, loadProjectAccounts, runtimeUsable, accountScope as scopeOf } from './accounts.ts';
 import { baTaskPass } from './ba-tasks.ts';
 import { testingPass } from './bottleneck.ts';
@@ -208,7 +209,7 @@ export class Dispatcher {
     const onlineSince = new Date(now.getTime() - ONLINE_WINDOW_MS);
     const list = await rows(
       this.ctx.pool,
-      `SELECT a.*, ws.runtimes, ws.user_id AS ws_user_id, ws.share_accounts,
+      `SELECT a.*, ws.runtimes, ws.user_id AS ws_user_id, ws.share_accounts, ws.model_override AS ws_model_override,
               (SELECT count(*)::int FROM cards c WHERE c.claimed_by_agent_id = a.id AND c.claim_id IS NOT NULL) AS active
          FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
                  JOIN users wu ON wu.id = ws.user_id AND wu.status = 'active'
@@ -239,7 +240,9 @@ export class Dispatcher {
     // named account or the workstation's own key still runs.
     const capCache = new Map<string, ProviderCapState>();
     const out: FreeAgent[] = [];
-    for (const a of list) {
+    for (const own of list) {
+      // While the workstation's switch is on, the gates see the switch's runtime and model, never the agent's own (GWP-462).
+      const a = effectiveAgentRow(own as Row & { runtime: string; model: string });
       if (blocked.has(`${a.workstation_id}|${a.role_key}`)) continue;
       const capped = await orgCapPaused(this.ctx.pool, a as never, now, capCache);
       const rt = (
@@ -248,7 +251,7 @@ export class Dispatcher {
       // An expired login (Claude Code `/login`) or a hit model usage limit (backlog #73) pauses an account; the
       // workstation is offered work while any account of the runtime is usable (which account a card runs on is
       // decided per card: docs/design/claude-accounts.md).
-      if (!rt || !runtimeUsable(a.runtimes, a.runtime, now)) continue;
+      if (!rt || !runtimeUsable(a.runtimes, a.runtime, now, a.model)) continue;
       out.push({ row: a, caps: rt.capabilities, active: Number(a.active), capped });
     }
     return out;
@@ -310,8 +313,7 @@ export class Dispatcher {
       EndpointLoad.empty(),
     );
     const identOf = (row: Row, override: unknown, accountKey: string) => ({
-      runtime: row.runtime as string,
-      model: shiftModelFor(row.runtime, row.model, override as { model: string; runtime?: string } | null),
+      ...shiftRouteOf(row as never, override as { model: string; runtime?: string } | null, at),
       accountKey,
       orgId: row.org_id as string,
     });
@@ -499,8 +501,7 @@ export class Dispatcher {
         const acct = accountOf(a.row, card.project_id, a.capped);
         if (!acct) continue;
         const ident = {
-          runtime: a.row.runtime as string,
-          model: shiftModelFor(a.row.runtime, a.row.model, card.model_override),
+          ...shiftRouteOf(a.row as never, card.model_override, new Date(nowMs)),
           accountKey: acct.key,
           orgId: a.row.org_id as string,
         };
