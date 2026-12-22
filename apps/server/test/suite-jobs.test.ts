@@ -122,6 +122,43 @@ describe('regression suite job', () => {
     expect((await jobs())[0].verdict).toBe('incomplete');
   });
 
+  it('a run in which every selected part was unavailable is incomplete, with the reason naming the parts', async () => {
+    await suiteCard();
+    const from = r.received.length;
+    await suiteJobPass(ctx());
+    const cmd = await r.waitFor('command', (f) => f.command === 'suite.run', 5000, from);
+    const jobId = cmd.payload.jobId as string;
+    r.send('command.result', {
+      commandId: cmd.commandId,
+      ok: true,
+      result: {
+        jobId,
+        status: 'done',
+        commit: 'abc',
+        reason: null,
+        reasonKind: null,
+        summary: {
+          ...summary(jobId, 'done', counts({}), 'passed'),
+          scopeReport: {
+            scope: { e2e: false, e2eAreasOff: [], docker: false, hosted: true, units: false, desktop: false },
+            ran: [],
+            ranAsSetup: [],
+            excluded: [
+              { part: 'hosted', name: 'hosted-x', reason: 'not_available', selected: true, detail: 'curl not installed' },
+            ],
+          },
+        },
+        tests: [],
+        resultsSha256: null,
+      },
+    });
+    await until(async () => (await jobs())[0].status === 'done', 3000, 'job finished');
+    const job = (await jobs())[0];
+    expect(job.verdict).toBe('incomplete');
+    expect(job.reason).toMatch(/nothing could run/);
+    expect(job.reason).toMatch(/hosted-x/);
+  });
+
   it('a run whose only not-run tests are the no-Docker ones is passed; another not-run keeps it incomplete', async () => {
     const dockerBatch = (notRun: number) => ({
       seq: 1,

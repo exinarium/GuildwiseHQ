@@ -40,6 +40,7 @@ import {
   type SuiteListing,
   type SuiteNotRun,
   type SuiteTestResult,
+  nothingCouldRunReason,
   suiteJobVerdict,
 } from '@aom/shared';
 import type { DetachedCheckout, detachedCheckout } from '../delivery/checkout.ts';
@@ -439,6 +440,7 @@ export class SuiteJobs {
         docker: { available: dockerReason === null },
         scopeReport,
       };
+      const nothingRan = noSuite ? null : nothingCouldRunReason(base);
       let verdict = suiteJobVerdict(base, { noSuite });
       if (prepare.some((s) => s.status === 'failed') && verdict === 'passed') verdict = 'incomplete';
       const now = c.now();
@@ -478,7 +480,11 @@ export class SuiteJobs {
         jobId: p.jobId,
         status: status === 'timed_out' ? 'timed_out' : 'done',
         commit,
-        reason: extra?.reason ? mask(extra.reason).slice(0, 500) : null,
+        reason: extra?.reason
+          ? mask(extra.reason).slice(0, 500)
+          : nothingRan
+            ? mask(nothingRan).slice(0, 500)
+            : null,
         reasonKind: null,
         summary,
         tests: bad,

@@ -25,7 +25,15 @@ export function commandOnPath(name: string, pathEnv: string | undefined = proces
 
 export interface ProbeDeps {
   onPath?: (name: string) => boolean;
-  fetchFn?: (url: string, init: { signal: AbortSignal }) => Promise<{ ok: boolean; status: number }>;
+  fetchFn?: (
+    url: string,
+    init: { signal: AbortSignal; redirect: 'manual' },
+  ) => Promise<{
+    ok: boolean;
+    status: number;
+    headers?: { get(name: string): string | null };
+    body?: { cancel(): Promise<void> } | null;
+  }>;
 }
 
 export async function probeAvailability(
@@ -77,10 +85,21 @@ async function checkHealth(
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), HEALTH_TIMEOUT_MS);
   try {
-    const r = await doFetch(url, { signal: ctl.signal });
-    return r.ok ? { ok: true } : { ok: false, detail: `${url} answered ${r.status}` };
+    // redirects are not followed: only the configured URL itself answering 2xx is healthy
+    const r = await doFetch(url, { signal: ctl.signal, redirect: 'manual' });
+    void r.body?.cancel().catch(() => {});
+    if (r.status >= 300 && r.status < 400) {
+      const to = r.headers?.get('location');
+      return {
+        ok: false,
+        detail: `${url} answered ${r.status} (redirect to ${to ?? 'no Location'}); redirects are not followed`.slice(0, 300),
+      };
+    }
+    return r.status >= 200 && r.status < 300
+      ? { ok: true }
+      : { ok: false, detail: `${url} answered ${r.status}`.slice(0, 300) };
   } catch {
-    return { ok: false, detail: `${url} did not answer` };
+    return { ok: false, detail: `${url} did not answer`.slice(0, 300) };
   } finally {
     clearTimeout(t);
   }

@@ -49,26 +49,41 @@ export const RegressionProjectMetaSchema = z.object({
 });
 export type RegressionProjectMeta = z.infer<typeof RegressionProjectMetaSchema>;
 
+/** The limits of a listed catalog: the schemas check them, `catalogFromListing` cuts to them. */
+export const REGRESSION_CATALOG_LIMITS = {
+  name: 120,
+  dependencies: 50,
+  requires: 10,
+  require: 60,
+  healthUrl: 300,
+  areas: 500,
+  warnings: 20,
+  warning: 300,
+  commit: 64,
+  listedAt: 40,
+} as const;
+const L = REGRESSION_CATALOG_LIMITS;
+
 /** The areas of one repository, as the runner listed them in the latest job. */
 export const RegressionCatalogAreaSchema = z.object({
-  name: z.string().max(120),
+  name: z.string().max(L.name),
   part: z.enum(['e2e', 'docker', 'hosted', 'desktop']),
-  dependencies: z.array(z.string().max(120)).max(50).default([]),
+  dependencies: z.array(z.string().max(L.name)).max(L.dependencies).default([]),
   /** A teardown project belongs to its setup project: it follows its setup and is never an area of its own. */
-  teardownOf: z.string().max(120).optional(),
+  teardownOf: z.string().max(L.name).optional(),
   tests: z.number().int().min(0).optional(),
-  requires: z.array(z.string().max(60)).max(10).optional(),
-  healthUrl: z.string().max(300).optional(),
+  requires: z.array(z.string().max(L.require)).max(L.requires).optional(),
+  healthUrl: z.string().max(L.healthUrl).optional(),
 });
 export type RegressionCatalogArea = z.infer<typeof RegressionCatalogAreaSchema>;
 export const RegressionCatalogSchema = z.object({
   repoId: z.uuid(),
-  commit: z.string().max(64),
-  listedAt: z.string().max(40),
+  commit: z.string().max(L.commit),
+  listedAt: z.string().max(L.listedAt),
   /** `command`: a non-Playwright suite, one area per suite. */
   source: z.enum(['playwright', 'command']),
-  areas: z.array(RegressionCatalogAreaSchema).max(500),
-  warnings: z.array(z.string().max(300)).max(20).optional(),
+  areas: z.array(RegressionCatalogAreaSchema).max(L.areas),
+  warnings: z.array(z.string().max(L.warning)).max(L.warnings).optional(),
 });
 export type RegressionCatalog = z.infer<typeof RegressionCatalogSchema>;
 
@@ -164,18 +179,21 @@ export function normalizeRegressionScope(scope: RegressionScope): RegressionScop
 export const sameRegressionScope = (a: RegressionScope, b: RegressionScope): boolean =>
   JSON.stringify(normalizeRegressionScope(a)) === JSON.stringify(normalizeRegressionScope(b));
 
-/** The catalog of a repository from the job's own Playwright listing. */
+/** The catalog of a repository from the job's own Playwright listing, cut to the catalog limits. */
 export function catalogFromListing(
   listing: SuiteListing,
   opts: { repoId: string; commit: string; listedAt: string; dockerProjects?: readonly string[] },
 ): RegressionCatalog {
   const docker = new Set(opts.dockerProjects ?? []);
   const warnings: string[] = [];
+  const cut = (v: string, n: number) => v.slice(0, n);
   const counts = new Map<string, number>();
   for (const t of listing.tests) counts.set(t.project, (counts.get(t.project) ?? 0) + 1);
   const teardownOf = new Map<string, string>();
   for (const p of listing.projects) if (p.teardown) teardownOf.set(p.teardown, p.name);
-  const areas: RegressionCatalogArea[] = listing.projects.map((p) => {
+  if (listing.projects.length > L.areas)
+    warnings.push(`${listing.projects.length} projects listed; only the first ${L.areas} are kept`);
+  const areas: RegressionCatalogArea[] = listing.projects.slice(0, L.areas).map((p) => {
     let part: RegressionCatalogArea['part'] = 'e2e';
     let meta: RegressionProjectMeta | undefined;
     if (p.regression !== undefined && p.regression !== null) {
@@ -183,26 +201,31 @@ export function catalogFromListing(
       if (r.success) {
         meta = r.data;
         part = r.data.part;
-      } else warnings.push(`project ${p.name}: invalid metadata.regression, treated as an end-to-end area`);
+      } else
+        warnings.push(cut(`project ${p.name}: invalid metadata.regression, treated as an end-to-end area`, L.warning));
     }
     if (docker.has(p.name)) part = 'docker';
+    if (meta?.healthUrl && meta.healthUrl.length > L.healthUrl)
+      warnings.push(cut(`project ${p.name}: healthUrl is longer than ${L.healthUrl} characters and was cut`, L.warning));
     return {
-      name: p.name,
+      name: cut(p.name, L.name),
       part,
-      dependencies: p.dependencies ?? [],
-      ...(teardownOf.has(p.name) ? { teardownOf: teardownOf.get(p.name) } : {}),
+      dependencies: (p.dependencies ?? []).slice(0, L.dependencies).map((d) => cut(d, L.name)),
+      ...(teardownOf.has(p.name) ? { teardownOf: cut(teardownOf.get(p.name) ?? '', L.name) } : {}),
       tests: counts.get(p.name) ?? 0,
-      ...(meta?.requires.length ? { requires: meta.requires } : {}),
-      ...(meta?.healthUrl ? { healthUrl: meta.healthUrl } : {}),
+      ...(meta?.requires.length
+        ? { requires: meta.requires.slice(0, L.requires).map((r) => cut(r, L.require)) }
+        : {}),
+      ...(meta?.healthUrl ? { healthUrl: cut(meta.healthUrl, L.healthUrl) } : {}),
     };
   });
   return {
     repoId: opts.repoId,
-    commit: opts.commit,
-    listedAt: opts.listedAt,
+    commit: cut(opts.commit, L.commit),
+    listedAt: cut(opts.listedAt, L.listedAt),
     source: 'playwright',
     areas,
-    ...(warnings.length ? { warnings: warnings.slice(0, 20) } : {}),
+    ...(warnings.length ? { warnings: warnings.slice(0, L.warnings) } : {}),
   };
 }
 
@@ -293,7 +316,10 @@ export function planRegression(
         selected: false,
         ...(names.length
           ? {
-              detail: `${names.length} areas: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', ...' : ''}`,
+              detail: `${names.length} areas: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', ...' : ''}`.slice(
+                0,
+                300,
+              ),
             }
           : {}),
       });

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LocalTestServicesSchema } from '../projects/test-services.ts';
 import {
+  REGRESSION_PART_LABEL,
   RegressionCatalogSchema,
   RegressionExclusionSchema,
   RegressionScopeReportSchema,
@@ -237,6 +238,34 @@ export function countSuiteTests(tests: ReadonlyArray<{ status: SuiteTestStatus }
 }
 
 /**
+ * Nothing could run: the scope selected parts and every one of them was unavailable on this computer (its probe failed,
+ * or there is no Docker), so no test ran. Returns the job reason naming those parts, or null when something ran or
+ * nothing was selected.
+ */
+export function nothingCouldRunReason(
+  summary: Pick<SuiteJobSummary, 'status' | 'counts' | 'batches'> & {
+    docker?: { available: boolean };
+    scopeReport?: SuiteJobSummary['scopeReport'];
+  },
+): string | null {
+  const r = summary.scopeReport;
+  if (!r || summary.status !== 'done') return null;
+  const c = summary.counts;
+  if (c.passed + c.failed + c.timedOut + c.skipped > 0) return null;
+  // the only batches allowed are Docker batches that were not run for lack of Docker
+  if (!summary.batches.every((b) => b.runsIn === 'docker' && b.status === 'not_run')) return null;
+  if (summary.batches.length > 0 && summary.docker?.available !== false) return null;
+  const parts = r.excluded
+    .filter((x) => x.selected && x.reason === 'not_available')
+    .map(
+      (x) =>
+        `${REGRESSION_PART_LABEL[x.part]}${x.name ? ` "${x.name}"` : ''}${x.detail ? ` (${x.detail})` : ''}`,
+    );
+  if (!parts.length) return null;
+  return `nothing could run: every selected part was unavailable: ${parts.join('; ')}`.slice(0, 500);
+}
+
+/**
  * The one rule for "passed": the job ran to its end (`done`), no test failed or timed out, and every test that did not
  * run is accounted for. The only not-run tests that do not block it are the ones of Docker batches that were not run
  * because this computer (or the project) has no Docker (`docker.available` false); the summary lists them as
@@ -255,6 +284,7 @@ export function suiteJobVerdict(
   if (!summary || summary.status !== 'done') return 'incomplete';
   const c = summary.counts;
   if (c.failed > 0 || c.timedOut > 0) return 'failed';
+  if (nothingCouldRunReason(summary)) return 'incomplete';
   // the scope selected no end-to-end area: nothing to run is not an incomplete run
   if (
     c.total === 0 &&
