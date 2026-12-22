@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ClaudeAccountRegistry } from '../src/adapters/claude-accounts.ts';
 import { buildClaudeCommand, ClaudeCodeAdapter, MAX_ARGV_PROMPT_BYTES } from '../src/adapters/claude-code.ts';
 import { spawnSession } from '../src/adapters/process-session.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
@@ -11,7 +12,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { type Harness, startHarness } from './harness.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, signedIn, tmp } from './helpers.ts';
 
 cleanupTmp();
 const reviewer = BUILTIN_ROLES.find((r) => r.key === 'reviewer');
@@ -93,7 +94,8 @@ describe('a prompt too big for argv (reviewer shifts of a card with a long histo
     mkdirSync(cwd, { recursive: true });
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Rev');
-    const adapter = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' }), paths);
+    const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' });
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
     const prev = process.env.AOM_CLAUDE_SMOKE;
     process.env.AOM_CLAUDE_SMOKE = '1'; // lets the adapter spawn the fake binary under vitest
     try {
@@ -140,7 +142,8 @@ describe('a chat message too big for argv', () => {
     mkdirSync(cwd, { recursive: true });
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Rev');
-    const adapter = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' }), paths);
+    const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' });
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
     const prev = process.env.AOM_CLAUDE_SMOKE;
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
@@ -171,6 +174,81 @@ describe('a chat message too big for argv', () => {
       else process.env.AOM_CLAUDE_SMOKE = prev;
     }
   });
+});
+
+describe('a workstation with no Claude sign-in', () => {
+  // no token or key configured or in the environment, an empty home: nothing shows a sign-in
+  const setup = async (cwdName: string[]) => {
+    const t = tmp();
+    const spawned = join(t, 'spawned.txt');
+    const bin = join(t, 'fakeclaude');
+    writeFileSync(bin, `#!/bin/sh\ntouch ${spawned}\necho '{"type":"system"}'\nexit 0\n`);
+    chmodSync(bin, 0o755);
+    const cwd = join(t, 'data', ...cwdName);
+    mkdirSync(cwd, { recursive: true });
+    const paths = runnerPaths(join(t, 'data'));
+    const sandbox = await ensureSandbox(paths, A, 'Rev');
+    const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' });
+    const accounts = new ClaudeAccountRegistry({
+      home: tmp(),
+      root: paths.root,
+      accounts: () => [],
+      mainCredential: () => cfg,
+      env: {},
+      platform: 'linux',
+    });
+    const adapter = new ClaudeCodeAdapter(cfg, paths, { accounts });
+    return { adapter, cwd, sandbox, spawned };
+  };
+  const agent = {
+    agentId: A,
+    name: 'Rev',
+    roleKey: 'reviewer',
+    seniority: 'senior',
+    runtime: 'claude-code',
+    model: 'sonnet',
+    skills: [],
+    permissions: reviewer.permissions,
+    isDevops: false,
+  };
+  const withSmoke = async (fn: () => Promise<void>) => {
+    const prev = process.env.AOM_CLAUDE_SMOKE;
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      await fn();
+    } finally {
+      if (prev === undefined) delete process.env.AOM_CLAUDE_SMOKE;
+      else process.env.AOM_CLAUDE_SMOKE = prev;
+    }
+  };
+
+  it('a shift start is refused with claude_not_signed_in before claude is spawned', () =>
+    withSmoke(async () => {
+      const { adapter, cwd, sandbox, spawned } = await setup(['worktrees', 'P4-98eeafb0', 'P4-3']);
+      await expect(
+        adapter.start({
+          shiftId: 'zz',
+          prompt: 'go',
+          instructionsMarkdown: '',
+          cwd,
+          sandbox,
+          addDirs: [],
+          env: {},
+          maxShiftMinutes: 5,
+          agent,
+        } as never),
+      ).rejects.toThrow(/^claude_not_signed_in:/);
+      expect(existsSync(spawned)).toBe(false);
+    }));
+
+  it('a chat start is refused with claude_not_signed_in before claude is spawned', () =>
+    withSmoke(async () => {
+      const { adapter, cwd, sandbox, spawned } = await setup(['agents', 'scratch']);
+      await expect(
+        adapter.startChat({ chatId: 'c1', message: 'hi', cwd, sandbox, env: {}, readOnly: false, agent } as never),
+      ).rejects.toThrow(/^claude_not_signed_in:/);
+      expect(existsSync(spawned)).toBe(false);
+    }));
 });
 
 describe('supervisor: a shift whose runtime cannot start', () => {

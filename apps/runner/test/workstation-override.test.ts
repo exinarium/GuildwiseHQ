@@ -13,24 +13,30 @@ afterEach(cleanupTmp);
 describe('backendRoleProblem with the workstation switch', () => {
   const ceo = { roleKey: 'ceo', model: 'gateway:qwen3-coder' };
   const devops = { roleKey: 'devops', isDevops: true, model: 'gateway:qwen3-coder' };
+  // the box carries no Bedrock credential: the one built-in role the shared rule still refuses on a backend
+  const devopsBedrock = { roleKey: 'devops', isDevops: true, model: 'bedrock:qwen3-coder' };
 
-  it('without the switch, the shared role rule decides: the CEO is refused, DevOps runs on a gateway in its box', () => {
-    expect(backendRoleProblem(ceo)).toMatch(/Claude login/);
+  it('without the switch, the shared role rule decides: the CEO runs on a backend, DevOps only where its box carries the backend', () => {
+    expect(backendRoleProblem(ceo)).toBeNull();
     expect(backendRoleProblem(devops)).toBeNull();
+    expect(backendRoleProblem(devopsBedrock)).toMatch(/cannot carry a bedrock credential/);
   });
 
   it('lets them run when the switch chose exactly that backend and model', () => {
     const o = { backend: 'gateway', model: 'qwen3-coder' };
     expect(backendRoleProblem({ ...ceo, workstationOverride: o })).toBeNull();
     expect(backendRoleProblem({ ...devops, workstationOverride: o })).toBeNull();
+    expect(
+      backendRoleProblem({ ...devopsBedrock, workstationOverride: { backend: 'bedrock', model: 'qwen3-coder' } }),
+    ).toBeNull();
   });
 
   it('refuses when the switch names another backend or model than the one started', () => {
     expect(
-      backendRoleProblem({ ...ceo, workstationOverride: { backend: 'gateway', model: 'other' } }),
+      backendRoleProblem({ ...devopsBedrock, workstationOverride: { backend: 'bedrock', model: 'other' } }),
     ).not.toBeNull();
     expect(
-      backendRoleProblem({ ...ceo, workstationOverride: { backend: 'bedrock', model: 'qwen3-coder' } }),
+      backendRoleProblem({ ...devopsBedrock, workstationOverride: { backend: 'gateway', model: 'qwen3-coder' } }),
     ).not.toBeNull();
   });
 

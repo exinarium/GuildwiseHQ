@@ -7,7 +7,7 @@ import type { ChatStartInput, RuntimeAdapter } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { type Harness, startHarness } from './harness.ts';
-import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, signedIn, tmp } from './helpers.ts';
 
 cleanupTmp();
 let h: Harness | undefined;
@@ -125,10 +125,9 @@ describe('a session turn on the runner (mock adapter)', () => {
       `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}cat > /dev/null\necho '{"type":"system"}'\nexit 0\n`,
     );
     chmodSync(bin, 0o755);
-    const adapter = new ClaudeCodeAdapter(
-      ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' }),
-      runnerPaths(h.dataDir),
-    );
+    const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' });
+    const paths = runnerPaths(h.dataDir);
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
     const prev = process.env.AOM_CLAUDE_SMOKE;
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
