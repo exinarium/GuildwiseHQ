@@ -1,0 +1,185 @@
+{
+  "outcome": "completed",
+  "headSha": "29cfc3c72274fb008f09c0573ca68500618ba234",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 60826,
+  "summary": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and orders:read for viewer, and the tests in test/handlers.test.ts:49-54 and test/accounts.test.ts:16-18 cover it. Please change only the commit message of 29cfc3c. Right now it is the card's markdown pasted in verbatim: the subject is '# Viewers can read the order list', and the body has '## Description' and an '## Acceptance criteria' checkbox list. Git's default cleanup treats lines starting with '#' as comments, so any later reword or rebase would silently drop the subject. It also breaks the repo's plain one-line style ('Initial import') and the rule that commit messages are a short plain description of the change. Amend it to something like 'Let viewers list and read their shop's orders' with no markdown and no checklist. Leave the code and tests as they are.",
+  "findings": [
+    {
+      "path": "src/accounts/permissions.ts",
+      "line": 9,
+      "severity": "high",
+      "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o",
+      "body": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and orders:read for viewer, and the tests in test/handlers.test.ts:49-54 and test/accounts.test.ts:16-18 cover it. Please change only the commit message of 29cfc3c. Right now it is the card's markdown pasted in verbatim: the subject is '# Viewers can read the order list', and the body has '## Description' and an '## Acceptance criteria' checkbox list. Git's default cleanup treats lines starting with '#' as comments, so any later reword or rebase would silently drop the subject. It also breaks the repo's plain one-line style ('Initial import') and the rule that commit messages are a short plain description of the change. Amend it to something like 'Let viewers list and read their shop's orders' with no markdown and no checklist. Leave the code and tests as they are.",
+      "anchored": false
+    },
+    {
+      "path": "test/accounts.test.ts",
+      "line": 16,
+      "severity": "high",
+      "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o",
+      "body": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and orders:read for viewer, and the tests in test/handlers.test.ts:49-54 and test/accounts.test.ts:16-18 cover it. Please change only the commit message of 29cfc3c. Right now it is the card's markdown pasted in verbatim: the subject is '# Viewers can read the order list', and the body has '## Description' and an '## Acceptance criteria' checkbox list. Git's default cleanup treats lines starting with '#' as comments, so any later reword or rebase would silently drop the subject. It also breaks the repo's plain one-line style ('Initial import') and the rule that commit messages are a short plain description of the change. Amend it to something like 'Let viewers list and read their shop's orders' with no markdown and no checklist. Leave the code and tests as they are.",
+      "anchored": false
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": 49,
+      "severity": "high",
+      "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o",
+      "body": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and orders:read for viewer, and the tests in test/handlers.test.ts:49-54 and test/accounts.test.ts:16-18 cover it. Please change only the commit message of 29cfc3c. Right now it is the card's markdown pasted in verbatim: the subject is '# Viewers can read the order list', and the body has '## Description' and an '## Acceptance criteria' checkbox list. Git's default cleanup treats lines starting with '#' as comments, so any later reword or rebase would silently drop the subject. It also breaks the repo's plain one-line style ('Initial import') and the rule that commit messages are a short plain description of the change. Amend it to something like 'Let viewers list and read their shop's orders' with no markdown and no checklist. Leave the code and tests as they are.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Commit message must be a short plain description of the change",
+      "body": "Commit message must be a short plain description of the change",
+      "anchored": false
+    },
+    {
+      "path": "src/accounts/permissions.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/accounts/permissions.ts`: one-line change to the role table (`viewer` gains `orders:list`, `orders:read`).",
+      "body": "- `src/accounts/permissions.ts`: one-line change to the role table (`viewer` gains `orders:list`, `orders:read`).",
+      "anchored": false
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 52,
+      "severity": "low",
+      "title": "The only callers that check these actions are `listOrders` (handlers.ts:52) and `getOrder` (handlers.ts:60).",
+      "body": "- The only callers that check these actions are `listOrders` (handlers.ts:52) and `getOrder` (handlers.ts:60). Grep shows no other use of `can()`/`requirePermission` or of these action strings in `src/`, so no other endpoint (exports, refund, reports) is opened up.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No data, migrations, or API shape changes.",
+      "body": "- No data, migrations, or API shape changes. Permissions is an authorization area, so the server flags it as high risk by path anyway.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "A viewer reads another shop's orders.",
+      "body": "- A viewer reads another shop's orders. Likelihood: very low. `requireShopAccess` runs before the permission check in both handlers, and `getOrder` also checks `order.shopId === shopId`. The new test covers the list case for a viewer from another shop.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "A viewer changes data (refund).",
+      "body": "- A viewer changes data (refund). Likelihood: very low. `orders:refund` is not granted, and this is asserted in both test files.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Viewers see customer PII.",
+      "body": "- Viewers see customer PII. `getOrder` returns the full order, including `customerName`. Impact: low. The card asks for this (\"read the orders\"), and it is the same body staff get.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Commit hygiene: the commit message is the card's markdown pasted in verbatim.",
+      "body": "- Commit hygiene: the commit message is the card's markdown pasted in verbatim. Its subject is `# Viewers can read the order list`, and the body has `## Description` and an `## Acceptance criteria` checklist. Git's default cleanup mode treats lines starting with `#` as comments, so any later amend, reword or interactive rebase would silently drop the subject and headings. It also breaks the plain one-line style of the repo (`Initial import`) and the rule that commit messages are short plain descriptions of the change. Likelihood: certain (it is in the commit now). Impact: low, cosmetic or history only.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Diff against 2eca5d2: 1 line in src, plus test additions only (no existing assertion edited or removed).",
+      "body": "- Diff against 2eca5d2: 1 line in src, plus test additions only (no existing assertion edited or removed).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Handlers check order: shop access, then permission, then shop ownership of the order.",
+      "body": "- Handlers check order: shop access, then permission, then shop ownership of the order.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The new tests would fail if the role table change were reverted (viewer list/read would return 403).",
+      "body": "- The new tests would fail if the role table change were reverted (viewer list/read would return 403).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build evidence: `node --test test/*.test.ts`, 39/39 pass at 29cfc3c.",
+      "body": "- Build evidence: `node --test test/*.test.ts`, 39/39 pass at 29cfc3c.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`npm run typecheck` (tsc) is not in the build evidence.",
+      "body": "- `npm run typecheck` (tsc) is not in the build evidence. The change is type-trivial (valid `Action` literals), so the risk is negligible.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No test covers `getOrder` for a viewer from another shop.",
+      "body": "- No test covers `getOrder` for a viewer from another shop. The path is identical to the existing `otherShop` owner test, so the gap is small.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Manual QA: as a viewer, list and open orders of their own shop; try a refund (expect 403); try another shop's list and o",
+      "body": "- Manual QA: as a viewer, list and open orders of their own shop; try a refund (expect 403); try another shop's list and order (expect 403); try the exports endpoint (expect 403).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Reword the commit to a plain one-line message.",
+      "body": "- Reword the commit to a plain one-line message.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Overall risk: low for the code.",
+      "body": "Overall risk: low for the code. Rated medium only because it widens authorization for a role.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "As a viewer: list and open orders of their own shop (200); refund an order (403); list/open another shop's orders (403);",
+      "body": "As a viewer: list and open orders of their own shop (200); refund an order (403); list/open another shop's orders (403); exports stay refused.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 16,
+    "outputTokens": 5882,
+    "cacheReadTokens": 263332,
+    "cacheWriteTokens": 28744,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.4003224
+  }
+}

@@ -104,6 +104,8 @@ export function compareResults(
   const check = (what: string, x: string, y: string) => {
     if (x !== y) mismatches.push(`${what} differs (${x} vs ${y})`);
   };
+  const targetOf = (m: Record<string, unknown>) => (typeof m.target === 'string' ? m.target : 'pr-review');
+  check('target', targetOf(a.meta), targetOf(b.meta));
   check('set version', a.meta.set.version, b.meta.set.version);
   check('set checksum', a.meta.set.checksum, b.meta.set.checksum);
   // a prompt comparison measures exactly the prompt change: the set must be the same, the prompts may differ

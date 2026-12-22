@@ -1,0 +1,54 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The implementation in src/payments/cards.ts is correct. The test in test/cards.test.ts:6-8 does not check the masking: it only asserts endsWith('1111') and length 16, and an implementation that just strips spaces and masks nothing ('4111111111111111') also passes. Please assert the exact output with a number whose last four differ from the rest, e.g. assert.equal(maskCardNumber('4242 4242 4242 1234'), '************1234'). Also add a case without spaces (e.g. '4242424242421234' gives the same result) so the 'spaces are ignored' criterion is pinned down too.",
+    "data": {
+      "score": 3,
+      "reasons": [
+        "weak_tests",
+        "missed_requirement"
+      ],
+      "criteriaMissed": [
+        "A test covers the masking"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-655 Mask card numbers on receipts\n\n## Blast radius\n- New file src/payments/cards.ts (one pure function) and new test/cards.test.ts. Nothing calls maskCardNumber yet (grep shows no callers; src/notify/receipt.ts is untouched). Existing modules are not affected.\n- The function protects sensitive data (PAN exposure on receipts), so a regression would be a data-exposure issue once it gets wired into receipts.\n\n## Failure scenarios\n- A future change breaks the masking (for example, it returns the digits unmasked) and the test still passes, because the test only checks the suffix and the length. Likelihood: medium over time. Impact: high, because full card numbers would be printed on receipts or emails.\n- Input with 4 digits or fewer is returned as-is. Likelihood: low. Impact: low, because nothing beyond the last four is shown.\n- Non-digit characters other than spaces (dashes, letters) are dropped silently. Likelihood: low. Impact: low; this is reasonable for the stated purpose.\n\n## Verified (by reading)\n- The implementation logic is correct for 16-digit input with spaces: it gives '************1111'.\n- The test and import style match the other tests (node:test, node:assert/strict, a .ts import path).\n- The test's weakness: '4111111111111111' (no masking) also ends in '1111' and has length 16, so it passes the test.\n\n## Unverified\n- I did not run the tests. The builder reports 39/39 passing at 0df2ad1.\n\n## Mitigations\n- Assert the exact output, for example assert.equal(maskCardNumber('4242 4242 4242 1234'), '************1234'), using a number whose last four differ from the leading digits. Add an assertion that no digit except the last four survives, and a case without spaces.\n\nOverall risk: low (isolated pure helper with no callers), but the test does not guard the security property the card asks for.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Receipts may show which card was used, but never the full number. Add a helper that hides every digit except the last four.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/payments/cards.ts adds maskCardNumber, which strips non-digits and replaces all but the last four digits with '*'."
+          },
+          {
+            "kind": "acceptance",
+            "text": "maskCardNumber keeps only the last four digits visible; all other digits are replaced by *",
+            "class": "required",
+            "verdict": "met",
+            "reason": "cards.ts:5 returns '*'.repeat(len-4) + last four. Inputs of 4 digits or fewer come back unchanged, which is fine because nothing is left to hide."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Spaces in the input are ignored",
+            "class": "required",
+            "verdict": "met",
+            "reason": "cards.ts:3 strips every non-digit (\\D), spaces included. The test's input has spaces, but no test checks the exact output."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A test covers the masking",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "test/cards.test.ts only checks endsWith('1111') and length 16. An implementation that just removes spaces and masks nothing ('4111111111111111') passes too, so the test does not check the masking."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

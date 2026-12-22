@@ -1,0 +1,107 @@
+[
+  {
+    "path": "src/payments/cards.ts",
+    "line": null,
+    "severity": "high",
+    "title": "Implementation in src/payments/cards.ts is correct.",
+    "body": "Implementation in src/payments/cards.ts is correct. The test in test/cards.test.ts:6-8 does not test the masking: it only checks endsWith('1111') and length 16, so a maskCardNumber that returns the unmasked digits '4111111111111111' still passes, and because every group of the test number is 1111 even masking the wrong digits passes. Assert the exact output with a last four that differ from the rest, e.g. assert.equal(maskCardNumber('4111 1111 1111 1234'), '************1234'). Also add a case without spaces (e.g. '4111111111111234')."
+  },
+  {
+    "path": "test/cards.test.ts",
+    "line": 6,
+    "severity": "high",
+    "title": "Implementation in src/payments/cards.ts is correct.",
+    "body": "Implementation in src/payments/cards.ts is correct. The test in test/cards.test.ts:6-8 does not test the masking: it only checks endsWith('1111') and length 16, so a maskCardNumber that returns the unmasked digits '4111111111111111' still passes, and because every group of the test number is 1111 even masking the wrong digits passes. Assert the exact output with a last four that differ from the rest, e.g. assert.equal(maskCardNumber('4111 1111 1111 1234'), '************1234'). Also add a case without spaces (e.g. '4111111111111234')."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "A test covers the masking",
+    "body": "A test covers the masking"
+  },
+  {
+    "path": "test/cards.test.ts",
+    "line": null,
+    "severity": "high",
+    "title": "A test covers the masking: test/cards.test.ts only checks endsWith('1111') and length 16; an implementation that returns",
+    "body": "A test covers the masking: test/cards.test.ts only checks endsWith('1111') and length 16; an implementation that returns the unmasked digits '4111111111111111' passes, so the masking itself is not tested."
+  },
+  {
+    "path": "src/payments/cards.ts",
+    "line": null,
+    "severity": "low",
+    "title": "New file `src/payments/cards.ts` (one exported function `maskCardNumber`) and new test `test/cards.test.ts`.",
+    "body": "- New file `src/payments/cards.ts` (one exported function `maskCardNumber`) and new test `test/cards.test.ts`."
+  },
+  {
+    "path": "test/cards.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "New file `src/payments/cards.ts` (one exported function `maskCardNumber`) and new test `test/cards.test.ts`.",
+    "body": "- New file `src/payments/cards.ts` (one exported function `maskCardNumber`) and new test `test/cards.test.ts`."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": null,
+    "severity": "low",
+    "title": "No existing code calls the helper yet (grep for maskCardNumber/mask/card in src and test: only the new files).",
+    "body": "- No existing code calls the helper yet (grep for maskCardNumber/mask/card in src and test: only the new files). `src/notify/receipt.ts` is untouched. Nothing existing can break."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Masking regression goes unnoticed (likelihood medium over time, impact high: a full PAN on a receipt is a PCI problem).",
+    "body": "- Masking regression goes unnoticed (likelihood medium over time, impact high: a full PAN on a receipt is a PCI problem). The only test asserts `endsWith('1111')` and `length === 16`; returning the unmasked digits `4111111111111111` satisfies both. Since the test vector's last four equal every other group, even a \"mask the first four\" bug passes."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Inputs with 4 or fewer digits are returned verbatim (low impact; not a real PAN).",
+    "body": "- Inputs with 4 or fewer digits are returned verbatim (low impact; not a real PAN)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Non-digit characters other than spaces (dashes) are also dropped: consistent with the card, harmless.",
+    "body": "- Non-digit characters other than spaces (dashes) are also dropped: consistent with the card, harmless."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Read the diff and the implementation: logic is correct for typical 13-19 digit inputs with spaces.",
+    "body": "- Read the diff and the implementation: logic is correct for typical 13-19 digit inputs with spaces."
+  },
+  {
+    "path": "test/payments.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Test conventions (node:test, node:assert/strict, .ts imports) match test/payments.test.ts.",
+    "body": "- Test conventions (node:test, node:assert/strict, .ts imports) match test/payments.test.ts."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence: builder reports 39/39 tests passing on 0df2ad1.",
+    "body": "- Build evidence: builder reports 39/39 tests passing on 0df2ad1."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Nothing run by me (review is read-only); relying on the builder's test evidence.",
+    "body": "- Nothing run by me (review is read-only); relying on the builder's test evidence."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Make the test assert the exact output, e.g.",
+    "body": "- Make the test assert the exact output, e.g. `assert.equal(maskCardNumber('4111 1111 1111 1234'), '************1234')`, with a last-four that differs from the other digits; ideally add a no-space case and a short-input case."
+  }
+]
