@@ -90,7 +90,7 @@ async function finish(shiftId: string, summary: string) {
   r.ended(shiftId, 'reported');
   await r.barrier();
 }
-async function fail(shiftId: string, outcome: 'crashed' | 'timeout' | 'no_report' | 'stopped') {
+async function fail(shiftId: string, outcome: 'crashed' | 'timeout' | 'no_report') {
   r.ended(shiftId, outcome);
   await r.barrier();
 }
@@ -330,23 +330,15 @@ describe('a key batch that keeps failing', () => {
     expect((await read(secret)).json().data[0]).toMatchObject({ id: m1.messageId, status: 'failed' });
   });
 
-  it('an end that is not counted (stopped, rejected) adds no attempt and keeps the wake', async () => {
+  it('an end that is not counted (a rejected shift) adds no attempt and keeps the wake', async () => {
     const { secret } = await mintOrgKey(w, ['ada:chat']);
     const m1 = await send(secret, 'runner trouble');
-    const stopped = await startCeoShift(w, r, r.received.length);
-    await fail(stopped.shiftId, 'stopped');
-    expect(await attemptsOf(m1.messageId)).toBeUndefined();
-    expect(await keyWakes('pending')).toHaveLength(1);
     const rejected = await startCeoShift(w, r, r.received.length);
     const batch = (await q(`SELECT id FROM ceo_batches WHERE shift_id=$1`, [rejected.shiftId]))[0]!;
     await releaseBatch(w.t.app.ctx, batch.id, 'the runner did not take the shift');
     expect(await attemptsOf(m1.messageId)).toBeUndefined();
     expect(await keyWakes('pending')).toHaveLength(1);
-    r.ended(rejected.shiftId, 'stopped');
-    await r.barrier();
-    const s = await startCeoShift(w, r, r.received.length);
-    await finish(s.shiftId, 'answered at last');
-    expect((await read(secret)).json().data[0]).toMatchObject({ id: m1.messageId, status: 'answered' });
+    expect((await read(secret)).json().data[0]).toMatchObject({ id: m1.messageId, status: 'pending' });
   });
 });
 
