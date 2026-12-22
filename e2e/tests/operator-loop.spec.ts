@@ -39,7 +39,10 @@ const seeded = {
   held: { id: '', ref: '' },
   thin: { id: '', ref: '' },
   env: '',
+  kept: '',
+  ciFix: '',
 };
+const CI_SHA = 'c1fa11ed'.repeat(5);
 
 const FIELDS = {
   context: 'The operator page lists what Ada did.',
@@ -276,6 +279,154 @@ test('at Check-ins Ada puts back an idle claim, starts a complete agent draft, s
   expect((await q(`SELECT 1 FROM devops_requests WHERE org_id=$1`, [orgId])).length).toBe(1);
 });
 
+test('a red CI on the working branch: Ada files one fix card naming the failing commit, none on the next pass, no owner question', async () => {
+  /**
+   * A deploy held by CI that failed on the working branch, and its open failing streak. OPL has no deploy recipe, so the
+   * delivery pass (the dispatcher's own timer) re-requests the hold, is refused and cancels it, which ends the streak. When
+   * that happens before the operator pass, CI is no longer red and nothing is due: the seed is made again (at most 3 times).
+   */
+  const seedRedCi = async () => {
+    const now = await advance(0);
+    // the clock call also starts a delivery pass in the background: let it finish before the hold exists
+    await new Promise((r) => setTimeout(r, 2_000));
+    const run = (
+      await q<{ id: string }>(
+        `INSERT INTO deploy_runs (id, org_id, project_id, recipe_id, env, target_name, hash, commit, trigger, requested_by,
+                                status, ci, ci_state, created_at, updated_at)
+       VALUES (gen_random_uuid(),$1,$2,gen_random_uuid(),'local','local','e2e-hash',$3,'request','{"kind":"system"}'::jsonb,
+               'waiting_ci',$4::jsonb,'failing',$5,$5) RETURNING id`,
+        [
+          orgId,
+          projectId,
+          CI_SHA,
+          JSON.stringify({
+            repos: [
+              { repoId, repoName: 'opl', commit: CI_SHA, state: 'refused', reason: 'job "test" failed' },
+            ],
+          }),
+          now,
+        ],
+      )
+    )[0]!.id;
+    const streakId = (
+      await q<{ streak_id: string }>(
+        `INSERT INTO ci_streaks (streak_id, project_id, env, opened_at) VALUES (gen_random_uuid(),$1,'local',$2) RETURNING streak_id`,
+        [projectId, now],
+      )
+    )[0]!.streak_id;
+    return { run, streakId };
+  };
+  const fixesOf = (streakId: string) =>
+    q<{ card_id: string }>('SELECT card_id FROM ci_fix_cards WHERE streak_id=$1', [streakId]);
+
+  let streak = '';
+  for (let attempt = 1; ; attempt++) {
+    const s = await seedRedCi();
+    await pass();
+    streak = s.streakId;
+    if ((await fixesOf(streak)).length) break;
+    const held = (await q<{ status: string }>('SELECT status FROM deploy_runs WHERE id=$1', [s.run]))[0]
+      ?.status;
+    // the hold was still there for the pass, yet no fix card: that is the failure under test
+    expect(held, 'CI was still red at the pass, so Ada files the fix card').not.toBe('waiting_ci');
+    expect(attempt, 'the seeded CI hold kept being re-requested before the operator pass').toBeLessThan(3);
+  }
+  const fixRow = () => fixesOf(streak);
+  const fixes = await fixRow();
+  expect(fixes, 'one fix card for the failing streak').toHaveLength(1);
+  const card = (
+    await q<{ ref: string; title: string; fields: unknown }>(
+      'SELECT ref, title, fields FROM cards WHERE id=$1',
+      [fixes[0]!.card_id],
+    )
+  )[0]!;
+  seeded.ciFix = card.ref;
+  expect(JSON.stringify(card.fields), 'the fix card names the failing commit').toContain(CI_SHA.slice(0, 7));
+  const ciRows = (await logRows(`ci:${projectId}:local:${streak}`)).map((r) => r.outcome);
+  expect(ciRows).toEqual(['acted']);
+
+  // the next passes file nothing more, and the owner was asked nothing
+  await pass();
+  await pass();
+  expect(await fixRow()).toHaveLength(1);
+  expect(
+    (
+      await q(`SELECT 1 FROM cards c JOIN projects p ON p.id=c.project_id WHERE p.id=$1 AND c.title=$2`, [
+        projectId,
+        card.title,
+      ])
+    ).length,
+  ).toBe(1);
+  expect(
+    (
+      await q(`SELECT 1 FROM ceo_actions WHERE org_id=$1 AND idem_key LIKE $2`, [
+        orgId,
+        `operator:ci:${projectId}:local:${streak}`,
+      ])
+    ).length,
+  ).toBe(1);
+  expect(await openOwnerQuestions()).toEqual([]);
+});
+
+test('an environment problem the owner keeps ("Ask me") is left for the owner on the Desk, not acted on', async () => {
+  const cur = (await (await api.get('/api/ceo/policy')).json()).policy;
+  const put = await api.put('/api/ceo/policy', {
+    data: {
+      policy: {
+        ...cur,
+        involvement: {
+          level: 'check_ins',
+          kinds: { environment_problem: 'owner' },
+          handSet: ['environment_problem'],
+        },
+      },
+      confirmDelegation: true,
+      confirmInvolvement: true,
+    },
+    headers: hdr,
+  });
+  expect(put.status(), await put.text()).toBe(200);
+  const now = await advance(0);
+  seeded.kept = (
+    await q<{ id: string }>(
+      `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, title, blocking, options, subject_key, data, created_at, updated_at)
+       VALUES (gen_random_uuid(),$1,$2,'question','environment_problem','The OPL cache volume is full',true,$3::jsonb,
+               'environment_problem:opl-cache',$4::jsonb,$5,$5) RETURNING id`,
+      [
+        orgId,
+        projectId,
+        JSON.stringify([
+          { id: 'env-fixed', label: 'It is fixed' },
+          { id: 'env-devops', label: 'Let DevOps fix it' },
+        ]),
+        JSON.stringify({ workstationId }),
+        now,
+      ],
+    )
+  )[0]!.id;
+  const requestsBefore = (await q(`SELECT 1 FROM devops_requests WHERE org_id=$1`, [orgId])).length;
+
+  await pass();
+  await pass();
+  expect((await logRows('env:environment_problem:opl-cache')).map((r) => r.outcome)).toEqual([
+    'left_for_owner',
+  ]);
+  // still the owner's open question, unanswered; no DevOps request, no Ada action, no second Desk item
+  expect(
+    (await q<{ status: string }>('SELECT status FROM desk_items WHERE id=$1', [seeded.kept]))[0]?.status,
+  ).toBe('open');
+  expect((await q(`SELECT 1 FROM devops_requests WHERE org_id=$1`, [orgId])).length).toBe(requestsBefore);
+  expect(
+    (
+      await q(
+        `SELECT 1 FROM ceo_actions WHERE org_id=$1 AND idem_key LIKE 'operator:env:environment_problem:opl-cache%'`,
+        [orgId],
+      )
+    ).length,
+  ).toBe(0);
+  expect((await openOwnerQuestions()).map((i) => i.id)).toEqual([seeded.kept]);
+});
+
 test('the daily report on the Desk has "What I did" with each action, its card or request and the reason', async () => {
   // the report time: a minute from now (owner's clock is UTC); keep clear of midnight so the local date does not turn
   let now = await advance(0);
@@ -314,11 +465,17 @@ test('the daily report on the Desk has "What I did" with each action, its card o
   }>;
   const dto = items.find((i) => i.id === report!.id);
   expect(dto?.ceoReport?.operator?.length ?? 0).toBeGreaterThanOrEqual(3);
-  for (const kind of ['stuck', 'draft_ready', 'environment'])
+  for (const kind of ['stuck', 'draft_ready', 'environment', 'ci_red'])
     expect(
       dto?.ceoReport?.operator?.some((e) => e.kind === kind && e.outcome === 'acted' && !!e.why),
       `${kind} is listed as done with its reason`,
     ).toBe(true);
+  expect(
+    dto?.ceoReport?.operator?.some(
+      (e) => e.kind === 'environment' && e.outcome === 'left_for_owner' && !!e.why,
+    ),
+    'the problem the owner kept is listed as left for them, with the reason',
+  ).toBe(true);
 
   // what the owner sees
   await page.goto('/desk');
@@ -340,7 +497,8 @@ test('a change of level applies on the next pass: Hands-on only reports, Check-i
   const [row] = await logRows(`stuck:${idle.id}:idle:%`);
   expect(row?.outcome).toBe('reported');
   expect((await cardRow(idle.id)).claim_id).not.toBeNull();
-  expect(await openOwnerQuestions()).toEqual([]);
+  // nothing new for the owner (the environment problem they kept for themselves is still theirs)
+  expect((await openOwnerQuestions()).filter((i) => i.id !== seeded.kept)).toEqual([]);
 
   await setLevel('check_ins');
   await pass();
@@ -359,9 +517,79 @@ test('the "What I did" entries in the report link to the cards Ada acted on', as
   await page.getByTestId(`desk-card-${report!.id}`).click();
   const pane = page.getByTestId(`desk-item-${report!.id}`);
   await expect(pane).toContainText('What I did');
-  // the card Ada put back and the draft she started are links to their card pages
-  for (const ref of [seeded.idle.ref, seeded.ready.ref])
-    await expect(pane.locator(`a[href$="/cards/${ref}"]`), `a link to ${ref} in the report`).toHaveCount(1, {
-      timeout: 5_000,
-    });
+  // the card Ada put back and the draft she started are links to their card pages (a card can have more than one entry,
+  // e.g. the started draft is later queued with nobody to take it, so the link is looked for in the entry of the action)
+  const entries = pane.getByTestId('ceo-report-operator-entry');
+  for (const [ref, did] of [
+    [seeded.idle.ref, `${seeded.idle.ref} is back in the queue`],
+    [seeded.ready.ref, `${seeded.ready.ref} is specified`],
+  ] as const)
+    await expect(
+      entries.filter({ hasText: did }).locator(`a[href$="/cards/${ref}"]`),
+      `a link to ${ref} in the report`,
+    ).toHaveCount(1, { timeout: 5_000 });
+});
+
+test('each "What I did" link opens its place: the fix card, the DevOps request thread, and the Desk item left for the owner', async () => {
+  const [report] = await q<{ id: string }>(
+    `SELECT id FROM desk_items WHERE org_id=$1 AND subkind='ceo_report' ORDER BY created_at DESC LIMIT 1`,
+    [orgId],
+  );
+  const [req] = await q<{ id: string; summary: string }>(
+    `SELECT id, summary FROM devops_requests WHERE org_id=$1 AND context->>'deskItemId'=$2`,
+    [orgId, seeded.env],
+  );
+  expect(req, 'the DevOps request Ada filed for the environment problem').toBeTruthy();
+  const open = async () => {
+    await page.goto('/desk');
+    await page.getByTestId(`desk-card-${report!.id}`).click();
+    const block = page.getByTestId(`desk-item-${report!.id}`).getByTestId('ceo-report-operator');
+    await expect(block).toBeVisible();
+    return block;
+  };
+
+  let block = await open();
+  await expect(block.getByRole('heading', { name: /^What I did \(\d+\)$/ })).toBeVisible();
+  // every entry has its reason
+  const entries = block.getByTestId('ceo-report-operator-entry');
+  const n = await entries.count();
+  expect(n).toBeGreaterThanOrEqual(5);
+  for (let i = 0; i < n; i++) await expect(entries.nth(i)).toContainText('Why:');
+
+  // the CI fix card Ada filed opens the card page
+  const fix = block.locator(`a[href$="/cards/${seeded.ciFix}"]`);
+  await expect(fix).toHaveCount(1);
+  await fix.click();
+  await expect(page).toHaveURL(new RegExp(`/cards/${seeded.ciFix}$`));
+  await expect(page.getByText(seeded.ciFix).first()).toBeVisible();
+
+  // the environment entry opens the DevOps request thread on the Workstations page
+  block = await open();
+  const devops = block.locator(`a[href="/workstations?devopsRequest=${req!.id}"]`);
+  await expect(devops).toHaveCount(1);
+  await devops.click();
+  await expect(page).toHaveURL(new RegExp(`/workstations\\?devopsRequest=${req!.id}$`));
+  const row = page.locator(`#devops-request-${req!.id}`);
+  // the link alone must show the request: the owner has never opened this workstation's details
+  await expect
+    .soft(row, 'the DevOps request link shows the request without opening the workstation by hand')
+    .toBeVisible({ timeout: 10_000 });
+  await page.screenshot({ path: test.info().outputPath('devops-request-link.png'), fullPage: true });
+  if (!(await row.isVisible()))
+    await page.getByRole('button', { name: 'Show details of Operator Box' }).click();
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('button', { expanded: true }).first()).toBeVisible();
+  await expect(row.getByTestId('devops-thread')).toBeVisible();
+
+  // the problem the owner kept carries the "Left for you" chip and opens its Desk item
+  block = await open();
+  const kept = entries.filter({ hasText: 'Left for you' });
+  await expect(kept).toHaveCount(1);
+  await expect(kept).toContainText('The OPL cache volume is full');
+  const desk = kept.locator(`a[href="/desk/${seeded.kept}"]`);
+  await expect(desk).toHaveCount(1);
+  await desk.click();
+  await expect(page).toHaveURL(new RegExp(`/desk/${seeded.kept}$`));
+  await expect(page.getByTestId(`desk-item-${seeded.kept}`)).toContainText('The OPL cache volume is full');
+  await page.screenshot({ path: test.info().outputPath('desk-item-left-for-owner.png'), fullPage: true });
 });
