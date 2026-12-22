@@ -3026,6 +3026,7 @@ export class Runner {
         ...(c.providers ? { providers: c.providers } : {}),
         ...(c.keys ? { keys: c.keys } : {}),
         ...(c.privateEndpoints ? { privateEndpoints: c.privateEndpoints } : {}),
+        ...(c.endpoints ? { endpoints: c.endpoints } : {}),
         ...(c.backends ? { backends: c.backends } : {}),
         ...(c.models ? { models: c.models } : {}),
         ...(c.authVia ? { authVia: c.authVia } : {}),
