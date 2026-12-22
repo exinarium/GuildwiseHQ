@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  isVerdictRole,
   LOCAL_VAULT_CAPABILITY,
   makeEnvelope,
   RUNNER_SUBPROTOCOL,
-  isVerdictRole,
   type RunnerToServer,
   type ServerToRunner,
   ServerToRunnerSchema,
@@ -211,7 +211,10 @@ export class FakeRunner {
     const reportId = randomUUID();
     const role = this.shiftRoles.get(shiftId);
     const bindHead =
-      report.kind === 'outcome' && role !== undefined && isVerdictRole(role) && !Object.hasOwn(extra, 'headSha');
+      report.kind === 'outcome' &&
+      role !== undefined &&
+      isVerdictRole(role) &&
+      !Object.hasOwn(extra, 'headSha');
     const head = bindHead ? { headSha: this.startedHeads.get(shiftId) ?? 'abc1234' } : {};
     const id = this.send('shift.report', { shiftId, reportId, report, ...head, ...extra });
     return { id, reportId };

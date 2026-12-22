@@ -84,10 +84,10 @@ describe('classic workflows: verdicts bound to the commit', () => {
     const NO_HEAD = { headSha: undefined };
     const verdictEvents = async (cardId: string) =>
       (
-        await q(
-          `SELECT type FROM events WHERE type = ANY($1) AND payload->>'cardId' = $2 ORDER BY seq`,
-          [['ReviewApproved', 'ChangesRequested', 'TestPassed', 'TestFailed'], cardId],
-        )
+        await q(`SELECT type FROM events WHERE type = ANY($1) AND payload->>'cardId' = $2 ORDER BY seq`, [
+          ['ReviewApproved', 'ChangesRequested', 'TestPassed', 'TestFailed'],
+          cardId,
+        ])
       ).map((e) => String(e.type));
 
     it('a review approval and a change request: refused, nothing stored, the card stays in Review', async () => {
@@ -101,7 +101,9 @@ describe('classic workflows: verdicts bound to the commit', () => {
       for (const report of [approve(), changes()]) {
         const { res } = await p.runAt('Rex', report, NO_HEAD, SHA1);
         expect(res).toMatchObject({ accepted: false, code: VERDICT_HEAD_MISSING });
-        expect(String(res.error)).toContain(`the review verdict for ${card.ref} arrived without the head commit`);
+        expect(String(res.error)).toContain(
+          `the review verdict for ${card.ref} arrived without the head commit`,
+        );
       }
       expect(await verdictEvents(card.id)).toEqual([]);
       expect(await cardRow(card.id)).toMatchObject({ stage: 'review', reviewed_sha: null });
@@ -116,7 +118,9 @@ describe('classic workflows: verdicts bound to the commit', () => {
       for (const report of [testPass(), testFail()]) {
         const { res } = await p.runAt('Tess', report, NO_HEAD, SHA1);
         expect(res).toMatchObject({ accepted: false, code: VERDICT_HEAD_MISSING });
-        expect(String(res.error)).toContain(`the test verdict for ${card.ref} arrived without the head commit`);
+        expect(String(res.error)).toContain(
+          `the test verdict for ${card.ref} arrived without the head commit`,
+        );
       }
       expect(await verdictEvents(card.id)).toEqual(['ReviewApproved']);
       expect(await cardRow(card.id)).toMatchObject({ stage: 'test', reviewed_sha: SHA1, tested_sha: null });

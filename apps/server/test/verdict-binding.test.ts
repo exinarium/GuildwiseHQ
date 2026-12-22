@@ -6,12 +6,7 @@ import {
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { approvalCarry } from '../src/commands/owner-approval-carry.ts';
-import {
-  verdictHeadMissing,
-  verdictHeadProblem,
-  verdictKindOf,
-  verdictSha,
-} from '../src/commands/shifts.ts';
+import { verdictHeadMissing, verdictHeadProblem, verdictKindOf, verdictSha } from '../src/commands/shifts.ts';
 import {
   landingCheck,
   reviewCarry,
@@ -154,7 +149,9 @@ describe('a verdict is for the head the reviewer read', () => {
   it('accepts a review verdict for the commit read; a missing head is not its comparison (verdictHeadMissing refuses it)', () => {
     expect(verdictHeadProblem(card(), { start_sha: A }, A)).toBeNull();
     expect(verdictHeadProblem(card(), { start_sha: A }, undefined)).toBeNull();
-    expect(verdictHeadMissing({ ref: 'GWP-1', ...card() }, 'review', undefined)).toContain(VERDICT_HEAD_MISSING);
+    expect(verdictHeadMissing({ ref: 'GWP-1', ...card() }, 'review', undefined)).toContain(
+      VERDICT_HEAD_MISSING,
+    );
   });
 
   it('refuses a test pass when the review is for another commit than the tests started at', () => {
@@ -193,14 +190,15 @@ describe('verdictKindOf: which reports are review or test verdicts', () => {
   });
 
   it('leaves builder, architect, docs, finalize and planning reports alone', () => {
-    for (const [stage, event] of [
+    const reports: [string, string][] = [
       ['build', 'StageCompleted'],
       ['investigate', 'StageCompleted'],
       ['docs', 'StageCompleted'],
       ['finalize', 'CardFinalized'],
       ['planning', 'StageCompleted'],
       ['spec', 'CardSpecified'],
-    ]) {
+    ];
+    for (const [stage, event] of reports) {
       expect(verdictKindOf(lean, stage, event)).toBeNull();
       expect(verdictKindOf(classic, stage, event)).toBeNull();
     }
@@ -227,7 +225,9 @@ describe('verdictHeadMissing: no head, no verdict', () => {
   it('refuses a review or test verdict without a head, naming the card, the verdict and the missing commit', () => {
     for (const reported of [undefined, '', 'not-a-sha']) {
       const review = verdictHeadMissing(card, 'review', reported);
-      expect(review).toMatch(/^verdict_head_missing: the review verdict for GWP-7 arrived without the head commit/);
+      expect(review).toMatch(
+        /^verdict_head_missing: the review verdict for GWP-7 arrived without the head commit/,
+      );
       expect(review).toContain('stays in review');
       expect(verdictHeadMissing({ ...card, stage: 'test' }, 'test', reported)).toMatch(
         /^verdict_head_missing: the test verdict for GWP-7 arrived without the head commit/,

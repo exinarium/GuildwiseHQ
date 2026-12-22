@@ -54,7 +54,10 @@ async function team() {
 /** The events of a card of the given types, in order. */
 const cardEvents = async (cardId: string, types = VERDICT_EVENTS) =>
   (
-    await q(`SELECT type FROM events WHERE type = ANY($1) AND payload->>'cardId' = $2 ORDER BY seq`, [types, cardId])
+    await q(`SELECT type FROM events WHERE type = ANY($1) AND payload->>'cardId' = $2 ORDER BY seq`, [
+      types,
+      cardId,
+    ])
   ).map((e) => String(e.type));
 
 /** A card planned, designed and handed off at SHA1: it waits in Pre-review. Planner and architect report no head. */
@@ -157,9 +160,10 @@ describe('lean: a desk-approved large merge checks the verdicts again', () => {
   async function waitingForMergeApproval() {
     const card = await cardInTest();
     await p.runAt('Tess', testPass(), {}, SHA1);
-    await q(`UPDATE cards SET status='waiting', finalize_state='awaiting_approval', finalize_action='merge' WHERE id=$1`, [
-      card.id,
-    ]);
+    await q(
+      `UPDATE cards SET status='waiting', finalize_state='awaiting_approval', finalize_action='merge' WHERE id=$1`,
+      [card.id],
+    );
     return card;
   }
   const approveOnDesk = (cardId: string) =>

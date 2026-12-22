@@ -388,7 +388,11 @@ export async function applyShiftReport(
   });
 
   // Every review or test verdict names the commit it is for: one without a head is refused (lean and classic).
-  const missingHead = verdictHeadMissing(card, verdictKindOf(wf.definition, card.stage, outcome.event), msg.headSha);
+  const missingHead = verdictHeadMissing(
+    card,
+    verdictKindOf(wf.definition, card.stage, outcome.event),
+    msg.headSha,
+  );
   if (missingHead) return { accepted: false, code: VERDICT_HEAD_MISSING, error: missingHead };
   // lean team: a review verdict is for the commit the build evidence is bound to; a verdict for another commit is refused.
   if (outcome.kind === 'success' && REVIEW_STAGES.has(card.stage) && card.build_evidence) {
@@ -1197,7 +1201,11 @@ export function verdictKindOf(
 }
 
 /** A review or test verdict must name the commit it is for: no head, no verdict (fail closed, never filled in here). */
-export function verdictHeadMissing(card: Row, kind: VerdictKind | null, reported: string | undefined): string | null {
+export function verdictHeadMissing(
+  card: Row,
+  kind: VerdictKind | null,
+  reported: string | undefined,
+): string | null {
   if (!kind || shaOrNull(reported)) return null;
   return `${VERDICT_HEAD_MISSING}: the ${kind} verdict for ${card.ref} arrived without the head commit it is for, so it is not recorded and ${card.ref} stays in ${card.stage}. Send the verdict again; the runner attaches the head of the card branch (if it keeps failing, update the runner on this workstation)`;
 }
