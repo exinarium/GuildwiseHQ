@@ -7,8 +7,7 @@ import { harnessWriteScope, pathLimitedEnforcement } from '../src/sandbox/path-l
 import { dirOfGlob, writeScopeFor } from '../src/sandbox/write-scope.ts';
 import { homeTemp } from './bin-home.ts';
 
-const git = (cwd: string, ...args: string[]) =>
-  spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
 
 /** A small repository: tracked docs, Markdown files at several depths, code, an ignored folder. */
 function repo(): string {
@@ -140,7 +139,12 @@ describe('pathLimitedEnforcement: the whole table', () => {
       harnessWriteScope({ ...base, pathLimited: false, probe: () => ({ ok: false, reason: 'no bwrap' }) }),
     ).toBeNull();
     expect(() =>
-      harnessWriteScope({ ...base, pathLimited: true, globs: ['**/*.md'], probe: () => ({ ok: true, reason: '' }) }),
+      harnessWriteScope({
+        ...base,
+        pathLimited: true,
+        globs: ['**/*.md'],
+        probe: () => ({ ok: true, reason: '' }),
+      }),
     ).not.toThrow();
   });
 });
@@ -216,7 +220,14 @@ describe('harness sandbox with a write scope', () => {
     expect(readFileSync(join(wt, 'README.md'), 'utf8')).toBe('changed\n');
     expect(readFileSync(join(wt, 'apps/x/NOTES.md'), 'utf8')).toBe('changed\n');
     // outside: nothing created or changed
-    for (const p of ['src/new.ts', 'apps/x/NEW.md', 'src/evil.ts', 'src/hard.ts', 'src/moved.md', '.git/hooks/pre-commit'])
+    for (const p of [
+      'src/new.ts',
+      'apps/x/NEW.md',
+      'src/evil.ts',
+      'src/hard.ts',
+      'src/moved.md',
+      '.git/hooks/pre-commit',
+    ])
       expect(existsSync(join(wt, p)), p).toBe(false);
     expect(readFileSync(join(wt, 'package.json'), 'utf8')).toBe('{}');
     expect(existsSync(join(elsewhere, 'x'))).toBe(false);

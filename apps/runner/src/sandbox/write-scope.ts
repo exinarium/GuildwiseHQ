@@ -39,7 +39,8 @@ export function dirOfGlob(glob: string): string | null {
 const within = (parent: string, child: string): boolean =>
   child === parent || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
 
-const isGitPath = (rel: string): boolean => rel === '.git' || rel.startsWith('.git/') || rel.includes('/.git/') || rel.endsWith('/.git');
+const isGitPath = (rel: string): boolean =>
+  rel === '.git' || rel.startsWith('.git/') || rel.includes('/.git/') || rel.endsWith('/.git');
 
 function gitList(cwd: string, args: string[]): string[] {
   try {
@@ -66,7 +67,11 @@ export function writeScopeFor(
   }
   const protectedSet = new Set(protectedGitPaths(cwd).map((p) => resolve(p)));
   const allowedRel = (rel: string): boolean =>
-    !!rel && !rel.startsWith('..') && !rel.startsWith('/') && !isGitPath(rel) && !protectedSet.has(resolve(cwd, rel));
+    !!rel &&
+    !rel.startsWith('..') &&
+    !rel.startsWith('/') &&
+    !isGitPath(rel) &&
+    !protectedSet.has(resolve(cwd, rel));
 
   // folders: every existing component must be a real folder inside the worktree (no symlink); then create the rest
   const dirs: string[] = [];
@@ -127,7 +132,8 @@ export function writeScopeFor(
     for (const rel of gitList(cwd, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']))
       if (match(rel)) addFile(rel);
   }
-  for (const rel of o.conflicted ?? gitList(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])) addFile(rel);
+  for (const rel of o.conflicted ?? gitList(cwd, ['diff', '--name-only', '--diff-filter=U', '-z']))
+    addFile(rel);
 
   if (files.size > maxFiles)
     return { ok: false, reason: `the write scope names more than ${maxFiles} files` };

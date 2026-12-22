@@ -1460,7 +1460,9 @@ export class CodexAdapter implements RuntimeAdapter {
     // not proven to keep writes inside the allowed paths, so it is refused here before any profile is built.
     const pathLimited = edit && isPathLimitedEdit(input.agent);
     const probed =
-      pathLimited && this.sandboxKind() === 'harness' ? await this.probeSandbox() : { ok: false, reason: 'not probed' };
+      pathLimited && this.sandboxKind() === 'harness'
+        ? await this.probeSandbox()
+        : { ok: false, reason: 'not probed' };
     const writeScope = harnessWriteScope({
       pathLimited,
       runtime: 'codex',

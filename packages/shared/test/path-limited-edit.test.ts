@@ -29,9 +29,14 @@ describe('path-limited edit on every runtime', () => {
     expect(isPathLimitedEdit(custom)).toBe(true);
     expect(isPathLimitedEdit({ roleKey: 'builder', permissions: perms() })).toBe(false);
     expect(
-      isPathLimitedEdit({ roleKey: 'reviewer', permissions: perms({ allowedTools: ['read'], writableGlobs: ['docs/**'] }) }),
+      isPathLimitedEdit({
+        roleKey: 'reviewer',
+        permissions: perms({ allowedTools: ['read'], writableGlobs: ['docs/**'] }),
+      }),
     ).toBe(false);
-    expect(isPathLimitedEdit({ roleKey: 'tester', permissions: perms({ writableGlobs: ['e2e/**'] }) })).toBe(false);
+    expect(isPathLimitedEdit({ roleKey: 'tester', permissions: perms({ writableGlobs: ['e2e/**'] }) })).toBe(
+      false,
+    );
     expect(
       isPathLimitedEdit({ roleKey: 'x', permissions: perms({ writableGlobs: ['e2e/**'], browser: true }) }),
     ).toBe(false);
@@ -68,18 +73,29 @@ describe('path-limited edit on every runtime', () => {
       expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(/guard/);
       expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
       expect(
-        runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ writableGlobs: ['e2e/**'], browser: true }) }),
+        runtimeRoleProblem(runtime, {
+          roleKey: 'tester',
+          permissions: perms({ writableGlobs: ['e2e/**'], browser: true }),
+        }),
       ).toMatch(/browsers/);
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
     }
     // a tester without a browser keeps the old write-scope rule (only Codex outside the harness differs nowhere else)
     expect(
-      runtimeRoleProblem(GEMINI_RUNTIME, { roleKey: 'tester', permissions: perms({ writableGlobs: ['e2e/**'] }) }),
+      runtimeRoleProblem(GEMINI_RUNTIME, {
+        roleKey: 'tester',
+        permissions: perms({ writableGlobs: ['e2e/**'] }),
+      }),
     ).toBeNull();
   });
 
   it('Claude Code backends accept the architect and the writer (a gateway with a local model included)', () => {
-    for (const model of ['gateway:qwen3-coder', 'gateway:llama3.3:70b', 'bedrock:claude-x', 'vertex:claude-x']) {
+    for (const model of [
+      'gateway:qwen3-coder',
+      'gateway:llama3.3:70b',
+      'bedrock:claude-x',
+      'vertex:claude-x',
+    ]) {
       expect(claudeBackendRoleProblem(model, architect)).toBeNull();
       expect(claudeBackendRoleProblem(model, writer)).toBeNull();
     }

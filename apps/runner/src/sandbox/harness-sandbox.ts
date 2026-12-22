@@ -220,7 +220,8 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
   const scope = i.writeScope;
   bind(i.cwd, !i.readOnlyCwd && !scope);
   // path-limited edit: only the allowed folders and files are writable (longer paths, so bound after the working folder)
-  if (scope) for (const p of [...scope.dirs, ...scope.files]) if (inside(i.cwd, p) && p !== i.cwd) bind(p, true);
+  if (scope)
+    for (const p of [...scope.dirs, ...scope.files]) if (inside(i.cwd, p) && p !== i.cwd) bind(p, true);
   for (const p of [i.home, i.tmp]) bind(p, true);
   // the scratch folder is writable unless it IS the (read-only) working folder
   if (!(i.readOnlyCwd && (inside(i.scratch, i.cwd) || inside(i.cwd, i.scratch)))) bind(i.scratch, true);

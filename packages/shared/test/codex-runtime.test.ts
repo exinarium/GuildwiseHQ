@@ -122,7 +122,10 @@ describe('which roles may run on codex', () => {
       /^path-limited edit cannot be enforced on this workstation: /,
     );
     expect(
-      codexRoleProblem({ roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) }, { harness: true }),
+      codexRoleProblem(
+        { roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) },
+        { harness: true },
+      ),
     ).toBeNull();
     // a read-only role with a glob list writes nothing, so the list does not matter
     expect(
