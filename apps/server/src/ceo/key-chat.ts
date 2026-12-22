@@ -212,35 +212,107 @@ export interface KeyBriefMessage {
   at: string;
 }
 
-/** The key's messages Ada has not answered yet: after her newest message in the thread, oldest first, at most 20. */
+const toBriefMessage = (m: Row): KeyBriefMessage => {
+  const d = (m.data ?? {}) as { intent?: string; subject?: { cardId?: string; projectId?: string } };
+  return {
+    id: m.id as string,
+    text: String(m.body).slice(0, BRIEF_TEXT_MAX),
+    intent: d.intent === 'act' ? 'act' : 'chat',
+    ...(d.subject ? { subject: d.subject } : {}),
+    at: new Date(m.created_at).toISOString(),
+  };
+};
+
+/**
+ * The key's messages Ada has not answered yet: those no reply of hers names in `replyTo`, oldest first, at most 20.
+ * (Not "older than her newest reply": a message posted while a batch runs is not answered by that batch.)
+ */
 export async function unansweredKeyMessages(db: Queryable, threadId: string): Promise<KeyBriefMessage[]> {
   const list = await rows(
     db,
     `SELECT m.id, m.body, m.data, m.created_at FROM thread_messages m
       WHERE m.thread_id=$1 AND m.author_kind='user'
-        AND m.created_at > COALESCE((SELECT max(a.created_at) FROM thread_messages a
-                                      WHERE a.thread_id=$1 AND a.author_kind='agent'), '-infinity')
+        AND NOT EXISTS (SELECT 1 FROM thread_messages a
+                         WHERE a.thread_id=$1 AND a.author_kind='agent' AND a.data->'replyTo' ? m.id::text)
       ORDER BY m.created_at, m.id LIMIT ${BRIEF_MESSAGES}`,
     [threadId],
   );
-  return list.map((m) => {
-    const d = (m.data ?? {}) as { intent?: string; subject?: { cardId?: string; projectId?: string } };
-    return {
-      id: m.id as string,
-      text: String(m.body).slice(0, BRIEF_TEXT_MAX),
-      intent: d.intent === 'act' ? 'act' : 'chat',
-      ...(d.subject ? { subject: d.subject } : {}),
-      at: new Date(m.created_at).toISOString(),
-    };
-  });
+  return list.map(toBriefMessage);
 }
 
-/** True when every unanswered key message of an operator batch is `intent: chat` (Ada may answer, not act). */
-export async function keyBatchChatOnly(db: Queryable, batchId: string): Promise<boolean> {
+/**
+ * Fixes the messages an operator batch answers, when its wakes are taken: the key's unanswered messages at that moment.
+ * Stored on the batch's wakes (`detail.messageIds`), so the brief, the chat-only check and the reply all use the same
+ * list, and a message posted while the batch runs waits for the next batch. No-op for any other batch.
+ */
+export async function snapshotKeyBatch(db: Queryable, batchId: string): Promise<void> {
   const b = await operatorBatchThread(db, batchId);
+  if (!b) return;
+  const ids = (await unansweredKeyMessages(db, b.threadId)).map((m) => m.id);
+  await exec(
+    db,
+    `UPDATE ceo_wakes SET detail = detail || jsonb_build_object('messageIds', $2::jsonb) WHERE batch_id=$1`,
+    [batchId, JSON.stringify(ids)],
+  );
+}
+
+/** The messages an operator batch answers (its snapshot, see `snapshotKeyBatch`), oldest first. Null for other batches. */
+export async function keyBatchMessages(
+  db: Queryable,
+  batchId: string,
+): Promise<{ keyId: string; threadId: string; messages: KeyBriefMessage[] } | null> {
+  const b = await operatorBatchThread(db, batchId);
+  if (!b) return null;
+  const snap = await rows(db, `SELECT detail->'messageIds' AS ids FROM ceo_wakes WHERE batch_id=$1`, [
+    batchId,
+  ]);
+  const ids = [
+    ...new Set(snap.flatMap((s) => (Array.isArray(s.ids) ? (s.ids as unknown[]).map(String) : []))),
+  ];
+  const list = ids.length
+    ? await rows(
+        db,
+        `SELECT id, body, data, created_at FROM thread_messages
+          WHERE thread_id=$1 AND author_kind='user' AND id::text = ANY($2::text[]) ORDER BY created_at, id`,
+        [b.threadId, ids],
+      )
+    : [];
+  return { ...b, messages: list.map(toBriefMessage) };
+}
+
+/** True when every key message an operator batch answers is `intent: chat` (Ada may answer, not act). */
+export async function keyBatchChatOnly(db: Queryable, batchId: string): Promise<boolean> {
+  const b = await keyBatchMessages(db, batchId);
   if (!b) return false;
-  const msgs = await unansweredKeyMessages(db, b.threadId);
-  return msgs.every((m) => m.intent === 'chat');
+  return b.messages.every((m) => m.intent === 'chat');
+}
+
+/**
+ * After Ada's reply: a key message she did not answer (posted while her batch ran) gets a wake, unless one is pending.
+ * Closes the gap where the message's own wake was folded into the wake that batch had already taken.
+ */
+export async function rewakeUnanswered(
+  db: Queryable,
+  orgId: string,
+  b: { keyId: string; threadId: string },
+  now: Date,
+): Promise<void> {
+  if ((await unansweredKeyMessages(db, b.threadId)).length === 0) return;
+  const key = await one(db, 'SELECT name FROM org_api_keys WHERE id=$1', [b.keyId]);
+  await enqueueWake(
+    db,
+    orgId,
+    {
+      reason: OPERATOR_MESSAGE_REASON,
+      urgency: 'urgent',
+      subjectKind: 'api_key',
+      subjectId: b.keyId,
+      subjectLabel: `Message from API key "${key?.name ?? ''}"`,
+      detail: { keyId: b.keyId, threadId: b.threadId },
+      untrusted: true,
+    },
+    now,
+  );
 }
 
 /** The public form of a thread message. Never the stored `data` as such (it holds ids of keys and batches). */

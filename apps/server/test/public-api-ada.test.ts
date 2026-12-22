@@ -243,6 +243,14 @@ describe('Ada works a key message as an untrusted wake', () => {
   });
 
   it('act intent: an action that needs the owner becomes a Desk recommendation, and no order turn starts', async () => {
+    // A hire with valid evidence is decided from the owner's own wake (agent.hire is "decide" by default); from a
+    // key it must reach the Desk as a recommendation.
+    const signalId = randomUUID();
+    await q(
+      `INSERT INTO ba_signals (id, org_id, project_id, kind, fingerprint, urgency, subject, count, status, first_seen_at, last_seen_at)
+       VALUES ($1,$2,$3,'unclaimed',$4,'normal','{"title":"Review queue is long"}',3,'open',now(),now())`,
+      [signalId, w.owner.id, w.projectId, `fp-${signalId}`],
+    );
     const { secret } = await mintOrgKey(w, ['ada:chat']);
     await post(secret, { text: 'Hire a reviewer', intent: 'act' });
     const start = await startCeoShift(w, r, r.received.length);
@@ -250,15 +258,95 @@ describe('Ada works a key message as an untrusted wake', () => {
       r,
       start.shiftId,
       'hire',
-      { role: 'reviewer', seniority: 'senior', workstation: 'Desk', projects: 'TOY' },
-      { evidence: [] },
+      { role: 'reviewer', seniority: 'senior', workstation: 'Desk', projects: 'TOY', name: 'Kip' },
+      { evidence: [`signal:${signalId}`] },
     );
-    if (hire.ok) expect(hire.result.status).not.toBe('executed');
-    expect(await count(`agents WHERE role_key='reviewer' AND status='active'`)).toBe(0);
+    expect(hire.ok, JSON.stringify(hire)).toBe(true);
+    expect(hire.result.status).toBe('recommended');
+    const rec = (await q(`SELECT * FROM ceo_actions WHERE id=$1`, [hire.result.actionId]))[0]!;
+    expect(rec).toMatchObject({ mode: 'recommended', class: 'agent.hire', cause: 'untrusted' });
+    expect(
+      await count(`desk_items WHERE id=$1 AND subkind='ceo_recommendation' AND status='open'`, [
+        rec.desk_item_id,
+      ]),
+    ).toBe(1);
+    expect(await count(`agents WHERE name='Kip'`)).toBe(0);
     const order = await ceo(r, start.shiftId, { op: 'order', sub: 'invoke', entryId: randomUUID() });
     expect(order.ok).toBe(false);
     expect(order.error).toContain('cannot start an order turn');
     await finish(start.shiftId, 'Recommended a reviewer hire to the owner.');
+    await q(`DELETE FROM ba_signals WHERE id=$1`, [signalId]);
+  });
+
+  it('a reserved key the owner delegated to Ada is still only a recommendation from a key message', async () => {
+    const owner = (method: string, url: string, body?: unknown) =>
+      w.t.req(method, url, { cookie: w.owner.cookie, body });
+    const before = ((await owner('GET', '/api/ceo/policy')).body as any).policy;
+    const pol = structuredClone(before);
+    pol.classes['card.cancel'].mode = 'decide';
+    pol.delegated = [...new Set([...(pol.delegated ?? []), 'mass_cancel'])];
+    expect((await owner('PUT', '/api/ceo/policy', { policy: pol, confirmDelegation: true })).status).toBe(
+      200,
+    );
+    // Three cancels Ada decided in the last hour: a fourth is "mass cancel", which the owner delegated to her.
+    const done = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of done)
+      await q(
+        `INSERT INTO ceo_actions (id, org_id, class, action, mode, status, confidence, idem_key, created_at, event_seq)
+         VALUES ($1,$2,'card.cancel','cancel-card','decided','done',0.9,$3,now(),1)`,
+        [id, w.owner.id, `k-${id}`],
+      );
+    try {
+      const card = await w.card({ title: 'Cancel me from a key' });
+      const { secret } = await mintOrgKey(w, ['ada:chat']);
+      await post(secret, { text: `Cancel ${card.ref}`, intent: 'act' });
+      const start = await startCeoShift(w, r, r.received.length);
+      const res = await act(r, start.shiftId, 'cancel-card', { card: card.ref, note: 'asked by the key' });
+      expect(res.ok, JSON.stringify(res)).toBe(true);
+      expect(res.result.status).toBe('recommended');
+      expect((await q(`SELECT cause FROM ceo_actions WHERE id=$1`, [res.result.actionId]))[0]!.cause).toBe(
+        'reserved',
+      );
+      expect((await q(`SELECT status FROM cards WHERE id=$1`, [card.id]))[0]!.status).not.toBe('cancelled');
+      await finish(start.shiftId, 'Recommended the cancel to the owner.');
+    } finally {
+      await q(`DELETE FROM ceo_actions WHERE id = ANY($1::uuid[])`, [done]);
+      await owner('PUT', '/api/ceo/policy', { policy: before, confirmDelegation: true });
+    }
+  });
+
+  it('a message posted while its batch runs is not claimed by that reply, and the next batch answers it', async () => {
+    const { secret } = await mintOrgKey(w, ['ada:chat']);
+    const m1 = (await post(secret, { text: 'First question', intent: 'chat' })).json();
+    const first = await startCeoShift(w, r, r.received.length);
+    expect(first.ceo.brief).toContain('First question');
+    const m2 = (await post(secret, { text: 'Second question, please act', intent: 'act' })).json();
+    // The act message that arrived mid-batch does not make this chat-only batch writable.
+    const hire = await act(r, first.shiftId, 'hire', { role: 'builder', seniority: 'junior' });
+    expect(hire.ok).toBe(false);
+    expect(hire.error).toContain('chat message from an API key');
+    await finish(first.shiftId, 'Answer to the first.');
+    const replies = await q(
+      `SELECT data FROM thread_messages WHERE thread_id=$1 AND author_kind='agent' ORDER BY created_at`,
+      [m1.threadId],
+    );
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.data.replyTo).toEqual([m1.messageId]);
+    expect(await count(`ceo_wakes WHERE reason='operator_message' AND status='pending'`)).toBe(1);
+
+    const second = await startCeoShift(w, r, r.received.length);
+    expect(second.ceo.brief).toContain('Second question, please act');
+    expect(second.ceo.brief).not.toContain('First question');
+    await finish(second.shiftId, 'Answer to the second.');
+    const page = (await read(secret)).json();
+    expect(page.data.map((m: any) => m.text)).toEqual([
+      'First question',
+      'Second question, please act',
+      'Answer to the first.',
+      'Answer to the second.',
+    ]);
+    expect(page.data[2].replyTo).toEqual([m1.messageId]);
+    expect(page.data[3].replyTo).toEqual([m2.messageId]);
   });
 
   it('runs a key message in its own batch, apart from other wakes', async () => {

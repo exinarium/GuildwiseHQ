@@ -22,7 +22,7 @@ import { buildCeoBrief } from './brief.ts';
 import { carrierProject } from './carrier.ts';
 import { buildFloorDigest } from './digest.ts';
 import { ceoGate } from './gate.ts';
-import { OPERATOR_MESSAGE_REASON } from './key-chat.ts';
+import { OPERATOR_MESSAGE_REASON, snapshotKeyBatch } from './key-chat.ts';
 import { closeEpisodeNotice, closeSupersededNotices } from './notice-supersede.ts';
 import { notifyOwner } from './notify.ts';
 import { checkOrgBudget } from './orgbudget.ts';
@@ -428,6 +428,8 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
         [pending.map((w) => w.id), batchId, now],
       );
       if (taken.length === 0) return false;
+      // An operator batch answers the key messages unanswered now; later ones wait for the next batch.
+      await snapshotKeyBatch(tx, batchId);
       await exec(
         tx,
         `INSERT INTO ceo_batches (id, org_id, agent_id, shift_id, purpose, local_date, status, attempts, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,'running',$7,$8,$8)`,

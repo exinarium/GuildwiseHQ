@@ -17,7 +17,7 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { trainingScores } from './commands.ts';
 import { buildFloorDigest } from './digest.ts';
-import { OPERATOR_MESSAGE_REASON, unansweredKeyMessages } from './key-chat.ts';
+import { keyBatchMessages, OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { relevantMemories } from './memory.ts';
 import { closeSupersededNotices } from './notice-supersede.ts';
 import { ordersBriefSection } from './orders.ts';
@@ -202,16 +202,16 @@ export function scheduledBriefsSection(wakes: Row[]): string | null {
 export async function keyMessagesSection(ctx: Ctx, wakes: Row[]): Promise<string | null> {
   const list = wakes.filter((w) => w.reason === OPERATOR_MESSAGE_REASON);
   if (list.length === 0 || list.length !== wakes.length) return null;
-  const keyId = String(list[0]?.subject_id ?? '');
-  const threadId = list
-    .map((w) => (w.detail as { threadId?: string } | null)?.threadId)
-    .find((t): t is string => Boolean(t));
-  const key = await one(ctx.pool, 'SELECT name, project_ids FROM org_api_keys WHERE id=$1', [keyId]);
-  if (!key || !threadId) return null;
+  // The batch's own snapshot of the messages it answers (taken with its wakes), never "unanswered now".
+  const taken = await one(ctx.pool, 'SELECT batch_id FROM ceo_wakes WHERE id=$1', [list[0]?.id]);
+  const batch = taken?.batch_id ? await keyBatchMessages(ctx.pool, String(taken.batch_id)) : null;
+  if (!batch) return null;
+  const key = await one(ctx.pool, 'SELECT name, project_ids FROM org_api_keys WHERE id=$1', [batch.keyId]);
+  if (!key) return null;
   const projects = await rows(ctx.pool, 'SELECT key FROM projects WHERE id = ANY($1::uuid[]) ORDER BY key', [
     key.project_ids ?? [],
   ]);
-  const msgs = await unansweredKeyMessages(ctx.pool, threadId);
+  const msgs = batch.messages;
   const name = String(key.name).replace(/\s+/g, ' ').slice(0, 80);
   const text = msgs
     .map(

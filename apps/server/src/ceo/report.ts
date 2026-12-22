@@ -27,7 +27,7 @@ import { ensureCeoThread } from './chat.ts';
 import { decidedForYou } from './decided-for-you.ts';
 import { buildFloorDigest } from './digest.ts';
 import { listOpenRepeats } from './jobs.ts';
-import { operatorBatchThread, unansweredKeyMessages } from './key-chat.ts';
+import { keyBatchMessages, rewakeUnanswered } from './key-chat.ts';
 import { listOrderTurns } from './order-turns.ts';
 import { reportingOf } from './prefs.ts';
 import { detectRepeats } from './signals.ts';
@@ -310,9 +310,10 @@ async function sendReportMail(
 
 /** The `done` summary of an operator batch is Ada's reply in the key's chat (API-1 D6). Other batches post nothing. */
 async function postKeyReply(ctx: Ctx, tx: Tx, batch: Row, agentId: string, summary: string): Promise<void> {
-  const b = await operatorBatchThread(tx, batch.id);
+  const b = await keyBatchMessages(tx, batch.id);
   if (!b) return;
-  const asked = await unansweredKeyMessages(tx, b.threadId);
+  // Only the messages this batch was given (its snapshot): one posted while it ran is answered by the next batch.
+  const asked = b.messages;
   await ctx.store.append(
     [
       {
@@ -335,6 +336,7 @@ async function postKeyReply(ctx: Ctx, tx: Tx, batch: Row, agentId: string, summa
     ],
     { tx },
   );
+  await rewakeUnanswered(tx, batch.org_id as string, b, ctx.clock.now());
 }
 
 /** Terminal and non-terminal reports of a `ceo` shift (`aom ceo done|report`, `aom comment`). */

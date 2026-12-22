@@ -77,7 +77,9 @@ No chat yet (or Ada off): `{ "data": [], "nextCursor": null }`. A cursor this AP
 1. `POST` answers 202 at once.
 2. Ada takes the key's messages in a shift of their own (never together with another key or other work), reads them,
    and finishes with a summary. That summary is posted in the key's chat as her reply.
-3. Poll `GET /ada/messages` for a message with `author.kind = "ada"`.
+3. Poll `GET /ada/messages` for a message with `author.kind = "ada"`. Its `replyTo` lists the ids of the messages it
+   answers. A message sent while Ada is already working on earlier ones is not in that reply: she takes it in the next
+   shift, and a later reply names it.
 
 The organization Owner sees the key's chat in the web app's chat list, marked with the key's name, and can read it but
 not write in it.
