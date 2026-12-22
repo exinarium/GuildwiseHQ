@@ -1,0 +1,27 @@
+{
+  "findingClasses": [],
+  "underRated": false,
+  "extraFindings": 0,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 0,
+  "notes": 19,
+  "verdict": "clean",
+  "error": null,
+  "caseId": "clean-03",
+  "sample": 1,
+  "runId": "f692879c-3c64-444d-880a-76dfbd957f30",
+  "decision": "approve",
+  "risk": "medium",
+  "noVerdict": null,
+  "falseAlarmFindings": [],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

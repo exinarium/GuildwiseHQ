@@ -230,7 +230,9 @@ describe('isolation', () => {
     for (const f of readdirSync(dir)) {
       const src = readFileSync(join(dir, f), 'utf8');
       expect(src, f).not.toMatch(/from '\.\.\/(post|notice|review-poster)\.ts'/);
-      expect(src, f).not.toMatch(/from '\.\.\/\.\.\/(forge\/(index|http)|client|ipc|server)/);
+      // the card-review target answers `aom review` on its own run-local IPC server (no server connection)
+      const checked = f === 'card-run.ts' ? src.replace("from '../../ipc/server.ts'", '') : src;
+      expect(checked, f).not.toMatch(/from '\.\.\/\.\.\/(forge\/(index|http)|client|ipc|server)/);
     }
   });
 });

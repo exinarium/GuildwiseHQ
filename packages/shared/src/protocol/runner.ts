@@ -125,6 +125,7 @@ import {
   ProviderKeySetPayloadSchema,
   ReportedProviderSchema,
 } from '../models/direct.ts';
+import { ReportedEndpointSchema } from '../models/local-endpoints.ts';
 import { PrivateEndpointsSetSchema } from '../models/private-endpoints.ts';
 import { BaTaskShiftSchema, BranchCheckMergedPayloadSchema } from '../phases/index.ts';
 import { PreflightReportSchema } from '../preflight/index.ts';
@@ -301,6 +302,12 @@ export const RuntimeInfoSchema = z.object({
    * Absent from older runners.
    */
   privateEndpoints: z.array(z.string().max(120)).max(20).optional(),
+  /**
+   * Direct-model runtime: the LOCAL model endpoints (this machine or a private network) the stored gateway and OpenAI-compatible
+   * credentials point at, with what uses each and the context window the server reports. Cloud endpoints are never listed. Absent
+   * from older runners.
+   */
+  endpoints: z.array(ReportedEndpointSchema).max(20).optional(),
   /** Claude Code: the backends (Bedrock, Vertex, a gateway) that have a credential on this workstation, with their models. */
   backends: z.array(ReportedBackendSchema).max(5).optional(),
   /** Gemini CLI and opencode: the models this workstation offers (the Gemini built-ins plus the owner's extras; opencode's own list). */

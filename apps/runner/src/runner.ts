@@ -584,6 +584,8 @@ export interface RunnerOptions {
   probeTarget?: (url: string) => Promise<string | null>;
   /** Test hook: how a new card worktree is prepared (default: `prepareWorktree`, submodules and dependencies). */
   prepareWorktree?: SupervisorDeps['prepareWorktree'];
+  /** Test hook: how the worktree is built for E2E before a Test shift. */
+  ensureWorktreeBuild?: SupervisorDeps['ensureWorktreeBuild'];
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
   /** Test hook: how long the shift end waits for a conflict report still in its checks (default 13 min). */
@@ -1513,6 +1515,7 @@ export class Runner {
       envChecker: opts.envChecker,
       ...(opts.probeTarget ? { probeTarget: opts.probeTarget } : {}),
       ...(opts.prepareWorktree ? { prepareWorktree: opts.prepareWorktree } : {}),
+      ...(opts.ensureWorktreeBuild ? { ensureWorktreeBuild: opts.ensureWorktreeBuild } : {}),
       ...(opts.checksBudgetMs ? { checksBudgetMs: opts.checksBudgetMs } : {}),
       ...(opts.conflictSubmitWaitMs ? { conflictSubmitWaitMs: opts.conflictSubmitWaitMs } : {}),
       checksConcurrency: () => opts.config.handoffChecksConcurrency,
@@ -3030,6 +3033,7 @@ export class Runner {
         ...(c.providers ? { providers: c.providers } : {}),
         ...(c.keys ? { keys: c.keys } : {}),
         ...(c.privateEndpoints ? { privateEndpoints: c.privateEndpoints } : {}),
+        ...(c.endpoints ? { endpoints: c.endpoints } : {}),
         ...(c.backends ? { backends: c.backends } : {}),
         ...(c.models ? { models: c.models } : {}),
         ...(c.authVia ? { authVia: c.authVia } : {}),

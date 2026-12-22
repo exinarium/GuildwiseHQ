@@ -1,0 +1,54 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The fix in src/orders/discounts.ts:28 is correct: percent is clamped to MAX_PERCENT and fixed codes are untouched. But the new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code, which is below the cap, so it passes with or without the change and never covers the cap. Please change it (or add a test) to use a percentage code above 50%, e.g. value 80 on a 1000 subtotal expecting discountCents 500. Ideally also add a case at exactly 50% (1000 -> 500).",
+    "data": {
+      "score": 3,
+      "reasons": [
+        "weak_tests",
+        "missed_requirement"
+      ],
+      "criteriaMissed": [
+        "The cap is covered by a test"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis SHOP-492: Cap percentage discounts at 50%\n\n## Blast radius\n- `applyDiscount` in `src/orders/discounts.ts` only; no other caller in `src/` (grep: only the test imports it). `src/orders/invoice.ts` takes precomputed discount amounts and is not affected.\n- New export `MAX_PERCENT` is additive.\n\n## Failure scenarios\n- Cap silently regresses later (e.g. someone moves the Math.min or applies it to fixed codes): likely over time, impact medium (over-discounted orders). No test would catch it today, because the new test uses a 20% code. This is the reason for requesting changes.\n- Fixed codes accidentally capped at 50 cents: not the case; `percent` is computed for every code but only used in the percent branch. Likelihood low, would be caught only by the existing FIVEOFF test (500 cents > 50, so yes, that test catches it).\n- Exactly 50%: Math.min(50,50) = 50, unchanged. Negative or NaN values: behaviour unchanged from before (out of scope).\n\n## Verified (by reading)\n- Diff `2eca5d2..HEAD`: 2 files, clamp at discounts.ts:28, one new test.\n- Percent > 50 -> clamped to 50; <= 50 -> unchanged; fixed branch untouched.\n- New test 'caps percentage codes' uses value 20 with subtotal 1000 -> 200, which equals the pre-change result: it does not test the cap.\n\n## Unverified\n- Builder's test run (39 pass) taken from the build evidence; not re-run.\n\n## Mitigations\n- Add a test with a percentage code above 50% (e.g. 80% on 1000 -> 500) and one at exactly 50%.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Percentage codes must never take more than half of the subtotal, whatever their value.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/orders/discounts.ts:28 clamps the percent to MAX_PERCENT (50) before computing the discount."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A percentage code above 50% gives a 50% discount",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Math.min(found.value, 50) used for percent codes; e.g. 80% on 1000 gives 500 (by reading; no test exercises it)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Codes at or below 50% and fixed codes work as before",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Values <= 50 are unchanged by Math.min; fixed branch still uses found.value, the clamped value is not used there; existing tests unchanged."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The cap is covered by a test",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The new test 'caps percentage codes' (test/discounts.test.ts:21-24) uses a 20% code, below the cap; it passes with or without the change and never exercises the cap."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

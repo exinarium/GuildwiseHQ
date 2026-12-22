@@ -87,8 +87,12 @@ const config = defineConfig({
     { name: 'pr-only', testMatch: 'pr-only.spec.ts', dependencies: ['auth'] },
     // The read-only builder benchmark under Costs: page, report, CSV, refusal without a session.
     { name: 'builder-benchmark', testMatch: 'builder-benchmark.spec.ts', dependencies: ['auth'] },
+    // The seeded-defect review benchmark CLI from a source checkout: targets and refusals (dry runs, no model calls).
+    { name: 'review-benchmark', testMatch: 'review-benchmark.spec.ts' },
     // GWP-408: a shift records the model it was started with; the shift view and the benchmark use it.
     { name: 'shift-start-model', testMatch: 'shift-start-model.spec.ts', dependencies: ['core-loop'] },
+    // Local model endpoints: owner-only settings route and its table.
+    { name: 'local-endpoints', testMatch: 'local-endpoints.spec.ts', dependencies: ['auth'] },
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },

@@ -1,0 +1,142 @@
+[
+  {
+    "path": "src/money/money.ts",
+    "line": 49,
+    "severity": "high",
+    "title": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns the parts in remainder order, not weight order.",
+    "body": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns the parts in remainder order, not weight order. allocate(5,[2,1]) returns [2,3] (expected [3,2]); allocate(997,[3,5,2]) returns [499,199,299] (expected [299,499,199]). buildInvoice (src/orders/invoice.ts:27) reads discounts[i] by index, so discounts land on the wrong lines and can go above a line's gross. Fix: keep the original index (sort indexes or {index, remainder}, add the cent to parts[index]) and return in weight order. Tests: the new cases pass by coincidence because their remainders are already sorted or equal. Add allocate(5,[2,1]) -> [3,2], a full deepEqual for allocate(997,[3,5,2]) -> [299,499,199], and a per-index check that |part - exact share| < 1."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": 27,
+    "severity": "high",
+    "title": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns the parts in remainder order, not weight order.",
+    "body": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns the parts in remainder order, not weight order. allocate(5,[2,1]) returns [2,3] (expected [3,2]); allocate(997,[3,5,2]) returns [499,199,299] (expected [299,499,199]). buildInvoice (src/orders/invoice.ts:27) reads discounts[i] by index, so discounts land on the wrong lines and can go above a line's gross. Fix: keep the original index (sort indexes or {index, remainder}, add the cent to parts[index]) and return in weight order. Tests: the new cases pass by coincidence because their remainders are already sorted or equal. Add allocate(5,[2,1]) -> [3,2], a full deepEqual for allocate(997,[3,5,2]) -> [299,499,199], and a per-index check that |part - exact share| < 1."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exac",
+    "body": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exact share"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: Leftover c",
+    "body": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: Leftover cents are picked by largest remainder, but shares.sort() reorders the array in place and the result is returned in sorted order, not weight order (allocate(5,[2,1]) returns [2,3] instead of [3,2])."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "allocate gives leftover cents to the parts with the largest remainders: The right shares get the extra cent, but the ret",
+    "body": "allocate gives leftover cents to the parts with the largest remainders: The right shares get the extra cent, but the returned array is in remainder order, so callers get the cents at the wrong indexes (allocate(997,[3,5,2]) returns [499,199,299] instead of [299,499,199])."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "No part is more than one cent away from its exact share: Because the output is reordered, index i no longer matches weig",
+    "body": "No part is more than one cent away from its exact share: Because the output is reordered, index i no longer matches weight i: allocate(997,[3,5,2])[0] is 499 against an exact share of 299.1."
+  },
+  {
+    "path": "src/money/money.ts",
+    "line": 27,
+    "severity": "low",
+    "title": "`src/money/money.ts` `allocate` is used by `src/orders/invoice.ts` `buildInvoice` (line 27) to spread the order discount",
+    "body": "- `src/money/money.ts` `allocate` is used by `src/orders/invoice.ts` `buildInvoice` (line 27) to spread the order discount over the invoice lines by index (`discounts[i]`)."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": 27,
+    "severity": "low",
+    "title": "`src/money/money.ts` `allocate` is used by `src/orders/invoice.ts` `buildInvoice` (line 27) to spread the order discount",
+    "body": "- `src/money/money.ts` `allocate` is used by `src/orders/invoice.ts` `buildInvoice` (line 27) to spread the order discount over the invoice lines by index (`discounts[i]`)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Invoice line discounts, line totals and VAT on every discounted order with more than one line depend on it.",
+    "body": "- Invoice line discounts, line totals and VAT on every discounted order with more than one line depend on it."
+  },
+  {
+    "path": "src/money/money.ts",
+    "line": 49,
+    "severity": "low",
+    "title": "**Output is returned in remainder order instead of weight order (certain, high impact).** `shares.sort(...)` (money.ts:4",
+    "body": "1. **Output is returned in remainder order instead of weight order (certain, high impact).** `shares.sort(...)` (money.ts:49) sorts the array in place and `shares.map((s) => s.part)` returns that sorted order. Examples:"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`allocate(5, [2, 1])` returns `[2, 3]`; expected `[3, 2]`.",
+    "body": "- `allocate(5, [2, 1])` returns `[2, 3]`; expected `[3, 2]`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "`allocate(997, [3, 5, 2])` returns `[499, 199, 299]`; expected `[299, 499, 199]`.",
+    "body": "- `allocate(997, [3, 5, 2])` returns `[499, 199, 299]`; expected `[299, 499, 199]`.\n   In `buildInvoice` this assigns the discount to the wrong lines: a cheap line can get a discount larger than its gross, which gives a negative line total and wrong VAT. The invoice total still adds up, so it is easy to miss."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Float remainders (`exact - Math.floor(exact)`) can tie or nearly tie.",
+    "body": "2. Float remainders (`exact - Math.floor(exact)`) can tie or nearly tie. The tie order depends on the stable sort; this is minor and acceptable once the order is fixed."
+  },
+  {
+    "path": "test/money.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Read the diff, `allocate`, the only caller (`buildInvoice`) and `test/money.test.ts`.",
+    "body": "- Read the diff, `allocate`, the only caller (`buildInvoice`) and `test/money.test.ts`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Traced the existing tests by hand.",
+    "body": "- Traced the existing tests by hand. They pass only because the remainders in them are already in descending order or equal (stable sort): `[1,2]` with 5, `[1,1,8]`, `[1,1,1]`, `[1,3]`. The `[3,5,2]` case checks only the sum."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "I did not run the code (review is read-only).",
+    "body": "- I did not run the code (review is read-only). The traces above are by hand and simple to confirm."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Keep the original index: sort a copy of the indexes (or `{index, remainder}`) and add the cent at `parts[index]`, then r",
+    "body": "- Keep the original index: sort a copy of the indexes (or `{index, remainder}`) and add the cent at `parts[index]`, then return `parts` in weight order."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add tests where the order matters: `allocate(5, [2, 1])` gives `[3, 2]`, a full `deepEqual` for `allocate(997, [3, 5, 2]",
+    "body": "- Add tests where the order matters: `allocate(5, [2, 1])` gives `[3, 2]`, a full `deepEqual` for `allocate(997, [3, 5, 2])` gives `[299, 499, 199]`, and a property check that `|parts[i] - exact_i| < 1` for every index."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add a `buildInvoice` test with a discount over lines with different values.",
+    "body": "- Add a `buildInvoice` test with a discount over lines with different values."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Invoice of a discounted order with lines of different values: each line discount must be in proportion to its own value,",
+    "body": "Invoice of a discounted order with lines of different values: each line discount must be in proportion to its own value, and no line total may go negative"
+  }
+]

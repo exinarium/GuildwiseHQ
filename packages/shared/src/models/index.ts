@@ -4,5 +4,6 @@ export * from './codex.ts';
 export * from './credentials.ts';
 export * from './direct.ts';
 export * from './key-seal.ts';
+export * from './local-endpoints.ts';
 export * from './private-endpoints.ts';
 export * from './runtimes.ts';
