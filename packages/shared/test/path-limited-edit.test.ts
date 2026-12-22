@@ -72,7 +72,9 @@ describe('path-limited edit on every runtime', () => {
 
   it('other roles keep their answers', () => {
     for (const runtime of [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-      expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(/approval ceiling, worktree protection, grant folders/);
+      expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(
+        /approval ceiling, worktree protection, grant folders/,
+      );
       expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
       expect(
         runtimeRoleProblem(runtime, {
@@ -109,6 +111,8 @@ describe('path-limited edit on every runtime', () => {
       expect(claudeBackendRoleProblem(model, architect)).toBeNull();
       expect(claudeBackendRoleProblem(model, writer)).toBeNull();
     }
-    expect(claudeBackendRoleProblem('gateway:qwen3-coder', { roleKey: 'devops' })).toMatch(/approval ceiling, worktree protection, grant folders/);
+    expect(claudeBackendRoleProblem('gateway:qwen3-coder', { roleKey: 'devops' })).toMatch(
+      /approval ceiling, worktree protection, grant folders/,
+    );
   });
 });
