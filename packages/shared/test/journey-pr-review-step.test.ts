@@ -18,18 +18,14 @@ const warnings = (d: ReturnType<typeof def>) => validateJourney(d).warnings.map(
 describe('Review on GitHub step', () => {
   it('defaults to the change of the previous card', () => {
     const d = def([wf('a'), review('r')], [{ id: 'h', from: 'a', to: 'r' }]);
-    const s = d.steps[1];
-    expect(s.kind).toBe('pr_review');
-    if (s.kind === 'pr_review') expect(s.source).toEqual({ from: 'previous_card' });
+    expect(d.steps[1]).toMatchObject({ kind: 'pr_review', source: { from: 'previous_card' } });
   });
 
   it('parses a branch source with a repository and a branch, and a template with nulls', () => {
     const d = def([review('a', { from: 'branch', repoId: U, branch: 'main' })], []);
-    const s = d.steps[0];
-    if (s.kind === 'pr_review') expect(s.source).toEqual({ from: 'branch', repoId: U, branch: 'main' });
+    expect(d.steps[0]).toMatchObject({ source: { from: 'branch', repoId: U, branch: 'main' } });
     const t = def([review('a', { from: 'branch' })], []);
-    const ts = t.steps[0];
-    if (ts.kind === 'pr_review') expect(ts.source).toEqual({ from: 'branch', repoId: null, branch: null });
+    expect(t.steps[0]).toMatchObject({ source: { from: 'branch', repoId: null, branch: null } });
   });
 
   it('refuses an unsafe branch name', () => {
