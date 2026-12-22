@@ -6,6 +6,7 @@ import {
   type PrReviewProblem,
   RepoListPrsResultSchema,
   streamId,
+  watchedBranches,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
@@ -13,6 +14,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound } from '../errors.ts';
+import { applyBranchHeads } from '../review/branch-heads.ts';
 import { parseStoredPrReviewSettings } from '../review/repo-settings.ts';
 import { type ReviewRequestInput, requestReview } from '../review/requests.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
@@ -38,7 +40,8 @@ export const PR_POLL_MS = 5 * 60_000;
 export const PENDING_MS = 2 * 60_000;
 /** A repository whose PR review settings turn on the pull request or merge trigger is polled too (SQL over `r`). */
 export const PR_REVIEW_POLL_SQL = `(r.pr_review_settings->'triggers'->>'pullRequest' = 'true'
-  OR r.pr_review_settings->'triggers'->>'merge' = 'true')`;
+  OR r.pr_review_settings->'triggers'->>'merge' = 'true'
+  OR r.pr_review_settings->'triggers'->>'schedule' = 'true')`;
 
 /**
  * The owner turns PR-only review on or off for a repository. Only the project owner may; nothing is recorded when the
@@ -100,7 +103,7 @@ export async function requestPrList(
   const now = ctx.clock.now();
   const repo = await one(
     ctx.pool,
-    `SELECT r.id, r.project_id, r.remote_url_normalized, r.forge_kind, p.org_id
+    `SELECT r.id, r.project_id, r.remote_url_normalized, r.forge_kind, r.main_branch, r.pr_review_settings, p.org_id
        FROM project_repos r JOIN projects p ON p.id = r.project_id
       WHERE r.id=$1 AND r.removed_at IS NULL AND (r.pr_only OR ${SIZE_POLL_SQL} OR ${PR_REVIEW_POLL_SQL})
         AND p.status='active'`,
@@ -170,12 +173,22 @@ export async function requestPrList(
       repoId,
       remoteUrlNormalized: repo.remote_url_normalized,
       ...(repo.forge_kind ? { forge: repo.forge_kind } : {}),
+      ...listBranchesField(repo),
       ...(await postAsFieldFor(ctx.pool, repo.project_id, ws.id, { write: false })),
     },
     new Date(now.getTime() + PENDING_MS),
   );
   void Promise.resolve(ctx.services.gateway.deliverPending(ws.id)).catch(() => undefined);
   return { queued: true, requestId };
+}
+
+/** The branches a list request also reads the heads of (the merge branch, for the merge trigger and the schedule). */
+function listBranchesField(repo: Record<string, unknown>): { branches?: string[] } {
+  const branches = watchedBranches(
+    parseStoredPrReviewSettings(repo.pr_review_settings),
+    (repo.main_branch as string | null) ?? null,
+  );
+  return branches.length ? { branches } : {};
 }
 
 /** The scheduler pass: every PR-only repository of an active project is asked for its open pull requests when due. */
@@ -251,6 +264,12 @@ export async function applyPrListResult(
     );
     if (!repo) return;
     const projectId = repo.project_id as string;
+    // a list a webhook hint asked for: its requests are webhook pick-ups
+    const pickup: PrReviewPickup = poll.reason === 'webhook' ? 'webhook' : 'poll';
+    // the merge branch head (pr-list:2): a moved head is a merge; the settings decide whether it starts anything
+    if (r.branches?.length)
+      requested += await applyBranchHeads(tx, { projectId, repoId, branches: r.branches, pickup }, now);
+    if (requested > 0) projectOf = projectId;
     // Off means off: an answer that arrives after PR-only (and the PR review pull request or merge trigger) was turned
     // off records no pull request for review. The open list and the hard size check still follow (they need no switch).
     const sinceAt = repo.pr_only && repo.pr_only_since ? repo.pr_only_since : repo.pr_review_since;
@@ -277,8 +296,6 @@ export async function applyPrListResult(
     );
     const scope = projectScope(repo.org_id as string, projectId);
     const events = [];
-    // a list a webhook hint asked for: its requests are webhook pick-ups
-    const pickup: PrReviewPickup = poll.reason === 'webhook' ? 'webhook' : 'poll';
     const opened: ReviewRequestInput[] = [];
     const updated: { prReviewId: string; input: ReviewRequestInput }[] = [];
     for (const c of r.changes) {
@@ -388,7 +405,7 @@ export async function applyPrListResult(
       if (!last || u.input.target.headSha === last.headSha) continue;
       if ((await requestReview(tx, u.input, now)).kind === 'created') requested++;
     }
-    if (pickup === 'webhook') projectOf = projectId;
+    projectOf = projectId;
     // The size check, after the pull requests are recorded and in the same transaction: the open list is stored as the
     // chain's source, a closed pull request stops waiting for the owner, and over-budget chains are sent back.
     await writeOpenChangeSnapshot(tx, repoId, r.changes, r.complete, now);
@@ -401,7 +418,7 @@ export async function applyPrListResult(
     // The hard size check last, so an exception withdrawn above is seen.
     await evaluateSizeStatuses(ctx, tx, projectId, repoId, now);
   });
-  // a webhook pick-up starts its review now, not on the next scheduler tick
+  // a new request starts its review now, not on the next scheduler tick (a webhook pick-up within seconds)
   if (projectOf && requested > 0) await dispatchProjectNow(ctx, projectOf);
 }
 

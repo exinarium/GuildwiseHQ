@@ -17,6 +17,7 @@ import { ownerPendingSweep } from '../commands/owner-pending.ts';
 import { auditMailTick } from '../commands/platform-notify.ts';
 import { ownershipTransferTick } from '../commands/platform-transfer.ts';
 import { pollPrOnlyRepos } from '../commands/pr-only.ts';
+import { fireDuePrReviewSchedules } from '../review/branch-heads.ts';
 import { dispatchReplayRuns } from '../commands/pr-replays.ts';
 import { dispatchPrReviews, sweepStalePrReviewRuns } from '../commands/pr-review-runs.ts';
 import { deliverSplitNotices } from '../commands/pr-size-check.ts';
@@ -192,6 +193,10 @@ export class Scheduler {
       await sweepStuckStops(this.ctx).catch((err) => this.ctx.log.error({ err }, 'stuck stop sweep failed'));
       // PR-only repositories: ask a workstation with the clone for the open pull requests (throttled per repository).
       await pollPrOnlyRepos(this.ctx).catch((err) => this.ctx.log.error({ err }, 'PR-only polling failed'));
+      // PR review schedules: a due schedule requests a review of the merge branch since its last scheduled review.
+      await fireDuePrReviewSchedules(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'PR review schedules failed'),
+      );
       // The hard size check: the commit status of every open pull request is posted by a workstation with the status token.
       await deliverSizeStatuses(this.ctx).catch((err) => this.ctx.log.error({ err }, 'size statuses failed'));
       // Pull requests sent back for size: the author is told on the pull request.

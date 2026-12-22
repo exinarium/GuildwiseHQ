@@ -56,6 +56,8 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     restoreWhere:
       'project_repo_id IN (SELECT id FROM project_repos) AND (pr_review_id IS NULL OR pr_review_id IN (SELECT id FROM pr_reviews))',
   },
+  // the merge branch heads seen by the PR review merge trigger and schedule (migration 3064): operational
+  { table: 'pr_review_branch_heads', restoreWhere: 'project_repo_id IN (SELECT id FROM project_repos)' },
   // the open pull requests of a PR-only repository as last listed (migration 2970): operational, refreshed by polling
   { table: 'pr_open_changes', restoreWhere: 'project_repo_id IN (SELECT id FROM project_repos)' },
   // The hard size check (migration 2990): the commit status wanted and posted per open pull request, and the repositories
