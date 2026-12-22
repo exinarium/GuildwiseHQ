@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IpcRpcResponse } from '@aom/shared';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
@@ -12,10 +12,20 @@ import {
   chromeLauncherScript,
   launcherPath,
 } from './box.ts';
+import { launchMacBrowserWith, type MacBrowserBox } from './mac-box.ts';
 import type { BrowserToolState } from './note.ts';
 import { type BrowserOpContext, type BrowserPage, browserRpc } from './rpc.ts';
 import { type BrowserScope, describeScope, scopePorts } from './scope.ts';
-import type { BrowserToolStatus } from './status.ts';
+import {
+  type BrowserSession,
+  consoleBuffer,
+  contextSession,
+  LAUNCH_ARGS,
+  type PwChromium,
+} from './session.ts';
+import { type BoxStartState, type BoxTools, type BrowserToolStatus, seatbeltBox } from './status.ts';
+
+export type { BrowserSession } from './session.ts';
 
 /** What the supervisor gives the browser for one shift (at shift start; nothing is launched until the first command). */
 export interface BrowserShiftContext {
@@ -30,16 +40,6 @@ export interface BrowserShiftContext {
   agentDirs: string[];
   attach?: (path: string, root: string) => Promise<string>;
   redact: (text: string) => string;
-}
-
-/** A launched browser: the page and what to close. */
-export interface BrowserSession {
-  page(): Promise<BrowserPage>;
-  consoleLines(all: boolean): string[];
-  version: string;
-  /** False once the browser exited (it is relaunched on the next command). */
-  alive(): boolean;
-  close(): Promise<void>;
 }
 
 export type LaunchBrowser = (
@@ -76,7 +76,11 @@ export class BrowserService implements ShiftBrowser {
       status: () => BrowserToolStatus;
       launch?: LaunchBrowser;
       idleMs?: number;
-      log?: { warn(m: string): void };
+      log?: { warn(m: string): void; info?(m: string): void };
+      /** macOS: the folders the browser box denies on top of the agent folders (account home, runner data folder). */
+      macBox?: MacBrowserBox;
+      /** macOS: whether the last launch of the box started (a failure shows in the status until a launch succeeds). */
+      onBoxStart?: (state: BoxStartState) => void;
     },
   ) {
     this.idleMs = o.idleMs ?? 10 * 60_000;
@@ -116,7 +120,18 @@ export class BrowserService implements ShiftBrowser {
       if (!e.session) {
         const st = this.o.status();
         if (!st.ready) throw new Error(`the runner's browser is not available: ${st.reason}`);
-        e.session = await (this.o.launch ?? launchBoxedBrowser)(st, e.ctx);
+        const mac = seatbeltBox(st.tools);
+        try {
+          e.session = await (this.o.launch ?? ((s, c) => launchBoxedBrowser(s, c, this.o.macBox)))(st, e.ctx);
+        } catch (err) {
+          if (mac) this.o.onBoxStart?.({ ok: false, reason: firstLine(err) });
+          throw err;
+        }
+        if (mac) this.o.onBoxStart?.(null);
+        if (e.session.boxLine)
+          this.o.log?.info?.(
+            `browser of ${shiftId}: started Chromium in the macOS browser box: ${e.session.boxLine}`,
+          );
         if (e.restarted) {
           note = 'The browser restarted (the earlier page is gone).\n';
           e.restarted = false;
@@ -177,35 +192,6 @@ export class BrowserService implements ShiftBrowser {
   }
 }
 
-const LAUNCH_ARGS = [
-  '--disable-gpu',
-  '--no-first-run',
-  '--disable-extensions',
-  '--disable-background-networking',
-  '--disable-sync',
-  '--disable-component-update',
-  '--disable-default-apps',
-  '--disable-dev-shm-usage',
-];
-const MAX_CONSOLE = 200;
-
-// Only the parts of playwright-core the browser tool touches.
-interface PwContext {
-  pages(): BrowserPage[];
-  newPage(): Promise<BrowserPage>;
-  on(ev: 'page', h: (p: PwEventPage) => void): void;
-  on(ev: 'close', h: () => void): void;
-  close(): Promise<void>;
-}
-interface PwEventPage {
-  on(ev: 'console', h: (m: { type(): string; text(): string }) => void): void;
-  on(ev: 'pageerror', h: (e: Error) => void): void;
-  on(ev: 'requestfailed', h: (r: { url(): string; failure(): { errorText: string } | null }) => void): void;
-}
-interface PwChromium {
-  chromium: { launchPersistentContext(dir: string, o: Record<string, unknown>): Promise<PwContext> };
-}
-
 /**
  * Loopback stays off the proxy: in the box, 127.0.0.1 only has the private listeners (environment forwards and the
  * test-service bridges), so Chromium connects to them directly. Without an explicit loopback entry Playwright adds
@@ -237,7 +223,24 @@ export function browserLaunchOptions(launcher: string, sessionDir: string): Reco
  * Launches Chromium in the runner's browser box. Everything the launch needs (launcher, profile, proxy socket, forward
  * sockets) is in a runner-private 0700 folder: never a folder the agent can write, since the launcher runs unsandboxed.
  */
-export const launchBoxedBrowser: LaunchBrowser = (st, ctx) => launchBoxedBrowserWith(st, ctx);
+export const launchBoxedBrowser = (
+  st: Parameters<LaunchBrowser>[0],
+  ctx: BrowserShiftContext,
+  mac?: MacBrowserBox,
+): Promise<BrowserSession> =>
+  seatbeltBox(st.tools)
+    ? launchMacBrowserWith({ ...st, tools: st.tools }, ctx, mac ?? { home: homedir(), deny: [] })
+    : launchBoxedBrowserWith({ ...st, tools: st.tools }, ctx);
+
+/** The first line of an error, for a status reason. */
+const firstLine = (err: unknown): string =>
+  (err instanceof Error ? err.message : String(err))
+    .split('\n')
+    .find((l) => l.trim())
+    ?.trim() ?? 'unknown error';
+
+/** A ready status with the Linux (bubblewrap) box tools. */
+type LinuxReady = Parameters<LaunchBrowser>[0] & { tools: Extract<BoxTools, { bwrap: string }> };
 
 /** What `launchBoxedBrowserWith` starts; replaceable in tests. */
 export interface BoxedBrowserDeps {
@@ -248,7 +251,7 @@ export interface BoxedBrowserDeps {
 
 /** `launchBoxedBrowser` with the Playwright loader, proxy and forwards replaceable (tests). */
 export const launchBoxedBrowserWith = async (
-  st: Parameters<LaunchBrowser>[0],
+  st: LinuxReady,
   ctx: BrowserShiftContext,
   deps: BoxedBrowserDeps = {},
 ): Promise<BrowserSession> => {
@@ -258,15 +261,8 @@ export const launchBoxedBrowserWith = async (
   const sessionDir = mkdtempSync(join(tmpdir(), 'aom-br-'));
   let proxy: EgressProxy | undefined;
   let forwards: EnvForwards | undefined;
-  const lines: string[] = [];
-  let seen = 0;
-  const push = (l: string) => {
-    lines.push(l.slice(0, 2000));
-    if (lines.length > MAX_CONSOLE) {
-      lines.shift();
-      seen = Math.max(0, seen - 1);
-    }
-  };
+  const buf = consoleBuffer();
+  const push = buf.push;
   const cleanup = async () => {
     forwards?.close();
     await proxy?.close().catch(() => undefined);
@@ -299,36 +295,7 @@ export const launchBoxedBrowserWith = async (
       join(sessionDir, 'profile'),
       browserLaunchOptions(launcher, sessionDir),
     );
-    let alive = true;
-    const watch = (p: PwEventPage) => {
-      p.on('console', (m) => {
-        if (m.type() === 'error' || m.type() === 'warning') push(`console ${m.type()}: ${m.text()}`);
-      });
-      p.on('pageerror', (e) => push(`page error: ${e.message}`));
-      p.on('requestfailed', (r) =>
-        push(`request failed: ${r.url()} (${r.failure()?.errorText ?? 'failed'})`),
-      );
-    };
-    for (const p of context.pages()) watch(p as unknown as PwEventPage);
-    context.on('page', watch);
-    context.on('close', () => {
-      alive = false;
-    });
-    return {
-      version: st.browserVersion ?? '',
-      alive: () => alive,
-      page: async () => context.pages()[0] ?? (await context.newPage()),
-      consoleLines: (all) => {
-        const out = all ? lines.slice() : lines.slice(seen);
-        seen = lines.length;
-        return out;
-      },
-      close: async () => {
-        alive = false;
-        await context.close().catch(() => undefined);
-        await cleanup();
-      },
-    };
+    return contextSession(context, st.browserVersion ?? '', buf, cleanup);
   } catch (err) {
     await cleanup();
     throw err;
