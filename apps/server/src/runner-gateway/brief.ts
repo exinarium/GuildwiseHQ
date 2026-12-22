@@ -517,12 +517,15 @@ export async function buildBrief(
       // comment is outside text too; its author is the key's operator, named by the owner.
       const label = outsideLabelOf(m.data);
       const outside = label !== null;
+      // A Desk answer written through a public API key also names its source.
+      const byKey = label !== null && m.data?.source !== 'email';
       return {
         authorName: m.data?.source === 'email' ? 'E-mail sender' : (m.user_name ?? m.agent_name ?? 'system'),
         kind: m.kind,
         body: m.body,
         at: iso(m.created_at) as string,
         ...(outside ? { untrusted: true } : {}),
+        ...(byKey ? { untrusted: true, untrustedSource: 'api_key' as const } : {}),
       };
     }),
     standingOrders: [
@@ -1129,6 +1132,31 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
 }
 
 /**
+ * The first message of a resumed session whose question was answered. An answer written through a public API key is
+ * outside content: it is fenced and never called the owner's.
+ */
+export async function resumeQuestionOf(db: Queryable, deskItemId: string) {
+  return one(
+    db,
+    `SELECT d.title, d.answer, d.status, d.keep_blocked_until,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = d.answered_by AND u.kind='operator') AS by_key
+       FROM desk_items d WHERE d.id=$1`,
+    [deskItemId],
+  );
+}
+
+export function resumeAnswerMessage(
+  question: string,
+  answer: string,
+  byKey: boolean,
+  cardRef: string,
+): string {
+  if (!byKey)
+    return `Your question was answered while you were away.\n\nQuestion: ${question}\n\nAnswer: ${answer}\n\nContinue with ${cardRef} from where you stopped.`;
+  return `Your question was answered through a public API key while you were away, not by the owner.\n\nQuestion: ${question}\n\n${renderUntrusted('Answer written through an API key', answer)}\n\nContinue with ${cardRef} from where you stopped.`;
+}
+
+/**
  * A claim of a card the agent holds affinity to (it asked a question that stayed unanswered, or the review findings
  * went back to it): resume the agent's own session on this card and open it with the answer or the findings. Only when a
  * session id is known; otherwise the shift starts from the brief as usual.
@@ -1173,13 +1201,9 @@ async function cardAffinityResume(
   if (since) return { resumeSessionId: sessionId };
   let message = '';
   if (card.affinity_reason === 'question' && card.affinity_desk_item_id) {
-    const q = await one(
-      ctx.pool,
-      'SELECT title, answer, status, keep_blocked_until FROM desk_items WHERE id=$1',
-      [card.affinity_desk_item_id],
-    );
+    const q = await resumeQuestionOf(ctx.pool, card.affinity_desk_item_id);
     if (q?.status === 'answered' || q?.answer)
-      message = `Your question was answered while you were away.\n\nQuestion: ${q.title}\n\nAnswer: ${q.answer ?? ''}\n\nContinue with ${brief.card.ref} from where you stopped.`;
+      message = resumeAnswerMessage(q.title, q.answer ?? '', q.by_key === true, brief.card.ref);
   } else if (card.affinity_reason === 'review' && brief.reviewComments.length > 0) {
     const c = brief.reviewComments[brief.reviewComments.length - 1];
     if (c)
@@ -1470,14 +1494,16 @@ async function conflictChecksOf(ctx: Ctx, req: Row): Promise<Partial<ShiftBrief>
 }
 
 /** The environment question behind a request (its `problem_key`, else the desk item it names), with the owner's answer. */
-async function environmentProblemBrief(
+export async function environmentProblemBrief(
   db: Queryable,
   req: Row,
 ): Promise<{ environmentProblem?: NonNullable<DevopsShift['environmentProblem']> }> {
   const deskItemId = (req.context as { deskItemId?: string } | null)?.deskItemId;
   const item = await one(
     db,
-    `SELECT title, status, answer, answered_at FROM desk_items
+    `SELECT title, status, answer, answered_at,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = desk_items.answered_by AND u.kind='operator') AS by_key
+       FROM desk_items
       WHERE org_id=$1 AND subkind=$2 AND (($3::text IS NOT NULL AND subject_key=$3) OR ($4::uuid IS NOT NULL AND id=$4))
       ORDER BY (status='open') DESC, created_at DESC LIMIT 1`,
     [req.org_id, DESK_SUBKIND.environmentProblem, req.problem_key ?? null, deskItemId ?? null],
@@ -1488,7 +1514,11 @@ async function environmentProblemBrief(
       question: String(item.title).slice(0, 4000),
       status: item.status,
       ...(item.status === 'answered'
-        ? { answer: String(item.answer ?? '').slice(0, 4000), answeredAt: iso(item.answered_at) as string }
+        ? {
+            answer: String(item.answer ?? '').slice(0, 4000),
+            answeredAt: iso(item.answered_at) as string,
+            ...(item.by_key === true ? { answeredByKey: true } : {}),
+          }
         : {}),
     },
   };

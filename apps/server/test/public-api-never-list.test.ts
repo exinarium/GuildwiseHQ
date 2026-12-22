@@ -103,10 +103,32 @@ describe('registering a write', () => {
   it('every write row of the operations table declares an action', () => {
     for (const o of Object.values(PUBLIC_API_OPERATIONS))
       if (o.method !== 'GET')
-        // A row with target codes is registered with its classifier.
         expect(() =>
           assertWriteOperation(o, o.never?.targetCodes?.length ? { classify: () => null } : {}),
         ).not.toThrow();
+  });
+
+  it('the Desk writes declare the Desk target codes; the backlog writes declare no never-list item', () => {
+    for (const id of ['desk.answer', 'desk.resolve', 'desk.dismiss']) {
+      const o = PUBLIC_API_OPERATIONS[id];
+      expect(o?.never?.targetCodes).toEqual([
+        'owner_reserved',
+        'involvement_owner',
+        'recipe_approval',
+        'security_approval',
+        'passkey_level',
+        'plan_approval',
+        'budget_extension',
+      ]);
+      expect(o?.scope).toBe('desk:answer:environment');
+    }
+    for (const id of ['backlog.add', 'backlog.edit', 'backlog.drop']) {
+      const o = PUBLIC_API_OPERATIONS[id];
+      expect(o?.scope).toBe('backlog:write');
+      expect(o?.never).toBeUndefined();
+      expect(() => assertWriteOperation(o)).not.toThrow();
+    }
+    expect(Object.values(KEY_WRITES_PENDING_PIPELINE)).not.toContain('API-4c');
   });
 });
 
@@ -118,12 +140,7 @@ describe('the /api/v1 write guard', () => {
       'POST /api/v1/blog/posts/:slug/publish',
       'POST /api/v1/blog/posts/:slug/share',
     ]);
-    expect({ ...KEY_WRITES_PENDING_PIPELINE }).toEqual({
-      'POST /api/v1/projects/:projectId/backlog': 'API-4c',
-      'POST /api/v1/desk/:itemId/answer': 'API-4c',
-      'POST /api/v1/desk/:itemId/resolve': 'API-4c',
-      'POST /api/v1/desk/:itemId/dismiss': 'API-4c',
-    });
+    expect({ ...KEY_WRITES_PENDING_PIPELINE }).toEqual({});
     expect(Object.isFrozen(BLOG_V1_WRITE_ROUTES)).toBe(true);
     expect(Object.isFrozen(KEY_WRITES_PENDING_PIPELINE)).toBe(true);
   });
@@ -132,7 +149,12 @@ describe('the /api/v1 write guard', () => {
     expect(() => checkApiV1Route({ method: 'GET', url: '/api/v1/cards/x' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/cards' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/blog/posts' })).not.toThrow();
-    expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/desk/:itemId/answer' })).not.toThrow();
+    expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/cards/:card/comments' })).toThrow(
+      WriteRouteError,
+    );
+    expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/desk/:itemId/answer' })).toThrow(
+      WriteRouteError,
+    );
     expect(() =>
       checkApiV1Route({
         method: 'POST',

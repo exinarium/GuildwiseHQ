@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { BacklogPriority, BacklogTag } from '../backlog/index.ts';
 import { TRIAGE_STATES, TRIAGE_VERDICTS } from '../backlog/triage.ts';
 import { defineEvent, Id } from './define.ts';
+import { OutsideMark } from './ledger.ts';
 
 /**
  * Project backlog (stream `backlog-<itemId>`, project scope). Wanted work that is not in development: none of these
@@ -58,6 +59,7 @@ export const backlogEvents = [
       reason: z.string().max(500).optional(),
       /** Absent on old events: `card` when `cardId` is set, else `owner`. */
       by: z.enum(['owner', 'ceo', 'card']).optional(),
+      outside: OutsideMark.optional(),
     }),
   ),
   /** The undo of Ada's drop: the item is open again. */

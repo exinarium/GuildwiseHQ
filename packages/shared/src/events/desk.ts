@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineEvent, Id, Note } from './define.ts';
 import { ChainLevel as ChainLevelSchema } from './intake.ts';
+import { OutsideMark } from './ledger.ts';
 
 export const DeskItemKind = z.enum(['question', 'approval', 'escalation', 'alert', 'rating', 'tool']);
 export type DeskItemKind = z.infer<typeof DeskItemKind>;
@@ -187,6 +188,8 @@ export const deskEvents = [
           challengeId: Id,
         })
         .optional(),
+      /** Closed through a public API key: the note is outside content. */
+      outside: OutsideMark.optional(),
     }),
   ),
   /** A dismissed-as-read item put back on the Desk (Restore, Undo). */

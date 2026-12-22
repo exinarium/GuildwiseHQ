@@ -98,7 +98,7 @@ export interface CallOrigin {
 const inflight = new Set<string>();
 
 /** How many valid evidence ids the call cites (ledger entries, active owner memories). */
-async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Promise<number> {
+export async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Promise<number> {
   let n = 0;
   for (const raw of ids) {
     const [kind, id] = raw.split(':');
@@ -106,7 +106,9 @@ async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Promise<nu
     if (kind === 'ledger') {
       const r = await one(
         ctx.pool,
-        `SELECT 1 FROM ledger_entries l WHERE l.id=$1 AND (l.org_id=$2 OR l.project_id IN (SELECT id FROM projects WHERE org_id=$2))`,
+        // An entry an API key wrote is outside content: it is never evidence.
+        `SELECT 1 FROM ledger_entries l WHERE l.id=$1 AND l.outside IS NULL
+            AND (l.org_id=$2 OR l.project_id IN (SELECT id FROM projects WHERE org_id=$2))`,
         [id, orgId],
       );
       if (r) n++;

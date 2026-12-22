@@ -12,7 +12,7 @@ import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 
 export type LedgerScopeFilter = 'all' | 'feature' | 'decision' | 'standing_order';
 
-const COLS = 'e.id, e.scope, e.title, e.body';
+const COLS = 'e.id, e.scope, e.title, e.body, e.outside';
 
 /** Words of at least 3 characters (the english config drops stop words), joined into an OR tsquery. */
 export function looseTsQuery(text: string): string | null {
@@ -67,6 +67,7 @@ const toMatch = (r: Row): LedgerMatch => ({
   title: r.title,
   body: r.body,
   rank: Number(r.rank),
+  ...(r.outside ? { untrusted: true } : {}),
 });
 
 /**
@@ -150,10 +151,13 @@ export function capLedgerEntries<T extends { title: string; body: string }>(
 export async function cardLedgerEntries(
   db: Queryable,
   cardId: string,
-): Promise<{ entries: Array<{ id: string; scope: string; title: string; body: string }>; total: number }> {
+): Promise<{
+  entries: Array<{ id: string; scope: string; title: string; body: string; untrusted?: boolean }>;
+  total: number;
+}> {
   const live = await rows(
     db,
-    `SELECT id, scope, title, body FROM ledger_entries
+    `SELECT id, scope, title, body, outside FROM ledger_entries
       WHERE card_id=$1 AND scope <> 'standing_order' AND superseded_by IS NULL AND retired_at IS NULL
       ORDER BY created_at DESC, id DESC LIMIT $2`,
     [cardId, CARD_LEDGER_MAX_ENTRIES + 50],
@@ -169,7 +173,16 @@ export async function cardLedgerEntries(
     )[0]?.n ?? 0,
   );
   return {
-    entries: capLedgerEntries(live.map((r) => ({ id: r.id, scope: r.scope, title: r.title, body: r.body }))),
+    // An entry an API key wrote is outside content: the brief renders it inside an untrusted block.
+    entries: capLedgerEntries(
+      live.map((r) => ({
+        id: r.id,
+        scope: r.scope,
+        title: r.title,
+        body: r.body,
+        ...(r.outside ? { untrusted: true } : {}),
+      })),
+    ),
     total,
   };
 }
