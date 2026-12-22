@@ -96,7 +96,7 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('snapshot'), section: z.string().max(40).optional() }),
   z.object({
     op: z.literal('show'),
-    kind: z.enum(['card', 'agent', 'project', 'shift', 'desk-item', 'workstation', 'document']),
+    kind: z.enum(['card', 'agent', 'project', 'shift', 'desk-item', 'workstation', 'document', 'decision']),
     ref: z.string().min(1).max(200),
   }),
   z.object({

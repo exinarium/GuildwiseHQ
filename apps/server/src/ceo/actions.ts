@@ -206,6 +206,8 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
         !branchDelegated &&
         !LOOP_RELEASE_SUBKINDS.includes(item.subkind) &&
         item.subkind !== DESK_SUBKIND.environmentProblem,
+      // A re-raised problem is a new desk item with the same subject key: that key is the situation.
+      ...(item.subject_key ? { situation: `desk:${truncate(String(item.subject_key), 150)}` } : {}),
       data: { item },
     };
   },
