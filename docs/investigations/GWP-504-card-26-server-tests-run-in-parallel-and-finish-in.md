@@ -1,0 +1,373 @@
+# GWP-504: server tests run in parallel and finish inside the 30-minute limit (design)
+
+Scope: `apps/server` unit suite (vitest 4.1.12), target branch `development`. Test infrastructure only: no production
+code, no limit, no test assertion changes.
+
+## 1. The question
+
+The full `apps/server` suite does not end inside the 30-minute check limit on devbox (post-merge run c501e42b: killed by
+SIGTERM after 169 files, before the summary). Files run one at a time (`fileParallelism: false`) because all files
+share one test database. How do we run files in parallel with one database per vitest worker, and which fixed per-file
+costs do we remove, so the suite ends with its summary well inside 30 minutes, with the same files and tests?
+
+## 2. Findings
+
+### 2.1 What the suite looks like today
+
+- 769 test files in `apps/server/test` (flat folder). 643 of them use the database helpers (`helpers/db.ts`,
+  `helpers/app.ts`, `helpers/world.ts`).
+- Collect-only count (`vitest list`, no database needed, measured here): **768 files, 7,748 tests**.
+  `simulation-host.test.ts` is `describe.skipIf(!hasRunner)` (5 more tests where the runner build exists), so it was not
+  listed. The baseline run (section 6, step 1) gives the authoritative numbers from the vitest summary.
+- `vitest.config.ts`: `fileParallelism: false`, `testTimeout`/`hookTimeout` 30 s (120 s with `CI`), one database per
+  run: `AOM_TEST_DB_URL`, else `aom_test_<AOM_TEST_RUN_ID>`, else `aom_test_core`.
+- `test/global-setup.ts` (main process, once per run): creates the run database (marked with `RUN_MARK` when it is a
+  per-run one), sweeps marked `aom_test_[a-z0-9]+` databases older than 12 h, runs all 400 migrations, sets a per-run
+  temp root, and drops the run database at teardown.
+- Almost every DB file creates **one** world per file in `beforeAll` (`createWorld` → `createTestApp` → `resetDb()` +
+  `createApp` + `registerBuiltins` + project/repo/workstation through HTTP). Only 3 files build a world per test.
+- CI (`.github/workflows/ci.yml`) already passes `--maxWorkers=3`, but `fileParallelism: false` forces 1 worker.
+
+### 2.2 Where the time goes (measured on devbox, in this shift, without a database)
+
+The test Postgres (127.0.0.1:5433) is not reachable from the design sandbox, so only the part before the first query
+could be measured: module import. Files fail at `resetDb()` after import, so the vitest "import" figure is the real
+per-file import cost.
+
+| Run (same 6 DB files: cards, agents, backlog, desk-levels, hooks, forms) | Duration | import | transform |
+|---|---|---|---|
+| default (`isolate: true`, one fresh worker per file) | 107.9 s | 104.3 s | 39.4 s |
+| `--no-isolate` (module graph kept in the worker) | 35.3 s | 34.5 s | 26.0 s |
+
+Import breakdown (`--experimental.importDurations.print`), isolated run: first file 48.9 s (cold: Vite transforms the
+graph), then **9 to 10 s per file** (forms 10.4 s, backlog 9.8 s, agents 9.0 s) with a warm transform cache. Nearly all
+of it is `test/helpers/app.ts` → `src/app.ts` (about 1,500 modules evaluated through Vite's module runner). With
+`--no-isolate` the graph is evaluated once per worker and later files import in milliseconds.
+
+Earlier numbers (vault, ledger): GWP-365 measured about 13 s fixed cost per file (transform, import, `createWorld`);
+`code-v6.test.ts` alone takes about 494 s; devbox ran 169 files in 30 min (about 10.6 s per file).
+
+Rough model, to be replaced by the baseline:
+
+- Sequential today: 769 × ~10.6 s ≈ **135 min**. Of that, ~643 × 9.5 s ≈ 100 min is module import; the remaining
+  ~35 min is `resetDb` + app start + `createWorld` + the tests themselves.
+- Parallel only (isolate kept), 4 workers: ≈ 135 / 4 ≈ 34 min, before CPU contention. **Does not fit.** It would need
+  8+ workers on a box that already runs 16 shifts.
+- Shared module graph (`isolate: false`) + 4 workers: one cold import per worker (~35-50 s) + ~35 min / 4 + the
+  isolated files (~55 × 10 s / 4 ≈ 2.5 min) ≈ **12-15 min**. Fits with margin, also at niceness 10 under load.
+
+So module import is the dominant fixed cost, and parallelism alone is not enough: the design does both.
+
+### 2.3 Vitest 4.1 facts the design relies on (read in `node_modules/vitest/dist`)
+
+- One global pool for all projects. `VITEST_POOL_ID` is set in the worker at start, value `1..maxWorkers`; an id is
+  taken from a free list when a runner starts and freed when it ends (`Pool.getWorkerId`/`freeWorkerId`). **No two
+  runners that run at the same time have the same id, across all projects.** A database named after the pool id is
+  therefore never used by two workers at once.
+- Projects run in groups by `sequence.groupOrder`, lowest first; a group starts after the previous one ended. All
+  projects in one group must resolve the same `maxWorkers` (vitest throws otherwise).
+- A non-isolated runner is kept for the next file **only if the next queued file is also non-isolated and of the same
+  project** (`Pool.schedule`, `isEqualRunner`). Mixing isolated and shared files in one group throws the warm module
+  graph away. So isolated files get their own group.
+- `maxWorkers`: the project's own value, else the root value (the CLI `--maxWorkers` sets the root), else CPUs − 1.
+- `globalSetup` runs for the root project and for **every project that has one**. A project with `extends: true`
+  inherits the root `globalSetup` and would run it again. Projects must therefore not use `extends: true`; they spread a
+  shared options object instead, and `globalSetup` stays on the root only.
+- `setupFiles` run in the worker before **each** test file, also with `isolate: false`.
+- `experimental.viteModuleRunner: false` (native Node import) is not usable: `src` has TypeScript parameter properties,
+  which Node's type stripping refuses (measured).
+
+### 2.4 Parallel hazards found in the test files
+
+- **Database**: every isolation problem of today comes from the one shared database. With one database per worker,
+  `resetDb` (TRUNCATE), projection rebuilds, `migrate()` into a test schema, `MIGRATION_LOCK_ID` advisory locks,
+  LISTEN/NOTIFY and `pg_terminate_backend(<own pid>)` are all per database, so they stop colliding.
+  `run-database.test.ts` creates `aom_e2e_t<random>` databases with unique names. No file needs the whole server alone.
+- **Mailpit**: shared with other projects already; helpers always filter by a unique recipient. Parallel safe.
+- **Ports**: no test listens on a fixed port (all `port: 0`).
+- **Temp files**: every test uses `mkdtemp`; the run's temp root is shared by the workers, names stay unique.
+  (`installer-simple-mode.test.ts` only passes the string `tmpdir()/aom-fixed-dir` to a stub.)
+- **Shared module graph (`isolate: false`) only**: files that patch modules or process state leak into the next file of
+  the same worker. Found by grep: `vi.mock` (20 files), `vi.spyOn`/`vi.stubGlobal`/`vi.stubEnv` and test-only setters
+  (29 files), `process.env.X =` (3), `vi.useFakeTimers` (1); about 50 distinct files. `src` also holds module-level
+  state that survives between files of one worker: throttles and caches such as
+  `public-forms/cleanup.ts` (`running`, `lastStart`), `assistant/limits.ts` (`used`), `catalogue/loader.ts` (`byId`,
+  immutable rows), `blog/releases.ts` (`override`, `cache`), `delivery/dns.ts` (`resolver`),
+  `routes/public-api-write.ts` (`testOperations`), `release/docs-prep-auto.ts`, `commands/provider-keys.ts`. Most are
+  keyed by random ids and harmless; the ones a test resets through a `…ForTests()` hook are exactly the files that must
+  run isolated.
+- No `process.on(...)` listener is registered by `createApp`, so shared workers do not pile up listeners.
+
+### 2.5 Fixed costs per file
+
+| Cost | Today | After |
+|---|---|---|
+| Vite transform of the module graph | once per run (main process) | unchanged |
+| Module import (`src/app.ts` graph), ~9-10 s | every file | once per worker for the shared project; every file only for the ~50 isolated files |
+| Migrations (400 files) | once per run (global setup) | once per run into the template database, then `CREATE DATABASE … TEMPLATE` per worker (a file copy, no migration) |
+| `resetDb()` (TRUNCATE of ~350 tables + `RESTART IDENTITY`) | every `createTestApp` | measured in the baseline; made cheaper only if it is significant (section 4.5) |
+| argon2 hash of the test password | once per file (module cache) | once per worker (shared project) |
+| `createApp` + `registerBuiltins` + `createWorld` HTTP calls | every file | unchanged (they are what the tests exercise) |
+
+## 3. Options compared
+
+| Option | Gain | Risk | Verdict |
+|---|---|---|---|
+| A. File parallelism, one DB per worker, isolate kept | ≈ ×(workers), but each file still pays ~10 s import | low | not enough alone (≈34 min at 4 workers) |
+| B. A + shared module graph (`isolate: false`) for files that do not patch modules | removes ~100 min of import | cross-file leaks of module state; contained by auto-isolation, a forced-isolation switch and the order checks | **chosen** |
+| C. vitest `--shard` across several check jobs | linear | needs a change to the check runner and its limit handling (out of scope, "do not change the check") | later add-on only (CEO decision on GWP-365) |
+| D. Native imports (`viteModuleRunner: false`) | large | `src` is not erasable-only TS | not possible |
+| E. Migrate each worker DB | simple | 400 migrations × workers at start | replaced by template clone, migrate kept as fallback |
+| F. Cache built-ins in the template DB, skip `registerBuiltins` | small | changes what `resetDb` leaves behind | no |
+
+## 4. Design
+
+### 4.1 Projects and worker count (`apps/server/vitest.config.ts`)
+
+Three projects, defined inline (no `extends: true`), all spreading one shared options object (`env`, `testTimeout`,
+`hookTimeout`, `setupFiles`); `globalSetup` and `maxWorkers` only at the root.
+
+| Project | Files | `isolate` | `groupOrder` | Workers |
+|---|---|---|---|---|
+| `server` | all files not listed below | `false` | 0 | root `maxWorkers` |
+| `server-isolated` | files that patch modules or process state (auto-detected + a short hand list) | `true` | 1 | root `maxWorkers` |
+| `server-sequential` | files that must run alone (hand list with a reason each; **empty at the start**) | `true` | 2 | `maxWorkers: 1` |
+
+Leave a project out of `projects` when its list is empty (vitest must not report "no test files" for it).
+
+Worker count:
+
+```ts
+import { availableParallelism } from 'node:os';
+
+/** AOM_TEST_WORKERS: a whole number ≥ 1 (capped at the CPU count). Default: a quarter of the CPUs, 1 to 4. */
+export function resolveWorkers(raw: string | undefined, cpus = availableParallelism()): number {
+  if (raw === undefined || raw.trim() === '') return Math.max(1, Math.min(4, Math.floor(cpus / 4)));
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`AOM_TEST_WORKERS must be a whole number of at least 1, got "${raw}"`);
+  return Math.min(n, cpus);
+}
+```
+
+devbox (16 CPUs) → 4; an 8-CPU laptop → 2; a 4-CPU CI runner → 1 (CI passes `--maxWorkers=3`, which still wins because
+it sets the root value). The bound keeps a loaded devbox from pushing tests into their 30 s timeout and keeps the
+connection count sane (section 7). Put `resolveWorkers` and the file grouping in a small module
+(`apps/server/test/file-groups.ts`) so the config stays short; the config imports it.
+
+File grouping (`apps/server/test/file-groups.ts`), computed when the config loads (769 small reads, a few ms), so a new
+file that mocks modules goes to the isolated project without anyone editing a list:
+
+```ts
+// A file that patches modules or process state must not share a worker's module graph with other files.
+export const PATCHES_SHARED_STATE =
+  /\bvi\.(mock|doMock|unmock|spyOn|stubGlobal|stubEnv|useFakeTimers)\b|\w+For(Tests?|Testing)\(|process\.env\.[A-Za-z0-9_]+\s*=(?!=)|\bdelete process\.env\b|globalThis\.\w+\s*=(?!=)|\bprocess\.(umask|chdir)\(/;
+
+/** Files that need their own worker though the pattern does not see it: file → why (found by the order checks). */
+export const ISOLATED: Record<string, string> = {};
+/** Files that must run alone, after everything else: file → why. */
+export const SEQUENTIAL: Record<string, string> = {};
+
+export function groupTestFiles(dir: string, opts: { isolateAll: boolean }): { shared: string[]; isolated: string[]; sequential: string[] } { … }
+```
+
+`AOM_TEST_ISOLATE=1` puts every non-sequential file in `server-isolated` (a debugging switch: if a failure looks like a
+leak between files, run with it; slower, same tests).
+
+Keep the existing comments' intent: replace "All suites share the run's test database; run files one at a time" with
+a comment that says each worker has its own database (section 4.2). `testTimeout` and `hookTimeout` stay exactly as
+they are.
+
+### 4.2 One database per worker
+
+Naming: `<base>_w<VITEST_POOL_ID>`, where `<base>` is the run database (`aom_test_<run id>`, `aom_test_core`, or the
+name in `AOM_TEST_DB_URL`). Examples: `aom_test_c1a2b3c4d5e6f7a8b9c0d1e2_w3` (33 characters, under Postgres' 63),
+`aom_test_core_w1`, CI `aom_test_w2`. Derived from the base URL by replacing the path only, so host, port, user and
+options stay the base test URL's.
+
+The base database becomes the **template**: it is created and migrated once by the global setup as today, and no test
+connects to it any more.
+
+Lifecycle:
+
+1. **Global setup, start** (`test/global-setup.ts`, main process, once):
+   1. as today: ensure the base database, sweep stale marked run databases, `migrate(base)`;
+   2. **drop this base's leftover worker databases**: every *marked* database matching `^<base>_w\d{1,3}$`, any age,
+      `DROP DATABASE … WITH (FORCE)`. They can only come from an earlier run on the same base that was killed. An
+      *unmarked* database with such a name (made by hand) stops the run with a clear error and is never dropped;
+   3. **sweep stale worker databases of other bases**: marked, matching `^aom_test(_[a-z0-9]+)?_w\d{1,3}$`, not of this
+      base, marker older than `WORKER_STALE_MS` = 2 h, **and** no session connected to it
+      (`NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = d.datname)`). 2 h is four times the check limit; the
+      connection test protects a run that is unusually long but alive;
+   4. log one line: `test databases: template <base>, one per worker <base>_w1..w<N> (AOM_TEST_WORKERS=<N or default>)`.
+2. **Worker setup file** (`test/worker-database.ts`, new, first entry of `setupFiles`, runs before each file):
+   1. read the base from a dedicated env var (`AOM_TEST_BASE_DB_URL`, set in the config's `env` next to
+      `DATABASE_URL`), never from `DATABASE_URL`, so a second file in the same worker does not add a second suffix;
+   2. `process.env.DATABASE_URL = workerDatabaseUrl(base, process.env.VITEST_POOL_ID ?? '1')` before the test file (and
+      so `helpers/db.ts`, `loadConfig`, spawned CLIs) reads it;
+   3. once per worker process (memo on `globalThis`), ensure the database: on an admin connection to `postgres`, take
+      `pg_advisory_lock(<fixed key>)` (serializes the clones of all workers of all runs; each takes well under a
+      second), and if the database does not exist, `CREATE DATABASE <name> TEMPLATE <base>` and mark it
+      (`COMMENT … RUN_MARK + ISO time`, the existing format, so every existing sweep can parse it). If the clone fails
+      with `55006` (someone is connected to the template, for example a developer's psql on `aom_test_core`), retry 3
+      times 250 ms apart, then fall back to `CREATE DATABASE` + `migrate(workerUrl)` and log that it did;
+   4. log once per worker: `worker <id> uses database <name> (created from template|reused)`.
+   An existing worker database during a run is always this run's own (step 1.2 removed older ones), so reuse is safe.
+3. **Global setup, teardown**: drop every marked `^<base>_w\d{1,3}$` `WITH (FORCE)` and log
+   `dropped worker databases: <names>`; then, as today, drop the base when this run created it. Errors are swallowed as
+   in `dropRunDatabase` (the next run's step 1.2 or 1.3 removes them).
+4. **Killed run** (SIGTERM skips the teardown, see the comment in `global-setup.ts`): its worker databases stay, marked.
+   The next run on the same base drops them at start (1.2); runs on other bases drop them after 2 h once nothing is
+   connected (1.3); the base database itself goes with the existing 12 h sweep, unchanged.
+
+Helpers (`apps/server/test/helpers/run-database.ts`, shared with the E2E harness: keep it erasable-only TypeScript,
+importing only `pg` and node built-ins; existing signatures stay compatible):
+
+- `workerDatabaseName(base: string, poolId: string): string` and `workerDatabaseUrl(baseUrl, poolId)`: validate
+  `poolId` is `^\d{1,3}$` and the result against `NAME_RE`;
+- `createRunDatabase(c, name, { replaceMarked, template? })`: new optional `template` → `CREATE DATABASE x TEMPLATE y`
+  (both quoted with `quoteIdent`);
+- `dropMarkedDatabases(c, pattern): Promise<string[]>` and `sweepStaleWorkerDatabases(c, { pattern, keepPrefix,
+  staleMs })` (marked + old + no connection); reuse `staleRunDatabases` for the marker/age filter;
+- `WORKER_STALE_MS = 2 * 3600_000`.
+
+`helpers/db.ts`: widen the guard to accept a worker suffix and nothing else:
+`/\/aom_test(_[a-z0-9]+)?(_w\d{1,3})?$/`. Exports and behaviour stay the same for its importers.
+
+### 4.3 Which files stay sequential, and why
+
+None need to for database reasons (section 2.4): every reason the files ran one at a time was the shared database,
+which is gone. `server-sequential` starts **empty**. A file goes there only when the order checks (section 6, steps 4
+and 5) show it fails in parallel and passes alone, and the cause is CPU timing rather than shared data (which can no
+longer happen); each entry gets its reason in `SEQUENTIAL`. Moving a file never changes the file.
+
+`server-isolated` (own fresh worker per file, still parallel): the files `PATCHES_SHARED_STATE` matches (about 50), plus
+any file the order checks show leaking module state, each with its reason in `ISOLATED`.
+
+Environment-only failures (`installer-legacy.test.ts`, the sandbox file-owner tests in the key-files tests) stay where
+they are and are reported as they are.
+
+### 4.4 Per-file timing report (`apps/server/test/reporters/file-timings.ts`, new)
+
+A vitest reporter, used only when asked for (`--reporter=default --reporter=./test/reporters/file-timings.ts`), writing
+to the path in `AOM_TEST_TIMINGS`:
+
+- per file (`onTestModuleEnd`, `testModule.diagnostic()`): project, state, tests, `prepareDuration`,
+  `environmentSetupDuration`, `collectDuration` (import), `setupDuration`, `duration` (tests), and the sum;
+- per run (`onTestRunEnd`): wall time from `onTestRunStart`, files and tests by state, workers, the 40 slowest files.
+
+It is the same tool for the baseline and the after-report, so the two are comparable. It changes nothing when not
+passed.
+
+### 4.5 `resetDb()` (only if the baseline shows it matters)
+
+Add a timing around `resetDb` to the first parallel run (temporary log, not committed, or the reporter's setup time).
+If its median is above 0.3 s, replace the body with an equivalent cheaper one, otherwise leave it and say so in the
+handoff:
+
+1. tables = `pg_tables` in `public` except `schema_migrations` (queried every time: some tests create or rebuild tables);
+2. non-empty ones in one statement: `SELECT 't1' WHERE EXISTS (SELECT 1 FROM "t1") UNION ALL …`;
+3. `TRUNCATE <non-empty> CASCADE` when there are any;
+4. restart the identity sequences **owned by** public tables (`pg_depend`, as `TRUNCATE … RESTART IDENTITY` does) whose
+   `pg_sequences.last_value IS NOT NULL`: `ALTER SEQUENCE … RESTART`.
+
+The end state is the same as today's (every public table empty, every owned sequence at its start). Keep the `40P01`
+retry in `q()`.
+
+### 4.6 Documentation
+
+`CONTRIBUTING.md` (server tests section, the apps/server test documentation) and `CLAUDE.md` ("Running the tests"):
+
+- files run in parallel, one database per worker (`<base>_w<N>`, created from the migrated run database, dropped at the
+  end; leftovers of a killed run are removed by the next run);
+- `AOM_TEST_WORKERS` (default: a quarter of the CPUs, 1 to 4), `--maxWorkers` still works; `AOM_TEST_ISOLATE=1`;
+- the three projects and how a file gets into `server-isolated` / `server-sequential`;
+- only one run per base database at a time (as before); use `AOM_TEST_RUN_ID` or `AOM_TEST_DB_URL` for a second run;
+- how to make the timing report;
+- replace "The full server run takes about 20 minutes" and the `--maxWorkers=3` hints with the measured after-report
+  time.
+
+## 5. Files to change
+
+| File | Change |
+|---|---|
+| `apps/server/vitest.config.ts` | projects, root `maxWorkers`, `AOM_TEST_BASE_DB_URL` in `env`, `setupFiles`; timeouts unchanged |
+| `apps/server/test/file-groups.ts` (new) | `resolveWorkers`, `PATCHES_SHARED_STATE`, `ISOLATED`, `SEQUENTIAL`, `groupTestFiles` |
+| `apps/server/test/worker-database.ts` (new) | per-worker database, section 4.2 step 2 |
+| `apps/server/test/global-setup.ts` | steps 1.2-1.4 and 3 |
+| `apps/server/test/helpers/run-database.ts` | worker name/URL, template option, drop/sweep helpers |
+| `apps/server/test/helpers/db.ts` | guard regex; `resetDb` only per section 4.5 |
+| `apps/server/test/reporters/file-timings.ts` (new) | timing reporter |
+| `CONTRIBUTING.md`, `CLAUDE.md` | section 4.6 |
+| `docs/investigations/GWP-504-…` (this file) | baseline and after-report tables (section 6) |
+
+`apps/server/src/db/migrate.ts`: no change (used as is by the fallback in 4.2). No `src` change at all.
+
+Unit coverage of the new logic: `run-database.test.ts` already tests the helpers in this file, and the card requires
+the test count to stay equal to the baseline, so **do not add test cases**. The new pure helpers (`resolveWorkers`,
+`workerDatabaseName`, `PATCHES_SHARED_STATE`, `groupTestFiles`) are proven by the runs in section 6 (worker names in the
+log, `AOM_TEST_WORKERS=1` vs default, the leftover check). Say so in the handoff.
+
+## 6. Build order and measurements
+
+1. **Commit the timing reporter alone** (no behaviour change). Then the **baseline**, on the unchanged config, on
+   devbox, without the 30-minute kill (expect 2 to 2.5 h, files one at a time):
+
+   ```sh
+   cd apps/server
+   AOM_TEST_RUN_ID=gwp504base AOM_TEST_TIMINGS=../../docs/investigations/GWP-504-baseline.json \
+     timeout 4h pnpm exec vitest run --reporter=default --reporter=./test/reporters/file-timings.ts
+   ```
+
+   This is longer than a shift: ask DevOps (`aom devops`) to run exactly this in the card worktree. If that is not
+   possible, run it as `--shard=1/4` … `--shard=4/4`, each with its own `AOM_TEST_RUN_ID`, report the sum of the
+   per-file times and the method. Record in this report: total wall time, files, tests, failures, the 40 slowest
+   files, and the median import / setup / test time per file. Attach it to the card (comment with the summary) **before**
+   building the change (acceptance 1).
+2. Build sections 4.1-4.4 (and 4.6).
+3. First parallel run with the default workers and the timing reporter. Check the log for the worker lines (one
+   database name per pool id), no `deadlock detected`, no `too many clients`. Decide 4.5 from the setup times.
+4. **Order checks** (the leak net for `isolate: false`): run once with the default workers and once with
+   `AOM_TEST_WORKERS=1` (all shared files then run in one worker, in one order). Compare the failing sets with the
+   baseline. A file that fails only in one of them and passes alone goes to `ISOLATED` (module state) or `SEQUENTIAL`
+   (CPU timing) with its reason. Re-run until both match the baseline. The single-worker run is a validation run, not
+   the check: it may take 40-60 min; run it with `timeout 90m`.
+5. Two full runs in a row with the default; after each: `SELECT datname FROM pg_database WHERE datname LIKE
+   'aom_test%\_w%'` shows none of this run's databases.
+6. Kill test: start a run, `kill -TERM` the vitest process after ~2 min, check its `<base>_wN` databases are still
+   there, start a new run **on the same base** (`AOM_TEST_RUN_ID` reused, or `aom_test_core`), check the log line of
+   step 1.2 drops them and the run passes; then show a different-base leftover older than 2 h with no connection is
+   swept (age the marker by hand with `COMMENT ON DATABASE` in a scratch database, never a real one).
+7. **After-report**: the normal command with the 30-minute limit (`timeout 30m pnpm --filter @aom/server test` with a
+   run id and the timing reporter): total wall time, files, tests, failures, slowest files, next to the baseline in
+   this report (acceptance 3, 4, 10). Then the post-merge run confirms on the real check.
+8. Diff check: `git diff` of `vitest.config.ts` shows `testTimeout` and `hookTimeout` untouched; no `.skip`, `.only`,
+   `.todo` or assertion change in any test file (`git diff --stat -- apps/server/test/*.test.ts` is empty).
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Module state leaks between files of a shared worker (flaky, order dependent) | auto-isolation pattern, `ISOLATED` list from the order checks, `AOM_TEST_ISOLATE=1` switch, both orders compared |
+| Postgres connections: per worker up to the app pool (20) + admin pool (2) + file pools; the test server is shared with other runs | default 4 workers; check `SHOW max_connections` and the peak `count(*)` of `pg_stat_activity` during step 3; lower the default if it gets close (do not change the server's setting in this card) |
+| `CREATE DATABASE … TEMPLATE` refused while someone is connected to the base | nobody connects to it any more; retry, then migrate fallback |
+| Two runs on the same base at once (e.g. two developers on `aom_test_core`) | was already broken; now the second run drops the first one's worker databases at start and the first fails loudly instead of corrupting data silently; documented |
+| Long poles (`code-v6.test.ts` ~8 min) start late | vitest sorts by cached duration, else by file size (biggest first); if the after-report shows a long pole starting late, add a small `sequence.sequencer` that puts the known slow files first |
+| An isolated runner's exit is not awaited before its pool id is reused | same as today's sequential runs (the next file reuses the database while the old process finishes); `q()` keeps its `40P01` retry |
+| CPU load on devbox (16 shifts, niceness 10) | bounded default, `AOM_TEST_WORKERS` to lower it; the model leaves about half of the 30 minutes spare |
+| Memory: each shared worker holds the whole graph (~1 GB) | 4 workers on devbox (31 GB free at the time of measuring) |
+| `run-database.ts` is also loaded by the E2E harness with Node type stripping | erasable-only syntax, optional new option, no new imports |
+
+## 8. Acceptance criteria → design
+
+| Criterion | Where |
+|---|---|
+| Baseline attached before the build | 4.4, 6.1 (measured with the reporter, before any behaviour change) |
+| Design written and agreed: parallelism, DB lifecycle, fixed costs, sequential files | 4.1, 4.2, 2.5 + 4.5, 4.3 (this report) |
+| Summary within 30 minutes on devbox | 2.2 model (≈12-15 min), 6.7 measured |
+| Same file and test counts, nothing skipped or weakened | projects only regroup files; 6.4, 6.7, 6.8 |
+| No time limit raised | 4.1 (timeouts unchanged), 6.8; the check limit is not touched |
+| Each worker its own database | 2.3 (pool id uniqueness), 4.2, worker log lines (6.3) |
+| Two runs in a row pass, no worker DB left | 4.2 step 3, 6.5 |
+| Killed run does not break the next | 4.2 steps 1.2, 1.3, 4; 6.6 |
+| Worker count by env var, documented | 4.1 `AOM_TEST_WORKERS`, 4.6 |
+| After-report next to the baseline | 4.4, 6.7 |
