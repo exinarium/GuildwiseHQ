@@ -1,9 +1,10 @@
-import { spawn as nodeSpawn } from 'node:child_process';
+import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -55,6 +56,7 @@ import {
   DeployExecPayloadSchema,
   type DeployExecResult,
   DevopsApprovalDataSchema,
+  type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
   defaultHost,
   type EnvEnsurePayload,
@@ -188,8 +190,14 @@ import { probeBwrap } from './box/bwrap.ts';
 import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
 import { checkFolder, underRoot } from './box/folder-check.ts';
-import { configureDevopsWritten, grantFolders, inGrantFolder } from './box/grant-record.ts';
+import {
+  configureDevopsWritten,
+  devopsWrittenFolderOf,
+  grantFolders,
+  inGrantFolder,
+} from './box/grant-record.ts';
 import { recipeSha256 } from './box/recipe-approval.ts';
+import { RestorePoints } from './box/restore-points.ts';
 import {
   dockerApi,
   downTestServices,
@@ -207,6 +215,7 @@ import {
   depsBoxPlan,
   type GuardRoots,
   guardRoots,
+  liveToolchainWriters,
   type RootStatus,
   recipeBoxPlan,
   refusedCode,
@@ -214,6 +223,7 @@ import {
   TreePins,
   toolBoxExecutor,
   toolchainWriteDir,
+  withNoToolchainWriter,
 } from './box/tool-box.ts';
 import { PackCredentialStore } from './capabilities/pack-credentials.ts';
 import { PackManager } from './capabilities/packs.ts';
@@ -353,7 +363,11 @@ import { type InstallResult, installRuntime } from './integrations/runtime-insta
 import { ReplayCache } from './integrations/seen.ts';
 import { IpcServer } from './ipc/server.ts';
 import { type Logger, nullLogger } from './log.ts';
+import { BenchmarkService } from './maintenance/benchmark.ts';
 import type { MaintenanceDeps } from './maintenance/deps.ts';
+import { MaintenanceService, type OutsideRunWrites } from './maintenance/handler.ts';
+import { logMaintenance, type MaintenanceLogEvent } from './maintenance/log.ts';
+import { maintenanceNoteSection } from './maintenance/words.ts';
 import {
   discoverPluginMcpServers,
   mcpAuthStates,
@@ -391,7 +405,7 @@ import {
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
 import { localCommand, runnerCli } from './policy/local-command.ts';
-import { maintenanceRefusal } from './policy/maintenance.ts';
+import { type MaintenanceKind, maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
   pendingMaintenanceLog,
@@ -499,7 +513,7 @@ import {
   playwrightBrowsersPath,
   runnerChromiumStatus,
 } from './toolchain/playwright.ts';
-import { prepareWorktree } from './toolchain/prepare-worktree.ts';
+import { prepareWorktree, prepNote } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import { createStarter } from './toolchain/starter-run.ts';
@@ -1000,6 +1014,8 @@ export class Runner {
         this.reportDevopsState();
         this.reportSafetyState();
         this.reportMaintenanceLog();
+        // D5: a switch-off stops a running benchmark at once, with or without a server
+        this.maintenanceSvc?.enforceGrant();
         this.maybeRecheckHeld();
       },
       defer: (r) => this.deferForRecheck(r),
@@ -1456,7 +1472,18 @@ export class Runner {
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
       recipeSave: (shiftId, params, maintenance) => this.delivery.save(shiftId, params, maintenance),
-      maintenance: this.maintenanceDeps(),
+      maintenance: {
+        ...this.maintenanceDeps(),
+        allowed: (orgId, method) => this.maintenance().allowed(orgId, method),
+        handle: (s, method, params) => this.maintenance().handle(s, method, params),
+        recordOutsideRun: (run) => this.recordMaintenancePoints(run),
+        endOutsideRun: (shiftId) => this.maintenance().endOutsideRun(shiftId),
+        noteSection: (orgId) =>
+          this.authority.maintenanceAllowed?.(orgId, 'review.benchmark.main_signin') ||
+          this.authority.maintenanceAllowed?.(orgId, 'tool.folder.restore')
+            ? maintenanceNoteSection('this organization')
+            : null,
+      },
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
       // the pinned-key list (trust/) is never written by a shift: only the owner changes it
       writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
@@ -2278,6 +2305,11 @@ export class Runner {
     }
     this.adoptPolicySeal();
     this.adoptTreePins();
+    try {
+      this.maintenance().markStale();
+    } catch (err) {
+      this.log.warn(`could not check earlier benchmark runs: ${String(err).slice(0, 200)}`);
+    }
     // a temporary clone of an earlier run (the runner stopped while reading a repository)
     try {
       this.repoInspector.sweep();
@@ -2685,6 +2717,150 @@ export class Runner {
 
   /** The one-time adoption of the tool folders while it runs (review S1). */
   private adopting: Promise<void> | null = null;
+
+  private maintenanceSvc: MaintenanceService | null = null;
+
+  /** The maintenance permission's runner-side actions (the review benchmark with the main sign-in, the tool-folder restore). */
+  private maintenance(): MaintenanceService {
+    if (this.maintenanceSvc) return this.maintenanceSvc;
+    const pdir = this.opts.policyDir ?? policyDir();
+    const allowed = (orgId: string, kind: MaintenanceKind) =>
+      this.authority.maintenanceAllowed?.(orgId, kind) === true;
+    const logDeps = {
+      logFile: join(this.paths.logs, 'devops-audit.jsonl'),
+      send: (entries: DevopsAuditEntry[]) => {
+        if (this.client.isReady) this.client.send('devops.audit', { entries });
+      },
+      features: () => this.serverFeatures,
+    };
+    const log = (e: MaintenanceLogEvent) => void logMaintenance(logDeps, e);
+    const git = (cwd: string, args: string[]) =>
+      new Promise<{ code: number; stdout: string }>((res) => {
+        execFile(
+          'git',
+          ['-C', cwd, ...args],
+          { timeout: 5 * 60_000, maxBuffer: 4 * 1024 * 1024 },
+          (err, stdout) =>
+            res({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout) }),
+        );
+      });
+    const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
+    const bins = () => {
+      const g = this.guard();
+      return [join(tcRoot, 'bin'), dirname(process.execPath)].filter(
+        (d) => existsSync(d) && this.treePins.ok(d, g),
+      );
+    };
+    const benchmark = new BenchmarkService({
+      dataDir: this.paths.root,
+      allowed,
+      log,
+      note: async (shiftId, note) => {
+        const r = await this.rpc(shiftId, 'card.comment', { note });
+        if (!r.ok) throw new Error(r.error);
+      },
+      repoOf: async (_orgId, remote) => {
+        const r = await this.findRepo(remote);
+        if (!r) return 'this repository is not served by this computer';
+        if (devopsWrittenFolderOf(r.localPath))
+          return 'this clone is in a folder DevOps writes, so it cannot run next to the main sign-in';
+        return {
+          localPath: r.localPath,
+          name: r.remoteUrl.replace(/^.*[/:]([^/:]+\/[^/]+?)(\.git)?$/, '$1'),
+        };
+      },
+      git,
+      prepare: async (worktree) => {
+        const r = await prepareWorktree({
+          worktree,
+          launch: (argv, key) =>
+            this.runs.checkLaunch({
+              key: `maintenance-prep-${key}`,
+              worktree,
+              argv,
+              network: 'none',
+            }) as never,
+          platform: process.platform as Platform,
+          trustLockfile: this.opts.config.prepTrustLockfile !== false,
+        });
+        return { ok: r.ok, note: r.ok ? '' : prepNote(r) };
+      },
+      spawn: (argv, o) =>
+        nodeSpawn(argv[0] as string, argv.slice(1), {
+          cwd: o.cwd,
+          env: o.env,
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }),
+      kill: (pid, sig) => process.kill(-pid, sig),
+      verifiedBins: bins,
+      pnpm: () =>
+        bins()
+          .map((d) => join(d, 'pnpm'))
+          .find((p) => existsSync(p)) ?? 'pnpm',
+      secretValues: () => {
+        const c = resolveClaudeCredential(this.claudeStore, this.opts.config.runtimes['claude-code']);
+        return [c.oauthToken, c.apiKey].filter((v): v is string => !!v);
+      },
+      home: homedir(),
+      pidCwd: (pid) => {
+        try {
+          return readlinkSync(`/proc/${pid}/cwd`);
+        } catch {
+          return null;
+        }
+      },
+    });
+    const points = new RestorePoints({
+      policyDir: pdir,
+      dataDir: this.paths.root,
+      ...(this.opts.config.maintenanceRestoreMaxBytes
+        ? { maxBytes: this.opts.config.maintenanceRestoreMaxBytes }
+        : {}),
+    });
+    this.maintenanceSvc = new MaintenanceService({
+      allowed,
+      log,
+      benchmark,
+      points,
+      busy: () =>
+        outsideState().active > 0
+          ? 'a DevOps run outside the box is active now; try again when it ends'
+          : liveToolchainWriters(pdir).length > 0
+            ? 'a tool install is writing the tool folders now; try again when it ends'
+            : null,
+      withNoWriter: (fn) => withNoToolchainWriter(pdir, fn),
+      excludeOf: (folder) => this.treePins.excludeOf(folder),
+      afterRestore: (folder) => {
+        this.treePins.clearMemo();
+        this.treePins.status(folder);
+      },
+    });
+    return this.maintenanceSvc;
+  }
+
+  /** Before an approved outside run: the guarded tool folders it can write get a restore point (permission on only). */
+  private recordMaintenancePoints(run: OutsideRunWrites): void {
+    const g = this.guard();
+    const roots = [...g.whole, ...g.legacy];
+    const real = (p: string) => {
+      try {
+        return realpathSync(p);
+      } catch {
+        return p;
+      }
+    };
+    const writes = run.folders.map(real);
+    const tcRoot = real(this.opts.toolchainsRoot ?? toolchainsRoot());
+    const devopsDir = join(tcRoot, 'devops');
+    const folders = roots
+      .map(real)
+      .filter((r) => writes.some((w) => w === r || w.startsWith(`${r}/`) || r.startsWith(`${w}/`)))
+      .filter((r) => r !== tcRoot || !writes.every((w) => w.startsWith(`${devopsDir}/`) || w === devopsDir));
+    if (writes.some((w) => w === devopsDir || w.startsWith(`${devopsDir}/`)) && existsSync(devopsDir))
+      folders.push(devopsDir);
+    this.maintenance().recordOutsideRun({ ...run, folders });
+  }
 
   /** tool-pin-lib: the guarded tool folders (the Guildwise folder whole, the user's own by their bin pins). */
   private guard(): GuardRoots {
