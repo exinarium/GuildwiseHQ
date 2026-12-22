@@ -836,6 +836,19 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return a;
   }
 
+  /**
+   * GWP-462: a plain Claude model on the main account of a workstation with no Claude sign-in at all fails here, before
+   * `claude` is spawned, with a clear reason, instead of Claude's own "Not logged in · Please run /login".
+   */
+  assertClaudeSignIn(bk: unknown, account: ClaudeAccount): void {
+    if (bk || !account.main || this.host.auth?.state !== 'none') return;
+    const cfg = this.live;
+    if ((cfg.authMode === 'api_key' && cfg.apiKey) || (cfg.authMode === 'oauth' && cfg.oauthToken)) return;
+    throw new Error(
+      'claude_not_signed_in: this workstation has no Claude sign-in; sign in, or turn on "Run every agent on this workstation on one backend and model" under Workstations',
+    );
+  }
+
   /** The command inside the main-clone shield when it applies (sandbox/main-clone-shield.ts); DevOps outside a box is never shielded. */
   private shielded<C extends { bin: string; args: string[] }>(
     cmd: C,
@@ -1689,7 +1702,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * the backend is not set up here. The credential reaches only this agent's claude process.
    */
   private backendSession(
-    agent: { model: string; roleKey: string; isDevops?: boolean },
+    agent: {
+      model: string;
+      roleKey: string;
+      isDevops?: boolean;
+      workstationOverride?: { backend: string; model: string } | undefined;
+    },
     sessionRef: string,
     orgId?: string,
     /** The project's account for this backend (S-A): a named account of this workstation, or `org`. Absent: main. */
@@ -1749,6 +1767,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
     const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account);
+    this.assertClaudeSignIn(bk, account);
     // The Vertex key file exists from here on: whatever fails before the process runs (and so before its exit hook can remove
     // the file) removes it.
     try {
@@ -2759,6 +2778,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
     const bk = this.backendSession(input.agent, input.chatId, input.orgId, input.account);
+    this.assertClaudeSignIn(bk, account);
     // see `start`: the Vertex key file is removed when anything fails before the process runs
     try {
       // REVIEW B1: the command gets the split folders too (as `start` does): the own main clone is never an `--add-dir`

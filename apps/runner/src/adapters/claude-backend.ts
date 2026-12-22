@@ -15,8 +15,20 @@ import type { BackendConfig } from '../direct/store.ts';
 export const backendOfModel = (model: string): { backend: BackendId; model: string } | null =>
   splitBackendModel(model);
 
-/** Roles that never take a backend credential: the CEO and the DevOps engineer run on the owner's own Claude login. */
-export function backendRoleProblem(agent: { roleKey: string; isDevops?: boolean }): string | null {
+/**
+ * Roles that never take a backend credential: the CEO and the DevOps engineer run on the owner's own Claude login. The one
+ * exception is the workstation's own switch "run every agent on this backend" (GWP-462): its owner chose it for this
+ * workstation, and the server marks the spec with it only when the switch decided the model.
+ */
+export function backendRoleProblem(agent: {
+  roleKey: string;
+  isDevops?: boolean;
+  model?: string;
+  workstationOverride?: { backend: string; model: string } | undefined;
+}): string | null {
+  const o = agent.workstationOverride;
+  const b = agent.model ? backendOfModel(agent.model) : null;
+  if (o && b && o.backend === b.backend && o.model === b.model) return null;
   if (agent.isDevops || agent.roleKey === 'devops' || agent.roleKey === 'ceo')
     return `the ${agent.roleKey} role works with the owner's own Claude login and full workstation access, which a backend credential cannot give: use a Claude model`;
   return null;
