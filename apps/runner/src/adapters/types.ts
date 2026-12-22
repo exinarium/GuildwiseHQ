@@ -15,6 +15,7 @@ import type { GrantedSkill } from '../capabilities/materialize.ts';
 import type { GuardConfig } from '../devops/guard.ts';
 import type { ReviewerRun } from '../review/reviewer-sandbox.ts';
 import type { Sandbox } from '../sandbox/sandbox.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 
 export interface RuntimeCapabilities {
   runtime: string;
@@ -306,6 +307,11 @@ export interface RuntimeSession {
   grantContext?: GrantContext;
   /** gate-fixes-6: the folders the outer box opened read-write (once and Always), real paths. Absent: none. */
   grantFolders?: string[];
+  /**
+   * Path-limited edit: the write scope the session's box was started with (its bind mounts are fixed from then on). A merge of
+   * main during the session that conflicts outside it is undone. Absent: the session has no write scope.
+   */
+  writeScope?: WriteScope;
 }
 
 export interface ChatStartInput {
