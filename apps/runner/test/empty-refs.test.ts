@@ -37,9 +37,9 @@ describe('removeEmptyLooseRefs', () => {
     expect(out).toEqual([{ repo: repo.clone, ref: PLANTED, path: join(common, PLANTED) }]);
     expect(existsSync(join(common, PLANTED))).toBe(false);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(`repo ${repo.clone}`);
-    expect(lines[0]).toContain(`ref ${PLANTED}`);
-    expect(lines[0]).toContain('empty ref file removed');
+    expect(lines[0]).toBe(
+      `empty ref file removed: repo ${repo.clone} ref ${PLANTED} (empty ref file, 0 bytes; a sandbox mount point left behind)`,
+    );
     // the folder git would remove itself is left (never a folder)
     expect(existsSync(join(common, 'refs', 'heads', 'guildwise'))).toBe(true);
   });

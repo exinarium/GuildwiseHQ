@@ -122,13 +122,13 @@ export function removeEmptyLooseRefs(
           unlinkSync(p);
         } catch (e) {
           log(
-            `empty ref file kept:repo ${repo} ref ${ref} (empty ref file, 0 bytes): ${(e as Error).message}`,
+            `empty ref file kept: repo ${repo} ref ${ref} (empty ref file, 0 bytes): ${(e as Error).message}`,
           );
           continue;
         }
         removed.push({ repo, ref, path: p });
         log(
-          `empty ref file removed:repo ${repo} ref ${ref} (empty ref file, 0 bytes; a sandbox mount point left behind)`,
+          `empty ref file removed: repo ${repo} ref ${ref} (empty ref file, 0 bytes; a sandbox mount point left behind)`,
         );
       }
     };

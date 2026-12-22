@@ -404,10 +404,11 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
     expect((m?.denyWrite ?? []).filter((p) => p.startsWith(join(common, 'refs', 'heads')))).toEqual([]);
   });
 
-  it('Codex: the fence is read-only inside the writable refs (on Linux the stable part only)', () => {
-    const fsOn = (platform: NodeJS.Platform) =>
+  it('Codex: the fence is read-only inside the writable refs (shielded on Linux: the stable part only)', () => {
+    const fsOn = (platform: NodeJS.Platform, shielded?: boolean) =>
       codexFilesystem({
         platform,
+        ...(shielded ? { shielded } : {}),
         cwd: card,
         readOnlyCwd: false,
         sandbox: { home: '/r/a/home', scratch: '/r/a/scratch', tmp: '/tmp/aom-x', cacheRoot: '/r/cache' },
@@ -419,11 +420,14 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
         aomReadPaths: [],
         codexReadPaths: [],
       } as unknown as Parameters<typeof codexFilesystem>[0]);
-    const linux = fsOn('linux');
+    const linux = fsOn('linux', true);
     expect(linux[join(common, 'refs')]).toBe('write');
     for (const p of stableRefFence(card)) expect(linux[p], p).toBe('read');
     for (const p of branchRefFence(card)) expect(linux[p], p).toBeUndefined();
-    const mac = fsOn('darwin');
+    // no shield (off, or bwrap cannot nest): the profile keeps the other branches read-only itself
+    const bare = fsOn('linux');
+    for (const p of refFence(card)) expect(bare[p], p).toBe('read');
+    const mac = fsOn('darwin', true);
     for (const p of refFence(card)) expect(mac[p], p).toBe('read');
   });
 
