@@ -42,7 +42,7 @@ if [ "$1" = compose ]; then
       echo "build $2" >> "$FAKE_ROOT/build.log"
       [ -f "$FAKE_ROOT/build-fails-$2" ] && { echo "failed to solve: target stage not found" >&2; exit 17; }
       exit 0 ;;
-    ps) [ "${2:-}" = -q ] && { case "$3" in app) [ -f "$S/running" ] && echo cid-app ;; postgres) echo cid-pg ;; esac; } ;;
+    ps) [ "${2:-}" = -q ] && { case "$3" in app) [ -f "$S/running" ] && echo cid-app ;; postgres) echo cid-pg ;; mailpit) [ -f "$S/stopped-mailpit" ] || echo cid-mailpit ;; esac; } ;;
     exec)
       # like the real thing, `exec -T` reads standard input: anything it finds there is gone
       cat >/dev/null
@@ -54,6 +54,16 @@ if [ "$1" = compose ]; then
       if [ -f "$FAKE_ROOT/up-hangs-once" ]; then rm -f "$FAKE_ROOT/up-hangs-once"; touch "$FAKE_ROOT/up-hanging"; /bin/sleep 30; fi
       echo "$*" >> "$FAKE_ROOT/up.log"
       if [[ "$*" == *rollback* ]]; then :; fi
+      # the services it starts: a stopped companion runs again; an up of companions only leaves the app's image as it is
+      only_companions=; shift
+      for a in "$@"; do
+        case "$a" in
+          -*) ;;
+          postgres|mailpit) rm -f "$S/stopped-$a"; [ -n "$only_companions" ] || only_companions=1 ;;
+          *) only_companions=0; rm -f "$S/stopped-$a" ;;
+        esac
+      done
+      [ "$only_companions" = 1 ] && exit 0
       # the new image is the one in the override file, if any
       img=$(sed -n 's/.*image: "\(.*\)"/\1/p' "$FAKE_ROOT/override.yml" 2>/dev/null | tail -n 1)
       if [ -f "$FAKE_ROOT/rollback.yml" ] && [[ "$*" == *--no-build* ]]; then img=$(sed -n 's/.*image: "\(.*\)"/\1/p' "$FAKE_ROOT/rollback.yml" | tail -n 1); fi
@@ -69,6 +79,14 @@ case "$1" in
   info) exit 0 ;;
   inspect)
     case "$*" in
+      *State.Running*)
+        # the container id is the last argument
+        case "${!#}" in
+          cid-pg) echo true ;;
+          cid-mailpit) if [ -f "$S/stopped-mailpit" ]; then echo false; else echo true; fi ;;
+          cid-app) if [ -f "$S/running" ]; then echo true; else echo false; fi ;;
+          *) echo false ;;
+        esac ;;
       *Labels*)
         # config_files|working_dir|project|environment_file; a test can write its own line to $FAKE_ROOT/labels
         if [ -f "$FAKE_ROOT/labels" ]; then cat "$FAKE_ROOT/labels"
