@@ -385,7 +385,14 @@ export const DeployStepSchema = z.discriminatedUnion('kind', [
   /** The server builds the image from those files with `compose build` (only the app service). */
   z.object({ kind: z.literal('build_image_server') }),
   /** This computer: rebuild and restart only the app service. */
-  z.object({ kind: z.literal('compose_up_local') }),
+  z.object({
+    kind: z.literal('compose_up_local'),
+    /**
+     * The other services of the compose file this environment starts when they are not running (never rebuilt, never
+     * recreated). Absent: every service that is not under a profile.
+     */
+    companions: z.array(ServiceNameSchema).max(20).optional(),
+  }),
   /** The server: restart only the app service. */
   z.object({ kind: z.literal('compose_up_remote') }),
   /**

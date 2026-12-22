@@ -33,7 +33,7 @@ import { directScript } from './setup-compile-direct.ts';
  *   ("already deployed" ends it), `AOM_DEPLOY_DRY_RUN=1` runs only the read-only checks and prints "would ...", and a final
  *   `AOM-DEPLOY {json}` line.
  * - Nothing here ever runs `down`, `rm` on a container, `-v`, `--remove-orphans` or `prune`: only the named service is
- *   restarted (`--no-deps`).
+ *   restarted; missing companions are started (`--no-deps`).
  */
 
 export interface CompiledFile {
@@ -857,14 +857,62 @@ function composeRunCustom(
   ];
 }
 
+/**
+ * The companions of a "this computer" environment: the other services of the compose file that must run (a proxy next to
+ * the app). Only the ones that are not running are started (`up -d --no-build --no-deps`), never rebuilt or recreated.
+ * Without a list: every service outside a profile (`config --services` leaves those out). Names are in `missing_cs`.
+ */
+function companionFunctions(env: SetupEnv, step: { companions?: string[] }): string[] {
+  const rebuilt = [
+    '"$SERVICE"',
+    ...(env.app.alsoRebuild
+      ? buildUnits(env)
+          .slice(1)
+          .map((u) => `"$${u.svc}"`)
+      : []),
+  ];
+  return [
+    'svc_running() {',
+    '  local id',
+    sh`  id="$(dc ps -q "$1" 2>/dev/null | head -n 1)" || id=`,
+    '  [ -n "$id" ] || return 1',
+    sh`  [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]`,
+    '}',
+    'find_missing_companions() {',
+    '  local s',
+    '  missing_cs=()',
+    step.companions
+      ? `  for s in ${step.companions.map(shq).join(' ')}; do`
+      : '  for s in $(dc config --services); do',
+    ...rebuilt.map((r) => `    [ "$s" != ${r} ] || continue`),
+    '    svc_running "$s" || missing_cs+=("$s")',
+    '  done',
+    '}',
+  ];
+}
+
 function localTail(env: SetupEnv): string[] {
   const out: string[] = ['', '# the end: check, go back if needed, tidy up'];
   const extra = env.app.alsoRebuild ? buildUnits(env).slice(1) : [];
+  const upStep = env.steps.find(
+    (x): x is Extract<DeployStep, { kind: 'compose_up_local' }> => x.kind === 'compose_up_local',
+  );
+  if (upStep) out.push(...companionFunctions(env, upStep));
   out.push(
     'if [ "$DRY_RUN" = 1 ]; then',
     env.health.kind === 'http'
       ? '  would "check $HEALTH_URL answers, and put the previous version back if it does not"'
       : '  would "let Guildwise check the site"',
+    ...(upStep
+      ? [
+          '  find_missing_companions',
+          '  if [ "${#missing_cs[@]}" -gt 0 ]; then',
+          '    for s in "${missing_cs[@]}"; do would "start $s (not running)"; done',
+          '  else',
+          '    would "start no companion (every other service is running or not part of this setup)"',
+          '  fi',
+        ]
+      : []),
     '  say "dry run finished: nothing was changed"',
     '  exit 0',
     'fi',
@@ -877,6 +925,23 @@ function localTail(env: SetupEnv): string[] {
         ? `  die ${shq(`the update failed after restarting ${svcNames(buildUnits(env))} (the previous versions are put back when they can be)`)}`
         : '  die "the update failed (the previous version is put back when it can be)"',
       'fi',
+    );
+  if (upStep)
+    out.push(
+      '# start the companions that are not running (never rebuilt, never recreated), then check that everything runs',
+      'find_missing_companions',
+      'if [ "${#missing_cs[@]}" -gt 0 ]; then',
+      '  if ! dc up -d --no-build --no-deps "${missing_cs[@]}" </dev/null; then',
+      '    die "a companion service did not start (${missing_cs[*]}); see the compose error above"',
+      '  fi',
+      '  for s in "${missing_cs[@]}"; do',
+      '    svc_running "$s" || die "the companion $s is not running after it was started"',
+      '    say "started companion $s"',
+      '  done',
+      'else',
+      '  say "no companion needed starting"',
+      'fi',
+      'svc_running "$SERVICE" || die "$SERVICE is not running after the update"',
     );
   out.push('FINISHED=1');
   out.push(
