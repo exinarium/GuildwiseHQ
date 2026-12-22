@@ -131,7 +131,26 @@ trap on_exit EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-if [ "$PREVIOUS" = "$TAG" ] && healthy; then
+svc_running() {
+  local id
+  id="$({ dc --profile '*' ps -q "$1" 2>/dev/null || dc ps -q "$1" 2>/dev/null; } | head -n 1)" || id=
+  [ -n "$id" ] || return 1
+  [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]
+}
+find_missing_companions() {
+  local s
+  missing_cs=()
+  for s in $(dc config --services); do
+    [ "$s" != "$SERVICE" ] || continue
+    svc_running "$s" || missing_cs+=("$s")
+  done
+}
+no_companion_missing() {
+  find_missing_companions
+  [ "${#missing_cs[@]}" -eq 0 ]
+}
+
+if [ "$PREVIOUS" = "$TAG" ] && healthy && no_companion_missing; then
   say "already deployed: $TAG is running and healthy"
   done_line
   exit 0
@@ -179,20 +198,6 @@ else
 fi
 
 # the end: check, go back if needed, tidy up
-svc_running() {
-  local id
-  id="$(dc ps -q "$1" 2>/dev/null | head -n 1)" || id=
-  [ -n "$id" ] || return 1
-  [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]
-}
-find_missing_companions() {
-  local s
-  missing_cs=()
-  for s in $(dc config --services); do
-    [ "$s" != "$SERVICE" ] || continue
-    svc_running "$s" || missing_cs+=("$s")
-  done
-}
 if [ "$DRY_RUN" = 1 ]; then
   would "check $HEALTH_URL answers, and put the previous version back if it does not"
   find_missing_companions

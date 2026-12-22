@@ -637,9 +637,10 @@ function localScript(setup: DeliverySetup, env: SetupEnv): string {
     '',
     ...localGuard(env),
     '',
+    ...(upStepOf(env) ? [...companionFunctions(env, upStepOf(env) ?? {}), ''] : []),
     extra.length
-      ? `if [ "$PREVIOUS" = "$TAG" ]${extra.map((u) => ` && [ "$${u.prev}" = "$${u.tag}" ]`).join('')} && healthy; then`
-      : 'if [ "$PREVIOUS" = "$TAG" ] && healthy; then',
+      ? `if [ "$PREVIOUS" = "$TAG" ]${extra.map((u) => ` && [ "$${u.prev}" = "$${u.tag}" ]`).join('')} && healthy${upStepOf(env) ? ' && no_companion_missing' : ''}; then`
+      : `if [ "$PREVIOUS" = "$TAG" ] && healthy${upStepOf(env) ? ' && no_companion_missing' : ''}; then`,
     '  say "already deployed: $TAG is running and healthy"',
     '  done_line',
     '  exit 0',
@@ -874,7 +875,7 @@ function companionFunctions(env: SetupEnv, step: { companions?: string[] }): str
   return [
     'svc_running() {',
     '  local id',
-    sh`  id="$(dc ps -q "$1" 2>/dev/null | head -n 1)" || id=`,
+    sh`  id="$({ dc --profile '*' ps -q "$1" 2>/dev/null || dc ps -q "$1" 2>/dev/null; } | head -n 1)" || id=`,
     '  [ -n "$id" ] || return 1',
     sh`  [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" = true ]`,
     '}',
@@ -888,8 +889,17 @@ function companionFunctions(env: SetupEnv, step: { companions?: string[] }): str
     '    svc_running "$s" || missing_cs+=("$s")',
     '  done',
     '}',
+    'no_companion_missing() {',
+    '  find_missing_companions',
+    '  [ "${#missing_cs[@]}" -eq 0 ]',
+    '}',
   ];
 }
+
+const upStepOf = (env: SetupEnv) =>
+  env.steps.find(
+    (x): x is Extract<DeployStep, { kind: 'compose_up_local' }> => x.kind === 'compose_up_local',
+  );
 
 function localTail(env: SetupEnv): string[] {
   const out: string[] = ['', '# the end: check, go back if needed, tidy up'];
@@ -897,7 +907,6 @@ function localTail(env: SetupEnv): string[] {
   const upStep = env.steps.find(
     (x): x is Extract<DeployStep, { kind: 'compose_up_local' }> => x.kind === 'compose_up_local',
   );
-  if (upStep) out.push(...companionFunctions(env, upStep));
   out.push(
     'if [ "$DRY_RUN" = 1 ]; then',
     env.health.kind === 'http'

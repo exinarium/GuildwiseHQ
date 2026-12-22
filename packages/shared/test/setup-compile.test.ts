@@ -541,3 +541,35 @@ describe('compose_up_local starts the companions that are not running', () => {
     expect(fileOf(a, 'scripts/production.sh')).toBe(fileOf(b, 'scripts/production.sh'));
   });
 });
+
+describe('the already-deployed shortcut does not hide a missing companion', () => {
+  const t = fileOf(compile(), 'scripts/uat.sh');
+  const fn = (name: string) => {
+    const at = t.indexOf(`${name}() {`);
+    expect(at, name).toBeGreaterThanOrEqual(0);
+    return t.slice(at, t.indexOf('\n}\n', at) + 3);
+  };
+  const runShortcut = (running: string[]) => {
+    const fns = ['svc_running', 'find_missing_companions', 'no_companion_missing'].map(fn).join('');
+    const script = [
+      'SERVICE=app',
+      `dc() { case "$1" in --profile) shift 2;; esac; case "$1" in config) printf 'app\\ncaddy\\n';; ps) case " ${running.join(' ')} " in *" $3 "*) echo "id-$3";; esac;; esac; }`,
+      'docker() { echo true; }',
+      fns,
+      'if no_companion_missing; then echo SHORTCUT; else echo MISSING:${missing_cs[*]}; fi',
+    ].join('\n');
+    return spawnSync('bash', ['-c', script], { encoding: 'utf8' }).stdout.trim();
+  };
+
+  it('the shortcut condition includes the companion check, defined before it', () => {
+    expect(t).toMatch(/if \[ "\$PREVIOUS" = "\$TAG" \] && healthy && no_companion_missing; then/);
+    expect(t.indexOf('no_companion_missing() {')).toBeLessThan(t.indexOf('already deployed'));
+  });
+  it('a missing companion stops the shortcut; none missing allows it', () => {
+    expect(runShortcut(['app'])).toBe('MISSING:caddy');
+    expect(runShortcut(['app', 'caddy'])).toBe('SHORTCUT');
+  });
+  it('running-state lookup also tries all profiles', () => {
+    expect(fn('svc_running')).toContain("dc --profile '*' ps -q");
+  });
+});
