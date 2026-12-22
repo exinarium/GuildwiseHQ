@@ -55,6 +55,14 @@ export interface PublicCard extends PublicCardSummary {
   createdBy: string;
   createdAt: string;
   outsideContent: { fields: boolean; title: boolean };
+  /** The other workflow fields (custom and research fields, `externalRef`, `reportPath`, ...), not the six above. */
+  fields: Record<string, unknown>;
+  docsNeeded: boolean;
+  designNeeded: boolean;
+  investigationOnly: boolean;
+  /** null: follows the project setting. */
+  mergeMainFirst: boolean | null;
+  integrationTests: boolean | null;
 }
 
 export interface PublicCardThreadMessage {
