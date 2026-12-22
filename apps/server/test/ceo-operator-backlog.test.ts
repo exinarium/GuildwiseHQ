@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { type CeoPolicy, involvementPreset, renderOperatorSection } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runBacklogTriage } from '../src/ceo/backlog-triage.ts';
+import { decisionsBriefSection, recordDecisionIn, showDecision } from '../src/ceo/decision-memory.ts';
 import { operatorEntriesOfPeriod } from '../src/ceo/operator-log.ts';
+import { loadCeo } from '../src/ceo/state.ts';
+import { withAppendTx } from '../src/db/tx.ts';
 import { appoint, keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -278,5 +282,179 @@ describe('backlog triage after a release', () => {
     );
     await pass(31);
     expect(await count(`SELECT count(*) AS n FROM backlog_triage_runs WHERE org_id=$1`, [org])).toBe(before);
+  });
+});
+
+describe("park and next-batch verdicts in Ada's decision memory", () => {
+  const ids: Record<string, string> = {};
+  const id = (k: string) => ids[k] as string;
+  const runKey = `asked:${randomUUID()}:memory`;
+  const owner = (method: string, url: string, body?: unknown) =>
+    w.t.req(method, url, { cookie: w.owner.cookie, ...(body !== undefined ? { body } : {}) });
+  const memoryOf = async (itemId: string) =>
+    (await q(
+      `SELECT m.*, t.text, t.quote FROM ceo_memories m JOIN ceo_memory_text t ON t.memory_id = m.id
+        WHERE m.org_id=$1 AND m.kind='decision' AND m.subject_id=$2 AND m.status <> 'forgotten'`,
+      [org, itemId],
+    )) as any[];
+  const triage = async (key = runKey) => {
+    const ceo = await loadCeo(w.t.app.ctx.pool, org);
+    const projectKey = (await q('SELECT key FROM projects WHERE id=$1', [w.projectId]))[0]?.key as string;
+    return runBacklogTriage(
+      w.t.app.ctx,
+      ceo as NonNullable<typeof ceo>,
+      { orgId: org, projectId: w.projectId, projectKey, runKey: key, trigger: 'asked', openItems: 2 },
+      w.t.clock.now(),
+    );
+  };
+
+  it('an acted park or next batch writes one decision memory shaped like a drop, with the item, verdict and reason', async () => {
+    await setLevel('check_ins');
+    ids.next = await item('Keyboard shortcuts for the search box');
+    ids.park = await item('Rounded corners on avatar pictures', { priority: 'low' });
+    await triage();
+    for (const [k, what] of [
+      ['next', 'Keep a backlog item for the next batch'],
+      ['park', 'Park a backlog item'],
+    ] as const) {
+      const v = await verdictOf(id(k));
+      expect([v.verdict, v.state]).toEqual([k === 'park' ? 'park' : 'next_batch', 'acted']);
+      const mem = await memoryOf(id(k));
+      expect(mem).toHaveLength(1);
+      const m = mem[0];
+      expect(m).toMatchObject({
+        kind: 'decision',
+        source: 'ceo_decision',
+        class: 'backlog.manage',
+        subject_kind: 'backlog_item',
+        subject_id: id(k),
+        source_ref: `triage:${runKey}:${id(k)}`,
+        action_id: null,
+        quote: `Backlog triage: ${v.reason}`,
+      });
+      expect(m.text).toContain(what);
+      expect(m.text).toContain((await row(id(k))).title);
+    }
+    // the same columns as the drop entry the engine wrote with its action, apart from the action
+    const drop = (
+      (await q(
+        `SELECT m.*, t.text, t.quote FROM ceo_memories m JOIN ceo_memory_text t ON t.memory_id = m.id
+          WHERE m.org_id=$1 AND m.kind='decision' AND m.class='backlog.manage' AND m.action_id IS NOT NULL LIMIT 1`,
+        [org],
+      )) as any[]
+    )[0];
+    expect(drop).toBeDefined();
+    const filled = (r: Record<string, unknown>) =>
+      Object.keys(r)
+        .filter((k) => r[k] !== null && k !== 'action_id')
+        .sort();
+    expect(filled((await memoryOf(id('park')))[0])).toEqual(filled(drop));
+  });
+
+  it('a second run of the same key adds no entry', async () => {
+    await triage();
+    expect(await memoryOf(id('park'))).toHaveLength(1);
+    expect(await memoryOf(id('next'))).toHaveLength(1);
+  });
+
+  it('the entry shows in the brief and in show decision', async () => {
+    const brief = await decisionsBriefSection(w.t.app.ctx, org, {
+      subjects: [{ kind: 'backlog_item', id: id('park') }],
+      maxLines: 20,
+    });
+    expect(brief).toContain('Park a backlog item');
+    const shown = await showDecision(w.t.app.ctx, org, id('park'));
+    expect(shown).toContain('Park a backlog item');
+    expect(shown).toContain((await memoryOf(id('park')))[0].id);
+  });
+
+  it('a correction naming the decision is recorded against it', async () => {
+    const decision = (await memoryOf(id('next')))[0];
+    const res = await ok<any>(
+      owner('POST', '/api/ceo/corrections', {
+        decisionId: decision.id,
+        text: 'Shortcuts can wait longer than that',
+        rule: 'Keyboard shortcut items are parked, not kept for the next batch',
+      }),
+    );
+    const mem = (await q('SELECT * FROM ceo_memories WHERE id=$1', [res.memoryId]))[0] as any;
+    expect(mem.about_memory_id).toBe(decision.id);
+    expect(mem.class).toBe('backlog.manage');
+    const ev = (
+      await q(`SELECT payload FROM events WHERE type='CeoCorrected' AND payload->>'correctionId'=$1`, [
+        res.correctionId,
+      ])
+    )[0] as any;
+    expect(ev.payload.decisionId).toBe(decision.id);
+    const brief = await decisionsBriefSection(w.t.app.ctx, org, {
+      subjects: [{ kind: 'backlog_item', id: id('next') }],
+      maxLines: 20,
+    });
+    expect(brief).toContain('CORRECTED');
+  });
+
+  it('an unknown decision is 404; undo of an action-less decision that is no triage verdict is refused', async () => {
+    const unknown = await owner('POST', '/api/ceo/corrections', {
+      decisionId: randomUUID(),
+      text: 'That was wrong',
+    });
+    expect(unknown.status).toBe(404);
+    const other = randomUUID();
+    await withAppendTx(w.t.app.ctx.pool, async (tx) => {
+      const ceo = await loadCeo(tx, org);
+      await recordDecisionIn(w.t.app.ctx, tx, {
+        orgId: org,
+        ceoAgentId: ceo?.agentId as string,
+        cls: 'backlog.manage',
+        what: 'Something with no action',
+        reason: 'a reason',
+        subjectKind: 'backlog_item',
+        subjectId: other,
+        subjectLabel: 'X',
+        level: 'check_ins',
+        sourceRef: `test:${other}`,
+      });
+    });
+    const memId = (await memoryOf(other))[0].id;
+    const undo = await owner('POST', '/api/ceo/corrections', {
+      decisionId: memId,
+      text: 'Take that back',
+      remedy: 'undo',
+    });
+    expect(undo.status).toBe(400);
+    expect(undo.body?.error?.code ?? undo.body?.code).toBe('nothing_to_undo');
+  });
+
+  it("undo of a park keeps the item open as the owner's, records the lesson, and the next run only suggests", async () => {
+    const decision = (await memoryOf(id('park')))[0];
+    const res = await ok<any>(
+      owner('POST', '/api/ceo/corrections', {
+        decisionId: decision.id,
+        text: 'I want to keep this one open',
+        remedy: 'undo',
+      }),
+    );
+    expect(res.remedyResult).toMatch(/^Kept open/);
+    expect((await verdictOf(id('park'))).state).toBe('owner_kept');
+    expect((await row(id('park'))).status).toBe('open');
+    const lesson = (await q(
+      `SELECT * FROM ceo_memories WHERE org_id=$1 AND source='owner_undo' AND about_memory_id=$2`,
+      [org, decision.id],
+    )) as any[];
+    expect(lesson).toHaveLength(1);
+    expect(lesson[0].source_ref).toBe(decision.source_ref);
+    // a later run parks it no more: the owner kept it
+    await triage(`asked:${randomUUID()}:after-undo`);
+    const v = await verdictOf(id('park'));
+    expect(v.verdict).toBe('park');
+    expect(v.state).toBe('suggested');
+  });
+
+  it('a park that is only a suggestion (Hands-on) writes no decision memory', async () => {
+    await setLevel('hands_on');
+    const parked = await item('Thinner borders on the settings cards', { priority: 'low' });
+    await triage(`asked:${randomUUID()}:hands-on`);
+    expect((await verdictOf(parked)).state).not.toBe('acted');
+    expect(await memoryOf(parked)).toHaveLength(0);
   });
 });

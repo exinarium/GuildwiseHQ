@@ -656,10 +656,11 @@ export async function keepTriagedItem(
   itemId: string,
 ): Promise<string> {
   return withAppendTx(ctx.pool, async (tx) => {
-    const row = await one(tx, `SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key=$2 FOR UPDATE`, [
-      itemId,
-      runKey,
-    ]);
+    const row = await one(
+      tx,
+      `SELECT * FROM backlog_triage_verdicts WHERE item_id=$1 AND run_key=$2 FOR UPDATE`,
+      [itemId, runKey],
+    );
     if (!row) return 'Not undone: that verdict was not found.';
     if (row.state === 'owner_kept') return 'Not undone: the item is already kept open.';
     if (row.state !== 'acted' || (row.verdict !== 'park' && row.verdict !== 'next_batch'))
