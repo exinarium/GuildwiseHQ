@@ -3575,8 +3575,10 @@ export class ShiftSupervisor {
       }
     }
     // the card worktrees as they are now: what this shift changes there is refused and reverted (finding 2)
+    // the window opens before the snapshot: a runner removal that runs while it is taken is still the runner's
     const t1 = Date.now();
-    s.cardFence = { before: await snapshotCardWorktrees(this.deps.paths.worktrees), startedAtMs: Date.now() };
+    const before = await snapshotCardWorktrees(this.deps.paths.worktrees);
+    s.cardFence = { before, startedAtMs: t1 };
     this.log.info(devopsPrepareLine(s.msg, clone, Date.now() - t1));
     return true;
   }
