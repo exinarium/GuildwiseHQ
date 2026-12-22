@@ -10,7 +10,7 @@ import {
 import { type AuthSession, sessionOfUser } from '../auth/sessions.ts';
 import { loadVisibleCard } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
-import { one } from '../db/sql.ts';
+import { one, type Row } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { dismissOnlyCloses } from '../queries/desk.ts';
@@ -67,20 +67,16 @@ export async function addBacklogItemAsKey(
   });
 }
 
-/** Why a key may not close this Desk item, or null. Facts come from the server's own row. */
-export async function deskRefusalForKey(
-  ctx: Ctx,
-  key: OrgKeyAuth,
-  itemId: string,
-): Promise<{ reason: NeverReason; scope: boolean } | null> {
-  const row = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1 AND org_id=$2', [itemId, key.orgId]);
-  if (!row || !row.project_id || !key.projectIds.includes(row.project_id))
-    throw notFound('desk item not found', 'desk_item_not_found');
+/** Why a key may not close this Desk item (pure, from the server's own row), or null. */
+export function refusalOfDeskRow(
+  row: { kind?: unknown; subkind?: unknown; data?: unknown },
+  key: Pick<OrgKeyAuth, 'effectiveScopes'>,
+): { reason: NeverReason; scope: boolean } | null {
   const facts: KeyDeskFacts = {
     kind: row.kind,
     subkind: row.subkind ?? null,
     data: row.data ?? null,
-    dismissOnlyCloses: dismissOnlyCloses(row),
+    dismissOnlyCloses: dismissOnlyCloses(row as Row),
     ownerKeeps: () => true,
   };
   // Never trust a throw: an item that cannot be read is a passkey item, which no key closes.
@@ -91,6 +87,18 @@ export async function deskRefusalForKey(
     reason = 'passkey_level';
   }
   return reason ? { reason, scope: reason === 'not_environment' } : null;
+}
+
+/** Why a key may not close this Desk item, or null. Facts come from the server's own row. */
+export async function deskRefusalForKey(
+  ctx: Ctx,
+  key: OrgKeyAuth,
+  itemId: string,
+): Promise<{ reason: NeverReason; scope: boolean } | null> {
+  const row = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1 AND org_id=$2', [itemId, key.orgId]);
+  if (!row || !row.project_id || !key.projectIds.includes(row.project_id))
+    throw notFound('desk item not found', 'desk_item_not_found');
+  return refusalOfDeskRow(row, key);
 }
 
 async function gate(ctx: Ctx, key: OrgKeyAuth, itemId: string): Promise<void> {

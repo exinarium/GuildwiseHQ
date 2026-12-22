@@ -76,6 +76,8 @@ const config = defineConfig({
     { name: 'involvement', testMatch: 'involvement.spec.ts', dependencies: ['auth'] },
     // Involvement levels on the Desk: a Check-ins organization with a reachable CEO on a paired mock runner.
     { name: 'involvement-routing', testMatch: 'involvement-routing.spec.ts', dependencies: ['auth'] },
+    // Ada as the operator: the watch loop acts within the involvement level and lists it in the daily report
+    { name: 'operator-loop', testMatch: 'operator-loop.spec.ts', dependencies: ['auth'] },
     // "How involved do you want to be?" in setup: the hub step and page, Settings > Ada closing it, a scripted computer's answer.
     { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
@@ -224,6 +226,7 @@ const config = defineConfig({
     // Outgoing webhooks (Org settings tab, signed deliveries to a receiver in the spec, retries on the test clock): own key and project.
     { name: 'org-webhooks', testMatch: 'org-webhooks.spec.ts', dependencies: ['auth'] },
     { name: 'ada-api-messages', testMatch: 'ada-api-messages.spec.ts', dependencies: ['auth'] },
+    { name: 'public-api-read', testMatch: 'public-api-read.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },

@@ -200,7 +200,12 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
       ...(foreignOwner ? { ownerKeeps: 'card_owner' } : {}),
       // A loop, a park or a stop-loss is released from what the card shows (its thread, handoffs, usage), not from a cited
       // ledger entry: the CEO acts on it without one (owner decision, 22 Oct).
-      needsEvidence: !branchDelegated && !LOOP_RELEASE_SUBKINDS.includes(item.subkind),
+      // An environment problem the owner handed to Ada (the switch, checked above) is a fact of the machine, not a matter of
+      // precedent: there is no ledger entry to cite.
+      needsEvidence:
+        !branchDelegated &&
+        !LOOP_RELEASE_SUBKINDS.includes(item.subkind) &&
+        item.subkind !== DESK_SUBKIND.environmentProblem,
       data: { item },
     };
   },

@@ -172,6 +172,12 @@ export function applyInvolvement(p: CeoPolicy): CeoPolicy {
   for (const [key, k] of Object.entries(INVOLVEMENT_DESK_KIND)) setDesk(e, key, mode(k));
   setDelegated(e, 'definition_approval', ada('hiring'));
 
+  // GW2-07 section 3: CI and pins are never asked of the owner below Hands-on, so the operator may act on them.
+  if (loose) {
+    setClass(e, 'ci.fix_card', 'decide');
+    setClass(e, 'delivery.pin_bump', 'decide');
+  }
+
   // Level-only rows (GW2-07 section 6, second table).
   setDelegated(e, 'completion_action', inv.level !== 'hands_on');
   setDelegated(e, 'outbound', inv.level === 'hands_off');

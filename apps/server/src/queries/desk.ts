@@ -640,6 +640,7 @@ export function toDeskDto(
             ...(r.data.ceo.orderTurns ? { orderTurns: r.data.ceo.orderTurns } : {}),
             ...(r.data.ceo.decidedForYou ? { decidedForYou: r.data.ceo.decidedForYou } : {}),
             ...(r.data.ceo.handledByTeam ? { handledByTeam: r.data.ceo.handledByTeam } : {}),
+            ...(r.data.ceo.operator ? { operator: r.data.ceo.operator } : {}),
             scores: r.data.ceo.scores ?? [],
             fallback: r.data.fallback === true,
           },
@@ -748,10 +749,20 @@ export async function listDesk(
     /** Only the items the user has snoozed (the Snoozed view), soonest back first. */
     snoozed?: boolean | undefined;
     now?: Date | undefined;
+    /** The public API's keyset page of the closed items: only those after this one (updated_at as stored, id), at most `closedLimit`. */
+    closedAfter?: { at: string; id: string } | undefined;
+    closedLimit?: number | undefined;
   },
   holds?: { runners: RunnerRegistry; now: Date },
 ): Promise<DeskListResponse> {
   const params = [userId, opts.projectId ?? null, orgId];
+  const closedPaged = opts.closedAfter !== undefined || opts.closedLimit !== undefined;
+  const closedParams = closedPaged
+    ? [...params, opts.closedAfter?.at ?? null, opts.closedAfter?.id ?? null, opts.closedLimit ?? 100]
+    : params;
+  const closedPage = closedPaged
+    ? `AND ($4::timestamptz IS NULL OR d.updated_at < $4::timestamptz OR (d.updated_at = $4::timestamptz AND d.id > $5::uuid))`
+    : '';
   // Postgres rejects a parameter no statement uses, so each query gets only the ones it names.
   const openParams = [...params, opts.now ?? new Date()];
   const snoozedParams = [...openParams, [...SNOOZE_REFUSED_SUBKINDS]];
@@ -778,8 +789,8 @@ export async function listDesk(
       ? []
       : await rows(
           db,
-          `${SELECT} WHERE ${scope} AND d.status <> 'open' AND NOT (d.subkind IS DISTINCT FROM '${CEO_DECISION_SUBKIND}' AND ${UNREVIEWED_CEO_DECISION_SQL}) ORDER BY d.updated_at DESC, d.id LIMIT 100`,
-          params,
+          `${SELECT} WHERE ${scope} AND d.status <> 'open' AND NOT (d.subkind IS DISTINCT FROM '${CEO_DECISION_SUBKIND}' AND ${UNREVIEWED_CEO_DECISION_SQL}) ${closedPage} ORDER BY d.updated_at DESC, d.id LIMIT ${closedPaged ? '$6::int' : '100'}`,
+          closedParams,
         );
   const all = [...open, ...closed];
   const dedup = await dedupEntriesFor(db, [...new Set(all.flatMap((r) => r.dedup_ledger_ids as string[]))]);

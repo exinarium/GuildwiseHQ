@@ -508,6 +508,8 @@ export async function listCiRuns(
   projectId: string,
   repoId: string | null,
   limit: number,
+  /** The public API's keyset page: after this run, with the id as tie-breaker, and no cap of 50. */
+  page?: { afterId: string | null },
 ): Promise<CiRunDto[]> {
   let path: string | null = null;
   if (repoId) {
@@ -518,8 +520,14 @@ export async function listCiRuns(
   const [rs, defs] = await Promise.all([
     rows(
       db,
-      `${RUN_SELECT} WHERE r.project_id=$1 AND ($2::text IS NULL OR r.path=$2) ORDER BY r.requested_at DESC LIMIT $3`,
-      [projectId, path, Math.min(50, Math.max(1, limit))],
+      page
+        ? `${RUN_SELECT} WHERE r.project_id=$1 AND ($2::text IS NULL OR r.path=$2)
+             AND ($4::uuid IS NULL OR (r.requested_at, r.id) < (SELECT x.requested_at, x.id FROM ci_runs x WHERE x.id=$4 AND x.project_id=$1))
+            ORDER BY r.requested_at DESC, r.id DESC LIMIT $3`
+        : `${RUN_SELECT} WHERE r.project_id=$1 AND ($2::text IS NULL OR r.path=$2) ORDER BY r.requested_at DESC LIMIT $3`,
+      page
+        ? [projectId, path, Math.max(1, limit), page.afterId]
+        : [projectId, path, Math.min(50, Math.max(1, limit))],
     ),
     rows(db, 'SELECT path, approved_sha256 FROM ci_definitions WHERE project_id=$1', [projectId]),
   ]);
