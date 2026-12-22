@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  CHECK_TIMEOUT_MAX_MIN,
   HANDOFF_BUDGET_CAP_DEFAULT_MIN,
   type IntegrationSuite,
   UNIT_HANDOFF_TIMEOUT_MIN,
@@ -180,8 +181,26 @@ export const CheckEvidenceSchema = z.object({
       ran: z.number().int().min(0),
     })
     .optional(),
+  /**
+   * The run hit its own limit (`firstLimitMin`) and was run once more with `retryLimitMin` (GWP-454); the row's other
+   * fields are the retry's. `retryLimitMin` absent: it was not run again (why is in the summary).
+   */
+  timeoutRetry: z
+    .object({
+      firstLimitMin: z.number().int().min(1),
+      retryLimitMin: z.number().int().min(1).optional(),
+      firstDurationMs: z.number().int().min(0),
+    })
+    .optional(),
 });
 export type CheckEvidence = z.infer<typeof CheckEvidenceSchema>;
+
+/** Where the owner raises a handoff run's own limit (the Environments page wording). */
+export function checkTimeLimitHint(kind: 'check' | 'unit'): string {
+  return kind === 'unit'
+    ? `Environments > Test copies > Tests and settings > Unit tests, "Longest handoff run (minutes)", at most ${CHECK_TIMEOUT_MAX_MIN}`
+    : `Environments > Test copies > Tests and settings > Checks, "Longest run (minutes)", at most ${CHECK_TIMEOUT_MAX_MIN}`;
+}
 
 /**
  * The blocking results when every one of them is a unit run that did not finish with no failures (it ran out of time with
