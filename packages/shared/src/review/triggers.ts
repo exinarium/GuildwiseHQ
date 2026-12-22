@@ -128,12 +128,41 @@ export function triggerMatches(
   }
 }
 
-/** Is the repository configured for PR review: PR-only, or settings that turn on the pull request or merge trigger. */
+/**
+ * Is the repository configured for PR review: PR-only, or settings that turn on the pull request, merge or schedule
+ * trigger.
+ */
 export function configuredForPrReview(
   prOnly: boolean,
   settings: PrReviewRepoSettings | null | undefined,
 ): boolean {
   if (prOnly) return true;
   if (!settings) return false;
-  return settings.triggers.pullRequest || settings.triggers.merge;
+  return settings.triggers.pullRequest || settings.triggers.merge || settings.triggers.schedule;
+}
+
+/**
+ * The branches whose heads the pull request list also reads: the merge branch, when the merge trigger or the schedule
+ * is on. None without a known main branch when the setting is 'default'.
+ */
+export function watchedBranches(
+  settings: PrReviewRepoSettings | null | undefined,
+  mainBranch: string | null,
+): string[] {
+  if (!settings || !(settings.triggers.merge || settings.triggers.schedule)) return [];
+  if (settings.mergeBranch === 'default' && mainBranch === null) return [];
+  return [mergeBranchOf(settings.mergeBranch, mainBranch ?? '')];
+}
+
+/**
+ * A branch head seen by the list. The first sight stores it and reviews nothing; a different head is a merge (a
+ * review of the previous head..the new head). The same head is nothing new.
+ */
+export function branchHeadMove(
+  previous: string | null | undefined,
+  head: string,
+): { kind: 'first_sight' } | { kind: 'unchanged' } | { kind: 'moved'; baseSha: string } {
+  if (!previous) return { kind: 'first_sight' };
+  if (previous === head) return { kind: 'unchanged' };
+  return { kind: 'moved', baseSha: previous };
 }

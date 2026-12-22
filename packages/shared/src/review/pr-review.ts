@@ -60,12 +60,25 @@ export const OpenChangeSchema = z.object({
 });
 export type OpenChange = z.infer<typeof OpenChangeSchema>;
 
+/**
+ * The head of a branch the list was asked about (the merge trigger and the schedule), and the pull request whose merge
+ * commit it is, when the git host links one.
+ */
+export const BranchHeadSchema = z.object({
+  name: z.string().min(1).max(200),
+  headSha: z.string().regex(/^[0-9a-f]{40}$/),
+  mergedPr: z.number().int().positive().nullable(),
+});
+export type BranchHead = z.infer<typeof BranchHeadSchema>;
+
 /** `command.result` of `repo.list_prs`. `complete: false`: there were more open pull requests than listed. */
 export const RepoListPrsResultSchema = z.discriminatedUnion('ok', [
   z.object({
     ok: z.literal(true),
     complete: z.boolean(),
     changes: z.array(OpenChangeSchema).max(PR_LIST_LIMIT),
+    /** The heads of the branches asked for (`pr-list:2` runners); a branch that could not be read is left out. */
+    branches: z.array(BranchHeadSchema).max(10).optional(),
   }),
   z.object({
     ok: z.literal(false),

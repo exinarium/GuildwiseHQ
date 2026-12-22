@@ -1073,11 +1073,15 @@ export const RepoListPrsPayloadSchema = z.object({
   forge: ForgeKindSchema.optional(),
   /** The project's "post as" plan (absent: no app selected, today's credentials). */
   postAs: PostAsPlanSchema.optional(),
+  /** Also read the heads of these branches (the PR review merge trigger and schedule; `pr-list:2` runners). */
+  branches: z.array(z.string().min(1).max(200)).max(10).optional(),
 });
 export type RepoListPrsPayload = z.infer<typeof RepoListPrsPayloadSchema>;
 
 /** Announced by a runner that understands `repo.list_prs`. */
 export const PR_LIST_CAPABILITY = 'pr-list:1';
+/** Announced by a runner that also answers the branch heads asked for in `repo.list_prs`. */
+export const PR_LIST_CAPABILITY_2 = 'pr-list:2';
 
 /**
  * `repo.commit_status`: sets a commit status (for example the hard size check, context `size-budget`) on a commit of the

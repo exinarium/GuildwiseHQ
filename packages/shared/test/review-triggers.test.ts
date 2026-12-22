@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PrReviewRunPayloadSchema } from '../src/review/pr-review.ts';
 import { PR_REVIEW_REPO_SETTINGS_TODAY, type PrReviewRepoSettings } from '../src/review/repo-settings.ts';
 import {
+  branchHeadMove,
   capClassOf,
   configuredForPrReview,
   isFollowUpSource,
@@ -11,6 +12,7 @@ import {
   rangeTitle,
   reviewDedupeKey,
   triggerMatches,
+  watchedBranches,
 } from '../src/review/triggers.ts';
 
 const A = 'a'.repeat(40);
@@ -156,7 +158,27 @@ describe('configuredForPrReview', () => {
     expect(configuredForPrReview(false, null)).toBe(false);
     expect(configuredForPrReview(false, settings())).toBe(true);
     expect(configuredForPrReview(false, settings({ triggers: { ...allOff, merge: true } }))).toBe(true);
+    expect(configuredForPrReview(false, settings({ triggers: { ...allOff, schedule: true } }))).toBe(true);
     expect(configuredForPrReview(false, settings({ triggers: { ...allOff, manual: true } }))).toBe(false);
+  });
+});
+
+describe('watched branches and head moves', () => {
+  it('watches the merge branch only when the merge trigger or the schedule is on', () => {
+    expect(watchedBranches(null, 'main')).toEqual([]);
+    expect(watchedBranches(settings({ triggers: { ...allOff, pullRequest: true } }), 'main')).toEqual([]);
+    expect(watchedBranches(settings({ triggers: { ...allOff, merge: true } }), 'main')).toEqual(['main']);
+    expect(watchedBranches(settings({ triggers: { ...allOff, schedule: true } }), 'dev')).toEqual(['dev']);
+    expect(
+      watchedBranches(settings({ triggers: { ...allOff, merge: true }, mergeBranch: 'release' }), null),
+    ).toEqual(['release']);
+    expect(watchedBranches(settings({ triggers: { ...allOff, merge: true } }), null)).toEqual([]);
+  });
+
+  it('a first sight reviews nothing, the same head is unchanged, a new head is a move from the old one', () => {
+    expect(branchHeadMove(null, A)).toEqual({ kind: 'first_sight' });
+    expect(branchHeadMove(A, A)).toEqual({ kind: 'unchanged' });
+    expect(branchHeadMove(B, A)).toEqual({ kind: 'moved', baseSha: B });
   });
 });
 

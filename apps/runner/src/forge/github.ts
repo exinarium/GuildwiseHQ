@@ -554,6 +554,40 @@ export class GitHubForge implements Forge {
     return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
   }
 
+  /**
+   * The head of a branch and the pull request whose merge commit it is (read-only; the PR review merge trigger). Null
+   * when the branch cannot be read.
+   */
+  async branchHead(
+    repo: RemoteRepo,
+    branch: string,
+  ): Promise<{ headSha: string; mergedPr: number | null } | null> {
+    const enc = encodeURIComponent(branch);
+    const b = await this.gh(
+      ['api', `repos/${repo.fullName}/branches/${enc}`, '--jq', '.commit.sha'],
+      undefined,
+      repo.fullName,
+    );
+    const headSha = b.exitCode === 0 ? b.stdout.trim() : '';
+    if (!/^[0-9a-f]{40}$/.test(headSha)) return null;
+    const p = await this.gh(
+      ['api', `repos/${repo.fullName}/commits/${headSha}/pulls`],
+      undefined,
+      repo.fullName,
+    );
+    let mergedPr: number | null = null;
+    if (p.exitCode === 0) {
+      try {
+        const list = JSON.parse(p.stdout || '[]') as { number?: unknown; merge_commit_sha?: unknown }[];
+        const hit = Array.isArray(list) ? list.find((x) => x.merge_commit_sha === headSha) : undefined;
+        if (hit && Number.isInteger(hit.number) && (hit.number as number) > 0) mergedPr = hit.number as number;
+      } catch {
+        mergedPr = null;
+      }
+    }
+    return { headSha, mergedPr };
+  }
+
   async branchRules(repo: RemoteRepo, branch: string): Promise<BranchRules | null> {
     try {
       const enc = encodeURIComponent(branch);
