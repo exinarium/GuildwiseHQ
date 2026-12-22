@@ -15,6 +15,7 @@ import {
   stringifyOpenApi,
   validateOpenApiStructure,
 } from '@aom/shared';
+import { Validator } from '@seriousme/openapi-schema-validator';
 import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -77,6 +78,12 @@ const documented = () => {
 describe('OpenAPI description of /api/v1', () => {
   it('is a valid OpenAPI 3.1 document', () => {
     expect(validateOpenApiStructure(doc)).toEqual([]);
+  });
+
+  it('passes the OpenAPI 3.1 schema validator', async () => {
+    const result = await new Validator().validate(JSON.parse(JSON.stringify(doc)));
+    expect(result.errors ?? []).toEqual([]);
+    expect(result.valid).toBe(true);
   });
 
   it('is the committed file (regenerate with UPDATE_OPENAPI=1)', () => {
