@@ -38,11 +38,14 @@ async function mergeItem(title: string) {
   await p.run('Rex', { kind: 'outcome', outcomeId: 'approve', note: 'ok', data: { score: 4 } });
   await p.run('Ria', { kind: 'outcome', outcomeId: 'approve', note: 'ok', data: { score: 4 } });
   await p.run('Tess', testPass());
-  await q('UPDATE cards SET head_sha=$2 WHERE id=$1', [card.id, SHA1]);
+  // The verdicts are bound to the commit they judged: move them with the head, or finalize lapses the review.
+  await q('UPDATE cards SET head_sha=$2, reviewed_sha=$2, tested_sha=$2 WHERE id=$1', [card.id, SHA1]);
   const out = await ok<any>(
     w.t.req('POST', `/api/cards/${card.id}/finalize`, { cookie: w.owner.cookie, body: {} }),
   );
+  expect(out.gate).toBeUndefined();
   expect(out.state).toBe('awaiting_approval');
+  expect(out.deskItemId).toEqual(expect.any(String));
   return { card, itemId: out.deskItemId as string };
 }
 

@@ -946,10 +946,10 @@ export class ChatManager {
   private async fenceStart(chat: ActiveChat): Promise<void> {
     if (!(chat.msg.agent.isDevops === true || chat.fullPower)) return;
     try {
-      chat.cardFence = {
-        before: await snapshotCardWorktrees(this.deps.paths.worktrees),
-        startedAtMs: Date.now(),
-      };
+      // the window opens before the snapshot: a runner removal that runs while it is taken is still the runner's
+      const startedAtMs = Date.now();
+      const before = await snapshotCardWorktrees(this.deps.paths.worktrees);
+      chat.cardFence = { before, startedAtMs };
     } catch (err) {
       this.log.warn(`chat ${chat.msg.chatId}: the card worktrees could not be recorded: ${String(err)}`);
     }
