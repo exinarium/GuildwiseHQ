@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -55,7 +55,12 @@ import {
   type ModelCredential,
   modelProxyPlan,
 } from '../box/launch.ts';
-import { launchMacBox, macBoxMissing } from '../box/macos-launch.ts';
+import {
+  launchMacBox,
+  launchMacScopedBox,
+  macBoxMissing,
+  probeMacScopedBox,
+} from '../box/macos-launch.ts';
 import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
@@ -73,7 +78,7 @@ import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { shieldCommand } from '../sandbox/main-clone-shield.ts';
-import { harnessWriteScope } from '../sandbox/path-limited.ts';
+import { harnessWriteScope, scopedLauncherFor } from '../sandbox/path-limited.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
@@ -188,6 +193,7 @@ import {
   DEVOPS_INHERITED_ENV,
   forRunnerBox,
   gitDirsOf,
+  HOME_SECRETS,
   isReadOnlyWorktreeRole,
   type LaunchSettings,
   type SandboxMode,
@@ -832,6 +838,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       scopedBin?: () => { path: string; real: string };
       /** Test hook: the harness launch of a path-limited session (default: `launchInHarnessSandbox`). */
       launch?: typeof launchInHarnessSandbox;
+      /** Test hook: the Seatbelt probe of a path-limited session on macOS (default: `probeMacScopedBox`). */
+      seatbeltProbe?: () => { ok: boolean; reason: string };
+      /** Test hook: the Seatbelt launch of a path-limited session on macOS (default: `launchMacScopedBox`). */
+      macLaunch?: typeof launchMacScopedBox;
     } = {},
   ) {
     this.registry =
@@ -1759,6 +1769,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       runtime: 'claude-code',
       platform,
       probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
+      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? a.permissions.writableGlobs ?? [],
       warn: (m) => process.stderr.write(`WARN path-limited edit: ${m}\n`),
@@ -2605,7 +2616,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   /**
-   * Path-limited edit on Linux: the whole claude process in the runner's harness sandbox. The working folder is read-only
+   * Path-limited edit on Linux (and macOS: the same plan in the runner's Seatbelt box; Bedrock and Vertex refused there): the
+   * whole claude process in the runner's harness sandbox. The working folder is read-only
    * except the write scope; the model through an egress-proxy route (direct Anthropic and gateways, local models included),
    * Bedrock and Vertex by their own hosts with the credential kept from the commands claude starts. Fails closed.
    */
@@ -2623,28 +2635,37 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     },
   ): Promise<RuntimeSession> {
     const { cmd, bk, parser, hooks } = s;
+    const platform = this.host.platform ?? process.platform;
+    const seatbelt = scopedLauncherFor(platform) === 'seatbelt';
+    // macOS has no second sandbox for the shell: a signing backend's credential would be readable by the agent's commands
+    if (seatbelt && bk && bk.backend !== 'gateway') {
+      bk.cleanup();
+      throw new Error(
+        `runtime_role_refused: ${pathLimitedEditRefusal("the backend credential cannot be kept from the agent's commands in the macOS sandbox")}`,
+      );
+    }
     const bin = this.host.scopedBin?.() ?? this.boxedBin();
-    let access: ScopedModelAccess;
-    if (bk)
-      access = backendModelAccess({
-        backend: bk.backend,
-        source: bk.source,
-        env: bk.env,
-        bridgePort: BRIDGE_PORT,
-      });
-    else {
+    // the model access for a given bridge port (macOS: the port is known only once the bridge listens; the same stand-in)
+    let accessFor: (port: number) => ScopedModelAccess;
+    if (bk) {
+      const nonce = randomBytes(24).toString('base64url');
+      accessFor = (port) =>
+        backendModelAccess({ backend: bk.backend, source: bk.source, env: bk.env, bridgePort: port, nonce });
+    } else {
       const cred = this.modelCredential(input.account);
       if (!cred)
         throw new Error(
           `runtime_role_refused: ${pathLimitedEditRefusal('no Claude credential the runner can carry to the model was found here')}`,
         );
       const mr = this.modelRoute('none');
-      access = directModelAccess(modelProxyPlan(cred, mr.upstream, mr.opts), BRIDGE_PORT);
+      const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
+      accessFor = (port) => directModelAccess(plan, port);
     }
+    const access = accessFor(BRIDGE_PORT);
     const policy = this.policy(input, input.cwd, false);
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
     const nuget = userNugetPackages(this.realHome());
-    const linux = (this.host.platform ?? process.platform) === 'linux';
+    const linux = platform === 'linux';
     const sandbox = scopedClaudeSandbox({
       cwd: input.cwd,
       writeScope: s.scope,
@@ -2662,7 +2683,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ...(linux ? { linux: { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() } } : {}),
     });
     const testServices = harnessTestServices(input, input.agent.roleKey, false);
-    const launch = await (this.host.launch ?? launchInHarnessSandbox)({
+    const common = {
       routes: access.routes,
       cliHosts: access.cliHosts,
       extraHosts: this.cfg.extraAllowedDomains,
@@ -2674,9 +2695,21 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ...(access.hiddenFiles.length ? { hiddenFromShell: access.hiddenFiles } : {}),
       ...(access.unsetForShell.length ? { unsetForShell: access.unsetForShell } : {}),
       sandbox,
-      // the install is bound by its real folder: start it by its checked real path
-      cmd: { bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, access) },
-    });
+    };
+    const launch = seatbelt
+      ? await (this.host.macLaunch ?? launchMacScopedBox)({
+          ...common,
+          // reads: everything but the runner's data and the owner's secrets (re-opened where the plan mounts them)
+          hiddenReads: [root, ...HOME_SECRETS.map((p) => join(this.realHome(), p))],
+          home: this.realHome(),
+          // the install is bound by its real folder: start it by its checked real path
+          cmd: (port) => ({ bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, accessFor(port)) }),
+        })
+      : await (this.host.launch ?? launchInHarnessSandbox)({
+          ...common,
+          // the install is bound by its real folder: start it by its checked real path
+          cmd: { bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, access) },
+        });
     return spawnSession({
       bin: launch.command.bin,
       args: launch.command.args,

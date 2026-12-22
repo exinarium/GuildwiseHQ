@@ -24,6 +24,7 @@ import {
 } from '../src/adapters/claude-scoped-box.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import { modelProxyPlan } from '../src/box/launch.ts';
+import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -177,7 +178,9 @@ describe("the box's own Claude config dir", () => {
   });
 });
 
-async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway?: boolean } = {}) {
+async function world(
+  o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway?: boolean; seatbeltOk?: boolean } = {},
+) {
   const t = realpathSync(homeTemp('csb-'));
   const bin = join(t, 'bin', 'claude');
   mkdirSync(join(t, 'bin'), { recursive: true });
@@ -206,6 +209,7 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
     });
   }
   const launches: HarnessLaunch[] = [];
+  const macLaunches: MacScopedLaunch[] = [];
   const adapter = new ClaudeCodeAdapter(
     ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off', authMode: 'api_key', apiKey: 'sk-ant-own-key' }),
     paths,
@@ -215,6 +219,13 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
       providers: store,
       scopedProbe: () =>
         o.probeOk === false ? { ok: false, reason: 'bwrap is missing' } : { ok: true, reason: '' },
+      seatbeltProbe: () =>
+        o.seatbeltOk ? { ok: true, reason: '' } : { ok: false, reason: 'sandbox-exec is missing (macOS only)' },
+      macLaunch: async (l) => {
+        macLaunches.push(l);
+        const c = l.cmd(45678);
+        return { command: c, proxy: { denied: () => [] } as never, cleanup: async () => {} };
+      },
       launch: async (l) => {
         launches.push(l);
         return {
@@ -257,7 +268,7 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
       delete process.env.AOM_CLAUDE_SMOKE;
     }
   };
-  return { t, cwd, launches, start, adapter, sandbox };
+  return { t, cwd, launches, macLaunches, start, adapter, sandbox };
 }
 
 describe('Claude Code: path-limited edit in the runner sandbox', () => {
@@ -308,6 +319,42 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
       /path-limited edit cannot be enforced.*bwrap is missing/,
     );
     expect(noBox.launches).toEqual([]);
+  });
+
+  it('macOS with a working Seatbelt box: an architect and a gateway writer run in it, the env built on the bridge port', async () => {
+    const w = await world({ platform: 'darwin', seatbeltOk: true });
+    await w.start('architect');
+    expect(w.launches).toEqual([]);
+    const l = w.macLaunches.at(-1) as MacScopedLaunch;
+    expect(l.sandbox.writeScope?.dirs).toContain(join(w.cwd, 'docs'));
+    // the same mount plan as Linux, without the Linux-only folders
+    expect(l.sandbox.dotnetShmDir).toBeUndefined();
+    expect(l.routes?.[0]?.prefix).toBe('/anthropic');
+    expect(l.hiddenFromShell).toBeUndefined();
+    expect(l.unsetForShell).toBeUndefined();
+    // the runner's data directory is hidden from reads (the plan re-opens its own folders)
+    expect(l.hiddenReads[0]).toBe(join(w.t, 'data'));
+    const env = l.cmd(45678).env;
+    expect(env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:45678\//);
+    expect(JSON.stringify(env)).not.toContain('sk-ant-own-key');
+    const gw = await world({ platform: 'darwin', seatbeltOk: true, gateway: true });
+    await gw.start('writer', 'gateway:qwen3-coder');
+    const g = gw.macLaunches.at(-1) as MacScopedLaunch;
+    const genv = g.cmd(45679).env;
+    expect(genv.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:45679/gateway');
+    // the stand-in in the box is the bearer the route checks (one per session, the same for both port builds)
+    expect(g.routes?.[0]?.bearer).toBe(genv.ANTHROPIC_AUTH_TOKEN);
+    expect(g.cmd(1).env.ANTHROPIC_AUTH_TOKEN).toBe(genv.ANTHROPIC_AUTH_TOKEN);
+    expect(JSON.stringify(genv)).not.toContain('gw-local-token');
+  });
+
+  it('macOS: the refusal names the Seatbelt cause; nothing is launched', async () => {
+    const mac = await world({ platform: 'darwin', seatbeltOk: false });
+    await expect(mac.start('writer')).rejects.toThrow(
+      /runtime_role_refused: path-limited edit cannot be enforced on this workstation: the runner's macOS sandbox \(Seatbelt\) cannot start here \(sandbox-exec is missing/,
+    );
+    expect(mac.launches).toEqual([]);
+    expect(mac.macLaunches).toEqual([]);
   });
 
   it('other roles are unchanged: a builder never goes through the path-limited box', async () => {
