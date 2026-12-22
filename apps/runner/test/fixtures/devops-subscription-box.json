@@ -1,0 +1,127 @@
+{
+  "routes": {
+    "api_key": {
+      "route": {
+        "prefix": "/anthropic",
+        "upstream": "https://api.anthropic.com",
+        "allowPaths": ["/v1/messages", "/v1/messages/count_tokens"],
+        "headers": {
+          "x-api-key": "sk-ant-REAL"
+        },
+        "bearer": "<bearer>"
+      },
+      "env": {
+        "ANTHROPIC_API_KEY": "<bearer>"
+      },
+      "boxEnv": {
+        "ANTHROPIC_API_KEY": "<bearer>",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:3128/anthropic",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_TOOL_SEARCH": "false",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
+      }
+    },
+    "oauth_token": {
+      "route": {
+        "prefix": "/anthropic",
+        "upstream": "https://api.anthropic.com",
+        "allowPaths": ["/v1/messages", "/v1/messages/count_tokens"],
+        "headers": {
+          "authorization": "Bearer oat-REAL"
+        },
+        "requiredHeaders": {
+          "anthropic-beta": "oauth-2025-04-20"
+        },
+        "bearer": "<bearer>"
+      },
+      "env": {
+        "CLAUDE_CODE_OAUTH_TOKEN": "<bearer>"
+      },
+      "boxEnv": {
+        "CLAUDE_CODE_OAUTH_TOKEN": "<bearer>",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:3128/anthropic",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_TOOL_SEARCH": "false",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
+      }
+    },
+    "login": {
+      "route": {
+        "prefix": "/anthropic",
+        "upstream": "https://api.anthropic.com",
+        "allowPaths": ["/v1/messages", "/v1/messages/count_tokens"],
+        "headers": {},
+        "requiredHeaders": {
+          "anthropic-beta": "oauth-2025-04-20"
+        },
+        "bearer": "<bearer>"
+      },
+      "env": {
+        "CLAUDE_CODE_OAUTH_TOKEN": "<bearer>"
+      },
+      "boxEnv": {
+        "CLAUDE_CODE_OAUTH_TOKEN": "<bearer>",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:3128/anthropic",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_TOOL_SEARCH": "false",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
+      }
+    }
+  },
+  "plans": {
+    "inner": {
+      "cwd": "/srv/box-snapshot/request",
+      "readOnlyCwd": false,
+      "home": "/srv/box-snapshot/config/inner/req/home",
+      "scratch": "/srv/box-snapshot/request",
+      "tmp": "/srv/box-snapshot/tmp/req",
+      "writable": ["/srv/box-snapshot/config/inner/req"],
+      "readonly": ["/srv/box-snapshot/bin", "/srv/box-snapshot/guard", "/srv/box-snapshot/toolchains"],
+      "readDirs": ["/srv/box-snapshot/clones/app"],
+      "gitDirs": [],
+      "mayCommit": false,
+      "ipcSocket": "/srv/box-snapshot/ipc.sock",
+      "devopsBox": true,
+      "fdBinds": [
+        {
+          "fdIndex": 3,
+          "real": "/srv/box-snapshot/granted",
+          "writable": true
+        }
+      ]
+    },
+    "outer": {
+      "cwd": "/srv/box-snapshot/request",
+      "readOnlyCwd": false,
+      "home": "/srv/box-snapshot/config/outer/req/home",
+      "scratch": "/srv/box-snapshot/request",
+      "tmp": "/srv/box-snapshot/tmp/req",
+      "writable": ["/srv/box-snapshot/config/outer/req", "/srv/box-snapshot/devops-tools"],
+      "readonly": [
+        "/srv/box-snapshot/bin",
+        "/srv/box-snapshot/guard",
+        "/srv/box-snapshot/toolchains",
+        "/srv/box-snapshot/worktrees"
+      ],
+      "readDirs": ["/srv/box-snapshot/clones/app"],
+      "gitDirs": [],
+      "mayCommit": false,
+      "ipcSocket": "/srv/box-snapshot/ipc.sock",
+      "devopsBox": true,
+      "fdBinds": [
+        {
+          "fdIndex": 3,
+          "real": "/srv/box-snapshot/granted",
+          "writable": true
+        }
+      ]
+    }
+  },
+  "grantLines": "\n\n## Writing on this computer (from the runner)\n- In this box `~` and $HOME are your private box home (/srv/box-snapshot/config/outer/req/home), not /home/owner: write outside the box only by the full path, and never report a write through `~` as done. /tmp is private to this shift and does not persist (it is gone when the shift ends); /var/tmp cannot be written here. Everything outside the folders listed here is read-only.\n- Writing outside the box: the Docker gatekeeper is off; such writes fail, never report them as done.\n- On the real disk for this request: /srv/box-snapshot/always (write it by its full path).\n- On the real disk for this request: /srv/box-snapshot/once (write it by its full path).\n- Not opened: /srv/box-snapshot/refused: not inside a folder this computer lets DevOps write in. Writes there fail; never report them as done.\n- /srv/box-snapshot/always exists already: use `mkdir -p`, not `mkdir`.\n",
+  "grantLinesEmpty": "\n\n## Writing on this computer (from the runner)\n- In this box `~` and $HOME are your private box home (/srv/box-snapshot/config/inner/req/home), not /home/owner: write outside the box only by the full path, and never report a write through `~` as done. /tmp is private to this shift and does not persist (it is gone when the shift ends); /var/tmp cannot be written here. Everything outside the folders listed here is read-only.\n",
+  "spellings": ["/srv/box-snapshot/missing/folder"],
+  "grantExtraDeny": ["<node>", "<repo>/apps/runner"]
+}

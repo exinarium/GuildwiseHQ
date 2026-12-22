@@ -155,7 +155,12 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
     const other = realpathSync(homeTemp('ops-other-'));
     chmodSync(srv, 0o755);
     chmodSync(other, 0o755);
-    await w.start({ boxRequestId: 'req7', devopsBox: true, ceilingRoots: [srv], alwaysWriteFolders: [other] });
+    await w.start({
+      boxRequestId: 'req7',
+      devopsBox: true,
+      ceilingRoots: [srv],
+      alwaysWriteFolders: [other],
+    });
     const l = w.launches.at(-1) as HarnessLaunch;
     expect(l.sandbox.fdBinds ?? []).toEqual([]);
     expect(l.sandbox.writable).not.toContain(other);
