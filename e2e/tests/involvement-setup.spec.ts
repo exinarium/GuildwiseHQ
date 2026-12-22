@@ -315,6 +315,20 @@ test('an organization that has chosen is not asked again: the page shows the lev
   expect(await again.json()).toEqual({ applied: false, level: 'hands_off' });
   expect((await policyOf(api)).involvement.level).toBe('hands_off');
   expect(await policyEvents(orgId)).toHaveLength(events0);
+
+  // a client that sends the block back marked unanswered cannot reopen the question
+  const cur = await policyOf(api);
+  const put = await api.put('/api/ceo/policy', {
+    data: { policy: { ...cur.policy, involvement: { ...cur.policy.involvement, chosen: false } } },
+    headers: hdr,
+  });
+  expect(put.status(), await put.text()).toBe(200);
+  expect((await policyOf(api)).policy.involvement?.chosen).toBe(true);
+  expect((await hubStep(api))?.state).toBe('done');
+  expect(await (await firstAnswer(api, { level: 'hands_on' })).json()).toEqual({
+    applied: false,
+    level: 'hands_off',
+  });
 });
 
 test('Not now saves nothing and keeps Check-ins; a level picked in Settings > Ada then closes the question for the web and for a computer', async () => {
