@@ -1987,13 +1987,13 @@ Gemini CLI and opencode have no OS sandbox of their own that holds under Linux, 
 
 Gaps, said plainly: the Gemini login files must exist inside the box for the CLI, so a prompt-injected model could use the CLI itself to call tools but cannot read them from the shell (masked); with a Google login the traffic goes straight to Google's hosts on the allow-list (`cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`) because the login flow cannot be routed through a key route. The proxy refuses private addresses, so a local Ollama or a self-hosted endpoint works only as a configured route target.
 
-**Roles each runtime may take** (`runtimeRoleProblem`, the same check on the server, in the hire form, in "move agent" and in the CEO raise-model action, and again in the runner at session start with `runtime_not_for_role`):
+**Roles each runtime may take** (`agentPlacementProblem` in shared: `runtimeRoleProblem` plus the Claude Code backend rule; the same check on the server, in the hire forms, in "move agent", in delegate grants and in the CEO raise-model action, and again in the runner at session start with `runtime_not_for_role`). Every refusal names the guarantee that cannot be met (`RoleGuarantee`: its own guard and full workstation access, a shell limited to aom, writes limited to certain paths), in the form "<role> needs <guarantee>; <runtime> cannot provide it because <reason>", and never names a vendor to switch to. A browser role is never refused for its browser: the runner's browser tool serves every runtime, and whether a browser can be provided is said at shift start (see "Runner browser tool"):
 
 | Role kind | Claude Code (incl. Bedrock, Vertex, gateway) | Codex | Gemini CLI | opencode |
 | --- | --- | --- | --- | --- |
 | Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes |
 | Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes in the harness sandbox (Linux, WSL2: shell limited to `aom` by the box); no on macOS | yes (shell restricted to `aom`) | yes (same) |
-| Tester (browser) | yes | no | no | no |
+| Tester (browser; its E2E write scope is held by the commit guard, as on Claude Code) | yes (incl. Bedrock, Vertex, gateway with a local model) | yes | yes | yes |
 | Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2; direct, gateway incl. local models, Bedrock, Vertex); no on macOS | yes in the harness sandbox (Linux, WSL2); no on macOS | yes (Linux, WSL2) | yes (Linux, WSL2) |
 | DevOps, CEO | yes on subscription; **no** on Bedrock, Vertex or a gateway | no | no | no |
 
@@ -3383,6 +3383,46 @@ runner's IPC endpoint needs the shift's own bearer token, but an unauthenticated
 without a password, Docker on TCP) is reachable from those shifts. Run the runner as a dedicated unprivileged user and do
 not leave unauthenticated services listening on a Mac that runs agents. A custom role that runs tests without
 `"browser": true` loses local binding on macOS; give it the browser permission or add its key to the list with a reason.
+
+### Runner browser tool (`aom browser`)
+
+A browser role's card shift (the tester, any role with `"browser": true`; never DevOps) gets a browser the runner owns, the
+same on every runtime, so tester instructions never branch per vendor. The agent runs `aom browser <action>` in its shell; every
+runtime can already run `aom` (Claude Code `Bash(aom:*)`, the Codex execpolicy rule, the harness box's IPC socket, the aom-only
+shim). Actions: `open <url>`, `snapshot [--text]`, `click <selector>`, `fill <selector> <value>`, `type <selector> <text>`,
+`press <key>`, `wait <selector>` / `wait --text "<t>"`, `screenshot [--name <n>]`, `console`, `status`, `close`.
+
+- **Where it runs: the browser box** (`apps/runner/src/browser/box.ts`). Chromium runs in bubblewrap with the harness box's
+  namespace flags (`--unshare-net`, new user, PID and IPC namespaces, `--die-with-parent`). Bound: the system folders read-only,
+  the pinned browser folder read-only and a runner-private 0700 session folder (`mkdtemp`, outside every agent folder) holding
+  the launcher, the profile and the sockets. Not bound: the worktree, the agent's home, tmp and caches, toolchains, the IPC
+  socket, the runner's data and secret folders. The launcher bridges, inside the box, the browser's own egress proxy and one
+  listener per forwarded port; its background `socat` children close fds 3 and 4 (Playwright's debugging pipe).
+- **Network.** Only the shift's local environment ports, its allowed local test services and a deployed target's hosts
+  (`browser/scope.ts`, `urlProblem`). Only `http`/`https` (and `about:blank`); `file:`, `chrome:` and other loopback addresses
+  are refused. A server the agent starts in its own shell is not reachable by the browser box (use in-shell Playwright for that).
+  Pages that load third-party hosts (fonts, CDNs, SSO) see those requests refused, as in the agent's shell.
+- **Files.** No action reads a host file (no uploads, no `file://`). Screenshots go to `$AOM_E2E_DIR/browser` (the shift's
+  artefacts) and are attached to the card as evidence.
+- **Provisioning.** The browser is the runner's own pinned Chromium (the PDF renderer's build for the runner's
+  `playwright-core`), installed at runner start and by `guildwise-runner setup --with-playwright-browser`, checksum verified.
+  Never `playwright install` inside a shift.
+- **Said at start.** Every browser shift's instructions carry a "Browser" section (`browser/note.ts`, `browserNote`): whether the
+  tool is available and what it reaches, or the reason it is not (also posted as a progress line), and whether browser suites
+  can run from the agent's own shell (the shared cache in `$PLAYWRIGHT_BROWSERS_PATH`) or why not. No shift finds out late that
+  Chromium is missing.
+
+Which sandbox hosts the browser, per runtime:
+
+| Runtime | `aom browser` | `playwright test` in the agent's shell |
+| --- | --- | --- |
+| Claude Code (Anthropic or gateway), Linux | the runner's browser box | Claude Code's sandbox (unchanged) |
+| Claude Code, macOS | not available (no bubblewrap); said at start | Claude Code's sandbox (unchanged) |
+| opencode, Gemini CLI | the runner's browser box | the runner's harness box |
+| Codex, harness (Linux default) | the runner's browser box | the runner's harness box |
+| Codex, native (macOS, or `sandbox: native`) | the runner's browser box on Linux; not available on macOS | not possible (sockets and network blocked); said at start |
+
+`RuntimeGuarantees.shellBrowser` records the last column; it is informational and never refuses a role.
 
 ### Browser roles (testers) and Unix sockets
 
