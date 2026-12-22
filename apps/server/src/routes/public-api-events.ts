@@ -99,8 +99,10 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
       openStreams.set(key.keyId, Math.max(0, (openStreams.get(key.keyId) ?? 1) - 1));
       out.end();
     };
+    let pumping = false;
     const pump = async () => {
-      if (closed) return;
+      if (closed || pumping) return;
+      pumping = true;
       try {
         for (let i = 0; i < 20 && !closed; i++) {
           const page = await visiblePublicEvents(ctx.pool, feedKey(key), last, 500, filter);
@@ -112,6 +114,8 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
       } catch (err) {
         ctx.log.error({ err }, 'event stream failed');
         close();
+      } finally {
+        pumping = false;
       }
     };
     const alive = async () => {

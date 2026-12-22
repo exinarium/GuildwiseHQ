@@ -194,3 +194,95 @@ describe('outgoing webhooks', () => {
     expect(del.status).toBe(204);
   });
 });
+
+describe('outgoing webhooks: matching, restart, auto-disable and redelivery', () => {
+  const mk = async (types: string[]): Promise<string> => {
+    const r = await api(secretKey, 'POST', '/api/v1/webhooks', { url, types });
+    expect(r.status).toBe(201);
+    return r.body.id as string;
+  };
+  const count = async (id: string) =>
+    (await q('SELECT 1 FROM api_webhook_deliveries WHERE webhook_id=$1', [id])).length;
+  const pending = async (id: string, extra = '') => {
+    const dId = (await q(`SELECT gen_random_uuid() AS g`))[0]?.g as string;
+    const body = { id: 'evt_8888888', seq: 8888888, type: 'card.moved', apiVersion: 'v1', data: {} };
+    await q(
+      `INSERT INTO api_webhook_deliveries (id, webhook_id, seq, event_id, type, body, status, next_attempt_at, created_at ${extra ? ', leased_until' : ''})
+       VALUES ($1,$2,8888888,'evt_8888888','card.moved',$3::jsonb,'pending',now() - interval '1 minute',now() ${extra ? `, ${extra}` : ''})`,
+      [dId, id, JSON.stringify(body)],
+    );
+    return dId;
+  };
+
+  it('gives one delivery to a matching subscription and none to paused or non-matching ones', async () => {
+    const match = await mk(['card.*']);
+    const other = await mk(['ci.*']);
+    const paused = await mk(['card.*']);
+    expect((await api(secretKey, 'PATCH', `/api/v1/webhooks/${paused}`, { status: 'disabled' })).status).toBe(
+      200,
+    );
+    const card = await w.card({ title: 'Matcher', fields: fullFields() });
+    await ok(
+      w.t.req('POST', `/api/cards/${card.id}/move`, {
+        cookie: w.owner.cookie,
+        body: { toStage: 'spec', reason: 'test' },
+      }),
+    );
+    await fanOutWebhooks(w.t.app.ctx);
+    await fanOutWebhooks(w.t.app.ctx);
+    expect(await count(match)).toBeGreaterThan(0);
+    const types = (
+      await q('SELECT DISTINCT type FROM api_webhook_deliveries WHERE webhook_id=$1', [match])
+    ).map((r) => r.type);
+    expect(types.every((t) => String(t).startsWith('card.'))).toBe(true);
+    expect(await count(other)).toBe(0);
+    expect(await count(paused)).toBe(0);
+  });
+
+  it('sends a due pending delivery after a restart, also when an old lease has expired', async () => {
+    const id = await mk(['card.*']);
+    answer = 200;
+    hits = [];
+    const dId = await pending(id, `now() - interval '5 minutes'`);
+    await kickWebhookSender(w.t.app.ctx);
+    const row = (await q('SELECT status, attempts FROM api_webhook_deliveries WHERE id=$1', [dId]))[0];
+    expect(row).toMatchObject({ status: 'delivered', attempts: 1 });
+    expect(hits.filter((h) => h.headers['x-guildwise-event-id'] === 'evt_8888888').length).toBe(1);
+    await kickWebhookSender(w.t.app.ctx);
+    expect(hits.filter((h) => h.headers['x-guildwise-event-id'] === 'evt_8888888').length).toBe(1);
+  });
+
+  it('disables a subscription that failed for the whole window and tells the admin once', async () => {
+    const id = await mk(['card.*']);
+    await q(
+      `UPDATE api_webhooks SET failing_since = now() - interval '4 days', consecutive_failures = 60 WHERE id=$1`,
+      [id],
+    );
+    const dId = await pending(id);
+    answer = 500;
+    for (let i = 0; i < 2; i++) {
+      await q(`UPDATE api_webhook_deliveries SET status='pending' WHERE id=$1`, [dId]);
+      await sendDelivery(w.t.app.ctx, dId);
+    }
+    answer = 200;
+    const wh = (await q('SELECT status, disabled_reason FROM api_webhooks WHERE id=$1', [id]))[0];
+    expect(wh).toMatchObject({ status: 'disabled', disabled_reason: 'failing' });
+    const desk = await q(
+      `SELECT 1 FROM desk_items WHERE subkind='webhook_disabled' AND status='open' AND data->>'webhookId'=$1`,
+      [id],
+    );
+    expect(desk.length).toBe(1);
+  });
+
+  it('redelivers a delivered event with the same id and records a new attempt', async () => {
+    const id = await mk(['card.*']);
+    const dId = await pending(id);
+    answer = 200;
+    expect((await sendDelivery(w.t.app.ctx, dId))?.status).toBe('delivered');
+    const re = await api(secretKey, 'POST', `/api/v1/webhooks/${id}/deliveries/${dId}/redeliver`);
+    expect(re.status).toBe(200);
+    expect(re.body.delivery.eventId).toBe('evt_8888888');
+    expect(re.body.delivery.attemptLog.length).toBe(2);
+    expect(re.body.delivery.attemptLog.at(-1).redelivery).toBe(true);
+  });
+});

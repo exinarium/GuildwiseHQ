@@ -215,7 +215,7 @@ export async function rotateWebhookSecret(
   o: WebhookOwner,
   id: string,
 ): Promise<{ webhook: WebhookSubscriptionDto; secret: string }> {
-  const w = await load(ctx, o, id);
+  await load(ctx, o, id);
   const secret = newSecret();
   const now = ctx.clock.now();
   await exec(
@@ -223,7 +223,6 @@ export async function rotateWebhookSecret(
     `UPDATE api_webhooks SET previous_secret_enc=secret_enc, previous_until=$2, secret_enc=$3, updated_at=$4 WHERE id=$1`,
     [id, new Date(now.getTime() + 86_400_000), await encryptFor(ctx, PURPOSE, id, secret), now],
   );
-  void w;
   return { webhook: await getWebhook(ctx, o, id), secret };
 }
 
