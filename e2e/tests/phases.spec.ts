@@ -283,6 +283,10 @@ test('AC3: both cards finish; the BA reports the phase on the desk with the merg
   const item = page.getByRole('article', {
     name: /PHS-P1 Phase 1: autosave is done: approve 2 follow-ups\?/,
   });
+  await page.waitForTimeout(3000);
+  console.log('DBG', JSON.stringify(await q(`SELECT title, status FROM desk_items WHERE title LIKE '%PHS-P1%' ORDER BY created_at`)));
+  console.log('DBG3', page.url(), JSON.stringify(await page.locator('article').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? e.getAttribute('aria-labelledby') ?? '') + '|' + (e.textContent ?? '').slice(0, 100)))));
+  console.log('DBG2', JSON.stringify(await q(`SELECT kind, status FROM phase_followups WHERE phase_id=(SELECT id FROM phases WHERE ref='PHS-P1')`)));
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Phase done');
   for (const m of merges) await expect(item.getByTestId('phase-cards')).toContainText(`${m.ref}`);
