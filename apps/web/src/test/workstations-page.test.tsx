@@ -80,10 +80,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const wrap = () =>
+const wrap = (entry = '/workstations') =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         <Workstations />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -114,6 +114,21 @@ describe('Workstations page', () => {
     const again = await screen.findByTestId('workstation-Desk');
     await waitFor(() => expect(within(again).getByTestId('workstation-repos')).toBeInTheDocument());
     expect(within(screen.getByTestId('workstation-Laptop')).queryByTestId('workstation-repos')).toBeNull();
+  });
+
+  it('a ?devopsRequest link opens the workstation the request runs on, and only that one', async () => {
+    const REQ = ID(70);
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== `/api/devops/requests/${REQ}`) return base(url, init);
+      calls.push(`GET ${url}`);
+      return json({ request: { id: REQ, workstationId: ID(11) }, messages: [], changes: [] });
+    });
+    wrap(`/workstations?devopsRequest=${REQ}`);
+    const laptop = await screen.findByTestId('workstation-Laptop');
+    await waitFor(() => expect(within(laptop).getByTestId('workstation-repos')).toBeInTheDocument());
+    expect(within(screen.getByTestId('workstation-Desk')).queryByTestId('workstation-repos')).toBeNull();
+    expect(calls.filter((c) => c === `GET /api/devops/requests/${REQ}`)).toHaveLength(1);
   });
 
   it('still works when storage is blocked', async () => {
