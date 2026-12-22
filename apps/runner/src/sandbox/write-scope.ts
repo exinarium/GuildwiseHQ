@@ -179,3 +179,16 @@ function safeDir(
   }
   return cur;
 }
+
+/**
+ * The paths (worktree-relative, as git lists them) a session with `scope` cannot write: neither a scope file nor under a scope
+ * folder. A path that leaves the worktree, is absolute or is under `.git` is always outside.
+ */
+export function outsideScope(cwd: string, scope: WriteScope, rels: string[]): string[] {
+  return rels.filter((rel) => {
+    if (!rel || rel.startsWith('..') || rel.startsWith('/') || isGitPath(rel)) return true;
+    const abs = join(cwd, rel);
+    if (!within(cwd, abs) || abs === cwd) return true;
+    return !(scope.files.includes(abs) || scope.dirs.some((d) => d !== cwd && within(d, abs)));
+  });
+}
