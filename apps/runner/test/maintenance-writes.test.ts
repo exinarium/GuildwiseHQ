@@ -113,6 +113,40 @@ describe('aom maintenance vault-file', () => {
     expect(t.logged[0]?.command).toContain(detail);
   });
 
+  it('a replace logs the document and both versions', async () => {
+    const t = setup();
+    t.deps.http = {
+      uploadDocument: async () => ({
+        id: 'd1',
+        url: 'https://x/documents/d1',
+        result: 'updated',
+        previousVersion: 1,
+        version: 2,
+      }),
+    } as never;
+    const r = await maintenanceVaultFile(t.req, t.deps);
+    expect(t.logged).toHaveLength(1);
+    expect(t.logged[0]?.m).toMatchObject({
+      result: 'queued',
+      documentId: 'd1',
+      fromVersion: 1,
+      toVersion: 2,
+    });
+    expect(t.logged[0]?.command).toContain('version 1 -> 2');
+    expect(r.ok && r.result).toContain('version 1 -> 2');
+  });
+
+  it('a created document logs no earlier version, an unchanged one its current version', async () => {
+    const t = setup();
+    await maintenanceVaultFile(t.req, t.deps);
+    expect(t.logged[0]?.m.fromVersion).toBeUndefined();
+    t.deps.http = {
+      uploadDocument: async () => ({ id: 'd1', url: 'u', result: 'unchanged', version: 3 }),
+    } as never;
+    await maintenanceVaultFile(t.req, t.deps);
+    expect(t.logged[1]?.m).toMatchObject({ result: 'unchanged', toVersion: 3 });
+  });
+
   it('a failed upload is logged as failed with the path', async () => {
     const t = setup();
     t.deps.http = {
