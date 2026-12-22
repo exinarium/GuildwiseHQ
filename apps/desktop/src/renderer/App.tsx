@@ -2,6 +2,7 @@ import { OFFICE_TEXT, WIN_SETUP_TEXT } from '@aom/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { ControllerState } from '../core/controller.ts';
 import type { OsKind } from '../core/elevate.ts';
+import type { InvolvementStepView } from '../core/involvement-step.ts';
 import type { LinkView } from '../core/link-pairing.ts';
 import type { SafetyStepView } from '../core/safety-step.ts';
 import type { CheckLine, StepLine } from '../core/setup-steps.ts';
@@ -9,6 +10,7 @@ import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import type { WinSetupView } from '../core/windows-flow.ts';
 import { connectedWords, linkWords, passkeyWords, stepTitle, updateWords, WORDS } from '../core/words.ts';
+import { type InvolvementAnswer, InvolvementChoice } from './InvolvementChoice.tsx';
 import { MaintenanceNote } from './MaintenanceNote.tsx';
 import { SafetyChoice } from './SafetyChoice.tsx';
 
@@ -20,6 +22,8 @@ export interface Bridge {
   passkey?(): Promise<void>;
   /** A6: the one safety choice, the clicked preset only. */
   safety?(preset: 'balanced' | 'strict'): Promise<void>;
+  /** The involvement question: the answer as clicked, or 'dismiss' for "Not now" (sends nothing). */
+  involvement?(answer: InvolvementAnswer | 'dismiss'): Promise<void>;
   runner(verb: 'start' | 'stop' | 'restart'): Promise<void>;
   install(server: string, code?: string): Promise<void>;
   pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
@@ -87,6 +91,9 @@ export function Step({
   os = 'linux',
   safety,
   onSafety = () => {},
+  involvement,
+  onInvolvement = () => {},
+  onInvolvementNotNow = () => {},
 }: {
   step: StepLine;
   onFix: (id: string) => void;
@@ -94,6 +101,9 @@ export function Step({
   os?: OsKind;
   safety?: SafetyStepView;
   onSafety?: (preset: 'balanced' | 'strict') => void;
+  involvement?: InvolvementStepView;
+  onInvolvement?: (a: InvolvementAnswer) => void;
+  onInvolvementNotNow?: () => void;
 }) {
   return (
     <li className={`step line-${step.state}`}>
@@ -118,6 +128,10 @@ export function Step({
       )}
       {step.step === 'safety' && safety && <SafetyChoice view={safety} onChoose={onSafety} />}
       {step.step === 'safety' && safety && <MaintenanceNote view={safety} />}
+      {/* after the safety choice: an app-only line, not a step of the shared list */}
+      {step.step === 'safety' && involvement && safety?.state !== 'choose' && (
+        <InvolvementChoice view={involvement} onChoose={onInvolvement} onNotNow={onInvolvementNotNow} />
+      )}
       {(step.button === 'create-passkey' || (step.step === 'passkey' && step.button === 'try-again')) && (
         <button type="button" className="primary" onClick={onPasskey}>
           {step.button === 'create-passkey' ? passkeyWords.create(os) : passkeyWords.retry}
@@ -475,6 +489,9 @@ export function SetupWindow({
                 onPasskey={() => void bridge.passkey?.()}
                 safety={state.safety}
                 onSafety={(p) => void bridge.safety?.(p)}
+                involvement={state.involvement}
+                onInvolvement={(a) => void bridge.involvement?.(a)}
+                onInvolvementNotNow={() => void bridge.involvement?.('dismiss')}
               />
             ))}
           </ul>

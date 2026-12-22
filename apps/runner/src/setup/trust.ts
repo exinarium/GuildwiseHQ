@@ -1,6 +1,12 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { SAFETY_CHOICE_WORDS, type SafetyPreset } from '@aom/shared';
+import {
+  INVOLVEMENT_LEVELS,
+  INVOLVEMENT_WORDS,
+  type InvolvementLevel,
+  SAFETY_CHOICE_WORDS,
+  type SafetyPreset,
+} from '@aom/shared';
 import { ceilingRootRefusal, type NeverListContext } from '../box/folder-check.ts';
 import { STANDARD_ACCEPT_PHRASE } from '../policy/trust-profile.ts';
 import {
@@ -114,6 +120,43 @@ export async function askSafetyLevel(p: Prompter, say: (l: string) => void): Pro
     const a = (await p.text('Type 1 or 2:')).trim().toLowerCase();
     if (a === '1' || a === 'balanced') return 'balanced';
     if (a === '2' || a === 'strict') return 'strict';
+  }
+}
+
+/** The lines of the involvement question in the terminal, in the shared words (the same as the app). */
+export function involvementQuestionLines(orgName: string): string[] {
+  const w = INVOLVEMENT_WORDS;
+  return [
+    `${w.question} (${orgName})`,
+    w.subline,
+    ...INVOLVEMENT_LEVELS.map(
+      (l, i) =>
+        `  ${i + 1}) ${w.levels[l].title}${l === 'check_ins' ? `  (${w.mostStartHere})` : ''}. ${w.levels[l].line}`,
+    ),
+    `${w.alwaysYours} (${w.alwaysYoursNote}): ${w.alwaysYoursLines.join('; ')}.`,
+  ];
+}
+
+/**
+ * The installer's involvement question (GW2-07 1.1), asked once for an organization the server says nobody has answered
+ * yet. Enter takes Check-ins (preselected); anything else that is not 1, 2 or 3 asks again.
+ */
+export async function askInvolvementLevel(
+  p: Prompter,
+  say: (l: string) => void,
+  orgName: string,
+): Promise<InvolvementLevel> {
+  for (const l of involvementQuestionLines(orgName)) say(l);
+  for (;;) {
+    const a = (await p.text('Type 1, 2 or 3 (Enter: Check-ins):')).trim().toLowerCase();
+    if (a === '') return 'check_ins';
+    const n = Number(a);
+    if (Number.isInteger(n) && n >= 1 && n <= INVOLVEMENT_LEVELS.length)
+      return INVOLVEMENT_LEVELS[n - 1] as InvolvementLevel;
+    const byName = INVOLVEMENT_LEVELS.find(
+      (l) => INVOLVEMENT_WORDS.levels[l].title.toLowerCase() === a || l === a,
+    );
+    if (byName) return byName;
   }
 }
 

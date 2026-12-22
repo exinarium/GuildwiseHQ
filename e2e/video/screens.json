@@ -186,6 +186,7 @@
             "apps/web/src/components/setup/**",
             "apps/web/src/components/tour/**",
             "apps/web/src/pages/SetupHub.tsx",
+            "apps/web/src/pages/SetupInvolvement.tsx",
             "apps/web/src/pages/Home.tsx"
           ]
         }

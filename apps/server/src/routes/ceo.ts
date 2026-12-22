@@ -9,6 +9,7 @@ import {
   CeoTopicAcceptSchema,
   CeoTopicCheckSchema,
   CeoTopicRejectSchema,
+  ChooseFirstInvolvementRequestSchema,
   ConfirmTurnRequestSchema,
   CorrectCeoRequestSchema,
   CreateCeoMemoryRequestSchema,
@@ -41,6 +42,7 @@ import {
 } from '../ceo/commands.ts';
 import { editCorrection, listCorrections, recordCorrection, redoCorrection } from '../ceo/corrections.ts';
 import { ceoChatThread, moveCeo, newCeoChatThread } from '../ceo/home.ts';
+import { chooseFirstInvolvement } from '../ceo/involvement-setup.ts';
 import { listOpenRepeats } from '../ceo/jobs.ts';
 import {
   addOwnerRule,
@@ -139,6 +141,15 @@ export function ceoRoutes(ctx: Ctx) {
           involvement: involvementOf(policy),
           effective: applyInvolvement(policy),
         };
+      },
+    );
+
+    app.post(
+      '/api/ceo/involvement/first',
+      { schema: { body: ChooseFirstInvolvementRequestSchema } },
+      async (req) => {
+        const a = await owner(req);
+        return chooseFirstInvolvement(ctx, a.session.user.id, a.orgId, req.body);
       },
     );
 

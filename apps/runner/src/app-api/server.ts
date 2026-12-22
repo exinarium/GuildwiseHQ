@@ -50,6 +50,12 @@ export interface AppApiDeps {
   safetyChoose?(
     body: unknown,
   ): { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
+  /** The involvement question as the app shows it (absent: 404). Reading changes nothing. */
+  involvement?(): unknown | Promise<unknown>;
+  /** The Owner's first involvement answer: written to a sealed record that the runner sends to the server. */
+  involvementChoose?(
+    body: unknown,
+  ): { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
   log?: (line: string) => void;
   now?: () => number;
   host?: string;
@@ -219,6 +225,13 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
       if (req.method === 'POST' && path === 'safety/choose' && deps.safetyChoose) {
         const r = await deps.safetyChoose(body);
         log(`app: safety choice answered ${r.status}`);
+        return send(res, r.status, r.body);
+      }
+      if (req.method === 'GET' && path === 'involvement' && deps.involvement)
+        return send(res, 200, await deps.involvement());
+      if (req.method === 'POST' && path === 'involvement/choose' && deps.involvementChoose) {
+        const r = await deps.involvementChoose(body);
+        log(`app: involvement choice answered ${r.status}`);
         return send(res, r.status, r.body);
       }
       return send(res, 404, { error: 'not found' });

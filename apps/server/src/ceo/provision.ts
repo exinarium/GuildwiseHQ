@@ -98,7 +98,7 @@ export async function ceoProvisionEvents(
           agentId,
           by: ownerId,
           policy: opts.newOrg
-            ? { ...DEFAULT_CEO_POLICY, involvement: NEW_ORG_INVOLVEMENT }
+            ? { ...DEFAULT_CEO_POLICY, involvement: { ...NEW_ORG_INVOLVEMENT, chosen: false } }
             : DEFAULT_CEO_POLICY,
           settings: DEFAULT_CEO_SETTINGS,
         },
