@@ -1,9 +1,9 @@
-import { effectiveScopes, PUBLIC_WEBHOOK_RETENTION_DAYS } from '@aom/shared';
+import { effectiveScopes, isQuietFailing, PUBLIC_WEBHOOK_RETENTION_DAYS, WEBHOOK_DISABLE_FAILING_MS } from '@aom/shared';
 import type { Ctx } from '../../context.ts';
 import { exec, one, rows } from '../../db/sql.ts';
 import { withTx } from '../../db/tx.ts';
 import { type FeedKey, visiblePublicEvents } from './feed.ts';
-import { sendDelivery } from './webhooks.ts';
+import { notifyDisabled, sendDelivery } from './webhooks.ts';
 
 const PAGE = 200;
 const MAX_IN_FLIGHT = 8;
@@ -122,6 +122,51 @@ export function kickWebhookSender(ctx: Ctx): Promise<void> {
 }
 
 /** Deliveries and attempts older than the retention go; a rotated-out secret goes after its day. */
+/**
+ * Switches off a quiet subscription that keeps failing: the 72-hour rule of `shouldAutoDisable` is checked on every
+ * try, and here for subscriptions that get no further try (no new event). Only when at least one delivery failed for
+ * good and none waits for a retry; the key's creator gets the same Desk notice as on a try.
+ */
+export async function disableQuietFailingWebhooks(ctx: Ctx): Promise<number> {
+  const now = ctx.clock.now();
+  const candidates = await rows(
+    ctx.pool,
+    `SELECT w.id FROM api_webhooks w
+      WHERE w.status='active' AND w.consecutive_failures >= 1 AND w.failing_since <= $1
+        AND NOT EXISTS (SELECT 1 FROM api_webhook_deliveries d WHERE d.webhook_id = w.id AND d.status='pending')
+      LIMIT 500`,
+    [new Date(now.getTime() - WEBHOOK_DISABLE_FAILING_MS)],
+  );
+  let disabled = 0;
+  for (const c of candidates) {
+    const w = await withTx(ctx.pool, async (tx) => {
+      const r = await one(tx, `SELECT * FROM api_webhooks WHERE id=$1 AND status='active' FOR UPDATE`, [c.id]);
+      if (!r) return null;
+      const pending = await one(
+        tx,
+        `SELECT count(*)::int AS n FROM api_webhook_deliveries WHERE webhook_id=$1 AND status='pending'`,
+        [c.id],
+      );
+      const health = {
+        consecutiveFailures: Number(r.consecutive_failures),
+        failingSince: r.failing_since ? new Date(r.failing_since) : null,
+        pendingDeliveries: Number(pending?.n ?? 0),
+      };
+      if (!isQuietFailing(health, now)) return null;
+      await exec(
+        tx,
+        `UPDATE api_webhooks SET status='disabled', disabled_reason='failing', updated_at=$2 WHERE id=$1`,
+        [c.id, now],
+      );
+      return r;
+    });
+    if (!w) continue;
+    disabled++;
+    await notifyDisabled(ctx, w).catch((err) => ctx.log.error({ err }, 'webhook notice failed'));
+  }
+  return disabled;
+}
+
 export async function pruneApiWebhookDeliveries(ctx: Ctx): Promise<void> {
   const cutoff = new Date(ctx.clock.now().getTime() - PUBLIC_WEBHOOK_RETENTION_DAYS * 86_400_000);
   for (let i = 0; i < 50; i++) {

@@ -21,7 +21,7 @@ import {
   listDeskHistory,
 } from '../../queries/desk.ts';
 import { typed } from '../util.ts';
-import { byPosition, filterHash, pageSorted, readCursor, strAt, uuidAt } from './paging.ts';
+import { byPosition, filterHash, pageSorted, readCursor, strAt, uuidAt } from '../../public-api/keyset.ts';
 import { toDeskItem } from './project-dto.ts';
 import { ListQuery } from './read-projects.ts';
 import { deskItemSubject } from './resolve.ts';

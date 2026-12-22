@@ -2,9 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import {
   type CreateWebhookRequest,
   classifyWebhookResult,
-  decodeCursor,
   effectiveScopes,
-  encodeCursor,
   nextAttemptDelayMs,
   PUBLIC_EVENT_EXAMPLES,
   PUBLIC_EVENT_FAMILIES,
@@ -12,7 +10,6 @@ import {
   PUBLIC_WEBHOOK_MAX_PER_KEY,
   PUBLIC_WEBHOOK_TIMEOUT_MS,
   type PublicEvent,
-  pageLimit,
   shouldAutoDisable,
   type UpdateWebhookRequest,
   type WebhookAttemptDto,
@@ -24,6 +21,7 @@ import { orgScope, SYSTEM_ACTOR } from '../../commands/common.ts';
 import type { Ctx } from '../../context.ts';
 import { exec, iso, one, type Row, rows } from '../../db/sql.ts';
 import { withTx } from '../../db/tx.ts';
+import { keysetPage, keysetTime } from '../keyset.ts';
 import { badRequest, HttpError, notFound } from '../../errors.ts';
 import { assertWebhookUrl, postSignedJson } from '../../webhooks/outbound-http.ts';
 
@@ -263,9 +261,6 @@ export interface DeliveryQuery {
   limit?: unknown;
 }
 
-const invalidCursor = () =>
-  new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
-
 export async function listDeliveries(
   ctx: Ctx,
   o: WebhookOwner,
@@ -273,38 +268,22 @@ export async function listDeliveries(
   q: DeliveryQuery,
 ): Promise<{ data: WebhookDeliveryDto[]; nextCursor: string | null }> {
   await load(ctx, o, webhookId);
-  const limit = pageLimit(q.limit);
-  let pos: [string, string] | null = null;
-  if (q.cursor) {
-    const c = decodeCursor(q.cursor);
-    const ok =
-      c &&
-      c.length === 2 &&
-      typeof c[0] === 'string' &&
-      typeof c[1] === 'string' &&
-      !Number.isNaN(Date.parse(c[0]));
-    if (!ok || !/^[0-9a-f-]{36}$/i.test(c[1] as string)) throw invalidCursor();
-    pos = [c[0] as string, c[1] as string];
-  }
-  const found = await rows(
-    ctx.pool,
-    `SELECT * FROM api_webhook_deliveries WHERE webhook_id=$1
-       AND ($2::text IS NULL OR type=$2) AND ($3::text IS NULL OR status=$3)
-       AND ($4::timestamptz IS NULL OR created_at >= $4) AND ($5::timestamptz IS NULL OR created_at <= $5)
-       AND ($6::timestamptz IS NULL OR (created_at, id) < ($6::timestamptz, $7::uuid))
-     ORDER BY created_at DESC, id DESC LIMIT $8`,
-    [
-      webhookId,
-      q.type ?? null,
-      q.status ?? null,
-      q.from ?? null,
-      q.to ?? null,
-      pos?.[0] ?? null,
-      pos?.[1] ?? null,
-      limit + 1,
-    ],
+  const filters = { type: q.type ?? null, status: q.status ?? null, from: q.from ?? null, to: q.to ?? null };
+  const result = await keysetPage(
+    q,
+    { filters, shape: ['time', 'uuid'], positionOf: (d: Row) => [d.cursor_at as string, d.id as string] },
+    (pos, take) =>
+      rows(
+        ctx.pool,
+        `SELECT *, ${keysetTime('created_at')} AS cursor_at FROM api_webhook_deliveries WHERE webhook_id=$1
+           AND ($2::text IS NULL OR type=$2) AND ($3::text IS NULL OR status=$3)
+           AND ($4::timestamptz IS NULL OR created_at >= $4) AND ($5::timestamptz IS NULL OR created_at <= $5)
+           AND ($6::timestamptz IS NULL OR (created_at, id) < ($6::timestamptz, $7::uuid))
+         ORDER BY created_at DESC, id DESC LIMIT $8`,
+        [webhookId, filters.type, filters.status, filters.from, filters.to, pos?.[0] ?? null, pos?.[1] ?? null, take],
+      ),
   );
-  const page = found.slice(0, limit);
+  const page = result.data;
   const attempts = page.length
     ? await rows(
         ctx.pool,
@@ -312,7 +291,6 @@ export async function listDeliveries(
         [page.map((d) => d.id)],
       )
     : [];
-  const last = page[page.length - 1];
   return {
     data: page.map((d) =>
       deliveryDto(
@@ -320,8 +298,7 @@ export async function listDeliveries(
         attempts.filter((a) => a.delivery_id === d.id),
       ),
     ),
-    nextCursor:
-      found.length > limit && last ? encodeCursor([new Date(last.created_at).toISOString(), last.id]) : null,
+    nextCursor: result.nextCursor,
   };
 }
 
@@ -429,7 +406,7 @@ export async function sendDelivery(
 }
 
 /** One Desk notice for the key's creator: the subscription was switched off. No URL path, no secret. */
-async function notifyDisabled(ctx: Ctx, w: Row): Promise<void> {
+export async function notifyDisabled(ctx: Ctx, w: Row): Promise<void> {
   const k = await one(ctx.pool, 'SELECT created_by FROM org_api_keys WHERE id=$1', [w.key_id]);
   let host = 'webhook';
   try {

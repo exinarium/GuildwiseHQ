@@ -16,7 +16,7 @@ import { latestCiRunsByPath, listCiRuns } from '../../delivery/ci-runs.ts';
 import { environmentsStatus } from '../../delivery/environments.ts';
 import { listDeployRuns } from '../../delivery/runs.ts';
 import { typed } from '../util.ts';
-import { pageOf, readCursor, uuidAt } from './paging.ts';
+import { pageOf, readCursor, uuidAt } from '../../public-api/keyset.ts';
 import { toPublicDeployRun } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { projectSubject } from './resolve.ts';

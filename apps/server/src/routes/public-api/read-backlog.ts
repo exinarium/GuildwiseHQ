@@ -6,7 +6,7 @@ import { operatorOf } from '../../commands/org-key-actions.ts';
 import { authenticateOrgKey } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
 import { typed } from '../util.ts';
-import { byPosition, pageSorted } from './paging.ts';
+import { byPosition, pageSorted } from '../../public-api/keyset.ts';
 import { toBacklogItem } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { backlogItemSubject, projectSubject } from './resolve.ts';

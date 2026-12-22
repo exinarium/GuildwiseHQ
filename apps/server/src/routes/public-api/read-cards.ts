@@ -21,7 +21,7 @@ import { HttpError, notFound } from '../../errors.ts';
 import { getBoard } from '../../queries/cards.ts';
 import { threadMessages } from '../../queries/threads.ts';
 import { typed } from '../util.ts';
-import { byPosition, filterHash, pageOf, pageSorted, readCursor, uuidAt } from './paging.ts';
+import { byPosition, filterHash, pageOf, pageSorted, readCursor, uuidAt } from '../../public-api/keyset.ts';
 import { cut, toCardSummary, toPublicCard, toPublicCardMessage } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { cardSubject, projectSubject } from './resolve.ts';

@@ -1,8 +1,20 @@
 import { createHash } from 'node:crypto';
-import { decodeCursor, encodeCursor, type Page } from '@aom/shared';
-import { HttpError } from '../../errors.ts';
+import { decodeCursor, encodeCursor, type Page, pageLimit } from '@aom/shared';
+import { HttpError } from '../errors.ts';
 
-type Position = (string | number)[];
+/**
+ * Keyset paging for the Public API lists: one cursor format (position + filter hash), one limit rule. The event feed
+ * (`events.list`, `events.stream`) is the one exception: it pages by the public sequence number `after`.
+ */
+
+export type Position = (string | number)[];
+export type KeyPart = 'time' | 'uuid' | 'text';
+
+/** The SQL for a `time` position part: UTC ISO text with microseconds, so a cursor never loses precision. */
+export const keysetTime = (col: string): string =>
+  `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
 
 const invalid = (): HttpError =>
   new HttpError(400, 'invalid_cursor', 'the cursor cannot be used with this request');
@@ -93,4 +105,23 @@ export function byPosition<T>(positionOf: (t: T) => [string, string], desc: bool
     const c = a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0;
     return desc ? -c : c;
   };
+}
+
+/**
+ * One page of a keyset list: reads the limit and the cursor (checked against `shape` and the filters), asks `fetch` for
+ * up to `limit + 1` rows strictly after the position (null: the first page) and makes the next cursor from the last row.
+ */
+export async function keysetPage<T>(
+  q: { cursor?: string | undefined; limit?: unknown },
+  spec: { filters: Record<string, unknown>; shape: readonly KeyPart[]; positionOf: (row: T) => Position },
+  fetch: (after: Position | null, take: number) => Promise<T[]>,
+): Promise<Page<T>> {
+  const limit = pageLimit(q.limit);
+  const after = readCursor(q.cursor, spec.filters, spec.shape.length);
+  if (after)
+    spec.shape.forEach((kind, i) => {
+      if (kind === 'uuid') uuidAt(after, i);
+      else if (!TIME.test(strAt(after, i)) && kind === 'time') throw invalid();
+    });
+  return pageOf(await fetch(after, limit + 1), limit, spec.positionOf, spec.filters);
 }
