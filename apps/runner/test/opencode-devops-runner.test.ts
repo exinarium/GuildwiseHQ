@@ -87,7 +87,10 @@ describe('GWP-443: DevOps on opencode in the runner', () => {
         method: 'devops.outside',
         params: { needs: 'docker', why: 'the app runs in docker compose' },
       });
-      seen.push = await ctl.post('/v1/rpc', { method: 'git.push', params: { repo: '/x', refspecs: ['main'] } });
+      seen.push = await ctl.post('/v1/rpc', {
+        method: 'git.push',
+        params: { repo: '/x', refspecs: ['main'] },
+      });
       // still running: the report is accepted
       seen.done = await done(ctl);
     });
