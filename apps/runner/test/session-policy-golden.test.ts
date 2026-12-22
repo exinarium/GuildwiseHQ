@@ -6,7 +6,7 @@ import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, signedIn, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -77,10 +77,8 @@ async function record(name: string) {
     ? 'ceo'
     : (name.split('-').find((x) => ['builder', 'reviewer', 'tester'].includes(x)) ?? 'builder');
   const sandbox = await ensureSandbox(paths, A, 'Ada');
-  const adapter = new ClaudeCodeAdapter(
-    ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' }),
-    paths,
-  );
+  const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
+  const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
   const cwd = join(paths.root, 'worktrees', 'P4-98eeafb0', 'P4-3');
   mkdirSync(cwd, { recursive: true });
   const readDir = join(paths.root, 'worktrees', 'P4-98eeafb0', 'P4-4');

@@ -244,6 +244,23 @@ describe('the generated UAT script, against a fake docker', () => {
     expect(w.forbidden()).toEqual([]);
   });
 
+  it('a companion service that is not running is started after the app, without a build or its dependencies', () => {
+    const w = uatWorld();
+    writeFileSync(join(w.root, 'state-local', 'stopped-mailpit'), '');
+    const r = run(w, uat());
+    expect(r.code, r.out).toBe(0);
+    const ups = readFileSync(join(w.root, 'up.log'), 'utf8').split('\n').filter(Boolean);
+    expect(ups).toHaveLength(2);
+    expect(ups[0]).toContain('up -d --build --no-deps app');
+    expect(ups[1]).toMatch(/up -d --no-build --no-deps mailpit$/);
+    expect(r.out).toContain('started companion mailpit');
+    expect(r.out).not.toContain('no companion needed starting');
+    expect(r.out).not.toMatch(/roll/i);
+    // the companion up left the app on its new image
+    expect(readFileSync(join(w.root, 'state-local', 'running'), 'utf8').trim()).toBe(`aom-uat-app:${SHORT}`);
+    expect(w.forbidden()).toEqual([]);
+  });
+
   it('a backup that fails stops everything before the app is touched', () => {
     const w = uatWorld();
     writeFileSync(join(w.root, 'backup-fails'), '');
