@@ -4,6 +4,7 @@ import {
   type ThreadMessagesQuery,
   type ThreadMessagesResponse,
 } from '@aom/shared';
+import { keyAdaThreadVisible } from '../commands/chats.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
 
@@ -28,6 +29,7 @@ export async function threadMessages(
       WHERE t.id = $1 AND t.deleted_at IS NULL
         AND (
         (t.kind = 'chat' AND (t.created_by = $2 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id=$2 AND status='active')))
+        OR ${keyAdaThreadVisible('$2')}
         OR (t.kind IN ('card','phase') AND t.project_id IN (SELECT project_id FROM project_members WHERE user_id=$2 AND status='active'))
         OR (t.kind = 'devops' AND EXISTS (SELECT 1 FROM devops_requests r JOIN workstations w ON w.id = r.workstation_id
               WHERE r.thread_id = t.id AND w.user_id = $2))
