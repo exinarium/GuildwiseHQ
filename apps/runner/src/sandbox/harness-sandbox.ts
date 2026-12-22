@@ -58,6 +58,11 @@ export interface HarnessSandboxInput {
    * `bash` instead, and the real shell is reachable only at `REAL_SHELL_IN_BOX` (the shim runs it in the nested sandbox).
    */
   shellOverride?: { shim: string; real: string };
+  /**
+   * DevOps outer box only: the guard shell (`box/guard-shell.ts`) bound read-only over the box's bash, so every command the CLI
+   * starts is checked by the DevOps guard first; the real bash is reachable only at `GUARD_REAL_SHELL_IN_BOX`.
+   */
+  guardShell?: { shim: string; real: string };
   nugetFallbackDir?: string;
   dotnetShmDir?: string;
   /** pnpm 12's fixed lock folders under /tmp that passed `usablePnpmLockDirs` (Linux); writable. */
@@ -167,17 +172,19 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
     if (e === 'ro') args.push('--ro-bind', d, d);
     else if (e) args.push('--symlink', e.link, d);
   }
+  if (i.guardShell) {
+    if (!i.devopsBox) throw new Error('the DevOps guard shell is for a DevOps box only');
+    if (i.shellOverride || i.shimDir)
+      throw new Error('the DevOps guard shell cannot be combined with another shell shim');
+    const covered = guardShellPaths();
+    if (!covered.length) throw new Error('no bash on this host for the DevOps guard shell to cover');
+    args.push('--ro-bind', i.guardShell.real, GUARD_REAL_SHELL_IN_BOX);
+    for (const p of covered) args.push('--ro-bind', i.guardShell.shim, p);
+  }
   if (i.shellOverride) {
     args.push('--ro-bind', i.shellOverride.real, REAL_SHELL_IN_BOX);
     // the box's bash (and sh) are the shim: whatever starts `/bin/bash` by its absolute path runs the masked shell
-    for (const p of ['/usr/bin/bash', '/bin/bash']) {
-      try {
-        if (exists(p) && !lstatSync(p).isSymbolicLink() && !lstatSync(dirname(p)).isSymbolicLink())
-          args.push('--ro-bind', i.shellOverride.shim, p);
-      } catch {
-        // not there on this distribution
-      }
-    }
+    for (const p of guardShellPaths()) args.push('--ro-bind', i.shellOverride.shim, p);
   }
   const mounts = harnessMounts(i);
   // parents before children, so a read-only parent never hides a writable child bound earlier
@@ -264,6 +271,28 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
 
 /** Where the real shell lives inside a box whose `bash` is replaced by the shim. */
 export const REAL_SHELL_IN_BOX = '/run/aom-real-bash';
+
+/**
+ * The real bash inside a box whose bash is the DevOps guard shell. Its base name is `bash`, so the guard's classifier judges a
+ * call to it as a shell (a name like `aom-real-bash` would let `/run/aom-real-bash -c '<cmd>'` pass unjudged).
+ */
+export const GUARD_REAL_SHELL_IN_BOX = '/run/aom-guard/bash';
+
+/**
+ * The bash paths a shell shim is bound over on this host: `/usr/bin/bash` and `/bin/bash` where each is a real file in a real
+ * folder (a merged-usr link resolves into `/usr`, so it is covered by `/usr/bin/bash`).
+ */
+export function guardShellPaths(): string[] {
+  const out: string[] = [];
+  for (const p of ['/usr/bin/bash', '/bin/bash']) {
+    try {
+      if (exists(p) && !lstatSync(p).isSymbolicLink() && !lstatSync(dirname(p)).isSymbolicLink()) out.push(p);
+    } catch {
+      // not there on this distribution
+    }
+  }
+  return out;
+}
 
 const sq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -398,7 +427,7 @@ export function wrapInHarnessSandbox(
     args: [
       ...harnessBwrapArgs(i),
       '--',
-      i.shellOverride ? REAL_SHELL_IN_BOX : '/bin/sh',
+      i.guardShell ? GUARD_REAL_SHELL_IN_BOX : i.shellOverride ? REAL_SHELL_IN_BOX : '/bin/sh',
       '-c',
       script,
       'sh',

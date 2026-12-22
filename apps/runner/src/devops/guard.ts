@@ -4,7 +4,9 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   CARD_BRANCH_PREFIXES,
+  DEVOPS_GUARANTEES,
   type DevopsAuditEntry,
+  type DevopsGuarantee,
   isSafeGitRef,
   normalizeRemoteUrl,
   SWITCH_PLACES,
@@ -2972,13 +2974,83 @@ export function auditEntry(
   };
 }
 
-export function appendAuditFile(file: string, entry: DevopsAuditEntry): void {
+/** Appends one entry to the local audit file; false when it could not be written (the hook carries on, the guard shell refuses). */
+export function appendAuditFile(file: string, entry: DevopsAuditEntry): boolean {
   try {
     mkdirSync(dirname(file), { recursive: true });
     appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    return true;
   } catch {
-    // an audit file that cannot be written must not stop the command: the server copy is the other record
+    // an audit file that cannot be written must not stop the hook's command: the server copy is the other record
+    return false;
   }
+}
+
+/** The refusal text of the Claude Code hook (unchanged: the hook does not name the guarantee). */
+export const guardRefusalText = (v: GuardVerdict): string =>
+  `Refused by the DevOps guard (${v.rule}): ${v.reason ?? 'not allowed'}`;
+
+/**
+ * The DevOps guarantee a guard rule protects (the words come from @aom/shared DEVOPS_GUARANTEES). Rules that protect
+ * something else (secrets, the delete floor, branches, policy files, scans) are left out on purpose: their text stays the hook's.
+ */
+export const GUARD_RULE_GUARANTEE: Readonly<Record<string, DevopsGuarantee>> = {
+  off_workstation: 'approval',
+  install_off: 'approval',
+  docker_off: 'approval',
+  docker_unavailable: 'approval',
+  card_worktree: 'worktrees',
+  paths: 'grants',
+  path_denied: 'grants',
+  path_beyond_limit: 'grants',
+  path_unavailable: 'grants',
+  path_spelling: 'grants',
+};
+
+/** The guard shell's refusal text: the hook's, with the guarantee the rule protects named after the rule. */
+export function shellRefusalText(v: GuardVerdict): string {
+  const g = GUARD_RULE_GUARANTEE[v.rule];
+  return g
+    ? `Refused by the DevOps guard (${v.rule}, ${DEVOPS_GUARANTEES[g]}): ${v.reason ?? 'not allowed'}`
+    : guardRefusalText(v);
+}
+
+/**
+ * The guard's decision on one command and its audit record, shared by the Claude Code hook and the guard shell: classify,
+ * build the entry, send it to the runner and fall back to the local audit file. `recorded` is false when neither took it.
+ * With `catchErrors` a classifier error is a refusal (`guard_error`); without it the error escapes, as the hook has always done.
+ */
+export async function guardDecision(o: {
+  command: string;
+  cfg: GuardConfig;
+  cwd: string;
+  now: () => Date;
+  report: (entries: DevopsAuditEntry[]) => Promise<boolean>;
+  deps?: GuardDeps;
+  catchErrors?: boolean;
+}): Promise<{ verdict: GuardVerdict; entry: DevopsAuditEntry; recorded: boolean }> {
+  let verdict: GuardVerdict;
+  if (o.catchErrors) {
+    try {
+      verdict = classifyCommand(o.command, o.cfg, o.cwd, o.deps);
+    } catch {
+      verdict = refuse(
+        'guard_error',
+        'the DevOps guard could not judge this command. Say the command was not run.',
+      );
+    }
+  } else {
+    verdict = classifyCommand(o.command, o.cfg, o.cwd, o.deps);
+  }
+  const entry = auditEntry(o.cfg, o.command, verdict, o.now());
+  let sent = false;
+  try {
+    sent = await o.report([entry]);
+  } catch {
+    sent = false;
+  }
+  const recorded = sent || (!!o.cfg.auditFile && appendAuditFile(o.cfg.auditFile, entry));
+  return { verdict, entry, recorded };
 }
 
 // ------------------------------------------------------------------------------------------------ hook
@@ -3062,24 +3134,84 @@ export async function runGuardHook(opts: {
   if (input.tool_name !== undefined && input.tool_name !== 'Bash') return { stdout: '', code: 0 };
   const command = typeof input.tool_input?.command === 'string' ? input.tool_input.command : '';
   if (!command.trim()) return { stdout: '', code: 0 };
-  const verdict = classifyCommand(command, opts.cfg, input.cwd ?? process.cwd(), opts.deps);
-  const entry = auditEntry(opts.cfg, command, verdict, (opts.now ?? (() => new Date()))());
-  let sent = false;
-  try {
-    sent = await opts.report([entry]);
-  } catch {
-    sent = false;
-  }
-  if (!sent && opts.cfg.auditFile) appendAuditFile(opts.cfg.auditFile, entry);
+  const { verdict } = await guardDecision({
+    command,
+    cfg: opts.cfg,
+    cwd: input.cwd ?? process.cwd(),
+    now: opts.now ?? (() => new Date()),
+    report: opts.report,
+    ...(opts.deps ? { deps: opts.deps } : {}),
+  });
   if (verdict.decision === 'allowed') return { stdout: '', code: 0 };
   return {
     stdout: JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'deny',
-        permissionDecisionReason: `Refused by the DevOps guard (${verdict.rule}): ${verdict.reason ?? 'not allowed'}`,
+        permissionDecisionReason: guardRefusalText(verdict),
       },
     }),
     code: 0,
   };
+}
+
+/**
+ * The guard file of the guard shell, read strictly: null when it is not set, cannot be read, is not JSON or lacks
+ * `sessionRef` or `kind`. The shell then refuses every command (the hook's `loadGuardConfig` falls back to defaults instead).
+ */
+export function loadGuardConfigStrict(file: string | undefined): GuardConfig | null {
+  if (!file) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<GuardConfig> | null;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (typeof raw.sessionRef !== 'string' || !raw.sessionRef) return null;
+    if (raw.kind !== 'shift' && raw.kind !== 'chat') return null;
+    return { ...defaultGuardConfig(raw.kind), ...raw };
+  } catch {
+    return null;
+  }
+}
+
+/** What the guard shell prints when its guard file cannot be read. */
+export const GUARD_UNAVAILABLE_TEXT = `Refused by the DevOps guard (guard_unavailable, ${DEVOPS_GUARANTEES.approval}, ${DEVOPS_GUARANTEES.worktrees}, ${DEVOPS_GUARANTEES.grants}): its configuration could not be read, so nothing runs in this box. Say the command was not run.`;
+/** What the guard shell prints when an allowed command could not be recorded in the DevOps audit. */
+export const AUDIT_UNAVAILABLE_TEXT = `Refused by the DevOps guard (audit_unavailable, ${DEVOPS_GUARANTEES.approval}): the command could not be recorded in the DevOps audit, so it was not run.`;
+
+/**
+ * The guard shell's check (`aom devops-guard --shell-check`, the command raw on stdin): the same decision and audit as the
+ * hook, but it fails closed. Code 0 runs the command; code 2 refuses it with `stderr` for the agent. A guard file that cannot
+ * be read, a classifier error and an allowed command that neither the runner nor the audit file recorded are refusals.
+ */
+export async function runGuardShellCheck(o: {
+  command: string;
+  cfg: GuardConfig | null;
+  cwd: string;
+  now?: () => Date;
+  report: (entries: DevopsAuditEntry[]) => Promise<boolean>;
+  deps?: GuardDeps;
+}): Promise<{ code: 0 | 2; stderr: string }> {
+  const now = o.now ?? (() => new Date());
+  if (!o.cfg) {
+    const unknown = { sessionRef: 'unknown', kind: 'shift' as const };
+    const v = refuse('guard_unavailable', 'its configuration could not be read');
+    try {
+      await o.report([auditEntry(unknown, o.command, v, now())]);
+    } catch {
+      // refused either way
+    }
+    return { code: 2, stderr: GUARD_UNAVAILABLE_TEXT };
+  }
+  if (!o.command.trim()) return { code: 0, stderr: '' };
+  const { verdict, recorded } = await guardDecision({
+    command: o.command,
+    cfg: o.cfg,
+    cwd: o.cwd,
+    now,
+    report: o.report,
+    catchErrors: true,
+    ...(o.deps ? { deps: o.deps } : {}),
+  });
+  if (verdict.decision === 'refused') return { code: 2, stderr: shellRefusalText(verdict) };
+  if (!recorded) return { code: 2, stderr: AUDIT_UNAVAILABLE_TEXT };
+  return { code: 0, stderr: '' };
 }
