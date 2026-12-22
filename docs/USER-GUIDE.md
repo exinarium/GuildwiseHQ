@@ -2223,7 +2223,7 @@ Some things no key can ever do, whatever its scopes. The request is refused with
 Send `Authorization: Bearer <key>` to `/api/v1`. Every write also needs an `Idempotency-Key` header (1 to 128 characters of letters, digits and `_.:-`). Repeating a write with the same key and body returns the stored answer with `Idempotent-Replayed: true`; the same key with another body is `422 idempotency_key_reused`; while the first is still running it is `409 idempotency_in_progress`. Errors have one shape:
 
 ```json
-{ "error": { "code": "insufficient_scope", "message": "the key does not have the scope", "details": { "required": "cards:write" } } }
+{ "error": { "code": "insufficient_scope", "message": "this key needs the scope cards:write", "details": { "required": "cards:write" } } }
 ```
 
 | Status | Codes |
@@ -2258,7 +2258,7 @@ Response (200), shortened:
 
 ```json
 {
-  "key": { "id": "<key id>", "name": "monitor", "scopes": ["board:read", "desk:read", "ci:read", "deploy:read", "events:subscribe"], "cardAccess": "all", "expiresAt": "<time>" },
+  "key": { "id": "<key id>", "name": "monitor", "scopes": ["board:read", "desk:read", "ci:read", "deploy:read", "events:subscribe"], "cardAccess": "own", "expiresAt": "<time>" },
   "operator": { "id": "<user id>", "name": "api-key:monitor" },
   "limits": { "read": { "perMinute": 120 }, "write": { "perMinute": 30, "perHour": 500 }, "run": { "perHour": 6 } }
 }
@@ -2275,7 +2275,7 @@ Each event arrives as a frame (a failed CI run here; alert on `ci.run_finished` 
 ```text
 id: 412
 event: ci.run_finished
-data: {"id":"<event id>","seq":412,"type":"ci.run_finished","apiVersion":"v1","occurredAt":"<time>","orgId":"<org id>","projectId":"<project id>","subject":{"kind":"ci_run","id":"<run id>"},"actor":{"kind":"system","name":"CI"},"data":{"status":"failed"}}
+data: {"id":"<event id>","seq":412,"type":"ci.run_finished","apiVersion":"v1","occurredAt":"<time>","orgId":"<org id>","projectId":"<project id>","subject":{"kind":"ci_run","id":"<run id>"},"actor":{"kind":"system","name":"CI"},"data":{"runId":"<run id>","repoId":"<repo id>","commit":"<commit>","status":"failed"}}
 ```
 
 If the connection drops, reconnect with `-H "Last-Event-ID: 412"` and nothing is missed. The monitor cannot change anything:
@@ -2287,7 +2287,7 @@ curl -s -X POST "$GW/cards" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-K
 Response (403):
 
 ```json
-{ "error": { "code": "insufficient_scope", "message": "the key does not have the scope", "details": { "required": "cards:write" } } }
+{ "error": { "code": "insufficient_scope", "message": "this key needs the scope cards:write", "details": { "required": "cards:write" } } }
 ```
 
 #### Example 2: an operator script
@@ -2301,7 +2301,7 @@ curl -s -X POST "$GW/cards" -H "Authorization: Bearer $GW_KEY" -H "Idempotency-K
 Response (201), shortened:
 
 ```json
-{ "card": { "id": "<card id>", "ref": "ABC-12", "title": "Fix the build script", "stage": "draft", "repoId": "<repo id>" }, "specified": false }
+{ "card": { "id": "<card id>", "ref": "ABC-12", "title": "Fix the build script", "status": "draft", "stage": "spec", "repoId": "<repo id>" }, "specified": false }
 ```
 
 List what is open on the Desk and find the environment question; `keyMayAct` is `true` when this key may answer it:
@@ -2323,7 +2323,7 @@ curl -s -X POST "$GW/desk/<item id>/answer" -H "Authorization: Bearer $GW_KEY" -
 Response (200), shortened:
 
 ```json
-{ "item": { "id": "<item id>", "status": "closed", "keyMayAct": true }, "ledgerEntryId": "<entry id>", "unblockedCardIds": ["<card id>"] }
+{ "item": { "id": "<item id>", "status": "answered", "keyMayAct": true }, "ledgerEntryId": "<entry id>", "unblockedCardIds": ["<card id>"] }
 ```
 
 Drop a backlog item that is no longer needed:
@@ -2335,7 +2335,7 @@ curl -s -X POST "$GW/backlog/<backlog item id>/drop" -H "Authorization: Bearer $
 Response (200), shortened:
 
 ```json
-{ "id": "<backlog item id>", "title": "Old idea", "status": "dropped", "source": { "kind": "api", "operatorName": "api-key:operator" } }
+{ "id": "<backlog item id>", "title": "Old idea", "status": "dropped", "source": { "kind": "owner", "operatorName": "operator (API key)" } }
 ```
 
 To add an item instead, `POST /projects/<project id>/backlog` with `{"title":"...","description":"...","priority":"normal"}` answers 201 with the item.
@@ -2389,7 +2389,7 @@ curl -s -X PATCH "$GW/cards/ABC-12" -H "Authorization: Bearer $GW_KEY" -H "Idemp
 Response (403):
 
 ```json
-{ "error": { "code": "never_by_key", "message": "Only the owner can do this, in Guildwise (card governance)", "details": { "reason": "card_governance" } } }
+{ "error": { "code": "never_by_key", "message": "Only the owner can do this, in Guildwise (card governance), in Guildwise", "details": { "reason": "card_governance" } } }
 ```
 
 When the work is done, revoke the key in **Organization, API keys**; the next request with it answers `401 key_revoked`.
