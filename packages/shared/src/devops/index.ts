@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
-import { DevOpsAccessSchema, DevOpsRequestOrigin, DevOpsRequester } from '../events/devops.ts';
+import { DevOpsAccessSchema, DevOpsRequester, DevOpsRequestOrigin } from '../events/devops.ts';
 import { HygieneReportSchema, HygieneSpecSchema } from '../hygiene/index.ts';
 import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
 import { RunPurposeSchema } from '../runs/types.ts';

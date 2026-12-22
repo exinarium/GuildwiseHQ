@@ -519,7 +519,9 @@ async function devopsStatus(ctx: Ctx, orgId: string, requestId: string): Promise
     status: r.status,
     done: r.status === 'done' || r.status === 'failed' || r.status === 'cancelled',
     summary: r.result_summary ?? null,
-    commands: Array.isArray(handoff?.data?.commands) ? (handoff?.data?.commands as unknown[]).map(String) : [],
+    commands: Array.isArray(handoff?.data?.commands)
+      ? (handoff?.data?.commands as unknown[]).map(String)
+      : [],
     ...(cancel ? { reason: String(cancel.body).slice(0, 500) } : {}),
     progress: lines
       .reverse()

@@ -449,7 +449,9 @@ describe('aom CLI', () => {
     });
     // a missing file is an error and nothing is reported
     const n = t.reports.length;
-    expect(await t.run('devops-done', '--summary-file', '/scratch/devops-summary.md', '--commands-file', '/nope')).toBe(1);
+    expect(
+      await t.run('devops-done', '--summary-file', '/scratch/devops-summary.md', '--commands-file', '/nope'),
+    ).toBe(1);
     expect(t.reports.length).toBe(n);
   });
 

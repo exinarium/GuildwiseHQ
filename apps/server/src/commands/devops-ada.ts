@@ -8,7 +8,7 @@ import { cardMessage } from './common.ts';
 /** The request is Ada's own: filed by this organization's CEO agent (origin `ceo`). */
 export async function isAdaRequest(db: Queryable, req: Row): Promise<boolean> {
   if (req.origin !== 'ceo' || req.requested_by_kind !== 'agent') return false;
-  return !!(await one(db, `SELECT 1 FROM agents WHERE id=$1 AND org_id=$2 AND role_key='ceo'`, [
+  return !!(await one(db, `SELECT 1 FROM ceo_settings WHERE agent_id=$1 AND org_id=$2`, [
     req.requested_by_id,
     req.org_id,
   ]));

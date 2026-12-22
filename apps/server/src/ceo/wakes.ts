@@ -88,7 +88,14 @@ export async function deskSubject(
 export async function devopsResultDetail(
   db: Queryable,
   orgId: string,
-  p: { requestId?: string; status?: string; summary?: string; note?: string; reason?: string; by?: { name?: string } },
+  p: {
+    requestId?: string;
+    status?: string;
+    summary?: string;
+    note?: string;
+    reason?: string;
+    by?: { name?: string };
+  },
   type: string,
 ): Promise<
   | {
@@ -106,7 +113,7 @@ export async function devopsResultDetail(
     db,
     `SELECT r.thread_id, r.summary, c.ref AS card_ref FROM devops_requests r LEFT JOIN cards c ON c.id = r.card_id
       WHERE r.id=$1 AND r.org_id=$2 AND r.origin='ceo' AND r.requested_by_kind='agent'
-        AND EXISTS (SELECT 1 FROM agents a WHERE a.id = r.requested_by_id AND a.org_id = r.org_id AND a.role_key='ceo')`,
+        AND EXISTS (SELECT 1 FROM ceo_settings c WHERE c.org_id = r.org_id AND c.agent_id::text = r.requested_by_id::text)`,
     [p.requestId, orgId],
   );
   if (!req) return undefined;

@@ -2605,10 +2605,10 @@ const VERBS: Record<string, Verb> = {
     // File form: a close line that names only files in the scratch folder is not asked about by a box shift in
     // don't-ask mode (paths, $HOME, ~ and backticks on the line are).
     const file = one(p, 'commands-file');
-    const commands = [...many(p, 'command'), ...(file !== undefined ? readCommands(ctx.readFile(file)) : [])].slice(
-      0,
-      200,
-    );
+    const commands = [
+      ...many(p, 'command'),
+      ...(file !== undefined ? readCommands(ctx.readFile(file)) : []),
+    ].slice(0, 200);
     return report(ctx, outcome('devops_done', summary, { summary, commands }));
   },
   /** GWP-34: the request is no longer needed (already in place). A terminal report; nothing the request asks for runs. */

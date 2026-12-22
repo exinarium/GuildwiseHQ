@@ -46,10 +46,10 @@ import { badRequest, conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
-import { cardThreadNote } from './devops-ada.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
+import { cardThreadNote } from './devops-ada.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import {
   autoApprovalEvents,

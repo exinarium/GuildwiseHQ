@@ -989,8 +989,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
         // When the owner handed environment problems to Ada, the open question is hers to answer: that files the request as
         // hers and parks the blocked cards. An earlier answer does not stop her filing it again.
         const adaHas = effectiveSwitch(env.ceo.policy, 'environment_problem') === 'ada';
-        if (!adaHas)
-          return refuse(environmentGateRefusal(gate));
+        if (!adaHas) return refuse(environmentGateRefusal(gate));
         if (gate.state === 'open')
           return refuse(
             `This environment problem has an open question (${gate.deskItemId.slice(0, 8)}): answer it with option env-devops to send it to DevOps; that parks the card and files the request as yours.`,
@@ -1075,7 +1074,8 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       );
     env.ctx.services.dispatcher.trigger();
     return {
-      message: 'Request sent to the DevOps engineer. You get its result when it ends. Follow it with `--wait` too if you like.',
+      message:
+        'Request sent to the DevOps engineer. You get its result when it ends. Follow it with `--wait` too if you like.',
       result: { requestId: r.requestId, workstation: ws.name },
     };
   },

@@ -25,11 +25,12 @@ export function closeLineIsDontAskSafe(line: string, scratch: string): boolean {
 describe('T1: the devops-done close line in a box shift (the 2026-12-18 refusal)', () => {
   const perms = BUILTIN_ROLES.find((r) => r.key === 'devops')?.permissions;
   if (!perms) throw new Error('no devops role');
-  const settings = buildDevopsBoxSettings(
-    perms as never,
-    policyCtx({ cwd: SCRATCH, gitDirs: [] }),
-    { home: '/data/agents/a1/home', configDir: '/data/agents/a1/claude', scratch: SCRATCH, tmp: '/data/agents/a1/tmp' },
-  );
+  const settings = buildDevopsBoxSettings(perms as never, policyCtx({ cwd: SCRATCH, gitDirs: [] }), {
+    home: '/data/agents/a1/home',
+    configDir: '/data/agents/a1/claude',
+    scratch: SCRATCH,
+    tmp: '/data/agents/a1/tmp',
+  });
 
   it('the box runs in dontAsk with the read block on, so a line the runtime would ask about is denied', () => {
     expect(settings.permissions.defaultMode).toBe('dontAsk');
@@ -66,9 +67,9 @@ describe('T5: the read-only scan guard and the file form of devops-done', () => 
   };
   const run = (c: string) => classifyCommand(c, cfg, scratch);
   it('lets a close through that names files in the scratch folder', () => {
-    expect(run(`aom devops-done --summary-file ${scratch}/s.md --commands-file ${scratch}/c.txt`).decision).toBe(
-      'allowed',
-    );
+    expect(
+      run(`aom devops-done --summary-file ${scratch}/s.md --commands-file ${scratch}/c.txt`).decision,
+    ).toBe('allowed');
   });
   it('refuses a *-file value that is a secret path', () => {
     expect(run('aom devops-done --summary-file ~/.ssh/id_rsa').decision).not.toBe('allowed');

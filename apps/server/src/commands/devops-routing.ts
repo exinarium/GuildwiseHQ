@@ -108,20 +108,21 @@ export async function devopsQuestionEvents(
   const hold = (await isAdaRequest(tx, req))
     ? await adaHold(tx, req.org_id, ctx.clock.now(), 'devops_question')
     : undefined;
-  const card = hold && req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : undefined;
+  const card =
+    hold && req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : undefined;
   const route = hold
     ? ({ routedTo: 'manager', level: 'desk' } as const)
     : req.card_id
-    ? await nextRoute(ctx, tx, {
-        orgId: req.org_id,
-        projectId: (project?.id as string | undefined) ?? null,
-        cardId: req.card_id,
-        askerAgentId: agent.id,
-        askerRole: agent.role_key,
-        from: 'raise',
-        tried: [],
-      })
-    : ({ routedTo: 'manager', level: 'desk' } as const);
+      ? await nextRoute(ctx, tx, {
+          orgId: req.org_id,
+          projectId: (project?.id as string | undefined) ?? null,
+          cardId: req.card_id,
+          askerAgentId: agent.id,
+          askerRole: agent.role_key,
+          from: 'raise',
+          tried: [],
+        })
+      : ({ routedTo: 'manager', level: 'desk' } as const);
   const scope = project ? projectScope(req.org_id, project.id as string) : orgScope(req.org_id);
   return {
     deskItemId,
@@ -157,9 +158,13 @@ export async function devopsQuestionEvents(
       },
       ...(hold
         ? [
-            ...cardThreadNote(card, `Question from DevOps held for Ada (your involvement level): ${text.slice(0, 300)}`, {
-              devopsRequestId: req.id,
-            }),
+            ...cardThreadNote(
+              card,
+              `Question from DevOps held for Ada (your involvement level): ${text.slice(0, 300)}`,
+              {
+                devopsRequestId: req.id,
+              },
+            ),
             {
               streamId: streamId.thread(req.id),
               event: {
