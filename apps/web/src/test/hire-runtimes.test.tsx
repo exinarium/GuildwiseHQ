@@ -36,7 +36,15 @@ const runtimeInfo = (id: Runtime, unsandboxed: boolean) => ({
   ...(id === 'claude-code'
     ? {
         accounts: [
-          { key: 'main', main: true, source: 'default', email: 'a@x.test', plan: 'claude_max', login: 'ok', usage: 'ok' },
+          {
+            key: 'main',
+            main: true,
+            source: 'default',
+            email: 'a@x.test',
+            plan: 'claude_max',
+            login: 'ok',
+            usage: 'ok',
+          },
         ],
       }
     : {}),
@@ -84,7 +92,9 @@ beforeEach(() => {
     if (path === '/api/agents/name-suggestions') return json({ names: ['Ada'] });
     if (path === '/api/roles') return json({ roles: roles.map((definition) => ({ definition })) });
     if (path === '/api/projects')
-      return json({ projects: [{ id: PROJ, key: 'APP', name: 'App', orgId: USER, orgName: null, myRole: 'owner' }] });
+      return json({
+        projects: [{ id: PROJ, key: 'APP', name: 'App', orgId: USER, orgName: null, myRole: 'owner' }],
+      });
     if (path === `/api/packs/${PACK}/personas`)
       return json({
         packId: PACK,
@@ -147,35 +157,40 @@ function wrap(ui: React.ReactElement) {
 
 describe('HireDialog on every runtime', () => {
   for (const roleKey of ['architect', 'writer'])
-    it.each(RUNTIMES)(`${roleKey} on %s: placeable (path-limited edit), the warning follows the runtime`, async (rt) => {
-      // only the chosen runtime is unsandboxed: the warning names it; the others never gate the hire
-      stations = [station([rt])];
-      const user = userEvent.setup();
-      wrap(<HireDialog open onOpenChange={() => undefined} prefill={{ roleKey, projectId: PROJ }} />);
-      const select = await screen.findByRole('combobox', { name: 'Runtime' });
-      await waitFor(() => expect(within(select).getByRole('option', { name: rt })).toBeInTheDocument());
-      await user.selectOptions(select, rt);
-      expect(screen.queryByTestId('hire-runtime-problem')).toBeNull();
-      const warning = await screen.findByTestId('hire-sandbox-warning');
-      expect(warning).toHaveTextContent('Runs without an OS sandbox on Desk');
-      // another runtime that has its sandbox: no warning
-      const other = RUNTIMES.find((r) => r !== rt) as Runtime;
-      await user.selectOptions(select, other);
-      expect(screen.queryByTestId('hire-runtime-problem')).toBeNull();
-      expect(screen.queryByTestId('hire-sandbox-warning')).toBeNull();
-      // back on the unsandboxed one: the hire needs the confirmation and carries the runtime
-      await user.selectOptions(select, rt);
-      await user.type(screen.getByLabelText('Name'), 'Ada');
-      await user.click(screen.getByRole('checkbox', { name: /runs without an OS sandbox on Desk/ }));
-      await user.click(screen.getByRole('button', { name: 'Hire' }));
-      await waitFor(() => expect(posts('/api/agents')).toHaveLength(1));
-      expect(posts('/api/agents')[0]).toMatchObject({ roleKey, runtime: rt, acknowledgeUnsandboxed: true });
-    });
+    it.each(RUNTIMES)(
+      `${roleKey} on %s: placeable (path-limited edit), the warning follows the runtime`,
+      async (rt) => {
+        // only the chosen runtime is unsandboxed: the warning names it; the others never gate the hire
+        stations = [station([rt])];
+        const user = userEvent.setup();
+        wrap(<HireDialog open onOpenChange={() => undefined} prefill={{ roleKey, projectId: PROJ }} />);
+        const select = await screen.findByRole('combobox', { name: 'Runtime' });
+        await waitFor(() => expect(within(select).getByRole('option', { name: rt })).toBeInTheDocument());
+        await user.selectOptions(select, rt);
+        expect(screen.queryByTestId('hire-runtime-problem')).toBeNull();
+        const warning = await screen.findByTestId('hire-sandbox-warning');
+        expect(warning).toHaveTextContent('Runs without an OS sandbox on Desk');
+        // another runtime that has its sandbox: no warning
+        const other = RUNTIMES.find((r) => r !== rt) as Runtime;
+        await user.selectOptions(select, other);
+        expect(screen.queryByTestId('hire-runtime-problem')).toBeNull();
+        expect(screen.queryByTestId('hire-sandbox-warning')).toBeNull();
+        // back on the unsandboxed one: the hire needs the confirmation and carries the runtime
+        await user.selectOptions(select, rt);
+        await user.type(screen.getByLabelText('Name'), 'Ada');
+        await user.click(screen.getByRole('checkbox', { name: /runs without an OS sandbox on Desk/ }));
+        await user.click(screen.getByRole('button', { name: 'Hire' }));
+        await waitFor(() => expect(posts('/api/agents')).toHaveLength(1));
+        expect(posts('/api/agents')[0]).toMatchObject({ roleKey, runtime: rt, acknowledgeUnsandboxed: true });
+      },
+    );
 
   it.each(RUNTIMES)('%s with its sandbox: no warning, no runtime problem for the architect', async (rt) => {
     stations = [station([])];
     const user = userEvent.setup();
-    wrap(<HireDialog open onOpenChange={() => undefined} prefill={{ roleKey: 'architect', projectId: PROJ }} />);
+    wrap(
+      <HireDialog open onOpenChange={() => undefined} prefill={{ roleKey: 'architect', projectId: PROJ }} />,
+    );
     const select = await screen.findByRole('combobox', { name: 'Runtime' });
     await waitFor(() => expect(within(select).getByRole('option', { name: rt })).toBeInTheDocument());
     await user.selectOptions(select, rt);
@@ -185,23 +200,29 @@ describe('HireDialog on every runtime', () => {
 });
 
 describe('CrewHireDialog on every runtime', () => {
-  it.each(RUNTIMES)('only %s unsandboxed: the warning shows only when that is Claude Code (crews hire on it)', async (rt) => {
-    stations = [station([rt])];
-    wrap(<CrewHireDialog open onOpenChange={() => undefined} />);
-    await screen.findByTestId('crew-option-full');
-    if (rt === 'claude-code') expect(await screen.findByTestId('crew-sandbox-warning')).toBeInTheDocument();
-    else {
-      await waitFor(() => expect(screen.getByTestId('ai-plan-card')).toBeInTheDocument());
-      expect(screen.queryByTestId('crew-sandbox-warning')).toBeNull();
-    }
-  });
+  it.each(RUNTIMES)(
+    'only %s unsandboxed: the warning shows only when that is Claude Code (crews hire on it)',
+    async (rt) => {
+      stations = [station([rt])];
+      wrap(<CrewHireDialog open onOpenChange={() => undefined} />);
+      await screen.findByTestId('crew-option-full');
+      if (rt === 'claude-code') expect(await screen.findByTestId('crew-sandbox-warning')).toBeInTheDocument();
+      else {
+        await waitFor(() => expect(screen.getByTestId('ai-plan-card')).toBeInTheDocument());
+        expect(screen.queryByTestId('crew-sandbox-warning')).toBeNull();
+      }
+    },
+  );
 });
 
 describe('HirePackDialog on every runtime', () => {
-  it.each(RUNTIMES)('a workstation where %s is unsandboxed: the dialog shows no sandbox warning (today)', async (rt) => {
-    stations = [station([rt])];
-    wrap(<HirePackDialog packId={PACK} packName="sample" onClose={() => undefined} />);
-    expect(await screen.findByTestId('persona-analyst')).toBeInTheDocument();
-    expect(document.querySelector('[data-testid$="sandbox-warning"]')).toBeNull();
-  });
+  it.each(RUNTIMES)(
+    'a workstation where %s is unsandboxed: the dialog shows no sandbox warning (today)',
+    async (rt) => {
+      stations = [station([rt])];
+      wrap(<HirePackDialog packId={PACK} packName="sample" onClose={() => undefined} />);
+      expect(await screen.findByTestId('persona-analyst')).toBeInTheDocument();
+      expect(document.querySelector('[data-testid$="sandbox-warning"]')).toBeNull();
+    },
+  );
 });

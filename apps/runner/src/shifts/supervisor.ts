@@ -53,8 +53,8 @@ import {
   identityLast,
   isDelegateServerRpc,
   isHandoffCheckRole,
-  isPublishRequest,
   isPathLimitedEdit,
+  isPublishRequest,
   isSafeGitRef,
   isTerminalReport,
   isValidReportPath,
@@ -380,7 +380,6 @@ import {
   sandboxFor,
 } from '../sandbox/sandbox.ts';
 import { DEFAULT_SCRATCH_POLICY, describePrune, pruneScratch } from '../sandbox/scratch.ts';
-import { outsideScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { cleanScratchGit, type ScratchGitEntry } from '../sandbox/scratch-git.ts';
 import {
   allowedServices,
@@ -400,6 +399,7 @@ import {
   testServicesSpec,
   withReachability,
 } from '../sandbox/test-services.ts';
+import { outsideScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { redact } from '../secrets/redact.ts';
 import type { TargetSecrets } from '../secrets/targets.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';

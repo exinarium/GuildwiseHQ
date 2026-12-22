@@ -473,7 +473,11 @@ describe('Claude Code: chats of a path-limited agent run in the runner box', () 
           expect(s.writeScope?.dirs).toContain(join(w.cwd, 'docs'));
           expect(l.aomOnlyShell).toBeUndefined();
           if (realBwrap)
-            expectScopedWrites(l.sandbox, { allowedFile: 'README.md', blockedFile: 'package.json', outside: w.t });
+            expectScopedWrites(l.sandbox, {
+              allowedFile: 'README.md',
+              blockedFile: 'package.json',
+              outside: w.t,
+            });
         } else {
           expect(l.sandbox.writeScope).toEqual({ dirs: [], files: [] });
           expect(l.sandbox.mayCommit).toBe(false);
@@ -514,9 +518,9 @@ describe('Claude Code: a scoped start that fails releases what it created', () =
     const blocker = join(w.t, 'not-a-dir');
     writeFileSync(blocker, 'x');
     const registry = join(dirname(w.sandbox.home), 'config');
-    await expect(w.start('architect', 'sonnet', { logFile: join(blocker, 'log', 'shift.log') })).rejects.toThrow(
-      /ENOTDIR|EEXIST/,
-    );
+    await expect(
+      w.start('architect', 'sonnet', { logFile: join(blocker, 'log', 'shift.log') }),
+    ).rejects.toThrow(/ENOTDIR|EEXIST/);
     expect(w.launches).toHaveLength(1);
     expect(w.cleanups()).toBe(1);
     expect(existsSync(join(registry, 'scoped', 'zz'))).toBe(false);

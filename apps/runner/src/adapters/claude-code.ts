@@ -2598,7 +2598,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       claudeBin: bin.real,
       aomReadPaths: policy.aomReadPaths.length ? policy.aomReadPaths : [this.paths?.bin ?? join(root, 'bin')],
       toolchainReadDirs: policy.toolchainReadPaths ?? [],
-      readonly: [...(('addDirs' in input ? input.addDirs : undefined) ?? []), ...cardAttachmentDirs(input.sandbox), ...access.hiddenFiles],
+      readonly: [
+        ...(('addDirs' in input ? input.addDirs : undefined) ?? []),
+        ...cardAttachmentDirs(input.sandbox),
+        ...access.hiddenFiles,
+      ],
       readDirs: input.readDirs ?? [],
       gitDirs: gitDirsOf(input.cwd),
       // a read-only mention never commits
@@ -2719,7 +2723,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const cmdInput = workPolicy
         ? { ...chatInput, readDirs: [...new Set([...workPolicy.readDirs, ...gitDirsOf(input.cwd)])] }
         : chatInput;
-      return await this.startChatSession(input, cmdInput, devops, account, bk, workPolicy, scope ?? undefined);
+      return await this.startChatSession(
+        input,
+        cmdInput,
+        devops,
+        account,
+        bk,
+        workPolicy,
+        scope ?? undefined,
+      );
     } catch (err) {
       bk?.cleanup();
       this.dropGuardFile(input, 'chat', input.devopsGuard?.sessionRef);
@@ -2919,17 +2931,20 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
       if (scope)
         // a working mention's git dir is bound writable for the commit: never a read-only folder of the box as well (GWP-86)
-        return await this.spawnScoped(workPolicy ? { ...chatInputFinal, readDirs: workPolicy.readDirs } : chatInputFinal, {
-          cmd,
-          dir,
-          ownDir: own.dir,
-          scope,
-          bk,
-          parser,
-          hooks,
-          end,
-          chat: { aomOnlyShell: input.work !== true },
-        });
+        return await this.spawnScoped(
+          workPolicy ? { ...chatInputFinal, readDirs: workPolicy.readDirs } : chatInputFinal,
+          {
+            cmd,
+            dir,
+            ownDir: own.dir,
+            scope,
+            bk,
+            parser,
+            hooks,
+            end,
+            chat: { aomOnlyShell: input.work !== true },
+          },
+        );
       // Every chat or review on a linked worktree plants like a shift does (read-only ones too): shielded, and swept at the end.
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
       const releaseRepo = gitDirsOf(input.cwd).length ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
