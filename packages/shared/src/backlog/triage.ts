@@ -135,15 +135,15 @@ const STOP = new Set([
 ]);
 
 /** Lower case alphanumeric words with the stop words and the small endings removed. */
-export function titleTokens(title: string): string[] {
+export function backlogTitleTokens(title: string): string[] {
   const words = title.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  return [...new Set(words.filter((w) => !STOP.has(w)).map((w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '') : w)))];
+  return [...new Set(words.filter((w) => !STOP.has(w)).map((w) => (w.length > 4 ? w.replace(/(ing|ed|s)$/, '') : w)))];
 }
 
 /** Token Jaccard of two titles. */
 export function similarity(a: string, b: string): number {
-  const ta = new Set(titleTokens(a));
-  const tb = new Set(titleTokens(b));
+  const ta = new Set(backlogTitleTokens(a));
+  const tb = new Set(backlogTitleTokens(b));
   if (!ta.size || !tb.size) return 0;
   let both = 0;
   for (const t of ta) if (tb.has(t)) both++;

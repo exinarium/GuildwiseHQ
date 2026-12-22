@@ -60,6 +60,18 @@ export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): Backlog
     cardId: r.card_id ?? null,
     linkedCards: links,
     droppedByCardRef: r.dropped_by_card_ref ?? null,
+    dropReason: r.drop_reason ?? null,
+    droppedBy: r.dropped_by ?? null,
+    triage: r.triage_verdict
+      ? {
+          verdict: r.triage_verdict,
+          state: r.triage_state,
+          reason: r.triage_reason ?? '',
+          why: r.triage_why ?? null,
+          releaseLabel: r.triage_label ?? null,
+          at: iso(r.triaged_at) as string,
+        }
+      : null,
     createdAt: iso(r.created_at) as string,
     updatedAt: iso(r.updated_at) as string,
   };
@@ -273,14 +285,23 @@ export async function editBacklogItem(
 /** Who drops an item: a manager (after `assertManager`), or a linked card that finished. */
 export type DropBy =
   | { kind: 'user'; user: AuthSession['user'] }
-  | { kind: 'card'; cardId: string; cardRef: string };
+  | { kind: 'card'; cardId: string; cardRef: string }
+  /** Ada's triage verdict (the CEO agent acts through the owner principal; the event names her). */
+  | { kind: 'ceo'; agentId: string; user: AuthSession['user'] };
 
 /**
  * The one drop: an Open item gets `BacklogItemDropped`. A person passed `assertManager` first; a card drop is authorised
  * by the card finishing (system actor), and the event names the card.
  */
-export async function dropBacklogItemIn(ctx: Ctx, tx: Tx, item: Row, by: DropBy): Promise<void> {
+export async function dropBacklogItemIn(
+  ctx: Ctx,
+  tx: Tx,
+  item: Row,
+  by: DropBy,
+  reason?: string,
+): Promise<void> {
   assertOpen(item);
+  const why = reason?.trim().slice(0, 500);
   await ctx.store.append(
     [
       {
@@ -290,9 +311,16 @@ export async function dropBacklogItemIn(ctx: Ctx, tx: Tx, item: Row, by: DropBy)
           payload: {
             itemId: item.id,
             ...(by.kind === 'card' ? { cardId: by.cardId, cardRef: by.cardRef } : {}),
+            ...(why ? { reason: why } : {}),
+            by: by.kind === 'user' ? 'owner' : by.kind,
           },
         },
-        actor: by.kind === 'user' ? userActor(by.user.id) : SYSTEM_ACTOR,
+        actor:
+          by.kind === 'user'
+            ? userActor(by.user.id)
+            : by.kind === 'ceo'
+              ? { kind: 'agent', id: by.agentId }
+              : SYSTEM_ACTOR,
         scope: projectScope(item.org_id, item.project_id),
       },
     ],
@@ -304,11 +332,45 @@ export async function dropBacklogItem(
   ctx: Ctx,
   user: AuthSession['user'],
   itemId: string,
+  reason?: string,
+  by?: { agentId: string },
 ): Promise<BacklogItemDto> {
   return withAppendTx(ctx.pool, async (tx) => {
     const item = await loadItem(tx, user, itemId, true);
     await assertManager(tx, user, item.org_id);
-    await dropBacklogItemIn(ctx, tx, item, { kind: 'user', user });
+    await dropBacklogItemIn(
+      ctx,
+      tx,
+      item,
+      by ? { kind: 'ceo', agentId: by.agentId, user } : { kind: 'user', user },
+      reason,
+    );
+    return itemDto(tx, (await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
+  });
+}
+
+/** The undo of Ada's drop: a dropped item is open again. */
+export async function reopenBacklogItem(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  itemId: string,
+  reason: string,
+): Promise<BacklogItemDto> {
+  return withAppendTx(ctx.pool, async (tx) => {
+    const item = await loadItem(tx, user, itemId, true);
+    await assertManager(tx, user, item.org_id);
+    if (item.status !== 'dropped') throw conflict('backlog_not_dropped', `"${item.title}" is not dropped`);
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.backlog(itemId),
+          event: { type: 'BacklogItemReopened', payload: { itemId, reason } },
+          actor: userActor(user.id),
+          scope: projectScope(item.org_id, item.project_id),
+        },
+      ],
+      { tx },
+    );
     return itemDto(tx, (await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
   });
 }

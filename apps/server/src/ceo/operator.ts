@@ -15,6 +15,7 @@ import {
   operatorGate,
   streamId,
 } from '@aom/shared';
+import { detectTriageNeeds, runBacklogTriage, type TriageRunInput } from './backlog-triage.ts';
 import { cardMissing } from '../commands/spec-card.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
@@ -57,6 +58,8 @@ export interface Found {
   deskSubkind?: string | undefined;
   /** The mechanical remedy (when the gate says act). */
   act?: { action: string; params: Record<string, unknown>; reason: string } | undefined;
+  /** A backlog triage run (kind `release_backlog`): carried out by `runBacklogTriage`. */
+  triage?: TriageRunInput | undefined;
   /** What is told to Ada when a choice is needed. */
   wake?: { cause: string; urgent: boolean; deskItemId?: string | undefined } | undefined;
 }
@@ -137,7 +140,8 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
     const row = await carryOut(ctx, ceo, f, v, level, now);
     if (open) await updateRow(ctx.pool, open.id, row, now);
     else await insertRow(ctx.pool, row, now);
-    if (row.outcome === 'acted') acted++;
+    // One triage run is one act, finished or not (it continues on the next pass).
+    if (row.outcome === 'acted' || row.outcome === 'in_progress') acted++;
     else if (row.outcome === 'woke_ada') woke++;
     recorded++;
   }
@@ -381,26 +385,20 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
     });
   }
 
-  // The backlog after a release: a release that went out since the last pass in a project with open backlog items.
-  for (const r of await rows(
-    db,
-    `SELECT DISTINCT ON (r.project_id) r.project_id, r.version, p.key,
-            (SELECT count(*) FROM backlog_items b WHERE b.project_id = r.project_id AND b.status='open')::int AS open_items
-       FROM release_ships r JOIN projects p ON p.id = r.project_id
-      WHERE p.org_id=$1 AND p.status='active' AND r.status IN ('committed','tagged','published') AND r.updated_at > $2
-      ORDER BY r.project_id, r.updated_at DESC`,
-    [orgId, new Date(now.getTime() - OPERATOR.cooldownHours * 3_600_000)],
-  )) {
-    if (!r.open_items) continue;
+  // The backlog after a release (or a backlog nobody triaged): every run still open keeps its key, so its row stays open.
+  for (const t of await detectTriageNeeds(db, orgId, now))
     out.push({
-      key: `backlog:${r.project_id}:${r.version}`,
+      key: `backlog:${t.runKey}`,
       kind: 'release_backlog',
-      projectId: r.project_id,
-      saw: `release ${r.version} of ${r.key} went out and ${r.open_items} backlog items are open`,
-      subject: { kind: 'project', id: r.project_id, label: `${r.key} backlog` },
-      cls: 'card.specify',
+      projectId: t.projectId,
+      saw:
+        t.trigger === 'release'
+          ? `${t.releaseLabel ?? `${t.projectKey} release`} went out and ${t.openItems} backlog items are open`
+          : `${t.openItems} open backlog items of ${t.projectKey} have no verdict yet`,
+      subject: { kind: 'project', id: t.projectId, label: `${t.projectKey} backlog` },
+      cls: 'backlog.manage',
+      triage: t,
     });
-  }
   return out;
 }
 
@@ -485,8 +483,17 @@ async function carryOut(
       why: v.reason,
     };
   }
+  if (f.triage) {
+    const t = await runBacklogTriage(ctx, ceo, f.triage, now);
+    return {
+      ...base,
+      verdict: 'act',
+      outcome: t.complete ? 'acted' : 'in_progress',
+      did: t.did,
+    };
+  }
   if (!f.act) return { ...base, verdict: 'report', outcome: 'reported', did: 'No action taken.' };
-  const r = await actAsAda(ctx, ceo, f);
+  const r = await actAsAda(ctx, ceo, { ...f.act, key: `operator:${f.key}` });
   if (r.status === 'duplicate') {
     // The same action was already taken (or recommended) under this key: the row keeps what it was.
     const kept = await openRow(ctx.pool, ceo.orgId, f.key);
@@ -540,11 +547,16 @@ async function devopsRequestOf(ctx: Ctx, orgId: string, deskItemId: string) {
   ).catch(() => undefined);
 }
 
-async function actAsAda(ctx: Ctx, ceo: CeoState, f: Found) {
+/** Ada's own action through `runAction` (policy, reserved keys, limits, audit and undo all apply). */
+export async function actAsAda(
+  ctx: Ctx,
+  ceo: CeoState,
+  act: { action: string; params: Record<string, unknown>; reason: string; key: string },
+) {
   const agent = await one<{ id: string; name: string }>(ctx.pool, 'SELECT id, name FROM agents WHERE id=$1', [
     ceo.agentId,
   ]);
-  if (!agent || !f.act)
+  if (!agent)
     return {
       status: 'refused' as const,
       message: 'there is no CEO agent',
@@ -559,12 +571,12 @@ async function actAsAda(ctx: Ctx, ceo: CeoState, f: Found) {
     env,
     {
       op: 'act',
-      action: f.act.action as never,
-      params: f.act.params,
-      reason: f.act.reason,
+      action: act.action as never,
+      params: act.params,
+      reason: act.reason,
       confidence: 0.9,
       evidence: [],
-      key: `operator:${f.key}`,
+      key: act.key,
       dryRun: false,
     },
     origin,
