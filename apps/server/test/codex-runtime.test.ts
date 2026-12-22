@@ -4,6 +4,7 @@ import { resolveTurnModel } from '../src/chat/ceo-turns.ts';
 import { defaultModelFor } from '../src/sessions/board-state.ts';
 import { runtimeProblem } from '../src/sessions/offer.ts';
 import { closeAdminPool } from './helpers/db.ts';
+import { designer, emptyScopeRole } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
@@ -14,6 +15,8 @@ import { createWorld, type World } from './helpers/world.ts';
  */
 let w: World;
 let r: FakeRunner;
+// a custom role Codex cannot confine (edit with an empty write scope): the refusal path of the role check
+const SCOPED_ROLE = 'scoped-codex';
 
 const codex = (over: Record<string, unknown> = {}) => ({
   id: 'codex',
@@ -55,6 +58,7 @@ beforeAll(async () => {
   r.hello({ runtimes: runtimes(codex()) as never, capabilities: [] });
   await r.waitFor('welcome');
   await w.t.app.ctx.notifier.flush();
+  await designer(w).publish('roles', emptyScopeRole(SCOPED_ROLE));
 });
 afterAll(async () => {
   r.close();
@@ -93,24 +97,28 @@ describe('hiring on the Codex runtime', () => {
     await report(codex());
   });
 
-  it('moves an existing agent to codex only when the role allows it', async () => {
-    const mine = await w.t.req('POST', '/api/agents', {
-      cookie: w.owner.cookie,
-      body: {
-        name: 'Mover',
-        roleKey: 'tester',
-        seniority: 'senior',
-        workstationId: w.workstationId,
-        runtime: 'claude-code',
-        model: 'sonnet',
-      },
-    });
-    expect(mine.status).toBe(201);
-    const id = (mine.body as { agentId?: string; id?: string }).agentId ?? (mine.body as { id?: string }).id;
-    const res = await w.t.req('PATCH', `/api/agents/${id}`, {
-      cookie: w.owner.cookie,
-      body: { runtime: 'codex', model: 'gpt-6-sol' },
-    });
+  it('moves an existing agent to codex only when the role allows it: the tester moves, a role Codex cannot confine does not', async () => {
+    const move = async (name: string, roleKey: string) => {
+      const mine = await w.t.req('POST', '/api/agents', {
+        cookie: w.owner.cookie,
+        body: {
+          name,
+          roleKey,
+          seniority: 'senior',
+          workstationId: w.workstationId,
+          runtime: 'claude-code',
+          model: 'sonnet',
+        },
+      });
+      expect(mine.status).toBe(201);
+      const id = (mine.body as { agentId?: string; id?: string }).agentId ?? (mine.body as { id?: string }).id;
+      return w.t.req('PATCH', `/api/agents/${id}`, {
+        cookie: w.owner.cookie,
+        body: { runtime: 'codex', model: 'gpt-6-sol' },
+      });
+    };
+    expect((await move('Mover', 'tester')).status).toBe(200);
+    const res = await move('Scoped mover', SCOPED_ROLE);
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body)).toContain('runtime_not_for_role');
   });
