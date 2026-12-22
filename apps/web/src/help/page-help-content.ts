@@ -1687,6 +1687,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'getting-started#get-started',
   },
+  '/start/involvement': {
+    title: 'How involved do you want to be?',
+    intro:
+      'Choose how much Ada decides for you. Check-ins is selected to start. You can change this at any time in Settings > Ada.',
+    controls: [
+      {
+        name: 'Levels',
+        text: 'Hands-off, Check-ins or Hands-on. Pick one; the line under each says what it means.',
+      },
+      {
+        name: 'Change what comes to you',
+        text: 'Choose, kind by kind, whether Ada decides or asks you. Release to production always stays with you.',
+      },
+      {
+        name: 'Continue',
+        text: 'Saves your choice once and returns to setup. Not now leaves you on Check-ins.',
+      },
+    ],
+    article: 'getting-started#get-started',
+  },
   '/desk': {
     title: 'Your desk',
     intro:
