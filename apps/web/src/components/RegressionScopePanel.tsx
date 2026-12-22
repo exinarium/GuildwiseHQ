@@ -1,9 +1,11 @@
 import {
   type ProjectDetailResponse,
+  normalizeRegressionScope,
   planRegression,
   REGRESSION_PART_LABEL,
   REGRESSION_SCOPE_DEFAULT,
   type RegressionScope,
+  sameRegressionScope,
 } from '@aom/shared';
 import { useMemo, useState } from 'react';
 import { useSetRegressionScope } from '../api/queries/projects.ts';
@@ -31,6 +33,8 @@ export function RegressionScopePanel({
 }) {
   const stored = project.regressionScope ?? REGRESSION_SCOPE_DEFAULT;
   const [scope, setScope] = useState<RegressionScope>(stored);
+  // what the server holds: the last save's answer, until the project is fetched again
+  const [saved, setSaved] = useState<RegressionScope>(stored);
   const save = useSetRegressionScope(projectId);
   const areas = catalogs.flatMap((c) => c.areas.filter((a) => !a.teardownOf));
   const of = (part: string) => areas.filter((a) => a.part === part);
@@ -44,7 +48,7 @@ export function RegressionScopePanel({
   }, [scope, catalogs]);
   const known = new Set(of('e2e').map((a) => a.name.toLowerCase()));
   const gone = scope.e2eAreasOff.filter((n) => !known.has(n.toLowerCase()));
-  const changed = JSON.stringify(scope) !== JSON.stringify(stored);
+  const changed = !sameRegressionScope(scope, saved);
   const dis = !canChange || save.isPending;
   const toggleArea = (name: string, on: boolean) =>
     setScope((s) => ({
@@ -164,7 +168,18 @@ export function RegressionScopePanel({
           loading={save.isPending}
           disabled={dis || !changed}
           data-testid="scope-save"
-          onClick={() => save.mutate(scope, { onSuccess: () => undefined })}
+          onClick={() =>
+            save.mutate(scope, {
+              // show exactly what the server stored (normalized); a failed save keeps the edits
+              onSuccess: (detail) => {
+                const next = detail?.project
+                  ? (detail.project.regressionScope ?? REGRESSION_SCOPE_DEFAULT)
+                  : normalizeRegressionScope(scope);
+                setScope(next);
+                setSaved(next);
+              },
+            })
+          }
         >
           Save
         </Button>
