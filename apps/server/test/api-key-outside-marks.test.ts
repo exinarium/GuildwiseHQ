@@ -61,7 +61,9 @@ const personItem = async (title: string, description: string) =>
     CreateBacklogItemRequest.parse({ title, description }),
   );
 const marks = async (id: string) =>
-  (await q('SELECT outside_title, outside_description, outside_key_id FROM backlog_items WHERE id=$1', [id]))[0];
+  (
+    await q('SELECT outside_title, outside_description, outside_key_id FROM backlog_items WHERE id=$1', [id])
+  )[0];
 
 describe('the backlog mark of key-written text', () => {
   it('a person-only item has no mark, and a person priority edit leaves none', async () => {
@@ -114,13 +116,20 @@ describe('the backlog mark of key-written text', () => {
 
   it('an item a key added is marked in both fields; the projector rebuild of an old operator edit agrees', async () => {
     const { key, secret } = await mint(['backlog:write']);
-    const added = await call(secret, 'POST', `/api/v1/projects/${w.projectId}/backlog`, { title: 'From key' });
+    const added = await call(secret, 'POST', `/api/v1/projects/${w.projectId}/backlog`, {
+      title: 'From key',
+    });
     expect(await marks(added.body.id)).toMatchObject({
       outside_title: true,
       outside_description: true,
       outside_key_id: key.id,
     });
-    const list = await listBacklog(ctx(), await ownerUser(), { projectId: w.projectId }, BacklogFilter.parse({}));
+    const list = await listBacklog(
+      ctx(),
+      await ownerUser(),
+      { projectId: w.projectId },
+      BacklogFilter.parse({}),
+    );
     expect(list.items.find((i) => i.id === added.body.id)?.outside).toEqual({
       title: true,
       description: true,
@@ -139,7 +148,9 @@ describe('Send to BA carries the mark', () => {
     expect(e.status).toBe(200);
     const sent = await sendBacklogItem(ctx(), await ownerUser(), item.id);
     const cardId = sent.result.cardId as string;
-    const row = (await q('SELECT source, fields, title, key_id FROM card_untrusted WHERE card_id=$1', [cardId]))[0];
+    const row = (
+      await q('SELECT source, fields, title, key_id FROM card_untrusted WHERE card_id=$1', [cardId])
+    )[0];
     expect(row).toMatchObject({ source: 'api_key', title: true, key_id: key.id });
     expect(row?.fields).toContain('context');
 
@@ -177,10 +188,14 @@ describe('Send to BA carries the mark', () => {
     expect(await q('SELECT 1 FROM card_untrusted WHERE card_id=$1', [sent.result.cardId])).toHaveLength(0);
     const task = await buildSpecCardTask(ctx().pool, { card_id: sent.result.cardId });
     expect(task?.outside).toBeUndefined();
-    expect(hasUntrustedBlock(renderSpecCardPrompt(task as never).replace(/Card [A-Z]+-\d+, field/g, ''))).toBe(
+    expect(
+      hasUntrustedBlock(renderSpecCardPrompt(task as never).replace(/Card [A-Z]+-\d+, field/g, '')),
+    ).toBe(
       true, // the fields are always fenced as the card's own text; only the heading and labels differ
     );
-    expect(renderSpecCardPrompt(task as never).split('\n')[0]).toBe(`# Specify ${sent.result.cardRef}: Person only`);
+    expect(renderSpecCardPrompt(task as never).split('\n')[0]).toBe(
+      `# Specify ${sent.result.cardRef}: Person only`,
+    );
   });
 });
 
@@ -190,7 +205,11 @@ describe('merged marks in the brief', () => {
       { fields: ['context'], title: false, from: 'a@b.c' },
       { fields: ['requirements'], title: true, label: 'API key "ci"', source: 'api_key' },
     );
-    expect(merged).toMatchObject({ source: 'email', title: true, label: 'E-mail from a@b.c and API key "ci"' });
+    expect(merged).toMatchObject({
+      source: 'email',
+      title: true,
+      label: 'E-mail from a@b.c and API key "ci"',
+    });
     expect(merged?.fields).toEqual(['context', 'requirements']);
     expect(merged?.from).toBeUndefined();
     expect((merged?.label ?? '').length).toBeLessThanOrEqual(120);
@@ -258,7 +277,9 @@ describe('a Desk answer through a key', () => {
     const fenceStart = content.indexOf('UNTRUSTED CONTENT');
     expect(content.indexOf('KEYMARKER')).toBeGreaterThan(fenceStart);
 
-    const note = (await q(`SELECT data FROM thread_messages WHERE thread_id=$1 AND kind='answer'`, [other.id]))[0];
-    expect((note?.data as any).outside).toMatchObject({ source: 'api_key' });
+    const note = (
+      await q(`SELECT data FROM thread_messages WHERE thread_id=$1 AND kind='answer'`, [other.id])
+    )[0];
+    expect((note?.data as any)?.outside).toMatchObject({ source: 'api_key' });
   });
 });

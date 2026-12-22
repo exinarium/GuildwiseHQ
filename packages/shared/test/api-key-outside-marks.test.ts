@@ -43,7 +43,9 @@ describe('renderDecisionFile', () => {
   it('marks a key answer as outside content and fences it', () => {
     const md = renderDecisionFile({ ...base, answerOptionLabel: 'Email', outsideLabel: 'API key "ci"' });
     expect(md).not.toContain('Status: accepted');
-    expect(md).toContain('Status: answer written through API key "ci": outside content, not an owner decision');
+    expect(md).toContain(
+      'Status: answer written through API key "ci": outside content, not an owner decision',
+    );
     expect(hasUntrustedBlock(md)).toBe(true);
     const fenceAt = md.indexOf('UNTRUSTED CONTENT (Desk answer written through API key "ci")');
     expect(fenceAt).toBeGreaterThan(-1);

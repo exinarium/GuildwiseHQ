@@ -150,15 +150,19 @@ export async function baIntakeIn(
   const title = stripTitlePrefix(req.title);
   if (!title) throw badRequest('invalid_title', 'the title is empty');
   const { createCardIn } = await import('./cards.ts');
-  const r = await createCardIn(ctx, tx, owner, {
-    projectId: req.projectId,
-    title,
-    cardType: req.cardType ?? 'feature',
-    fields: { context: req.text, ...(req.ticket ? { externalRef: req.ticket } : {}) },
-    specify: true,
-    ...(req.priority ? { priority: req.priority } : {}),
-    ...(req.investigation ? { investigationOnly: true } : {}),
-  } as never,
+  const r = await createCardIn(
+    ctx,
+    tx,
+    owner,
+    {
+      projectId: req.projectId,
+      title,
+      cardType: req.cardType ?? 'feature',
+      fields: { context: req.text, ...(req.ticket ? { externalRef: req.ticket } : {}) },
+      specify: true,
+      ...(req.priority ? { priority: req.priority } : {}),
+      ...(req.investigation ? { investigationOnly: true } : {}),
+    } as never,
     req.outside ? { outside: req.outside } : {},
   );
   const next = r.missing?.length
