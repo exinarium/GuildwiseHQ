@@ -7,7 +7,9 @@ import {
   type CeoStatusDto,
   ceoLimitRange,
   clonePolicy,
+  type GovernedRow,
   INVOLVEMENT_EXTRA,
+  involvementGovernedRows,
   isHardNever,
   OWNER_RESERVED_KEYS,
   OWNER_RESERVED_LABEL,
@@ -100,6 +102,20 @@ function ModeRadios({
   );
 }
 
+/** The chip and link that replace the controls of a row the owner's involvement level sets. */
+function GovernedMark({ label }: { label: string }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Badge tone="info" data-testid="ceo-governed">
+        {INVOLVEMENT_EXTRA.governed}
+      </Badge>
+      <ButtonLink to="/settings/ada" size="sm" aria-label={`${INVOLVEMENT_EXTRA.governedLink}: ${label}`}>
+        {INVOLVEMENT_EXTRA.governedLink}
+      </ButtonLink>
+    </span>
+  );
+}
+
 /** The Authority tab: what the CEO may decide, recommend or never do (the server decides, the prompt does not). */
 export function AuthorityTab({ status }: { status: CeoStatusDto }) {
   const q = useCeoPolicy();
@@ -134,6 +150,21 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
     setDraft((d) => (d ? { ...d, limits: { ...d.limits, [k]: v } } : d));
   const invalid = LIMIT_KEYS.some((k) => limitInvalid(k, draft.limits[k]));
   const rows = ACTION_CLASSES.filter((c) => !isHardNever(c));
+  // The rows the level sets, from the SAVED policy (the server's view), so a level change shows at once.
+  const governedRows = involvementGovernedRows(saved);
+  const governedAt = (kind: GovernedRow['kind'], key: string): GovernedRow | undefined =>
+    governedRows.find((r) => r.kind === kind && r.key === key);
+  // The draft keeps the stored values and leaves the level to Settings > Ada, so a save never reverts it.
+  const policyToSave = (p: CeoPolicy): CeoPolicy => {
+    const { involvement: _level, ...rest } = p;
+    return rest;
+  };
+  const deskKeys = [
+    ...new Set([
+      ...Object.keys(draft.desk),
+      ...governedRows.filter((r) => r.kind === 'desk').map((r) => r.key),
+    ]),
+  ].sort();
 
   return (
     <div className="flex flex-col gap-4" data-testid="ceo-authority">
@@ -174,8 +205,10 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
             </thead>
             <tbody className="divide-y divide-line">
               {rows.map((c) => {
+                const g = governedAt('class', c);
+                const gMode = g?.kind === 'class' ? g.mode : null;
                 return (
-                  <tr key={c} data-testid={`ceo-class-${c}`}>
+                  <tr key={c} data-testid={`ceo-class-${c}`} data-governed={gMode ? 'true' : undefined}>
                     <th scope="row" className="px-4 py-2 font-medium text-fg">
                       {classLabel(c)}
                     </th>
@@ -183,13 +216,14 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
                       <ModeRadios
                         name={`class-${c}`}
                         label={classLabel(c)}
-                        value={draft.classes[c]?.mode ?? 'recommend'}
+                        value={gMode ?? draft.classes[c]?.mode ?? 'recommend'}
                         onChange={(m) => setClass(c, m)}
-                        disabled={!canEdit}
+                        disabled={!canEdit || gMode !== null}
                       />
                     </td>
                     <td className="px-4 py-2 text-xs text-muted">
                       {CLASS_NOTE[c] && <span className="block">{CLASS_NOTE[c]}</span>}
+                      {gMode && <GovernedMark label={classLabel(c)} />}
                     </td>
                   </tr>
                 );
@@ -206,14 +240,17 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
         </p>
         <ul className="divide-y divide-line" data-testid="ceo-reserved">
           {OWNER_RESERVED_KEYS.map((k) => {
-            const on = draft.delegated.includes(k);
+            const g = governedAt('reserved', k);
+            const on = g?.kind === 'reserved' ? g.on : draft.delegated.includes(k);
             return (
               <li key={k} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span className="text-sm text-fg">
                   {OWNER_RESERVED_LABEL[k]}{' '}
                   <Badge tone={on ? 'amber' : 'neutral'}>{on ? 'Delegated to the CEO' : 'You decide'}</Badge>
                 </span>
+                {g && <GovernedMark label={OWNER_RESERVED_LABEL[k]} />}
                 {canEdit &&
+                  !g &&
                   (on ? (
                     <Button
                       size="sm"
@@ -243,20 +280,27 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
           How the CEO treats each kind of desk item. The most specific line wins.
         </p>
         <ul className="divide-y divide-line" data-testid="ceo-desk-map">
-          {Object.keys(draft.desk)
-            .sort()
-            .map((k) => (
-              <li key={k} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          {deskKeys.map((k) => {
+            const g = governedAt('desk', k);
+            const gMode = g?.kind === 'desk' ? g.mode : null;
+            return (
+              <li
+                key={k}
+                className="flex flex-wrap items-center justify-between gap-2 py-2"
+                data-governed={gMode ? 'true' : undefined}
+              >
                 <span className="text-sm text-fg">{deskLabel(k)}</span>
                 <ModeRadios
                   name={`desk-${k}`}
                   label={`Desk ${deskLabel(k)}`}
-                  value={draft.desk[k] ?? 'recommend'}
+                  value={gMode ?? draft.desk[k] ?? 'recommend'}
                   onChange={(m) => setDesk(k, m)}
-                  disabled={!canEdit}
+                  disabled={!canEdit || gMode !== null}
                 />
+                {gMode && <GovernedMark label={deskLabel(k)} />}
               </li>
-            ))}
+            );
+          })}
         </ul>
       </Panel>
 
@@ -310,7 +354,7 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
             variant="primary"
             loading={save.isPending}
             disabled={!dirty || invalid}
-            onClick={() => save.mutate({ policy: draft })}
+            onClick={() => save.mutate({ policy: policyToSave(draft) })}
             data-testid="ceo-policy-save"
           >
             Save
@@ -337,7 +381,7 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
         onConfirm={() => {
           if (!delegating || invalid) return;
           save.mutate(
-            { policy: withDelegation(draft, delegating, true), confirmDelegation: true },
+            { policy: policyToSave(withDelegation(draft, delegating, true)), confirmDelegation: true },
             { onSuccess: () => setDelegating(null) },
           );
         }}
@@ -357,7 +401,9 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
         open={confirmReset}
         onOpenChange={setConfirmReset}
         title="Reset the policy to the defaults?"
-        description="Every mode, limit and delegation goes back to the defaults. This becomes a new policy version."
+        description={`Every mode, limit and delegation goes back to the defaults. This becomes a new policy version.${
+          governedRows.length > 0 ? ` ${INVOLVEMENT_EXTRA.resetKeepsGoverned}` : ''
+        }`}
         confirmLabel="Reset"
         pending={reset.isPending}
         onConfirm={() =>
