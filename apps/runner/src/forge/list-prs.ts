@@ -1,4 +1,5 @@
 import {
+  type BranchHead,
   PR_LIST_LIMIT,
   type RepoListMergedPrsPayload,
   type RepoListMergedPrsResult,
@@ -26,7 +27,20 @@ export async function listOpenPrs(input: {
   if (!hit?.forge.listOpenChanges) return { ok: false, reason: 'unsupported' };
   try {
     const { changes, complete } = await hit.forge.listOpenChanges(hit.repo, PR_LIST_LIMIT);
-    return { ok: true, complete, changes: changes.slice(0, PR_LIST_LIMIT) };
+    const branches: BranchHead[] = [];
+    const branchHead = hit.forge.branchHead?.bind(hit.forge);
+    if (payload.branches?.length && branchHead)
+      for (const name of payload.branches.slice(0, 10)) {
+        // one branch that cannot be read is left out; it never fails the list
+        const head = await branchHead(hit.repo, name).catch(() => null);
+        if (head) branches.push({ name, headSha: head.headSha, mergedPr: head.mergedPr });
+      }
+    return {
+      ok: true,
+      complete,
+      changes: changes.slice(0, PR_LIST_LIMIT),
+      ...(payload.branches ? { branches } : {}),
+    };
   } catch (err) {
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 400);
     if (err instanceof ForgeUnavailableError) return { ok: false, reason: 'not_connected', error: message };

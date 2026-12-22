@@ -17,6 +17,7 @@ import {
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
   RELAY_FEATURE,
+  RELAY_FORGE_HINT_FEATURE,
   ReleaseRefCleanupResultSchema,
   RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
@@ -204,6 +205,7 @@ import {
   applyReleasePrepareResult,
   applyReleaseSignResult,
 } from '../release/signing.ts';
+import { onForgeHint } from '../review/forge-hints.ts';
 import { delegateRpc } from '../sessions/delegate.ts';
 import { playbookRunRpc } from '../sessions/playbooks.ts';
 import type { SessionTerminal } from '../sessions/turns.ts';
@@ -599,6 +601,11 @@ export class RunnerHandlers {
       }
       case 'relay.response':
         this.ctx.services.webhookRelay.onResponse(conn, msg);
+        return;
+      case 'relay.forge_hint':
+        await onForgeHint(this.ctx, conn, msg).catch((err) =>
+          this.ctx.log.warn({ err, integrationId: msg.integrationId }, 'forge hint failed'),
+        );
         return;
       case 'token.rotate':
         this.send(conn, 'token.rotated', { token: await issueRotatedToken(this.ctx, conn.workstationId) });
@@ -1478,6 +1485,7 @@ export class RunnerHandlers {
         CAPABILITY_REGISTRY_FEATURE,
         PACKS_CAPABILITY,
         RELAY_FEATURE,
+        RELAY_FORGE_HINT_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
         TOOL_POLICY_FEATURE,
       ],

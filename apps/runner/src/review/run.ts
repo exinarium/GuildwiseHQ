@@ -38,6 +38,7 @@ import {
   renderReviewerInstructions,
   renderReviewerPrompt,
 } from './instructions.ts';
+import { RangeHeadGoneError } from './replay-base.ts';
 import { ReviewCheckoutError, ReviewHeadMovedError, SymlinkNeutralisationError } from './review-checkout.ts';
 import { type ReviewerRefusal, type ReviewerRun, reviewerPermissions } from './reviewer-sandbox.ts';
 
@@ -266,6 +267,8 @@ export async function runPrReview(
     try {
       heads = await deps.heads(payload);
     } catch (err) {
+      if (err instanceof RangeHeadGoneError)
+        return fail(elapsed(), 'head_moved', `the range is no longer on its branch: ${msg(err)}`, false);
       return fail(elapsed(), 'no_checkout', `could not read the pull request: ${msg(err)}`, true);
     }
     const spec = ReviewerRunSpecSchema.safeParse({
@@ -277,6 +280,7 @@ export async function runPrReview(
       headSha: heads.headSha,
       baseSha: heads.baseSha,
       baseRef: payload.baseRef,
+      ...(payload.range ? { rangeBranch: payload.range.branch } : {}),
     });
     if (!spec.success) return fail(elapsed(), 'no_checkout', 'the pull request commits are not valid', true);
     // a follow-up on the head already reviewed: nothing to check out, nothing to review, nothing to post
@@ -371,7 +375,8 @@ export async function runPrReview(
       fetched = {
         prBody: payload.prBody.trim() ? { state: 'present', text: payload.prBody } : { state: 'empty' },
       };
-    else if (deps.intent)
+    // a commit range has no pull request description: the intent is the work item or the commit messages
+    else if (deps.intent && !payload.range)
       fetched = await deps.intent(payload).catch((err): FetchedIntent => {
         deps.log?.(`pr review ${payload.runId}: could not read the pull request description: ${msg(err)}`);
         return { prBody: { state: 'unavailable' }, issue: null };

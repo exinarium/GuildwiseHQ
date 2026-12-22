@@ -127,7 +127,10 @@ export type HumanConfig = z.infer<typeof HumanConfigSchema>;
  * `test_deploy` starts the project's test environment for the reviewed commit and moves the card on when it is healthy at
  * that commit; on a failure the DevOps request path runs and the card stays.
  */
-export const ServerStageConfigSchema = z.object({ action: z.enum(['test_deploy']) });
+export const ServerStageConfigSchema = z.object({ action: z.enum(['test_deploy', 'pr_review']) });
+
+/** The outcomes of a `pr_review` server stage: the review was posted (or there was nothing new), or it could not be. */
+export const PR_REVIEW_STAGE_OUTCOMES = ['posted', 'not_posted'] as const;
 export type ServerStageConfig = z.infer<typeof ServerStageConfigSchema>;
 
 export const StageSchema = z.object({

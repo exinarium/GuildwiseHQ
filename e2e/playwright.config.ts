@@ -99,6 +99,8 @@ const config = defineConfig({
     { name: 'local-endpoints', testMatch: 'local-endpoints.spec.ts', dependencies: ['auth'] },
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
+    // 'Review on GitHub' journey step and the PR review schedule: its own project; branch heads seeded (no git host).
+    { name: 'pr-review-step', testMatch: 'pr-review-step.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
     { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.

@@ -1,4 +1,4 @@
-import { BA_ROLE_KEY, getStage, isSuiteCard, resolveOutcome } from '@aom/shared';
+import { BA_ROLE_KEY, getStage, isSuiteCard, resolveOutcome, type WorkflowDefinition } from '@aom/shared';
 import { loadWorkflowById, resolveWorkflow, type WorkflowVersionRow } from '../catalogue/loader.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { workflowView } from './cards.ts';
@@ -57,9 +57,17 @@ export async function qaAgentAvailable(db: Queryable, card: Row): Promise<boolea
   return !!r;
 }
 
+/** Is this stage of the workflow a 'Review on GitHub' server stage? */
+export function isPrReviewStage(def: WorkflowDefinition, stageId: string): boolean {
+  const st = getStage(def, stageId);
+  return st?.kind === 'server' && st.server?.action === 'pr_review';
+}
+
 export interface FinalizeNext {
-  /** Where the card goes when the completion action has run. */
-  toStage: 'done' | 'qa_steps' | 'manual_qa';
+  /** Where the card goes when the completion action has run (a QA stage, or a 'Review on GitHub' stage id). */
+  toStage: string;
+  /** `toStage` is a 'Review on GitHub' server stage: no person is assigned, the server runs it. */
+  prReview?: boolean;
   /** A card pinned to an older built-in `code` version moves to the version that has the QA stages. */
   workflowVersionId?: string;
   /** The workflow definition the decision was made on. */
@@ -102,6 +110,8 @@ export async function finalizeNext(db: Queryable, card: Row): Promise<FinalizeNe
   } catch {
     to = 'done';
   }
+  // a 'Review on GitHub' server stage right after Finalize: the server reviews the finished change, then routes on
+  if (isPrReviewStage(wf.definition, to)) return { toStage: to, workflow: wf, prReview: true };
   const toStage = to === QA_STEPS_STAGE || to === QA_STAGE ? to : 'done';
   return {
     toStage,
