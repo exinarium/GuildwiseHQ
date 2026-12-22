@@ -129,7 +129,7 @@ import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import { type ConnectTarget, runTerminalLogin } from './setup/connect-terminal.ts';
 import { involvementService } from './setup/involvement-service.ts';
 import { writeOffers } from './setup/offers.ts';
-import { safetyService } from './setup/safety-service.ts';
+import { devopsOfferService, type SafetyServiceDeps, safetyService } from './setup/safety-service.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
@@ -491,6 +491,18 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
   if (window)
     windowState = { port: window.port, ...(window.windowError ? { error: window.windowError } : {}) };
   // The desktop app's loopback API: only when `guildwise-admin app-link` made a link for this runner.
+  const safetyDeps: SafetyServiceDeps = {
+    root: paths.root,
+    store: policyStore,
+    inputs: () => ({
+      pairingDirs: pairingDirsOf(paths.root),
+      home: homedir(),
+      runnerRoot: paths.root,
+      policyFile: policyStore.file,
+      platform: platform(),
+    }),
+    log: (l) => log.info(l),
+  };
   if (!mock && first.action !== 'refuse')
     await startAppApiFromLink({
       root: paths.root,
@@ -542,19 +554,9 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       pairLink: (req) => pairForApp(paths.root, req),
       passkeyStart: (name) => startPasskeyRegistration(policyDir(), name),
       passkeyState: (id) => passkeyRegistrationState(policyDir(), id),
-      ...safetyService({
-        root: paths.root,
-        store: policyStore,
-        inputs: () => ({
-          pairingDirs: pairingDirsOf(paths.root),
-          home: homedir(),
-          runnerRoot: paths.root,
-          policyFile: policyStore.file,
-          platform: platform(),
-        }),
-        log: (l) => log.info(l),
-      }),
+      ...safetyService(safetyDeps),
       ...involvementService({
+        devopsOffer: devopsOfferService(safetyDeps),
         pairingDirs: () => pairingDirsOf(paths.root),
         policyDir: () => policyDir(),
         nudge: () => {

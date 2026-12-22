@@ -408,3 +408,15 @@ export function involvementLoosening(before: CeoPolicy, after: CeoPolicy): strin
   if (LEVEL_ORDER[b.level] > LEVEL_ORDER[a.level]) out.push(`level:${b.level}`);
   return out;
 }
+
+/**
+ * GW2-07 8.1: safety row 2 (DevOps requests) is offered at first-run setup on a computer only at Hands-off and
+ * Check-ins, with switch 7 (`devops_outside`) at "Ada decides". `kinds` are the owner's hand-set switches over the preset.
+ */
+export function devopsOfferApplies(
+  level: InvolvementLevel,
+  kinds?: Partial<Record<InvolvementKind, SwitchValue>>,
+): boolean {
+  if (level === 'hands_on') return false;
+  return { ...involvementPreset(level).kinds, ...kinds }.devops_outside === 'ada';
+}
