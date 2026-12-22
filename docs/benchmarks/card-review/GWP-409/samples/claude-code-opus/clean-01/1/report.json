@@ -1,0 +1,40 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "GBP added to the Currency union and the exhaustive SYMBOLS record (src/money/money.ts:1,8). Every consumer (catalog, cart, invoice, store, sales, receipt, payments) uses the shared type and none has a separate allow-list or switch, so nothing else needs to change. The new test in test/money.test.ts checks that 1250 GBP formats as £12.50, that GBP amounts add, and that GBP cannot be mixed with EUR. No existing tests were changed. The builder's run shows 39/39 tests passing. One thing to check before the UK launch: the payment provider must accept GBP.",
+    "data": {
+      "score": 5,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis SHOP-718 (Support GBP prices)\n\n## Blast radius\n- `src/money/money.ts`: `Currency` union widened with `'GBP'`, `SYMBOLS` gains `GBP: '£'`. Purely additive.\n- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged.\n- payments/client.ts forwards `amount.currency` verbatim to the payment provider: GBP orders will now send `currency: \"GBP\"`.\n\n## Failure scenarios\n- Payment provider account not enabled for GBP: GBP charges rejected (likelihood: unknown/low, impact: medium for UK orders only). Outside the code; an operational setup item.\n- Receipt HTML: `£` passes through `escapeHtml` unchanged; fine as long as emails are sent as UTF-8 (same assumption as existing `€`). Likelihood low.\n- Thousands separator uses en-US grouping (`£1,234.50`), which matches UK convention. No issue.\n- Persisted data: none changed; no migration. Older data has only EUR/USD.\n\n## Verified (by reading)\n- Diff is 2 lines of source + 1 test; `Record<Currency, string>` is exhaustive so the compiler would flag a missing symbol.\n- Grepped src/test/README for currency allow-lists, `as Currency`, switches on currency: none exist besides the type and SYMBOLS.\n- New test asserts `£12.50` formatting, GBP add, and refusal to mix GBP with EUR; it would fail if the symbol or type were wrong. No existing tests were modified.\n- Build evidence: `node --test test/*.test.ts` 39/39 pass at aa291ca (builder's recorded evidence).\n\n## Unverified\n- Payment provider support for GBP (external).\n- Type-check (`tsc`) not in the evidence; the change is trivially type-safe by reading.\n\n## Mitigations\n- Confirm the payment provider account accepts GBP before UK launch.\n- Manual QA: a GBP product through cart, invoice and receipt shows `£` amounts.\n\nOverall risk: low.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "We are opening a shop in the UK. Prices, totals and formatting must support pounds sterling.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Currency union now includes GBP (src/money/money.ts:1); prices (Product.currency), cart totals, sum/add and formatMoney all use the shared Currency type with no other allow-list to update."
+          },
+          {
+            "kind": "acceptance",
+            "text": "GBP is a supported currency",
+            "class": "required",
+            "verdict": "met",
+            "reason": "'GBP' added to the Currency type and to the exhaustive SYMBOLS record; test/money.test.ts covers money/add with GBP and refusal to mix GBP with EUR."
+          },
+          {
+            "kind": "acceptance",
+            "text": "GBP amounts are formatted with the £ symbol, for example £12.50",
+            "class": "required",
+            "verdict": "met",
+            "reason": "SYMBOLS.GBP = '£'; test asserts formatMoney(money(1250,'GBP')) === '£12.50'."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

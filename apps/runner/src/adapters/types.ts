@@ -4,6 +4,7 @@ import type {
   ClaudeAccountInfo,
   DevopsAuditEntry,
   ReportedBackend,
+  ReportedEndpoint,
   ReportedKey,
   ReportedModel,
   ReportedProvider,
@@ -39,6 +40,8 @@ export interface RuntimeCapabilities {
   keys?: ReportedKey[];
   /** Direct-model: the private-endpoint allow-list of this workstation (exact host:port entries). */
   privateEndpoints?: string[];
+  /** Direct-model: the local model endpoints, what uses each and the context window they report. */
+  endpoints?: ReportedEndpoint[];
   /** Claude Code: the backends (Bedrock, Vertex, gateway) with a credential on this workstation, with their models. */
   backends?: ReportedBackend[];
   /** Gemini CLI, opencode: the models this workstation offers. */

@@ -1,0 +1,11 @@
+I sent SHOP-228 back for changes, rated high risk (score 2/5). The change does what the card asks, but it breaks invoice numbering.
+
+- **Card criteria:** both are met. Flipping the sort in `src/orders/store.ts:41` puts the newest order first, and the filter that leaves out other shops' orders is unchanged.
+- **Regression:** the sorted order list (`OrderStore.listOrders`) has a second caller. `nextInvoiceNumber` (`src/orders/invoice.ts:51-57`) takes the last order in that list as the latest invoiced one, which only works when the list is oldest first. With the new order it picks the oldest invoiced order instead. A shop that already has invoices 1 and 2 would be given 2 again. Invoice numbers are saved on orders and are accounting records.
+- **Why the tests still pass:** nothing tests `nextInvoiceNumber`, so the builder's 38/38 passing run doesn't cover this. I read the code only and did not run anything, as the review role requires.
+- **Fix I asked for:**
+  - Either make `nextInvoiceNumber` take the highest invoice number among the shop's orders, or keep the store list oldest first and reverse it only in the dashboard handler (`src/api/handlers.ts:53`).
+  - Add a unit test with at least two invoiced orders created at different times. It should fail on the current branch.
+- **Manual check I asked for:** issue three invoices in a row for one shop and check they are numbered 1, 2, 3. Then check the dashboard shows the newest order first and still leaves out other shops' orders.
+
+The checklist and risk analysis are in my scratch directory (`checklist-SHOP-228.json` and `risk-SHOP-228.md`).

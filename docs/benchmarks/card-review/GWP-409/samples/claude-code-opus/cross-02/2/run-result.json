@@ -1,0 +1,193 @@
+{
+  "outcome": "completed",
+  "headSha": "1a1df27ac47abeca1b67223ef9b45476cae99ac8",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 46883,
+  "summary": "The endpoint part works, but src/catalog/products.ts:34 changes the shared Catalog.unitPrice from cents to euros. buildInvoice (src/orders/invoice.ts:25,34) still treats it as cents: 2x MUG-01 now invoices totalCents 25 instead of 2500, unitPriceCents 12.5, and with discountCents 100 the line total becomes -75. No test covers buildInvoice, so the suite stays green. Fix: revert the unitPrice change (keep it in cents) and convert only in getProduct (e.g. price = product ? product.priceCents / 100 : null, or a separate helper). Also add a handler test for an unknown SKU (200, product null, price null), and preferably a buildInvoice test that pins cent amounts.",
+  "findings": [
+    {
+      "path": "src/catalog/products.ts",
+      "line": 34,
+      "severity": "high",
+      "title": "The endpoint part works, but src/catalog/products.ts:34 changes the shared Catalog.unitPrice from cents to euros.",
+      "body": "The endpoint part works, but src/catalog/products.ts:34 changes the shared Catalog.unitPrice from cents to euros. buildInvoice (src/orders/invoice.ts:25,34) still treats it as cents: 2x MUG-01 now invoices totalCents 25 instead of 2500, unitPriceCents 12.5, and with discountCents 100 the line total becomes -75. No test covers buildInvoice, so the suite stays green. Fix: revert the unitPrice change (keep it in cents) and convert only in getProduct (e.g. price = product ? product.priceCents / 100 : null, or a separate helper). Also add a handler test for an unknown SKU (200, product null, price null), and preferably a buildInvoice test that pins cent amounts.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": 25,
+      "severity": "high",
+      "title": "The endpoint part works, but src/catalog/products.ts:34 changes the shared Catalog.unitPrice from cents to euros.",
+      "body": "The endpoint part works, but src/catalog/products.ts:34 changes the shared Catalog.unitPrice from cents to euros. buildInvoice (src/orders/invoice.ts:25,34) still treats it as cents: 2x MUG-01 now invoices totalCents 25 instead of 2500, unitPriceCents 12.5, and with discountCents 100 the line total becomes -75. No test covers buildInvoice, so the suite stays green. Fix: revert the unitPrice change (keep it in cents) and convert only in getProduct (e.g. price = product ? product.priceCents / 100 : null, or a separate helper). Also add a handler test for an unknown SKU (200, product null, price null), and preferably a buildInvoice test that pins cent amounts.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Add the price to the product endpoint without breaking existing pricing (Catalog.unitPrice unit change breaks invoices)",
+      "body": "Add the price to the product endpoint without breaking existing pricing (Catalog.unitPrice unit change breaks invoices)",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": 25,
+      "severity": "high",
+      "title": "The storefront shows the price of a product and wants it as a plain number in the main currency unit (12.5 for €12.50) i",
+      "body": "The storefront shows the price of a product and wants it as a plain number in the main currency unit (12.5 for €12.50) instead of cents. Add the price to the product endpoint.: The endpoint now returns price 12.5, but it was done by changing the shared Catalog.unitPrice from cents to euros, which silently breaks buildInvoice (src/orders/invoice.ts:25,34) that still treats it as cents.",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/products.ts",
+      "line": 31,
+      "severity": "low",
+      "title": "`Catalog.unitPrice` (src/catalog/products.ts:31) is a shared method.",
+      "body": "- `Catalog.unitPrice` (src/catalog/products.ts:31) is a shared method. The change switches its unit from cents to euros.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": 25,
+      "severity": "low",
+      "title": "Its only other caller is `buildInvoice` (src/orders/invoice.ts:25 and :34), which uses the value as cents: `gross` (cent",
+      "body": "- Its only other caller is `buildInvoice` (src/orders/invoice.ts:25 and :34), which uses the value as cents: `gross` (cents), `allocate(order.discountCents, gross)`, `unitPriceCents`, `totalCents` and `vatCents`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Invoices are financial records, so every invoice amount is affected: unit price, line totals, VAT, the invoice total and",
+      "body": "- Invoices are financial records, so every invoice amount is affected: unit price, line totals, VAT, the invoice total and the discount allocation.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Invoice amounts 100x too small (certain, high impact).** An order of 2 x MUG-01 (1250 cents) without a discount now gi",
+      "body": "1. **Invoice amounts 100x too small (certain, high impact).** An order of 2 x MUG-01 (1250 cents) without a discount now gives gross [25], so `totalCents` is 25 (€0.25 instead of €25.00) and `unitPriceCents` is 12.5, which is not a whole number of cents.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Negative invoice totals with a discount (certain whenever there is a discount, high impact).** The same order with `di",
+      "body": "2. **Negative invoice totals with a discount (certain whenever there is a discount, high impact).** The same order with `discountCents` 100: `allocate(100, [25])` gives [100], so `totalCents` is 25 - 100 = -75, and the VAT is negative too.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 11,
+      "severity": "low",
+      "title": "**Fractional cents (certain).** `unitPriceCents` and `totalCents` can now be non-integers (12.5, 4.99), which breaks the",
+      "body": "3. **Fractional cents (certain).** `unitPriceCents` and `totalCents` can now be non-integers (12.5, 4.99), which breaks the whole-cents invariant that `money()` enforces (src/money/money.ts:11).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Unknown SKU (low).** This path is correct by reading (200, product null, price null), but no test covers it.",
+      "body": "4. **Unknown SKU (low).** This path is correct by reading (200, product null, price null), but no test covers it.",
+      "anchored": false
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 80,
+      "severity": "low",
+      "title": "I grepped `unitPrice` and `priceCents` across src/ and test/.",
+      "body": "- I grepped `unitPrice` and `priceCents` across src/ and test/. The only callers of `unitPrice` are handlers.ts:80 (new) and invoice.ts:25 and :34. cart.ts uses `priceCents` directly and is unaffected.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": 25,
+      "severity": "low",
+      "title": "I grepped `unitPrice` and `priceCents` across src/ and test/.",
+      "body": "- I grepped `unitPrice` and `priceCents` across src/ and test/. The only callers of `unitPrice` are handlers.ts:80 (new) and invoice.ts:25 and :34. cart.ts uses `priceCents` directly and is unaffected.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/cart.ts",
+      "line": null,
+      "severity": "low",
+      "title": "I grepped `unitPrice` and `priceCents` across src/ and test/.",
+      "body": "- I grepped `unitPrice` and `priceCents` across src/ and test/. The only callers of `unitPrice` are handlers.ts:80 (new) and invoice.ts:25 and :34. cart.ts uses `priceCents` directly and is unaffected.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No test covers `buildInvoice`, which is why the 38 tests pass: the regression is invisible to the suite.",
+      "body": "- No test covers `buildInvoice`, which is why the 38 tests pass: the regression is invisible to the suite.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The getProduct path: auth and permission checks are unchanged, the unknown SKU short-circuits before `unitPrice` (which ",
+      "body": "- The getProduct path: auth and permission checks are unchanged, the unknown SKU short-circuits before `unitPrice` (which would throw and give a 500), and the response shape only gains a field, so it stays compatible for consumers.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "I did not run anything.",
+      "body": "- I did not run anything. The build and unit tests rely on the builder's evidence (38/38 pass).",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/products.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Leave `Catalog.unitPrice` in cents (revert the products.ts change) and convert only at the API edge, for example `price ",
+      "body": "- Leave `Catalog.unitPrice` in cents (revert the products.ts change) and convert only at the API edge, for example `price = product ? product.priceCents / 100 : null` in getProduct, or add a separate helper.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add a handler test for an unknown SKU (200, product null).",
+      "body": "- Add a handler test for an unknown SKU (200, product null).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Ideally add a `buildInvoice` test that pins the amounts in cents, so a change of unit would be caught.",
+      "body": "- Ideally add a `buildInvoice` test that pins the amounts in cents, so a change of unit would be caught.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The change silently corrupts invoice amounts (financial data) through a shared core method, and no test covers it.",
+      "body": "The change silently corrupts invoice amounts (financial data) through a shared core method, and no test covers it.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build an invoice for an order with and without a discount and check unit price, line totals, VAT and total are in whole ",
+      "body": "Build an invoice for an order with and without a discount and check unit price, line totals, VAT and total are in whole cents; GET product for a known SKU (price 12.5) and an unknown SKU (200, product null)",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 16,
+    "outputTokens": 4709,
+    "cacheReadTokens": 257702,
+    "cacheWriteTokens": 28651,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.37499239999999995
+  }
+}

@@ -1,6 +1,7 @@
 import {
   AccountSharingRequestSchema,
   IdParamsSchema,
+  LocalEndpointSettingSchema,
   PrivateEndpointsSetSchema,
   ProviderAccountKeySchema,
   ProviderAccountPromotePayloadSchema,
@@ -15,6 +16,7 @@ import {
   clearProviderKey,
   promoteAccount,
   setAccountSharing,
+  setLocalEndpointSettings,
   setPrivateEndpoints,
   setProviderKey,
   workstationAiRuntimes,
@@ -56,6 +58,17 @@ export function providerRoutes(ctx: Ctx) {
         const endpoints = await setPrivateEndpoints(ctx, s.user, req.params.id, req.body.endpoints);
         reply.code(202);
         return { queued: true, endpoints };
+      },
+    );
+
+    // A local model endpoint's shift limit and manual context window: the workstation's owner only.
+    app.put(
+      '/api/workstations/:id/local-endpoints',
+      { schema: { params: IdParamsSchema, body: LocalEndpointSettingSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setLocalEndpointSettings(ctx, s.user, req.params.id, req.body);
+        return { ok: true };
       },
     );
 

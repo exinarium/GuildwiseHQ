@@ -1,0 +1,11 @@
+I sent SHOP-974 back for changes, rated high risk with a score of 2/5. I only read the code; I didn't run the tests. The builder reports 38/38 passing, but the only evidence is their own note.
+
+The new warning does fire on a refused charge, and successful charges still log nothing new. Three things need fixing:
+
+1. **The API key is written to the logs.** `src/payments/client.ts:49` logs the request headers as they are, including `authorization: Bearer <apiKey>`. The logger doesn't hide secrets by itself. The class already calls `redact()` from `util/log.ts` when it starts (line 34), so the logged request needs the same treatment. As it stands, every refused charge writes the live payment key into logs that support reads.
+2. **Some failures now crash instead of returning a result.** Line 50 reads the provider's reply as JSON (`await res.json()`) with no error handling. The failure path never read the reply before. If the error reply isn't JSON (an HTML 502 page from a gateway, or an empty 500), `charge()` throws instead of returning `{ ok: false, status }`, and no warning is written. Those are exactly the cases support most needs to see.
+3. **The tests miss both problems.** The refused-charge test doesn't check that the logged request is there or that the key is absent from the log. No test covers a reply that isn't JSON.
+
+The checklist marks the first acceptance criterion (one warning with order id, status, request and response) as not met and the second (successful charges log nothing new) as met. Both files are in my scratch directory:
+- `checklist-SHOP-974.json`
+- `risk-SHOP-974.md`

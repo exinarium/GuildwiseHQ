@@ -27,6 +27,7 @@ import {
 } from '../providers/CredentialFields.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
 import { Badge, Button, Callout, ErrorBox, TextInput, useToast } from '../ui.tsx';
+import { LocalEndpoints } from './LocalEndpoints.tsx';
 
 /** Does this workstation's runner have the direct API adapter? Older runners do not report the runtime at all. */
 export const supportsDirect = (runtimes: WorkstationDto['runtimes']): boolean =>
@@ -137,6 +138,7 @@ export function ModelProviders({ w, canEdit }: { w: WorkstationDto; canEdit: boo
         </>
       )}
       {supported && <PrivateEndpoints w={w} canEdit={canEdit} />}
+      {supported && <LocalEndpoints w={w} canEdit={canEdit} />}
       {supported && <BackendsSection w={w} canEdit={canEdit} />}
     </div>
   );

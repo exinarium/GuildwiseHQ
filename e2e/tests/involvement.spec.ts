@@ -407,3 +407,221 @@ test('the decisions taken for the owner have their table, empty while nothing wa
     await q('SELECT 1 FROM desk_items WHERE org_id=$1 AND held_for IS NOT NULL', [newOrgId]),
   ).toHaveLength(0);
 });
+
+/* Settings > Ada (the owner's screen for the level and the switches) */
+test.describe('Settings > Ada', () => {
+  test.describe.configure({ mode: 'serial' });
+  let ownerPage: Page;
+  let adminPage: Page;
+  const saved = (p: Page) => p.getByText(/^Saved\./).first();
+
+  test.beforeAll(async ({ browser }) => {
+    ownerPage = await (
+      await browser.newContext({
+        storageState: await oldOwner.storageState(),
+        viewport: { width: 1280, height: 900 },
+      })
+    ).newPage();
+  });
+
+  test('the owner sees the level, the switches, go-with and the always-yours rows without a control', async () => {
+    await ownerPage.goto('/settings/ada');
+    await expect(ownerPage.getByRole('link', { name: 'Ada', exact: true })).toBeVisible();
+    await expect(ownerPage.getByText('How involved do you want to be?').first()).toBeVisible();
+    await expect(ownerPage.getByRole('radio', { name: /Hands-on/ })).toBeChecked();
+    for (const k of KINDS) await expect(ownerPage.getByTestId(`involvement-kind-${k}`), k).toBeVisible();
+    // the switches of an existing organization all read "Ask me"
+    await expect(
+      ownerPage.getByTestId('involvement-kind-hiring').getByRole('button', { name: 'Ask me' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    // release to production has no toggle, only a badge and a link
+    const rp = ownerPage.getByTestId('involvement-kind-release_production');
+    await expect(rp.getByRole('button')).toHaveCount(0);
+    await expect(rp.getByRole('link', { name: 'Hand to Ada...' })).toBeVisible();
+    // always yours: listed, no control
+    const ay = ownerPage.getByTestId('involvement-always-yours');
+    await expect(ay).toContainText('Always yours');
+    await expect(ay.getByRole('button')).toHaveCount(0);
+    await expect(ay.getByRole('checkbox')).toHaveCount(0);
+    await expect(ay.getByRole('radio')).toHaveCount(0);
+  });
+
+  test('Hands-off: change the level, set one kind back to Ask me, reload: both persisted', async () => {
+    await ownerPage.getByRole('radio', { name: /Hands-off/ }).click();
+    const sheet = ownerPage.getByTestId('level-change-sheet');
+    await expect(sheet).toBeVisible();
+    await ownerPage.getByRole('button', { name: 'Change to Hands-off' }).click();
+    await expect(saved(ownerPage)).toBeVisible();
+    await expect(ownerPage.getByRole('radio', { name: /Hands-off/ })).toBeChecked();
+    // an organization at Hands-off: Ada decides the kinds
+    await expect(
+      ownerPage.getByTestId('involvement-kind-card_cancel').getByRole('button', { name: 'Ada decides' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    const api1 = await getPolicy(oldOwner);
+    expect(api1.involvement.level).toBe('hands_off');
+    expect(api1.involvement.kinds.card_cancel).toBe('ada');
+
+    // one kind back to the owner (tightening: no confirmation)
+    await ownerPage
+      .getByTestId('involvement-kind-card_cancel')
+      .getByRole('button', { name: 'Ask me' })
+      .click();
+    await expect(
+      ownerPage.getByTestId('involvement-kind-card_cancel').getByRole('button', { name: 'Ask me' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => (await getPolicy(oldOwner)).involvement.kinds.card_cancel).toBe('owner');
+
+    await ownerPage.reload();
+    await expect(ownerPage.getByRole('radio', { name: /Hands-off/ })).toBeChecked();
+    await expect(
+      ownerPage.getByTestId('involvement-kind-card_cancel').getByRole('button', { name: 'Ask me' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(ownerPage.getByTestId('involvement-kind-card_cancel')).toContainText('Changed by you');
+    await expect(
+      ownerPage.getByTestId('involvement-kind-hiring').getByRole('button', { name: 'Ada decides' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('every switchable kind saves in both directions and survives a reload', async () => {
+    const kinds = KINDS.filter((k) => k !== 'release_production');
+    for (const k of kinds) {
+      const row = ownerPage.getByTestId(`involvement-kind-${k}`);
+      for (const [label, expected] of [
+        ['Ada decides', 'ada'],
+        ['Ask me', 'owner'],
+      ] as const) {
+        const btn = row.getByRole('button', { name: label });
+        if ((await btn.getAttribute('aria-pressed')) !== 'true') {
+          await btn.click();
+          // a loosening may ask the owner first
+          const confirm = ownerPage.getByRole('button', { name: 'Let Ada decide' });
+          if (await confirm.isVisible().catch(() => false)) await confirm.click();
+        }
+        await expect.poll(async () => (await getPolicy(oldOwner)).involvement.kinds[k], k).toBe(expected);
+        await expect(btn, k).toHaveAttribute('aria-pressed', 'true');
+        // controls are disabled while saving: wait until they are usable again
+        await expect(btn).toBeEnabled();
+      }
+    }
+    await ownerPage.reload();
+    for (const k of kinds)
+      await expect(
+        ownerPage.getByTestId(`involvement-kind-${k}`).getByRole('button', { name: 'Ask me' }),
+        k,
+      ).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('go with your recommendations switches on and off and persists', async () => {
+    const gw = ownerPage.getByTestId('involvement-go-with');
+    await gw.getByRole('button', { name: 'On', exact: true }).click();
+    const turnOn = ownerPage.getByRole('button', { name: 'Turn on' });
+    if (await turnOn.isVisible().catch(() => false)) await turnOn.click();
+    await expect.poll(async () => (await getPolicy(oldOwner)).involvement.goWithRecommendations).toBe(true);
+    await ownerPage.reload();
+    await expect(
+      ownerPage.getByTestId('involvement-go-with').getByRole('button', { name: 'On', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await ownerPage
+      .getByTestId('involvement-go-with')
+      .getByRole('button', { name: 'Off', exact: true })
+      .click();
+    await expect.poll(async () => (await getPolicy(oldOwner)).involvement.goWithRecommendations).toBe(false);
+  });
+
+  test('Undo restores the previous value', async () => {
+    const row = ownerPage.getByTestId('involvement-kind-hiring');
+    await row.getByRole('button', { name: 'Ada decides' }).click();
+    const confirm = ownerPage.getByRole('button', { name: 'Let Ada decide' });
+    if (await confirm.isVisible().catch(() => false)) await confirm.click();
+    await expect.poll(async () => (await getPolicy(oldOwner)).involvement.kinds.hiring).toBe('ada');
+    await ownerPage.getByRole('button', { name: 'Undo' }).last().click();
+    await expect.poll(async () => (await getPolicy(oldOwner)).involvement.kinds.hiring).toBe('owner');
+  });
+
+  test('two quick switch clicks both stick (lost-update check)', async () => {
+    const a = ownerPage.getByTestId('involvement-kind-hiring').getByRole('button', { name: 'Ada decides' });
+    const b = ownerPage
+      .getByTestId('involvement-kind-card_cancel')
+      .getByRole('button', { name: 'Ada decides' });
+    await a.click();
+    const c1 = ownerPage.getByRole('button', { name: 'Let Ada decide' });
+    if (await c1.isVisible().catch(() => false)) await c1.click();
+    await b.click({ timeout: 3000 }).catch(() => undefined);
+    const c2 = ownerPage.getByRole('button', { name: 'Let Ada decide' });
+    if (await c2.isVisible().catch(() => false)) await c2.click();
+    await expect
+      .poll(async () => {
+        const k = (await getPolicy(oldOwner)).involvement.kinds;
+        return `${k.hiring}/${k.card_cancel}`;
+      })
+      .toBe('ada/ada');
+  });
+
+  test('an Admin sees the screen read-only', async ({ browser }) => {
+    const inv = await oldOwner.post('/api/org/invitations', {
+      data: { email: ORG_ADMIN.email.replace('involveadm', 'involveadm2'), role: 'admin' },
+      headers: hdr,
+    });
+    expect(inv.status(), await inv.text()).toBe(201);
+    const email = ORG_ADMIN.email.replace('involveadm', 'involveadm2');
+    const mail = await waitForMail(email);
+    const token = /\/invite\/([A-Za-z0-9_-]+)/.exec(mail.text)?.[1];
+    const anon = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: hdr });
+    const acc = await anon.post(`/api/invitations/${token}/accept`, {
+      data: { displayName: 'E2E Involve Admin2', password: ORG_ADMIN.password },
+    });
+    expect(acc.status(), await acc.text()).toBe(201);
+    await anon.dispose();
+    const adm = await apiAs(email, ORG_ADMIN.password);
+    adminPage = await (
+      await browser.newContext({
+        storageState: await adm.storageState(),
+        viewport: { width: 1280, height: 900 },
+      })
+    ).newPage();
+    await adminPage.goto('/settings/ada');
+    await expect(adminPage.getByTestId('involvement-readonly')).toBeVisible();
+    await expect(adminPage.getByRole('radio')).toHaveCount(0);
+    await expect(adminPage.getByTestId('involvement-kind-hiring').getByRole('button')).toHaveCount(0);
+    await expect(adminPage.getByTestId('involvement-kind-hiring')).toContainText(/Ada decides|Ask me/);
+    // the API refuses the admin
+    const r = await getPolicy(adm);
+    expect(r.canEdit).toBe(false);
+    expect((await putPolicy(adm, { ...r.policy, involvement: { level: 'hands_off' } }, true)).status()).toBe(
+      403,
+    );
+    await adm.dispose();
+  });
+
+  test('a member has no Ada entry in Settings and sees an empty state', async ({ browser }) => {
+    const email = ORG_ADMIN.email.replace('involveadm', 'involvemem');
+    const inv = await oldOwner.post('/api/org/invitations', {
+      data: { email, role: 'member' },
+      headers: hdr,
+    });
+    expect(inv.status(), await inv.text()).toBe(201);
+    const mail = await waitForMail(email);
+    const token = /\/invite\/([A-Za-z0-9_-]+)/.exec(mail.text)?.[1];
+    const anon = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: hdr });
+    const acc = await anon.post(`/api/invitations/${token}/accept`, {
+      data: { displayName: 'E2E Involve Member', password: ORG_ADMIN.password },
+    });
+    expect(acc.status(), await acc.text()).toBe(201);
+    await anon.dispose();
+    const mem = await apiAs(email, ORG_ADMIN.password);
+    const mp = await (
+      await browser.newContext({
+        storageState: await mem.storageState(),
+        viewport: { width: 1280, height: 900 },
+      })
+    ).newPage();
+    await mp.goto('/settings/ada');
+    await expect(mp.getByText("Ada's settings are for owners and admins")).toBeVisible();
+    await expect(mp.getByRole('radio')).toHaveCount(0);
+    await expect(mp.getByRole('link', { name: 'Ada', exact: true })).toHaveCount(0);
+    expect(
+      (await mem.put('/api/ceo/policy', { data: { policy: {} }, headers: hdr })).status(),
+    ).toBeGreaterThanOrEqual(400);
+    await mem.dispose();
+  });
+});
