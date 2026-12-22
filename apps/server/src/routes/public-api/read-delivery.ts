@@ -3,7 +3,6 @@ import {
   opOf,
   type PublicCiRun,
   type PublicCiStatus,
-  type PublicDeployRun,
   type PublicEnvironment,
   pageLimit,
 } from '@aom/shared';
@@ -15,10 +14,10 @@ import type { Ctx } from '../../context.ts';
 import { iso, rows } from '../../db/sql.ts';
 import { latestCiRunsByPath, listCiRuns } from '../../delivery/ci-runs.ts';
 import { environmentsStatus } from '../../delivery/environments.ts';
-import { toRunDto } from '../../delivery/queries.ts';
 import { listDeployRuns } from '../../delivery/runs.ts';
 import { typed } from '../util.ts';
 import { pageOf, readCursor, uuidAt } from './paging.ts';
+import { toPublicDeployRun } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { projectSubject } from './resolve.ts';
 
@@ -141,25 +140,7 @@ export function readDeliveryRoutes(ctx: Ctx) {
           afterId: after ? uuidAt(after, 0) : null,
           ...(req.query.env ? { env: req.query.env } : {}),
         });
-        return pageOf(
-          runs.map((row): PublicDeployRun => {
-            const r = toRunDto(row);
-            return {
-              id: r.id,
-              env: r.env,
-              production: row.target_production === true,
-              commit: r.commit,
-              status: r.status,
-              waitingFor: r.waitingFor,
-              requestedBy: r.requestedBy?.name ?? null,
-              createdAt: r.createdAt,
-              finishedAt: r.finishedAt,
-            };
-          }),
-          limit,
-          (r) => [r.id],
-          filters,
-        );
+        return pageOf(runs.map(toPublicDeployRun), limit, (r) => [r.id], filters);
       },
     );
   };

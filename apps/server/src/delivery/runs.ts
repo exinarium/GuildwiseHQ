@@ -76,7 +76,7 @@ const COMMIT_NOT_ALLOWED =
 export const DEPLOY_RELEASE_SUBKIND = 'deploy_release';
 
 export interface DeployRequester extends DeployActor {
-  provenance?: 'owner' | 'order' | 'wake' | 'session' | 'trigger';
+  provenance?: 'owner' | 'order' | 'wake' | 'session' | 'trigger' | 'api_key';
   untrusted?: boolean;
   turnId?: string | undefined;
   wakeBatchId?: string | undefined;
@@ -143,7 +143,9 @@ export interface RequestDeployResult {
 }
 
 const actorEvent = (a: DeployActor) =>
-  a.kind === 'owner' || a.kind === 'admin' ? userActor(a.id as string) : SYSTEM_ACTOR;
+  a.kind === 'owner' || a.kind === 'admin' || (a.kind === 'operator' && a.id)
+    ? userActor(a.id as string)
+    : SYSTEM_ACTOR;
 
 const originOf = (r: DeployRequester) => ({
   ...(r.provenance ? { provenance: r.provenance } : {}),
@@ -563,6 +565,30 @@ async function refuseAll(
   };
 }
 
+/**
+ * For an API key's test deploy, before anything is written: does this environment exist, and would any of its targets
+ * be production? Conservative on purpose: it reads the approved AND the observed recipe and ignores removed or standby
+ * marks, so a newer recipe cannot switch a target under the key. `known` is null when there is no recipe at all.
+ */
+export async function envProductionCheck(
+  db: Queryable,
+  projectId: string,
+  envName: string,
+): Promise<{ known: boolean | null; production: boolean }> {
+  const row = await loadRecipeRow(db, projectId);
+  const recipes = [row?.approved_parsed, row?.parsed].filter(Boolean) as Recipe[];
+  if (recipes.length === 0) return { known: null, production: false };
+  const envs = recipes.flatMap((r) => r.environments.filter((e) => e.name === envName));
+  const targets = envs.flatMap((e) => e.targets);
+  if (targets.length === 0) return { known: envs.length > 0, production: false };
+  const hit = await one(
+    db,
+    `SELECT 1 AS x FROM deploy_targets WHERE project_id=$1 AND production AND lower(name) = ANY($2::text[]) LIMIT 1`,
+    [projectId, targets.map((t) => t.toLowerCase())],
+  );
+  return { known: true, production: !!hit };
+}
+
 /** Requests for one project and environment run one after the other, so a double click cannot start two runs. */
 const requestChains = new Map<string, Promise<unknown>>();
 
@@ -734,6 +760,14 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
         dryRun: dryRun || (trial && input.dryRun === true),
       },
     );
+
+  // An API key never deploys to production (API-1 5.1), on every path that carries its requester (CI re-checks too).
+  if (input.requester.kind === 'operator' && chosen.some((t) => !('missing' in t) && t.production))
+    return refuseAll(ctx, project, input, 'never_by_key', 'an API key never deploys to a production place', {
+      recipeId: recipeRow.id,
+      hash,
+      dryRun: dryRun || (trial && input.dryRun === true),
+    });
 
   const repoRow = await envRepo(ctx.pool, project.id, env.repo);
   const live =
@@ -1331,6 +1365,8 @@ export async function listDeployRuns(
     /** The public API's keyset page: only this environment, and only runs after this one. */
     env?: string;
     afterId?: string | null;
+    /** Only these runs. */
+    ids?: string[];
   },
 ): Promise<Row[]> {
   return rows(
@@ -1341,6 +1377,7 @@ export async function listDeployRuns(
       WHERE r.org_id=$1 AND ($2::uuid IS NULL OR r.project_id=$2) AND ($3::text[] IS NULL OR r.status = ANY($3))
         AND ($5::text IS NULL OR r.env = $5)
         AND ($6::uuid IS NULL OR (r.created_at, r.id) < (SELECT x.created_at, x.id FROM deploy_runs x WHERE x.id=$6 AND x.org_id=$1))
+        AND ($7::uuid[] IS NULL OR r.id = ANY($7::uuid[]))
       ORDER BY r.created_at DESC, r.id DESC LIMIT $4`,
     [
       filter.orgId,
@@ -1349,6 +1386,7 @@ export async function listDeployRuns(
       filter.limit ?? 100,
       filter.env ?? null,
       filter.afterId ?? null,
+      filter.ids ?? null,
     ],
   );
 }
