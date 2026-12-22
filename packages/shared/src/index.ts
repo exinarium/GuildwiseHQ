@@ -14,7 +14,6 @@ export * from './bootstrap/index.ts';
 export * from './capabilities/index.ts';
 export * from './cards/index.ts';
 export * from './ceo/index.ts';
-export { InvolvementKind } from './ceo/index.ts';
 export * from './chat/history.ts';
 export * from './claude/accounts.ts';
 export * from './cloud/index.ts';
