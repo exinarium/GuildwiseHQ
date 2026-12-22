@@ -97,6 +97,9 @@ export const INVOLVEMENT_CLASS_KIND: Readonly<Record<string, InvolvementKind>> =
   'card.cancel': 'card_cancel',
   'agent.retire': 'hiring',
   'devops.approve': 'devops_outside',
+  'delivery.approve_recipe': 'recipe_approval',
+  'deploy.release_test': 'release_test',
+  'definition.approve': 'hiring',
 };
 /** Desk keys the overlay sets from one switch. */
 export const INVOLVEMENT_DESK_KIND: Readonly<Record<string, InvolvementKind>> = {
@@ -112,7 +115,14 @@ export const INVOLVEMENT_SUBKIND_KIND: Readonly<Record<string, InvolvementKind>>
   requirement_gap: 'finish_without',
   recipe_approval: 'recipe_approval',
   deploy_release: 'release_test',
+  definition: 'hiring',
 };
+
+/**
+ * Sub-kinds Ada may decide only when the server marked the item as not owner-only (GW2-07 section 5 floor: production, who
+ * may release, gates and secrets stay with the owner). A missing flag keeps the item with the owner.
+ */
+const FLOOR_SUBKINDS: readonly string[] = ['recipe_approval', 'deploy_release', 'definition'];
 
 /**
  * The switch at "Ask me" that governs this call, or null (GW2-07 4.1: a switch at "Ask me" is never lifted by "go with
@@ -317,6 +327,11 @@ export function involvementRoute(
     return lowLevel ? 'ada' : 'owner';
   }
   const subKind = INVOLVEMENT_SUBKIND_KIND[sub];
+  if (FLOOR_SUBKINDS.includes(sub)) {
+    if (notTheOwners) return 'owner';
+    const d = (facts.data ?? null) as { ownerOnly?: unknown } | null;
+    return d?.ownerOnly === false && subKind ? by(subKind) : 'owner';
+  }
   if (subKind) return by(subKind);
   if (kind === 'approval' && sub === 'devops') {
     if (notTheOwners || facts.devopsSwitchItem || facts.destructive) return 'owner';

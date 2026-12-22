@@ -689,17 +689,21 @@ export async function runAction(
     if (lifted && !executed.inverse)
       console.warn(`ceo action ${rpc.action} was lifted as undoable but returned no inverse`);
     const storedState = stored ?? env.ceo.policy;
-    const decisionEvents = lifted
-      ? [
-          involvementDecisionEvent(env, storedState, def, params, prepared, rpc.reason, executed, {
-            basis: 'go_with_recommendations',
-            why: `${GO_WITH_REASON}. ${rpc.reason}`,
-            matter: prepared.involvement?.matter ?? `class:${eff.cls}`,
-          }),
-        ]
-      : stored && (prepared.involvement || heldBack)
-        ? [involvementDecisionEvent(env, stored, def, params, prepared, rpc.reason, executed)]
-        : [];
+    // The owner accepted (or corrected and redid) this call: it is the owner's decision, not one taken for them.
+    const ownerTook = opts.force === true || !!origin.acceptedFrom;
+    const decisionEvents = ownerTook
+      ? []
+      : lifted
+        ? [
+            involvementDecisionEvent(env, storedState, def, params, prepared, rpc.reason, executed, {
+              basis: 'go_with_recommendations',
+              why: `${GO_WITH_REASON}. ${rpc.reason}`,
+              matter: prepared.involvement?.matter ?? `class:${eff.cls}`,
+            }),
+          ]
+        : stored && (prepared.involvement || heldBack)
+          ? [involvementDecisionEvent(env, stored, def, params, prepared, rpc.reason, executed)]
+          : [];
     const reviewList = lifted ? [] : await reviewEvents(env, eff, call, prepared, executed, origin);
     // Ada's own decision is also her memory: the audit row and the memory row commit together.
     const memorize = !origin.acceptedFrom && !opts.force && !ownerRequested(origin);

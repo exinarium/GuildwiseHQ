@@ -46,6 +46,7 @@ import {
 } from './ci-gate.ts';
 import type { ProbeAnswer } from './commit-probe.ts';
 import { targetComputerRemoved } from './computer-removed.ts';
+import { involvementSwitch } from '../ceo/involvement.ts';
 import { environmentRoles } from './environments.ts';
 import { type EnvGateVerdict, effectiveGates, evaluateEnvGate, latestMerge, MERGE_IN_REPO } from './gate.ts';
 import { releasesPaused } from './mode.ts';
@@ -80,6 +81,11 @@ export interface DeployRequester extends DeployActor {
   untrusted?: boolean;
   turnId?: string | undefined;
   wakeBatchId?: string | undefined;
+  /**
+   * Set by Ada's `release-test`: the owner handed test releases to her (switch "Release to test"). The server checks the
+   * switch again before it counts, and it never counts for production or a live environment.
+   */
+  involvement?: 'release_test' | undefined;
 }
 
 export interface RequestDeployInput {
@@ -456,6 +462,7 @@ export function releaseDecision(
   env: Pick<RecipeEnv, 'releasedBy'>,
   requester: DeployRequester,
   production: boolean,
+  live = false,
 ): { release: true; by: DeployActor } | { release: false; waitingFor: 'owner' | 'ceo' } {
   const by = actorOnly(requester);
   if (requester.kind === 'owner' || requester.kind === 'admin') return { release: true, by };
@@ -471,6 +478,15 @@ export function releaseDecision(
     if (requester.kind === 'ceo' && !(production && requester.untrusted)) return { release: true, by };
     return { release: false, waitingFor: requester.kind === 'ceo' ? 'owner' : 'ceo' };
   }
+  // The owner handed test releases to Ada: never production, never a live environment, never an untrusted wake.
+  if (
+    requester.kind === 'ceo' &&
+    requester.involvement === 'release_test' &&
+    !production &&
+    !live &&
+    !requester.untrusted
+  )
+    return { release: true, by };
   return { release: false, waitingFor: 'owner' };
 }
 
@@ -778,6 +794,12 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   const commands: Array<{ ws: string; payload: DeployExecPayload }> = [];
   let wakeCeo: { runId: string; target: string } | null = null;
   let notice: { runId: string; target: string } | null = null;
+  // The owner-only floor of the ready notice: any target that is production, or an environment in the live role.
+  let ownerOnlyRelease = live;
+  const releaseByInvolvement =
+    input.requester.kind === 'ceo' &&
+    input.requester.involvement === 'release_test' &&
+    (await involvementSwitch(ctx.pool, project.org_id, 'release_test')) === 'ada';
   const events: AppendInput[] = [];
   const ciHolds: Array<Parameters<typeof afterCiHold>[1]> = [];
   let ciSettled = false;
@@ -787,6 +809,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     const targetName = 'missing' in t ? t.missing : t.name;
     const production = !('missing' in t) && !!t.production;
     // Trials of an unapproved recipe never touch production: only a dry run (AOM_DEPLOY_DRY_RUN=1) may.
+    if (production) ownerOnlyRelease = true;
     const runDry = dryRun || (trial && (production || input.dryRun === true));
     const base = {
       recipeId: recipeRow.id as string,
@@ -1017,7 +1040,12 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     }
     const decision = trial
       ? ({ release: true, by: actorOnly(input.requester) } as const)
-      : releaseDecision(env, input.requester, production);
+      : releaseDecision(
+          env,
+          { ...input.requester, involvement: releaseByInvolvement ? 'release_test' : undefined },
+          production,
+          live,
+        );
     // A held run (release queue or CI) with the same recipe and commit is the one to go on with: the commit that
     // passed CI is the commit that deploys.
     const reuse =
@@ -1217,7 +1245,13 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
         subjectKey: noticeSubject,
         title: `${project.key}: ${env.name} is ready to release`,
         body: `${waiting.map((w) => w.target).join(', ')} can be released. Open Deploys and press Release${waiting.length > 1 ? ' for the servers you want' : ''}. The gate holds and the recipe is approved; nothing runs until someone releases it.`,
-        data: { projectId: project.id, env: env.name, runIds: waiting.map((w) => w.runId) },
+        data: {
+          projectId: project.id,
+          env: env.name,
+          runIds: waiting.map((w) => w.runId),
+          ownerOnly: ownerOnlyRelease,
+          production: ownerOnlyRelease,
+        },
         pinned: true,
       });
     if (wakeCeo)
