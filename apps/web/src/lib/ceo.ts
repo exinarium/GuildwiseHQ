@@ -11,6 +11,7 @@ export const MEMORY_SOURCE_LABEL: Record<string, string> = {
   owner_undo: 'you undid an action',
   owner_edit: 'you edited it',
   owner_training: 'learned from your choices',
+  ceo_decision: 'decided by Ada',
 };
 export const memorySourceLabel = (s: string): string => MEMORY_SOURCE_LABEL[s] ?? s;
 
@@ -20,6 +21,7 @@ export const MEMORY_KIND_LABEL: Record<string, string> = {
   decision_pattern: 'Decision patterns',
   fact: 'Facts',
   correction: 'Corrections',
+  decision: "Ada's decisions",
 };
 
 export const MODE_LABEL = { decided: 'Decided', recommended: 'Recommended', refused: 'Refused' } as const;

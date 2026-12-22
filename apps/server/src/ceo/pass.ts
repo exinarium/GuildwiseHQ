@@ -20,6 +20,7 @@ import { agentSpecFor, shiftVault } from '../runner-gateway/brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { buildCeoBrief } from './brief.ts';
 import { carrierProject } from './carrier.ts';
+import { ageDecisionMemories } from './decision-memory.ts';
 import { buildFloorDigest } from './digest.ts';
 import { ceoGate } from './gate.ts';
 import { OPERATOR_MESSAGE_REASON, snapshotKeyBatch } from './key-chat.ts';
@@ -526,6 +527,8 @@ export async function queueCeoReviews(ctx: Ctx, now: Date): Promise<number> {
       [orgId, due.localDate],
     );
     if (exists) continue;
+    // Old uncorrected decision memories age out once a day: a start context never grows without limit.
+    await ageDecisionMemories(ctx, orgId, now).catch(() => 0);
     // A day with nothing to say needs no report (the CEO's own activity counts).
     const digest = await buildFloorDigest(ctx.pool, orgId, now, due.localDate);
     const acts = await one(

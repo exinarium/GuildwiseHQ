@@ -17,6 +17,7 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE, IS_CEO_DECISION_SQL, UNREVIEWED_CEO_DECISION_SQL } from '../queries/desk.ts';
 import { carrierProject } from './carrier.ts';
+import { decisionOfAction } from './decision-memory.ts';
 import { addMemoryIn } from './memory.ts';
 import { loadCeo } from './state.ts';
 
@@ -367,7 +368,9 @@ export async function correctCeoDecision(
     const d = decisionOf(item);
     if (!d) throw conflict('not_a_decision', 'this item carries no CEO decision');
     const ceo = await loadCeo(tx, item.org_id);
+    const about = d.actionId ? await decisionOfAction(tx, item.org_id, d.actionId) : undefined;
     const memoryId = await addMemoryIn(ctx, tx, {
+      ...(about ? { about: about.id as string } : {}),
       orgId: item.org_id,
       kind: 'correction',
       scope: d.class ? `desk:${d.class}` : 'org',
