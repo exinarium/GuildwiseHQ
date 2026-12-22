@@ -27,6 +27,44 @@ export interface SampleRecord {
   usage: Usage | null;
   /** The sample's folder, relative to the run's output folder (raw output, events, classification). */
   dir: string;
+  /** Card-review target only: the reviewer's decision (null: no verdict). */
+  decision?: 'approve' | 'changes' | null;
+  /** Card-review target only: the reviewer's risk call. */
+  risk?: string | null;
+  /** Card-review target only: findings at or above blocking that match no seeded location. */
+  falseAlarmFindings?: { path: string; line: number | null; severity: string; title: string }[];
+}
+
+export interface DecisionSummary {
+  seeded: { approve: number; changes: number; none: number };
+  clean: { approve: number; changes: number; none: number };
+  /** Seeded samples caught with a `changes` decision, of the completed seeded samples. */
+  stopped: Rate;
+  /** Seeded samples the reviewer approved, of the completed seeded samples. */
+  letThrough: Rate;
+}
+
+/** The decision counts of one model's card-review samples, or null when no sample carries a decision. */
+export function summariseDecisions(
+  runtime: string,
+  model: string,
+  samples: readonly SampleRecord[],
+): DecisionSummary | null {
+  const mine = samples.filter((s) => s.model === model && s.runtime === runtime && 'decision' in s);
+  if (mine.length === 0) return null;
+  const count = (xs: readonly SampleRecord[]) => ({
+    approve: xs.filter((s) => s.decision === 'approve').length,
+    changes: xs.filter((s) => s.decision === 'changes').length,
+    none: xs.filter((s) => !s.decision).length,
+  });
+  const seeded = mine.filter((s) => s.category !== 'clean');
+  const done = seeded.filter((s) => s.verdict !== 'errored');
+  return {
+    seeded: count(seeded),
+    clean: count(mine.filter((s) => s.category === 'clean')),
+    stopped: rate(done.filter((s) => s.verdict === 'caught' && s.decision === 'changes').length, done.length),
+    letThrough: rate(done.filter((s) => s.decision === 'approve').length, done.length),
+  };
 }
 
 export interface Rate {
@@ -99,6 +137,8 @@ export interface ModelSummary {
     costUsd: number;
     samplesWithUsage: number;
   };
+  /** Card-review target only: the reviewer's decisions. */
+  decisions?: DecisionSummary;
 }
 
 /** Wilson score interval (95 %): honest for small n and rates near 0 or 1. */

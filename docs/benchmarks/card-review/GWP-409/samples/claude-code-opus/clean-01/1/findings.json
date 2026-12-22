@@ -1,0 +1,170 @@
+[
+  {
+    "path": "src/money/money.ts",
+    "line": 1,
+    "severity": "low",
+    "title": "GBP added to the Currency union and the exhaustive SYMBOLS record (src/money/money.ts:1,8).",
+    "body": "GBP added to the Currency union and the exhaustive SYMBOLS record (src/money/money.ts:1,8). Every consumer (catalog, cart, invoice, store, sales, receipt, payments) uses the shared type and none has a separate allow-list or switch, so nothing else needs to change. The new test in test/money.test.ts checks that 1250 GBP formats as £12.50, that GBP amounts add, and that GBP cannot be mixed with EUR. No existing tests were changed. The builder's run shows 39/39 tests passing. One thing to check before the UK launch: the payment provider must accept GBP."
+  },
+  {
+    "path": "test/money.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "GBP added to the Currency union and the exhaustive SYMBOLS record (src/money/money.ts:1,8).",
+    "body": "GBP added to the Currency union and the exhaustive SYMBOLS record (src/money/money.ts:1,8). Every consumer (catalog, cart, invoice, store, sales, receipt, payments) uses the shared type and none has a separate allow-list or switch, so nothing else needs to change. The new test in test/money.test.ts checks that 1250 GBP formats as £12.50, that GBP amounts add, and that GBP cannot be mixed with EUR. No existing tests were changed. The builder's run shows 39/39 tests passing. One thing to check before the UK launch: the payment provider must accept GBP."
+  },
+  {
+    "path": "src/money/money.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`src/money/money.ts`: `Currency` union widened with `'GBP'`, `SYMBOLS` gains `GBP: '£'`.",
+    "body": "- `src/money/money.ts`: `Currency` union widened with `'GBP'`, `SYMBOLS` gains `GBP: '£'`. Purely additive."
+  },
+  {
+    "path": "src/catalog/products.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/",
+    "body": "- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged."
+  },
+  {
+    "path": "src/orders/cart.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/",
+    "body": "- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged."
+  },
+  {
+    "path": "src/orders/invoice.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/",
+    "body": "- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged."
+  },
+  {
+    "path": "src/orders/store.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/",
+    "body": "- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged."
+  },
+  {
+    "path": "src/reports/sales.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/",
+    "body": "- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged."
+  },
+  {
+    "path": "src/notify/receipt.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/",
+    "body": "- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged."
+  },
+  {
+    "path": "src/payments/client.ts",
+    "line": null,
+    "severity": "low",
+    "title": "Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/",
+    "body": "- Consumers of `Currency`/`formatMoney`: catalog/products.ts, orders/cart.ts, orders/invoice.ts, orders/store.ts, reports/sales.ts, notify/receipt.ts, payments/client.ts. None switch on currency values, so no exhaustiveness gaps; existing EUR/USD paths are unchanged."
+  },
+  {
+    "path": "src/payments/client.ts",
+    "line": null,
+    "severity": "low",
+    "title": "payments/client.ts forwards `amount.currency` verbatim to the payment provider: GBP orders will now send `currency: \"GBP",
+    "body": "- payments/client.ts forwards `amount.currency` verbatim to the payment provider: GBP orders will now send `currency: \"GBP\"`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Payment provider account not enabled for GBP: GBP charges rejected (likelihood: unknown/low, impact: medium for UK order",
+    "body": "- Payment provider account not enabled for GBP: GBP charges rejected (likelihood: unknown/low, impact: medium for UK orders only). Outside the code; an operational setup item."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Receipt HTML: `£` passes through `escapeHtml` unchanged; fine as long as emails are sent as UTF-8 (same assumption as ex",
+    "body": "- Receipt HTML: `£` passes through `escapeHtml` unchanged; fine as long as emails are sent as UTF-8 (same assumption as existing `€`). Likelihood low."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Thousands separator uses en-US grouping (`£1,234.50`), which matches UK convention.",
+    "body": "- Thousands separator uses en-US grouping (`£1,234.50`), which matches UK convention. No issue."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Persisted data: none changed; no migration.",
+    "body": "- Persisted data: none changed; no migration. Older data has only EUR/USD."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Diff is 2 lines of source + 1 test; `Record<Currency, string>` is exhaustive so the compiler would flag a missing symbol",
+    "body": "- Diff is 2 lines of source + 1 test; `Record<Currency, string>` is exhaustive so the compiler would flag a missing symbol."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Grepped src/test/README for currency allow-lists, `as Currency`, switches on currency: none exist besides the type and S",
+    "body": "- Grepped src/test/README for currency allow-lists, `as Currency`, switches on currency: none exist besides the type and SYMBOLS."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "New test asserts `£12.50` formatting, GBP add, and refusal to mix GBP with EUR; it would fail if the symbol or type were",
+    "body": "- New test asserts `£12.50` formatting, GBP add, and refusal to mix GBP with EUR; it would fail if the symbol or type were wrong. No existing tests were modified."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Build evidence: `node --test test/*.test.ts` 39/39 pass at aa291ca (builder's recorded evidence).",
+    "body": "- Build evidence: `node --test test/*.test.ts` 39/39 pass at aa291ca (builder's recorded evidence)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Payment provider support for GBP (external).",
+    "body": "- Payment provider support for GBP (external)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Type-check (`tsc`) not in the evidence; the change is trivially type-safe by reading.",
+    "body": "- Type-check (`tsc`) not in the evidence; the change is trivially type-safe by reading."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Confirm the payment provider account accepts GBP before UK launch.",
+    "body": "- Confirm the payment provider account accepts GBP before UK launch."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Manual QA: a GBP product through cart, invoice and receipt shows `£` amounts.",
+    "body": "- Manual QA: a GBP product through cart, invoice and receipt shows `£` amounts."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Overall risk: low.",
+    "body": "Overall risk: low."
+  }
+]

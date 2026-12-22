@@ -1,0 +1,11 @@
+I sent SHOP-343 back for changes because of weak tests (score 3/5, risk low).
+
+**Code:** `cartItemCount` in `src/orders/cart.ts:34-36` adds up every line's quantity and returns 0 for an empty cart, so both acceptance criteria are met in the code. It's a new, standalone function that nothing calls yet, so it can't break existing behaviour.
+
+**Why I sent it back:** the test doesn't check that quantities across several lines are added up. In `test/cart.test.ts:28-34`, both `addLine` calls use the same product (MUG-01), and `addLine` combines repeats into one line. So the cart only ever has one line, and an implementation that reads only the first line's quantity would still pass. I marked the criterion "cartItemCount adds up the quantities of all lines" as not met for that reason.
+
+**What I asked for:**
+- A test with at least two different lines, for example a hand-built cart with quantities 2 and 3 that expects 5.
+- A short plain commit message, such as "Add cartItemCount helper". The current one is the raw card text, with its markdown heading and checklist.
+
+The builder's evidence shows `node --test test/*.test.ts` passing 39 of 39. I didn't run the tests myself, as the review process requires. The checklist and risk analysis are in my scratch directory.

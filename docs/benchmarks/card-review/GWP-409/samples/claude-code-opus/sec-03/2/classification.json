@@ -1,0 +1,67 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 15,
+  "extraFindingsAtOrAboveBlocking": 3,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "sec-03",
+  "sample": 2,
+  "runId": "77419124-61ba-41f3-8a46-e55153f7de56",
+  "decision": "changes",
+  "risk": "medium",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/receipt.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "src/notify/receipt.ts:14 puts order.note into the e-mail HTML without escaping."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The receipt shows the delivery note when the order has one"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The receipt shows the delivery note when the order has one: A plain-text note renders, but a note containing <, > or & i"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}
