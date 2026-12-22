@@ -18,6 +18,7 @@ export type NeverReason =
   | 'budget_extension'
   | 'not_environment';
 
+/** The owner decisions a key never closes; a subset of the involvement kinds, named apart so the barrel stays unambiguous. */
 export type OwnerDecisionKind =
   | 'design_approval'
   | 'hiring'
