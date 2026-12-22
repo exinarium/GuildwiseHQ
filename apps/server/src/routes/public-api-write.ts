@@ -93,6 +93,15 @@ export function withTestOperations(ops: PublicApiOperation[]): () => void {
   };
 }
 
+/** `METHOD /router/path` of every row (and the test rows), for the registration guard. */
+export function operationRoutes(): Set<string> {
+  return new Set(
+    [...Object.values(PUBLIC_API_OPERATIONS), ...Object.values(testOperations ?? {})].map(
+      (o) => `${o.method} ${toRouterPath(o.path)}`,
+    ),
+  );
+}
+
 function operationOf(opId: string): PublicApiOperation | undefined {
   return PUBLIC_API_OPERATIONS[opId] ?? testOperations?.[opId];
 }

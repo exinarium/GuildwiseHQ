@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { PostAdaMessageResponse, PublicThreadMessage } from './ada.ts';
-import type { PublicApiOperation } from './operations.ts';
 import type {
   PublicAdaReport,
   PublicBacklogItem,
@@ -448,49 +447,6 @@ export interface OperationDoc {
   /** Tag; default the first path segment. */
   tag?: string;
 }
-
-/**
- * The five key routes that `routes/public-api-events.ts` registers without a row in `PUBLIC_API_OPERATIONS`
- * (they authenticate with a literal operation id). They belong in the table and stay here only until they move; the
- * OpenAPI test fails if one of them is also in the table.
- */
-export const DOC_ONLY_OPERATIONS: Readonly<Record<string, PublicApiOperation>> = Object.freeze({
-  'events.list': {
-    id: 'events.list',
-    method: 'GET',
-    path: '/api/v1/events',
-    scope: 'events:subscribe',
-    rateClass: 'read',
-  },
-  'events.stream': {
-    id: 'events.stream',
-    method: 'GET',
-    path: '/api/v1/events/stream',
-    scope: 'events:subscribe',
-    rateClass: 'read',
-  },
-  'webhooks.list': {
-    id: 'webhooks.list',
-    method: 'GET',
-    path: '/api/v1/webhooks',
-    scope: 'events:subscribe',
-    rateClass: 'read',
-  },
-  'webhooks.get': {
-    id: 'webhooks.get',
-    method: 'GET',
-    path: '/api/v1/webhooks/{id}',
-    scope: 'events:subscribe',
-    rateClass: 'read',
-  },
-  'webhooks.deliveries.list': {
-    id: 'webhooks.deliveries.list',
-    method: 'GET',
-    path: '/api/v1/webhooks/{id}/deliveries',
-    scope: 'events:subscribe',
-    rateClass: 'read',
-  },
-});
 
 export const EVENT_PAGE_SCHEMA = z.object({
   data: z.array(z.unknown()).meta({ description: 'Events (see the Event schema), oldest first.' }),

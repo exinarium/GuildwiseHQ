@@ -5,9 +5,8 @@ import {
   API_SCOPES,
   buildOpenApiDocument,
   type CollectedRoute,
-  DOC_ONLY_OPERATIONS,
-  documentedOperations,
   OPENAPI_PATH,
+  PUBLIC_API_DOCS,
   PUBLIC_API_OPERATIONS,
   PUBLIC_EVENT_DATA,
   PUBLIC_EVENT_EXAMPLES,
@@ -113,14 +112,30 @@ describe('OpenAPI description of /api/v1', () => {
     }
   });
 
-  it('lists every table row and every doc-only row once, and no doc-only row is also in the table', () => {
-    const ids = documentedOperations().map((o) => o.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const id of Object.keys(DOC_ONLY_OPERATIONS))
-      expect(PUBLIC_API_OPERATIONS[id], `${id} moved into the table`).toBeUndefined();
+  it('is built only from PUBLIC_API_OPERATIONS: every operationId is a row and every row is documented once', async () => {
+    const ids = Object.keys(PUBLIC_API_OPERATIONS);
     const operationIds = [...documented().values()].map((o) => o.operationId);
-    for (const id of ids) expect(operationIds).toContain(id);
-    expect(operationIds.length).toBe(ids.length);
+    expect([...operationIds].sort()).toEqual([...ids].sort());
+    expect(Object.keys(PUBLIC_API_DOCS).sort()).toEqual([...ids].sort());
+    const shared = await import('@aom/shared');
+    expect(shared).not.toHaveProperty('DOC_ONLY_OPERATIONS');
+    expect(shared).not.toHaveProperty('documentedOperations');
+  });
+
+  it('has a table row for every key-authenticated route, with its method and path', () => {
+    const rows = new Set(Object.values(PUBLIC_API_OPERATIONS).map((o) => opKey(o.method, o.path)));
+    for (const r of routes) expect(rows.has(opKey(r.method, r.url)), `${opKey(r.method, r.url)} has no row`).toBe(true);
+  });
+
+  it.each([
+    ['events.list', 'GET', '/events'],
+    ['events.stream', 'GET', '/events/stream'],
+    ['webhooks.list', 'GET', '/webhooks'],
+    ['webhooks.get', 'GET', '/webhooks/{id}'],
+    ['webhooks.deliveries.list', 'GET', '/webhooks/{id}/deliveries'],
+  ])('documents the event and webhook read %s from its table row', (id, method, path) => {
+    expect(PUBLIC_API_OPERATIONS[id]).toMatchObject({ method, path: `/api/v1${path}`, scope: 'events:subscribe' });
+    expect(doc.paths[path]?.[method.toLowerCase()]?.operationId).toBe(id);
   });
 
   it('declares no /api/v1 route outside the public API files', () => {
@@ -152,7 +167,7 @@ describe('OpenAPI description of /api/v1', () => {
     for (const [k, op] of documented()) {
       for (const code of ['400', '401', '403', '404', '422', '429'])
         expect(op.responses[code], `${k} ${code}`).toBeDefined();
-      const row = documentedOperations().find((o) => o.id === op.operationId)!;
+      const row = PUBLIC_API_OPERATIONS[op.operationId]!;
       if (row.rateClass === 'write') {
         expect(op.responses['409'], k).toBeDefined();
         expect(JSON.stringify(op.parameters), k).toContain('IdempotencyKey');

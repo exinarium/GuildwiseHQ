@@ -146,7 +146,8 @@ describe('the /api/v1 write guard', () => {
   });
 
   it('lets reads, other prefixes, allow-listed and pipeline routes through', () => {
-    expect(() => checkApiV1Route({ method: 'GET', url: '/api/v1/cards/x' })).not.toThrow();
+    expect(() => checkApiV1Route({ method: 'GET', url: '/api/v1/cards/:card' })).not.toThrow();
+    expect(() => checkApiV1Route({ method: 'GET', url: '/api/v1/blog/posts' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/cards' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/blog/posts' })).not.toThrow();
     expect(() => checkApiV1Route({ method: 'POST', url: '/api/v1/cards/:card/comments' })).toThrow(
@@ -162,6 +163,14 @@ describe('the /api/v1 write guard', () => {
         config: { publicApiWrite: { opId: 'x' } } as never,
       }),
     ).not.toThrow();
+  });
+
+  it('refuses a key route with no row in PUBLIC_API_OPERATIONS, also a read', () => {
+    expect(() => checkApiV1Route({ method: 'GET', url: '/api/v1/nope' })).toThrow(
+      'GET /api/v1/nope has no row in PUBLIC_API_OPERATIONS',
+    );
+    expect(() => checkApiV1Route({ method: 'HEAD', url: '/api/v1/events' })).not.toThrow();
+    expect(() => checkApiV1Route({ method: 'GET', url: '/api/v1/webhooks/:id/deliveries' })).not.toThrow();
   });
 
   it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('refuses a hand-written %s under /api/v1', (method) => {

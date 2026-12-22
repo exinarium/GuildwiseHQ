@@ -7,7 +7,7 @@ import {
   PublicEventSchema,
   PublicSubjectSchema,
 } from './events.ts';
-import { DOC_ONLY_OPERATIONS, NAMED_RESPONSE_SCHEMAS, PUBLIC_API_DOCS } from './openapi-docs.ts';
+import { NAMED_RESPONSE_SCHEMAS, PUBLIC_API_DOCS } from './openapi-docs.ts';
 import { PUBLIC_API_OPERATIONS, type PublicApiOperation } from './operations.ts';
 import { API_SCOPE_IMPLIES, API_SCOPES, type ApiScope } from './scopes.ts';
 import { PUBLIC_WEBHOOK_MAX_ATTEMPTS } from './webhook-policy.ts';
@@ -111,17 +111,14 @@ const tagOf = (op: PublicApiOperation): string => {
 const impliedBy = (scope: ApiScope): ApiScope[] =>
   API_SCOPES.filter((s) => s !== scope && API_SCOPE_IMPLIES[s].includes(scope));
 
-/** Every operation the document covers, in document order. */
-export const documentedOperations = (): PublicApiOperation[] => [
-  ...Object.values(PUBLIC_API_OPERATIONS),
-  ...Object.values(DOC_ONLY_OPERATIONS),
-];
-
 export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenApiDocument {
   const routeOf = new Map<string, CollectedRoute>();
   for (const r of input.routes) routeOf.set(`${r.method.toUpperCase()} ${braces(r.url)}`, r);
 
-  const ops = documentedOperations();
+  // The table is the only route list: every documented operation is a row, every docs entry names a row.
+  const ops: PublicApiOperation[] = Object.values(PUBLIC_API_OPERATIONS);
+  for (const id of Object.keys(PUBLIC_API_DOCS))
+    if (!PUBLIC_API_OPERATIONS[id]) throw new Error(`documentation entry ${id} has no row in PUBLIC_API_OPERATIONS`);
   const named = new Map<z.ZodType, string>(Object.entries(NAMED_RESPONSE_SCHEMAS).map(([id, s]) => [s, id]));
 
   // Components: DTOs first, so operations reference them instead of repeating them.

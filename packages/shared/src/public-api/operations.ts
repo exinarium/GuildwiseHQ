@@ -225,6 +225,12 @@ export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>>
     rateClass: 'write',
     action: 'webhooks.deliveries.redeliver',
   },
+  // The event feed pages by the public sequence number `after`, not by a keyset cursor (see docs/api/events.md).
+  'events.list': read('events.list', '/api/v1/events', 'events:subscribe'),
+  'events.stream': read('events.stream', '/api/v1/events/stream', 'events:subscribe'),
+  'webhooks.list': read('webhooks.list', '/api/v1/webhooks', 'events:subscribe'),
+  'webhooks.get': read('webhooks.get', '/api/v1/webhooks/{id}', 'events:subscribe'),
+  'webhooks.deliveries.list': read('webhooks.deliveries.list', '/api/v1/webhooks/{id}/deliveries', 'events:subscribe'),
 });
 
 /** The row of an operation id, in the shape `authenticateOrgKey` takes (`operation` is the id); throws on an unknown id. */
