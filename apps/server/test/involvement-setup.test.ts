@@ -146,14 +146,17 @@ describe('chooseFirstInvolvement', () => {
   });
 });
 
-describe('an answer relayed by the Owner\'s computer (desktop app, terminal installer)', () => {
+describe("an answer relayed by the Owner's computer (desktop app, terminal installer)", () => {
   const offer = async () =>
     (await setupOffersFor(w.t.app.ctx.pool, w.workstationId)).orgs.find((o) => o.orgId === org);
 
   it('the offer asks while nobody has chosen, and stops asking after the answer', async () => {
     await freshOrg();
     expect((await offer())?.involvement).toEqual({ level: 'check_ins', ask: true });
-    const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: org, level: 'hands_off' });
+    const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
+      orgId: org,
+      level: 'hands_off',
+    });
     expect(r).toEqual({ applied: true, level: 'hands_off' });
     expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false });
     expect((await stored()).level).toBe('hands_off');
@@ -177,7 +180,10 @@ describe('an answer relayed by the Owner\'s computer (desktop app, terminal inst
   it('an organization that already chose, or has no block, is not asked', async () => {
     await freshOrg('none');
     expect((await offer())?.involvement).toEqual({ level: 'hands_on', ask: false });
-    const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: org, level: 'hands_off' });
+    const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
+      orgId: org,
+      level: 'hands_off',
+    });
     expect(r).toEqual({ applied: false, level: 'hands_on' });
   });
 
@@ -185,12 +191,19 @@ describe('an answer relayed by the Owner\'s computer (desktop app, terminal inst
     await freshOrg();
     const n = await versions();
     expect(
-      (await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: randomUUID(), level: 'hands_off' }))
-        .applied,
+      (
+        await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
+          orgId: randomUUID(),
+          level: 'hands_off',
+        })
+      ).applied,
     ).toBe(false);
     await q(`UPDATE workstations SET simulation_org_id=$2 WHERE id=$1`, [w.workstationId, org]);
     try {
-      const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, { orgId: org, level: 'hands_off' });
+      const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
+        orgId: org,
+        level: 'hands_off',
+      });
       expect(r).toEqual({ applied: false, level: 'check_ins' });
     } finally {
       await q(`UPDATE workstations SET simulation_org_id=NULL WHERE id=$1`, [w.workstationId]);

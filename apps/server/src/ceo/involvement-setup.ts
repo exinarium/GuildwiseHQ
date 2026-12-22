@@ -97,7 +97,9 @@ export async function applyComputerInvolvementChoice(
       {
         level: msg.level,
         ...(msg.kinds ? { kinds: msg.kinds } : {}),
-        ...(msg.goWithRecommendations === undefined ? {} : { goWithRecommendations: msg.goWithRecommendations }),
+        ...(msg.goWithRecommendations === undefined
+          ? {}
+          : { goWithRecommendations: msg.goWithRecommendations }),
       },
       { kind: 'computer', computerName: String(ws.name ?? 'a computer') },
     );

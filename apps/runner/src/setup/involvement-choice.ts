@@ -120,8 +120,7 @@ export function recordInvolvementResult(
       };
       const orgId = rec?.success ? rec.data.orgId : undefined;
       if (orgId && Array.isArray(cur.orgs)) {
-        for (const o of cur.orgs)
-          if (o.orgId === orgId) o.involvement = { level: result.level, ask: false };
+        for (const o of cur.orgs) if (o.orgId === orgId) o.involvement = { level: result.level, ask: false };
         writeFileAtomic(file, `${JSON.stringify(cur, null, 2)}\n`, 0o600);
       }
     }

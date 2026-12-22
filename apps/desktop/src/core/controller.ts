@@ -13,6 +13,14 @@ import { OFFICE_TEXT } from '@aom/shared';
 import type { Command, Elevated, OsKind } from './elevate.ts';
 import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
+import {
+  type AppInvolvement,
+  INVOLVEMENT_UNKNOWN,
+  type InvolvementStepView,
+  involvementFailure,
+  involvementViewOf,
+  withInvolvement,
+} from './involvement-step.ts';
 import { hostOf, type LinkView, linkFailure, type PendingLink } from './link-pairing.ts';
 import { codeRoute, normalizePairInput, type PairOutcome } from './pairing.ts';
 import {
@@ -59,6 +67,8 @@ export interface ControllerState {
   passkey: PasskeyView;
   /** A6: the safety line: unknown (older runner), waiting for pairing, choose, saving, failed or done. */
   safety: SafetyStepView;
+  /** The involvement question: an app-only line after the safety choice (unknown on an older runner or server). */
+  involvement: InvolvementStepView;
   /** Windows setup in the app (fr-04, fr-05, fr-09, fr-10): null on Linux and macOS and when it is not running. */
   windows: WinSetupView | null;
   /** Office work only is installing from the Windows problem screens (the waiting line instead of the prompt note). */
@@ -91,6 +101,14 @@ export interface ControllerDeps {
     safetyChoose?(
       preset: SafetyPreset,
     ): Promise<{ ok: true } | { ok: false; reason?: string; detail?: string }>;
+    /** The involvement question (older runners: absent or 404). */
+    involvement?(): Promise<AppInvolvement>;
+    involvementChoose?(answer: {
+      orgId: string;
+      level: string;
+      kinds?: Record<string, string>;
+      goWithRecommendations?: boolean;
+    }): Promise<{ ok: true } | { ok: false; reason?: string; detail?: string }>;
   } | null;
   /**
    * Fetches the app-mode installer and returns the elevated command that runs it, with the name of the progress file it
@@ -161,6 +179,7 @@ export class Controller {
       link: null,
       passkey: PASSKEY_EMPTY,
       safety: SAFETY_UNKNOWN,
+      involvement: INVOLVEMENT_UNKNOWN,
       windows: null,
     };
   }
@@ -184,7 +203,11 @@ export class Controller {
       next.status?.organizations[0]?.name,
     );
     if (next.install) next.view = installView(next.view, next.install);
-    else next.view = withSafety(withPasskey(next.view, next.passkey), next.safety);
+    else
+      next.view = withInvolvement(
+        withSafety(withPasskey(next.view, next.passkey), next.safety),
+        next.involvement,
+      );
     this.state = next;
     for (const fn of this.listeners) fn(next);
   }
@@ -200,7 +223,14 @@ export class Controller {
     if (!api || service.state !== 'running') return this.set({ service, phase: 'ready' });
     try {
       const [status, checks] = await Promise.all([api.status(), api.checks()]);
-      this.set({ service, status, checks, phase: 'ready', ...(await this.readSafety(api)) });
+      this.set({
+        service,
+        status,
+        checks,
+        phase: 'ready',
+        ...(await this.readSafety(api)),
+        ...(await this.readInvolvement(api)),
+      });
       return await this.pairByLink();
     } catch (e) {
       // a stale link (the runner's own link was replaced, for example by a reinstall): make a new one and read again
@@ -230,6 +260,51 @@ export class Controller {
     } catch {
       return { safety: SAFETY_UNKNOWN };
     }
+  }
+
+  /** What the runner says about the involvement question. A save in flight keeps its line; an older runner stays unknown. */
+  private async readInvolvement(
+    api: NonNullable<ReturnType<ControllerDeps['api']>>,
+  ): Promise<Partial<ControllerState>> {
+    if (!api.involvement || this.state.involvement.state === 'saving') return {};
+    try {
+      const s = await api.involvement();
+      const cur = this.state.involvement;
+      // a failed save stays on screen with its reason while the question is still open
+      if (cur.state === 'failed' && s.state === 'ask') return {};
+      return { involvement: involvementViewOf(s, cur.state === 'dismissed' ? cur.orgId : null) };
+    } catch {
+      return { involvement: INVOLVEMENT_UNKNOWN };
+    }
+  }
+
+  /** The first involvement answer: sent as clicked. "Not now" never reaches here and stores nothing. */
+  async chooseInvolvement(answer: {
+    level: string;
+    kinds?: Record<string, string>;
+    goWithRecommendations?: boolean;
+  }): Promise<void> {
+    const api = this.d.api();
+    const cur = this.state.involvement;
+    if (!api?.involvementChoose || (cur.state !== 'choose' && cur.state !== 'failed')) return;
+    const { orgId, orgName, level } = cur;
+    this.set({ involvement: { state: 'saving', orgId, orgName, level } });
+    const r = await api.involvementChoose({ ...answer, orgId }).catch(() => ({ ok: false as const }));
+    if (!r.ok) {
+      const detail = involvementFailure(
+        'reason' in r ? r.reason : undefined,
+        'detail' in r ? r.detail : undefined,
+      );
+      return this.set({ involvement: { state: 'failed', orgId, orgName, level, detail } });
+    }
+    void this.refresh();
+  }
+
+  /** "Not now": hides the question in this window and sends nothing; the organization stays on Check-ins. */
+  dismissInvolvement(): void {
+    const cur = this.state.involvement;
+    if (cur.state === 'choose' || cur.state === 'failed')
+      this.set({ involvement: { state: 'dismissed', orgId: cur.orgId } });
   }
 
   /** A6: the one click. Only the preset the person clicked is sent; there is no default. */

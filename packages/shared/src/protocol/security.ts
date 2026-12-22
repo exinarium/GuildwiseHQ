@@ -162,10 +162,7 @@ export const SetupOffersWireSchema = z.object({
         devopsAgentId: z.uuid().optional(),
         devopsAgentName: PlainNameSchema.optional(),
         /** The involvement question: the stored level, and whether nobody has answered it yet (Owner only). */
-        involvement: z
-          .object({ level: InvolvementLevel, ask: z.boolean() })
-          .optional()
-          .catch(undefined),
+        involvement: z.object({ level: InvolvementLevel, ask: z.boolean() }).optional().catch(undefined),
       }),
     )
     .max(500),

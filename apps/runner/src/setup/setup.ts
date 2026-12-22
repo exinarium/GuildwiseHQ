@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { INVOLVEMENT_WORDS } from '@aom/shared';
 import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
@@ -12,6 +13,7 @@ import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
 import { applyChoices, initialChoices, presetChoices, replacedGrants } from './choices.ts';
+import { saveInvolvementAnswer } from './involvement-choice.ts';
 import { readAllOffers } from './offers.ts';
 import {
   DESKTOP_SOCKET_RE,
@@ -23,8 +25,6 @@ import {
 import { policyPath, readPolicy, writePolicy } from './policy-file.ts';
 import type { Prompter } from './prompt.ts';
 import { runScreen } from './screen.ts';
-import { INVOLVEMENT_WORDS } from '@aom/shared';
-import { saveInvolvementAnswer } from './involvement-choice.ts';
 import { askInvolvementLevel, askSafetyLevel, askTrustProfile, codeFoldersOf } from './trust.ts';
 import { clonesDir, ensureClonesDir, gitVersionAtLeast, MIN_FETCH_GIT } from './workspace.ts';
 

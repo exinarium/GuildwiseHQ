@@ -63,6 +63,7 @@ import {
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
+  INVOLVEMENT_CHOICE_FEATURE,
   type InstallableRuntime,
   type IntegrationKindId,
   type IpcRpcResponse,
@@ -135,7 +136,6 @@ import {
   type RunnerUpdateCheckResult,
   type RunnerUpdateState,
   type RuntimeInfo,
-  INVOLVEMENT_CHOICE_FEATURE,
   SAFETY_STATE_FEATURE,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
@@ -416,7 +416,6 @@ import {
 } from './policy/maintenance-log.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
-import { readInvolvementChoice, recordInvolvementResult } from './setup/involvement-choice.ts';
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
 import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-profile.ts';
@@ -458,6 +457,7 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readInvolvementChoice, recordInvolvementResult } from './setup/involvement-choice.ts';
 import { readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
@@ -5864,7 +5864,9 @@ export class Runner {
       orgId: rec.orgId,
       level: rec.level,
       ...(rec.kinds ? { kinds: rec.kinds } : {}),
-      ...(rec.goWithRecommendations === undefined ? {} : { goWithRecommendations: rec.goWithRecommendations }),
+      ...(rec.goWithRecommendations === undefined
+        ? {}
+        : { goWithRecommendations: rec.goWithRecommendations }),
     });
   }
 

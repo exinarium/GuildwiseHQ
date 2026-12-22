@@ -125,8 +125,8 @@ import {
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import { type ConnectTarget, runTerminalLogin } from './setup/connect-terminal.ts';
-import { writeOffers } from './setup/offers.ts';
 import { involvementService } from './setup/involvement-service.ts';
+import { writeOffers } from './setup/offers.ts';
 import { safetyService } from './setup/safety-service.ts';
 import { pairingDirsOf } from './setup/setup.ts';
 import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';

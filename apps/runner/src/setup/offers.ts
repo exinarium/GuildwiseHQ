@@ -23,10 +23,7 @@ export const SetupOfferSchema = z.object({
   devopsAgentId: z.uuid().optional(),
   devopsAgentName: PlainNameSchema.optional(),
   /** The involvement question: the stored level, and whether the Owner has not answered it yet. */
-  involvement: z
-    .object({ level: InvolvementLevel, ask: z.boolean() })
-    .optional()
-    .catch(undefined),
+  involvement: z.object({ level: InvolvementLevel, ask: z.boolean() }).optional().catch(undefined),
 });
 export type SetupOffer = z.infer<typeof SetupOfferSchema>;
 

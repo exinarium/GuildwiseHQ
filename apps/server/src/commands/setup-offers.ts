@@ -1,4 +1,9 @@
-import { type InvolvementLevel, involvementOf, type SetupOffersWire, SetupOffersWireSchema } from '@aom/shared';
+import {
+  type InvolvementLevel,
+  involvementOf,
+  type SetupOffersWire,
+  SetupOffersWireSchema,
+} from '@aom/shared';
 import { loadCeo } from '../ceo/state.ts';
 import { type Queryable, rows } from '../db/sql.ts';
 

@@ -539,6 +539,20 @@ function wireIpc(): void {
   ipcMain.handle('safety', (_e, preset: unknown) =>
     preset === 'balanced' || preset === 'strict' ? controller.chooseSafety(preset) : undefined,
   );
+  // The involvement question: only a level the window names; "Not now" sends nothing
+  ipcMain.handle('involvement', (_e, answer: unknown) => {
+    if (answer === 'dismiss') return controller.dismissInvolvement();
+    const a = answer as { level?: unknown; kinds?: unknown; goWithRecommendations?: unknown } | null;
+    if (!a || (a.level !== 'hands_off' && a.level !== 'check_ins' && a.level !== 'hands_on'))
+      return undefined;
+    return controller.chooseInvolvement({
+      level: a.level,
+      ...(a.kinds && typeof a.kinds === 'object' ? { kinds: a.kinds as Record<string, string> } : {}),
+      ...(typeof a.goWithRecommendations === 'boolean'
+        ? { goWithRecommendations: a.goWithRecommendations }
+        : {}),
+    });
+  });
   ipcMain.handle('refresh', () => controller.refresh());
   ipcMain.handle('update', (_e, a: unknown) =>
     a === 'restart' ? applyUpdate() : a === 'check' ? checkUpdate() : updateView,

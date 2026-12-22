@@ -95,13 +95,18 @@ describe('setup --guided', () => {
     const m = asking();
     const { p, asked } = answering('1', typed);
     const lines: string[] = [];
-    const r = await runSetup({ ...m.deps(p), out: (l) => lines.push(l) }, parseSetupOptions({ guided: true }, {}));
+    const r = await runSetup(
+      { ...m.deps(p), out: (l) => lines.push(l) },
+      parseSetupOptions({ guided: true }, {}),
+    );
     expect(r.exitCode).toBe(0);
     expect(asked).toEqual(['text:Type 1 or 2:', 'text:Type 1, 2 or 3 (Enter: Check-ins):']);
     const rec = JSON.parse(readFileSync(m.recordFile, 'utf8'));
     expect(rec).toMatchObject({ orgId: ORG_A, level, version: 1 });
     expect(checkSeal(m.policyDir, rec).check).toBe('ok');
-    expect(lines.join('\n')).toContain(`Involvement: ${INVOLVEMENT_WORDS.levels[level as 'hands_off'].title} for Acme`);
+    expect(lines.join('\n')).toContain(
+      `Involvement: ${INVOLVEMENT_WORDS.levels[level as 'hands_off'].title} for Acme`,
+    );
   });
 
   it('asks nothing and writes nothing without a keyboard or with --yes', async () => {
@@ -109,7 +114,10 @@ describe('setup --guided', () => {
       const m = asking();
       const { p, asked } = answering();
       const prompter = opts.yes || !opts.guided ? p : null;
-      const r = await runSetup(m.deps(opts.guided && !opts.yes ? null : prompter), parseSetupOptions(opts, {}));
+      const r = await runSetup(
+        m.deps(opts.guided && !opts.yes ? null : prompter),
+        parseSetupOptions(opts, {}),
+      );
       expect(r.exitCode).toBe(0);
       expect(asked.filter((a) => /Enter: Check-ins/.test(a))).toEqual([]);
       expect(existsSync(m.recordFile)).toBe(false);
@@ -153,7 +161,9 @@ describe('the sealed record', () => {
   it('is never written from an agent session', () => {
     const m = asking();
     process.env.AOM_SHIFT_ID = 'x';
-    expect(() => writeInvolvementChoice(m.dataRoot, m.policyDir, { orgId: ORG_A, level: 'hands_off' })).toThrow();
+    expect(() =>
+      writeInvolvementChoice(m.dataRoot, m.policyDir, { orgId: ORG_A, level: 'hands_off' }),
+    ).toThrow();
     expect(existsSync(m.recordFile)).toBe(false);
   });
 
@@ -174,7 +184,12 @@ describe('the offers from the server', () => {
     const wire = SetupOffersWireSchema.parse({
       orgs: [
         { orgId: ORG_A, orgName: 'Acme', role: 'Owner', involvement: { level: 'hands_off', ask: true } },
-        { orgId: '22222222-2222-4222-8222-222222222222', orgName: 'Beta', role: 'Owner', involvement: { level: 'x' } },
+        {
+          orgId: '22222222-2222-4222-8222-222222222222',
+          orgName: 'Beta',
+          role: 'Owner',
+          involvement: { level: 'x' },
+        },
       ],
       repos: [],
     });
@@ -197,7 +212,12 @@ describe('the app API service', () => {
         nudged++;
       },
     });
-    expect(s.involvement()).toMatchObject({ state: 'ask', orgId: ORG_A, orgName: 'Acme', level: 'check_ins' });
+    expect(s.involvement()).toMatchObject({
+      state: 'ask',
+      orgId: ORG_A,
+      orgName: 'Acme',
+      level: 'check_ins',
+    });
     const r = s.involvementChoose({ orgId: ORG_A, level: 'hands_off' });
     expect(r.status).toBe(202);
     expect(nudged).toBe(1);
