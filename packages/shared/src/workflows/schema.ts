@@ -36,6 +36,8 @@ export const OutcomeDataKindSchema = z.enum([
    * builder also passes `buildEvidence`, which the server requires (`cards/lean-v6.ts`).
    */
   'buildHandoff',
+  /** Design review by another architect (code v9): `{reasons[], criteria[], note?}` (cards/design-approval.ts). */
+  'designReview',
 ]);
 export type OutcomeDataKind = z.infer<typeof OutcomeDataKindSchema>;
 

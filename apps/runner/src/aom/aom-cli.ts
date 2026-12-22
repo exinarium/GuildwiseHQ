@@ -7,6 +7,9 @@ import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   type BaTaskShift,
+  cleanReasons,
+  type DesignApprovalReviewData,
+  DesignApprovalReviewSchema,
   type DesignAssumption,
   DesignAssumptionSchema,
   type DesignSizeData,
@@ -567,6 +570,32 @@ function checklistData(ctx: AomContext, p: Parsed): Record<string, unknown> {
         .join('; ')}`,
     );
   return { checklist: parsed.data };
+}
+
+/**
+ * `--checklist-file <json>` of `aom design-review`: one entry per acceptance criterion with its verdict
+ * (`[{ "criterion": "...", "verdict": "addressed|missing|unclear", "note": "..." }]`). Empty when absent.
+ */
+function designCriteria(ctx: AomContext, p: Parsed): DesignApprovalReviewData['criteria'] {
+  const file = one(p, 'checklist-file');
+  if (file === undefined) return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(ctx.readFile(file));
+  } catch (e) {
+    throw new UsageError(
+      `cannot read --checklist-file ${file} as JSON (${(e as NodeJS.ErrnoException).code ?? 'invalid JSON'}): [{"criterion":"...","verdict":"addressed|missing|unclear","note":"..."}]`,
+    );
+  }
+  const parsed = DesignApprovalReviewSchema.shape.criteria.safeParse(json);
+  if (!parsed.success)
+    throw new UsageError(
+      `--checklist-file is not a criteria list: ${parsed.error.issues
+        .slice(0, 3)
+        .map((i) => `${i.path.join('.') || 'criteria'}: ${i.message}`)
+        .join('; ')}`,
+    );
+  return parsed.data;
 }
 
 /** `--risk low|medium|high --risk-file <md> [--qa-focus "<text>"]` of `aom review`: nothing when `--risk` is absent. */
@@ -2133,6 +2162,26 @@ const VERBS: Record<string, Verb> = {
     }
     throw new UsageError('usage: aom review approve|changes ...');
   },
+  /** Architect, design review stage: approve another architect's design, or send it back with at least one reason. */
+  'design-review': async (ctx, p) => {
+    const sub = p.positionals[0];
+    const usage =
+      'usage: aom design-review approve --note "<why it meets the card>" [--checklist-file <criteria.json>] | aom design-review send-back --reason "<gap>" [--reason "<gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]';
+    const note = textFlag(ctx, p, 'note', false)?.trim();
+    const criteria = designCriteria(ctx, p);
+    if (sub === 'approve') {
+      if (!note) throw new UsageError(usage);
+      return report(ctx, outcome('approve', note, { criteria, note }));
+    }
+    if (sub === 'send-back') {
+      const reasons = cleanReasons(many(p, 'reason'));
+      if (reasons.length === 0)
+        throw new UsageError('a send-back needs at least one reason: --reason "<what is missing or wrong>"');
+      const text = note ?? reasons.join('; ');
+      return report(ctx, outcome('send_back', text, { reasons, criteria, ...(note ? { note } : {}) }));
+    }
+    throw new UsageError(usage);
+  },
   test: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'pass') {
@@ -3318,6 +3367,7 @@ export const USAGE = `usage: aom <verb> [options]
   digest --file <json> [--note "<text>"] | --none   curator: post the digest (empty when nothing qualifies)
   review approve --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--qa-focus "<what a person should test>"] --note "<text>"
   review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--criteria-missed "<c>"]... --note "<text>"
+  design-review approve --note "<why>" [--checklist-file <criteria.json>] | design-review send-back --reason "<gap>" [--reason "<gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]   architect: review another architect's design (change nothing)
   test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]   tester: report one suite run (a pass after a failure counts as flaky)
   env info | logs <service> | restart | suites [propose ...]   tester: the running environment (use \`aom-env --timeout <min> -- <cmd>\` to reach it) and the project's suites
   e2e-change --path <spec> [--path <spec>]... --change "<what to change>"   planner/architect/reviewers: record a change to an existing E2E spec; the tester makes it in the Test stage

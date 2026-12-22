@@ -6,6 +6,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { designHoldsKeptForAda } from './design-hold.ts';
 import { type Detected, detectAll } from './detectors.ts';
 import { queueCeoReviews } from './pass.ts';
 import { sameJson } from './same-json.ts';
@@ -181,10 +182,17 @@ async function releaseExpired(ctx: Ctx, now: Date): Promise<number> {
     [now],
   );
   if (due.length === 0) return 0;
+  // A design approval held for Ada at hands-off stays hers past the deadline: it never reaches the owner that way.
+  const kept = await designHoldsKeptForAda(
+    ctx.pool,
+    due.map((d) => d.id),
+  );
+  const release = due.filter((d) => !kept.has(d.id));
+  if (release.length === 0) return 0;
   return withAppendTx(ctx.pool, async (tx) => {
     const events = await releaseHeldEvents(
       tx,
-      due.map((d) => d.id),
+      release.map((d) => d.id),
       'the CEO had not looked at this within the time limit',
     );
     await ctx.store.append(events, { tx });

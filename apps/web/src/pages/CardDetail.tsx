@@ -47,7 +47,7 @@ import { CardPhase } from '../components/CardPhase.tsx';
 import { MentionBox } from '../components/cards/MentionBox.tsx';
 import { MoveToSheet } from '../components/cards/MoveToSheet.tsx';
 import { DependenciesPanel } from '../components/DependenciesPanel.tsx';
-import { CardDesignGateSwitch } from '../components/DesignGatePanel.tsx';
+import { CardDesignGateSwitch, DesignApprovalHistory } from '../components/DesignGatePanel.tsx';
 import { DiffView } from '../components/DiffView.tsx';
 import { DelegationStep } from '../components/delegation/DelegationSteps.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
@@ -585,7 +585,13 @@ export function CardDetailView({
               <ReviewRiskPanel risk={card.reviewRisk} />
               <E2eChangesPanel entries={card.e2eChanges} />
               {data.qa && <QaPanel cardId={card.id} qa={data.qa} />}
-              {data.approval && <ApprovalPanel cardId={card.id} approval={data.approval} />}
+              {data.approval && (
+                <ApprovalPanel
+                  cardId={card.id}
+                  approval={data.approval}
+                  designApproval={card.designApproval}
+                />
+              )}
             </Sec>
             <Sec t="shifts">
               {currentShift && currentShift.status !== 'ended' && (
@@ -617,6 +623,11 @@ export function CardDetailView({
             <Sec t="brief">
               {data.publication && <PublicationPanel publication={data.publication} />}
               <InvestigationPanel card={card} />
+              {card.designApproval && !data.approval?.design && (
+                <Panel title="Design approval" data-testid="card-design-approval">
+                  <DesignApprovalHistory approval={card.designApproval} />
+                </Panel>
+              )}
               {data.designGate && (data.designGate.canChange || data.designGate.on) && (
                 <CardDesignGateSwitch cardId={card.id} gate={data.designGate} />
               )}
