@@ -318,3 +318,30 @@ describe('design review prompt commands', () => {
     expect(commandForOutcome(o('approve'))).toMatch(/^aom review approve /);
   });
 });
+
+describe('design approval DTO', () => {
+  it('is null without a design approval, and shows the decider and the last send-back', async () => {
+    const { designApprovalDto } = await import('../src/index.ts');
+    expect(designApprovalDto(null)).toBeNull();
+    const d = designApprovalDto({
+      ...doc({ state: 'approved', sendBacks: 1 }),
+      decidedBy: { role: 'architect', agentId: 'r1', name: 'Grace', at: '2026-12-22T00:00:00.000Z' },
+      lastSendBack: {
+        role: 'architect',
+        agentId: 'r1',
+        name: 'Grace',
+        reasons: ['Gap', ' '],
+        criteriaMissed: [],
+        at: '2026-12-21T00:00:00.000Z',
+      },
+    });
+    expect(d).toEqual({
+      route: 'architect',
+      state: 'approved',
+      sendBacks: 1,
+      limit: 2,
+      decidedBy: { role: 'architect', name: 'Grace', at: '2026-12-22T00:00:00.000Z', note: null },
+      lastSendBack: { role: 'architect', name: 'Grace', reasons: ['Gap'], at: '2026-12-21T00:00:00.000Z' },
+    });
+  });
+});

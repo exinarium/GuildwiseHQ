@@ -202,6 +202,50 @@ export function designReviewBrief(input: {
   };
 }
 
+/** The design approval as the card detail and the approval panel show it: who decided, and the last send-back. */
+export const DesignApprovalDtoSchema = z.object({
+  route: DesignApprovalRoute,
+  state: DesignApprovalState,
+  sendBacks: z.number().int(),
+  limit: z.number().int(),
+  decidedBy: z
+    .object({ role: DesignDeciderRole, name: z.string(), at: z.string(), note: z.string().nullable() })
+    .nullable(),
+  lastSendBack: z
+    .object({
+      role: z.enum(['architect', 'ada']),
+      name: z.string(),
+      reasons: z.array(z.string()),
+      at: z.string(),
+    })
+    .nullable(),
+});
+export type DesignApprovalDto = z.infer<typeof DesignApprovalDtoSchema>;
+
+/** `cards.design_approval` as its DTO; null when the card never had a design approval by an architect or Ada. */
+export function designApprovalDto(raw: unknown): DesignApprovalDto | null {
+  const doc = DesignApprovalDocSchema.safeParse(raw);
+  if (!doc.success) return null;
+  const d = doc.data;
+  return {
+    route: d.route,
+    state: d.state,
+    sendBacks: d.sendBacks,
+    limit: DESIGN_SEND_BACK_LIMIT,
+    decidedBy: d.decidedBy
+      ? { role: d.decidedBy.role, name: d.decidedBy.name, at: d.decidedBy.at, note: d.decidedBy.note ?? null }
+      : null,
+    lastSendBack: d.lastSendBack
+      ? {
+          role: d.lastSendBack.role,
+          name: d.lastSendBack.name,
+          reasons: cleanReasons(d.lastSendBack.reasons),
+          at: d.lastSendBack.at,
+        }
+      : null,
+  };
+}
+
 /** The send-back as review comments for the designer's next brief. */
 export function designSendBackComments(sb: DesignSendBack): { reviewer: string; comments: string } {
   const reviewer = sb.role === 'ada' ? 'Ada (design approval)' : `${sb.name} (design review)`;
