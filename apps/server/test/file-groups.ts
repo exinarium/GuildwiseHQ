@@ -37,7 +37,8 @@ export function groupFiles(
   const out: FileGroups = { shared: [], isolated: [], sequential: [] };
   for (const f of files) {
     if (f.path in sequentialList) out.sequential.push(f.path);
-    else if (opts.isolateAll || f.path in isolatedList || PATCHES_SHARED_STATE.test(f.source)) out.isolated.push(f.path);
+    else if (opts.isolateAll || f.path in isolatedList || PATCHES_SHARED_STATE.test(f.source))
+      out.isolated.push(f.path);
     else out.shared.push(f.path);
   }
   return out;

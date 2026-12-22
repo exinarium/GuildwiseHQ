@@ -52,7 +52,8 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
 }
 
 const baseUrl = process.env.AOM_TEST_BASE_DB_URL;
-if (!baseUrl) throw new Error('AOM_TEST_BASE_DB_URL is not set: run the server tests through vitest.config.ts');
+if (!baseUrl)
+  throw new Error('AOM_TEST_BASE_DB_URL is not set: run the server tests through vitest.config.ts');
 const poolId = process.env.VITEST_POOL_ID ?? '1';
 const g = globalThis as unknown as Record<symbol, Memo | undefined>;
 const memo = g[MEMO];

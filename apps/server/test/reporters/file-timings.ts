@@ -49,7 +49,13 @@ export function fileTiming(m: TestModule): FileTiming {
     else if (state === 'failed') failed++;
     else if (state === 'skipped') skipped++;
   }
-  const parts = [d.prepareDuration, d.environmentSetupDuration, d.collectDuration, d.setupDuration, d.duration];
+  const parts = [
+    d.prepareDuration,
+    d.environmentSetupDuration,
+    d.collectDuration,
+    d.setupDuration,
+    d.duration,
+  ];
   return {
     file: m.relativeModuleId,
     project: m.project.name,
@@ -67,7 +73,10 @@ export function fileTiming(m: TestModule): FileTiming {
   };
 }
 
-export function summarize(files: FileTiming[], o: { wallMs: number; workers: number | string; done: boolean }) {
+export function summarize(
+  files: FileTiming[],
+  o: { wallMs: number; workers: number | string; done: boolean },
+) {
   const count = (pick: (f: FileTiming) => boolean) => files.filter(pick).length;
   const sum = (pick: (f: FileTiming) => number) => files.reduce((a, f) => a + pick(f), 0);
   return {
