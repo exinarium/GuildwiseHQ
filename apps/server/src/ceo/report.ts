@@ -26,6 +26,7 @@ import { backlogNoticeLines, unreportedSuggestions } from './backlog-report.ts';
 import { ensureCeoThread } from './chat.ts';
 import { buildFloorDigest } from './digest.ts';
 import { listOpenRepeats } from './jobs.ts';
+import { operatorBatchThread, unansweredKeyMessages } from './key-chat.ts';
 import { listOrderTurns } from './order-turns.ts';
 import { reportingOf } from './prefs.ts';
 import { detectRepeats } from './signals.ts';
@@ -274,6 +275,35 @@ async function sendReportMail(
   });
 }
 
+/** The `done` summary of an operator batch is Ada's reply in the key's chat (API-1 D6). Other batches post nothing. */
+async function postKeyReply(ctx: Ctx, tx: Tx, batch: Row, agentId: string, summary: string): Promise<void> {
+  const b = await operatorBatchThread(tx, batch.id);
+  if (!b) return;
+  const asked = await unansweredKeyMessages(tx, b.threadId);
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.thread(b.threadId),
+        event: {
+          type: 'ThreadMessagePosted',
+          payload: {
+            threadId: b.threadId,
+            messageId: randomUUID(),
+            authorKind: 'agent',
+            authorAgentId: agentId,
+            kind: 'chat',
+            body: summary,
+            data: { batchId: batch.id, replyTo: asked.map((m) => m.id) },
+          },
+        },
+        actor: agentActor(agentId),
+        scope: orgScope(batch.org_id as string),
+      },
+    ],
+    { tx },
+  );
+}
+
 /** Terminal and non-terminal reports of a `ceo` shift (`aom ceo done|report`, `aom comment`). */
 export async function applyCeoReport(
   ctx: Ctx,
@@ -319,6 +349,7 @@ export async function applyCeoReport(
     const data = CeoDoneDataSchema.safeParse(report.data);
     if (!data.success) return { accepted: false, error: `invalid data: ${data.error.message}` };
     await exec(tx, 'UPDATE ceo_batches SET summary=$2 WHERE id=$1', [batch.id, data.data.summary]);
+    await postKeyReply(ctx, tx, batch, shift.agent_id as string, data.data.summary);
   }
   await exec(tx, `UPDATE ceo_batches SET status='done', updated_at=$2 WHERE id=$1`, [batch.id, now]);
   await exec(tx, `UPDATE ceo_wakes SET status='done', done_at=$2 WHERE batch_id=$1`, [batch.id, now]);

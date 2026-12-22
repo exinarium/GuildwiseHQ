@@ -82,6 +82,10 @@ export interface CallOrigin {
   /** An order turn: the Owner-authorized standing order it enforces, its pinned wording and what it covers. */
   order?: { entryId: string; versionHash: string; covers: string[] } | undefined;
   untrusted: boolean;
+  /** A wake batch holding a message from an organization API key (`ceo_wakes.reason = 'operator_message'`). */
+  fromKey?: boolean | undefined;
+  /** That batch only holds `intent: chat` messages: Ada answers and changes nothing. */
+  keyChatOnly?: boolean | undefined;
   /** An owner-pressed Accept: the policy was the owner's own decision. */
   acceptedFrom?: string | undefined;
 }
@@ -527,7 +531,9 @@ export async function runAction(
       },
       confidence: rpc.confidence,
       // An order the wake's scope pre-filter already bounds is not "triggered by outside text".
-      untrustedOrigin: origin.untrusted && !prepared.trustedByScope,
+      // A message from an API key never counts as bounded: it stays outside text whatever an order says.
+      untrustedOrigin: origin.untrusted && !(prepared.trustedByScope && !origin.fromKey),
+      keyOrigin: origin.fromKey === true,
       reservedKey: prepared.reservedKey ?? null,
       evidenceMissing: !!prepared.needsEvidence && evidence === 0,
       deskMode: mode,

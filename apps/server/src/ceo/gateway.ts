@@ -30,6 +30,7 @@ import {
   runAction,
 } from './engine.ts';
 import { jobOp } from './jobs.ts';
+import { keyBatchChatOnly, OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { addMemory, searchMemories } from './memory.ts';
 import { notifyOwner } from './notify.ts';
 import { orderTurnTerminal } from './order-turns.ts';
@@ -156,13 +157,22 @@ export async function ceoCallContext(
   } else {
     const batch = await one(ctx.pool, 'SELECT id FROM ceo_batches WHERE shift_id=$1', [shift.id]);
     const u = batch
-      ? await one<{ u: boolean | null }>(
+      ? await one<{ u: boolean | null; k: boolean | null }>(
           ctx.pool,
-          'SELECT bool_or(untrusted) AS u FROM ceo_wakes WHERE batch_id=$1',
+          `SELECT bool_or(untrusted) AS u, bool_or(reason = '${OPERATOR_MESSAGE_REASON}') AS k FROM ceo_wakes WHERE batch_id=$1`,
           [batch.id],
         )
       : undefined;
-    origin = { kind: 'wake', scopeId: batch?.id ?? shift.id, batchId: batch?.id, untrusted: u?.u === true };
+    const fromKey = u?.k === true;
+    origin = {
+      kind: 'wake',
+      scopeId: batch?.id ?? shift.id,
+      batchId: batch?.id,
+      untrusted: u?.u === true || fromKey,
+      ...(fromKey
+        ? { fromKey: true, keyChatOnly: await keyBatchChatOnly(ctx.pool, batch?.id as string) }
+        : {}),
+    };
   }
   const kind = origin.kind as 'owner' | 'order' | 'wake';
   const owner = await ownerPrincipal(ctx, orgId);
@@ -186,6 +196,18 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
   const call = await ceoCallContext(ctx, shift, { writes: WRITE_OPS.has(rpc.op) });
   if (typeof call === 'string') return [false, undefined, call];
   const { agent, orgId, origin, turn, kind, owner, env } = call;
+  if (origin.keyChatOnly && WRITE_OPS.has(rpc.op))
+    return [
+      false,
+      undefined,
+      'this is a chat message from an API key: answer it. To have you act, the key sends it with intent act',
+    ];
+  if (origin.fromKey && rpc.op === 'order' && rpc.sub === 'invoke')
+    return [
+      false,
+      undefined,
+      'a message from an API key cannot start an order turn: recommend it to the owner',
+    ];
 
   try {
     switch (rpc.op) {

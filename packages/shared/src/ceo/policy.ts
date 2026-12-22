@@ -400,6 +400,11 @@ export interface PolicyInput {
   untrustedOrigin?: boolean;
   /** The reserved key the subject belongs to (if any). */
   reservedKey?: OwnerReservedKey | null;
+  /**
+   * The action comes from a message of an organization API key: a reserved key is always a recommendation (a
+   * delegation to Ada or an order's `covers` is never a delegation to a key).
+   */
+  keyOrigin?: boolean;
   /** The class demands cited evidence (desk answers) and the gateway found none that exists. */
   evidenceMissing?: boolean;
   /** Desk mode for the item the action is about (answers, triage). */
@@ -502,7 +507,10 @@ function evaluateBase(policy: CeoPolicy, cls: string, input: PolicyInput): Polic
     input.origin?.kind === 'order' &&
     !!input.reservedKey &&
     !!input.origin.covers?.includes(input.reservedKey);
-  if (input.reservedKey && !coveredByOrder && !policy.delegated.includes(input.reservedKey))
+  if (
+    input.reservedKey &&
+    (input.keyOrigin || (!coveredByOrder && !policy.delegated.includes(input.reservedKey)))
+  )
     return {
       verdict: 'recommend',
       reason: `owner-reserved: ${OWNER_RESERVED_LABEL[input.reservedKey]}`,

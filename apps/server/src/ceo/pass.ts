@@ -22,6 +22,7 @@ import { buildCeoBrief } from './brief.ts';
 import { carrierProject } from './carrier.ts';
 import { buildFloorDigest } from './digest.ts';
 import { ceoGate } from './gate.ts';
+import { OPERATOR_MESSAGE_REASON } from './key-chat.ts';
 import { closeEpisodeNotice, closeSupersededNotices } from './notice-supersede.ts';
 import { notifyOwner } from './notify.ts';
 import { checkOrgBudget } from './orgbudget.ts';
@@ -280,6 +281,48 @@ async function endStale(ctx: Ctx, now: Date): Promise<void> {
     });
 }
 
+const isDue = (w: Row, window: number, now: Date) =>
+  w.urgency !== 'normal' || now.getTime() - new Date(w.created_at).getTime() >= window;
+
+/**
+ * The wakes one shift takes. A message from an API key is worked in its own batch, one key per batch, so Ada's `done`
+ * summary (her reply to the key) covers only that key's messages; a review never takes them. Key batches start only
+ * while the organization's key batches of the last hour stay below half of `maxWakesPerHour` (at least one). Otherwise
+ * the due group with the oldest wake goes first.
+ */
+export async function chooseWakeGroup(
+  ctx: Ctx,
+  orgId: string,
+  pending: Row[],
+  maxWakesPerHour: number,
+  window: number,
+  now: Date,
+): Promise<Row[] | null> {
+  const others = pending.filter((w) => w.reason !== OPERATOR_MESSAGE_REASON);
+  if (others.some((w) => w.reason === 'daily_review')) return others;
+  const groups: Row[][] = [];
+  if (others.length > 0 && others.some((w) => isDue(w, window, now))) groups.push(others);
+  const keyWakes = pending.filter((w) => w.reason === OPERATOR_MESSAGE_REASON);
+  if (keyWakes.length > 0) {
+    const recent = (
+      await one(
+        ctx.pool,
+        `SELECT count(DISTINCT batch_id)::int AS n FROM ceo_wakes
+          WHERE org_id=$1 AND reason=$2 AND batch_id IS NOT NULL AND taken_at >= $3`,
+        [orgId, OPERATOR_MESSAGE_REASON, new Date(now.getTime() - 3_600_000)],
+      )
+    )?.n as number;
+    if (recent < Math.max(1, Math.floor(maxWakesPerHour / 2))) {
+      const byKey = new Map<string, Row[]>();
+      for (const w of keyWakes) byKey.set(w.subject_id, [...(byKey.get(w.subject_id) ?? []), w]);
+      for (const g of byKey.values()) if (g.some((w) => isDue(w, window, now))) groups.push(g);
+    }
+  }
+  if (groups.length === 0) return null;
+  const oldest = (g: Row[]) => Math.min(...g.map((w) => new Date(w.created_at).getTime()));
+  return groups.reduce((a, b) => (oldest(b) < oldest(a) ? b : a));
+}
+
 /**
  * The CEO dispatcher pass (the shape of `baTaskPass`): per organization with an active CEO, when its workstation is
  * reachable, take every pending wake into one shift (urgent ones at once, normal ones after the debounce window, the
@@ -357,13 +400,18 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
     const live: Row[] = [];
     for (const w of all)
       if (!(await subjectProjectPaused(ctx.pool, w.subject_kind, w.subject_id))) live.push(w);
-    const pending = minimal ? live.filter((w) => w.reason === 'daily_review') : live;
-    if (pending.length === 0) continue;
+    const eligible = minimal ? live.filter((w) => w.reason === 'daily_review') : live;
+    if (eligible.length === 0) continue;
     const window = ceo.settings.wakeWindowMinutes * 60_000;
-    const due = pending.some(
-      (w) => w.urgency !== 'normal' || now.getTime() - new Date(w.created_at).getTime() >= window,
+    const pending = await chooseWakeGroup(
+      ctx,
+      orgId,
+      eligible,
+      ceo.policy.limits.maxWakesPerHour,
+      window,
+      now,
     );
-    if (!due) continue;
+    if (!pending) continue;
 
     const conn = ctx.services.runners.get(reach.workstationId as string);
     if (!conn || !conn.reconciled) continue;
