@@ -1,4 +1,4 @@
-import { UNLIMITED_SHIFTS } from '@aom/shared';
+import { shiftModelFor, UNLIMITED_SHIFTS } from '@aom/shared';
 import pg from 'pg';
 import { bootstrapPass } from '../bootstrap/pass.ts';
 import { ceoPass } from '../ceo/pass.ts';
@@ -33,6 +33,7 @@ import {
 } from './candidates.ts';
 import { type ClaimResult, claim } from './claim.ts';
 import { devopsPass } from './devops.ts';
+import { EndpointLoad } from './endpoint-load.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
 import { regressionLoopPass } from './regression-loop.ts';
@@ -301,13 +302,28 @@ export class Dispatcher {
       const limit = Math.min(conn.maxShifts, conn.enforcedMaxShifts ?? UNLIMITED_SHIFTS);
       return limit < UNLIMITED_SHIFTS && (load.get(workstationId) ?? 0) >= limit;
     };
+    // Shifts on each local model endpoint against its limit (default 1): a single-slot server shared by several shifts thrashes its
+    // prompt cache. Cloud backends map to no endpoint. A held card is simply not claimed this pass: it stays queued.
+    const endpoints = await this.safely(
+      'endpoint-load',
+      () => EndpointLoad.load(this.ctx.pool),
+      EndpointLoad.empty(),
+    );
+    const identOf = (row: Row, override: unknown, accountKey: string) => ({
+      runtime: row.runtime as string,
+      model: shiftModelFor(row.runtime, row.model, override as { model: string; runtime?: string } | null),
+      accountKey,
+      orgId: row.org_id as string,
+    });
     for (const [cardId, p] of [...this.preferred]) {
       if (p.until < nowMs) {
         this.preferred.delete(cardId);
         continue;
       }
       const a = agents.find((x) => x.row.id === p.agentId);
-      const card = await one(this.ctx.pool, 'SELECT stage, status FROM cards WHERE id=$1', [cardId]);
+      const card = await one(this.ctx.pool, 'SELECT stage, status, model_override FROM cards WHERE id=$1', [
+        cardId,
+      ]);
       if (
         !a ||
         !card ||
@@ -320,6 +336,8 @@ export class Dispatcher {
       const pcard = await one(this.ctx.pool, 'SELECT project_id FROM cards WHERE id=$1', [cardId]);
       const acct = accountOf(a.row, pcard?.project_id, a.capped);
       if (!acct) continue;
+      const ident = identOf(a.row, card.model_override, acct.key);
+      if (endpoints.held(a.row.workstation_id, ident)) continue;
       const r = await claim(this.ctx, {
         cardId,
         agentId: a.row.id,
@@ -331,6 +349,7 @@ export class Dispatcher {
         made.push(r);
         a.active++;
         load.set(a.row.workstation_id, (load.get(a.row.workstation_id) ?? 0) + 1);
+        endpoints.add(a.row.workstation_id, ident);
       }
     }
     // The previous builder of a card back at a build stage is its preferred pick (a tie-breaker, not a reservation): an
@@ -347,7 +366,14 @@ export class Dispatcher {
           if (a.active >= a.row.capacity || this.skip(a.row, nowMs) || full(a.row.workstation_id))
             return null;
           const cands = await offers(a);
-          return cands.find((c) => accountOf(a.row, c.project_id, a.capped))?.id ?? null;
+          return (
+            cands.find((c) => {
+              const acct = accountOf(a.row, c.project_id, a.capped);
+              return (
+                !!acct && !endpoints.held(a.row.workstation_id, identOf(a.row, c.model_override, acct.key))
+              );
+            })?.id ?? null
+          );
         })();
         firstPicks.set(a.row.id, pick);
       }
@@ -367,6 +393,8 @@ export class Dispatcher {
       for (const c of cands) {
         const acct = accountOf(row, c.project_id, capped);
         if (!acct) continue;
+        const ident = identOf(row, c.model_override, acct.key);
+        if (endpoints.held(row.workstation_id, ident)) continue; // its local model endpoint is at its limit
         if (await yieldsTo(row.id, c)) continue; // its previous builder takes it later in this pass
         const r = await claim(this.ctx, {
           cardId: c.id,
@@ -377,6 +405,7 @@ export class Dispatcher {
         if (r) {
           made.push(r);
           load.set(row.workstation_id, (load.get(row.workstation_id) ?? 0) + 1);
+          endpoints.add(row.workstation_id, ident);
           firstPicks.clear(); // a claim changes what the others can take (workstation load, project limits)
           break;
         }
@@ -385,7 +414,11 @@ export class Dispatcher {
     // Every sub-pass below is isolated: a throw in one is logged and the others (and `sendShiftStart` for the claims
     // already made above) still run. Without this a throw released claims that never got their `shift.start`.
     made.push(
-      ...(await this.safely('overflow', () => this.overflowPass(agents, nowMs, full, accountOf), [])),
+      ...(await this.safely(
+        'overflow',
+        () => this.overflowPass(agents, nowMs, full, accountOf, endpoints),
+        [],
+      )),
     );
     // The DevOps, question and BA passes respect the workstation's shift limit like the card passes do (each shift they
     // start counts, so the next pass sees it).
@@ -395,9 +428,15 @@ export class Dispatcher {
     };
     counted(await this.safely('devops', () => devopsPass(this.ctx, cooling, full), []));
     await this.safely('blocked-questions', () => blockedQuestionPass(this.ctx), undefined);
-    counted(await this.safely('question', () => questionPass(this.ctx, cooling, full), []));
-    counted(await this.safely('ba-task', () => baTaskPass(this.ctx, cooling, full), []));
-    counted(await this.safely('release-prep-task', () => releasePrepTaskPass(this.ctx, cooling, full), []));
+    counted(await this.safely('question', () => questionPass(this.ctx, cooling, full, endpoints), []));
+    counted(await this.safely('ba-task', () => baTaskPass(this.ctx, cooling, full, endpoints), []));
+    counted(
+      await this.safely(
+        'release-prep-task',
+        () => releasePrepTaskPass(this.ctx, cooling, full, endpoints),
+        [],
+      ),
+    );
     await this.safely('ceo', () => ceoPass(this.ctx), undefined);
     // Delivery: merge triggers that are due become deploy requests; deploys nobody collected expire (never throws).
     await deliveryPass(this.ctx).catch((err) => this.ctx.log.error({ err }, 'delivery pass failed'));
@@ -430,10 +469,11 @@ export class Dispatcher {
     accountOf: (row: Row, projectId: string, capped?: boolean) => { key: string } | null = () => ({
       key: 'main',
     }),
+    endpoints: EndpointLoad = EndpointLoad.empty(),
   ): Promise<ClaimResult[]> {
     const late = await rows(
       this.ctx.pool,
-      `SELECT id, org_id, stage, project_id FROM cards WHERE status='queued' AND scheduled AND claim_id IS NULL AND queued_at < $1
+      `SELECT id, org_id, stage, project_id, model_override FROM cards WHERE status='queued' AND scheduled AND claim_id IS NULL AND queued_at < $1
         ORDER BY queued_at, created_at, number`,
       [new Date(nowMs - LATE_SCHEDULED_MS)],
     );
@@ -458,6 +498,13 @@ export class Dispatcher {
         if (!(await isCandidate(this.ctx.pool, agentView(a.row, a.caps), card.id, new Date(nowMs)))) continue;
         const acct = accountOf(a.row, card.project_id, a.capped);
         if (!acct) continue;
+        const ident = {
+          runtime: a.row.runtime as string,
+          model: shiftModelFor(a.row.runtime, a.row.model, card.model_override),
+          accountKey: acct.key,
+          orgId: a.row.org_id as string,
+        };
+        if (endpoints.held(a.row.workstation_id, ident)) continue;
         const r = await claim(this.ctx, {
           cardId: card.id,
           agentId: a.row.id,
@@ -467,6 +514,7 @@ export class Dispatcher {
         });
         if (r) {
           made.push(r);
+          endpoints.add(a.row.workstation_id, ident);
           break;
         }
       }

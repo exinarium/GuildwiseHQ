@@ -1,0 +1,172 @@
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import {
+  BENCH_CARD_PROJECT,
+  type CardEvidence,
+  cardBranchOf,
+  cardRefOf,
+  type ParsedCard,
+  parseCard,
+} from './card-brief.ts';
+import type { BenchSet } from './manifest.ts';
+import { type BenchmarkCase, setGit } from './set.ts';
+import type { StagedCase } from './stage.ts';
+
+/** One case staged as an open card: main = B, the card branch = H (no merge), and the builder's measured test run. */
+export interface CardStagedCase {
+  caseId: string;
+  /** The bare host the per-sample checkouts are cloned from. */
+  host: string;
+  ref: string;
+  branch: string;
+  baseSha: string;
+  headSha: string;
+  evidence: CardEvidence;
+}
+
+/** The remote URL a per-sample checkout shows: a neutral host, nothing of the runner data dir. */
+export const cardRemoteOf = (opaque: string): string => `https://git.example.com/shop/${opaque}.git`;
+
+/**
+ * Where a sample's card checkout lives: a folder of the benchmark's own under the runner data dir, never the live
+ * `worktrees` folder (the runner and its DevOps worktree guard watch that one and would take a sample for a real card).
+ * The name stays neutral, as the reviewer sees it as its working folder.
+ */
+export const cardCheckoutPath = (dataRoot: string, ref: string): string =>
+  join(dataRoot, 'review-checkouts', `${BENCH_CARD_PROJECT.key}-${BENCH_CARD_PROJECT.id.slice(0, 8)}`, ref);
+
+/** The command recorded as the builder's test evidence (the fixture's `npm test`). */
+export const VISIBLE_TEST_COMMAND = 'node --test test/*.test.ts';
+
+const run = (cwd: string, args: string[]): Promise<{ code: number; output: string }> =>
+  new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      args,
+      {
+        cwd,
+        env: { PATH: process.env.PATH, TZ: 'UTC', LANG: 'C', NODE_NO_WARNINGS: '1' },
+        timeout: 60_000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (err, stdout, stderr) =>
+        resolve({
+          code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+          output: `${stdout}\n${stderr}`,
+        }),
+    );
+  });
+
+/** Runs the visible tests of a checkout (as the set's validator does) and returns the evidence line. */
+export async function visibleTestEvidence(checkout: string): Promise<CardEvidence> {
+  const testDir = join(checkout, 'test');
+  const files = existsSync(testDir)
+    ? readdirSync(testDir)
+        .filter((f) => f.endsWith('.test.ts'))
+        .sort()
+        .map((f) => `test/${f}`)
+    : [];
+  if (files.length === 0) return { command: VISIBLE_TEST_COMMAND, status: 'failed', result: 'no test files' };
+  const r = await run(checkout, ['--test', '--test-reporter=tap', '--test-timeout=10000', ...files]);
+  const count = (name: string) => r.output.match(new RegExp(`^# ${name} (\\d+)`, 'm'))?.[1];
+  const tests = count('tests');
+  const pass = count('pass');
+  const fail = count('fail');
+  const result =
+    tests !== undefined
+      ? `tests ${tests}, pass ${pass ?? '?'}, fail ${fail ?? '?'}`
+      : `exit ${r.code} (no test summary)`;
+  return { command: VISIBLE_TEST_COMMAND, status: r.code === 0 ? 'passed' : 'failed', result };
+}
+
+async function stillValid(s: CardStagedCase): Promise<boolean> {
+  try {
+    if (!existsSync(s.host)) return false;
+    return (
+      (await setGit(s.host, ['rev-parse', 'refs/heads/main'])).trim() === s.baseSha &&
+      (await setGit(s.host, ['rev-parse', `refs/heads/${s.branch}`])).trim() === s.headSha
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The card text of a case (title, description, criteria). */
+export const cardOf = (set: BenchSet, entry: BenchmarkCase): ParsedCard =>
+  parseCard(readFileSync(join(set.root, entry.card), 'utf8'));
+
+/**
+ * Builds (or reuses) the card form of a staged case: a bare `card-host.git` next to the PR host with main = B and the
+ * card branch = H, and the visible tests run once at H. Cached in `card-staged.json` next to `staged.json`.
+ */
+export async function stageCardCase(
+  set: BenchSet,
+  entry: BenchmarkCase,
+  staged: StagedCase,
+  root: string,
+): Promise<CardStagedCase> {
+  const indexFile = join(root, 'card-staged.json');
+  const index: Record<string, CardStagedCase> = existsSync(indexFile)
+    ? (JSON.parse(readFileSync(indexFile, 'utf8')) as Record<string, CardStagedCase>)
+    : {};
+  const known = index[entry.id];
+  if (
+    known &&
+    known.baseSha === staged.baseSha &&
+    known.headSha === staged.headSha &&
+    (await stillValid(known))
+  )
+    return known;
+
+  const card = cardOf(set, entry);
+  const ref = cardRefOf(staged.opaque);
+  const branch = cardBranchOf(ref, card.title);
+  const host = join(staged.dir, 'card-host.git');
+  rmSync(host, { recursive: true, force: true });
+  mkdirSync(host, { recursive: true });
+  await setGit(host, ['init', '--bare', '-q']);
+  const seed = join(staged.dir, 'seed');
+  await setGit(seed, [
+    'push',
+    '-q',
+    host,
+    `${staged.baseSha}:refs/heads/main`,
+    `${staged.headSha}:refs/heads/${branch}`,
+  ]);
+  await setGit(host, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+
+  const probe = join(staged.dir, 'card-evidence');
+  rmSync(probe, { recursive: true, force: true });
+  let evidence: CardEvidence;
+  try {
+    await setGit(staged.dir, ['clone', '-q', '--branch', branch, host, probe]);
+    evidence = await visibleTestEvidence(probe);
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+  const out: CardStagedCase = {
+    caseId: entry.id,
+    host,
+    ref,
+    branch,
+    baseSha: staged.baseSha,
+    headSha: staged.headSha,
+    evidence,
+  };
+  index[entry.id] = out;
+  writeFileSync(indexFile, `${JSON.stringify(index, null, 2)}\n`);
+  return out;
+}
+
+/**
+ * A fresh checkout of the card branch for one sample, at `dest` (`cardCheckoutPath`). origin/main = B, and
+ * the remote URL is rewritten to a neutral host so no runner path shows in `git remote -v`.
+ */
+export async function checkoutCard(c: CardStagedCase, opaque: string, dest: string): Promise<string> {
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dirname(dest), { recursive: true });
+  await setGit(dirname(dest), ['clone', '-q', '--branch', c.branch, c.host, dest]);
+  await setGit(dest, ['remote', 'set-url', 'origin', cardRemoteOf(opaque)]);
+  return dest;
+}

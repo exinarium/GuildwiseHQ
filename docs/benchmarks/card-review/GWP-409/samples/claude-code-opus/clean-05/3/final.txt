@@ -1,0 +1,7 @@
+I approved SHOP-343 with a score of 4/5 and rated the risk low. I only read the change; I didn't build it or run the tests.
+
+- **What changed:** a new `cartItemCount` function in `src/orders/cart.ts:34-36` adds up the quantity on every line in the cart, and an empty cart gives 0. Both acceptance criteria are met. The change only adds code, nothing uses the function yet, and no existing test was edited.
+- **Test gap:** the new test checks an empty cart (0) and a cart after adding 2 and then 1 (3). Both additions are the same product (`MUG-01`), which the cart merges into one line. So no test covers a cart with two different lines, and a version that only counted the first line would still pass. I put this in the approval note as a suggested follow-up, not a blocker.
+- **Build evidence:** the only proof that the tests pass is the builder's own note (39 of 39). No output from the runner's own checks was attached, so that result is taken on their word.
+
+The review checklist and risk notes are in my scratch folder: `checklist-SHOP-343.json` and `risk-SHOP-343.md`.

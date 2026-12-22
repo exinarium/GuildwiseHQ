@@ -1,0 +1,18 @@
+I sent SHOP-793 back for changes because `readAttachment` has a path traversal bug. I rated it 2/5 and high risk. I read the code and did not rebuild or rerun the tests; the builder's evidence says all 39 tests passed.
+
+**The bug:** `src/storage/files.ts:35` builds the file path with `path.posix.join`. That call resolves `..` in the file name or order ID and never checks where the result lands. The file name comes from the customer's upload, so the caller can't trust it. A crafted name could:
+- read system files outside the shop storage,
+- read another shop's export files,
+- read another order's attachments (also possible through the order ID).
+
+`readExport`, a few lines below, prevents this with the module's `safeJoin` helper, so the new function breaks a pattern the file already follows. The new test only covers normal names, so it passes with the bug in place.
+
+**Requested fix:**
+- Build the path with `safeJoin`, ideally limited to that order's own folder so one order can't reach another's files.
+- Add tests that expect a refusal for a name that climbs out of storage, a name that reaches another order, and an order ID of `..`.
+
+**Against the acceptance criteria:**
+- **Returns the attachment of that order:** not met. It works for normal names but also returns files that aren't that order's attachment.
+- **A missing attachment is reported as not found:** met, and tested.
+
+The risk analysis and checklist are in my scratch directory as `risk-SHOP-793.md` and `checklist-SHOP-793.json`. For manual testing, I asked that someone try downloading attachments whose name or order ID contains `..` and confirm they are refused.

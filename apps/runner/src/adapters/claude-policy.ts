@@ -670,6 +670,10 @@ export function denyAround(root: string, keep: string): string[] {
 export const isReadOnlyWorktreeRole = (p: Pick<AgentPermissions, 'allowedTools' | 'mayCommit'>): boolean =>
   !p.allowedTools.includes('edit') && !p.mayCommit;
 
+/** The line a read-only worktree role's instructions get, so a refused write is not taken for an environment fault. */
+export const READ_ONLY_WORKTREE_NOTE =
+  'Your working folder is read-only in this role. A "Read-only file system" error from a write there (files, git add, git commit) is by design, not an environment fault: do not ask DevOps to fix it.';
+
 const realOr = (p: string): string => {
   try {
     return realpathSync(p);

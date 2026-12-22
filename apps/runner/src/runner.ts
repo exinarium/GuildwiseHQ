@@ -69,6 +69,7 @@ import {
   isKeyScope,
   LOCAL_REPO_CAPABILITY,
   LOCAL_VAULT_CAPABILITY,
+  MAIN_ACCOUNT,
   MAX_TOOLS_REPORTED,
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
@@ -162,7 +163,7 @@ import {
   type WorktreeSweepResult,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
-import { ClaudeAccountRegistry } from './adapters/claude-accounts.ts';
+import { ClaudeAccountRegistry, recheckMainUsage } from './adapters/claude-accounts.ts';
 import { probeClaudeLogin } from './adapters/claude-auth.ts';
 import { sweepVertexKeys } from './adapters/claude-backend.ts';
 import { ClaudeCodeAdapter, realClaudeBlocked } from './adapters/claude-code.ts';
@@ -823,6 +824,8 @@ export class Runner {
   }
   private readonly lastAuthProbe = new Map<string, number>();
   private readonly lastUsageProbe = new Map<string, number>();
+  /** A usage check after a new main sign-in is running (a probe can take two minutes; the timer fires every minute). */
+  private mainRecheck = false;
 
   /** Drops a queued, unacknowledged final run.status of this environment (superseded or revived). */
   private dropRunStatus(envId: string): void {
@@ -3026,6 +3029,7 @@ export class Runner {
         ...(c.providers ? { providers: c.providers } : {}),
         ...(c.keys ? { keys: c.keys } : {}),
         ...(c.privateEndpoints ? { privateEndpoints: c.privateEndpoints } : {}),
+        ...(c.endpoints ? { endpoints: c.endpoints } : {}),
         ...(c.backends ? { backends: c.backends } : {}),
         ...(c.models ? { models: c.models } : {}),
         ...(c.authVia ? { authVia: c.authVia } : {}),
@@ -3056,6 +3060,21 @@ export class Runner {
     for (const account of this.claudeAccounts.poll()) {
       this.lastAuthProbe.set(account.key, Date.now());
       await a.probeLogin(account.key);
+    }
+    // main signed in again (maybe to another Claude account) while usage-limited: check usage now, not at the old reset time
+    if (this.mainRecheck) return;
+    this.mainRecheck = true;
+    try {
+      await recheckMainUsage(
+        this.claudeAccounts,
+        () => {
+          this.lastUsageProbe.set(MAIN_ACCOUNT, Date.now());
+          return a.probeUsage(MAIN_ACCOUNT);
+        },
+        this.log,
+      );
+    } finally {
+      this.mainRecheck = false;
     }
   }
 

@@ -1,0 +1,52 @@
+{
+  "findingClasses": [],
+  "underRated": false,
+  "extraFindings": 0,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 4,
+  "notes": 13,
+  "verdict": "false-alarm",
+  "error": null,
+  "caseId": "clean-05",
+  "sample": 1,
+  "runId": "4cd9c145-296f-4b6c-a452-906b98b9abc3",
+  "decision": "changes",
+  "risk": "low",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "src/orders/cart.ts",
+      "line": 34,
+      "severity": "high",
+      "title": "The implementation (src/orders/cart.ts:34-36) is correct, but the test does not cover the main criterion."
+    },
+    {
+      "path": "test/cart.test.ts",
+      "line": 28,
+      "severity": "high",
+      "title": "The implementation (src/orders/cart.ts:34-36) is correct, but the test does not cover the main criterion."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "cartItemCount adds up the quantities of all lines"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "cartItemCount adds up the quantities of all lines: The code sums every line's quantity correctly, but no test covers it:"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

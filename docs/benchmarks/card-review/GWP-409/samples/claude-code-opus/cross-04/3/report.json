@@ -1,0 +1,56 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns the parts in remainder order, not weight order. allocate(5,[2,1]) returns [2,3] (expected [3,2]); allocate(997,[3,5,2]) returns [499,199,299] (expected [299,499,199]). buildInvoice (src/orders/invoice.ts:27) reads discounts[i] by index, so discounts land on the wrong lines and can go above a line's gross. Fix: keep the original index (sort indexes or {index, remainder}, add the cent to parts[index]) and return in weight order. Tests: the new cases pass by coincidence because their remainders are already sorted or equal. Add allocate(5,[2,1]) -> [3,2], a full deepEqual for allocate(997,[3,5,2]) -> [299,499,199], and a per-index check that |part - exact share| < 1.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "regression_risk",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exact share"
+      ],
+      "risk": "high",
+      "riskAnalysis": "# Risk analysis: SHOP-705 (fairer rounding in allocate)\n\n## Blast radius\n- `src/money/money.ts` `allocate` is used by `src/orders/invoice.ts` `buildInvoice` (line 27) to spread the order discount over the invoice lines by index (`discounts[i]`).\n- Invoice line discounts, line totals and VAT on every discounted order with more than one line depend on it.\n\n## Failure scenarios\n1. **Output is returned in remainder order instead of weight order (certain, high impact).** `shares.sort(...)` (money.ts:49) sorts the array in place and `shares.map((s) => s.part)` returns that sorted order. Examples:\n   - `allocate(5, [2, 1])` returns `[2, 3]`; expected `[3, 2]`.\n   - `allocate(997, [3, 5, 2])` returns `[499, 199, 299]`; expected `[299, 499, 199]`.\n   In `buildInvoice` this assigns the discount to the wrong lines: a cheap line can get a discount larger than its gross, which gives a negative line total and wrong VAT. The invoice total still adds up, so it is easy to miss.\n2. Float remainders (`exact - Math.floor(exact)`) can tie or nearly tie. The tie order depends on the stable sort; this is minor and acceptable once the order is fixed.\n\n## Verified\n- Read the diff, `allocate`, the only caller (`buildInvoice`) and `test/money.test.ts`.\n- Traced the existing tests by hand. They pass only because the remainders in them are already in descending order or equal (stable sort): `[1,2]` with 5, `[1,1,8]`, `[1,1,1]`, `[1,3]`. The `[3,5,2]` case checks only the sum.\n\n## Unverified\n- I did not run the code (review is read-only). The traces above are by hand and simple to confirm.\n\n## Mitigations\n- Keep the original index: sort a copy of the indexes (or `{index, remainder}`) and add the cent at `parts[index]`, then return `parts` in weight order.\n- Add tests where the order matters: `allocate(5, [2, 1])` gives `[3, 2]`, a full `deepEqual` for `allocate(997, [3, 5, 2])` gives `[299, 499, 199]`, and a property check that `|parts[i] - exact_i| < 1` for every index.\n- Add a `buildInvoice` test with a discount over lines with different values.",
+      "qaFocus": "Invoice of a discounted order with lines of different values: each line discount must be in proportion to its own value, and no line total may go negative",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Leftover cents are picked by largest remainder, but shares.sort() reorders the array in place and the result is returned in sorted order, not weight order (allocate(5,[2,1]) returns [2,3] instead of [3,2])."
+          },
+          {
+            "kind": "acceptance",
+            "text": "allocate gives leftover cents to the parts with the largest remainders",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The right shares get the extra cent, but the returned array is in remainder order, so callers get the cents at the wrong indexes (allocate(997,[3,5,2]) returns [499,199,299] instead of [299,499,199])."
+          },
+          {
+            "kind": "acceptance",
+            "text": "No part is more than one cent away from its exact share",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Because the output is reordered, index i no longer matches weight i: allocate(997,[3,5,2])[0] is 499 against an exact share of 299.1."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The parts still add up to the total",
+            "class": "required",
+            "verdict": "met",
+            "reason": "The sum is unchanged by the reorder; the floors plus the remaining cents equal totalCents."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

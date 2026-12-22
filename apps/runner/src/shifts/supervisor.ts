@@ -92,7 +92,11 @@ import {
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
 } from '@aom/shared';
-import { isReadOnlyWorktreeRole, type ScopedVault } from '../adapters/claude-policy.ts';
+import {
+  isReadOnlyWorktreeRole,
+  READ_ONLY_WORKTREE_NOTE,
+  type ScopedVault,
+} from '../adapters/claude-policy.ts';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
 import {
   holdWorktree,
@@ -471,6 +475,7 @@ import {
   snapshotRepo,
   storeSnapshot,
 } from './repo-snapshot.ts';
+import { reviewReportRefusal } from './review-report-rules.ts';
 import {
   copySuiteResults,
   excludedBlock,
@@ -2684,8 +2689,7 @@ export class ShiftSupervisor {
     else if (vaultReadFolder.length > 0)
       texts.instructions += `\n${renderReadableFolders(vaultReadFolder, { workingDir: cwd })}\n`;
     if (msg.kind === 'card' && msg.worktree && isReadOnlyWorktreeRole(msg.agent.permissions))
-      texts.instructions +=
-        '\nYour working folder is read-only in this role. A "Read-only file system" error from a write there (files, git add, git commit) is by design, not an environment fault: do not ask DevOps to fix it.\n';
+      texts.instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;
     // The card's attachments, copied read-only next to the shift (outside the worktree) and listed in the instructions.
     const attachDir = cardAttachmentsDir(sandbox.tmp);
     mkdirSync(attachDir, { recursive: true });
@@ -7649,38 +7653,21 @@ export class ShiftSupervisor {
       }
     }
 
-    // Reviewers must report the adversarial review's risk call (backlog #70); other roles never send one.
-    // (The pre-review does not rate the risk, also when a reviewer covers it.)
-    if (
-      report.kind === 'outcome' &&
-      msg.agent.roleKey === 'reviewer' &&
-      msg.brief.shift.stage !== 'pre_review'
-    ) {
-      const reviewOutcome = msg.brief.shift.outcomes.find((o) => o.id === report.outcomeId);
-      const d = (toSend as { data: Record<string, unknown> }).data as {
-        risk?: string;
-        riskAnalysis?: string;
-      };
-      if (reviewOutcome?.data === 'review' && (!d.risk || !d.riskAnalysis?.trim()))
-        return rejected(
-          'A review needs your risk call: add `--risk low|medium|high` and `--risk-file <your risk analysis markdown>` (blast radius, failure scenarios, verified, unverified, mitigations), and `--qa-focus "<what a person should test>"` for a medium or high risk. Run the command again.',
-        );
-    }
+    // A reviewer's verdict carries the risk call (backlog #70) and, for an approval at the review stage, the requirement
+    // checklist (GWP-114): review-report-rules.ts.
+    const reviewRefusal = reviewReportRefusal({
+      roleKey: msg.agent.roleKey,
+      stage: msg.brief.shift.stage,
+      outcomes: msg.brief.shift.outcomes,
+      report,
+      data: (toSend as { data?: Record<string, unknown> }).data,
+    });
+    if (reviewRefusal) return rejected(reviewRefusal);
 
-    // The requirement checklist (GWP-114): a reviewer's approval at the review stage and the BA's finalize list every
-    // requirement and acceptance criterion with a verdict. The server stays tolerant of reports without one.
+    // The BA's finalize lists every requirement and acceptance criterion with a verdict. The server stays tolerant of
+    // reports without one.
     if (report.kind === 'outcome') {
       const sent = (toSend as { data?: { checklist?: unknown } }).data;
-      const outcomeData = msg.brief.shift.outcomes.find((o) => o.id === report.outcomeId);
-      if (
-        msg.agent.roleKey === 'reviewer' &&
-        msg.brief.shift.stage === 'review' &&
-        outcomeData?.id === 'approve' &&
-        !sent?.checklist
-      )
-        return rejected(
-          'An approval needs the requirement checklist: list every requirement and acceptance criterion of the card with its class (required or optional), its verdict (met, not_met or deferred) and a one-line reason, write it as JSON in your scratch directory and add `--checklist-file <checklist.json>`. Run the command again.',
-        );
       if (msg.agent.roleKey === 'ba' && report.outcomeId === 'finalized' && !sent?.checklist) {
         const card = msg.brief.card;
         const f = (card?.fields ?? {}) as { requirements?: unknown; acceptanceCriteria?: unknown };

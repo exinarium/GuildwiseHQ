@@ -7,9 +7,11 @@ import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
 import { BASELINE_PROMPT } from './baseline-prompt.ts';
+import { reviewStage } from './card-brief.ts';
 import { compareResults, NotComparableError, renderComparison } from './compare.ts';
-import { promptFingerprint } from './fingerprint.ts';
+import { cardReviewFingerprint, promptFingerprint } from './fingerprint.ts';
 import { DEFAULT_SET, findDefaultSet, loadSet } from './manifest.ts';
+import { BENCHMARK_TARGETS, type BenchmarkTarget } from './report.ts';
 import { type ModelSpec, planLine, runBenchmark } from './run.ts';
 
 export { DEFAULT_SET };
@@ -42,6 +44,8 @@ export interface RunArgs {
   out?: string;
   dryRun?: boolean;
   yes?: boolean;
+  /** pr-review (default) or card-review. */
+  target?: string;
   /** `current` (default) or `baseline`: the pinned prompt from before intent review. */
   prompt?: string;
 }
@@ -86,9 +90,16 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
   const samples = Number(args.samples ?? 3);
   if (!Number.isInteger(samples) || samples < 1 || samples > 20)
     throw new BenchmarkRefusal('--samples must be a whole number from 1 to 20');
+  const target = (args.target ?? 'pr-review').trim() as BenchmarkTarget;
+  if (!BENCHMARK_TARGETS.includes(target))
+    throw new BenchmarkRefusal('--target must be pr-review or card-review');
   const prompt = args.prompt ?? 'current';
   if (prompt !== 'current' && prompt !== 'baseline')
     throw new BenchmarkRefusal('--prompt must be current or baseline');
+  if (target === 'card-review' && prompt !== 'current')
+    throw new BenchmarkRefusal(
+      '--prompt baseline is a PR-review prompt; the card-review target has no baseline',
+    );
   const runtime = args.runtime ?? 'claude-code';
   const caseIds = args.cases
     ?.split(',')
@@ -105,9 +116,13 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     const w = unknownModelWarning(s.runtime, s.model);
     if (w) deps.print(`warning: ${w}`);
   }
-  const timeoutMs = deps.timeoutMs ?? PR_REVIEW_TIMEOUT_MS;
+  const card = target === 'card-review';
+  const timeoutMs = deps.timeoutMs ?? (card ? reviewStage().maxShiftMinutes * 60_000 : PR_REVIEW_TIMEOUT_MS);
   deps.print(`Set ${set.manifest.name} ${set.manifest.version} (${set.checksum})`);
-  if (prompt === 'baseline')
+  if (card) {
+    deps.print(`Target: ${target}`);
+    deps.print(`Prompt hash ${cardReviewFingerprint().combinedHash}`);
+  } else if (prompt === 'baseline')
     deps.print(
       `Prompt baseline (commit ${BASELINE_PROMPT.commit}), hash ${promptFingerprint(BASELINE_PROMPT.renderers).combinedHash}`,
     );
@@ -145,6 +160,7 @@ export async function reviewBenchmarkRun(args: RunArgs, deps: RunDeps): Promise<
     partial: !!caseIds?.length,
     prompt,
     now,
+    ...(card ? { target } : {}),
   });
   deps.print(`Wrote ${join(out, 'result.json')} and ${join(out, 'report.md')}`);
   return out;

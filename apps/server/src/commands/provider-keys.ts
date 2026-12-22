@@ -6,6 +6,7 @@ import {
   CLAUDE_MAIN_SWAP_CAPABILITY,
   DIRECT_MODEL_CAPABILITY,
   DIRECT_RUNTIME,
+  type LocalEndpointSetting,
   normalizePrivateEndpoints,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
@@ -23,6 +24,7 @@ import { visibleProjectIds } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { reportedEndpoints } from '../dispatcher/endpoint-load.ts';
 import { conflict, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { providersOf, runtimeReports } from '../sessions/offer.ts';
@@ -152,6 +154,47 @@ export async function setPrivateEndpoints(
   });
   deliver(ctx, [workstationId]);
   return n.entries;
+}
+
+/**
+ * The owner's setting for one local model endpoint of the workstation: how many shifts run on it at once (the dispatcher holds the
+ * rest in the queue) and the context window entered by hand when the endpoint reports none. Event sourced and read by the
+ * dispatcher, so it applies at once, even while the workstation is offline. The endpoint must be one its runner reported.
+ */
+export async function setLocalEndpointSettings(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  workstationId: string,
+  body: LocalEndpointSetting,
+): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    await ownWorkstation(ctx, tx, user, workstationId);
+    const ws = await one(tx, 'SELECT runtimes FROM workstations WHERE id=$1', [workstationId]);
+    if (!reportedEndpoints(ws?.runtimes).some((e) => e.endpoint === body.endpoint))
+      throw unprocessable('unknown_endpoint', 'this workstation does not report that local model endpoint');
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(workstationId),
+          event: {
+            type: 'WorkstationEndpointSettingsSet',
+            payload: {
+              workstationId,
+              endpoint: body.endpoint,
+              maxShifts: body.maxShifts,
+              contextTokens: body.contextTokens,
+              changedBy: user.id,
+            },
+          },
+          actor: userActor(user.id),
+          scope: userScope(user.id),
+        },
+      ],
+      { tx },
+    );
+  });
+  // a raised limit starts the waiting cards at once
+  ctx.services.dispatcher.trigger();
 }
 
 export async function clearProviderKey(
