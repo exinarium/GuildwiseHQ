@@ -12,6 +12,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 - Office work only: a Windows workstation that cannot run the Linux feature (no administrator rights, or virtualization off) can run in office mode. Only the API-key, model-only runtime runs there (no coding CLI, no sandbox, no files, no shell); the workstation is marked **Office work only** with its reason, gets no DevOps engineer, and code roles, repositories and code cards are refused with an explanation instead of failing. Rerunning setup with the Linux feature makes it a full workstation again. Operator note: an additive migration (3048) adds the workstation mode.
 - Signed Guildwise desktop app downloads and self-update. A release workflow (`desktop-v<version>` tags) builds the Windows installer, the macOS universal dmg and update zip, and Linux deb and rpm packages for x64 and Arm, signs Windows and macOS when its signing settings exist, and publishes `SHA256SUMS` with a manifest the owner signs offline. **Add a workstation** offers the file for your system with its SHA-256, and a deb or rpm choice on Linux. The app checks for a newer version about every 6 hours, verifies the signed manifest, the checksum and the publisher before installing, refuses an update that does not match and keeps running the old version, and shows when an update is ready and when it was applied. It does not update the runner; runner updates, the terminal installer and code pairing are unchanged. Operator note: put a desktop release in `AOM_DESKTOP_RELEASE_DIR` (default `desktop/` in the runner release directory) to offer it; see `docs/SELF-HOSTING.md`, "Desktop app downloads".
 
+### Fixed
+
+- A Claude Code gateway saved without a token (a local llama-server, Ollama or LM Studio) no longer stops every shift with "Not logged in": the runner passes a placeholder token. A gateway URL ending in `/v1` is saved without it, and one saved before is used without it, so requests go to `/v1/messages` instead of `/v1/v1/messages`. The form says when it removed `/v1`.
+
 ## [1.12.2] - 2026-12-10
 
 ### Added

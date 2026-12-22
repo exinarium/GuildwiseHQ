@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type BackendId, splitBackendModel, type Usage } from '@aom/shared';
+import { type BackendId, normalizeGatewayBaseUrl, splitBackendModel, type Usage } from '@aom/shared';
 import type { BackendConfig } from '../direct/store.ts';
 
 /**
@@ -23,6 +23,12 @@ export function backendRoleProblem(agent: { roleKey: string; isDevops?: boolean 
 }
 
 const FIELD = (c: BackendConfig, k: string): string => (c.fields[k] ?? '').trim();
+
+/**
+ * Sent when a gateway is saved without a token: Claude Code asks for /login unless it has one, and a local server ignores it.
+ * A public constant, not a credential: never sealed, stored, reported or registered for redaction.
+ */
+export const GATEWAY_NO_TOKEN = 'no-token';
 
 /**
  * The variables that point Claude Code at the backend, as the claude process sees them (the agent's shell does not: Claude Code
@@ -65,12 +71,11 @@ export function backendProcessEnv(
     if (files.vertexKeyFile) env.GOOGLE_APPLICATION_CREDENTIALS = files.vertexKeyFile;
     if (FIELD(cred, 'baseUrl')) env.ANTHROPIC_VERTEX_BASE_URL = FIELD(cred, 'baseUrl');
   } else {
-    env.ANTHROPIC_BASE_URL = FIELD(cred, 'baseUrl').replace(/\/+$/, '');
+    // a backend saved before the /v1 fix still reaches <host>/v1/messages
+    env.ANTHROPIC_BASE_URL = normalizeGatewayBaseUrl(FIELD(cred, 'baseUrl')).url;
     const token = FIELD(cred, 'authToken');
-    if (token) {
-      if (FIELD(cred, 'authStyle') === 'x-api-key') env.ANTHROPIC_API_KEY = token;
-      else env.ANTHROPIC_AUTH_TOKEN = token;
-    }
+    if (token && FIELD(cred, 'authStyle') === 'x-api-key') env.ANTHROPIC_API_KEY = token;
+    else env.ANTHROPIC_AUTH_TOKEN = token || GATEWAY_NO_TOKEN;
     // A gateway in front of a non-Anthropic model rejects pre-release `anthropic-beta` headers and the fields that pair with them.
     env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = '1';
   }

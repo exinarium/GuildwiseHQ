@@ -35,6 +35,7 @@ pnpm --filter @aom/desktop package   # unsigned packages into release/: deb and 
 The CI job `desktop` typechecks, runs the tests, packages the app on Linux, macOS and Windows, and starts the packaged
 app (`scripts/smoke-start.mjs`: the setup window opens, the renderer loads, the bridge and the update check answer, and
 the main process logs no deprecation or removed-API errors).
+The renderer sets zod to jitless mode (`src/renderer/zod-config.ts`) so zod never evaluates code, which the CSP forbids.
 
 ## Supported systems
 

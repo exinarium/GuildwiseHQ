@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   BENCH_CARD_PROJECT,
   type CardEvidence,
@@ -29,12 +30,48 @@ export interface CardStagedCase {
 export const cardRemoteOf = (opaque: string): string => `https://git.example.com/shop/${opaque}.git`;
 
 /**
- * Where a sample's card checkout lives: a folder of the benchmark's own under the runner data dir, never the live
- * `worktrees` folder (the runner and its DevOps worktree guard watch that one and would take a sample for a real card).
- * The name stays neutral, as the reviewer sees it as its working folder.
+ * Holds one folder per card-review run under the runner data dir; never the live `worktrees` folder (the runner and its
+ * DevOps worktree guard watch that one and would take a sample for a real card).
  */
-export const cardCheckoutPath = (dataRoot: string, ref: string): string =>
-  join(dataRoot, 'review-checkouts', `${BENCH_CARD_PROJECT.key}-${BENCH_CARD_PROJECT.id.slice(0, 8)}`, ref);
+export const CHECKOUTS_DIR = 'review-checkouts';
+
+const ROOT_NAME = /^[0-9a-f]{12}$/;
+
+/** Creates this run's own checkout root: <dataRoot>/review-checkouts/<12 hex>. Never reused, never shared. */
+export function createCheckoutRoot(dataRoot: string): string {
+  const base = join(dataRoot, CHECKOUTS_DIR);
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const root = join(base, randomBytes(6).toString('hex'));
+  mkdirSync(root, { mode: 0o700 }); // not recursive: an existing folder throws instead of being shared
+  return root;
+}
+
+/**
+ * Removes a root made by createCheckoutRoot (only a direct child of <dataRoot>/review-checkouts with a 12-hex name),
+ * then the review-checkouts folder itself if it is empty. Anything else is left alone. Never throws.
+ */
+export function removeCheckoutRoot(dataRoot: string, root: string): void {
+  const base = resolve(dataRoot, CHECKOUTS_DIR);
+  const target = resolve(root);
+  if (dirname(target) !== base || !ROOT_NAME.test(basename(target))) return;
+  try {
+    rmSync(target, { recursive: true, force: true });
+  } catch {
+    // best effort: a later look by hand finds it under review-checkouts/
+  }
+  try {
+    rmdirSync(base);
+  } catch {
+    // another run's root is still there, or it is already gone
+  }
+}
+
+/**
+ * Where a sample's card checkout lives: under this run's own checkout root (createCheckoutRoot). The name stays
+ * neutral, as the reviewer sees it as its working folder.
+ */
+export const cardCheckoutPath = (checkoutRoot: string, ref: string): string =>
+  join(checkoutRoot, `${BENCH_CARD_PROJECT.key}-${BENCH_CARD_PROJECT.id.slice(0, 8)}`, ref);
 
 /** The command recorded as the builder's test evidence (the fixture's `npm test`). */
 export const VISIBLE_TEST_COMMAND = 'node --test test/*.test.ts';

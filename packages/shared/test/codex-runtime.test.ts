@@ -117,9 +117,16 @@ describe('which roles may run on codex', () => {
       ),
     ).toMatch(/no shell/);
     expect(codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) })).toMatch(/browsers/);
+    // the strict default (not the runner's sandbox): the write scope cannot be enforced, named by the guarantee
     expect(codexRoleProblem({ roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) })).toMatch(
-      /certain paths/,
+      /^path-limited edit cannot be enforced on this workstation: /,
     );
+    expect(
+      codexRoleProblem(
+        { roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) },
+        { harness: true },
+      ),
+    ).toBeNull();
     // a read-only role with a glob list writes nothing, so the list does not matter
     expect(
       codexRoleProblem({
