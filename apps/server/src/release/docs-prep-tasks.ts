@@ -35,9 +35,9 @@ import {
 import { orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { type EndpointGate, NO_ENDPOINT_GATE } from '../dispatcher/endpoint-load.ts';
 import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import { accountForAgent, loadProjectAccounts } from '../dispatcher/accounts.ts';
+import { type EndpointGate, NO_ENDPOINT_GATE } from '../dispatcher/endpoint-load.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
 import { accountOf, agentSpecFor, briefAgent } from '../runner-gateway/brief.ts';

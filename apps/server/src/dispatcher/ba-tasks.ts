@@ -18,7 +18,6 @@ import { scopingPlan } from '../commands/spec-card.ts';
 import { vaultForProject } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
-import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentCapBlocked, type ProviderCapState } from '../provider-keys/caps.ts';
 import { prepRunEnded } from '../release/docs-prep-changelog.ts';
@@ -26,6 +25,7 @@ import { buildBaTaskShiftStart } from '../runner-gateway/ba-task-brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from './ba-agent-sql.ts';
+import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { projectHeldSql } from './project-hold.ts';
 
 const ONLINE_WINDOW_MS = 45_000;

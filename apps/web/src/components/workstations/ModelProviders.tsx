@@ -26,8 +26,8 @@ import {
   secretOf,
 } from '../providers/CredentialFields.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
-import { LocalEndpoints } from './LocalEndpoints.tsx';
 import { Badge, Button, Callout, ErrorBox, TextInput, useToast } from '../ui.tsx';
+import { LocalEndpoints } from './LocalEndpoints.tsx';
 
 /** Does this workstation's runner have the direct API adapter? Older runners do not report the runtime at all. */
 export const supportsDirect = (runtimes: WorkstationDto['runtimes']): boolean =>

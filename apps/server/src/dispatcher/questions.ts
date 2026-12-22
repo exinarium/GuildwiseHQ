@@ -5,13 +5,13 @@ import { orgScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { endQuestionShift, escalateEvents, QUESTION_STALL_MS } from '../commands/escalation.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
-import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { agentCapBlocked, type ProviderCapState } from '../provider-keys/caps.ts';
 import { buildQuestionShiftStart, QUESTION_MAX_SHIFT_MINUTES } from '../runner-gateway/question-brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
+import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
 import { projectPausedSql } from './project-hold.ts';
 
 const ONLINE_WINDOW_MS = 45_000;
@@ -96,7 +96,12 @@ export async function questionPass(
     }
     if (!reachable || busy.has(r.routed_agent_id) || skipAgent(r.routed_agent_id) || workstationFull(r.ws_id))
       continue;
-    const ident = { runtime: r.runtime, model: r.agent_model, accountKey: account?.key ?? null, orgId: r.item_org_id };
+    const ident = {
+      runtime: r.runtime,
+      model: r.agent_model,
+      accountKey: account?.key ?? null,
+      orgId: r.item_org_id,
+    };
     if (endpoints.held(r.ws_id, ident)) continue;
     // The agent's model would spend the organization's key of a provider whose monthly cap is reached: the question waits.
     if (await agentCapBlocked(ctx.pool, agent, now, capCache, account?.key)) continue;

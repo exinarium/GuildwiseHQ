@@ -85,7 +85,9 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   // The local model endpoint limits, read once per call (only when some card is judged that far).
   let endpointLoad: Promise<EndpointLoad> | undefined;
   const endpoints = () => {
-    endpointLoad ??= EndpointLoad.load(ctx.pool, [...new Set(agentRows.map((r) => r.workstation_id as string))]);
+    endpointLoad ??= EndpointLoad.load(ctx.pool, [
+      ...new Set(agentRows.map((r) => r.workstation_id as string)),
+    ]);
     return endpointLoad;
   };
 

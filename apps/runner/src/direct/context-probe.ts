@@ -65,7 +65,9 @@ export function parseContextAnswer(kind: ProbeKind, json: unknown): EndpointCont
 }
 
 /** The requests to try, in order, all on the endpoint's own origin. */
-export function probeRequests(target: Pick<LocalEndpointTarget, 'baseUrl' | 'scope'>): Array<{ kind: ProbeKind; url: string }> {
+export function probeRequests(
+  target: Pick<LocalEndpointTarget, 'baseUrl' | 'scope'>,
+): Array<{ kind: ProbeKind; url: string }> {
   const u = new URL(target.baseUrl);
   const origin = u.origin;
   const base = `${origin}${u.pathname.replace(/\/+$/, '')}`;

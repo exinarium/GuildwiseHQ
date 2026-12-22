@@ -36,7 +36,10 @@ beforeEach(() => {
         url,
         ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
       });
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     }),
   );
 });
@@ -58,7 +61,12 @@ describe('local model endpoints', () => {
   });
 
   it('shows the reported size and no warning at or above 80,000 tokens', () => {
-    wrap(<LocalEndpoints w={ws([ep(), ep({ endpoint: '10.0.0.5:8000', context: { tokens: 80000, source: 'vllm' } })])} canEdit />);
+    wrap(
+      <LocalEndpoints
+        w={ws([ep(), ep({ endpoint: '10.0.0.5:8000', context: { tokens: 80000, source: 'vllm' } })])}
+        canEdit
+      />,
+    );
     const sizes = screen.getAllByTestId('local-endpoint-size');
     expect(sizes[0]).toHaveTextContent('131,072 tokens (reported by llama-server)');
     expect(sizes[1]).toHaveTextContent('80,000 tokens');
@@ -67,7 +75,12 @@ describe('local model endpoints', () => {
   });
 
   it('warns below 80,000 tokens', () => {
-    wrap(<LocalEndpoints w={ws([ep({ context: { tokens: 32768, source: 'llama-server', slots: 4 } })])} canEdit />);
+    wrap(
+      <LocalEndpoints
+        w={ws([ep({ context: { tokens: 32768, source: 'llama-server', slots: 4 } })])}
+        canEdit
+      />,
+    );
     expect(screen.getByTestId('local-endpoint-size')).toHaveTextContent('per slot, 4 slots');
     expect(screen.getByTestId('local-endpoint-context-warning')).toHaveTextContent(
       "this model's window is 32,768 tokens, so shifts will fail or be cut",
@@ -95,9 +108,10 @@ describe('local model endpoints', () => {
   it('shows a size entered by hand and the saved limit', () => {
     wrap(
       <LocalEndpoints
-        w={ws([ep({ probe: 'unknown', context: undefined })], [
-          { endpoint: '127.0.0.1:8080', maxShifts: 3, contextTokens: 100000 },
-        ])}
+        w={ws(
+          [ep({ probe: 'unknown', context: undefined })],
+          [{ endpoint: '127.0.0.1:8080', maxShifts: 3, contextTokens: 100000 }],
+        )}
         canEdit={false}
       />,
     );

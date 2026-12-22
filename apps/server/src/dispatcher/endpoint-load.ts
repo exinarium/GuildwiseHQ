@@ -96,7 +96,10 @@ export class EndpointLoad {
   endpointOf(wsId: string, s: ShiftEndpointIdentity): { endpoint: string; limit: number } | null {
     const ep = shiftEndpoint(s, this.endpoints.get(wsId));
     if (!ep) return null;
-    return { endpoint: ep.endpoint, limit: this.limits.get(`${wsId}|${ep.endpoint}`) ?? DEFAULT_LOCAL_ENDPOINT_SHIFTS };
+    return {
+      endpoint: ep.endpoint,
+      limit: this.limits.get(`${wsId}|${ep.endpoint}`) ?? DEFAULT_LOCAL_ENDPOINT_SHIFTS,
+    };
   }
 
   /** The shift would use a local endpoint that already runs as many shifts as its limit allows. */

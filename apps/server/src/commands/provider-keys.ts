@@ -6,6 +6,7 @@ import {
   CLAUDE_MAIN_SWAP_CAPABILITY,
   DIRECT_MODEL_CAPABILITY,
   DIRECT_RUNTIME,
+  type LocalEndpointSetting,
   normalizePrivateEndpoints,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
@@ -15,7 +16,6 @@ import {
   ProviderKeyResultSchema,
   type ReportedProvider,
   type SetProviderKeyRequest,
-  type LocalEndpointSetting,
   streamId,
   type WorkstationProvidersResponse,
 } from '@aom/shared';
@@ -24,8 +24,8 @@ import { visibleProjectIds } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
-import { conflict, notFound, unprocessable } from '../errors.ts';
 import { reportedEndpoints } from '../dispatcher/endpoint-load.ts';
+import { conflict, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { providersOf, runtimeReports } from '../sessions/offer.ts';
 import { userActor, userScope } from './common.ts';

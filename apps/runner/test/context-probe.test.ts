@@ -23,7 +23,9 @@ describe('parseContextAnswer', () => {
     expect(
       parseContextAnswer('props', { default_generation_settings: { n_ctx: 32768 }, total_slots: 4 }),
     ).toEqual({ tokens: 32768, source: 'llama-server', slots: 4 });
-    expect(parseContextAnswer('props', { default_generation_settings: { n_ctx: 131072 }, total_slots: 1 })).toEqual({
+    expect(
+      parseContextAnswer('props', { default_generation_settings: { n_ctx: 131072 }, total_slots: 1 }),
+    ).toEqual({
       tokens: 131072,
       source: 'llama-server',
       slots: 1,
@@ -33,7 +35,9 @@ describe('parseContextAnswer', () => {
     ).toEqual({ tokens: 4096, source: 'ollama' });
     expect(parseContextAnswer('ollama-ps', { models: [] })).toBeUndefined();
     expect(
-      parseContextAnswer('lm-studio', { data: [{ loaded_context_length: 65536, max_context_length: 262144 }] }),
+      parseContextAnswer('lm-studio', {
+        data: [{ loaded_context_length: 65536, max_context_length: 262144 }],
+      }),
     ).toEqual({ tokens: 65536, source: 'lm-studio' });
     expect(parseContextAnswer('lm-studio', { data: [{ max_context_length: 262144 }] })).toEqual({
       tokens: 262144,
@@ -58,9 +62,9 @@ describe('parseContextAnswer', () => {
       'http://127.0.0.1:8080/api/v0/models',
       'http://127.0.0.1:8080/v1/models',
     ]);
-    expect(probeRequests({ baseUrl: 'http://10.0.0.5:8000/v1', scope: 'openai-compatible' }).at(-1)?.url).toBe(
-      'http://10.0.0.5:8000/v1/models',
-    );
+    expect(
+      probeRequests({ baseUrl: 'http://10.0.0.5:8000/v1', scope: 'openai-compatible' }).at(-1)?.url,
+    ).toBe('http://10.0.0.5:8000/v1/models');
   });
 });
 
@@ -78,7 +82,9 @@ describe('ContextProbe', () => {
     expect(a).toEqual({ probe: 'ok', context: { tokens: 32768, source: 'llama-server', slots: 1 } });
     expect(seen).toHaveLength(1);
     expect(seen[0]?.init?.redirect).toBe('error');
-    expect((seen[0]?.init?.headers as Record<string, string>).authorization).toBe('Bearer local-secret-123');
+    expect(((seen[0]?.init?.headers ?? {}) as Record<string, string>).authorization).toBe(
+      'Bearer local-secret-123',
+    );
     expect(probe.peek('127.0.0.1:8080')).toMatchObject({ fresh: true, answer: a });
   });
 
@@ -87,7 +93,10 @@ describe('ContextProbe', () => {
       fetch: async (url) =>
         url.endsWith('/api/ps') ? json({ models: [{ context_length: 4096 }] }) : json({ error: 'no' }, 404),
     });
-    expect(await probe.refresh(target())).toEqual({ probe: 'ok', context: { tokens: 4096, source: 'ollama' } });
+    expect(await probe.refresh(target())).toEqual({
+      probe: 'ok',
+      context: { tokens: 4096, source: 'ollama' },
+    });
   });
 
   it('is unknown on errors, timeouts, bad JSON and oversized bodies', async () => {

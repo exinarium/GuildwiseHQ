@@ -54,7 +54,12 @@ describe('local endpoints', () => {
   });
 
   const eps: ReportedEndpoint[] = [
-    { endpoint: 'localhost:8080', uses: [{ scope: 'gateway' }], probe: 'ok', context: { tokens: 131072, source: 'llama-server' } },
+    {
+      endpoint: 'localhost:8080',
+      uses: [{ scope: 'gateway' }],
+      probe: 'ok',
+      context: { tokens: 131072, source: 'llama-server' },
+    },
     {
       endpoint: '192.168.1.12:11434',
       uses: [{ scope: 'openai-compatible' }, { scope: 'gateway', account: 'work' }],
@@ -68,7 +73,9 @@ describe('local endpoints', () => {
   });
 
   it('maps a shift to its local endpoint', () => {
-    expect(shiftEndpoint({ runtime: 'claude-code', model: 'gateway:qwen3' }, eps)?.endpoint).toBe('localhost:8080');
+    expect(shiftEndpoint({ runtime: 'claude-code', model: 'gateway:qwen3' }, eps)?.endpoint).toBe(
+      'localhost:8080',
+    );
     expect(
       shiftEndpoint({ runtime: 'claude-code', model: 'gateway:qwen3', accountKey: 'work' }, eps)?.endpoint,
     ).toBe('192.168.1.12:11434');
@@ -79,8 +86,10 @@ describe('local endpoints', () => {
       '192.168.1.12:11434',
     );
     expect(
-      shiftEndpoint({ runtime: 'direct-model', model: 'openai-compatible:qwen', accountKey: 'org', orgId: ORG }, eps)
-        ?.endpoint,
+      shiftEndpoint(
+        { runtime: 'direct-model', model: 'openai-compatible:qwen', accountKey: 'org', orgId: ORG },
+        eps,
+      )?.endpoint,
     ).toBe('10.0.0.5:8000');
     // the cloud: Claude subscription, Bedrock, another provider
     expect(shiftEndpoint({ runtime: 'claude-code', model: 'claude-sonnet-4-5' }, eps)).toBeNull();
@@ -88,13 +97,17 @@ describe('local endpoints', () => {
     expect(shiftEndpoint({ runtime: 'direct-model', model: 'openai:gpt-5' }, eps)).toBeNull();
     // a gateway not reported (a public one) is not local
     expect(shiftEndpoint({ runtime: 'claude-code', model: 'gateway:x' }, [])).toBeNull();
-    expect(shiftEndpoint({ runtime: 'claude-code', model: 'gateway:x', accountKey: 'other' }, eps)).toBeNull();
+    expect(
+      shiftEndpoint({ runtime: 'claude-code', model: 'gateway:x', accountKey: 'other' }, eps),
+    ).toBeNull();
   });
 
   it('the card model override wins only for its runtime', () => {
     expect(shiftModelFor('claude-code', 'claude-sonnet-4-5', null)).toBe('claude-sonnet-4-5');
     expect(shiftModelFor('claude-code', 'claude-sonnet-4-5', { model: 'gateway:q' })).toBe('gateway:q');
-    expect(shiftModelFor('claude-code', 'a', { model: 'gateway:q', runtime: 'claude-code' })).toBe('gateway:q');
+    expect(shiftModelFor('claude-code', 'a', { model: 'gateway:q', runtime: 'claude-code' })).toBe(
+      'gateway:q',
+    );
     expect(shiftModelFor('claude-code', 'a', { model: 'gpt', runtime: 'codex' })).toBe('a');
   });
 });

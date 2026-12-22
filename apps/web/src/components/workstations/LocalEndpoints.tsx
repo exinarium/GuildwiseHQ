@@ -32,8 +32,8 @@ export function LocalEndpoints({ w, canEdit }: { w: WorkstationDto; canEdit: boo
     <div className="mt-3" data-testid="local-endpoints">
       <p className="mb-1 text-xs font-medium text-subtle">Local model endpoints</p>
       <p className="text-sm text-muted">
-        Model servers on this computer or your network that agents here use. Shift prompts are 40k to 70k tokens, so
-        a model needs a context window of at least 80,000 tokens.
+        Model servers on this computer or your network that agents here use. Shift prompts are 40k to 70k
+        tokens, so a model needs a context window of at least 80,000 tokens.
       </p>
       <ul className="mt-2 flex flex-col gap-3">
         {list.map((e, i) => (

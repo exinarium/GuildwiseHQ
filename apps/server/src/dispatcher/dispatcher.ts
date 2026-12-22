@@ -304,7 +304,11 @@ export class Dispatcher {
     };
     // Shifts on each local model endpoint against its limit (default 1): a single-slot server shared by several shifts thrashes its
     // prompt cache. Cloud backends map to no endpoint. A held card is simply not claimed this pass: it stays queued.
-    const endpoints = await this.safely('endpoint-load', () => EndpointLoad.load(this.ctx.pool), EndpointLoad.empty());
+    const endpoints = await this.safely(
+      'endpoint-load',
+      () => EndpointLoad.load(this.ctx.pool),
+      EndpointLoad.empty(),
+    );
     const identOf = (row: Row, override: unknown, accountKey: string) => ({
       runtime: row.runtime as string,
       model: shiftModelFor(row.runtime, row.model, override as { model: string; runtime?: string } | null),
@@ -365,7 +369,9 @@ export class Dispatcher {
           return (
             cands.find((c) => {
               const acct = accountOf(a.row, c.project_id, a.capped);
-              return !!acct && !endpoints.held(a.row.workstation_id, identOf(a.row, c.model_override, acct.key));
+              return (
+                !!acct && !endpoints.held(a.row.workstation_id, identOf(a.row, c.model_override, acct.key))
+              );
             })?.id ?? null
           );
         })();
@@ -408,7 +414,11 @@ export class Dispatcher {
     // Every sub-pass below is isolated: a throw in one is logged and the others (and `sendShiftStart` for the claims
     // already made above) still run. Without this a throw released claims that never got their `shift.start`.
     made.push(
-      ...(await this.safely('overflow', () => this.overflowPass(agents, nowMs, full, accountOf, endpoints), [])),
+      ...(await this.safely(
+        'overflow',
+        () => this.overflowPass(agents, nowMs, full, accountOf, endpoints),
+        [],
+      )),
     );
     // The DevOps, question and BA passes respect the workstation's shift limit like the card passes do (each shift they
     // start counts, so the next pass sees it).
@@ -421,7 +431,11 @@ export class Dispatcher {
     counted(await this.safely('question', () => questionPass(this.ctx, cooling, full, endpoints), []));
     counted(await this.safely('ba-task', () => baTaskPass(this.ctx, cooling, full, endpoints), []));
     counted(
-      await this.safely('release-prep-task', () => releasePrepTaskPass(this.ctx, cooling, full, endpoints), []),
+      await this.safely(
+        'release-prep-task',
+        () => releasePrepTaskPass(this.ctx, cooling, full, endpoints),
+        [],
+      ),
     );
     await this.safely('ceo', () => ceoPass(this.ctx), undefined);
     // Delivery: merge triggers that are due become deploy requests; deploys nobody collected expire (never throws).

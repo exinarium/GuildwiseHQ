@@ -13,9 +13,9 @@ import {
   endpointKeyOf,
   isLocalBaseUrl,
   isReservedAccountName,
-  type LocalEndpointScope,
   type KeySource,
   keyIdOfSpki,
+  type LocalEndpointScope,
   MAIN_ACCOUNT,
   normalizeEndpoint,
   normalizePrivateEndpoints,
@@ -838,7 +838,12 @@ export class ProviderStore {
   localEndpoints(): LocalEndpointTarget[] {
     const entries = this.endpoints();
     const byKey = new Map<string, LocalEndpointTarget>();
-    const add = (scope: LocalEndpointScope, use: EndpointUse, baseUrl: string | undefined, headers: Record<string, string>) => {
+    const add = (
+      scope: LocalEndpointScope,
+      use: EndpointUse,
+      baseUrl: string | undefined,
+      headers: Record<string, string>,
+    ) => {
       if (!baseUrl || !isLocalBaseUrl(baseUrl, entries)) return;
       const key = endpointKeyOf(baseUrl);
       if (!key) return;

@@ -48,7 +48,11 @@ export function isLocalBaseUrl(baseUrl: string, privateEndpoints: readonly strin
   try {
     const u = new URL(baseUrl.trim());
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    return isLocalEndpoint(u.hostname, Number(u.port || (u.protocol === 'https:' ? 443 : 80)), privateEndpoints);
+    return isLocalEndpoint(
+      u.hostname,
+      Number(u.port || (u.protocol === 'https:' ? 443 : 80)),
+      privateEndpoints,
+    );
   } catch {
     return false;
   }
@@ -126,8 +130,7 @@ export function shiftEndpoint(
   if (key === 'org') return shift.orgId ? usesOf((u) => u.orgId === shift.orgId) : null;
   if (key !== 'main') return usesOf((u) => u.account === key);
   return (
-    usesOf((u) => !u.account && !u.orgId) ??
-    (shift.orgId ? usesOf((u) => u.orgId === shift.orgId) : null)
+    usesOf((u) => !u.account && !u.orgId) ?? (shift.orgId ? usesOf((u) => u.orgId === shift.orgId) : null)
   );
 }
 
