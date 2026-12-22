@@ -2798,7 +2798,13 @@ const AOM_SPECS: Array<{ path: string[]; spec: FlagSpec }> = [
     },
   },
   { path: ['deploy', 'status'], spec: { valueLongs: ['project', 'run'], maxPositionals: 0 } },
-  { path: ['devops-done'], spec: { valueLongs: ['summary', 'message', 'note'], maxPositionals: 6 } },
+  {
+    path: ['devops-done'],
+    spec: {
+      valueLongs: ['summary', 'message', 'note', 'summary-file', 'commands-file', 'command'],
+      maxPositionals: 6,
+    },
+  },
   { path: ['devops-question'], spec: { valueLongs: ['question', 'message'], maxPositionals: 6 } },
 ];
 

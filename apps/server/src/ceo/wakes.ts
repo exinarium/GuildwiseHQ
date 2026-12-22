@@ -84,6 +84,52 @@ export async function deskSubject(
   return title ? { key: `desk:${sub}:${title}`, state: '' } : undefined;
 }
 
+/** What Ada is told when a DevOps request she filed ends. Undefined when the request is not hers. */
+export async function devopsResultDetail(
+  db: Queryable,
+  orgId: string,
+  p: { requestId?: string; status?: string; summary?: string; note?: string; reason?: string; by?: { name?: string } },
+  type: string,
+): Promise<
+  | {
+      status: string;
+      summary: string;
+      commands: string[];
+      reason?: string;
+      cancelledBy?: string;
+      cardRef?: string;
+    }
+  | undefined
+> {
+  if (!p.requestId) return undefined;
+  const req = await one(
+    db,
+    `SELECT r.thread_id, r.summary, c.ref AS card_ref FROM devops_requests r LEFT JOIN cards c ON c.id = r.card_id
+      WHERE r.id=$1 AND r.org_id=$2 AND r.origin='ceo' AND r.requested_by_kind='agent'
+        AND EXISTS (SELECT 1 FROM agents a WHERE a.id = r.requested_by_id AND a.org_id = r.org_id AND a.role_key='ceo')`,
+    [p.requestId, orgId],
+  );
+  if (!req) return undefined;
+  const msg = await one(
+    db,
+    `SELECT data FROM thread_messages WHERE thread_id=$1 AND kind='handoff' ORDER BY created_at DESC, event_seq DESC LIMIT 1`,
+    [req.thread_id],
+  );
+  const commands = Array.isArray(msg?.data?.commands) ? (msg?.data?.commands as unknown[]).map(String) : [];
+  const cancelled = type === 'DevOpsRequestCancelled';
+  return {
+    status: cancelled ? 'cancelled' : (p.status ?? 'done'),
+    summary: cancelled ? String(req.summary ?? '') : (p.summary ?? ''),
+    commands,
+    ...(cancelled
+      ? { reason: p.note ?? p.reason ?? 'cancelled', ...(p.by?.name ? { cancelledBy: p.by.name } : {}) }
+      : p.status === 'failed'
+        ? { reason: p.summary ?? 'failed' }
+        : {}),
+    ...(req.card_ref ? { cardRef: String(req.card_ref) } : {}),
+  };
+}
+
 export async function enqueueWake(db: Queryable, orgId: string, w: NewWake, now: Date): Promise<boolean> {
   const subjectKind = w.subjectKind ?? '';
   const subjectId = w.subjectId ?? '';
@@ -178,6 +224,7 @@ export function registerCeoWakes(ctx: Ctx): () => void {
       type === 'CardFinalized' ||
       type === 'CardCancelled' ||
       type === 'DevOpsRequestCompleted' ||
+      type === 'DevOpsRequestCancelled' ||
       type === 'QuestionAnswered' ||
       // A document a shift filed waits for approval: the CEO gives her verdict (policy 'document approval').
       (type === 'DocumentCreated' &&
@@ -370,10 +417,15 @@ export function registerCeoWakes(ctx: Ctx): () => void {
       case 'QuestionAnswered':
       case 'CardFinalized':
       case 'CardCancelled':
+      case 'DevOpsRequestCancelled':
       case 'DevOpsRequestCompleted': {
         // Follow-up: something a CEO task watches changed.
         const id: string | undefined = p.cardId ?? p.requestId ?? p.deskItemId;
         if (!id) return;
+        const adaResult =
+          type === 'DevOpsRequestCompleted' || type === 'DevOpsRequestCancelled'
+            ? await devopsResultDetail(ctx.pool, orgId, p, type)
+            : undefined;
         // A card split by repository scoping is replaced by its children: the CEO is told which, to follow them.
         const split =
           type === 'CardCancelled' && p.cause === 'split' && Array.isArray(p.childCardIds)
@@ -395,8 +447,29 @@ export function registerCeoWakes(ctx: Ctx): () => void {
               subjectKind: 'task',
               subjectId: t.id,
               subjectLabel: t.title,
-              detail: { changed: type, ...(split ? { cause: 'split', children: split.refs } : {}) },
+              detail: {
+                changed: type,
+                ...(adaResult ? { result: adaResult } : {}),
+                ...(split ? { cause: 'split', children: split.refs } : {}),
+              },
               eventSeq: e.seq,
+            },
+            now,
+          );
+        else if (adaResult)
+          // Ada's own request ended: she gets the result, the commands and the reason (done, failed or cancelled).
+          await enqueueWake(
+            ctx.pool,
+            orgId,
+            {
+              reason: 'devops_result',
+              urgency: adaResult.status === 'done' ? 'normal' : 'urgent',
+              subjectKind: 'devops',
+              subjectId: id,
+              subjectLabel: adaResult.summary.slice(0, 200),
+              detail: adaResult,
+              eventSeq: e.seq,
+              dedupe: { key: `devops:${id}:result`, state: adaResult.status },
             },
             now,
           );

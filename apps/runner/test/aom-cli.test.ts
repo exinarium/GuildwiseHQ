@@ -422,6 +422,37 @@ describe('aom CLI', () => {
     expect(await t.run('devops-done')).toBe(1);
   });
 
+  it('devops-done in the file form reads the summary and the commands from files (the close a box shift can run)', async () => {
+    const t = await setup();
+    t.ctx.readFile = (p) => {
+      if (p === '/scratch/devops-summary.md') return 'Fixed /home/u/.cache and $HOME/x with `make`\n';
+      if (p === '/scratch/devops-commands.txt') return 'ls ~/x\n\n  docker ps  \n';
+      throw new Error(`ENOENT ${p}`);
+    };
+    expect(
+      await t.run(
+        'devops-done',
+        '--summary-file',
+        '/scratch/devops-summary.md',
+        '--commands-file',
+        '/scratch/devops-commands.txt',
+        '--command',
+        'first',
+      ),
+    ).toBe(0);
+    expect(t.reports.at(-1)).toMatchObject({
+      outcomeId: 'devops_done',
+      data: {
+        summary: 'Fixed /home/u/.cache and $HOME/x with `make`\n',
+        commands: ['first', 'ls ~/x', 'docker ps'],
+      },
+    });
+    // a missing file is an error and nothing is reported
+    const n = t.reports.length;
+    expect(await t.run('devops-done', '--summary-file', '/scratch/devops-summary.md', '--commands-file', '/nope')).toBe(1);
+    expect(t.reports.length).toBe(n);
+  });
+
   it('devops-approval --blocked-by names the switch that is off (UAT 1.10.0 finding 3)', async () => {
     const t = await setup();
     expect(
