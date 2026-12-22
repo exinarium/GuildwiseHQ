@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BacklogPriority, BacklogTag } from '../backlog/index.ts';
+import { TRIAGE_STATES, TRIAGE_VERDICTS } from '../backlog/triage.ts';
 import { defineEvent, Id } from './define.ts';
 import { OutsideMark } from './ledger.ts';
 
@@ -54,9 +55,31 @@ export const backlogEvents = [
       itemId: Id,
       cardId: Id.optional(),
       cardRef: z.string().optional(),
-      /** Why it was dropped, when the dropper said (history only; the API's drop reason). */
-      reason: z.string().max(2000).optional(),
+      /** Why it was dropped (shown on the Backlog page). Absent on old events. */
+      reason: z.string().max(500).optional(),
+      /** Absent on old events: `card` when `cardId` is set, else `owner`. */
+      by: z.enum(['owner', 'ceo', 'card']).optional(),
       outside: OutsideMark.optional(),
+    }),
+  ),
+  /** The undo of Ada's drop: the item is open again. */
+  defineEvent('BacklogItemReopened', z.object({ itemId: Id, reason: z.string().max(500) })),
+  /** One verdict of one triage run; appended again for the same (item, run) only when its state changes. */
+  defineEvent(
+    'BacklogItemTriaged',
+    z.object({
+      itemId: Id,
+      runKey: z.string().max(120),
+      releaseLabel: z.string().max(120).optional(),
+      verdict: z.enum(TRIAGE_VERDICTS),
+      rule: z.string().max(40),
+      reason: z.string().max(500),
+      state: z.enum(TRIAGE_STATES),
+      why: z.string().max(300).optional(),
+      repeatOfId: z.string().max(100).optional(),
+      cardRef: z.string().optional(),
+      deskItemId: Id.optional(),
+      level: z.enum(['hands_off', 'check_ins', 'hands_on']),
     }),
   ),
   /** The item will be closed by this card: it drops when every non-cancelled linked card is done. */

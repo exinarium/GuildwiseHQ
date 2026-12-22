@@ -7,6 +7,7 @@ export * from './attachments/index.ts';
 export * from './authz/index.ts';
 export * from './avatars/index.ts';
 export * from './backlog/index.ts';
+export * from './backlog/triage.ts';
 export * from './blog/index.ts';
 export * from './boardroom/index.ts';
 export * from './boardroom/prompt.ts';

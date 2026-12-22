@@ -116,6 +116,45 @@ describe('the project backlog', () => {
     expect(screen.getByRole('tab', { name: 'Board' })).toBeInTheDocument();
   });
 
+  it('shows why Ada dropped an item and the triage verdict of an open one', async () => {
+    stub({
+      items: [
+        item(1, { status: 'dropped', dropReason: 'Duplicate of "Dark mode"', droppedBy: 'ceo' }),
+        item(2, {
+          title: 'Rare crash',
+          triage: {
+            verdict: 'park',
+            state: 'acted',
+            reason: 'A rare case: it waits until it happens again or you ask for it.',
+            why: null,
+            releaseLabel: 'TOY v1.4.0',
+            at: '2026-10-11T10:00:00.000Z',
+          },
+        }),
+        item(3, {
+          title: 'Plan names',
+          triage: {
+            verdict: 'drop',
+            state: 'with_owner',
+            reason: 'Low priority',
+            why: 'billing is always yours',
+            releaseLabel: null,
+            at: '2026-10-11T10:00:00.000Z',
+          },
+        }),
+      ],
+    });
+    renderPage();
+    expect(await screen.findByTestId('backlog-drop-reason')).toHaveTextContent(
+      'Dropped by Ada: Duplicate of "Dark mode"',
+    );
+    const triage = screen.getAllByTestId('backlog-triage');
+    expect(triage[0]).toHaveTextContent('Parked');
+    expect(triage[0]).toHaveTextContent('A rare case');
+    expect(triage[1]).toHaveTextContent('Waiting for you');
+    expect(triage[1]).toHaveTextContent('billing is always yours');
+  });
+
   it('asks for Open items only by default', async () => {
     const calls = stub();
     renderPage();

@@ -98,6 +98,21 @@ export const BacklogItemDto = z.object({
   linkedCards: z.array(BacklogLinkedCard).optional(),
   /** The card whose finish dropped the item (null for a manual drop). */
   droppedByCardRef: z.string().nullable().optional(),
+  /** Why it was dropped, and by whom (absent on old items). */
+  dropReason: z.string().nullable().optional(),
+  droppedBy: z.enum(['owner', 'ceo', 'card']).nullable().optional(),
+  /** The latest triage verdict of an open item. */
+  triage: z
+    .object({
+      verdict: z.enum(['release_now', 'next_batch', 'park', 'drop']),
+      state: z.enum(['acted', 'pending', 'with_owner', 'suggested', 'owner_decided', 'owner_kept']),
+      reason: z.string(),
+      why: z.string().nullable(),
+      releaseLabel: z.string().nullable(),
+      at: z.string(),
+    })
+    .nullable()
+    .optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
