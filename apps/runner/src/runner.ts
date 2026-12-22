@@ -273,6 +273,7 @@ import {
 } from './devops/request-folders.ts';
 import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
+import { markOverrideRequestSent, pendingOverrideRequest } from './direct/backend-cli.ts';
 import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
 import { realDoctorProbes } from './doctor/probes.ts';
@@ -5932,11 +5933,23 @@ export class Runner {
 
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
+    this.reportOverrideRequest();
     const on = this.authority.policy().devopsInstall;
     if (on === undefined || on === this.sentInstall) return;
     this.client.send('devops.install.local', { on });
     this.sentInstall = on;
     if (on) for (const [k, b] of this.blocked) if (b.switch === 'allowInstall') this.blocked.delete(k);
+  }
+
+  /**
+   * GWP-462: the installer chose a non-Claude backend (`backend set gateway --request-override`). Sent once; the server
+   * turns the workstation switch on only when none is set yet and ignores a request id it already applied.
+   */
+  private reportOverrideRequest(): void {
+    const req = pendingOverrideRequest(this.paths.root);
+    if (!req) return;
+    this.client.send('workstation.override.local', { override: req.override, requestId: req.requestId });
+    markOverrideRequestSent(this.paths.root, req.requestId);
   }
 
   /**
