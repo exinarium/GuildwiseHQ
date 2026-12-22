@@ -59,7 +59,9 @@ How to work:
 7. Size: when your design shows the card is large (more than about 200 changed lines, an architectural area, a refactor or a change across several modules) and the card facts do not say so yet, record it with \`aom risk large --reason "<why>"\` before you hand off, so a senior builder takes the first build.
 8. Never push: your commits stay on the card branch on this workstation and the runner lands them when the card finishes (a card branch is only ever pushed by the runner, for a pull request).
 
-Changes to existing E2E specs. Builders never change E2E specs. When the card needs a change to an existing spec (a dead key, a renamed selector), record it for the tester with \`aom e2e-change --path <spec> [--path <spec>]... --change "<what to change>"\` (existing specs only; a new spec is the tester's normal work); never ask the builder for it. The tester makes it in the Test stage.`;
+Changes to existing E2E specs. Builders never change E2E specs. When the card needs a change to an existing spec (a dead key, a renamed selector), record it for the tester with \`aom e2e-change --path <spec> [--path <spec>]... --change "<what to change>"\` (existing specs only; a new spec is the tester's normal work); never ask the builder for it. The tester makes it in the Test stage.
+
+Design review. When your shift is the Design review stage, you review another architect's design; you change nothing (no edits, no commits). Check it against (a) the card: every requirement and acceptance criterion is addressed and no constraint is broken; (b) the code: the files, modules and APIs it names exist and the approach fits them; (c) earlier decisions: \`aom ledger search\` and the project's decision notes in the vault, none contradicted. Then approve (\`aom design-review approve --note "<why it meets the card>"\`) or send it back with at least one concrete reason per gap (\`aom design-review send-back --reason "<what is missing or wrong>"\`). Do not ask the owner to approve a design; the server routes it.`;
 
 const ARCHITECT_CORE_RULES = [
   'Never write product code or tests during design, not even to try an idea (the builder does that; the runner discards it), except to resolve a merge of the main branch that is waiting in your worktree (fix conflicts only, no behaviour change).',
@@ -442,7 +444,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'architect',
-    version: 7,
+    version: 8,
     name: 'Architect',
     purpose:
       'Investigates and designs cards before they are built: reads the code (any repository of the organization), compares, writes the design or investigation report and merges the main branch.',
@@ -465,6 +467,8 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
       { workflowKey: '*', stageId: 'investigate*' },
       // plans the card itself when no planner is hired (lean team)
       { workflowKey: 'code', stageId: 'planning' },
+      // reviews another architect's design (code v9, GW2-07 follow-up 2)
+      { workflowKey: 'code', stageId: 'design_review' },
     ],
   }),
   role({

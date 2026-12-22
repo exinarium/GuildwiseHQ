@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { InvolvementLevel } from '../ceo/involvement-schema.ts';
 import {
   LOCAL_STEP_KINDS,
   localCliOk,
@@ -160,6 +161,8 @@ export const SetupOffersWireSchema = z.object({
         role: z.string().regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,40}$/u),
         devopsAgentId: z.uuid().optional(),
         devopsAgentName: PlainNameSchema.optional(),
+        /** The involvement question: the stored level, and whether nobody has answered it yet (Owner only). */
+        involvement: z.object({ level: InvolvementLevel, ask: z.boolean() }).optional().catch(undefined),
       }),
     )
     .max(500),

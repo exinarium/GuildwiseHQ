@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { PlainNameSchema, type SetupOffersWire, urlHasPassword } from '@aom/shared';
+import { InvolvementLevel, PlainNameSchema, type SetupOffersWire, urlHasPassword } from '@aom/shared';
 import { z } from 'zod';
 import { writeFileAtomic } from '../policy/store.ts';
 
@@ -22,6 +22,8 @@ export const SetupOfferSchema = z.object({
   /** The DevOps agent the server reports for this organization on this workstation; without one nothing can be granted yet. */
   devopsAgentId: z.uuid().optional(),
   devopsAgentName: PlainNameSchema.optional(),
+  /** The involvement question: the stored level, and whether the Owner has not answered it yet. */
+  involvement: z.object({ level: InvolvementLevel, ask: z.boolean() }).optional().catch(undefined),
 });
 export type SetupOffer = z.infer<typeof SetupOfferSchema>;
 

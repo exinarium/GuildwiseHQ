@@ -1,3 +1,4 @@
+import { ADA_AUTHORITY_FIELDS } from './ada.ts';
 import type { NeverByKeyCode } from './never-list.ts';
 import type { ApiScope } from './scopes.ts';
 
@@ -47,6 +48,22 @@ export interface PublicApiOperation {
 
 export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>> = Object.freeze({
   me: { id: 'me', method: 'GET', path: '/api/v1/me', scope: null, rateClass: 'read' },
+  'ada.message.post': {
+    id: 'ada.message.post',
+    method: 'POST',
+    path: '/api/v1/ada/messages',
+    scope: 'ada:chat',
+    rateClass: 'write',
+    action: 'ada.message.post',
+    never: { forbiddenFields: ADA_AUTHORITY_FIELDS, where: 'in Guildwise' },
+  },
+  'ada.messages.list': {
+    id: 'ada.messages.list',
+    method: 'GET',
+    path: '/api/v1/ada/messages',
+    scope: 'ada:chat',
+    rateClass: 'read',
+  },
 });
 
 /**
@@ -67,6 +84,11 @@ export const DENIED_ACTIONS: Readonly<Record<string, NeverByKeyCode>> = Object.f
   'ceo.involvement': 'ada_authority',
   'ceo.handover': 'ada_authority',
   'ceo.pause': 'ada_authority',
+  'ceo.tasks': 'ada_authority',
+  'ceo.turn.confirm': 'ada_authority',
+  'ceo.owner_turn': 'ada_authority',
+  'ceo.queue.decide': 'ada_authority',
+  'ceo.permissions': 'security_approval',
   'deploy.release_from_queue': 'production',
   'deploy.rollback': 'production',
   'deploy.release': 'production',

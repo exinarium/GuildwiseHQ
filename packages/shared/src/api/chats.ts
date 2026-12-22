@@ -37,6 +37,8 @@ export const ChatDtoSchema = z.object({
   archived: z.boolean().optional(),
   /** The viewer created it, so may delete it (unless it is linked to a card). */
   mine: z.boolean().optional(),
+  /** The chat of an organization API key with Ada: the Owner reads it, only the key writes in it. */
+  apiKey: z.object({ name: z.string() }).optional(),
 });
 export type ChatDto = z.infer<typeof ChatDtoSchema>;
 

@@ -78,6 +78,8 @@ interface Brief {
     unlandedDependencies?: Array<{ ref: string; title: string; status: string }>;
     report?: { reportPath: string; location: string; summary: string };
   };
+  /** Design review shift (code v9): the criteria to check the design against. */
+  designReview?: { round: number; acceptanceCriteria: string[] };
 }
 
 const emit = (ev: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(ev)}\n`);
@@ -186,6 +188,7 @@ async function report(brief: Brief, action: Action): Promise<{ code: number; out
   }
   if (brief.shift.outcomes.some((o) => o.data === 'candidates' || o.data === 'digest'))
     return feedWork(brief, action);
+  if (brief.shift.outcomes.some((o) => o.data === 'designReview')) return designReviewWork(brief);
   if (brief.shift.outcomes.some((o) => o.data === 'investigation')) return architectWork(brief, action);
   const failing = action === 'changes' || action === 'fail';
   const outcomes = brief.shift.outcomes;
@@ -302,6 +305,48 @@ const keepBothSides = (text: string): string =>
     .split('\n')
     .filter((l) => !/^(<{7} |={7}$|>{7} )/.test(l))
     .join('\n');
+
+/**
+ * Scripted design reviewer (code v9 Design review): reads the design report in the worktree and sends the design back
+ * with "Acceptance criterion not addressed: <line>" for the first criterion none of whose key words (5+ letters) the
+ * report mentions; approves otherwise. Changes nothing in the worktree.
+ */
+async function designReviewWork(brief: Brief): Promise<{ code: number; out: string; err: string }> {
+  const path = brief.investigation?.reportPath;
+  const text = (
+    path && existsSync(path) ? readFileSync(path, 'utf8') : (brief.investigation?.report?.summary ?? '')
+  ).toLowerCase();
+  const criteria = brief.designReview?.acceptanceCriteria ?? [];
+  const words = (c: string) => (c.toLowerCase().match(/[a-z0-9-]{5,}/g) ?? []) as string[];
+  const missing = criteria.find((c) => words(c).length > 0 && !words(c).some((w) => text.includes(w)));
+  const checklist = join(
+    mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'design-review-')),
+    'criteria.json',
+  );
+  writeFileSync(
+    checklist,
+    JSON.stringify(
+      criteria.map((c) => ({ criterion: c.slice(0, 500), verdict: c === missing ? 'missing' : 'addressed' })),
+    ),
+  );
+  if (missing)
+    return aom([
+      'design-review',
+      'send-back',
+      '--reason',
+      `Acceptance criterion not addressed: ${missing}`.slice(0, 2000),
+      '--checklist-file',
+      checklist,
+    ]);
+  return aom([
+    'design-review',
+    'approve',
+    '--note',
+    `mock design review: the design addresses all ${criteria.length} acceptance criteria`,
+    '--checklist-file',
+    checklist,
+  ]);
+}
 
 /**
  * Scripted architect (Investigate & design). Resolves a main-branch merge that is waiting in the worktree (keeping both

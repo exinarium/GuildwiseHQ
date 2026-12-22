@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
 import { CardBacklogItem } from '../backlog/index.ts';
+import { DesignApprovalDtoSchema } from '../cards/design-approval.ts';
 import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
 import {
@@ -170,6 +171,8 @@ export const CardDtoSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Design approval by another architect or Ada (code v9): who approved, and the last send-back with its reasons. */
+  designApproval: DesignApprovalDtoSchema.nullable().optional(),
   createdAt: IsoTime,
   updatedAt: IsoTime,
   finalizedAt: IsoTime.nullable(),

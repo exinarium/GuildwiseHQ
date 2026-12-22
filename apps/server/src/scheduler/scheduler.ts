@@ -3,6 +3,7 @@ import { cloudTick } from '../cloud/tick.ts';
 import { autoPublishDue } from '../commands/blog.ts';
 import { blogDigestTick } from '../commands/blog-digest.ts';
 import { evaluateAllBudgets } from '../commands/budgets.ts';
+import { sweepDesignReviewers } from '../commands/design-approval.ts';
 import { sweepStagedDocumentFiles } from '../commands/document-filing.ts';
 import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
@@ -231,6 +232,10 @@ export class Scheduler {
       await governanceTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'governance tick failed'));
       // Follow-up and chase: open desk items past the organization's window nudge their owner (once per window).
       await followUpSweep(this.ctx).catch((err) => this.ctx.log.error({ err }, 'follow-up sweep failed'));
+      // A design waiting for a review nobody can take any more (the other architect left) goes to Ada.
+      await sweepDesignReviewers(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'design reviewer sweep failed'),
+      );
       // Routine decisions held in quiet hours go out when the person's quiet hours end.
       await releaseHeldPushes(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'held push release failed'),

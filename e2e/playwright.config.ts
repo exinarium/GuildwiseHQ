@@ -78,6 +78,8 @@ const config = defineConfig({
     { name: 'involvement-routing', testMatch: 'involvement-routing.spec.ts', dependencies: ['auth'] },
     // Ada as the operator: the watch loop acts within the involvement level and lists it in the daily report
     { name: 'operator-loop', testMatch: 'operator-loop.spec.ts', dependencies: ['auth'] },
+    // "How involved do you want to be?" in setup: the hub step and page, Settings > Ada closing it, a scripted computer's answer.
+    { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
@@ -216,6 +218,7 @@ const config = defineConfig({
     // 'Suggest a picture' brief of a hand-written article: its own platform administrator.
     { name: 'blog-suggest-picture', testMatch: 'blog-suggest-picture.spec.ts', dependencies: ['auth'] },
     { name: 'org-api-keys', testMatch: 'org-api-keys.spec.ts', dependencies: ['auth'] },
+    { name: 'ada-api-messages', testMatch: 'ada-api-messages.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },

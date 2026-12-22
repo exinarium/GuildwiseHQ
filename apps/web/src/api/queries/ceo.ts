@@ -7,9 +7,13 @@ import type {
   CeoSettingsDto,
   CeoStatusDto,
   CeoTaskDtoApi,
+  ChooseFirstInvolvementRequest,
+  ChooseFirstInvolvementResponse,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put, qs } from '../client.ts';
+
+import { setupKey } from './setup.ts';
 
 export const ceoKey = ['ceo'] as const;
 
@@ -97,6 +101,18 @@ export const useSaveCeoPolicy = () =>
   useCeoMutation((b: { policy: CeoPolicy; confirmDelegation?: boolean; note?: string }) =>
     put<CeoPolicyDto>('/ceo/policy', b),
   );
+/** The Owner's first answer in setup; the hub follows because the setup checklist is refreshed. */
+export const useChooseFirstInvolvement = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: ChooseFirstInvolvementRequest) =>
+      post<ChooseFirstInvolvementResponse>('/ceo/involvement/first', b),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ceoKey });
+      void qc.invalidateQueries({ queryKey: setupKey });
+    },
+  });
+};
 export const useResetCeoPolicy = () =>
   useCeoMutation(() => post<CeoPolicyDto>('/ceo/policy/reset', { confirmDelegation: true }));
 

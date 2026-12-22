@@ -65,8 +65,18 @@ export function toChatDto(ctx: Ctx, r: Row, viewerId: string): ChatDto {
     ...(Number(r.unread_count) > 0 ? { unreadCount: Math.min(Number(r.unread_count), CHAT_UNREAD_MAX) } : {}),
     archived: !!r.archived,
     mine: r.created_by === viewerId,
+    ...(r.api_key_name ? { apiKey: { name: String(r.api_key_name) } } : {}),
   };
 }
+
+/**
+ * The org Owner sees the Ada chats of the organization's API keys (read-only: the relay only lets the creator write).
+ * `viewer` is the SQL parameter of the viewing user.
+ */
+export const keyAdaThreadVisible = (viewer: string) => `(t.kind = 'chat' AND EXISTS (
+  SELECT 1 FROM org_api_keys k JOIN org_members om ON om.org_id = k.org_id AND om.user_id = ${viewer}
+     AND om.status = 'active' AND om.role = 'owner'
+   WHERE k.operator_user_id = t.created_by AND k.org_id = t.org_id))`;
 
 /** `$1` is the viewing user: `archived` is whether they closed the chat, `unread_count` the agent messages after their read marker. */
 const CHAT_SELECT = `
@@ -82,7 +92,8 @@ SELECT t.*, a.name AS agent_name, a.role_key AS agent_role, a.status AS agent_st
                  WHERE w.thread_id = t.id AND w.author_kind = 'user' AND w.author_user_id = $1),
                '-infinity'::timestamptz)
            LIMIT ${CHAT_UNREAD_MAX}) capped) AS unread_count,
-       lm.created_at AS last_message_at, lm.author_kind AS last_author_kind, lm.body AS last_body
+       lm.created_at AS last_message_at, lm.author_kind AS last_author_kind, lm.body AS last_body,
+       (SELECT k.name FROM org_api_keys k WHERE k.operator_user_id = t.created_by LIMIT 1) AS api_key_name
   FROM threads t JOIN agents a ON a.id = t.agent_id LEFT JOIN cards c ON c.id = t.card_id
   LEFT JOIN LATERAL (
     SELECT m.created_at, m.author_kind, left(m.body, 1200) AS body FROM thread_messages m
@@ -93,7 +104,7 @@ SELECT t.*, a.name AS agent_name, a.role_key AS agent_role, a.status AS agent_st
 export async function listChats(ctx: Ctx, userId: string): Promise<ChatDto[]> {
   const list = await rows(
     ctx.pool,
-    `${CHAT_SELECT} WHERE t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active')) AND a.status <> 'retired'
+    `${CHAT_SELECT} WHERE t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active') OR ${keyAdaThreadVisible('$1')}) AND a.status <> 'retired'
       ORDER BY COALESCE(lm.created_at, t.created_at) DESC, t.id`,
     [userId],
   );
@@ -104,7 +115,7 @@ export async function getChat(ctx: Ctx, userId: string, threadId: string): Promi
   const r = (
     await rows(
       ctx.pool,
-      `${CHAT_SELECT} WHERE t.id = $2 AND t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active'))`,
+      `${CHAT_SELECT} WHERE t.id = $2 AND t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active') OR ${keyAdaThreadVisible('$1')})`,
       [userId, threadId],
     )
   )[0];
@@ -176,7 +187,7 @@ async function getChatRow(db: Queryable, userId: string, threadId: string): Prom
   return (
     await rows(
       db,
-      `${CHAT_SELECT} WHERE t.id = $2 AND t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active'))`,
+      `${CHAT_SELECT} WHERE t.id = $2 AND t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active') OR ${keyAdaThreadVisible('$1')})`,
       [userId, threadId],
     )
   )[0];
@@ -263,7 +274,7 @@ export async function archiveAllChats(
   return withAppendTx(ctx.pool, async (tx) => {
     const open = await rows(
       tx,
-      `${CHAT_SELECT} WHERE t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active')) AND a.status <> 'retired'
+      `${CHAT_SELECT} WHERE t.kind = 'chat' AND t.deleted_at IS NULL AND (t.created_by = $1 OR t.project_id IN (SELECT project_id FROM project_members WHERE user_id = $1 AND status = 'active') OR ${keyAdaThreadVisible('$1')}) AND a.status <> 'retired'
           AND NOT EXISTS (SELECT 1 FROM chat_archives x WHERE x.thread_id = t.id AND x.user_id = $1)
           AND NOT (t.id = ANY ($2::uuid[]))
           AND NOT EXISTS (SELECT 1 FROM ceo_settings cs WHERE cs.chat_thread_id = t.id)`,

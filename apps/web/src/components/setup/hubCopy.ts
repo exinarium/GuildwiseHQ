@@ -1,4 +1,4 @@
-import type { SetupHubStep, SetupHubStepId } from '@aom/shared';
+import { INVOLVEMENT_LABEL, INVOLVEMENT_WORDS, type SetupHubStep, type SetupHubStepId } from '@aom/shared';
 
 /** The words of the setup hub (boards fr-02, fr-19, p-13). */
 export const HUB_COPY = {
@@ -53,6 +53,11 @@ export const HUB_STEPS: Record<SetupHubStepId, { title: string; subtitle: string
     subtitle: 'Say what you want. Ada picks the stack, the team and the tools.',
     eta: '3 min',
   },
+  involvement: {
+    title: INVOLVEMENT_WORDS.question,
+    subtitle: INVOLVEMENT_WORDS.subline,
+    eta: '1 min',
+  },
   devices: {
     title: 'Add your phone and watch',
     subtitle: 'Optional. Approve from your wrist while the team keeps going.',
@@ -89,6 +94,8 @@ export function doneLine(step: SetupHubStep): string {
         ? `${name} is running. ${n} ${n === 1 ? 'agent' : 'agents'} hired.`
         : `${name} is running.`;
     }
+    case 'involvement':
+      return v.involvementLevel ? INVOLVEMENT_LABEL[v.involvementLevel] : 'Check-ins';
     case 'devices': {
       const list = v.devices ?? [];
       if (list.length === 0) return 'Your phone gets approvals.';
