@@ -29,7 +29,7 @@ describe('renderer content security policy', () => {
   });
 
   it('loads the zod config before anything else in main.tsx', () => {
-    const first = readFileSync(resolve(dir, 'main.tsx'), 'utf8').split('\n')[0];
+    const first = readFileSync(resolve(dir, 'main.tsx'), 'utf8').split(/\r?\n/)[0];
     expect(first).toBe("import './zod-config.ts';");
   });
 });
