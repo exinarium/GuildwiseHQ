@@ -152,6 +152,8 @@ export async function scopingPlan(
   if (bas.length && graphsEnabled(ctx)) {
     const graphOk = (await scopingRepos(db, card.project_id)).every((r) => r.indexed);
     let vaultOk = false;
+    // Only a reachability check: a BA that reaches any vault of the project. The shift itself reads the full set a card
+    // shift reads (`shiftVaults`: the project's own vault and, for managers, the organization vault).
     if (graphOk)
       for (const a of bas)
         if (a.user_id && (await vaultForProject(db, card.project_id, a.user_id))) {
