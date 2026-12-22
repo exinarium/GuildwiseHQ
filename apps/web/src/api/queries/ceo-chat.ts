@@ -2,6 +2,8 @@ import type {
   CeoChatStateDto,
   CeoOrderTurnDto,
   CeoRepeatDto,
+  CompensationOffer,
+  CompensationResult,
   CorrectCeoRequest,
   ModelChoice,
 } from '@aom/shared';
@@ -67,9 +69,37 @@ export const useCorrectCeo = () =>
         memoryId: string | null;
         message: string;
         remedyResult: string | null;
+        compensation: CompensationResult | null;
       }>('/ceo/corrections', b),
-    ['desk', 'board', 'card', 'agents'],
+    ['desk', 'board', 'card', 'agents', 'projects', 'environments'],
   );
+
+/** The way back on offer for a decision that cannot be undone (GW2-07 4.3), looked up when the correction dialog opens. */
+export function useCorrectionOffer(
+  ref: {
+    actionId?: string | undefined;
+    involvementDecisionId?: string | undefined;
+    deskItemId?: string | undefined;
+  },
+  enabled = true,
+) {
+  const query = new URLSearchParams();
+  if (ref.actionId) query.set('actionId', ref.actionId);
+  if (ref.involvementDecisionId) query.set('involvementDecisionId', ref.involvementDecisionId);
+  if (ref.deskItemId) query.set('deskItemId', ref.deskItemId);
+  const has = query.size > 0;
+  return useQuery({
+    queryKey: [
+      ...ceoKey,
+      'correction-offer',
+      ref.actionId ?? null,
+      ref.involvementDecisionId ?? null,
+      ref.deskItemId ?? null,
+    ],
+    enabled: enabled && has,
+    queryFn: () => get<{ offer: CompensationOffer | null }>(`/ceo/corrections/offer?${query.toString()}`),
+  });
+}
 
 export const useEditCorrection = () =>
   useChatStateMutation((v: { id: string; rule: string }) =>

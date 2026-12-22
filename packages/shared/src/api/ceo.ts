@@ -1,5 +1,5 @@
-import type { CompensationResult } from '../ceo/compensation.ts';
 import { z } from 'zod';
+import type { CompensationResult } from '../ceo/compensation.ts';
 import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoPolicySchema } from '../ceo/policy.ts';
 import { type CeoSettingsSchema, UpdateCeoSettingsRequestSchema } from '../ceo/settings.ts';

@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { type CeoCorrectionDto, type CompensationResult, type CorrectCeoRequest, streamId } from '@aom/shared';
+import {
+  type CeoCorrectionDto,
+  type CompensationResult,
+  type CorrectCeoRequest,
+  streamId,
+} from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { orgScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
@@ -201,7 +206,9 @@ export async function recordCorrection(
   return {
     correctionId,
     memoryId: outcome.memoryId ?? null,
-    message: outcome.memoryId ? `Noted: ${rule}${tail ? ` ${tail}` : ''}` : `Recorded.${tail ? ` ${tail}` : ''}`,
+    message: outcome.memoryId
+      ? `Noted: ${rule}${tail ? ` ${tail}` : ''}`
+      : `Recorded.${tail ? ` ${tail}` : ''}`,
     remedyResult,
     compensation,
   };

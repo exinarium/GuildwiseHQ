@@ -99,7 +99,10 @@ export async function listActions(
   const page = list.slice(0, q.limit);
   const comp = await compensationsFor(db, orgId, { actionIds: page.map((a) => a.id as string) });
   return {
-    actions: page.map((a) => ({ ...toActionDto(a), compensation: comp.byAction.get(a.id as string) ?? null })),
+    actions: page.map((a) => ({
+      ...toActionDto(a),
+      compensation: comp.byAction.get(a.id as string) ?? null,
+    })),
     next: more ? (iso(page[page.length - 1]?.created_at) ?? null) : null,
   };
 }

@@ -273,10 +273,14 @@ export function ceoRoutes(ctx: Ctx) {
     });
 
     // The way back on offer for a decision that cannot be undone, looked up when the correction dialog opens.
-    app.get('/api/ceo/corrections/offer', { schema: { querystring: CorrectionOfferQuerySchema } }, async (req) => {
-      const a = await requireOrg(ctx, req, { min: 'admin' });
-      return { offer: await correctionOffer(ctx.pool, a.orgId, req.query) };
-    });
+    app.get(
+      '/api/ceo/corrections/offer',
+      { schema: { querystring: CorrectionOfferQuerySchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req, { min: 'admin' });
+        return { offer: await correctionOffer(ctx.pool, a.orgId, req.query) };
+      },
+    );
 
     app.get('/api/ceo/corrections', async (req) => {
       const a = await requireOrg(ctx, req, { min: 'admin' });

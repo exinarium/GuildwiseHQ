@@ -628,16 +628,18 @@ export const RestoreDeskItemsResponseSchema = z.object({
 export type RestoreDeskItemsResponse = z.infer<typeof RestoreDeskItemsResponseSchema>;
 
 /** `POST /api/desk/:id/ceo-decision/correct` */
-export const CorrectCeoDecisionRequestSchema = z.object({
-  correction: z.string().trim().min(1).max(4000),
-  /** Also undo the decision now, where there is a clean way (re-open the question the CEO answered). */
-  applyNow: z.boolean().default(false),
-  /** Accept the way back on offer for a decision that cannot be undone (GW2-07 4.3): unticked is a decline. */
-  compensate: z.boolean().default(false),
-}).refine((v) => !v.compensate || !v.applyNow, {
-  message: 'take one way back at a time: undo or the offer',
-  path: ['compensate'],
-});
+export const CorrectCeoDecisionRequestSchema = z
+  .object({
+    correction: z.string().trim().min(1).max(4000),
+    /** Also undo the decision now, where there is a clean way (re-open the question the CEO answered). */
+    applyNow: z.boolean().default(false),
+    /** Accept the way back on offer for a decision that cannot be undone (GW2-07 4.3): unticked is a decline. */
+    compensate: z.boolean().default(false),
+  })
+  .refine((v) => !v.compensate || !v.applyNow, {
+    message: 'take one way back at a time: undo or the offer',
+    path: ['compensate'],
+  });
 export type CorrectCeoDecisionRequest = z.infer<typeof CorrectCeoDecisionRequestSchema>;
 export const CorrectCeoDecisionResponseSchema = z.object({
   reviewId: z.uuid(),

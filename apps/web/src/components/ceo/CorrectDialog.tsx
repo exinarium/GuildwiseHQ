@@ -1,7 +1,8 @@
-import { DECIDED_FOR_YOU } from '@aom/shared';
+import { type CompensationResult, DECIDED_FOR_YOU } from '@aom/shared';
 import { useState } from 'react';
-import { useCorrectCeo } from '../../api/queries/ceo-chat.ts';
+import { useCorrectCeo, useCorrectionOffer } from '../../api/queries/ceo-chat.ts';
 import { Button, Callout, Dialog, ErrorBox, TextArea } from '../ui.tsx';
+import { CompensationOfferBox, CompensationResultView } from './CompensationOffer.tsx';
 
 /** What is being corrected: one of the ids, plus words for the dialog. */
 export interface CorrectTarget {
@@ -32,7 +33,19 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
   const [makeRule, setMakeRule] = useState(true);
   const [undo, setUndo] = useState(false);
   const [insteadIx, setInsteadIx] = useState(-1);
-  const [done, setDone] = useState<{ message: string; remedyResult: string | null } | null>(null);
+  const [compensate, setCompensate] = useState(false);
+  const [done, setDone] = useState<{
+    message: string;
+    remedyResult: string | null;
+    compensation: CompensationResult | null;
+  } | null>(null);
+  // The way back for a decision that cannot be undone (GW2-07 4.3): looked up when the dialog opens.
+  const offerQuery = useCorrectionOffer({
+    actionId: target.actionId,
+    involvementDecisionId: target.involvementDecisionId,
+    deskItemId: target.deskItemId,
+  });
+  const offer = offerQuery.data?.offer ?? null;
 
   const submit = () => {
     if (text.trim().length < 3) return;
@@ -47,9 +60,13 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         makeRule,
         ...(target.involvementDecisionId ? { involvementDecisionId: target.involvementDecisionId } : {}),
         remedy: redo ? 'redo' : undo ? 'undo' : 'none',
+        ...(offer && !offer.taken && compensate && !redo && !undo ? { compensate: true } : {}),
         ...(redo ? { redo: { action: redo.action, params: redo.params } } : {}),
       },
-      { onSuccess: (r) => setDone({ message: r.message, remedyResult: r.remedyResult }) },
+      {
+        onSuccess: (r) =>
+          setDone({ message: r.message, remedyResult: r.remedyResult, compensation: r.compensation ?? null }),
+      },
     );
   };
 
@@ -86,10 +103,13 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
             {done.message}
           </Callout>
           {done.remedyResult && <p className="text-sm text-muted">{done.remedyResult}</p>}
+          {done.compensation && (
+            <CompensationResultView result={done.compensation} testId="correct-compensation" />
+          )}
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {target.irreversible && (
+          {(target.irreversible || offer) && (
             <p className="text-sm text-muted" data-testid="correct-cant-undo">
               {DECIDED_FOR_YOU.cantUndoLead}
             </p>
@@ -117,12 +137,28 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
             />
             Make it a rule for next time
           </label>
+          {offer && (
+            <CompensationOfferBox
+              offer={offer}
+              checked={compensate}
+              disabled={undo || insteadIx >= 0}
+              onChange={(c) => {
+                setCompensate(c);
+                if (c) {
+                  setUndo(false);
+                  setInsteadIx(-1);
+                }
+              }}
+              testId="correct-offer"
+            />
+          )}
           {target.undoLabel !== undefined && target.undoLabel !== null && (
             <label className="flex items-center gap-2 text-sm text-fg">
               <input
                 type="checkbox"
                 className="size-4"
                 checked={undo}
+                disabled={compensate}
                 onChange={(e) => setUndo(e.target.checked)}
                 data-testid="correct-undo"
               />
@@ -135,6 +171,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
               <select
                 className="rounded border border-line bg-surface px-2 py-1"
                 value={insteadIx}
+                disabled={compensate}
                 onChange={(e) => setInsteadIx(Number(e.target.value))}
                 data-testid="correct-instead"
               >

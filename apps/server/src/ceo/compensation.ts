@@ -7,7 +7,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
-import { suggestNames, hireAgentIn } from '../commands/agents.ts';
+import { hireAgentIn, suggestNames } from '../commands/agents.ts';
 import { createCardIn } from '../commands/cards.ts';
 import { cardMessage, orgScope, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
@@ -53,7 +53,14 @@ interface ReleaseStep {
 
 export type CompensationPlan =
   | { kind: 'revert_card'; key: string; card: Row; mergeCommit: string; projectKey: string }
-  | { kind: 'previous_release'; key: string; projectId: string; projectKey: string; env: string; steps: ReleaseStep[] }
+  | {
+      kind: 'previous_release';
+      key: string;
+      projectId: string;
+      projectKey: string;
+      env: string;
+      steps: ReleaseStep[];
+    }
   | {
       kind: 'hire_again';
       key: string;
@@ -73,7 +80,9 @@ interface Resolved {
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const sha7 = (s: string): string => s.slice(0, 7);
 const day = (d: Date | string | null): string =>
-  d ? `${new Date(d).getUTCDate()} ${new Date(d).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })}` : '';
+  d
+    ? `${new Date(d).getUTCDate()} ${new Date(d).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })}`
+    : '';
 
 async function resolve(db: Queryable, orgId: string, ref: DecisionRef): Promise<Resolved> {
   const desk = ref.deskItemId
@@ -88,7 +97,8 @@ async function resolve(db: Queryable, orgId: string, ref: DecisionRef): Promise<
   const actionId =
     ref.actionId ??
     (decisionRow?.action_id as string | null | undefined) ??
-    ((desk?.data as { ceoDecision?: { actionId?: string | null } } | null)?.ceoDecision?.actionId ?? undefined);
+    (desk?.data as { ceoDecision?: { actionId?: string | null } } | null)?.ceoDecision?.actionId ??
+    undefined;
   const action = actionId
     ? await one(db, 'SELECT * FROM ceo_actions WHERE id=$1 AND org_id=$2', [actionId, orgId])
     : undefined;
@@ -112,8 +122,9 @@ async function mergedCardOf(db: Queryable, r: Resolved): Promise<Row | undefined
     cardId =
       (r.decision?.card_id as string | null) ?? (r.decision?.change as { cardId?: string } | null)?.cardId;
   } else if (r.desk) {
-    const cd = (r.desk.data as { ceoDecision?: { class?: string | null; questionItemId?: string | null } } | null)
-      ?.ceoDecision;
+    const cd = (
+      r.desk.data as { ceoDecision?: { class?: string | null; questionItemId?: string | null } } | null
+    )?.ceoDecision;
     if (cd?.class === 'desk.answer_question' && cd.questionItemId) {
       const q = await one(db, 'SELECT subkind, card_id FROM desk_items WHERE id=$1 AND org_id=$2', [
         cd.questionItemId,
@@ -213,13 +224,19 @@ async function hirePlan(db: Queryable, r: Resolved): Promise<CompensationPlan | 
   }
   let projectKeys: string[] = [];
   if (list) {
-    const live = await rows(db, `SELECT id, key FROM projects WHERE id = ANY($1::uuid[]) AND status='active'`, [list]);
+    const live = await rows(
+      db,
+      `SELECT id, key FROM projects WHERE id = ANY($1::uuid[]) AND status='active'`,
+      [list],
+    );
     if (!live.length) return null;
     list = live.map((p) => p.id as string);
     projectKeys = live.map((p) => p.key as string);
   }
   const workstation = agent.workstation_id
-    ? await one(db, `SELECT id, name FROM workstations WHERE id=$1 AND status='active'`, [agent.workstation_id])
+    ? await one(db, `SELECT id, name FROM workstations WHERE id=$1 AND status='active'`, [
+        agent.workstation_id,
+      ])
     : undefined;
   return { kind: 'hire_again', key: `rehire:${agentId}`, agent, projectIds: list, workstation, projectKeys };
 }
@@ -260,10 +277,11 @@ const takenOf = (row: Row): CompensationResult => ({
 });
 
 async function takenRow(db: Queryable, orgId: string, key: string): Promise<Row | undefined> {
-  return one(db, `SELECT * FROM ceo_compensations WHERE org_id=$1 AND key=$2 AND status IN ('pending','done')`, [
-    orgId,
-    key,
-  ]);
+  return one(
+    db,
+    `SELECT * FROM ceo_compensations WHERE org_id=$1 AND key=$2 AND status IN ('pending','done')`,
+    [orgId, key],
+  );
 }
 
 function detailOf(p: CompensationPlan): { label: string; detail: string } {
@@ -540,7 +558,9 @@ async function acceptRelease(
     }
     runs.push(...stepRuns);
     if (failure) refusals.push(failure);
-    const message = failure ?? `${plan.projectKey} ${plan.env} on ${s.target}: back to ${sha7(s.previousCommit)} has been asked for.`;
+    const message =
+      failure ??
+      `${plan.projectKey} ${plan.env} on ${s.target}: back to ${sha7(s.previousCommit)} has been asked for.`;
     await ctx.store.append([
       {
         streamId: streamId.ceo(orgId),
@@ -560,7 +580,14 @@ async function acceptRelease(
     ]);
   }
   if (refusals.length === plan.steps.length)
-    return { kind: 'previous_release', status: 'refused', message: refusals.join(' '), runs, projectKey: plan.projectKey, env: plan.env };
+    return {
+      kind: 'previous_release',
+      status: 'refused',
+      message: refusals.join(' '),
+      runs,
+      projectKey: plan.projectKey,
+      env: plan.env,
+    };
   return {
     kind: 'previous_release',
     status: 'created',
@@ -596,7 +623,9 @@ export async function acceptCompensation(
           links,
           plan,
           r,
-          String(r.decision?.what ?? (r.desk?.title as string | undefined) ?? r.action?.subject_label ?? 'a merge'),
+          String(
+            r.decision?.what ?? (r.desk?.title as string | undefined) ?? r.action?.subject_label ?? 'a merge',
+          ),
         );
       case 'hire_again':
         return await acceptHire(ctx, user, orgId, ref, links, plan, r);
@@ -613,8 +642,16 @@ export async function compensationsFor(
   db: Queryable,
   orgId: string,
   ids: { actionIds?: string[]; decisionIds?: string[]; deskItemIds?: string[] },
-): Promise<{ byAction: Map<string, CompensationResult>; byDecision: Map<string, CompensationResult>; byDesk: Map<string, CompensationResult> }> {
-  const out = { byAction: new Map<string, CompensationResult>(), byDecision: new Map<string, CompensationResult>(), byDesk: new Map<string, CompensationResult>() };
+): Promise<{
+  byAction: Map<string, CompensationResult>;
+  byDecision: Map<string, CompensationResult>;
+  byDesk: Map<string, CompensationResult>;
+}> {
+  const out = {
+    byAction: new Map<string, CompensationResult>(),
+    byDecision: new Map<string, CompensationResult>(),
+    byDesk: new Map<string, CompensationResult>(),
+  };
   const a = ids.actionIds?.filter(Boolean) ?? [];
   const d = ids.decisionIds?.filter(Boolean) ?? [];
   const k = ids.deskItemIds?.filter(Boolean) ?? [];
@@ -628,10 +665,12 @@ export async function compensationsFor(
   );
   for (const row of list) {
     const r = { ...takenOf(row), status: 'created' as const };
-    if (row.action_id && !out.byAction.has(row.action_id as string)) out.byAction.set(row.action_id as string, r);
+    if (row.action_id && !out.byAction.has(row.action_id as string))
+      out.byAction.set(row.action_id as string, r);
     if (row.involvement_decision_id && !out.byDecision.has(row.involvement_decision_id as string))
       out.byDecision.set(row.involvement_decision_id as string, r);
-    if (row.desk_item_id && !out.byDesk.has(row.desk_item_id as string)) out.byDesk.set(row.desk_item_id as string, r);
+    if (row.desk_item_id && !out.byDesk.has(row.desk_item_id as string))
+      out.byDesk.set(row.desk_item_id as string, r);
   }
   return out;
 }

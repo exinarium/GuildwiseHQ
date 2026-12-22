@@ -100,9 +100,12 @@ describe('a merge: the way back is a revert card', () => {
     expect(first.correctionId).toBeTruthy();
     // the merged card's thread says why the revert card exists
     expect(
-      (await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE '%asked the team to revert%'`, [
-        card.id,
-      ])).length,
+      (
+        await q(
+          `SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE '%asked the team to revert%'`,
+          [card.id],
+        )
+      ).length,
     ).toBe(1);
 
     // accepting again (also from another entry point of the same merge) creates nothing new
@@ -128,7 +131,8 @@ describe('a merge: the way back is a revert card', () => {
     expect(await revertCards()).toHaveLength(before);
     expect(await rows()).toHaveLength(rowsBefore);
     expect(
-      (await q(`SELECT correction_id FROM involvement_decisions WHERE id=$1`, [decisionId]))[0]!.correction_id,
+      (await q(`SELECT correction_id FROM involvement_decisions WHERE id=$1`, [decisionId]))[0]!
+        .correction_id,
     ).toBe(res.correctionId);
   });
 
@@ -153,7 +157,9 @@ describe('a merge: the way back is a revert card', () => {
       JSON.stringify({ mergeCommit: '0123456789ab' }),
     ]);
     expect(
-      await offerOf(`involvementDecisionId=${await decision({ matter: 'design_approval', cardId: design.id })}`),
+      await offerOf(
+        `involvementDecisionId=${await decision({ matter: 'design_approval', cardId: design.id })}`,
+      ),
     ).toBeNull();
   });
 });
@@ -162,7 +168,9 @@ describe('a retirement: the way back is hiring again', () => {
   it('offers hire again; accepting hires one agent on the same terms with a new name, once', async () => {
     const hired = await w.hire('Marlowe', 'builder', 'senior');
     const agentId = (hired.agent?.id ?? hired.id) as string;
-    await q(`UPDATE agents SET status='retired', retired_at=now(), allowed_project_ids='{}' WHERE id=$1`, [agentId]);
+    await q(`UPDATE agents SET status='retired', retired_at=now(), allowed_project_ids='{}' WHERE id=$1`, [
+      agentId,
+    ]);
     const actionId = await action({ cls: 'agent.retire', result: { agentId } });
 
     const offer = await offerOf(`actionId=${actionId}`);
@@ -187,15 +195,18 @@ describe('a retirement: the way back is hiring again', () => {
     const again = await ok<any>(correct({ actionId, compensate: true }));
     expect(again.compensation).toMatchObject({ kind: 'hire_again', status: 'already' });
     expect(
-      (await q(`SELECT count(*)::int AS n FROM agents WHERE status='active' AND name=$1`, [hiredAgain.name]))[0]!
-        .n,
+      (
+        await q(`SELECT count(*)::int AS n FROM agents WHERE status='active' AND name=$1`, [hiredAgain.name])
+      )[0]!.n,
     ).toBe(1);
   });
 
   it('refuses (nothing hired) when the computer is gone, and the correction still stands', async () => {
     const hired = await w.hire('Quill', 'builder', 'junior');
     const agentId = (hired.agent?.id ?? hired.id) as string;
-    await q(`UPDATE agents SET status='retired', retired_at=now(), allowed_project_ids='{}' WHERE id=$1`, [agentId]);
+    await q(`UPDATE agents SET status='retired', retired_at=now(), allowed_project_ids='{}' WHERE id=$1`, [
+      agentId,
+    ]);
     await q(`UPDATE agents SET workstation_id=NULL WHERE id=$1`, [agentId]);
     const actionId = await action({ cls: 'agent.retire', result: { agentId } });
     const active = (await q(`SELECT count(*)::int AS n FROM agents WHERE status='active'`))[0]!.n;
@@ -208,7 +219,13 @@ describe('a retirement: the way back is hiring again', () => {
 });
 
 describe('a release: the way back is the previous release again', () => {
-  const run = async (over: { project?: string; target?: string; commit: string; finished: string; status?: string }) => {
+  const run = async (over: {
+    project?: string;
+    target?: string;
+    commit: string;
+    finished: string;
+    status?: string;
+  }) => {
     const id = randomUUID();
     await q(
       `INSERT INTO deploy_runs (id, org_id, project_id, recipe_id, env, target_name, hash, commit, deployed_commit, trigger, requested_by,
@@ -233,7 +250,10 @@ describe('a release: the way back is the previous release again', () => {
   it('offers the previous release of the same target when the decided one is still current', async () => {
     await run({ commit: 'aaaaaaa1111', finished: '2026-01-01T10:00:00Z', target: 'only-a' });
     const decided = await run({ commit: 'bbbbbbb2222', finished: '2026-01-02T10:00:00Z', target: 'only-a' });
-    const actionId = await action({ cls: 'deploy.run', result: { runs: [{ runId: decided, target: 'only-a', status: 'queued' }] } });
+    const actionId = await action({
+      cls: 'deploy.run',
+      result: { runs: [{ runId: decided, target: 'only-a', status: 'queued' }] },
+    });
     const offer = await offerOf(`actionId=${actionId}`);
     expect(offer).toMatchObject({ kind: 'previous_release', taken: null });
     expect(offer.detail).toContain('aaaaaaa');
@@ -243,13 +263,17 @@ describe('a release: the way back is the previous release again', () => {
   it('offers nothing when there is no earlier release, or a newer release went out since', async () => {
     const lone = await run({ commit: 'ccccccc3333', finished: '2026-02-01T10:00:00Z', target: 'lone' });
     expect(
-      await offerOf(`actionId=${await action({ cls: 'deploy.run', result: { runs: [{ runId: lone, target: 'lone', status: 'queued' }] } })}`),
+      await offerOf(
+        `actionId=${await action({ cls: 'deploy.run', result: { runs: [{ runId: lone, target: 'lone', status: 'queued' }] } })}`,
+      ),
     ).toBeNull();
     await run({ commit: 'ddddddd4444', finished: '2026-03-01T10:00:00Z', target: 'moved' });
     const old = await run({ commit: 'eeeeeee5555', finished: '2026-03-02T10:00:00Z', target: 'moved' });
     await run({ commit: 'fffffff6666', finished: '2026-03-03T10:00:00Z', target: 'moved' });
     expect(
-      await offerOf(`actionId=${await action({ cls: 'deploy.run', result: { runs: [{ runId: old, target: 'moved', status: 'queued' }] } })}`),
+      await offerOf(
+        `actionId=${await action({ cls: 'deploy.run', result: { runs: [{ runId: old, target: 'moved', status: 'queued' }] } })}`,
+      ),
     ).toBeNull();
   });
 
@@ -275,11 +299,17 @@ describe('a release: the way back is the previous release again', () => {
   });
 });
 
-describe('what can be undone keeps today\'s flow', () => {
+describe("what can be undone keeps today's flow", () => {
   it('offers nothing for an action with an inverse or a reversible decision, and compensate then does nothing', async () => {
     const bench = await action({
       cls: 'agent.bench',
-      inverse: { kind: 'inverse', action: 'allow-restore', params: {}, preconditions: {}, label: 'Bring back' },
+      inverse: {
+        kind: 'inverse',
+        action: 'allow-restore',
+        params: {},
+        preconditions: {},
+        label: 'Bring back',
+      },
     });
     expect(await offerOf(`actionId=${bench}`)).toBeNull();
     const reversible = await decision({ matter: 'section3:large_merge', reversible: true });
@@ -294,7 +324,13 @@ describe('what can be undone keeps today\'s flow', () => {
   it('refuses to combine the offer with undo or redo', async () => {
     const bench = await action({
       cls: 'agent.bench',
-      inverse: { kind: 'inverse', action: 'allow-restore', params: {}, preconditions: {}, label: 'Bring back' },
+      inverse: {
+        kind: 'inverse',
+        action: 'allow-restore',
+        params: {},
+        preconditions: {},
+        label: 'Bring back',
+      },
     });
     const res = await correct({ actionId: bench, compensate: true, remedy: 'undo' });
     expect(res.status).toBe(400);

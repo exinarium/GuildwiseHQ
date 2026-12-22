@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { CEO_DECISION_SUBKIND, type CompensationResult, type DeskActor, isOrgManager, streamId } from '@aom/shared';
+import {
+  CEO_DECISION_SUBKIND,
+  type CompensationResult,
+  type DeskActor,
+  isOrgManager,
+  streamId,
+} from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import {
@@ -517,13 +523,12 @@ export async function correctCeoDecision(
   let compensation: CompensationResult | null = null;
   if (req.compensate) {
     const item = await one(ctx.pool, 'SELECT org_id FROM desk_items WHERE id=$1', [id]);
-    if (item) compensation = await acceptCompensation(ctx, user, item.org_id, { deskItemId: id }, { reviewId });
+    if (item)
+      compensation = await acceptCompensation(ctx, user, item.org_id, { deskItemId: id }, { reviewId });
     // The item's history shows what came of it.
     const shown = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [id]);
     if (shown && compensation)
-      await ctx.store.append([
-        reviewedEvent(shown, user, { outcome: 'corrected', reviewId, compensation }),
-      ]);
+      await ctx.store.append([reviewedEvent(shown, user, { outcome: 'corrected', reviewId, compensation })]);
   }
   // Nobody to file the review under (an organization without a project): the lesson is recorded straight away.
   if (!base.queued) {

@@ -88,7 +88,8 @@ export async function decidedForYou(db: Queryable, orgId: string): Promise<Decid
       undoable: !!r.reversible && !!r.action_undoable && r.action_status !== 'undone',
       undone: r.action_status === 'undone',
       corrected: !!r.correction_id,
-      compensation: comp.byDecision.get(r.id) ?? (r.action_id ? comp.byAction.get(r.action_id) : undefined) ?? null,
+      compensation:
+        comp.byDecision.get(r.id) ?? (r.action_id ? comp.byAction.get(r.action_id) : undefined) ?? null,
       subject,
       change,
       instead: answered
