@@ -33,6 +33,7 @@ import {
   checkStatusPasses,
   DELEGATE_RPC,
   type DevopsAuditEntry,
+  devopsWorkProblem,
   E2E_CHANGE_ROLES,
   type E2eChangeClaim,
   type E2eChangeEntry,
@@ -232,14 +233,15 @@ import {
   boxRefusal,
   cardPayload,
   DEVOPS_ALREADY_OUTSIDE,
-  DEVOPS_BOX_NOTE,
   type DevopsMode,
+  devopsBoxNote,
   devopsGuardFor,
   devopsOutsideNote,
   devopsRecheckNote,
   guardedShift,
   insideBoxRpc,
   isReadOnlyScan,
+  NO_OUTSIDE_REPORT,
   OUTSIDE_HINT,
   type RecheckFacts,
   SCAN_RPC_ALLOWED,
@@ -856,6 +858,13 @@ interface ReportVerdict {
 
 /** Roles whose stages only read the code and record a verdict: they make no commits of their own. */
 const READ_ONLY_ROLES = new Set(['planner', 'pre_reviewer', 'reviewer']);
+
+/**
+ * GWP-443: why this DevOps agent's runtime cannot work outside the inner box (opencode: no command guard there yet), or null
+ * when a yes can run it outside (Claude Code). The same rule the runner applies before it holds anything.
+ */
+const outerProblemOf = (msg: ShiftStartMsg): string | null =>
+  devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer');
 
 /** The tracker ticket key the card came from (`DCPL-4276`), the only reference that may appear in a commit message. */
 const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -2170,7 +2179,15 @@ export class ShiftSupervisor {
     let cwd = sandbox.scratch;
     // quiet-approvals [B2] (fail closed): only a runtime that builds the box runs a shift inside it
     const boxGap =
-      s.devopsMode === 'box' ? (adapter.boxMissing ? adapter.boxMissing() : 'no safety box') : null;
+      s.devopsMode === 'box'
+        ? adapter.boxMissing
+          ? adapter.boxMissing({
+              model: msg.agent.model,
+              ...(msg.orgId ? { orgId: msg.orgId } : {}),
+              ...(typeof msg.account === 'string' ? { account: msg.account } : {}),
+            })
+          : 'no safety box'
+        : null;
     if (boxGap) {
       this.reject(msg.shiftId, 'internal', `the DevOps safety box cannot start: ${boxGap}`);
       return;
@@ -2748,7 +2765,7 @@ export class ShiftSupervisor {
       if (areas) texts.prompt += `\n${areas.text}\n`;
     }
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
-    if (s.devopsMode === 'box') texts.instructions += `\n${DEVOPS_BOX_NOTE}\n`;
+    if (s.devopsMode === 'box') texts.instructions += `\n${devopsBoxNote(outerProblemOf(s.msg))}\n`;
     // the maintenance permission's verbs, only when it is on for this organization at shift start (off: as today)
     if (msg.kind === 'devops' && msg.orgId && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
       const section = this.deps.maintenance?.noteSection?.(msg.orgId);
@@ -3924,7 +3941,7 @@ export class ShiftSupervisor {
       return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
     return this.deps.toolchainEnsure
       ? this.deps.toolchainEnsure(s.msg, tool)
-      : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
+      : ({ ok: false, error: boxRefusal('toolchain ensure', outerProblemOf(s.msg)) } as IpcRpcResponse);
   }
 
   /**
@@ -4018,7 +4035,7 @@ export class ShiftSupervisor {
         // quiet-approvals [B1]: inside the box only builder-equivalent verbs, beside T3's scan allowlist (fail closed)
         if (s.devopsMode === 'box') {
           if (!insideBoxRpc(req.method))
-            return { ok: false, error: boxRefusal(req.method) } as IpcRpcResponse;
+            return { ok: false, error: boxRefusal(req.method, outerProblemOf(s.msg)) } as IpcRpcResponse;
           if (req.method === 'devops.outside') {
             if (s.recheckOnly)
               return {
@@ -5477,6 +5494,14 @@ export class ShiftSupervisor {
    * same shift start as one `devops.task` with the reason, so one local yes runs it outside the box.
    */
   private devopsOutside(s: ActiveShift, params: Record<string, unknown>): IpcRpcResponse {
+    // GWP-443: a runtime that cannot work outside the box (opencode) is never told the owner will be asked; the session
+    // goes on and reports what it could not do (the runner's holdOutside refuses the same ask as a backstop)
+    const outer = outerProblemOf(s.msg);
+    if (outer)
+      return {
+        ok: false,
+        error: `This request cannot work outside the box: ${outer}. Nothing was asked and this session goes on: ${NO_OUTSIDE_REPORT}`,
+      } as IpcRpcResponse;
     const clean = (v: unknown) =>
       typeof v === 'string'
         ? v.replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, ' ').trim()

@@ -34,6 +34,17 @@ You can ask it directly from anywhere: click **Ask DevOps** in the top bar, choo
 
 Because it is free, you cannot extend it with extra instructions, skills or custom permissions. Only its model, effort and runtime can change.
 
+**Runtimes and the three guarantees.** The DevOps engineer relies on three guarantees: the **approval ceiling** (anything above it waits for a local yes), **worktree protection** (it never changes a card's worktree) and **grant folders** (it writes only in the folders granted to it). The runner holds them with its own safety box, not with a runtime's settings or hooks, so DevOps runs only where the runner can start that box. Today that is Claude Code with a Claude model, Claude Code through a **gateway** (including a local model behind one), and **opencode** on Linux. On a gateway the runner's model proxy adds the gateway's token outside the box: the box gets a one-session stand-in, never the token or the gateway's address, and only the two model paths of the gateway are reachable. A gateway of this workstation may be local or on your network; an organization's gateway needs a public https address or a private endpoint you allowed.
+
+Hiring or moving the DevOps engineer elsewhere is refused, and the refusal names the guarantees that cannot be held and why:
+
+- The Gemini CLI and Codex: the safety box does not run these CLIs yet. Codex in its own sandbox (as on macOS) cannot hold worktree protection or grant folders.
+- Claude Code on Bedrock or Vertex AI: these sign or mint their credentials, which the box's model proxy does not do yet, and a backend credential never goes into the box.
+- opencode outside the inner box: on opencode, DevOps requests and chats run in the inner box (no card worktrees, the project's clones read-only, only the request folder and the remembered "Always" folders writable, the model key added outside the box). Work that needs the outer box (an approved job with SSH, Docker or a once-only write grant, or a request asking to work outside the box), release prep and the read-only repository scans are refused there, naming the **approval ceiling** (a scan names all three guarantees): the runner cannot yet check each opencode command against the approvals. The runner refuses this work at once, before anything waits for your yes, so you are never asked to approve a job opencode would then refuse. Use Claude Code for that work. The tidy-up routine runs no AI session and works on every runtime.
+- A DevOps chat on a gateway model: chats are not put into the box on a backend model yet. Requests (**Ask DevOps**) are, in the inner box and, after your yes, the outer box. Release prep and the read-only repository scans run outside any box and are refused on a gateway model, naming the three guarantees, before anything is held.
+
+A runner that is handed a DevOps session it cannot put into the box refuses it with the same words; DevOps never runs outside the box.
+
 ## The DevOps command log {#devops-log}
 
 Every command a DevOps shift ran is logged. The workstation owner sees all of them on that workstation's log page, the organization Owner sees those of the organization's shifts on **Organization > DevOps commands**, and the platform sees counts only.

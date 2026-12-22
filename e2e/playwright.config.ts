@@ -83,6 +83,9 @@ const config = defineConfig({
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
+    // DevOps on every runtime and backend: its own Owner and a paired mock workstation (no runner process) whose runtimes the
+    // spec writes; opencode and a gateway are accepted, the rest refused naming the guarantees.
+    { name: 'devops-runtimes', testMatch: 'devops-runtimes.spec.ts', dependencies: ['auth'] },
     { name: 'sharing', testMatch: 'sharing.spec.ts', dependencies: ['devops'] },
     { name: 'test-loop', testMatch: 'test-loop.spec.ts', dependencies: ['sharing'] },
     { name: 'research', testMatch: 'research.spec.ts', dependencies: ['sharing'] },

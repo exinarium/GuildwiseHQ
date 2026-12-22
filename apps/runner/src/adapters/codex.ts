@@ -15,7 +15,13 @@ import {
 import { mkdtemp } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { type AgentPermissions, CODEX_RUNTIME, codexRoleProblem, isPathLimitedEdit } from '@aom/shared';
+import {
+  type AgentPermissions,
+  CODEX_RUNTIME,
+  codexRoleProblem,
+  devopsUnboxedProblem,
+  isPathLimitedEdit,
+} from '@aom/shared';
 import { execa } from 'execa';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
@@ -1452,8 +1458,11 @@ export class CodexAdapter implements RuntimeAdapter {
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.kind === 'ceo')
-      throw new Error('codex_role_refused: DevOps and CEO shifts run on Claude Code');
+    if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops)
+      throw new Error(
+        `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, { harness: this.sandboxKind() === 'harness' })}`,
+      );
+    if (input.kind === 'ceo') throw new Error('codex_role_refused: CEO shifts run on Claude Code');
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee. Codex's own profile is
@@ -1532,8 +1541,12 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'ceo' || input.agent.roleKey === 'devops')
-      throw new Error('codex_role_refused: the DevOps and CEO chats run on Claude Code');
+    if (input.agent.isDevops || input.agent.roleKey === 'devops')
+      throw new Error(
+        `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, { harness: this.sandboxKind() === 'harness' })}`,
+      );
+    if (input.agent.roleKey === 'ceo')
+      throw new Error('codex_role_refused: the CEO chats run on Claude Code');
     if (input.intake)
       throw new Error(
         'codex_role_refused: the intake chat needs the Jira tool (MCP), which Codex does not get',

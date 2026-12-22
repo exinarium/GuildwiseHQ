@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import {
   type BackendId,
-  backendRoleRefusal,
+  claudeBackendRoleProblem,
   normalizeGatewayBaseUrl,
   splitBackendModel,
   type Usage,
@@ -22,21 +22,22 @@ export const backendOfModel = (model: string): { backend: BackendId; model: stri
   splitBackendModel(model);
 
 /**
- * Roles that never take a backend credential: the CEO and the DevOps engineer run on the owner's own Claude login. The one
- * exception is the workstation's own switch "run every agent on this backend" (GWP-462): its owner chose it for this
- * workstation, and the server marks the spec with it only when the switch decided the model.
+ * Why this agent cannot run on its backend model, or null: the shared rule (`claudeBackendRoleProblem`), so the server, the web
+ * and the runner judge alike. The CEO never takes a backend credential; the DevOps engineer only where the safety box carries
+ * the backend's model calls, and its refusal names the guarantees. The one exception is the workstation's own switch "run
+ * every agent on this backend" (GWP-462): its owner chose it for this workstation, and the server marks the spec with it only
+ * when the switch decided the model.
  */
 export function backendRoleProblem(agent: {
+  model: string;
   roleKey: string;
   isDevops?: boolean;
-  model?: string;
   workstationOverride?: { backend: string; model: string } | undefined;
 }): string | null {
   const o = agent.workstationOverride;
-  const b = agent.model ? backendOfModel(agent.model) : null;
+  const b = backendOfModel(agent.model);
   if (o && b && o.backend === b.backend && o.model === b.model) return null;
-  // one text with the server and the web (shared `backendRoleRefusal`): it names the guarantee, and the tester passes
-  return backendRoleRefusal(agent)?.message ?? null;
+  return claudeBackendRoleProblem(agent.model, agent);
 }
 
 const FIELD = (c: BackendConfig, k: string): string => (c.fields[k] ?? '').trim();

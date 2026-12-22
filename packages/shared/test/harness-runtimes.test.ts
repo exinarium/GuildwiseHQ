@@ -57,7 +57,13 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
           permissions: perms({ allowedTools: ['read', 'shell'] }),
         }),
       ).toBeNull();
-      expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(/guard/);
+      // GWP-443: opencode runs DevOps in the runner's safety box; the others still name the guarantees
+      if (runtime === 'opencode')
+        expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toBeNull();
+      else
+        expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(
+          /DevOps needs its approval ceiling, worktree protection, grant folders/,
+        );
       expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
       expect(
         runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ browser: true }) }),

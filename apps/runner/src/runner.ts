@@ -60,6 +60,7 @@ import {
   type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
   defaultHost,
+  devopsWorkProblem,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
@@ -393,7 +394,13 @@ import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { DeployTargetsSeen } from './policy/deploy-targets-seen.ts';
-import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
+import {
+  boxBrokenText,
+  devopsRouteProblem,
+  devopsShiftInput,
+  isRequestShift,
+  routeDevopsShift,
+} from './policy/devops-route.ts';
 import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import { envPlanHold } from './policy/env-plan.ts';
 import {
@@ -728,6 +735,19 @@ interface EnsureEnvOpts {
   toolDownloadsOk?: boolean;
   /** A12.4: in a `toolsOnly` run, the repositories whose dependency steps may still run. */
   depsAllowed?: (remoteUrlNormalized: string) => boolean;
+}
+
+/** A shift or chat start as the safety-box checks read it. */
+type BoxMsg = { agent: { runtime: string; model?: string }; orgId?: string; account?: unknown };
+
+/** GWP-443: the agent a box is judged for (its model picks the credential the box's model proxy carries). */
+export function boxAgentOf(msg: BoxMsg): { model: string; orgId?: string; account?: string } | undefined {
+  if (typeof msg.agent.model !== 'string') return undefined;
+  return {
+    model: msg.agent.model,
+    ...(msg.orgId ? { orgId: msg.orgId } : {}),
+    ...(typeof msg.account === 'string' ? { account: msg.account } : {}),
+  };
 }
 
 /** The long-running runner process: connection, IPC server, supervisor and command handlers. */
@@ -4815,6 +4835,13 @@ export class Runner {
       this.supervisor.refuseStart(msg.shiftId, route.reason, this.blockedOpts(msg, route.blocked));
       return;
     }
+    // GWP-443: work this runtime or backend cannot do (outside the inner box on opencode, outside any box on a backend
+    // model) is refused here, naming the guarantee, before anything is held: never a yes the runtime then refuses
+    const workProblem = devopsRouteProblem(route, msg);
+    if (workProblem) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${workProblem}`);
+      return;
+    }
     switch (route.route) {
       case 'asBefore':
       case 'scan':
@@ -5172,9 +5199,9 @@ export class Runner {
 
   /** quiet-approvals [B2] (fail closed): why the DevOps box cannot start for this shift here, or null. */
   /** REVIEW S4: the runtime builds the box but cannot here (an approved run would fail the same way). */
-  private boxBroken(msg: { agent: { runtime: string } }): boolean {
+  private boxBroken(msg: BoxMsg): boolean {
     const adapter = this.adapters.get(msg.agent.runtime);
-    return !!adapter?.boxMissing && adapter.boxMissing() !== null;
+    return !!adapter?.boxMissing && adapter.boxMissing(boxAgentOf(msg)) !== null;
   }
 
   /** REVIEW S4: one Desk step that says why DevOps cannot work here and how to fix it. */
@@ -5187,11 +5214,11 @@ export class Runner {
     });
   }
 
-  private boxMissing(msg: { agent: { runtime: string } }): string | null {
+  private boxMissing(msg: BoxMsg): string | null {
     const adapter = this.adapters.get(msg.agent.runtime);
     if (!adapter) return `the ${msg.agent.runtime} runtime is not set up on this computer`;
     if (!adapter.boxMissing) return `the ${msg.agent.runtime} runtime has no safety box`;
-    return adapter.boxMissing();
+    return adapter.boxMissing(boxAgentOf(msg));
   }
 
   /**
@@ -5263,6 +5290,12 @@ export class Runner {
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     ask: { why: string; needs: string; writes?: string[] },
   ): void {
+    // GWP-443: a runtime that runs DevOps only in the inner box (opencode) cannot work outside it: refused, never held
+    const outer = devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer');
+    if (outer) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${outer}`);
+      return;
+    }
     this.leftBox.add(msg.shiftId);
     const policy = this.authority.policy();
     const orgId = msg.orgId ?? '';
@@ -5682,7 +5715,7 @@ export class Runner {
     if (!toolDownloadsAllowed(policy))
       return {
         ok: false,
-        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`)}`,
+        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`, devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer'))}`,
       };
     // tool-pin-lib N2: env.ensure runs one at a time and can take up to 30 minutes; the box's request is answered now
     // instead of timing out silently behind it
