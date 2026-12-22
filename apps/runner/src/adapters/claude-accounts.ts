@@ -158,7 +158,12 @@ export class ClaudeAccount {
       this.configDir = expandHome(cfg.configDir ?? defaultAccountDir(key, ctx.home), ctx.home);
       this.store = undefined;
     }
-    this.watchedMtime = mtimeOf(this.credentialFile());
+    this.watchedMtime = mtimeOf(this.watchedFile());
+  }
+
+  /** The file whose mtime the registry watches: the credentials file, or for main the machine login's canonical file. */
+  watchedFile(): string | undefined {
+    return this.main ? this.canonicalFile() : this.credentialFile();
   }
 
   /** The credentials file whose change means a login was made or lost (a token account: its secrets file). */
@@ -474,8 +479,8 @@ export class ClaudeAccountRegistry {
     const sb = snap(b);
     apply(a, sb);
     apply(b, sa);
-    a.watchedMtime = mtimeOf(a.credentialFile());
-    b.watchedMtime = mtimeOf(b.credentialFile());
+    a.watchedMtime = mtimeOf(a.watchedFile());
+    b.watchedMtime = mtimeOf(b.watchedFile());
     this.persist();
   }
 
@@ -527,4 +532,65 @@ export class ClaudeAccountRegistry {
     }
     return probe;
   }
+
+  /**
+   * Checked in the runner's tick next to poll(): the main machine login's credentials file changed (the owner signed main in
+   * again, maybe to another Claude account) while main is usage-limited. True once per change: the caller probes usage at
+   * once instead of waiting for the reset time. Compares mtimes only; never reads the file.
+   */
+  pollMainUsage(): boolean {
+    const a = this.main;
+    const m = mtimeOf(a.watchedFile());
+    if (m === a.watchedMtime) return false;
+    // baseline first: one probe per change, even when the probe is slow or fails
+    a.watchedMtime = m;
+    // file gone: nothing to probe; its return is a change
+    if (m === 0) return false;
+    let shared = false;
+    try {
+      shared = a.usesSharedLogin();
+    } catch {
+      // unreadable config: treated as no machine login
+    }
+    return shared && a.usage.state === 'limited';
+  }
+
+  /** After a change-triggered probe: the probe itself may have refreshed the token and rewritten the file. */
+  rebaselineMain(): void {
+    this.main.watchedMtime = mtimeOf(this.main.watchedFile());
+  }
+}
+
+/** What a usage check after a new main sign-in found. */
+export type MainRecheckResult = 'ok' | 'limited' | 'unknown' | 'failed' | 'skipped';
+
+/**
+ * One tick of the main sign-in watch: when main's credentials file changed while main is usage-limited, probe usage at
+ * once (the probe clears the limit only on an ok answer, and stores the new reset time on a limited one). A failing probe
+ * keeps the limit. Returns 'skipped' when there was nothing to check.
+ */
+export async function recheckMainUsage(
+  registry: ClaudeAccountRegistry,
+  probe: () => Promise<'ok' | 'limited' | 'unknown'>,
+  log: { info(msg: string): void; warn(msg: string): void },
+): Promise<MainRecheckResult> {
+  if (!registry.pollMainUsage()) return 'skipped';
+  const before = registry.main.usage.limitedUntil;
+  let r: MainRecheckResult;
+  try {
+    r = await probe();
+  } catch (err) {
+    r = 'failed';
+    log.warn(
+      `the Claude usage check after a new sign-in failed (${err instanceof Error ? err.message : String(err)}); the pause until ${before ?? 'the reset time'} stays`,
+    );
+  } finally {
+    registry.rebaselineMain();
+  }
+  if (r === 'unknown')
+    log.warn(
+      `the Claude login changed but its usage could not be checked: the pause until ${before ?? 'the reset time'} stays; it is checked again at the next sign-in or at the reset time`,
+    );
+  else if (r !== 'failed') log.info(`the Claude login changed: usage checked (${r})`);
+  return r;
 }

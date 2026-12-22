@@ -1,10 +1,11 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES, uuidv7 } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { holdWorktree } from '../src/adapters/sandbox-placeholders.ts';
 import type { RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { floorDenies, PRIVATE_ENTRIES } from '../src/ceo/turn-files.ts';
+import { removeWorktree } from '../src/git/worktrees.ts';
 import { type Harness, startHarness, worktreeOf } from './harness.ts';
 import { cleanupTmp, sh } from './helpers.ts';
 import { ceoChatStart, FakeChatAdapter, THREAD } from './owner-helpers.ts';
@@ -169,5 +170,33 @@ describe("AC11: a DevOps chat's change in a card worktree is reverted and report
     release?.();
     expect(existsSync(join(wt, 'by-the-turn.txt'))).toBe(true);
     expect(String(done?.messageText)).not.toMatch(/card's folder/);
+  }, 90_000);
+
+  it('a worktree the runner removes during the chat (a design clean-up, a teardown) is no change', async () => {
+    const { wt, adapter } = await withCardWorktree();
+    const roots = [h?.runner.chat.deps.paths.worktrees as string];
+    const orig = adapter.startChat.bind(adapter);
+    adapter.startChat = async (input) => {
+      await removeWorktree({ path: wt, roots });
+      return orig(input);
+    };
+    const m = devopsChat('look around');
+    h?.server.send('chat.start', m);
+    const done = await h?.server.waitFor('chat.done', (d) => d.chatId === m.chatId);
+    expect(existsSync(wt)).toBe(false);
+    expect(String(done?.messageText)).not.toMatch(/card's folder/);
+  }, 90_000);
+
+  it('a worktree deleted during the chat without the runner is reported', async () => {
+    const { wt, adapter } = await withCardWorktree();
+    const orig = adapter.startChat.bind(adapter);
+    adapter.startChat = async (input) => {
+      rmSync(wt, { recursive: true, force: true });
+      return orig(input);
+    };
+    const m = devopsChat('clean up');
+    h?.server.send('chat.start', m);
+    const done = await h?.server.waitFor('chat.done', (d) => d.chatId === m.chatId);
+    expect(String(done?.messageText)).toMatch(/changed a card's folder/);
   }, 90_000);
 });
