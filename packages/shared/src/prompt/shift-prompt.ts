@@ -458,7 +458,10 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
               ]
             : []),
           ...outsideEntries.map((l) =>
-            renderUntrusted(`Decision written through an API key (${l.scope})`, `${l.title}: ${l.body.trim()}`),
+            renderUntrusted(
+              `Decision written through an API key (${l.scope})`,
+              `${l.title}: ${l.body.trim()}`,
+            ),
           ),
           ...(more > 0
             ? [

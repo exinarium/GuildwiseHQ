@@ -66,9 +66,8 @@ const countEvents = async (type: string, id: string) =>
     await q(`SELECT count(*)::int AS n FROM events WHERE type=$1 AND payload->>'deskItemId'=$2`, [type, id])
   )[0]?.n as number;
 const resolvedOutside = async (id: string) =>
-  (
-    await q(`SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`, [id])
-  )[0]?.payload.outside;
+  (await q(`SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`, [id]))[0]
+    ?.payload.outside;
 const idemRows = async (keyId: string) =>
   (await q('SELECT count(*)::int AS n FROM api_idempotency WHERE key_id=$1', [keyId]))[0]?.n as number;
 
