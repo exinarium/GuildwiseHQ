@@ -64,7 +64,58 @@ export type ModelCredential =
   | { kind: 'api_key'; apiKey: string }
   | { kind: 'oauth_token'; token: string }
   /** A Claude login (`.credentials.json`): the access token is read per request, so the runner's refresh outside applies. */
-  | { kind: 'login'; credentialsFile: string };
+  | { kind: 'login'; credentialsFile: string }
+  /**
+   * An Anthropic-compatible gateway (Claude Code's gateway backend, a local model behind one): its base URL and token stay
+   * with the runner, the box gets a per-session bearer. A gateway of this workstation may be local or on the LAN; an
+   * organization's needs https to a public address or an exact private-endpoint entry (`orgSourced`).
+   */
+  | {
+      kind: 'gateway';
+      baseUrl: string;
+      token: string;
+      authStyle: 'bearer' | 'x-api-key';
+      source: 'org' | 'workstation';
+    };
+
+/** The route of a gateway model (a separate prefix from the Anthropic route, as the path-limited box uses). */
+export const GATEWAY_MODEL_ROUTE = '/gateway';
+
+/**
+ * The backend variables a boxed Claude Code may see: the model pins and the switches that only remove traffic. Never a
+ * credential, a key file or the gateway's own address (the box reaches the model through the route only).
+ */
+export const BOXED_BACKEND_ENV_KEYS: readonly string[] = [
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+  'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS',
+  'DISABLE_TELEMETRY',
+];
+
+/** The part of a backend session's environment (`backendProcessEnv`) a box may carry: `BOXED_BACKEND_ENV_KEYS` only. */
+export function boxedBackendEnv(env: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of BOXED_BACKEND_ENV_KEYS) if (env[k] !== undefined) out[k] = env[k];
+  return out;
+}
+
+/**
+ * The model credential of a gateway backend session, read from its process environment (`backendProcessEnv`), or null when
+ * the environment is not a gateway's.
+ */
+export function gatewayModelCredential(
+  env: Record<string, string>,
+  source: 'org' | 'workstation',
+): Extract<ModelCredential, { kind: 'gateway' }> | null {
+  const baseUrl = env.ANTHROPIC_BASE_URL;
+  if (!baseUrl) return null;
+  if (env.ANTHROPIC_API_KEY)
+    return { kind: 'gateway', baseUrl, token: env.ANTHROPIC_API_KEY, authStyle: 'x-api-key', source };
+  return { kind: 'gateway', baseUrl, token: env.ANTHROPIC_AUTH_TOKEN ?? '', authStyle: 'bearer', source };
+}
 
 export interface ModelProxyPlan {
   route: EgressRoute;
@@ -109,6 +160,7 @@ export function modelProxyPlan(
   o: ModelRouteOptions = {},
 ): ModelProxyPlan {
   const nonce = randomBytes(24).toString('base64url');
+  if (cred.kind === 'gateway') return gatewayProxyPlan(cred, nonce, o);
   const base = {
     prefix: MODEL_ROUTE,
     upstream,
@@ -156,11 +208,55 @@ export function modelProxyPlan(
   };
 }
 
+/**
+ * The gateway's route: its base URL (with any path prefix) as the upstream, only the two model paths under that prefix, the
+ * token added outside the box by the gateway's own header style, and the same request filter as the Anthropic route.
+ */
+function gatewayProxyPlan(
+  cred: Extract<ModelCredential, { kind: 'gateway' }>,
+  nonce: string,
+  o: ModelRouteOptions,
+): ModelProxyPlan {
+  let base: URL;
+  try {
+    base = new URL(cred.baseUrl);
+  } catch {
+    throw new Error('the gateway has no valid address');
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:')
+    throw new Error('the gateway address must be http or https');
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const bearer = `sk-ant-gw-box-${nonce}`;
+  const headers: Record<string, string> = !cred.token
+    ? {}
+    : cred.authStyle === 'x-api-key'
+      ? { 'x-api-key': cred.token }
+      : { authorization: `Bearer ${cred.token}` };
+  return {
+    bearer,
+    route: {
+      prefix: GATEWAY_MODEL_ROUTE,
+      upstream: cred.baseUrl.replace(/\/+$/, ''),
+      allowPaths: MODEL_PATHS.map((p) => `${basePath}${p}`),
+      requestFilter: anthropicRequestFilter({
+        serverTools: o.serverTools ?? 'none',
+        ...(o.capture ? { capture: o.capture } : {}),
+      }),
+      ...(o.observe ? { observe: o.observe } : {}),
+      headers,
+      bearer,
+      // a gateway of this workstation (a local model) may be loopback or private; an organization's never is by default
+      ...(cred.source === 'org' ? { orgSourced: true } : { allowPrivateUpstream: true }),
+    },
+    env: { ANTHROPIC_AUTH_TOKEN: bearer },
+  };
+}
+
 /** The environment every boxed Claude Code gets on top of its session's: the model through the proxy, nothing else. */
 export function boxedClaudeEnv(plan: ModelProxyPlan, bridgePort: number): Record<string, string> {
   return {
     ...plan.env,
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${bridgePort}${MODEL_ROUTE}`,
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${bridgePort}${plan.route.prefix}`,
     // spike (day 1, Claude Code 2.1.331): with this set it calls only the base URL; otherwise api.anthropic.com too
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',

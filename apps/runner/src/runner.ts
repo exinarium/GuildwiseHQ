@@ -723,6 +723,19 @@ interface EnsureEnvOpts {
   depsAllowed?: (remoteUrlNormalized: string) => boolean;
 }
 
+/** A shift or chat start as the safety-box checks read it. */
+type BoxMsg = { agent: { runtime: string; model?: string }; orgId?: string; account?: unknown };
+
+/** GWP-443: the agent a box is judged for (its model picks the credential the box's model proxy carries). */
+export function boxAgentOf(msg: BoxMsg): { model: string; orgId?: string; account?: string } | undefined {
+  if (typeof msg.agent.model !== 'string') return undefined;
+  return {
+    model: msg.agent.model,
+    ...(msg.orgId ? { orgId: msg.orgId } : {}),
+    ...(typeof msg.account === 'string' ? { account: msg.account } : {}),
+  };
+}
+
 /** The long-running runner process: connection, IPC server, supervisor and command handlers. */
 export class Runner {
   readonly paths: RunnerPaths;
@@ -5129,9 +5142,9 @@ export class Runner {
 
   /** quiet-approvals [B2] (fail closed): why the DevOps box cannot start for this shift here, or null. */
   /** REVIEW S4: the runtime builds the box but cannot here (an approved run would fail the same way). */
-  private boxBroken(msg: { agent: { runtime: string } }): boolean {
+  private boxBroken(msg: BoxMsg): boolean {
     const adapter = this.adapters.get(msg.agent.runtime);
-    return !!adapter?.boxMissing && adapter.boxMissing() !== null;
+    return !!adapter?.boxMissing && adapter.boxMissing(boxAgentOf(msg)) !== null;
   }
 
   /** REVIEW S4: one Desk step that says why DevOps cannot work here and how to fix it. */
@@ -5144,11 +5157,11 @@ export class Runner {
     });
   }
 
-  private boxMissing(msg: { agent: { runtime: string } }): string | null {
+  private boxMissing(msg: BoxMsg): string | null {
     const adapter = this.adapters.get(msg.agent.runtime);
     if (!adapter) return `the ${msg.agent.runtime} runtime is not set up on this computer`;
     if (!adapter.boxMissing) return `the ${msg.agent.runtime} runtime has no safety box`;
-    return adapter.boxMissing();
+    return adapter.boxMissing(boxAgentOf(msg));
   }
 
   /**

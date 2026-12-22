@@ -116,6 +116,14 @@ describe('DevOps on a Claude Code backend', () => {
     }
   });
 
+  it('runs on a gateway (a local model too): the box carries its model calls', () => {
+    expect(DEVOPS_BOX_BACKENDS).toEqual(['gateway']);
+    expect(claudeBackendRoleProblem('gateway:qwen3-coder', devops)).toBeNull();
+    expect(claudeBackendRoleProblem('gateway:llama3.3:70b', { roleKey: 'devops' })).toBeNull();
+    for (const model of ['bedrock:m', 'vertex:m'])
+      expect(claudeBackendRoleProblem(model, devops)).toMatch(/cannot carry a (bedrock|vertex) credential/);
+  });
+
   it('keeps the CEO refusal and lets other roles through', () => {
     expect(claudeBackendRoleProblem('bedrock:m', { roleKey: 'ceo' })).toMatch(/own Claude login/);
     expect(claudeBackendRoleProblem('gateway:m', { roleKey: 'builder' })).toBeNull();

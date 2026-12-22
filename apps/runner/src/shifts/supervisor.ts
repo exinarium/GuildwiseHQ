@@ -2147,7 +2147,15 @@ export class ShiftSupervisor {
     let cwd = sandbox.scratch;
     // quiet-approvals [B2] (fail closed): only a runtime that builds the box runs a shift inside it
     const boxGap =
-      s.devopsMode === 'box' ? (adapter.boxMissing ? adapter.boxMissing() : 'no safety box') : null;
+      s.devopsMode === 'box'
+        ? adapter.boxMissing
+          ? adapter.boxMissing({
+              model: msg.agent.model,
+              ...(msg.orgId ? { orgId: msg.orgId } : {}),
+              ...(typeof msg.account === 'string' ? { account: msg.account } : {}),
+            })
+          : 'no safety box'
+        : null;
     if (boxGap) {
       this.reject(msg.shiftId, 'internal', `the DevOps safety box cannot start: ${boxGap}`);
       return;

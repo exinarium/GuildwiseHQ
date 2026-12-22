@@ -365,11 +365,13 @@ describe('the environment of a backend session', () => {
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'writer' })).toBeNull();
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toMatch(/own Claude login/);
     expect(backendRoleProblem({ model: 'opus', roleKey: 'ceo' })).toBeNull();
-    for (const model of ['bedrock:m', 'vertex:m', 'gateway:m']) {
+    for (const model of ['bedrock:m', 'vertex:m']) {
       const p = backendRoleProblem({ model, roleKey: 'x', isDevops: true });
       expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);
       expect(p).not.toMatch(/full workstation access/);
     }
+    // a gateway's model calls go through the box's model route: DevOps runs there in the box
+    expect(backendRoleProblem({ model: 'gateway:m', roleKey: 'x', isDevops: true })).toBeNull();
   });
 });
 

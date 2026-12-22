@@ -37,9 +37,10 @@ export function devopsGuaranteeProblem(missing: readonly DevopsGuarantee[], why:
 
 /**
  * The Claude Code backends whose model calls the DevOps safety box can carry without a credential entering the box (a model
- * proxy route per backend). Empty until those routes exist: a backend DevOps session would otherwise run outside the box.
+ * proxy route per backend). A gateway (a local model behind one too): its token is added by the runner's proxy outside the
+ * box. Bedrock and Vertex sign or mint their credentials, which the box's proxy does not do yet: refused, naming the guarantees.
  */
-export const DEVOPS_BOX_BACKENDS: readonly string[] = [];
+export const DEVOPS_BOX_BACKENDS: readonly string[] = ['gateway'];
 
 export interface RuntimeGuarantees {
   runtime: string;
