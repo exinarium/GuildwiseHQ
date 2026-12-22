@@ -284,6 +284,10 @@ export function changeLevel(
     }
   }
   next.handSet = handSet;
+  if (old.goWithRecommendationsSet) {
+    next.goWithRecommendations = old.goWithRecommendations;
+    next.goWithRecommendationsSet = true;
+  }
   return next;
 }
 

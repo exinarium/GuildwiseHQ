@@ -222,6 +222,7 @@ describe('Settings overview screen', () => {
       'Code hosting',
       'Tools',
       'Phones and watches',
+      'Ada',
       'Organization',
     ]);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });

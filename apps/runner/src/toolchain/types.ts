@@ -121,4 +121,6 @@ export interface StackSpec {
   tools: (d: Detection, platform: Platform) => string[];
   /** The project's own dependency installs, in order, run in the repository folder (D6). */
   deps?: (d: Detection, platform: Platform) => DepStep[];
+  /** The project's own build (root build script), run after the installs; none: nothing to build. */
+  build?: (d: Detection, platform: Platform) => DepStep[];
 }

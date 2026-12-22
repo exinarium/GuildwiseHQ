@@ -41,6 +41,17 @@ export const workstationEvents = [
       changedBy: Id,
     }),
   ),
+  /** The owner set how many shifts run at once on one local model endpoint of this workstation, and its window entered by hand. */
+  defineEvent(
+    'WorkstationEndpointSettingsSet',
+    z.object({
+      workstationId: Id,
+      endpoint: z.string().min(3).max(130),
+      maxShifts: z.number().int().min(1).max(16),
+      contextTokens: z.number().int().min(1024).max(100_000_000).nullable(),
+      changedBy: Id,
+    }),
+  ),
   /** The owner allows (or stops allowing) projects they are not a member of to use their named accounts on this workstation. */
   defineEvent(
     'WorkstationAccountSharingSet',

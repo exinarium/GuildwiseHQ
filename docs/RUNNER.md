@@ -2610,6 +2610,15 @@ the server recorded for the card. They are removed after finalize (`worktree.rem
 
 #### A new card worktree is prepared (1.7.0)
 
+**Build for E2E before a Test shift.** Before a tester's card shift in a repository with an E2E suite and a root build
+script (`<pm> run build` of the detected node stack), the runner builds the worktree through the same preparation
+(run-step sandbox, network `none`, as the runner user), with its own limit (`e2eBuildTimeoutMin`, default 15; switch
+`e2eBuild`). The stamp (`<data dir>/worktree-builds/<hash of the worktree path>.json`, in `RUNNER_PRIVATE`) holds the
+commit and hashes of the tracked and changed files outside the project's E2E globs and `docs/`, and of the dependency
+files. Equal hashes: no build (`Build up to date at <commit>`). Changed sources: rebuild; changed dependency files:
+install first. A failed install or build rejects the shift with `worktree_failed` (command, exit code, output tail);
+the stamp is written only after success. Without a run-step sandbox the build is skipped and the shift says so.
+
 When a card shift's `git worktree add` creates the card worktree (not when it reuses one, and never for a resumed shift),
 the runner prepares it after it accepted the shift and before the agent starts: the project's dependency installs from the toolchain table (`pnpm install`, `npm install`, `dotnet restore`,
 `uv sync`, `go mod download`, ...; the same steps the Development environment check runs) run in the project folder, in

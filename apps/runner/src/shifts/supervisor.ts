@@ -410,6 +410,7 @@ import {
 } from '../toolchain/registry.ts';
 import type { Platform } from '../toolchain/types.ts';
 import { accountHome } from '../toolchain/user-install.ts';
+import { ensureWorktreeBuild } from '../toolchain/worktree-build.ts';
 import type { TranscriptDeps, TranscriptResult } from '../transcript/fetch.ts';
 import {
   defaultTranscriptDeps,
@@ -781,6 +782,8 @@ export interface SupervisorDeps {
   runs?: RunManager;
   /** Test hook: how a new card worktree is prepared (default: `prepareWorktree`). */
   prepareWorktree?: typeof prepareWorktree;
+  /** Test hook: how the worktree is built for E2E before a Test shift (default: `ensureWorktreeBuild`). */
+  ensureWorktreeBuild?: typeof ensureWorktreeBuild;
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
   /** Test hook: how long the shift end waits for a conflict report still in its checks (default `CONFLICT_SUBMIT_WAIT_MS`). */
@@ -2551,6 +2554,18 @@ export class ShiftSupervisor {
     else if (s.submodulesStep)
       s.worktreePrep = { ok: s.submodulesStep.status !== 'failed', steps: [s.submodulesStep] };
 
+    // A tester's shift: the worktree's built outputs (dist folders the E2E specs run) match its current sources before the
+    // agent starts; a failed build is a preparation problem, never a test result.
+    if (
+      isTesterShift(msg.kind, msg.agent.roleKey, !!msg.agent.isDevops) &&
+      s.worktree &&
+      !s.resumed &&
+      this.deps.config.prepareWorktrees !== false &&
+      this.deps.config.e2eBuild !== false &&
+      !(await this.ensureE2eBuild(s))
+    )
+      return;
+
     // A suite card's tester: the runner runs the repository's unit suites whole in the background and reports them itself.
     if (msg.kind === 'card' && msg.agent.roleKey === 'tester' && !msg.agent.isDevops)
       this.startRegressionUnits(s);
@@ -3681,6 +3696,98 @@ export class ShiftSupervisor {
       );
     }
     this.flushProgress(s);
+  }
+
+  /**
+   * Builds the card worktree for E2E when its build inputs changed since the last build (see `toolchain/worktree-build.ts`).
+   * False: the shift was rejected (`worktree_failed`) and must not start.
+   */
+  private async ensureE2eBuild(s: ActiveShift): Promise<boolean> {
+    const wt = s.worktree;
+    if (!wt) return true;
+    const msg = s.msg;
+    s.prepAbort = new AbortController();
+    const runs = this.deps.runs;
+    const shiftKey = msg.shiftId.slice(0, 8);
+    const ensure = this.deps.ensureWorktreeBuild ?? ensureWorktreeBuild;
+    const short = (c: string) => c.slice(0, 7);
+    let outcome: Awaited<ReturnType<typeof ensureWorktreeBuild>>;
+    try {
+      outcome = await ensure({
+        worktree: wt.path,
+        ...(msg.brief.project.projectPath ? { projectPath: msg.brief.project.projectPath } : {}),
+        e2eGlobs: msg.brief.project.e2eGlobs,
+        stampDir: this.deps.paths.worktreeBuilds,
+        fresh: !!wt.added,
+        installed: !!s.worktreePrep?.steps.some((x) => x.status === 'done' && /install/.test(x.name)),
+        ...(runs
+          ? {
+              launch: (argv: string[], key: string) =>
+                runs.checkLaunch({ key: `${shiftKey}-${key}`, worktree: wt.path, argv, network: 'none' }),
+            }
+          : {}),
+        platform: process.platform as Platform,
+        budgetMs: (this.deps.config.e2eBuildTimeoutMin ?? 15) * 60_000,
+        signal: s.prepAbort.signal,
+        trustLockfile: this.deps.config.prepTrustLockfile !== false,
+        onStart: (command, install) => {
+          this.addProgress(
+            s,
+            'status',
+            `Building the worktree for E2E (${command})${install ? ', installing dependencies first' : ''}...`,
+          );
+          this.flushProgress(s); // the build takes minutes: say so now
+        },
+      });
+    } catch (err) {
+      outcome = {
+        state: 'failed',
+        step: 'build',
+        detail: String(err).slice(0, 400),
+        command: 'build',
+        prep: { ok: false, steps: [] },
+      };
+    } finally {
+      s.prepAbort = undefined;
+    }
+    if (outcome.state === 'no_build') return true;
+    if (outcome.state === 'up_to_date') {
+      this.addProgress(s, 'status', `Build up to date at ${short(outcome.commit)}`);
+      this.flushProgress(s);
+      return true;
+    }
+    // what the build did joins the preparation the tester is told about
+    const merged = [...(s.worktreePrep?.steps ?? []), ...outcome.prep.steps];
+    s.worktreePrep = { ok: !merged.some((x) => x.status === 'failed'), steps: merged };
+    if (outcome.state === 'built') {
+      this.addProgress(
+        s,
+        'status',
+        `Built the worktree for E2E at ${short(outcome.commit)} in ${Math.round(outcome.ms / 1000)}s (${outcome.command})`,
+      );
+      this.flushProgress(s);
+      return true;
+    }
+    if (outcome.state === 'not_run') {
+      this.log.warn(`E2E build of ${msg.shiftId} did not run: ${outcome.detail}`);
+      this.addProgress(
+        s,
+        'status',
+        `The E2E build did not run: ${outcome.detail}; built outputs may be missing or stale`,
+      );
+      this.flushProgress(s);
+      return true;
+    }
+    const what = `${outcome.step}: ${outcome.detail}`;
+    this.log.warn(`E2E build of ${msg.shiftId} failed: ${what}`);
+    this.addProgress(s, 'status', `The worktree build for E2E failed (${what})`.slice(0, 480));
+    this.flushProgress(s);
+    this.reject(
+      msg.shiftId,
+      'worktree_failed',
+      `the worktree build for E2E failed (worktree preparation, not a test result): ${what}`,
+    );
+    return false;
   }
 
   private addProgress(s: ActiveShift, kind: 'text' | 'tool' | 'status', text: string): void {
