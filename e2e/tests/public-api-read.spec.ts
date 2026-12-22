@@ -1,10 +1,18 @@
-import { expect, request, test } from '@playwright/test';
 import type { APIRequestContext } from '@playwright/test';
+import { expect, request, test } from '@playwright/test';
 import { ADMIN, BASE_URL } from '../support/env.ts';
 
 test.describe.configure({ mode: 'serial' });
 
-const READ_SCOPES = ['projects:read', 'board:read', 'desk:read', 'backlog:read', 'ci:read', 'deploy:read', 'ada:read'];
+const READ_SCOPES = [
+  'projects:read',
+  'board:read',
+  'desk:read',
+  'backlog:read',
+  'ci:read',
+  'deploy:read',
+  'ada:read',
+];
 let admin: APIRequestContext;
 let api: APIRequestContext;
 let projectId = '';
@@ -13,7 +21,9 @@ let keyId = '';
 
 test.beforeAll(async () => {
   admin = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Origin: BASE_URL } });
-  const login = await admin.post('/api/auth/login', { data: { email: ADMIN.email, password: ADMIN.password } });
+  const login = await admin.post('/api/auth/login', {
+    data: { email: ADMIN.email, password: ADMIN.password },
+  });
   expect(login.ok(), await login.text()).toBeTruthy();
   const proj = await admin.post('/api/projects', { data: { key: 'PAR', name: 'Public API read project' } });
   expect(proj.status(), await proj.text()).toBe(201);
@@ -26,7 +36,10 @@ test.beforeAll(async () => {
   secret = body.secret ?? body.key?.secret ?? body.token;
   keyId = body.key?.id ?? body.id;
   expect(secret).toMatch(/^gwo_/);
-  api = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Authorization: `Bearer ${secret}` } });
+  api = await request.newContext({
+    baseURL: BASE_URL,
+    extraHTTPHeaders: { Authorization: `Bearer ${secret}` },
+  });
 });
 
 test.afterAll(async () => {
@@ -37,7 +50,12 @@ test.afterAll(async () => {
 
 test('no credential and a bad credential are 401', async () => {
   const anon = await request.newContext({ baseURL: BASE_URL });
-  for (const path of ['/api/v1/projects', `/api/v1/projects/${projectId}/board`, '/api/v1/desk', '/api/v1/ada/report']) {
+  for (const path of [
+    '/api/v1/projects',
+    `/api/v1/projects/${projectId}/board`,
+    '/api/v1/desk',
+    '/api/v1/ada/report',
+  ]) {
     expect((await anon.get(path)).status(), path).toBe(401);
   }
   const bad = await request.newContext({
