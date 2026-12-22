@@ -40,8 +40,9 @@ afterAll(async () => {
 const shape = (resp: any, ref = '\u0000') =>
   JSON.parse(
     JSON.stringify(resp, (k, v) =>
-      ['rpcId', 'actionId', 'id', 'at', 'ts','createdAt', 'expiresAt'].includes(k) ? undefined : v,
-    ).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<id>')
+      ['rpcId', 'actionId', 'id', 'at', 'ts', 'createdAt', 'expiresAt'].includes(k) ? undefined : v,
+    )
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<id>')
       .replaceAll(ref, '<card>'),
   );
 

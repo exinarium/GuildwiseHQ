@@ -297,7 +297,7 @@ describe('the CEO and the other roles on every runtime and Claude Code backend (
   const ROLES = BUILTIN_ROLES.map((r) => ({
     roleKey: r.key,
     isDevops: r.key === 'devops',
-    permissions: r.key === 'ceo' ? CEO_EFFECTIVE_PERMISSIONS : r.permissions,
+    permissions: r.key === 'ceo' ? { ...r.permissions, ...CEO_EFFECTIVE_PERMISSIONS } : r.permissions,
   }));
 
   it('hires and moves an agent where the shared rule allows it, for every role x runtime x backend', () => {
@@ -328,7 +328,9 @@ describe('the CEO and the other roles on every runtime and Claude Code backend (
     ])
       expect(resolveTurnModel(agent, {}, chat, choice)?.source, choice.model).toBe('message');
     const onOpencode = { id: 'a', runtime: 'opencode', model: 'ollama/qwen3', effort: 'medium' };
-    expect(resolveTurnModel(onOpencode, {}, { model: 'ollama/qwen3', effort: 'medium' })?.source).toBe('default');
+    expect(resolveTurnModel(onOpencode, {}, { model: 'ollama/qwen3', effort: 'medium' })?.source).toBe(
+      'default',
+    );
   });
 
   it('refuses an order turn off Claude Code on a Claude model, naming the guarantee; an owner turn always starts', () => {

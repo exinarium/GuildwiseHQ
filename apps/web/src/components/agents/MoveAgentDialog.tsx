@@ -165,7 +165,11 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
           <ErrorBox error={rehome.error ?? targets.error} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={close}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={rehome.isPending || !eff || !!devopsThere || !!ceoProblem}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={rehome.isPending || !eff || !!devopsThere || !!ceoProblem}
+            >
               {rehoming ? 'Re-home' : 'Move'}
             </Button>
           </div>
