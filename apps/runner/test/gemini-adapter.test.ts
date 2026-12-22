@@ -988,7 +988,7 @@ describe('the Gemini adapter (fake binary)', () => {
     await expect(w.start({ agent: { roleKey: 'devops', isDevops: true } })).rejects.toThrow(
       /runtime_role_refused: DevOps needs its approval ceiling, worktree protection, grant folders/,
     );
-    await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/DevOps and CEO/);
+    await expect(w.start({ kind: 'ceo' })).rejects.toThrow(/CEO shifts run on Claude Code/);
     await expect(
       w.adapter.startChat({
         chatId: 'c',
