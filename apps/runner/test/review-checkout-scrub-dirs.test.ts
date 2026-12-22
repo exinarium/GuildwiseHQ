@@ -28,10 +28,20 @@ describe('the PR review checkout has the sandbox scrub mount points before it be
       sh(c, 'git', ['push', 'origin', `${headSha}:refs/pull/7/head`]);
 
       const runDir = join(tmp(), 'run');
-      const spec = { runId: 'r1', prNumber: 7, baseRef: 'main', baseSha, headSha } as unknown as ReviewerRunSpec;
+      const spec = {
+        runId: 'r1',
+        prNumber: 7,
+        baseRef: 'main',
+        baseSha,
+        headSha,
+      } as unknown as ReviewerRunSpec;
       const co = await createReviewCheckout({ repoPath: c, runDir, spec });
       try {
-        for (const n of [join('node_modules', '.bin'), join('.claude', 'commands'), join('.claude', 'agents')]) {
+        for (const n of [
+          join('node_modules', '.bin'),
+          join('.claude', 'commands'),
+          join('.claude', 'agents'),
+        ]) {
           const st = lstatSync(join(co.path, n));
           expect(st.isDirectory(), n).toBe(true);
           expect(st.mode & 0o222, n).toBe(0);
