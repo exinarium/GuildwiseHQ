@@ -142,14 +142,14 @@ export const BACKENDS: readonly BackendDef[] = [
         label: 'Gateway URL',
         secret: false,
         placeholder: 'https://litellm.example.com',
-        hint: 'A gateway that speaks the Anthropic Messages API (LiteLLM, OpenRouter https://openrouter.ai/api, ...)',
+        hint: 'Without /v1: Claude Code adds /v1/messages itself. A gateway that speaks the Anthropic Messages API (LiteLLM, OpenRouter https://openrouter.ai/api, a local server such as http://localhost:8080)',
       },
       {
         key: 'authToken',
         label: 'Gateway key',
         secret: true,
         optional: true,
-        hint: 'Sent as "Authorization: Bearer <key>". Leave empty for a gateway that needs none',
+        hint: 'Optional: leave empty for a server that needs none (a local llama-server, Ollama, LM Studio). Sent as "Authorization: Bearer <key>"',
       },
       {
         key: 'authStyle',
@@ -165,6 +165,21 @@ export const BACKENDS: readonly BackendDef[] = [
     models: [],
   },
 ];
+
+/**
+ * A gateway's base URL as Claude Code needs it. Claude Code appends /v1/messages to ANTHROPIC_BASE_URL itself, so a URL entered
+ * with a trailing /v1 (the OpenAI habit) would call /v1/v1/messages. Removes trailing slashes and one trailing "/v1" (any case);
+ * every other path (https://host/proxy/anthropic, https://openrouter.ai/api) is kept as it is. Gateway only: an OpenAI-compatible
+ * endpoint keeps its /v1. Pure string work: validation is validateBackendFields' job.
+ */
+export function normalizeGatewayBaseUrl(raw: string | null | undefined): { url: string; removedV1: boolean } {
+  const t = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!/\/v1$/i.test(t)) return { url: t, removedV1: false };
+  return { url: t.slice(0, -3).replace(/\/+$/, ''), removedV1: true };
+}
+
+/** The note the form shows when normalizeGatewayBaseUrl removed /v1. */
+export const GATEWAY_V1_NOTE = 'Claude Code adds /v1/messages itself, so /v1 was removed.';
 
 export const backendDef = (id: string): BackendDef | undefined => BACKENDS.find((b) => b.id === id);
 

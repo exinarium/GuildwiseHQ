@@ -32,6 +32,15 @@ const ExclusiveName = z
 /** The most handoff unit runs that may run at once (the runner's own limit never goes above it). */
 export const HANDOFF_CONCURRENCY_MAX = 16;
 
+/** The longest a single handoff run (a check or a unit suite's handoff run) may take (minutes). */
+export const CHECK_TIMEOUT_MAX_MIN = 10;
+
+/**
+ * A handoff run stopped at its own limit runs once more with this limit (minutes): twice the limit, at most the maximum
+ * (GWP-454).
+ */
+export const timeoutRetryMin = (limitMin: number): number => Math.min(limitMin * 2, CHECK_TIMEOUT_MAX_MIN);
+
 /** One suite the tester runs: an argv array run from `cwd` of the repository, never through a shell. */
 export const IntegrationSuiteSchema = z.object({
   /** The name the tester reports the result under (`aom test suite --name`). Unique within the project. */
@@ -65,7 +74,7 @@ export const IntegrationSuiteSchema = z.object({
    */
   handoffCmd: Cmd.optional(),
   /** A unit suite's handoff run may take this long (minutes; absent: `UNIT_HANDOFF_TIMEOUT_MIN`). */
-  handoffTimeoutMin: z.number().int().min(1).max(10).optional(),
+  handoffTimeoutMin: z.number().int().min(1).max(CHECK_TIMEOUT_MAX_MIN).optional(),
   /**
    * A unit suite only: what its handoff run must not share with another handoff run of the same handoff at the same time
    * (a declared test service name that it uses without its own instance, or any name such as `port-5173`). Runs naming
@@ -137,8 +146,6 @@ export const integrationTestsOn = (s: Pick<IntegrationTests, 'mode'> | null | un
 
 /** The most checks one handoff runs. */
 export const CHECKS_MAX = 10;
-/** The longest a single check may run (minutes). */
-export const CHECK_TIMEOUT_MAX_MIN = 10;
 
 /** The most unit suites one handoff or one suite card runs. */
 export const UNIT_SUITES_MAX = 10;

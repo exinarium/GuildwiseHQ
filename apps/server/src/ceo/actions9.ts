@@ -116,6 +116,7 @@ function recommendedEvent(
  */
 const approveDoc: ActionDef<ApproveDocParams> = {
   cls: 'document.approve',
+  undoable: true,
   schema: ApproveDocParamsSchema,
   auditRefusals: true,
   describe: (p, pr) => `${p.verdict === 'approve' ? 'Approve' : 'Reject'} document ${pr.subjectLabel}`,

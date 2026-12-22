@@ -11,11 +11,13 @@ import {
   type CheckEvidence,
   type CheckStatus,
   checkStatusPasses,
+  checkTimeLimitHint,
   GUARD_TIMEOUT_MIN,
   guardTestPath,
   type HandoffGuard,
   type IntegrationSuite,
   isSafeRelativeDir,
+  timeoutRetryMin,
   UNIT_BUDGET_MS,
   UNIT_HANDOFF_TIMEOUT_MIN,
 } from '@aom/shared';
@@ -132,6 +134,27 @@ export interface RunChecksInput {
   guardUnits?: readonly IntegrationSuite[];
   /** Test seam: the guard table (production: `HANDOFF_GUARDS`). */
   guardTable?: readonly HandoffGuard[];
+  /**
+   * A builder, tester or writer handoff only (never the conflict pre-move step): a run stopped at its own limit runs once
+   * more with `timeoutRetryMin` of its limit (GWP-454). Absent: no retry.
+   */
+  timeoutRetry?: {
+    /** The most all retries of this handoff may add to its deadline (ms; the supervisor passes the handoff budget). */
+    allowanceMs: number;
+    /** Called when a retry starts (progress line; the in-flight deadline grows by `retryMs`). */
+    onRetry?: (r: TimeoutRetryStart) => void;
+  };
+  /** Test seam: the length of one minute for the suites' own limits (production 60_000). */
+  minuteMs?: number;
+}
+
+/** A timeout retry that starts (GWP-454). */
+export interface TimeoutRetryStart {
+  name: string;
+  kind: 'check' | 'unit';
+  firstLimitMin: number;
+  retryLimitMin: number;
+  retryMs: number;
 }
 
 /** What happened to one guard test of the repository at this handoff. */
@@ -178,6 +201,31 @@ export interface Captured {
   timedOut: boolean;
   aborted: boolean;
   spawnError?: string;
+  /** The process group leader's pid (a detached run on POSIX only): what a timeout retry reaps first. */
+  pid?: number;
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Kills what is left of a timed-out run's process group (SIGKILL) and waits until it is gone (true) or `waitMs` passed
+ * (false). A grandchild that ignored the SIGTERM can outlive `capture`, which stops waiting once its pipes close.
+ */
+export async function reapGroup(pid: number | undefined, waitMs = 5000): Promise<boolean> {
+  if (!pid || process.platform === 'win32') return true;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    return true; // already gone
+  }
+  for (const end = Date.now() + waitMs; Date.now() < end; await delay(100)) {
+    try {
+      process.kill(-pid, 0);
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 function killGroup(
@@ -209,6 +257,7 @@ export function capture(
     let aborted = false;
     let done = false;
     let kill: NodeJS.Timeout | undefined;
+    let pid: number | undefined;
     const finish = (c: Partial<Captured>) => {
       if (done) return;
       done = true;
@@ -221,6 +270,7 @@ export function capture(
         exitCode: null,
         timedOut,
         aborted,
+        ...(pid ? { pid } : {}),
         ...c,
       });
     };
@@ -233,6 +283,7 @@ export function capture(
         shell: process.platform === 'win32',
         stdio: l.fdArgs ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
       });
+      if (process.platform !== 'win32' && child.pid) pid = child.pid;
       if (l.fdArgs) writeFdArgs(child, l.fdArgs);
       if (opts?.lowPriority && child.pid) {
         try {
@@ -318,8 +369,14 @@ type Verdict = Pick<CheckEvidence, 'status' | 'summary' | 'unfinished'> & {
   noRun?: true;
 };
 
-/** What did not produce a verdict, or null when the run ended normally. */
-function noVerdict(timeoutMin: number, c: Captured): Verdict | null {
+/** "timed out after 5 minutes", or after a timeout retry "timed out after 5 minutes, retried with 10 minutes, timed out again". */
+const timedOutText = (timeoutMin: number, firstMin?: number): string =>
+  firstMin === undefined
+    ? `timed out after ${plural(timeoutMin, 'minute')}`
+    : `timed out after ${plural(firstMin, 'minute')}, retried with ${plural(timeoutMin, 'minute')}, timed out again`;
+
+/** What did not produce a verdict, or null when the run ended normally (`firstMin`: the limit of a timed-out first run). */
+function noVerdict(timeoutMin: number, c: Captured, firstMin?: number): Verdict | null {
   if (c.aborted)
     return { status: 'error', summary: 'stopped: the shift ended while the check was running', noRun: true };
   if (c.spawnError !== undefined) {
@@ -327,8 +384,7 @@ function noVerdict(timeoutMin: number, c: Captured): Verdict | null {
       ? { status: 'error', summary: `missing tool: ${c.spawnError}`.slice(0, 500), noRun: true }
       : { status: 'error', summary: `could not start: ${c.spawnError}`.slice(0, 500), noRun: true };
   }
-  if (c.timedOut)
-    return { status: 'timeout', summary: `timed out after ${plural(timeoutMin, 'minute')}`, noRun: true };
+  if (c.timedOut) return { status: 'timeout', summary: timedOutText(timeoutMin, firstMin), noRun: true };
   return null;
 }
 
@@ -345,8 +401,13 @@ const missingTool = (c: Captured): Verdict => {
  * A check's verdict: passed (exit 0), failed (any finding, in any file of the repository), timeout, or error (missing
  * tool, could not start, stopped, output incomplete with no findings, a non-zero exit naming no file).
  */
-export function judge(suite: Pick<IntegrationSuite, 'timeoutMin'>, c: Captured, a: Attribution): Verdict {
-  const nv = noVerdict(suite.timeoutMin, c);
+export function judge(
+  suite: Pick<IntegrationSuite, 'timeoutMin'>,
+  c: Captured,
+  a: Attribution,
+  firstMin?: number,
+): Verdict {
+  const nv = noVerdict(suite.timeoutMin, c, firstMin);
   if (nv) return nv;
   if (c.exitCode === 0) return { status: 'passed', summary: 'passed' };
   const total = a.introducedCount + a.elsewhereCount;
@@ -368,8 +429,8 @@ export function judge(suite: Pick<IntegrationSuite, 'timeoutMin'>, c: Captured, 
  * The assistant pack check's verdict: passed (exit 0), failed (the generator named stale pack files), timeout, or error. A
  * non-zero exit that names no file is the generator not running here (an environment problem), never a stale pack.
  */
-export function judgePack(timeoutMin: number, c: Captured, a: Attribution): Verdict {
-  const nv = noVerdict(timeoutMin, c);
+export function judgePack(timeoutMin: number, c: Captured, a: Attribution, firstMin?: number): Verdict {
+  const nv = noVerdict(timeoutMin, c, firstMin);
   if (nv) return nv;
   if (c.exitCode === 0)
     return { status: 'passed', summary: 'passed: the assistant pack matches the help articles' };
@@ -384,8 +445,13 @@ export function judgePack(timeoutMin: number, c: Captured, a: Attribution): Verd
 }
 
 /** A unit run's verdict: passed (exit 0), failed (failing test files named), timeout, or error. */
-export function judgeUnit(timeoutMin: number, c: Captured, failing: readonly string[]): Verdict {
-  const nv = noVerdict(timeoutMin, c);
+export function judgeUnit(
+  timeoutMin: number,
+  c: Captured,
+  failing: readonly string[],
+  firstMin?: number,
+): Verdict {
+  const nv = noVerdict(timeoutMin, c, firstMin);
   if (nv && nv.status === 'timeout') {
     // Ran out of time: a failure seen before the cut is a failure; otherwise "not finished, no failures" (GWP-118).
     const f = failureSeen(stripAnsi(c.output));
@@ -398,7 +464,7 @@ export function judgeUnit(timeoutMin: number, c: Captured, failing: readonly str
     return {
       status: 'timeout',
       unfinished: 'timed_out',
-      summary: `not finished, no failures: timed out after ${plural(timeoutMin, 'minute')}`,
+      summary: `not finished, no failures: ${timedOutText(timeoutMin, firstMin)}`,
     };
   }
   if (nv) return nv;
@@ -563,6 +629,10 @@ function refusalText(
       lines.push(
         `${what} "${ev.name}" (\`${ev.command}\`) did not produce a verdict (${ev.status === 'timeout' ? 'timed out' : 'error'}): ${ev.summary}.`,
       );
+      if (ev.status === 'timeout' && ev.timeoutRetry)
+        lines.push(
+          `It ran past its own time limit, so this is not a finding in your code. If the workstation was busy, the project owner can raise the limit: ${checkTimeLimitHint(ev.kind)}. Ask with \`aom question --topic environment\`, quoting this.`,
+        );
       if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
     } else {
       lines.push(`${what} "${ev.name}" (\`${ev.command}\`) fails: ${ev.summary}.`);
@@ -794,7 +864,11 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     notRun?: string;
     guard?: GuardPlan;
   };
+  /** `budget` grows when a timeout retry is granted (GWP-454), so the retry and the jobs after it lose no time. */
   type Group = { started: number; budget: number; deadlineCut: boolean };
+  const minuteMs = i.minuteMs ?? 60_000;
+  /** What the timeout retries of this handoff added to its deadline so far (ms). */
+  let extraMs = 0;
   const runJob = async (job: Job, ix: number, group: Group): Promise<JobRow> => {
     const { budget, deadlineCut } = group;
     {
@@ -848,7 +922,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       const hit = i.cache?.get(key);
       if (hit) return { ev: hit.evidence, log: hit.log };
       // taken when the job really starts, after it waited for a slot or for a resource it must not share
-      const remaining = budget - (now() - group.started);
+      const remaining = group.budget - (now() - group.started);
       if (remaining <= 1000) {
         if (job.kind === 'unit') {
           return {
@@ -890,27 +964,93 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       } catch (err) {
         return fail('error', (err instanceof Error ? err.message : String(err)).slice(0, 500));
       }
-      const t0 = now();
       const cwd = resolve(i.worktree, suite.cwd);
-      let cap: Captured;
-      try {
-        cap = await capture(l, cwd, Math.min(job.timeoutMin * 60_000, remaining), i.signal, spawnImpl);
-      } finally {
-        l.forwards?.close();
-      }
-      const durationMs = Math.max(0, now() - t0);
-      const output = stripAnsi(cap.output);
-      const logPath = join(i.logDir, `${job.kind === 'unit' ? 'unit-' : ''}${slug(suite.name)}-${sha8}.log`);
-      let log = '';
-      try {
-        writeFileSync(logPath, cap.output);
-        log = logPath;
-      } catch {
-        // not fatal
+      const logBase = `${job.kind === 'unit' ? 'unit-' : ''}${slug(suite.name)}-${sha8}`;
+      /** Runs the launched command once with `limitMs`, then writes its log (`-retry` for a timeout retry). */
+      const attempt = async (launched: CheckLaunch, limitMs: number, logSuffix: string) => {
+        const started = now();
+        let c: Captured;
+        try {
+          c = await capture(launched, cwd, limitMs, i.signal, spawnImpl);
+        } finally {
+          launched.forwards?.close();
+        }
+        const ms = Math.max(0, now() - started);
+        const logPath = join(i.logDir, `${logBase}${logSuffix}.log`);
+        let written = '';
+        try {
+          writeFileSync(logPath, c.output);
+          written = logPath;
+        } catch {
+          // not fatal
+        }
+        return { cap: c, durationMs: ms, output: stripAnsi(c.output), log: written };
+      };
+      const ownMs = job.timeoutMin * minuteMs;
+      let { cap, durationMs, output, log } = await attempt(l, Math.min(ownMs, remaining), '');
+      let budgetCut = cap.timedOut && remaining < ownMs;
+      // GWP-454: a handoff run stopped at its own limit (not by the budget, not with a failure already seen) runs once more
+      let timeoutRetry: CheckEvidence['timeoutRetry'];
+      let firstMin: number | undefined;
+      let judgeMin = job.timeoutMin;
+      let retryNote = '';
+      if (
+        i.timeoutRetry &&
+        cap.timedOut &&
+        !cap.aborted &&
+        cap.spawnError === undefined &&
+        !budgetCut &&
+        (job.kind !== 'unit' || (!failureSeen(output).seen && failingTestFiles(output).length === 0))
+      ) {
+        const retryMin = timeoutRetryMin(job.timeoutMin);
+        const grantMs = Math.min(retryMin * minuteMs, i.timeoutRetry.allowanceMs - extraMs);
+        timeoutRetry = { firstLimitMin: job.timeoutMin, firstDurationMs: durationMs };
+        if (grantMs < ownMs) {
+          retryNote = `; not retried: the timeout retries of this handoff already added ${plural(Math.ceil(extraMs / 60_000), 'minute')}`;
+        } else if (!(await reapGroup(cap.pid))) {
+          retryNote = "; not retried: the first run's processes did not stop";
+        } else if (!i.signal?.aborted) {
+          let l2: CheckLaunch;
+          try {
+            l2 = await i.launch(job.argv, `${job.kind === 'unit' ? 'u' : 'c'}${ix}r-${sha8}`, {
+              unit: job.kind === 'unit',
+            });
+          } catch (err) {
+            return fail(
+              'error',
+              `${(err instanceof Error ? err.message : String(err)).slice(0, 400)} (the timeout retry could not start)`,
+              durationMs,
+            );
+          }
+          // the deadline grows by the retry's own limit: it is never cut by the budget and later jobs lose no time
+          extraMs += grantMs;
+          group.budget += grantMs;
+          const retryLimitMin = Math.max(job.timeoutMin, Math.min(retryMin, Math.floor(grantMs / minuteMs)));
+          i.timeoutRetry.onRetry?.({
+            name: suite.name,
+            kind: job.kind,
+            firstLimitMin: job.timeoutMin,
+            retryLimitMin,
+            retryMs: grantMs,
+          });
+          const firstDurationMs = durationMs;
+          l = l2;
+          ({ cap, durationMs, output, log } = await attempt(l2, grantMs, '-retry'));
+          durationMs += firstDurationMs;
+          budgetCut = false;
+          timeoutRetry = { firstLimitMin: job.timeoutMin, retryLimitMin, firstDurationMs };
+          firstMin = job.timeoutMin;
+          judgeMin = retryLimitMin;
+          retryNote =
+            cap.timedOut && !cap.aborted
+              ? ''
+              : !cap.aborted && cap.spawnError === undefined && cap.exitCode === 0
+                ? `; the first run timed out after ${plural(job.timeoutMin, 'minute')}, passed on retry (limit ${plural(retryLimitMin, 'minute')})`
+                : ` (after the first run timed out after ${plural(job.timeoutMin, 'minute')})`;
+        }
       }
       let ev: CheckEvidence;
       let notRun: string | undefined;
-      const budgetCut = cap.timedOut && remaining < job.timeoutMin * 60_000;
       const budgetText = handoffMin
         ? `timed out: the ${handoffMin}-minute handoff budget ran out`
         : `timed out: the ${budget >= 60_000 ? `${Math.round(budget / 60_000)}-minute` : `${Math.round(budget / 1000)}-second`} budget for these runs ran out`;
@@ -919,7 +1059,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         const timedOutFailing = cap.timedOut ? failureSeen(output).files : undefined;
         const env = environmentProblem(cap, failing, l);
         const counts = countsText(output);
-        const judged = judgeUnit(job.timeoutMin, cap, failing);
+        const judged = judgeUnit(judgeMin, cap, failing, firstMin);
         const v0: Verdict = env
           ? { status: 'error', summary: `environment problem: ${env.text}` }
           : counts && judged.status === 'passed'
@@ -927,13 +1067,14 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
             : counts && judged.status === 'failed'
               ? { ...judged, summary: `${judged.summary} (${counts})` }
               : judged;
-        const verdict: Verdict = !budgetCut
+        const v1: Verdict = !budgetCut
           ? v0
           : v0.unfinished
             ? { ...v0, summary: `not finished, no failures: ${budgetText}` }
             : v0.status === 'failed'
               ? v0
               : { ...v0, summary: budgetText };
+        const verdict: Verdict = retryNote ? { ...v1, summary: `${v1.summary}${retryNote}` } : v1;
         const prefix = suite.cwd && suite.cwd !== '.' ? `${suite.cwd.replace(/\/+$/, '')}/` : '';
         const named = (timedOutFailing ?? failing).map((f) => `FAIL ${prefix}${f}`);
         ev = {
@@ -956,6 +1097,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
             ? { tail: lastLines(cap.output) }
             : {}),
           ...(env && !budgetCut ? { environment: (env.environment ?? 'test services').slice(0, 200) } : {}),
+          ...(timeoutRetry ? { timeoutRetry } : {}),
         };
         if (env || (verdict.noRun && verdict.status !== 'failed')) notRun = ev.summary.slice(0, 300);
         if (job.guard) notRun = judgeGuard(job.guard, ev, output, notRun);
@@ -970,14 +1112,17 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               worktree: i.worktree,
               capped: cap.capped,
             });
-        const v0 = job.pack ? judgePack(job.timeoutMin, cap, attributed) : judge(suite, cap, attributed);
+        const v0 = job.pack
+          ? judgePack(judgeMin, cap, attributed, firstMin)
+          : judge({ timeoutMin: judgeMin }, cap, attributed, firstMin);
         const verdict = budgetCut ? { ...v0, summary: budgetText } : v0;
         ev = {
           ...base,
           status: verdict.status,
           exitCode: cap.exitCode,
           durationMs,
-          summary: verdict.summary.slice(0, 500),
+          summary: `${verdict.summary}${retryNote}`.slice(0, 500),
+          ...(timeoutRetry ? { timeoutRetry } : {}),
           introduced: [],
           elsewhere: [],
           elsewhereCount: 0,
@@ -1079,8 +1224,9 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   const hasTotal = i.totalBudgetMs !== undefined;
   const checksOwn = i.budgetMs ?? (hasTotal ? total : CHECKS_BUDGET_MS);
   await runGroup(checkJobs, Math.min(checksOwn, total), total <= checksOwn);
-  const unitsOwn = i.unitBudgetMs ?? (hasTotal ? total : UNIT_BUDGET_MS);
-  const unitsLeft = total - (now() - t0);
+  // a timeout retry among the checks moved the handoff deadline by its own limit (GWP-454)
+  const unitsOwn = i.unitBudgetMs ?? (hasTotal ? total + extraMs : UNIT_BUDGET_MS);
+  const unitsLeft = total + extraMs - (now() - t0);
   await runGroup(
     unitJobs,
     Math.min(unitsOwn, unitsLeft),
@@ -1140,7 +1286,9 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   const bits = evidence.map((e) => {
     const n = e.kind === 'unit' ? `unit tests "${e.name}"` : e.name;
     return e.status === 'passed'
-      ? `${n} passed`
+      ? e.timeoutRetry?.retryLimitMin
+        ? `${n} passed on retry (the first run timed out at its ${e.timeoutRetry.firstLimitMin}-min limit; retry limit ${e.timeoutRetry.retryLimitMin} min)`
+        : `${n} passed`
       : e.status === 'deferred'
         ? `${n}: ${e.summary}`
         : e.status === 'regression_only'
@@ -1151,7 +1299,13 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               ? `${n} not finished (no failures)`
               : `${n} ${e.status}`;
   });
-  const summary = [bits.length ? `Checks: ${bits.join('; ')}.` : '', guardText].filter(Boolean).join(' ');
+  const extraMin = Math.ceil(extraMs / 60_000);
+  const retryText = extraMs
+    ? `Timeout retries added up to ${extraMin} min${handoffMin ? ` to the ${handoffMin}-min handoff budget` : ' to the handoff deadline'}.`
+    : '';
+  const summary = [bits.length ? `Checks: ${bits.join('; ')}.` : '', retryText, guardText]
+    .filter(Boolean)
+    .join(' ');
   return {
     evidence,
     blocking,

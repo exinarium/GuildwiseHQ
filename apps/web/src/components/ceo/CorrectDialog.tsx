@@ -1,3 +1,4 @@
+import { DECIDED_FOR_YOU } from '@aom/shared';
 import { useState } from 'react';
 import { useCorrectCeo } from '../../api/queries/ceo-chat.ts';
 import { Button, Callout, Dialog, ErrorBox, TextArea } from '../ui.tsx';
@@ -12,6 +13,12 @@ export interface CorrectTarget {
   label: string;
   /** The action has an inverse: offer "Undo it". */
   undoLabel?: string | null;
+  /** The "Decided for you" entry this corrects: the correction is recorded against it. */
+  involvementDecisionId?: string;
+  /** The decision cannot be undone: the dialog says so (GW2-07 4.3). */
+  irreversible?: boolean;
+  /** "Do this instead": other answers the decision could have taken. */
+  instead?: { label: string; action: string; params: Record<string, unknown> }[];
 }
 
 /**
@@ -24,10 +31,12 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
   const [text, setText] = useState('');
   const [makeRule, setMakeRule] = useState(true);
   const [undo, setUndo] = useState(false);
+  const [insteadIx, setInsteadIx] = useState(-1);
   const [done, setDone] = useState<{ message: string; remedyResult: string | null } | null>(null);
 
   const submit = () => {
     if (text.trim().length < 3) return;
+    const redo = insteadIx >= 0 ? target.instead?.[insteadIx] : undefined;
     correct.mutate(
       {
         ...(target.actionId ? { actionId: target.actionId } : {}),
@@ -36,7 +45,9 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         ...(target.deskItemId ? { deskItemId: target.deskItemId } : {}),
         text: text.trim(),
         makeRule,
-        remedy: undo ? 'undo' : 'none',
+        ...(target.involvementDecisionId ? { involvementDecisionId: target.involvementDecisionId } : {}),
+        remedy: redo ? 'redo' : undo ? 'undo' : 'none',
+        ...(redo ? { redo: { action: redo.action, params: redo.params } } : {}),
       },
       { onSuccess: (r) => setDone({ message: r.message, remedyResult: r.remedyResult }) },
     );
@@ -78,6 +89,11 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         </div>
       ) : (
         <div className="flex flex-col gap-3">
+          {target.irreversible && (
+            <p className="text-sm text-muted" data-testid="correct-cant-undo">
+              {DECIDED_FOR_YOU.cantUndoLead}
+            </p>
+          )}
           <TextArea
             label="What should I have done?"
             rows={3}
@@ -85,6 +101,12 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
             onChange={(e) => setText(e.target.value)}
             hint="In your own words. The CEO keeps it, and corrections come first in everything it does."
           />
+          {target.involvementDecisionId && text.trim().length >= 3 && (
+            <p className="text-sm text-muted" data-testid="correct-will-remember">
+              {DECIDED_FOR_YOU.willRemember}
+              {text.trim()}
+            </p>
+          )}
           <label className="flex items-center gap-2 text-sm text-fg">
             <input
               type="checkbox"
@@ -105,6 +127,24 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
                 data-testid="correct-undo"
               />
               Undo it{target.undoLabel ? ` (${target.undoLabel})` : ''}
+            </label>
+          )}
+          {target.instead && target.instead.length > 0 && (
+            <label className="flex flex-col gap-1 text-sm text-fg">
+              Do this instead
+              <select
+                className="rounded border border-line bg-surface px-2 py-1"
+                value={insteadIx}
+                onChange={(e) => setInsteadIx(Number(e.target.value))}
+                data-testid="correct-instead"
+              >
+                <option value={-1}>Just remember for next time</option>
+                {target.instead.map((o, i) => (
+                  <option key={o.label} value={i}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
             </label>
           )}
           <ErrorBox error={correct.error} />

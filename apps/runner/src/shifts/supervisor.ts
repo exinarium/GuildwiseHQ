@@ -442,6 +442,7 @@ import {
   type DirtySnapshot,
   discardOutOfScope,
   discardTestArtifacts,
+  effectiveWritableGlobs,
   type GuardInput,
   historyRuleApplies,
   mayEdit,
@@ -2966,8 +2967,16 @@ export class ShiftSupervisor {
       }
     }
     try {
+      // path-limited edit: the box's write scope comes from the same globs the guard judges by
+      const scopeGlobs = effectiveWritableGlobs({
+        roleKey: msg.agent.roleKey,
+        permissions: msg.agent.permissions,
+        e2eGlobs: msg.brief.project.e2eGlobs,
+        extraWritableGlobs: extraWritableGlobsOf(msg),
+      });
       s.session = await adapter.start({
         shiftId: msg.shiftId,
+        ...(scopeGlobs ? { writeScopeGlobs: scopeGlobs } : {}),
         prompt: texts.prompt,
         instructionsMarkdown: texts.instructions,
         kind: msg.kind,
@@ -4850,12 +4859,7 @@ export class ShiftSupervisor {
   private async guardInput(s: ActiveShift, worktree: string, startSha: string): Promise<GuardInput> {
     const { msg } = s;
     const originTips = await this.originTipsFor(s);
-    const inv = msg.brief.investigation;
-    // The architect also writes the project's investigation folder and the card's report path (repository location).
-    const extra =
-      msg.agent.roleKey === 'architect' && inv && inv.location === 'repo'
-        ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
-        : [];
+    const extra = extraWritableGlobsOf(msg);
     const protectedBranches = protectedBranchesOf(s);
     return {
       worktree,
@@ -6395,6 +6399,17 @@ export class ShiftSupervisor {
             concurrency,
             totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
             handoffBudgetMs: totalMs,
+            // GWP-454: a run stopped at its own limit runs once more; all retries add at most the budget again
+            timeoutRetry: {
+              allowanceMs: totalMs,
+              onRetry: (r) => {
+                const line = `${r.kind === 'unit' ? 'unit tests ' : ''}"${r.name}" timed out at its own ${r.firstLimitMin}-min limit; running it once more with ${r.retryLimitMin} min`;
+                this.log.info(`${msg.brief.card.ref}: handoff checks: ${line}`);
+                this.addProgress(s, 'status', line);
+                // keeps "at most N more minutes" true for a repeat `aom handoff`
+                if (s.checksInFlight) s.checksInFlight.totalMs += r.retryMs;
+              },
+            },
             scope: {
               mayEdit: (p) => mayEdit(gi, p),
               ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
@@ -7937,4 +7952,12 @@ export function extractFallbackReport(text: string): ShiftReport | null {
   } catch {
     return null;
   }
+}
+
+/** The architect also writes the project's investigation folder and the card's report path (repository location). */
+function extraWritableGlobsOf(msg: ActiveShift['msg']): string[] {
+  const inv = msg.brief.investigation;
+  return msg.agent.roleKey === 'architect' && inv && inv.location === 'repo'
+    ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
+    : [];
 }

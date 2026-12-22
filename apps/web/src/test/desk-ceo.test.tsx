@@ -256,6 +256,68 @@ describe('the desk: the CEO daily report', () => {
     await waitFor(() => expect(calls.some((c) => c.url === `/api/ceo/actions/${U(41)}/undo`)).toBe(true));
   });
 
+  it('says nothing was decided for the owner when the section is empty', () => {
+    stubApi('owner', [ceoStatusRoute]);
+    show(report);
+    expect(screen.getByTestId('ceo-report-decided')).toHaveTextContent('Decided for you');
+    expect(screen.getByTestId('ceo-report-decided')).toHaveTextContent('decided nothing for you yesterday.');
+  });
+
+  it('lists a decision with Correct this (recorded against the decision) and Show the change', async () => {
+    const decisionId = U(70);
+    const calls = stubApi('owner', [
+      ceoStatusRoute,
+      [
+        'POST /api/ceo/corrections',
+        () => ({ correctionId: U(80), memoryId: U(81), message: 'Noted', remedyResult: null }),
+      ],
+    ]);
+    show({
+      ...report,
+      ceoReport: {
+        ...report.ceoReport!,
+        decidedForYou: [
+          {
+            decisionId,
+            at: '2026-10-13T08:00:00.000Z',
+            what: 'Cancelled TOY-9',
+            why: 'It was a duplicate',
+            basis: 'go_with_recommendations',
+            level: 'hands_off',
+            reversible: true,
+            actionId: null,
+            undoable: false,
+            undone: false,
+            corrected: false,
+            subject: { kind: 'card', id: U(9), label: 'TOY-9', cardRef: 'TOY-9' },
+            change: null,
+            instead: [],
+          },
+        ],
+      },
+    });
+    const section = screen.getByTestId('ceo-report-decided');
+    expect(section).toHaveTextContent('Cancelled TOY-9');
+    expect(section).toHaveTextContent('It was a duplicate');
+    expect(section).toHaveTextContent('Go with your recommendations');
+    expect(within(section).getByTestId(`report-decided-change-${decisionId}`)).toHaveAttribute(
+      'href',
+      '/cards/TOY-9',
+    );
+    await userEvent.click(await within(section).findByRole('button', { name: 'Correct this' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('What should I have done?'), 'Keep duplicates open');
+    await userEvent.click(within(dialog).getByTestId('correct-submit'));
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/ceo/corrections')?.body).toEqual({
+        text: 'Keep duplicates open',
+        makeRule: true,
+        involvementDecisionId: decisionId,
+        remedy: 'none',
+      }),
+    );
+  });
+
   it('treats a CEO notice as an ordinary heads-up', () => {
     stubApi('owner', [ceoStatusRoute]);
     show(deskItem({ kind: 'alert', subkind: 'ceo_notice', title: 'Budget at 80%', options: [] }));

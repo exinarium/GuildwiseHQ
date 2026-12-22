@@ -246,6 +246,8 @@ const config = defineConfig({
     { name: 'setup-hub', testMatch: 'setup-hub.spec.ts', dependencies: ['pairing'] },
     // Keep the code on this computer: its own owner, organization, runner and local repository (no git host).
     { name: 'local-code', testMatch: 'local-code.spec.ts', dependencies: ['auth'] },
+    // Gateway base URL: the /v1 note and the stored URL on an org gateway key.
+    { name: 'gateway-base-url', testMatch: 'gateway-base-url.spec.ts', dependencies: ['pairing'] },
     // Mobile (PWA) flows at iPhone size: WebKit when the browser is installed (AOM_E2E_WEBKIT=1), else Chromium with the
     // iPhone 15 viewport, touch and user agent. Needs only the paired workstation and project TOY (pairing); the spec hires its own builders and reviewer.
     {

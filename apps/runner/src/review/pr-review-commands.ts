@@ -26,13 +26,17 @@ import { resolveReplayBase } from './replay-base.ts';
 import { GitHubReviewPoster } from './review-poster.ts';
 import { disposeReviewerRun, prepareReviewerRun } from './reviewer-sandbox.ts';
 import type { ReviewerTokenStore } from './reviewer-tokens.ts';
-import { type ReviewerRenderers, runPrReview } from './run.ts';
+import { type FetchedIntent, type ReviewerRenderers, runPrReview } from './run.ts';
 
 export interface PrReviewCommandsEnv {
   paths: RunnerPaths;
   adapters: Map<string, RuntimeAdapter>;
   tokens: ReviewerTokenStore;
-  forgeEnv: ForgeEnv;
+  /**
+   * The git host credentials. null: this run has no git host (the review benchmark): heads come from replay commits and
+   * the description from the payload; nothing is read from a host.
+   */
+  forgeEnv: ForgeEnv | null;
   /** The owner's clone of a repository by normalized remote url. */
   findRepo: (remoteUrlNormalized: string) => Promise<{ localPath: string; remoteUrl: string } | undefined>;
   /** The clone's own git login (never given to the reviewer). */
@@ -51,6 +55,23 @@ export interface PrReviewCommandsEnv {
     forgeEnv: ForgeEnv;
     auth: GitAuth;
     actorFor(url: string): AppActor | null;
+  };
+}
+
+/** The pull request description and closing issue, read from the git host with the run's forge env. */
+export function forgeIntent(
+  forgeEnv: ForgeEnv,
+  findRepo: PrReviewCommandsEnv['findRepo'],
+): (p: PrReviewRunPayload) => Promise<FetchedIntent> {
+  return async (p) => {
+    const repo = await findRepo(p.remoteUrlNormalized);
+    const hit = repo ? forgeForUrl(forgeEnv, repo.remoteUrl) : undefined;
+    if (!hit?.forge.changeIntent) return { prBody: { state: 'unavailable' }, issue: null };
+    const got = await hit.forge.changeIntent(hit.repo, String(p.prNumber));
+    return {
+      prBody: got.body.trim() ? { state: 'present', text: got.body } : { state: 'empty' },
+      issue: got.issue,
+    };
   };
 }
 
@@ -189,6 +210,7 @@ export class PrReviewCommands {
               auth: e.gitAuth,
             });
           }
+          if (!e.forgeEnv) throw new Error('this run has no git host: only a replay can be reviewed');
           const hit = forgeForUrl(e.forgeEnv, repo.remoteUrl);
           if (!hit?.forge.changeHeads) throw new Error('this git host cannot be reviewed yet');
           try {
@@ -199,17 +221,8 @@ export class PrReviewCommands {
             throw err;
           }
         },
-        intent: async (p) => {
-          // same scope and credentials as `heads`; the benchmark's empty forge env reads as not available
-          const repo = await e.findRepo(p.remoteUrlNormalized);
-          const hit = repo ? forgeForUrl(e.forgeEnv, repo.remoteUrl) : undefined;
-          if (!hit?.forge.changeIntent) return { prBody: { state: 'unavailable' }, issue: null };
-          const got = await hit.forge.changeIntent(hit.repo, String(p.prNumber));
-          return {
-            prBody: got.body.trim() ? { state: 'present', text: got.body } : { state: 'empty' },
-            issue: got.issue,
-          };
-        },
+        // same scope and credentials as `heads`; a run with no git host reads the description from the payload only
+        ...(e.forgeEnv ? { intent: forgeIntent(e.forgeEnv, e.findRepo) } : {}),
         prepare: (spec, ctx) =>
           prepareReviewerRun(
             {
