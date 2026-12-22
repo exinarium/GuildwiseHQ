@@ -1,9 +1,19 @@
 import { randomBytes } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { dirname } from 'node:path';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { boxedClaudeEnv, MODEL_PATHS, type ModelProxyPlan } from '../box/launch.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
+import { findTranscriptAnywhere, transcriptFile } from '../sessions/registry.ts';
 import type { HarnessLaunch } from './harness-session.ts';
 
 /**
@@ -142,13 +152,17 @@ const realDir = (p: string): string | null => {
 
 /**
  * The mount plan of a path-limited Claude Code session: the working folder read-only except the write scope, the agent's
- * home, scratch, tmp and Claude config dir writable (nothing secret is written there: the login stays outside the box),
+ * home, scratch, tmp and the box's own Claude config dir writable (the login stays outside the box; the agent's shared config
+ * dir is not bound at all),
  * Claude's and Node's installs, the runner's `aom`, the toolchains and the session files read-only.
  */
 export function scopedClaudeSandbox(i: {
   cwd: string;
   writeScope: WriteScope;
+  /** `configDir` is the box's own (`openScopedConfigDir`). */
   sandbox: { home: string; scratch: string; tmp: string; configDir: string; cacheRoot?: string };
+  /** The session's own settings folder inside it (settings, MCP config, guard files): read-only in the box. */
+  ownDir?: string;
   claudeBin: string;
   aomReadPaths: string[];
   toolchainReadDirs: string[];
@@ -171,9 +185,12 @@ export function scopedClaudeSandbox(i: {
     scratch: i.sandbox.scratch,
     tmp: i.sandbox.tmp,
     ...(i.sandbox.cacheRoot ? { cacheRoot: i.sandbox.cacheRoot } : {}),
-    writable: [i.sandbox.configDir],
+    // the box's own config dir (never the agent's shared one); the session's settings and guard files in it read-only, the
+    // subagent guard's clock folder writable again (bound after it: longer path)
+    writable: [i.sandbox.configDir, ...(i.ownDir ? [join(i.ownDir, 'subagent-live')] : [])],
     readonly: [
       ...new Set([
+        ...(i.ownDir ? [i.ownDir] : []),
         ...i.aomReadPaths,
         ...(claude ? [claude] : []),
         ...(node && !node.startsWith('/usr/') ? [node] : []),
@@ -188,6 +205,82 @@ export function scopedClaudeSandbox(i: {
     ...(i.nugetFallbackDir ? { nugetFallbackDir: i.nugetFallbackDir } : {}),
     ...(i.linux ? { dotnetShmDir: i.linux.dotnetShmDir, pnpmLockDirs: i.linux.pnpmLockDirs } : {}),
   };
+}
+
+/**
+ * The box's own Claude config dir, `<agent dir>/config/scoped/<session>`: fresh at every start. The agent's shared config dir
+ * (other sessions' transcripts and settings, the private login copy of a chat running alongside) is never bound into the box;
+ * only the transcript of the session being resumed is copied in.
+ */
+export function openScopedConfigDir(i: {
+  agentDir: string;
+  agentConfigDir: string;
+  sessionRef: string;
+  cwd: string;
+  resumeSessionId?: string;
+}): string {
+  const safe = i.sessionRef.replace(/[^A-Za-z0-9-]/g, '-').slice(0, 64) || 'session';
+  const dir = join(i.agentDir, 'config', 'scoped', safe);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const id = i.resumeSessionId;
+  if (id && SAFE_SESSION.test(id)) {
+    const src = isPlainFile(transcriptFile(i.agentConfigDir, i.cwd, id))
+      ? transcriptFile(i.agentConfigDir, i.cwd, id)
+      : findTranscriptAnywhere(i.agentConfigDir, id);
+    if (src) {
+      const dest = transcriptFile(dir, i.cwd, id);
+      mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+      copyFileSync(src, dest);
+    }
+  }
+  return dir;
+}
+
+const SAFE_SESSION = /^[A-Za-z0-9-]{1,64}$/;
+
+const isPlainFile = (p: string): boolean => {
+  try {
+    return lstatSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+const isPlainDir = (p: string): boolean => {
+  try {
+    return lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * At the end of a boxed session: its transcripts (`projects/<key>/<id>.jsonl`, regular files only, never followed through a
+ * symlink) go back to the agent's config dir, so a later shift resumes it as any other; then the box's dir is removed.
+ */
+export function closeScopedConfigDir(dir: string, agentConfigDir: string): void {
+  try {
+    const projects = join(dir, 'projects');
+    if (isPlainDir(projects))
+      for (const key of readdirSync(projects)) {
+        const from = join(projects, key);
+        if (!isPlainDir(from)) continue;
+        for (const f of readdirSync(from)) {
+          if (!f.endsWith('.jsonl') || !SAFE_SESSION.test(f.slice(0, -'.jsonl'.length))) continue;
+          if (!isPlainFile(join(from, f))) continue;
+          const to = join(agentConfigDir, 'projects', key);
+          if (existsSync(to) && !isPlainDir(to)) continue;
+          mkdirSync(to, { recursive: true, mode: 0o700 });
+          const dest = join(to, f);
+          if (existsSync(dest) && !isPlainFile(dest)) continue;
+          copyFileSync(join(from, f), dest);
+        }
+      }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** The claude process's env in the box: the session's, minus the credentials the route carries, plus the box's. */

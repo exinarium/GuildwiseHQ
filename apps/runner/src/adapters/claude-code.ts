@@ -78,7 +78,9 @@ import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
   backendModelAccess,
+  closeScopedConfigDir,
   directModelAccess,
+  openScopedConfigDir,
   type ScopedModelAccess,
   scopedClaudeEnv,
   scopedClaudeSandbox,
@@ -2456,6 +2458,21 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   ): Promise<RuntimeSession> {
     // quiet-approvals phase B: a DevOps request session runs in the box the runner builds (fail closed)
     if (input.boxRequestId && input.agent.isDevops && !bk) return this.startBoxedSession(input, account);
+    // path-limited edit: the box gets a config dir of its own, never the agent's shared one (other sessions' transcripts and
+    // settings, a chat's private login copy); its transcripts go back to the agent's dir when the session ends
+    let closeScoped = () => {};
+    if (scope) {
+      const agentConfigDir = input.sandbox.configDir;
+      const scopedDir = openScopedConfigDir({
+        agentDir: dirname(input.sandbox.home),
+        agentConfigDir,
+        sessionRef: input.shiftId,
+        cwd: input.cwd,
+        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+      });
+      closeScoped = () => closeScopedConfigDir(scopedDir, agentConfigDir);
+      input = { ...input, sandbox: { ...input.sandbox, configDir: scopedDir } };
+    }
     const dir = input.sandbox.configDir;
     await mkdir(dir, { recursive: true });
     const guard =
@@ -2507,6 +2524,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const end = () => {
       own.remove();
       lease?.release();
+      closeScoped();
     };
     try {
       input = this.prepareSkills(dir, own.dir, input, settings, (l) => {
@@ -2554,7 +2572,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       );
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
-      const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
       if (scope) {
         return await this.spawnScoped(input, { cmd, dir, ownDir: own.dir, scope, bk, parser, hooks, end });
       }
@@ -2643,6 +2661,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       cwd: input.cwd,
       writeScope: s.scope,
       sandbox: input.sandbox,
+      ownDir: s.ownDir,
       claudeBin: bin.real,
       aomReadPaths: policy.aomReadPaths.length ? policy.aomReadPaths : [this.paths?.bin ?? join(root, 'bin')],
       toolchainReadDirs: policy.toolchainReadPaths ?? [],
@@ -3247,8 +3266,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     configDir: string,
     parser: ClaudeStreamParser,
     account: ClaudeAccount,
+    /** False for a path-limited box: its config dir never held the login, so nothing in it is copied back. */
+    harvest = true,
   ): Pick<Parameters<typeof spawnSession>[0], 'authFailure' | 'usageLimit' | 'onExit'> {
-    const paths = account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
+    const paths = harvest && account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
     return {
       authFailure: (stderr) => parser.authFailure || isAuthFailureText(stderr),
       usageLimit: (stderr) =>

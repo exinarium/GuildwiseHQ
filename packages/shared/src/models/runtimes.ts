@@ -60,13 +60,14 @@ export const NOT_RUNNER_SANDBOX_REASON =
   "the sandbox in use has not been proven to keep writes inside the allowed paths, and the runner's own sandbox is not used for this runtime here";
 
 /**
- * A role that may edit only some paths: the architect, the writer, a custom role with `writableGlobs`. The tester (its E2E
- * folders, browsers) has its own rules.
+ * A role that may edit only some paths of its worktree: the architect, the writer, a custom role with a non-empty
+ * `writableGlobs`. An edit role with no write path at all (the business roles, which work in their own scratch folder) is
+ * not one: its sandbox and permissions are unchanged. The tester (its E2E folders, browsers) has its own rules.
  */
 export const isPathLimitedEdit = (r: RoleForRuntimeCheck): boolean =>
   r.permissions.allowedTools.includes('edit') &&
-  r.permissions.writableGlobs !== null &&
-  r.permissions.writableGlobs !== undefined &&
+  Array.isArray(r.permissions.writableGlobs) &&
+  r.permissions.writableGlobs.length > 0 &&
   r.roleKey !== 'tester' &&
   !r.permissions.browser;
 
@@ -145,7 +146,8 @@ export function runtimeRoleProblem(
       return pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON);
     return null;
   }
-  if (p.allowedTools.includes('edit') && p.writableGlobs !== null && !g.pathScopedWrites)
+  // every other edit role with a write scope (an empty one, the tester's) keeps its answer: refused on these runtimes
+  if (p.allowedTools.includes('edit') && p.writableGlobs !== null)
     return `this role may write only certain paths, which the ${g.short} sandbox cannot limit to files that do not exist yet: ${use}`;
   return null;
 }

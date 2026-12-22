@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BUSINESS_PERMISSIONS,
   CODEX_RUNTIME,
   claudeBackendRoleProblem,
   codexRoleProblem,
@@ -19,6 +20,7 @@ const perms = (over = {}) => ({
 });
 const architect = { roleKey: 'architect', permissions: perms({ writableGlobs: ['docs/**', '**/*.md'] }) };
 const writer = { roleKey: 'writer', permissions: perms({ writableGlobs: ['docs/**', '*.md', '**/*.md'] }) };
+const business = { roleKey: 'marketer', permissions: BUSINESS_PERMISSIONS };
 const custom = { roleKey: 'translator', permissions: perms({ writableGlobs: ['i18n/**'] }) };
 const VENDORS = /codex|gemini|opencode|claude|openai|anthropic/i;
 
@@ -80,13 +82,21 @@ describe('path-limited edit on every runtime', () => {
       ).toMatch(/browsers/);
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
     }
-    // a tester without a browser keeps the old write-scope rule (only Codex outside the harness differs nowhere else)
-    expect(
-      runtimeRoleProblem(GEMINI_RUNTIME, {
-        roleKey: 'tester',
-        permissions: perms({ writableGlobs: ['e2e/**'] }),
-      }),
-    ).toBeNull();
+    // a tester without a browser and the business roles (edit, no write path) keep the old write-scope refusal
+    for (const runtime of [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
+      expect(
+        runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ writableGlobs: ['e2e/**'] }) }),
+      ).toMatch(/may write only certain paths/);
+      expect(runtimeRoleProblem(runtime, business)).toMatch(/may write only certain paths/);
+      expect(runtimeRoleProblem(runtime, business, { harness: true })).toMatch(
+        /may write only certain paths/,
+      );
+    }
+  });
+
+  it('a business role (edit, no write path) is not path-limited', () => {
+    expect(isPathLimitedEdit(business)).toBe(false);
+    expect(isPathLimitedEdit({ roleKey: 'x', permissions: perms({ writableGlobs: [] }) })).toBe(false);
   });
 
   it('Claude Code backends accept the architect and the writer (a gateway with a local model included)', () => {

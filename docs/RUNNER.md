@@ -2015,8 +2015,12 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   supervisor in `ShiftStartInput.writeScopeGlobs`.
 - **What fails.** A write outside the scope fails with EROFS; a write through a symlink lands on its real path and fails the
   same way; `ln` and `mv` from an allowed folder to a read-only one fail (EXDEV); deleting or renaming over a single bound file
-  fails (EBUSY), so a tool that saves by writing a temp file and renaming it works only inside an allowed folder (in-place
-  writes, which the CLIs use, work on bound files). With `mayCommit` the git admin folder, `objects`, `refs` and `logs` are
+  fails (EBUSY), so a tool that saves by writing a temp file and renaming it works only inside an allowed folder. That
+  failure is closed (the edit is refused, nothing outside the scope changes). In-place writes work on bound files. The edit
+  tools are expected to write in place (Claude Code's Edit/Write, Gemini CLI's `write_file`/`replace`, opencode's edit and
+  write tools, Codex's `apply_patch`): this was not run against a single-file bind for each CLI in this change, so an
+  existing Markdown file outside an allowed folder may turn out not editable on a CLI that saves by rename; the end-to-end
+  run on a workstation with bubblewrap confirms it. With `mayCommit` the git admin folder, `objects`, `refs` and `logs` are
   writable as for a builder; `config`, `hooks` and the pointers stay read-only.
 - **Which enforcement** (`pathLimitedEnforcement`, `apps/runner/src/sandbox/path-limited.ts`, table pinned by
   `apps/runner/test/path-limited-edit.test.ts`): Linux/WSL2 with a passing sandbox probe: the runner's box. Any other platform,
@@ -2024,6 +2028,10 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   `path-limited edit cannot be enforced on this workstation: <reason>` (the reason never names the vendor). The CLIs' own
   sandboxes (Codex's profile, Gemini's) are not counted as equivalent: no test proves them. The runner's sandbox mode setting
   (`off`) does not apply to these sessions.
+- **Who is path-limited.** An edit role with a **non-empty** `writableGlobs` (not the tester, not a browser role). An edit
+  role with no write path at all (the business roles, `writableGlobs: []`, working in their scratch folder) is not: its
+  sandbox, its permissions and its runtime answers are unchanged (still refused on Codex, Gemini CLI and opencode with the
+  old write-scope message, unchanged on Claude Code on every platform).
 - **Role checks.** `RUNTIME_GUARANTEES[*].pathScopedWrites` is true for Codex, Gemini CLI and opencode, with
   `pathScopedWritesNeedsHarness` on Codex: the server and the hire pickers offer the architect and the writer on every runtime;
   the runner decides at session start. Claude Code backends (Bedrock, Vertex, a gateway with any model, local ones included)
@@ -2031,7 +2039,12 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
 - **Second layer.** The end-of-shift guard (`outOfScope`) stays: the OS layer cannot see git's index (`git update-index`).
 - **Claude Code.** On Linux and WSL2 the whole claude process of an architect or writer card shift runs in the runner's box
   with the write scope (`claude-scoped-box.ts`), Claude Code's own sandbox off (never nested), the Edit glob rules kept as
-  defence in depth. The login never enters the box: direct Anthropic goes through the model route (`/anthropic`, the
+  defence in depth. The box gets a Claude config dir of its own, `<agent dir>/config/scoped/<shift>`, fresh at every start
+  (only the transcript of a resumed session is copied in) and removed at the end after its transcripts are copied back to the
+  agent's config dir (regular files only). The agent's shared config dir (other sessions' transcripts and settings, the
+  private login copy a chat of the same agent may hold) is never bound into the box, and nothing from the box's dir is
+  harvested back as a login. The session's own settings folder (settings, MCP config, skill and subagent guard files) is
+  read-only in the box. The login never enters the box: direct Anthropic goes through the model route (`/anthropic`, the
   credential added outside), a gateway through a `/gateway` route (its token added outside; a workstation's local or LAN
   endpoint is allowed as the upstream, an organization's must be public https), Bedrock and Vertex by their own hosts with the
   credential removed from every command claude starts and the Vertex key file hidden from the shell. Inside the box `WebFetch`

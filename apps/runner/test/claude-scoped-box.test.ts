@@ -1,13 +1,23 @@
-import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { BUILTIN_ROLES, sealLarge } from '@aom/shared';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { BUILTIN_ROLES, BUSINESS_ROLES, sealLarge } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import {
   BACKEND_SECRET_VARS,
   backendModelAccess,
+  closeScopedConfigDir,
   directModelAccess,
   GATEWAY_ROUTE,
+  openScopedConfigDir,
   scopedClaudeEnv,
   scopedClaudeSandbox,
 } from '../src/adapters/claude-scoped-box.ts';
@@ -16,12 +26,15 @@ import { modelProxyPlan } from '../src/box/launch.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { transcriptFile } from '../src/sessions/registry.ts';
 import { homeTemp } from './bin-home.ts';
 import { expectScopedWrites, realBwrap } from './scoped-box-check.ts';
 
-const role = (key: string) => BUILTIN_ROLES.find((r) => r.key === key) as (typeof BUILTIN_ROLES)[number];
+const role = (key: string) =>
+  [...BUILTIN_ROLES, ...BUSINESS_ROLES].find((r) => r.key === key) as (typeof BUILTIN_ROLES)[number];
 const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
 
 describe('model access of a path-limited Claude Code box', () => {
@@ -107,11 +120,12 @@ describe('model access of a path-limited Claude Code box', () => {
     expect(v.hiddenFiles).toEqual(['/s/k.json']);
   });
 
-  it('the mount plan: the scope, the config dir writable, the claude install read-only', () => {
+  it("the mount plan: the scope, the box's config dir writable, its session settings read-only, the claude install read-only", () => {
     const sb = scopedClaudeSandbox({
       cwd: '/w',
       writeScope: { dirs: ['/w/docs'], files: [] },
       sandbox: { home: '/h', scratch: '/s', tmp: '/t', configDir: '/c' },
+      ownDir: '/c/session-settings/x',
       claudeBin: process.execPath,
       aomReadPaths: ['/r/bin'],
       toolchainReadDirs: [],
@@ -120,8 +134,45 @@ describe('model access of a path-limited Claude Code box', () => {
       mayCommit: true,
     });
     expect(sb.writeScope).toEqual({ dirs: ['/w/docs'], files: [] });
-    expect(sb.writable).toEqual(['/c']);
+    expect(sb.writable).toEqual(['/c', '/c/session-settings/x/subagent-live']);
     expect(sb.readonly).toContain('/r/bin');
+    expect(sb.readonly).toContain('/c/session-settings/x');
+  });
+});
+
+describe("the box's own Claude config dir", () => {
+  it('fresh at every start, only the resumed transcript copied in; transcripts go back at the end, symlinks never', () => {
+    const t = realpathSync(homeTemp('csd-'));
+    const agentConfig = join(t, 'claude');
+    const cwd = join(t, 'w');
+    const resumed = transcriptFile(agentConfig, cwd, 'sess-1');
+    mkdirSync(dirname(resumed), { recursive: true });
+    writeFileSync(resumed, 'old\n');
+    writeFileSync(join(agentConfig, '.credentials.json'), '{"secret":1}');
+    writeFileSync(transcriptFile(agentConfig, cwd, 'other-2'), 'other\n');
+    const open = () =>
+      openScopedConfigDir({
+        agentDir: t,
+        agentConfigDir: agentConfig,
+        sessionRef: 'shift/1',
+        cwd,
+        resumeSessionId: 'sess-1',
+      });
+    const dir = open();
+    expect(dir).toBe(join(t, 'config', 'scoped', 'shift-1'));
+    expect(readFileSync(transcriptFile(dir, cwd, 'sess-1'), 'utf8')).toBe('old\n');
+    expect(existsSync(transcriptFile(dir, cwd, 'other-2'))).toBe(false);
+    expect(existsSync(join(dir, '.credentials.json'))).toBe(false);
+    // a leftover from an earlier start is gone
+    writeFileSync(join(dir, 'leftover'), 'x');
+    expect(existsSync(join(open(), 'leftover'))).toBe(false);
+    // the session writes its transcript; a symlinked one is never followed back
+    writeFileSync(transcriptFile(dir, cwd, 'sess-1'), 'old\nnew\n');
+    symlinkSync(join(agentConfig, '.credentials.json'), transcriptFile(dir, cwd, 'evil-3'));
+    closeScopedConfigDir(dir, agentConfig);
+    expect(existsSync(dir)).toBe(false);
+    expect(readFileSync(resumed, 'utf8')).toBe('old\nnew\n');
+    expect(existsSync(transcriptFile(agentConfig, cwd, 'evil-3'))).toBe(false);
   });
 });
 
@@ -202,7 +253,7 @@ async function world(o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway
       delete process.env.AOM_CLAUDE_SMOKE;
     }
   };
-  return { t, cwd, launches, start, adapter };
+  return { t, cwd, launches, start, adapter, sandbox };
 }
 
 describe('Claude Code: path-limited edit in the runner sandbox', () => {
@@ -214,6 +265,14 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
     expect(existsSync(join(w.cwd, 'docs'))).toBe(true);
     expect(l.routes?.[0]?.prefix).toBe('/anthropic');
     expect(JSON.stringify(l.cmd.env)).not.toContain('sk-ant-own-key');
+    // the agent's shared config dir is never bound into the box: a config dir of the box's own, gone after the session
+    const agentConfig = w.sandbox.configDir;
+    const scoped = l.sandbox.writable[0] as string;
+    expect(scoped.startsWith(join(dirname(w.sandbox.home), 'config', 'scoped'))).toBe(true);
+    expect(l.cmd.env.CLAUDE_CONFIG_DIR).toBe(scoped);
+    for (const m of harnessMounts(l.sandbox))
+      expect(m.dest === agentConfig || m.dest.startsWith(`${agentConfig}/`)).toBe(false);
+    expect(existsSync(scoped)).toBe(false);
     if (realBwrap)
       expectScopedWrites(l.sandbox, { allowedFile: 'README.md', blockedFile: 'package.json', outside: w.t });
   });
@@ -251,5 +310,22 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
     const w = await world({ probeOk: false });
     await w.start('builder');
     expect(w.launches).toEqual([]);
+  });
+
+  it('a business role (edit, no write path) starts unchanged on macOS and with a failing probe', async () => {
+    const key = BUSINESS_ROLES[0]?.key as string;
+    expect(role(key).permissions.writableGlobs).toEqual([]);
+    for (const w of [await world({ platform: 'darwin' }), await world({ probeOk: false })]) {
+      expect(
+        w.adapter.pathLimitedScope({
+          agent: { ...role(key), roleKey: key, isDevops: false } as never,
+          cwd: w.cwd,
+          kind: 'card' as never,
+        }),
+      ).toBeNull();
+    }
+    const linux = await world({ probeOk: false });
+    await linux.start(key);
+    expect(linux.launches).toEqual([]);
   });
 });
