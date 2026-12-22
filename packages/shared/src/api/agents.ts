@@ -62,6 +62,11 @@ export const AgentDtoSchema = z.object({
   packAgent: PackPersonaRefSchema.nullable().optional(),
   /** Active agent whose workstation was unpaired or removed: it needs a new workstation. */
   workstationRemoved: z.boolean().optional(),
+  /** Its workstation runs every agent on this backend and model; `runtime`/`model` above stay the agent's own. */
+  workstationOverride: z
+    .object({ backend: z.string(), model: z.string(), label: z.string() })
+    .nullable()
+    .optional(),
   provenance: PackProvenanceSchema.extend({
     label: z.string(),
     warning: z.enum(['revoked', 'removed', 'missing']).nullable().default(null),

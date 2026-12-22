@@ -119,6 +119,9 @@ export interface AccountCtx {
   mainCredential: () => AccountCredential;
   now: () => Date;
   zone: string | undefined;
+  /** Test hooks: the environment and platform main's credential presence is read from (default: this process's). */
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
 }
 
 type AccountSource = 'default' | 'config_dir' | 'token';
@@ -226,7 +229,44 @@ export class ClaudeAccount {
     return env;
   }
 
-  /** Does the account hold a login at all? (Main is trusted: today's behaviour.) */
+  /**
+   * Main only: positive evidence that this workstation holds a Claude credential at all. A configured token or API key, a
+   * token or key in the runner's environment, an `apiKeyHelper` in `~/.claude/settings.json`, or the machine login (the
+   * `claudeAiOauth` entry of `~/.claude/.credentials.json`; on macOS, where that login lives in the keychain, the signed-in
+   * profile in `~/.claude.json`). Reads files only; never a token value, never a call.
+   */
+  mainHoldsCredential(): boolean {
+    const c = this.credential();
+    if ((c.authMode === 'oauth' && c.oauthToken) || (c.authMode === 'api_key' && c.apiKey)) return true;
+    const env = this.ctx.env ?? process.env;
+    if (env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return true;
+    const home = this.ctx.home;
+    try {
+      const s = JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8')) as {
+        apiKeyHelper?: unknown;
+      };
+      if (typeof s.apiKeyHelper === 'string' && s.apiKeyHelper.trim()) return true;
+    } catch {
+      // no settings file, or not JSON: no helper
+    }
+    if (readCredentials(join(home, '.claude', '.credentials.json'))?.claudeAiOauth) return true;
+    if ((this.ctx.platform ?? process.platform) === 'darwin') {
+      try {
+        const doc = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')) as {
+          oauthAccount?: unknown;
+        };
+        return typeof doc.oauthAccount === 'object' && doc.oauthAccount !== null;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Does the account hold a login at all? Main is trusted here (today's behaviour for the probes and sign-in flows); its
+   * presence is judged by `mainHoldsCredential` through the registry's `refreshMainPresence`.
+   */
   hasLogin(): boolean {
     if (this.main) return true;
     if (this.source === 'token') return this.store?.load() !== undefined;
@@ -319,6 +359,9 @@ export interface AccountRegistryDeps {
   mainUsage?: ClaudeUsageMonitor;
   now?: () => Date;
   zone?: string;
+  /** Test hooks: see `AccountCtx`. */
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
 }
 
 export interface PersistedAccountState {
@@ -341,6 +384,8 @@ export class ClaudeAccountRegistry {
       mainCredential: deps.mainCredential,
       now: deps.now ?? (() => new Date()),
       zone: deps.zone,
+      ...(deps.env ? { env: deps.env } : {}),
+      ...(deps.platform ? { platform: deps.platform } : {}),
     };
     this.persisted = this.readState();
     this.add(
@@ -499,6 +544,17 @@ export class ClaudeAccountRegistry {
 
   get main(): ClaudeAccount {
     return this.accountsByKey.get(MAIN_ACCOUNT) as ClaudeAccount;
+  }
+
+  /**
+   * Main's sign-in presence: a workstation with no Claude credential at all (`mainHoldsCredential`) marks main `none`, so
+   * it is reported as not signed in instead of a trusted `ok`; a credential that appeared while main was `none` (the owner
+   * signed in) marks it `ok` again. True when the state changed.
+   */
+  refreshMainPresence(): boolean {
+    const a = this.main;
+    if (!a.mainHoldsCredential()) return a.auth.state === 'none' ? false : a.auth.markNone();
+    return a.auth.state === 'none' ? a.auth.markOk() : false;
   }
 
   /** Any account whose login and usage are fine: the runtime is available. */

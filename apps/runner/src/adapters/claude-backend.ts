@@ -24,13 +24,19 @@ export const backendOfModel = (model: string): { backend: BackendId; model: stri
 /**
  * Why this agent cannot run on its backend model, or null: the shared rule (`claudeBackendRoleProblem`), so the server, the web
  * and the runner judge alike. The CEO never takes a backend credential; the DevOps engineer only where the safety box carries
- * the backend's model calls, and its refusal names the guarantees.
+ * the backend's model calls, and its refusal names the guarantees. The one exception is the workstation's own switch "run
+ * every agent on this backend" (GWP-462): its owner chose it for this workstation, and the server marks the spec with it only
+ * when the switch decided the model.
  */
 export function backendRoleProblem(agent: {
   model: string;
   roleKey: string;
   isDevops?: boolean;
+  workstationOverride?: { backend: string; model: string } | undefined;
 }): string | null {
+  const o = agent.workstationOverride;
+  const b = backendOfModel(agent.model);
+  if (o && b && o.backend === b.backend && o.model === b.model) return null;
   return claudeBackendRoleProblem(agent.model, agent);
 }
 

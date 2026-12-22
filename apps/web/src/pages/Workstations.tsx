@@ -1,4 +1,4 @@
-import type { WorkstationDto } from '@aom/shared';
+import { overrideLabel, type WorkstationDto } from '@aom/shared';
 import { ChevronRight, Server, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -55,6 +55,7 @@ import { SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
 import { ShiftLimit, ShiftLimitStatus } from '../components/workstations/ShiftLimit.tsx';
 import { ReinstallRequired } from '../components/workstations/SignedRunners.tsx';
 import { NotServedNotice, WorksFor } from '../components/workstations/WorksFor.tsx';
+import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 import { integrationsLink } from '../lib/integrations.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useCanManageOrg } from '../lib/orgRole.ts';
@@ -429,6 +430,7 @@ export function WorkstationCard({
                 Approvals
               </ButtonLink>
             )}
+            {w.modelOverride && <ModelOverrideBadge label={overrideLabel(w.modelOverride)} />}
             {!admin && (w.heldCount ?? 0) > 0 && (
               <Link
                 to={`/workstations/${w.id}/approvals`}

@@ -80,7 +80,10 @@ async function buildCeoShiftStart(
   const maxMinutes = purpose === 'review' ? CEO_REVIEW_MAX_MINUTES : CEO_WAKE_MAX_MINUTES;
   const handover = purpose === 'wake' && wakes.some((w) => isHandoverReason(String(w.reason)));
   const m = modelFor(ceo, purpose === 'review' ? 'review' : handover ? 'handover' : 'wake');
-  const spec = await agentSpecFor(ctx, agent);
+  // The CEO's configured model is its own route; the workstation's switch replaces it (GWP-462).
+  const spec = await agentSpecFor(ctx, agent, {
+    own: { runtime: agent.runtime as string, model: m.model, ...(m.effort ? { effort: m.effort } : {}) },
+  });
   const ceoShift: CeoShift = {
     purpose,
     batchId,
@@ -138,7 +141,7 @@ async function buildCeoShiftStart(
     shiftId,
     claimId: randomUUID(),
     kind: 'ceo',
-    agent: { ...spec, model: m.model, effort: m.effort },
+    agent: spec,
     brief,
     worktree: null,
     prepare: { rebase: false },

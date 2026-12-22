@@ -4,6 +4,7 @@ import { DevOpsAccessSchema } from '../events/devops.ts';
 import { ConnectableForgeSchema, GitConnectionSchema, RepoRefSchema } from '../forge/index.ts';
 import { McpAuthStateSchema } from '../mcp/index.ts';
 import { LocalEndpointSettingSchema } from '../models/local-endpoints.ts';
+import { WorkstationModelOverrideSchema } from '../models/workstation-override.ts';
 import { OrgRoleSchema } from '../orgs/index.ts';
 import {
   JiraStatusSchema,
@@ -88,6 +89,8 @@ export const WorkstationDtoSchema = z.object({
   platformPauses: z.number().int().optional(),
   /** The owner's settings for the workstation's local model endpoints (shift limit, window entered by hand). */
   localEndpointSettings: z.array(LocalEndpointSettingSchema).optional(),
+  /** Every agent of this workstation runs on this backend and model (null or absent: each agent's own model). */
+  modelOverride: WorkstationModelOverrideSchema.nullable().optional(),
   status: z.enum(['active', 'unlinked']),
   connected: z.boolean(),
   lastSeenAt: IsoTime.nullable(),
@@ -272,6 +275,16 @@ export type RemoveToolchainRequest = z.infer<typeof RemoveToolchainRequestSchema
 /** `PUT /api/workstations/:id/shift-limit`: how many shifts this workstation runs at once (null: the runner's own value). */
 export const SetShiftLimitRequestSchema = z.object({ limit: ShiftLimitSettingSchema });
 export type SetShiftLimitRequest = z.infer<typeof SetShiftLimitRequestSchema>;
+
+/**
+ * Run every agent of the workstation on one backend and model (null: off). `allowUnreported` lets Settings save the
+ * credential and the switch in one go, before the runner has reported the new backend.
+ */
+export const SetModelOverrideRequestSchema = z.object({
+  override: WorkstationModelOverrideSchema.nullable(),
+  allowUnreported: z.boolean().optional(),
+});
+export type SetModelOverrideRequest = z.infer<typeof SetModelOverrideRequestSchema>;
 
 /**
  * "Works for" (R9, audit F4): the organizations a workstation of yours runs work for. A workstation works only for the

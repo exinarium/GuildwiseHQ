@@ -23,6 +23,7 @@ import { agentCapBlocked, type ProviderCapState } from '../provider-keys/caps.ts
 import { prepRunEnded } from '../release/docs-prep-changelog.ts';
 import { buildBaTaskShiftStart } from '../runner-gateway/ba-task-brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { accountForAgent, loadProjectAccounts } from './accounts.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from './ba-agent-sql.ts';
 import { type EndpointGate, NO_ENDPOINT_GATE } from './endpoint-load.ts';
@@ -131,7 +132,7 @@ export async function baTaskPass(
     const scopingRole = scoping?.role ?? null;
     const bas = await rows(
       ctx.pool,
-      `SELECT a.*, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runner_version, ws.runtimes, ws.connected, ws.last_seen_at
+      `SELECT a.*, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runner_version, ws.runtimes, ws.model_override AS ws_model_override, ws.connected, ws.last_seen_at
          FROM ${BA_TASK_AGENT_FROM}
         WHERE a.role_key = $5 AND ${baTaskAgentEligibleSql({ org: '$1', project: '$2', orgLevel: '$4' })}
         ORDER BY (a.id = $3::uuid) DESC,
@@ -166,7 +167,8 @@ export async function baTaskPass(
       accountProject = await cardProject(ctx, t.card_id, t.project_id);
       accounts = await loadProjectAccounts(ctx.pool, [accountProject]);
     }
-    for (const a of bas) {
+    for (const own of bas) {
+      const a = effectiveAgentRow(own as typeof own & { runtime: string; model: string });
       const account = accountForAgent(accounts, accountProject, a as never, now);
       const reachable =
         a.connected && a.last_seen_at && new Date(a.last_seen_at) > onlineSince && account !== null;

@@ -4,6 +4,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { accountForAgent, accountScope, loadProjectAccounts } from '../dispatcher/accounts.ts';
 import { agentView, candidateCards } from '../dispatcher/candidates.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { GithubError } from './github.ts';
 import { problem, stopRow, wakeRow } from './service.ts';
 
@@ -13,14 +14,15 @@ const MIN = 60_000;
 async function hasQueuedWork(ctx: Ctx, workstationId: string): Promise<boolean> {
   const agents = await rows(
     ctx.pool,
-    `SELECT a.*, ws.runtimes, ws.user_id AS ws_user_id, ws.share_accounts FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
+    `SELECT a.*, ws.runtimes, ws.user_id AS ws_user_id, ws.share_accounts, ws.model_override AS ws_model_override FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
        JOIN users wu ON wu.id = ws.user_id AND wu.status='active'
       WHERE a.workstation_id=$1 AND a.status='active' AND NOT a.is_devops AND ws.status='active'`,
     [workstationId],
   );
   const now = ctx.clock.now();
   const settings = await loadProjectAccounts(ctx.pool);
-  for (const a of agents) {
+  for (const own of agents) {
+    const a = effectiveAgentRow(own as typeof own & { runtime: string; model: string });
     const rt = (a.runtimes as Array<{ id: string; capabilities: string[] }>).find((r) => r.id === a.runtime);
     const cands = await candidateCards(
       ctx.pool,

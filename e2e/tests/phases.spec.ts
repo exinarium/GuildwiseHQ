@@ -4,8 +4,14 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, PHASER, paths } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, PHASER, paths } from '../support/env.ts';
+import {
+  addRepoRoot,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 
 // Phases and follow-ups (docs/design/phases.md A13): one user, one runner (mock runtime), project PHS on the toy repo,
 // a mock BA (Ben), a builder, a reviewer and a tester. The mock BA proposes the phase in an intake; the mock DevOps
@@ -109,6 +115,12 @@ const approveViaDesk = async (itemId: string, resolution = 'approved') => {
   const res = await api.post(`/api/desk/${itemId}/resolve`, { data: { resolution } });
   expect(res.status(), await res.text()).toBe(200);
 };
+// The Desk shows one item at a time: open the row first when other items wait too.
+const openDeskItem = async (name: RegExp) => {
+  const row = page.getByRole('button', { name }).first();
+  await expect(row).toBeVisible();
+  await row.click();
+};
 
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
@@ -121,6 +133,21 @@ test('setup: a paired mock runner, project PHS on the toy repo, a BA, a builder,
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Phase Box', HOME);
+  if (!IN_AGENT_SESSION) {
+    // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Phase Box'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(paths.repoRoot, HOME);
   startRunner({ AOM_MOCK_STEP_MS: '200', AOM_MOCK_CHAT_TOKEN_MS: '20' }, HOME);
   const ws = await waitFor(
@@ -283,6 +310,7 @@ test('AC3: both cards finish; the BA reports the phase on the desk with the merg
   const item = page.getByRole('article', {
     name: /PHS-P1 Phase 1: autosave is done: approve 2 follow-ups\?/,
   });
+  await openDeskItem(/PHS-P1 Phase 1: autosave is done: approve 2 follow-ups\?/);
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Phase done');
   for (const m of merges) await expect(item.getByTestId('phase-cards')).toContainText(`${m.ref}`);
@@ -345,6 +373,7 @@ test('AC4: the deploy goes to DevOps, the regression card is claimed on this wor
   ).toEqual(['passed']);
 
   await page.goto('/desk');
+  await openDeskItem(/PHS-P1 follow-ups finished: 3 succeeded/);
   const item = page.getByRole('article', { name: /PHS-P1 follow-ups finished: 3 succeeded/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Phase results');
@@ -393,6 +422,7 @@ test('AC5: a deploy that fails stops the rest: the regression is skipped and the
   expect(item.pinned).toBe(true);
   expect(item.title).toContain('1 failed');
   await page.goto('/desk');
+  await openDeskItem(/1 failed/);
   const art = page.getByRole('article', { name: /1 failed/ });
   await expect(art).toBeVisible();
   await expect(art.getByTestId('urgent-badge')).toBeVisible();
@@ -414,6 +444,7 @@ test('AC6: rejecting the follow-ups asks DevOps for nothing', async () => {
     240_000,
   );
   await page.goto('/desk');
+  await openDeskItem(new RegExp(`${p.ref} Phase 3: rejected is done`));
   const item = page.getByRole('article', { name: new RegExp(`${p.ref} Phase 3: rejected is done`) });
   await expect(item).toBeVisible();
   await item.getByTestId('phase-reject').click();

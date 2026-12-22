@@ -42,6 +42,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { standingOrdersFor } from '../queries/ledger.ts';
 import { accountOf, agentSpecFor, briefAgent } from '../runner-gateway/brief.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import {
   changeListFor,
   changelogDenyList,
@@ -345,7 +346,7 @@ export async function releasePrepTaskPass(
     const builders = await rows(
       ctx.pool,
       // The workstation's runtimes, owner and sharing are what accountForAgent reads to find a usable account.
-      `SELECT a.*, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runner_version, ws.runtimes,
+      `SELECT a.*, ws.id AS ws_id, ws.user_id AS ws_user_id, ws.share_accounts, ws.runner_version, ws.runtimes, ws.model_override AS ws_model_override,
               ws.connected, ws.last_seen_at, ws.name AS ws_name FROM agents a
          JOIN workstations ws ON ws.id = a.workstation_id AND ws.status = 'active'
         WHERE a.workstation_id = $1 AND a.org_id = $2 AND a.status = 'active'
@@ -405,7 +406,9 @@ export async function releasePrepTaskPass(
       continue;
     }
     const accounts = await loadProjectAccounts(ctx.pool, [t.project_id]);
-    for (const a of builders) {
+    for (const own of builders) {
+      // The workstation's switch decides the route the gate checks (GWP-462).
+      const a = effectiveAgentRow(own as typeof own & { runtime: string; model: string });
       const account = accountForAgent(accounts, t.project_id, a as never, now);
       const online = !!(a.connected && a.last_seen_at && new Date(a.last_seen_at) > onlineSince);
       if (!online) {

@@ -1,6 +1,7 @@
 import { type AgentDto, type PackPersonaRef, type PackProvenance, provenanceLabel } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { iso, type Row, rows } from '../db/sql.ts';
+import { overrideBadge } from '../workstations/model-route.ts';
 
 export function toAgentDto(
   a: Row,
@@ -44,6 +45,7 @@ export function toAgentDto(
       !!a.workstation_id &&
       !!a.workstation_status &&
       a.workstation_status !== 'active',
+    workstationOverride: overrideBadge(a.ws_model_override),
     name: a.name,
     roleKey: a.role_key,
     roleVersion: a.role_version,
@@ -100,7 +102,7 @@ export async function listAgents(
     `SELECT a.*, (SELECT r.department FROM role_definitions r
                    WHERE r.key = a.role_key AND (r.org_id = a.org_id OR r.org_id IS NULL)
                    ORDER BY (r.version = a.role_version) DESC, (r.org_id IS NULL), r.version DESC LIMIT 1) AS department,
-            ws.name AS workstation_name, ws.status AS workstation_status, ws.connected AS workstation_connected,
+            ws.name AS workstation_name, ws.status AS workstation_status, ws.connected AS workstation_connected, ws.model_override AS ws_model_override,
             rt.info->>'sandbox' AS sandbox, rt.info->>'sandboxReason' AS sandbox_reason
        FROM agents a
        LEFT JOIN workstations ws ON ws.id = a.workstation_id

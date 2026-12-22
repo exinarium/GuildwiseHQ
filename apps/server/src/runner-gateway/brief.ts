@@ -21,6 +21,7 @@ import {
   designReviewBrief,
   designSendBackComments,
   devopsBriefOutcomes,
+  type ExplicitRoute,
   effectiveFeatures,
   excludedUnitSuites,
   getStage,
@@ -32,6 +33,7 @@ import {
   isSuiteCard,
   type LocalTestService,
   LocalTestServicesSchema,
+  type ModelRoute,
   type PackAgentBrief,
   type PackPersonaRef,
   packAgentBriefOf,
@@ -83,6 +85,7 @@ import { dependencyStates } from '../dispatcher/dependencies.ts';
 import { isGated } from '../governance/gates.ts';
 import { cardLedgerEntries, standingOrdersFor } from '../queries/ledger.ts';
 import { reviewSettingsOf } from '../queries/misc.ts';
+import { routeSpec, workstationRouteContext } from '../workstations/model-route.ts';
 import { orgReadRepos, referenceReadRepos } from './read-repos.ts';
 import { localReadRepos } from './workstation-repos.ts';
 
@@ -129,8 +132,20 @@ export const briefAgent = (a: Row) => ({
  * and the runtime's skills folder from this list, in shifts and chats alike), and `browser` off when the organization has
  * the browser-tools feature switched off.
  */
-export async function agentSpecFor(ctx: Ctx, a: Row): Promise<AgentRuntimeSpec> {
-  let spec: AgentRuntimeSpec = { ...agentSpec(a), skills: await effectiveAgentSkills(ctx.pool, a) };
+export async function agentSpecFor(
+  ctx: Ctx,
+  a: Row,
+  opts: { explicit?: ExplicitRoute | null; own?: ModelRoute } = {},
+): Promise<AgentRuntimeSpec> {
+  // The model it runs on: its own (or the caller's own route), a card or chat choice, and the workstation's switch (GWP-462).
+  const route = await workstationRouteContext(ctx.pool, a.workstation_id as string | null);
+  let spec: AgentRuntimeSpec = routeSpec(
+    { ...agentSpec(a), skills: await effectiveAgentSkills(ctx.pool, a) },
+    opts.explicit ?? null,
+    { ...route, orgId: (a.org_id as string | null) ?? null },
+    ctx.clock.now(),
+    opts.own,
+  );
   // S-B1 gate `pack_scripts`: the runner asks the server before it hands this agent a pack script.
   if (await isGated(ctx.pool, a.id, 'pack_scripts')) spec = { ...spec, packScriptsGated: true };
   if (!spec.permissions.browser) return spec;
@@ -1104,7 +1119,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
     shiftId: claim.shiftId,
     claimId: claim.claimId,
     kind: 'card',
-    agent: withCardModel(await agentSpecFor(ctx, agent), await cardModelOverride(ctx, brief.card.id)),
+    agent: await agentSpecFor(ctx, agent, { explicit: await cardModelOverride(ctx, brief.card.id) }),
     brief,
     worktree,
     prepare: {

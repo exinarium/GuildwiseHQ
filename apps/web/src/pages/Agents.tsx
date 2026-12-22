@@ -59,6 +59,7 @@ import {
   TextInput,
   useToast,
 } from '../components/ui.tsx';
+import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 import { canMoveAgent } from '../lib/agentMove.ts';
 import { money } from '../lib/money.ts';
 import { useCanManageOrg } from '../lib/orgRole.ts';
@@ -454,7 +455,16 @@ function AgentCard({
         </span>
       </div>
       <PackProvenance agent={a} />
-      <p className="font-mono text-xs text-subtle" data-testid="agent-model">
+      {a.workstationOverride && (
+        <ModelOverrideBadge label={a.workstationOverride.label} testId="agent-workstation-override" />
+      )}
+      <p
+        className={`font-mono text-xs text-subtle${a.workstationOverride ? ' line-through opacity-60' : ''}`}
+        data-testid="agent-model"
+        title={
+          a.workstationOverride ? 'own model (not used while the workstation override is on)' : undefined
+        }
+      >
         {a.runtime} · {a.model}
         {a.effort ? ` · ${a.effort}` : ''}
         {station && ` · ${station}`}

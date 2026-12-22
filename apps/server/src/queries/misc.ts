@@ -12,6 +12,7 @@ import {
   McpServerInfoSchema,
   type ProjectDetailResponse,
   type ProjectDto,
+  parseWorkstationOverride,
   type RepoSyncReason,
   type RoleCatalogueEntrySchema,
   RUNNER_UPDATE_CHECK_CAPABILITY,
@@ -874,6 +875,7 @@ export async function workstationDtos(
     ),
     runnerPin: pins.get(w.id) ?? null,
     platformPauses: paused.get(w.id) ?? 0,
+    modelOverride: parseWorkstationOverride(w.model_override),
     localEndpointSettings: endpointSettings
       .filter((s) => s.workstation_id === w.id)
       .map((s) => ({

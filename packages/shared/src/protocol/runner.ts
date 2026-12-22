@@ -128,6 +128,7 @@ import {
 } from '../models/direct.ts';
 import { ReportedEndpointSchema } from '../models/local-endpoints.ts';
 import { PrivateEndpointsSetSchema } from '../models/private-endpoints.ts';
+import { WorkstationModelOverrideSchema } from '../models/workstation-override.ts';
 import { BaTaskShiftSchema, BranchCheckMergedPayloadSchema } from '../phases/index.ts';
 import { PreflightReportSchema } from '../preflight/index.ts';
 import { RepoInspectPayloadSchema } from '../projects/repo-inspection.ts';
@@ -2717,6 +2718,15 @@ export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSch
  */
 export const DevopsInstallLocalSchema = msg('devops.install.local', { on: z.boolean() });
 /**
+ * GWP-462: the person at the workstation chose a non-Claude backend in the installer (`guildwise-runner backend set
+ * gateway --request-override`). The server turns the workstation's "run every agent on" switch on for it, only when no
+ * switch is set yet; a request id it already applied is ignored. No secret: ids only. Not acked.
+ */
+export const WorkstationOverrideLocalSchema = msg('workstation.override.local', {
+  override: WorkstationModelOverrideSchema,
+  requestId: z.string().min(1).max(64),
+});
+/**
  * The Owner's first answer to "How involved do you want to be?", given at a computer (the desktop app or the terminal
  * installer) and relayed by its runner. The server applies it only while nobody has chosen, and only from an active
  * computer serving the organization whose user is the Owner; the answer is `involvement.choice.result`.
@@ -3407,6 +3417,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   StorageDirectReportSchema,
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
+  WorkstationOverrideLocalSchema,
   InvolvementChoiceSchema,
   DevopsStateSchema,
   SafetyStateMsgSchema,
