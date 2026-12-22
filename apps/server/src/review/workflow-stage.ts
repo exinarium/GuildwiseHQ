@@ -5,8 +5,9 @@ import { cardMessage, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { dispatchProjectNow } from '../commands/pr-review-runs.ts';
 import { qaEntryEvents } from '../commands/qa.ts';
 import { qaFlags } from '../commands/qa-flow.ts';
+import { dueServerStageCards } from '../commands/server-stage-due.ts';
 import type { Ctx } from '../context.ts';
-import { exec, one, rows } from '../db/sql.ts';
+import { exec, one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { cardChangeTarget } from '../journeys/pr-review-step.ts';
 import { requestReview } from './requests.ts';
@@ -21,13 +22,19 @@ import { requestReview } from './requests.ts';
 /** A pull request a card just opened may not be listed yet; it is waited for this long before the stage gives up. */
 export const PR_REVIEW_STAGE_LIST_WAIT_MS = 30 * 60_000;
 
-const DUE_SQL = `
-SELECT c.id FROM cards c
-  JOIN projects p ON p.id = c.project_id AND p.status = 'active' AND p.paused_at IS NULL
-  JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
- WHERE st.kind = 'server' AND c.status = 'queued' AND c.claim_id IS NULL
- ORDER BY c.queued_at NULLS LAST, c.created_at
- LIMIT 50`;
+/**
+ * A requested review that no reviewer has started yet is waited for this long (from the later of "the card entered the
+ * stage" and "the review was requested"); then the stage goes on with `not_posted`. Only the wait for a reviewer: a
+ * started (running) review is never timed out here, it has its own limit (PR_REVIEW_TIMEOUT_MS). The request itself
+ * stays queued (a pull request trigger or a journey may wait on it too), and the review caps are not touched.
+ */
+export const PR_REVIEW_STAGE_REVIEWER_WAIT_MS = 2 * 60 * 60_000; // 2 hours
+
+/** The batch of cards one review stage pass looks at (only cards waiting in a `pr_review` stage). */
+const PR_REVIEW_STAGE_BATCH = 50;
+
+/** The thread message when no reviewer started the review within PR_REVIEW_STAGE_REVIEWER_WAIT_MS. */
+export const NO_REVIEWER_READY_TEXT = `Review on GitHub: no reviewer was ready within ${PR_REVIEW_STAGE_REVIEWER_WAIT_MS / 3_600_000} hours, so the review did not run. This never blocks the change.`;
 
 /** The stage outcome of a request state: posted continues `posted`; failed or skipped `not_posted`; else waits. */
 export function stageOutcomeOf(state: string): 'posted' | 'not_posted' | null {
@@ -38,7 +45,7 @@ export function stageOutcomeOf(state: string): 'posted' | 'not_posted' | null {
 
 /** The scheduler pass over cards waiting in a 'Review on GitHub' stage. Returns the number of cards routed on. */
 export async function prReviewStagePass(ctx: Ctx): Promise<number> {
-  const due = await rows<{ id: string }>(ctx.pool, DUE_SQL);
+  const due = await dueServerStageCards(ctx.pool, 'pr_review', PR_REVIEW_STAGE_BATCH);
   const start = new Set<string>();
   let moved = 0;
   for (const { id } of due) {
@@ -77,12 +84,21 @@ export async function prReviewStagePass(ctx: Ctx): Promise<number> {
         const linked = await one(
           tx,
           // a card enters this stage once, after Finalize: any request for its change answers it
-          `SELECT id, state, reason FROM pr_review_requests WHERE card_id=$1 ORDER BY requested_at DESC LIMIT 1`,
+          `SELECT id, state, reason, requested_at FROM pr_review_requests WHERE card_id=$1 ORDER BY requested_at DESC LIMIT 1`,
           [card.id],
         );
         if (linked) {
           const outcome = stageOutcomeOf(linked.state as string);
-          if (!outcome) return null;
+          if (!outcome) {
+            // 'started': a review runs and is never timed out here; 'queued': no reviewer has taken it yet
+            if (linked.state !== 'queued') return null;
+            const since = Math.max(
+              new Date(card.queued_at ?? card.updated_at).getTime(),
+              new Date(linked.requested_at).getTime(),
+            );
+            if (now.getTime() - since < PR_REVIEW_STAGE_REVIEWER_WAIT_MS) return null;
+            return complete('not_posted', NO_REVIEWER_READY_TEXT);
+          }
           return complete(
             outcome,
             outcome === 'posted'
