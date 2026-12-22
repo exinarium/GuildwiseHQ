@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { isSafeGitRef, type ReviewerRunSpec } from '@aom/shared';
 import { createSandboxPlaceholders } from '../adapters/sandbox-placeholders.ts';
 import { git, gitOk } from '../git/git.ts';
-import { fetchOrigin, gitIn, revParseIn, withMergeRepo } from '../git/merge-repo.ts';
+import { fetchOrigin, gitIn, isAncestorIn, revParseIn, withMergeRepo } from '../git/merge-repo.ts';
 import type { GitAuth } from '../git/worktrees.ts';
 import { type NeutralisedLink, neutraliseOutsideSymlinks } from './symlink-guard.ts';
 
@@ -81,6 +81,10 @@ export async function createReviewCheckout(input: {
 }): Promise<ReviewCheckout> {
   const { repoPath, runDir, spec } = input;
   if (!isSafeGitRef(spec.baseRef)) throw new ReviewCheckoutError(`refusing unsafe base ref ${spec.baseRef}`);
+  if (spec.rangeBranch !== undefined && !isSafeGitRef(spec.rangeBranch))
+    throw new ReviewCheckoutError(`refusing unsafe branch ${spec.rangeBranch}`);
+  if ((spec.prNumber === 0) !== (spec.rangeBranch !== undefined))
+    throw new ReviewCheckoutError('a pull request number or a range branch is needed');
   const checkout = join(runDir, 'checkout');
   const headRef = `refs/guildwise/review/${spec.runId}`;
   const baseRef = `refs/guildwise/review/${spec.runId}-base`;
@@ -91,18 +95,25 @@ export async function createReviewCheckout(input: {
     await withMergeRepo(repoPath, async (mr) => {
       try {
         const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
+        // a commit range: the branch tip is fetched and the range head must still be on it (later commits may follow)
+        const source = spec.rangeBranch ? `refs/heads/${spec.rangeBranch}` : `refs/pull/${spec.prNumber}/head`;
         if (url) {
           const a = input.auth ? await input.auth(url) : { args: [], env: {} };
-          const f = await fetchOrigin(mr, [`+refs/pull/${spec.prNumber}/head:${headRef}`], a);
+          const f = await fetchOrigin(mr, [`+${source}:${headRef}`], a);
           if (f.exitCode !== 0)
             throw new ReviewCheckoutError(
-              `fetching the pull request failed: ${f.stderr.trim().slice(0, 300)}`,
+              `fetching the ${spec.rangeBranch ? 'branch' : 'pull request'} failed: ${f.stderr.trim().slice(0, 300)}`,
             );
           await fetchOrigin(mr, [spec.baseRef], a);
         }
         const head = await revParseIn(mr, headRef);
         if (!head) throw new ReviewCheckoutError('the pull request head is not in this clone');
-        if (head !== spec.headSha) throw new ReviewHeadMovedError(spec.headSha, head);
+        if (spec.rangeBranch) {
+          if (!(await isAncestorIn(mr, spec.headSha, head)))
+            throw new ReviewHeadMovedError(spec.headSha, head);
+          const uh = await gitIn(mr, ['update-ref', headRef, spec.headSha]);
+          if (uh.exitCode !== 0) throw new ReviewCheckoutError(`could not pin the head: ${uh.stderr.trim()}`);
+        } else if (head !== spec.headSha) throw new ReviewHeadMovedError(spec.headSha, head);
         if (!(await revParseIn(mr, spec.baseSha)))
           throw new ReviewCheckoutError('the base commit of the pull request is not in this clone');
         const ub = await gitIn(mr, ['update-ref', baseRef, spec.baseSha]);
