@@ -1,3 +1,4 @@
+import { ADA_AUTHORITY_FIELDS } from './ada.ts';
 import type { NeverByKeyCode } from './never-list.ts';
 import type { ApiScope } from './scopes.ts';
 
@@ -45,9 +46,105 @@ export interface PublicApiOperation {
   never?: NeverCheckDecl;
 }
 
-export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>> = Object.freeze({
-  me: { id: 'me', method: 'GET', path: '/api/v1/me', scope: null, rateClass: 'read' },
+const read = (id: string, path: string, scope: ApiScope | null): PublicApiOperation => ({
+  id,
+  method: 'GET',
+  path,
+  scope,
+  rateClass: 'read',
 });
+
+export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>> = Object.freeze({
+  me: read('me', '/api/v1/me', null),
+  'projects.list': read('projects.list', '/api/v1/projects', 'projects:read'),
+  'projects.get': read('projects.get', '/api/v1/projects/{projectId}', 'projects:read'),
+  'board.get': read('board.get', '/api/v1/projects/{projectId}/board', 'board:read'),
+  'cards.list': read('cards.list', '/api/v1/projects/{projectId}/cards', 'board:read'),
+  'cards.get': read('cards.get', '/api/v1/cards/{card}', 'board:read'),
+  'cards.thread': read('cards.thread', '/api/v1/cards/{card}/thread', 'board:read'),
+  'cards.handoffs': read('cards.handoffs', '/api/v1/cards/{card}/handoffs', 'board:read'),
+  'cards.diff': read('cards.diff', '/api/v1/cards/{card}/diff', 'board:read'),
+  'desk.list': read('desk.list', '/api/v1/desk', 'desk:read'),
+  'desk.history': read('desk.history', '/api/v1/desk/history', 'desk:read'),
+  'desk.get': read('desk.get', '/api/v1/desk/{itemId}', 'desk:read'),
+  'backlog.list': read('backlog.list', '/api/v1/projects/{projectId}/backlog', 'backlog:read'),
+  'backlog.get': read('backlog.get', '/api/v1/backlog/{itemId}', 'backlog:read'),
+  'ci.status': read('ci.status', '/api/v1/projects/{projectId}/ci', 'ci:read'),
+  'ci.runs': read('ci.runs', '/api/v1/projects/{projectId}/ci/runs', 'ci:read'),
+  'deploy.environments': read(
+    'deploy.environments',
+    '/api/v1/projects/{projectId}/environments',
+    'deploy:read',
+  ),
+  'deploy.runs': read('deploy.runs', '/api/v1/projects/{projectId}/deploys', 'deploy:read'),
+  'ada.report': read('ada.report', '/api/v1/ada/report', 'ada:read'),
+  'ada.decided': read('ada.decided', '/api/v1/ada/decided-for-you', 'ada:read'),
+  'ada.message.post': {
+    id: 'ada.message.post',
+    method: 'POST',
+    path: '/api/v1/ada/messages',
+    scope: 'ada:chat',
+    rateClass: 'write',
+    action: 'ada.message.post',
+    never: { forbiddenFields: ADA_AUTHORITY_FIELDS, where: 'in Guildwise' },
+  },
+  'ada.messages.list': read('ada.messages.list', '/api/v1/ada/messages', 'ada:chat'),
+  'webhooks.create': {
+    id: 'webhooks.create',
+    method: 'POST',
+    path: '/api/v1/webhooks',
+    scope: 'events:subscribe',
+    rateClass: 'write',
+    action: 'webhooks.create',
+  },
+  'webhooks.update': {
+    id: 'webhooks.update',
+    method: 'PATCH',
+    path: '/api/v1/webhooks/{id}',
+    scope: 'events:subscribe',
+    rateClass: 'write',
+    action: 'webhooks.update',
+  },
+  'webhooks.delete': {
+    id: 'webhooks.delete',
+    method: 'DELETE',
+    path: '/api/v1/webhooks/{id}',
+    scope: 'events:subscribe',
+    rateClass: 'write',
+    action: 'webhooks.delete',
+  },
+  'webhooks.rotate': {
+    id: 'webhooks.rotate',
+    method: 'POST',
+    path: '/api/v1/webhooks/{id}/rotate-secret',
+    scope: 'events:subscribe',
+    rateClass: 'write',
+    action: 'webhooks.rotate',
+  },
+  'webhooks.ping': {
+    id: 'webhooks.ping',
+    method: 'POST',
+    path: '/api/v1/webhooks/{id}/ping',
+    scope: 'events:subscribe',
+    rateClass: 'write',
+    action: 'webhooks.ping',
+  },
+  'webhooks.deliveries.redeliver': {
+    id: 'webhooks.deliveries.redeliver',
+    method: 'POST',
+    path: '/api/v1/webhooks/{id}/deliveries/{deliveryId}/redeliver',
+    scope: 'events:subscribe',
+    rateClass: 'write',
+    action: 'webhooks.deliveries.redeliver',
+  },
+});
+
+/** The row of an operation id, in the shape `authenticateOrgKey` takes (`operation` is the id); throws on an unknown id. */
+export function opOf(id: string): PublicApiOperation & { operation: string } {
+  const op = PUBLIC_API_OPERATIONS[id];
+  if (!op) throw new Error(`unknown public API operation: ${id}`);
+  return { ...op, operation: op.id };
+}
 
 /**
  * Actions no key may ever perform, and the never-list code each one belongs to. An operation declaring one of these
@@ -67,6 +164,11 @@ export const DENIED_ACTIONS: Readonly<Record<string, NeverByKeyCode>> = Object.f
   'ceo.involvement': 'ada_authority',
   'ceo.handover': 'ada_authority',
   'ceo.pause': 'ada_authority',
+  'ceo.tasks': 'ada_authority',
+  'ceo.turn.confirm': 'ada_authority',
+  'ceo.owner_turn': 'ada_authority',
+  'ceo.queue.decide': 'ada_authority',
+  'ceo.permissions': 'security_approval',
   'deploy.release_from_queue': 'production',
   'deploy.rollback': 'production',
   'deploy.release': 'production',

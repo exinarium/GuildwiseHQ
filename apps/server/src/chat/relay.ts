@@ -38,7 +38,7 @@ import { graphScopeFor } from '../commands/graph.ts';
 import { intakeContext } from '../commands/intake.ts';
 import { grantedMcpServers, orgGrantedMcpServers } from '../commands/mcp-servers.ts';
 import { boardPriorityScale } from '../commands/priority-scale.ts';
-import { vaultForConversation } from '../commands/vaults.ts';
+import { vaultsForConversation } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { budgetPausedSql } from '../costs/index.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -350,8 +350,9 @@ export class ChatRelay {
       : row.thread_project_id
         ? await grantedMcpServers(ctx.pool, row.thread_project_id)
         : await orgGrantedMcpServers(ctx.pool, row.org_id, userId);
-    // The knowledge vault this chat may read (read-only): the project's, else the organization's (Owner/Admin workstations).
-    const vault = await vaultForConversation(ctx.pool, {
+    // The knowledge vaults this chat may read (read-only): for a project, the set a card shift of it reads (its own vault
+    // and, on Owner/Admin workstations, the organization's); `vault` stays the one writes go to.
+    const { primary: vault, all: readVaults } = await vaultsForConversation(ctx.pool, {
       orgId: row.org_id,
       projectId: row.thread_project_id,
       workstationId: row.workstation_id,
@@ -381,6 +382,7 @@ export class ChatRelay {
       ...(localRepos.length > 0 ? { localReadRepos: localRepos } : {}),
       ...(mcpGranted.length > 0 ? { mcpServers: mcpGranted } : {}),
       ...(vault ? { vault } : {}),
+      ...(readVaults.length > 1 ? { vaults: readVaults } : {}),
       ...(graph ? { graph } : {}),
       ...(intake ? { intake } : {}),
       // The BA drafts cards here: it names priorities by the board's own labels, never by guessed numbers.

@@ -34,8 +34,13 @@ export interface RuntimeGuarantees {
    * runner passes where it runs (`RuntimeEnvironment.harness`); the server, which does not know, lets the role through.
    */
   aomOnlyShellNeedsHarness?: boolean;
-  /** Browser roles (Unix sockets for Chromium/Playwright) can be confined. */
-  browser: boolean;
+  /**
+   * Chromium can run from the agent's own shell inside this runtime's sandbox (E2E suites with `playwright test`): `true` in the
+   * runtime's sandbox, `'harness'` only in the runner's harness box. Informational only (the shift note): a browser role is never
+   * refused for it, because the runner's own browser tool (`aom browser`, docs/RUNNER.md "Runner browser tool") serves every
+   * runtime from the runner's browser box.
+   */
+  shellBrowser: boolean | 'harness';
   /**
    * A role that may write only some paths (`writableGlobs`) can be confined: the runner's harness sandbox mounts the worktree
    * read-only except the allowed folders and files (docs/RUNNER.md, "Path-limited edit").
@@ -80,7 +85,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     // Q68: in the runner's harness sandbox the box's bash is the aom-only shim (docs/RUNNER.md, "Codex without a shell")
     aomOnlyShell: true,
     aomOnlyShellNeedsHarness: true,
-    browser: false,
+    shellBrowser: 'harness',
     pathScopedWrites: true,
     pathScopedWritesNeedsHarness: true,
   },
@@ -89,7 +94,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     label: 'the Gemini CLI runtime',
     short: 'Gemini CLI',
     aomOnlyShell: true,
-    browser: false,
+    shellBrowser: true,
     pathScopedWrites: true,
   },
   [OPENCODE_RUNTIME]: {
@@ -97,7 +102,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     label: 'the opencode runtime',
     short: 'opencode',
     aomOnlyShell: true,
-    browser: false,
+    shellBrowser: true,
     pathScopedWrites: true,
   },
 };
@@ -114,43 +119,78 @@ export interface RoleForRuntimeCheck {
   permissions: Pick<AgentPermissions, 'allowedTools' | 'writableGlobs' | 'browser'>;
 }
 
+/** The guarantees a role may need from a runtime; every refusal names the one that cannot be met. */
+export type RoleGuarantee = 'own_guard' | 'aom_only_shell' | 'path_scoped_writes';
+
+export const ROLE_GUARANTEE_TEXT: Readonly<Record<RoleGuarantee, string>> = {
+  own_guard: 'its own guard and full workstation access',
+  aom_only_shell: 'a shell limited to aom',
+  path_scoped_writes: 'writes limited to certain paths',
+};
+
+/** A refusal: the unmet guarantee and the message the callers show ("<role> needs <guarantee>; <runtime> cannot provide it because <reason>"). */
+export interface RoleRefusal {
+  guarantee: RoleGuarantee;
+  message: string;
+}
+
 /**
- * Why an agent with this role and these permissions cannot run on `runtime`, or null when it can (or when the runtime is not one
- * with restrictions: Claude Code, the mock). The sandbox of a harness runtime gives a private home, a worktree-only write area, a
- * read allow-list and (Gemini, opencode) a domain allow-list for the network, but it cannot: host the DevOps guard or the CEO's
- * full-power profile, open the Unix sockets a browser needs, limit writes to globs that do not exist yet (a tester's e2e folder),
- * and, for a runtime with `aomOnlyShell: false`, remove the shell tool. The runner applies the same rule at session start.
+ * Why an agent with this role and these permissions cannot run on `runtime`, with the guarantee that cannot be met, or null when
+ * it can (or when the runtime is not one with restrictions: Claude Code, the mock). The sandbox of a harness runtime gives a
+ * private home, a worktree-only write area, a read allow-list and (Gemini, opencode) a domain allow-list for the network, but it
+ * cannot host the DevOps guard or the CEO's full-power profile, and, for a runtime with `aomOnlyShell: false`, remove the shell
+ * tool. Browser roles are not refused: the runner's browser tool runs in its own browser box on every runtime, and whether a
+ * browser can be provided on the workstation is said at shift start. The tester's write scope (the project's E2E folders) is
+ * held by the runner's commit guard on every runtime, as on Claude Code, whose sandbox does not limit shell writes either. The
+ * runner applies the same rule at session start.
  */
-export function runtimeRoleProblem(
+export function runtimeRoleRefusal(
   runtime: string,
   role: RoleForRuntimeCheck,
   /** Where the runtime runs, when known (the runner knows; the server does not and passes nothing). */
   env: RuntimeEnvironment = {},
-): string | null {
+): RoleRefusal | null {
   const g = RUNTIME_GUARANTEES[runtime];
   if (!g) return null;
-  const use = 'use Claude Code';
   if (role.isDevops || HARNESS_REFUSED_ROLES.includes(role.roleKey))
-    return `the ${role.roleKey} role needs its own guard and full workstation access, which the ${g.short} sandbox cannot provide: ${use}`;
+    return {
+      guarantee: 'own_guard',
+      message: `the ${role.roleKey} role needs ${ROLE_GUARANTEE_TEXT.own_guard}; ${g.label} cannot provide it because its sandbox has no DevOps guard or full-power profile`,
+    };
   const p = role.permissions;
   if (!p.allowedTools.includes('shell') && !g.aomOnlyShell)
-    return `this role has no shell, and ${g.short} always has one: ${use} (the shell-less roles are not offered on ${g.short})`;
+    return {
+      guarantee: 'aom_only_shell',
+      message: `this role has no shell and needs ${ROLE_GUARANTEE_TEXT.aom_only_shell}; ${g.label} cannot provide it because it always gives the agent a full shell`,
+    };
   if (!p.allowedTools.includes('shell') && g.aomOnlyShellNeedsHarness && env.harness === false)
-    return `this role has no shell, and ${g.short} has one on this workstation that the runner cannot limit to aom (its own sandbox, not the runner's): ${use}`;
-  if (p.browser && !g.browser)
-    return `this role runs browsers, which need Unix sockets the ${g.short} sandbox does not open: ${use}`;
+    return {
+      guarantee: 'aom_only_shell',
+      message: `this role has no shell and needs ${ROLE_GUARANTEE_TEXT.aom_only_shell}; ${g.label} cannot provide it on this workstation because it runs in its own sandbox here, which the runner cannot limit to aom`,
+    };
   if (isPathLimitedEdit(role)) {
     // the runner's sandbox enforces the write scope (it decides at session start whether it can be built here)
-    if (!g.pathScopedWrites) return pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON);
-    if (g.pathScopedWritesNeedsHarness && env.harness === false)
-      return pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON);
+    if (!g.pathScopedWrites || (g.pathScopedWritesNeedsHarness && env.harness === false))
+      return { guarantee: 'path_scoped_writes', message: pathLimitedEditRefusal(NOT_RUNNER_SANDBOX_REASON) };
     return null;
   }
-  // every other edit role with a write scope (an empty one, the tester's) keeps its answer: refused on these runtimes
+  // the tester's scope is the project's E2E folders, held by the commit guard (see above)
+  if (role.roleKey === 'tester') return null;
+  // every other edit role with a write scope (an empty one) keeps its answer: refused on these runtimes
   if (p.allowedTools.includes('edit') && p.writableGlobs !== null)
-    return `this role may write only certain paths, which the ${g.short} sandbox cannot limit to files that do not exist yet: ${use}`;
+    return {
+      guarantee: 'path_scoped_writes',
+      message: `this role may write only certain paths and needs ${ROLE_GUARANTEE_TEXT.path_scoped_writes}; ${g.label} cannot provide it because its sandbox cannot limit writes to files that do not exist yet`,
+    };
   return null;
 }
+
+/** `runtimeRoleRefusal`'s message: what every caller shows. */
+export const runtimeRoleProblem = (
+  runtime: string,
+  role: RoleForRuntimeCheck,
+  env: RuntimeEnvironment = {},
+): string | null => runtimeRoleRefusal(runtime, role, env)?.message ?? null;
 
 /** Should the picker offer this runtime for the role at all (a quick yes/no for the web)? */
 export const runtimeAllowsRole = (runtime: string, role: RoleForRuntimeCheck): boolean =>
@@ -158,14 +198,41 @@ export const runtimeAllowsRole = (runtime: string, role: RoleForRuntimeCheck): b
 
 /**
  * Claude Code through Bedrock, Vertex or a gateway uses a credential the runner holds, which the CEO's full-power turns and the
- * DevOps engineer (the owner's own Claude login, the owner's whole machine) cannot take. Null when the model is not a backend model.
+ * DevOps engineer (the owner's own Claude login, the owner's whole machine) cannot take. Every other role (the tester included)
+ * may use one. The runner's `backendRoleProblem` returns the same text.
  */
+export function backendRoleRefusal(
+  role: Pick<RoleForRuntimeCheck, 'roleKey' | 'isDevops'>,
+): RoleRefusal | null {
+  if (role.isDevops || HARNESS_REFUSED_ROLES.includes(role.roleKey))
+    return {
+      guarantee: 'own_guard',
+      message: `the ${role.roleKey} role needs ${ROLE_GUARANTEE_TEXT.own_guard}; a Bedrock, Vertex or gateway credential cannot provide it because the role works with the owner's own Claude login`,
+    };
+  return null;
+}
+
+/** The backend rule for an agent's model; null when the model is not a backend model. */
 export function claudeBackendRoleProblem(
   model: string,
   role: Pick<RoleForRuntimeCheck, 'roleKey' | 'isDevops'>,
 ): string | null {
   if (splitBackendModel(model) === null) return null;
-  if (role.isDevops || HARNESS_REFUSED_ROLES.includes(role.roleKey))
-    return `the ${role.roleKey} role works with the owner's own Claude login and full workstation access, which a Bedrock, Vertex or gateway credential cannot give: use a Claude model`;
-  return null;
+  return backendRoleRefusal(role)?.message ?? null;
+}
+
+/**
+ * The one placement check (runtime rule plus the Claude Code backend rule) the server, the runner and the web all ask, so they
+ * give the same verdict for the same runtime, model and role.
+ */
+export function agentPlacementProblem(
+  runtime: string,
+  model: string | undefined,
+  role: RoleForRuntimeCheck,
+  env: RuntimeEnvironment = {},
+): string | null {
+  return (
+    runtimeRoleProblem(runtime, role, env) ??
+    (runtime === 'claude-code' && model ? claudeBackendRoleProblem(model, role) : null)
+  );
 }

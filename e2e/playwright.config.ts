@@ -76,6 +76,10 @@ const config = defineConfig({
     { name: 'involvement', testMatch: 'involvement.spec.ts', dependencies: ['auth'] },
     // Involvement levels on the Desk: a Check-ins organization with a reachable CEO on a paired mock runner.
     { name: 'involvement-routing', testMatch: 'involvement-routing.spec.ts', dependencies: ['auth'] },
+    // Ada as the operator: the watch loop acts within the involvement level and lists it in the daily report
+    { name: 'operator-loop', testMatch: 'operator-loop.spec.ts', dependencies: ['auth'] },
+    // "How involved do you want to be?" in setup: the hub step and page, Settings > Ada closing it, a scripted computer's answer.
+    { name: 'involvement-setup', testMatch: 'involvement-setup.spec.ts', dependencies: ['auth'] },
     { name: 'devops', testMatch: 'devops.spec.ts', dependencies: ['chat'] },
     // Cancel and Retry of a DevOps request: its own Owner, a paired mock workstation (runner process) and a Member.
     { name: 'devops-cancel', testMatch: 'devops-cancel.spec.ts', dependencies: ['auth'] },
@@ -95,6 +99,8 @@ const config = defineConfig({
     { name: 'local-endpoints', testMatch: 'local-endpoints.spec.ts', dependencies: ['auth'] },
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
+    // 'Review on GitHub' journey step and the PR review schedule: its own project; branch heads seeded (no git host).
+    { name: 'pr-review-step', testMatch: 'pr-review-step.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
     { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
@@ -214,6 +220,10 @@ const config = defineConfig({
     // 'Suggest a picture' brief of a hand-written article: its own platform administrator.
     { name: 'blog-suggest-picture', testMatch: 'blog-suggest-picture.spec.ts', dependencies: ['auth'] },
     { name: 'org-api-keys', testMatch: 'org-api-keys.spec.ts', dependencies: ['auth'] },
+    // Outgoing webhooks (Org settings tab, signed deliveries to a receiver in the spec, retries on the test clock): own key and project.
+    { name: 'org-webhooks', testMatch: 'org-webhooks.spec.ts', dependencies: ['auth'] },
+    { name: 'ada-api-messages', testMatch: 'ada-api-messages.spec.ts', dependencies: ['auth'] },
+    { name: 'public-api-read', testMatch: 'public-api-read.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },

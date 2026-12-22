@@ -155,6 +155,8 @@ export interface Forge {
   listOpenChanges?(repo: RemoteRepo, limit: number): Promise<{ changes: OpenChange[]; complete: boolean }>;
   /** The most recently merged pull requests, newest first, at most `limit` (read-only; the 20-PR replay). */
   listMergedChanges?(repo: RemoteRepo, limit: number): Promise<MergedChange[]>;
+  /** The head of a branch and the pull request it is the merge commit of (read-only); null when it cannot be read. */
+  branchHead?(repo: RemoteRepo, branch: string): Promise<{ headSha: string; mergedPr: number | null } | null>;
   /**
    * The head and base commits of an open pull request right now (read-only; reviewer runs). Absent: the git host is
    * not supported for reviews.

@@ -3,6 +3,7 @@ import { cloudTick } from '../cloud/tick.ts';
 import { autoPublishDue } from '../commands/blog.ts';
 import { blogDigestTick } from '../commands/blog-digest.ts';
 import { evaluateAllBudgets } from '../commands/budgets.ts';
+import { sweepDesignReviewers } from '../commands/design-approval.ts';
 import { sweepStagedDocumentFiles } from '../commands/document-filing.ts';
 import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
@@ -38,8 +39,14 @@ import { governanceTick } from '../governance/offboarding.ts';
 import { journeyTick } from '../journeys/tick.ts';
 import { pruneMail } from '../mail/inbound/prune.ts';
 import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
+import {
+  fanOutWebhooks,
+  kickWebhookSender,
+  pruneApiWebhookDeliveries,
+} from '../public-api/events/webhook-delivery-jobs.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
 import { releaseHeldPushes } from '../push/notifier.ts';
+import { fireDuePrReviewSchedules } from '../review/branch-heads.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
 import { compositionJobWatch } from '../video/composition-jobs.ts';
@@ -126,6 +133,9 @@ export class Scheduler {
       await mailRunnerReinstallNotices(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'runner reinstall mails failed'),
       );
+      await pruneApiWebhookDeliveries(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'webhook delivery retention failed'),
+      );
       // Failed sign-ins older than 90 days (R2); at most once a day.
       await pruneLoginFailures(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'login failure prune failed'),
@@ -192,6 +202,10 @@ export class Scheduler {
       await sweepStuckStops(this.ctx).catch((err) => this.ctx.log.error({ err }, 'stuck stop sweep failed'));
       // PR-only repositories: ask a workstation with the clone for the open pull requests (throttled per repository).
       await pollPrOnlyRepos(this.ctx).catch((err) => this.ctx.log.error({ err }, 'PR-only polling failed'));
+      // PR review schedules: a due schedule requests a review of the merge branch since its last scheduled review.
+      await fireDuePrReviewSchedules(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'PR review schedules failed'),
+      );
       // The hard size check: the commit status of every open pull request is posted by a workstation with the status token.
       await deliverSizeStatuses(this.ctx).catch((err) => this.ctx.log.error({ err }, 'size statuses failed'));
       // Pull requests sent back for size: the author is told on the pull request.
@@ -231,6 +245,10 @@ export class Scheduler {
       await governanceTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'governance tick failed'));
       // Follow-up and chase: open desk items past the organization's window nudge their owner (once per window).
       await followUpSweep(this.ctx).catch((err) => this.ctx.log.error({ err }, 'follow-up sweep failed'));
+      // A design waiting for a review nobody can take any more (the other architect left) goes to Ada.
+      await sweepDesignReviewers(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'design reviewer sweep failed'),
+      );
       // Routine decisions held in quiet hours go out when the person's quiet hours end.
       await releaseHeldPushes(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'held push release failed'),
@@ -278,6 +296,9 @@ export class Scheduler {
     await sweepJourneys(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journeys failed'));
     await journeyTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journey waits failed'));
     await sweepEventTriggers(this.ctx).catch((err) => this.ctx.log.error({ err }, 'event triggers failed'));
+    // Outgoing webhooks (API-5): fan-out is DB-only; the sender runs detached, so a slow receiver holds nothing up.
+    await fanOutWebhooks(this.ctx).catch((err) => this.ctx.log.error({ err }, 'webhook fan-out failed'));
+    void kickWebhookSender(this.ctx);
     await sweepIntegrations(this.ctx).catch((err) => this.ctx.log.error({ err }, 'integration sweep failed'));
     await sweepFormsOffline(this.ctx).catch((err) =>
       this.ctx.log.error({ err }, 'offline form links failed'),

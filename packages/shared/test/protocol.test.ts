@@ -67,6 +67,12 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
       },
     ],
   },
+  'involvement.choice': {
+    ...env('involvement.choice'),
+    choiceId: U.a,
+    orgId: U.b,
+    level: 'check_ins',
+  },
   'jira.report': {
     ...env('jira.report'),
     status: { state: 'connected', baseUrl: 'https://acme.atlassian.net', account: 'Pieter' },
@@ -417,6 +423,15 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     status: 200,
     body: 'MTIz',
   },
+  'relay.forge_hint': {
+    ...env('relay.forge_hint'),
+    integrationId: '11111111-1111-4111-8111-111111111111',
+    provider: 'github',
+    event: 'push',
+    repo: 'acme/web',
+    branch: 'main',
+    deliveryId: 'd-1',
+  },
   'repo.commit.probe.result': {
     ...env('repo.commit.probe.result'),
     requestId: '11111111-1111-4111-8111-111111111111',
@@ -473,6 +488,12 @@ const serverToRunner: Record<string, Record<string, unknown>> = {
   },
   'run.follow': { ...env('run.follow'), envId: U.a, follow: true },
   'copy.dial': { ...env('copy.dial'), dialId: U.a, envId: U.b, port: 3000 },
+  'involvement.choice.result': {
+    ...env('involvement.choice.result'),
+    choiceId: U.a,
+    applied: true,
+    level: 'check_ins',
+  },
   'shift.stop': { ...env('shift.stop'), shiftId: U.a, reason: 'timeout' },
   'shift.kill_tools': { ...env('shift.kill_tools'), shiftId: U.a },
   'shift.report.result': { ...env('shift.report.result'), reportId: U.d, accepted: false, error: 'nope' },

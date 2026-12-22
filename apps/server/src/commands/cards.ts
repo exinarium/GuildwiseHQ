@@ -96,6 +96,8 @@ export function workflowView(c: Row): WorkflowCardView {
     ownerApproval: c.owner_approval_required === true,
     // code v7: decided at the design hand-off (project setting, card switch, high-risk paths).
     designGate: c.design_gate_required === true,
+    // code v9: the design is with another architect for review (switch "Design approval" at "Ada decides").
+    designReview: c.design_approval?.route === 'architect' && c.design_approval?.state === 'reviewing',
   };
 }
 

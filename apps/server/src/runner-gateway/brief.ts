@@ -9,10 +9,17 @@ import {
   CHECKS_POLICY_CAPABILITY,
   type CheckEvidence,
   checkSuites,
+  DESIGN_REVIEW_AGENT_OUTCOMES,
+  DESIGN_REVIEW_STAGE,
   DESK_SUBKIND,
   DEVOPS_RECHECK_AFTER_MS,
+  type DesignApprovalDoc,
+  type DesignReviewBrief,
+  type DesignSendBack,
   DevOpsAccessSchema,
   type DevopsShift,
+  designReviewBrief,
+  designSendBackComments,
   devopsBriefOutcomes,
   type ExplicitRoute,
   effectiveFeatures,
@@ -70,7 +77,7 @@ import { runBriefFor } from '../commands/runs.ts';
 import { scanBriefFor } from '../commands/setup-proposals.ts';
 import { finalSuiteJobOf } from '../commands/suite-jobs.ts';
 import { shiftEnvironmentFor } from '../commands/test-environments.ts';
-import { projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
+import { type CardVault, projectHasVault, vaultForProject, vaultsForCard } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { ClaimResult } from '../dispatcher/claim.ts';
@@ -203,14 +210,30 @@ async function lastTestRework(
 async function personSendBack(
   db: Queryable,
   card: Row,
-): Promise<{ name: string; comment: string; at: string } | null> {
-  const found: Array<{ by: string; comment: string; at: string; label: string }> = [];
+): Promise<{ name: string; comment: string; at: string; criteriaMissed?: string[] } | null> {
+  const found: Array<{ by: string; comment: string; at: string; label: string; design?: DesignSendBack }> =
+    [];
   const qa = card.qa?.lastSendBack as { by: string; comment: string; at: string } | undefined;
   if (qa) found.push({ ...qa, label: 'manual QA' });
   const ap = card.approval?.lastSendBack as { by: string; comment: string; at: string } | undefined;
   if (ap) found.push({ ...ap, label: 'approval' });
+  // code v9: a design sent back by the reviewing architect or Ada, for the designer revising it (an agent, not a person:
+  // `personGrantSinceLastBuild` does not count it).
+  const da = card.design_approval as DesignApprovalDoc | null | undefined;
+  if (da?.state === 'sent_back' && da.lastSendBack && String(card.stage).startsWith('investigate'))
+    found.push({
+      by: da.lastSendBack.agentId,
+      comment: '',
+      at: da.lastSendBack.at,
+      label: 'design',
+      design: da.lastSendBack,
+    });
   const last = found.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0];
   if (!last) return null;
+  if (last.design) {
+    const c = designSendBackComments(last.design);
+    return { name: c.reviewer, comment: c.comments, at: last.at, criteriaMissed: last.design.criteriaMissed };
+  }
   const name = (await one(db, 'SELECT display_name FROM users WHERE id=$1', [last.by]))?.display_name;
   return { name: `${name ?? 'the approver'} (${last.label})`, comment: last.comment, at: last.at };
 }
@@ -222,7 +245,7 @@ async function personSendBack(
 function reviewCommentsOf(
   lastChanges: Row | undefined,
   card: Row,
-  sb: { name: string; comment: string; at: string } | null,
+  sb: { name: string; comment: string; at: string; criteriaMissed?: string[] } | null,
   testRework: { name: string; comment: string; at: string } | null = null,
 ): ShiftBrief['reviewComments'] {
   // The newest of the three wins (a test failure after the last review rejection is what the builder must address).
@@ -246,7 +269,7 @@ function reviewCommentsOf(
       {
         reviewerName: sb.name,
         reasons: [],
-        criteriaMissed: [],
+        criteriaMissed: sb.criteriaMissed ?? [],
         comments: sb.comment,
         at: iso(sb.at) as string,
       },
@@ -356,12 +379,15 @@ export async function buildBrief(
       stageLabel: stage.label,
       doneCriteria: stage.doneCriteria,
       // Outcomes guarded by a card flag (handoff vs report) are offered only when they apply to this card.
-      outcomes: allowedOutcomes(wf.definition, workflowView(card), stage.id).map((o) => ({
-        id: o.id,
-        label: o.label,
-        kind: o.kind,
-        data: o.data,
-      })),
+      // A design reviewer reports approve or send back only (`to_ada` is the server's, `skip` the inactive path).
+      outcomes: allowedOutcomes(wf.definition, workflowView(card), stage.id)
+        .filter((o) => stage.id !== DESIGN_REVIEW_STAGE || DESIGN_REVIEW_AGENT_OUTCOMES.includes(o.id))
+        .map((o) => ({
+          id: o.id,
+          label: o.label,
+          kind: o.kind,
+          data: o.data,
+        })),
       maxShiftMinutes: stage.maxShiftMinutes,
     },
     agent: briefAgent(agent),
@@ -461,6 +487,7 @@ export async function buildBrief(
       note: h.note,
       at: iso(h.created_at) as string,
     })),
+    ...(stage.id === DESIGN_REVIEW_STAGE ? { designReview: await designReviewBlock(ctx.pool, card) } : {}),
     reviewComments: reviewCommentsOf(
       lastChanges,
       card,
@@ -890,6 +917,22 @@ function investigationBrief(
   };
 }
 
+/** The design review block: the round, the designers' names, earlier send-backs and the acceptance criteria. */
+async function designReviewBlock(db: Queryable, card: Row): Promise<DesignReviewBrief> {
+  const doc = card.design_approval as DesignApprovalDoc | null | undefined;
+  const ids = doc?.designerAgentIds ?? [];
+  const names = ids.length
+    ? await rows(db, 'SELECT id, name FROM agents WHERE id = ANY($1::uuid[])', [ids])
+    : [];
+  const byId = new Map(names.map((r) => [String(r.id), String(r.name)]));
+  const ac = ((card.fields ?? {}) as Record<string, unknown>).acceptanceCriteria;
+  return designReviewBrief({
+    doc,
+    designerNames: ids.map((id) => byId.get(id) ?? 'an architect'),
+    acceptanceCriteria: typeof ac === 'string' || Array.isArray(ac) ? (ac as string | string[]) : null,
+  });
+}
+
 /** What a design made before its dependencies landed builds on: their specs, and their design reports if any. */
 async function unlandedForDesign(
   db: Queryable,
@@ -938,6 +981,27 @@ export async function shiftVault(
     : undefined;
   const v = ws ? await vaultForProject(ctx.pool, projectId, ws.user_id) : null;
   return v ? { vaultId: v.id, kind: v.kind, folder: v.folder } : null;
+}
+
+type ShiftVaultRef = { vaultId: string; kind: 'org' | 'project'; folder: string };
+
+/**
+ * The vaults a question or BA task shift of `projectId` reads (read-only) on the agent's workstation: the same set a card
+ * shift of the project gets (`vaultsForCard`). `vault` stays the one vault writes go to (`vaultForProject`, exactly what
+ * `shiftVault` returns), so a runner that reads only `vault` behaves as before; `vaults` is absent when there is none.
+ */
+export async function shiftVaults(
+  ctx: Ctx,
+  agent: { workstation_id?: string | null },
+  projectId: string,
+): Promise<{ vault: ShiftVaultRef | null; vaults?: ShiftVaultRef[] }> {
+  const ws = agent.workstation_id
+    ? await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [agent.workstation_id])
+    : undefined;
+  if (!ws) return { vault: null };
+  const { primary, all } = await vaultsForCard(ctx.pool, projectId, ws.user_id);
+  const out = (v: CardVault): ShiftVaultRef => ({ vaultId: v.id, kind: v.kind, folder: v.folder });
+  return { vault: primary ? out(primary) : null, ...(all.length > 0 ? { vaults: all.map(out) } : {}) };
 }
 
 /** The `shift.start` payload for a fresh claim. */

@@ -1,4 +1,4 @@
-import type { CardApproval } from '@aom/shared';
+import type { CardApproval, DesignApprovalDto } from '@aom/shared';
 import { useState } from 'react';
 import { useApprovalSendBack, useApprove } from '../api/queries/approval.ts';
 import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
@@ -18,7 +18,16 @@ const STATE_LABEL: Record<CardApproval['state'], string> = {
  * An approval step on the card page (backlog #16): who is asked, where an approval and a send back lead, and the two
  * actions. The same actions are on the desk item.
  */
-export function ApprovalPanel({ cardId, approval }: { cardId: string; approval: CardApproval }) {
+export function ApprovalPanel({
+  cardId,
+  approval,
+  designApproval,
+}: {
+  cardId: string;
+  approval: CardApproval;
+  /** The design approval by another architect or Ada (code v9): its decisions show above the design report. */
+  designApproval?: DesignApprovalDto | null;
+}) {
   const approve = useApprove(cardId);
   const sendBack = useApprovalSendBack(cardId);
   const [note, setNote] = useState('');
@@ -53,7 +62,7 @@ export function ApprovalPanel({ cardId, approval }: { cardId: string; approval: 
               : ''}
           </p>
         )}
-        {design && <ApprovalDesign design={design} defaultOpen={open} />}
+        {design && <ApprovalDesign design={design} defaultOpen={open} designApproval={designApproval} />}
         {approval.review && <ApprovalReview cardId={cardId} review={approval.review} defaultOpen={open} />}
         {approval.decision && (
           <p className="text-sm text-muted" data-testid="approval-decision">

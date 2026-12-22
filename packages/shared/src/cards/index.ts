@@ -1,4 +1,5 @@
 export * from './columns.ts';
+export * from './design-approval.ts';
 export * from './e2e-changes.ts';
 export * from './fields.ts';
 export * from './lean-v6.ts';

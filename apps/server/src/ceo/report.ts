@@ -11,6 +11,7 @@ import {
   type RunnerToServerOf,
   renderDecidedMarkdown,
   renderFloorReportFallback,
+  renderOperatorSection,
   streamId,
   sumScores,
 } from '@aom/shared';
@@ -27,11 +28,15 @@ import { ensureCeoThread } from './chat.ts';
 import { decidedForYou } from './decided-for-you.ts';
 import { buildFloorDigest } from './digest.ts';
 import { listOpenRepeats } from './jobs.ts';
+import { keyBatchMessages, rewakeUnanswered } from './key-chat.ts';
+import { operatorEntriesOfPeriod } from './operator-log.ts';
 import { listOrderTurns } from './order-turns.ts';
 import { reportingOf } from './prefs.ts';
 import { detectRepeats } from './signals.ts';
 import { loadCeo } from './state.ts';
 import { topicsReportLines } from './topics.ts';
+
+export { operatorEntriesOfPeriod, operatorSubjectsOfPeriod } from './operator-log.ts';
 
 const systemBy: DeskActor = { kind: 'system' };
 
@@ -54,6 +59,13 @@ async function actionsOfDay(db: Queryable, orgId: string, now: Date) {
   );
 }
 
+/** Puts the "What I did" section before the first later section of the report (Decided for you), else at the end. */
+export function placeOperatorSection(report: string, section: string): string {
+  if (/^## What I did\b/m.test(report)) return report;
+  const at = report.search(/^## (Decided for you|Handled by the team)\b/m);
+  return at < 0 ? `${report}\n\n${section}` : `${report.slice(0, at)}${section}\n\n${report.slice(at)}`;
+}
+
 /** The deterministic part of a CEO report when no CEO wrote it (the floor facts plus the CEO's activity). */
 export async function renderCeoReportFallback(
   db: Queryable,
@@ -74,6 +86,8 @@ export async function renderCeoReportFallback(
     '',
     '## Needs you',
     pending.length ? pending.map((p) => `- ${p.title}`).join('\n') : '- none',
+    '',
+    renderOperatorSection(await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000))),
     '',
     ...renderDecidedMarkdown(await decidedForYou(db, orgId), await ceoNameOf(db, orgId), origin),
     '',
@@ -146,7 +160,15 @@ export async function postCeoReport(
   // Agent suggestions added to project backlogs since the last report: a notice section, left out when there are none.
   const suggestions = await unreportedSuggestions(db, orgId);
   const backlogText = backlogNoticeLines(suggestions.rows, suggestions.more).join('\n');
-  const body = `${input.report.trim()}${topicsText ? `\n${topicsText}` : ''}${backlogText}\n\n---\n${facts}${spendLine}`;
+  // "What I did": the server writes it from the operator log, so Ada cannot leave it out (and the fallback has it too).
+  // A fallback report already carries the section.
+  const operatorEntries = await operatorEntriesOfPeriod(db, orgId, new Date(now.getTime() - 86_400_000));
+  const operatorSection = renderOperatorSection(operatorEntries);
+  // Order: Needs you, What I did, Decided for you, Handled by the team: before the decided section when the report has one.
+  const reportText = input.fallback
+    ? input.report.trim()
+    : placeOperatorSection(input.report.trim(), operatorSection);
+  const body = `${reportText}${topicsText ? `\n${topicsText}` : ''}${backlogText}\n\n---\n${facts}${spendLine}`;
   const open = digest.signals.filter((s) => s.status === 'open');
   const events: AppendInput[] = [
     ...thread.events,
@@ -195,6 +217,7 @@ export async function postCeoReport(
               handledByTeam: decidedSection.handled,
               repeats,
               orderTurns,
+              operator: operatorEntries,
               scores,
               totals: sumScores(scores),
             },
@@ -266,7 +289,7 @@ export async function postCeoReport(
   void sendReportMail(
     ctx,
     orgId,
-    `${input.report}${backlogText ? `\n${backlogText}` : ''}`,
+    `${input.fallback ? input.report : placeOperatorSection(input.report, operatorSection)}${backlogText ? `\n${backlogText}` : ''}`,
     input.localDate,
     input.fallback,
     decidedSection,
@@ -305,6 +328,37 @@ async function sendReportMail(
     orgId,
     kind: 'ceo.report',
   });
+}
+
+/** The `done` summary of an operator batch is Ada's reply in the key's chat (API-1 D6). Other batches post nothing. */
+async function postKeyReply(ctx: Ctx, tx: Tx, batch: Row, agentId: string, summary: string): Promise<void> {
+  const b = await keyBatchMessages(tx, batch.id);
+  if (!b) return;
+  // Only the messages this batch was given (its snapshot): one posted while it ran is answered by the next batch.
+  const asked = b.messages;
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.thread(b.threadId),
+        event: {
+          type: 'ThreadMessagePosted',
+          payload: {
+            threadId: b.threadId,
+            messageId: randomUUID(),
+            authorKind: 'agent',
+            authorAgentId: agentId,
+            kind: 'chat',
+            body: summary,
+            data: { batchId: batch.id, replyTo: asked.map((m) => m.id) },
+          },
+        },
+        actor: agentActor(agentId),
+        scope: orgScope(batch.org_id as string),
+      },
+    ],
+    { tx },
+  );
+  await rewakeUnanswered(tx, batch.org_id as string, b, ctx.clock.now());
 }
 
 /** Terminal and non-terminal reports of a `ceo` shift (`aom ceo done|report`, `aom comment`). */
@@ -352,6 +406,7 @@ export async function applyCeoReport(
     const data = CeoDoneDataSchema.safeParse(report.data);
     if (!data.success) return { accepted: false, error: `invalid data: ${data.error.message}` };
     await exec(tx, 'UPDATE ceo_batches SET summary=$2 WHERE id=$1', [batch.id, data.data.summary]);
+    await postKeyReply(ctx, tx, batch, shift.agent_id as string, data.data.summary);
   }
   await exec(tx, `UPDATE ceo_batches SET status='done', updated_at=$2 WHERE id=$1`, [batch.id, now]);
   await exec(tx, `UPDATE ceo_wakes SET status='done', done_at=$2 WHERE batch_id=$1`, [batch.id, now]);

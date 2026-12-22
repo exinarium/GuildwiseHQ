@@ -25,6 +25,7 @@ import {
   ProjectCapabilitiesReportSchema,
 } from '../capabilities/pack-wire.ts';
 import { CapabilityMetaSchema } from '../capabilities/parse.ts';
+import { DesignReviewBriefSchema } from '../cards/design-approval.ts';
 import {
   E2E_CHANGES_PER_CARD_MAX,
   E2eChangeEntrySchema,
@@ -40,6 +41,7 @@ import {
 import { PriorityScaleSchema } from '../cards/priority.ts';
 import { DiffStats, StoredCompletionAction } from '../cards/types.ts';
 import { RunnerDiagnosticsRequestSchema } from '../ceo/diagnostics.ts';
+import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoShiftSchema } from '../ceo/ipc.ts';
 import { CeoOrderSpecSchema, ToolCountsSchema } from '../ceo/turns.ts';
 import {
@@ -610,6 +612,8 @@ export const ShiftBriefSchema = z.object({
       at: z.iso.datetime(),
     }),
   ),
+  /** A design review shift (code v9 `design_review`): what the reviewing architect checks. */
+  designReview: DesignReviewBriefSchema.optional(),
   /** Last 30 thread messages. */
   thread: z.array(
     z.object({
@@ -873,6 +877,12 @@ export const ChatContextSchema = z.object({
   mcpServers: z.array(z.string()).optional(),
   /** The knowledge vault this chat may read (read-only; absent: none for this workstation). */
   vault: ChatVaultSchema.optional(),
+  /**
+   * Every knowledge vault this chat may read (read-only): for a project, the set a card shift of the project reads (its
+   * own vault and, on an Owner's or Admin's workstation, the organization vault). `vault` stays the first and the one
+   * writes go to. Absent (an older server): the runner reads `[vault]`.
+   */
+  vaults: z.array(ChatVaultSchema).max(4).optional(),
   /** The project's code graph for this conversation (read-only `aom graph` verbs). Absent: none. */
   graph: GraphScopeSchema.optional(),
   /** Set for the owner's chat with the CEO: persona, standing instructions, rules and the policy in words. */
@@ -1074,11 +1084,15 @@ export const RepoListPrsPayloadSchema = z.object({
   forge: ForgeKindSchema.optional(),
   /** The project's "post as" plan (absent: no app selected, today's credentials). */
   postAs: PostAsPlanSchema.optional(),
+  /** Also read the heads of these branches (the PR review merge trigger and schedule; `pr-list:2` runners). */
+  branches: z.array(z.string().min(1).max(200)).max(10).optional(),
 });
 export type RepoListPrsPayload = z.infer<typeof RepoListPrsPayloadSchema>;
 
 /** Announced by a runner that understands `repo.list_prs`. */
 export const PR_LIST_CAPABILITY = 'pr-list:1';
+/** Announced by a runner that also answers the branch heads asked for in `repo.list_prs`. */
+export const PR_LIST_CAPABILITY_2 = 'pr-list:2';
 
 /**
  * `repo.commit_status`: sets a commit status (for example the hard size check, context `size-budget`) on a commit of the
@@ -2700,6 +2714,25 @@ export const WorkstationOverrideLocalSchema = msg('workstation.override.local', 
   requestId: z.string().min(1).max(64),
 });
 /**
+ * The Owner's first answer to "How involved do you want to be?", given at a computer (the desktop app or the terminal
+ * installer) and relayed by its runner. The server applies it only while nobody has chosen, and only from an active
+ * computer serving the organization whose user is the Owner; the answer is `involvement.choice.result`.
+ */
+export const InvolvementChoiceSchema = msg('involvement.choice', {
+  choiceId: z.uuid(),
+  orgId: z.uuid(),
+  level: InvolvementLevel,
+  kinds: z.partialRecord(InvolvementKind, SwitchValue).optional(),
+  goWithRecommendations: z.boolean().optional(),
+});
+export const InvolvementChoiceResultSchema = msg('involvement.choice.result', {
+  choiceId: z.uuid(),
+  applied: z.boolean(),
+  level: InvolvementLevel,
+});
+/** Announced in `welcome.features` by a server that accepts `involvement.choice`. A runner sends it to no other. */
+export const INVOLVEMENT_CHOICE_FEATURE = 'involvement-choice:1';
+/**
  * A20: the DevOps preconditions of this workstation as the runner reads them now: the (organisation, DevOps engineer)
  * pairs that hold the grant and, per runtime, why the DevOps box cannot start here (null: it can). Sent on welcome and
  * whenever it changes; the server resumes parked DevOps work from it. Not acked.
@@ -2990,6 +3023,22 @@ export const RelayResponseSchema = msg('relay.response', {
     .base64()
     .max(Math.ceil(RELAY_RESPONSE_MAX_BYTES / 3) * 4)
     .optional(),
+});
+
+/**
+ * Runner to server: a git host delivery arrived at a `github_webhook` integration. Only a wake-up: the server maps the
+ * repository name to its own configured repositories and lists their pull requests now; it never trusts the delivery's
+ * content (no number, head or range is taken from it).
+ */
+export const RelayForgeHintSchema = msg('relay.forge_hint', {
+  integrationId: z.uuid(),
+  provider: z.literal('github'),
+  event: z.enum(['pull_request', 'push', 'ping']),
+  /** `owner/name` exactly as the delivery says. */
+  repo: z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/),
+  /** push only: the branch (refs/heads/ stripped). */
+  branch: z.string().min(1).max(255).optional(),
+  deliveryId: z.string().max(80).optional(),
 });
 
 // ---------------------------------------------------------------- deploy commit probe
@@ -3340,6 +3389,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,
+  RelayForgeHintSchema,
   RepoCommitProbeResultSchema,
   RepoCiReadResultSchema,
   CiLogFetchResultSchema,
@@ -3355,6 +3405,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
   WorkstationOverrideLocalSchema,
+  InvolvementChoiceSchema,
   DevopsStateSchema,
   SafetyStateMsgSchema,
   ReleaseArtefactPreparedSchema,
@@ -3382,6 +3433,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   RepoCommitProbeSchema,
   RepoCiReadSchema,
   CiLogFetchSchema,
+  InvolvementChoiceResultSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,

@@ -41,8 +41,8 @@ export function SetupHub() {
     );
   if (!hub) return <Navigate to="/" replace />;
 
-  const required = hub.steps.filter((s) => s.id !== 'devices');
-  const devices = hub.steps.find((s) => s.id === 'devices');
+  const required = hub.steps.filter((s) => s.id !== 'devices' && s.id !== 'involvement');
+  const unnumbered = hub.steps.filter((s) => s.id === 'involvement' || s.id === 'devices');
   const done = hub.allRequiredDone;
   return (
     <SetupFrame>
@@ -62,14 +62,17 @@ export function SetupHub() {
             />
           ))}
         </ol>
-        {devices && (
-          <ul className="mt-3">
-            <HubStepRow
-              ref={devices.id === resumeAt ? currentRef : undefined}
-              step={devices}
-              number={null}
-              current={devices.id === resumeAt}
-            />
+        {unnumbered.length > 0 && (
+          <ul className="mt-3 space-y-3">
+            {unnumbered.map((s) => (
+              <HubStepRow
+                key={s.id}
+                ref={s.id === resumeAt ? currentRef : undefined}
+                step={s}
+                number={null}
+                current={s.id === resumeAt}
+              />
+            ))}
           </ul>
         )}
         {done && (

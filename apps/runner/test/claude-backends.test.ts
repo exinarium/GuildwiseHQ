@@ -8,7 +8,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { BUILTIN_ROLES, type ProviderKeyId, sealLarge } from '@aom/shared';
+import {
+  BUILTIN_ROLES,
+  backendRoleRefusal,
+  type ProviderKeyId,
+  ROLE_GUARANTEE_TEXT,
+  sealLarge,
+} from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import {
   backendOfModel,
@@ -364,6 +370,10 @@ describe('the environment of a backend session', () => {
     expect(backendRoleProblem({ roleKey: 'architect' })).toBeNull();
     expect(backendRoleProblem({ roleKey: 'writer' })).toBeNull();
     expect(backendRoleProblem({ roleKey: 'ceo' })).toMatch(/own Claude login/);
+    // the tester takes a gateway model (a local one); the text is the shared one, naming the guarantee
+    expect(backendRoleProblem({ roleKey: 'tester' })).toBeNull();
+    expect(backendRoleProblem({ roleKey: 'ceo' })).toBe(backendRoleRefusal({ roleKey: 'ceo' })?.message);
+    expect(backendRoleProblem({ roleKey: 'ceo' })).toContain(ROLE_GUARANTEE_TEXT.own_guard);
     expect(backendRoleProblem({ roleKey: 'x', isDevops: true })).not.toBeNull();
   });
 });

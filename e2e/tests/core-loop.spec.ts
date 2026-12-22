@@ -104,7 +104,7 @@ test('AC3: hire two builders and a reviewer (mock runtime); the hire form has no
     await form.getByRole('button', { name: 'Hire', exact: true }).click();
     await expect(page.getByTestId(`agent-${name}`)).toBeVisible();
   };
-  await hire('Builder', 'Ada');
+  await hire('Builder', 'Alan');
   await hire('Builder', 'Grace');
   await hire('Reviewer', 'Linus', 'senior');
 

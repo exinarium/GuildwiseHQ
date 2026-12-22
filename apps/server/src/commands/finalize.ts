@@ -1038,8 +1038,9 @@ export async function applyFinalizeResult(
       }
       // With manual QA the card goes to the person who started it instead of straight to done (docs/design/manual-qa.md).
       const next = await finalizeNext(tx, card);
-      const assignee = next.toStage === 'done' ? null : await qaAssignee(tx, card);
-      const toStage = assignee ? next.toStage : 'done';
+      const assignee = next.toStage === 'done' || next.prReview ? null : await qaAssignee(tx, card);
+      // a 'Review on GitHub' stage needs no person: the server reviews the change and routes the card on
+      const toStage = next.prReview || assignee ? next.toStage : 'done';
       events.push(
         {
           streamId: streamId.card(card.id),

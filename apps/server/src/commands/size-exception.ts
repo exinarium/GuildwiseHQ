@@ -85,7 +85,8 @@ export async function requestSizeExceptionIn(
     await rows(
       tx,
       `SELECT id, change_id FROM pr_reviews
-        WHERE project_repo_id=$1 AND closed_at IS NULL AND review_state='needs_split' ORDER BY change_id FOR UPDATE`,
+        WHERE project_repo_id=$1 AND closed_at IS NULL AND review_state='needs_split'
+          AND subject_kind='pull_request' ORDER BY change_id FOR UPDATE`,
       [repoId],
     )
   )

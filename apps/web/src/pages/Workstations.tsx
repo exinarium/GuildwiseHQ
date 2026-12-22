@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useAgentHomes } from '../api/queries/agent-move.ts';
 import { useMe } from '../api/queries/auth.ts';
+import { useDevOpsRequestWorkstation } from '../api/queries/devops.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { useRunningShifts } from '../api/queries/shifts.ts';
 import {
@@ -118,6 +119,16 @@ export function Workstations() {
     openedFor.current = openParam;
     setOpen(openParam, true);
   }, [openParam, setOpen]);
+  // `?devopsRequest=<id>` (a run environment, Ada's report) shows a request: open the workstation it runs on, whose
+  // DevOps panel then expands the request's thread
+  const requestParam = params.get('devopsRequest');
+  const requestWs = useDevOpsRequestWorkstation(requestParam).data;
+  const openedForRequest = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestWs || openedForRequest.current === requestWs) return;
+    openedForRequest.current = requestWs;
+    setOpen(requestWs, true);
+  }, [requestWs, setOpen]);
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader

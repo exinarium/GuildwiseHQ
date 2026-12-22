@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DesignApprovalReviewSchema } from '../cards/design-approval.ts';
 import { BuildHandoffDataSchema } from '../cards/lean-v6.ts';
 import { NEEDS_SPLIT_MAX_SEAMS } from '../cards/needs-split.ts';
 import { ReviewData, ReviewRisk, TestEvidence } from '../cards/types.ts';
@@ -181,6 +182,8 @@ export function outcomeDataSchema(kind: string): z.ZodType {
       return FinalizeReportDataSchema;
     case 'investigation':
       return InvestigationDataSchema;
+    case 'designReview':
+      return DesignApprovalReviewSchema;
     case 'phaseReport':
       return PhaseReportDataSchema;
     case 'phaseReady':
@@ -362,6 +365,8 @@ export const RpcMethodSchema = z.enum([
   'run.fail',
   /** The CEO agent's management verbs (`aom ceo ...`): one method, the op is in the params. */
   'ceo',
+  /** The runner's browser tool (`aom browser ...`): one method, the op is in the params; answered by the runner itself. */
+  'browser',
   /** Lean Team v3: facts the server knows (environment, dependencies, branch, stage, blockers), so no question is spent on them (`aom card facts`). */
   'card.facts',
   /** Lean Team v3: record a dependency between open cards of a project, add only (`aom block --on dependency <ref>`). */

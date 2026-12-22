@@ -9,6 +9,7 @@ import {
 } from '@aom/shared';
 import { Bot } from 'lucide-react';
 import { useEffect } from 'react';
+import { Link } from 'react-router';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { Reword } from '../../components/Reword.tsx';
 import { agreementText, classLabel, MODE_LABEL, pct } from '../../lib/ceo.ts';
@@ -128,6 +129,7 @@ function CeoReportBody({ report: r, name }: { report: NonNullable<DeskItemDto['c
           </ul>
         </div>
       )}
+      {r.operator && <WhatIDidSection entries={r.operator} />}
       <div>
         <h3 className="text-sm font-semibold text-fg">The last 24 hours ({r.actions.length})</h3>
         {r.actions.length === 0 ? (
@@ -207,6 +209,61 @@ function CeoReportBody({ report: r, name }: { report: NonNullable<DeskItemDto['c
       )}
       {r.repeats && <RepeatsSection repeats={r.repeats} owner={owner} />}
       <TopicsReportSection />
+    </div>
+  );
+}
+
+type OperatorEntry = NonNullable<NonNullable<DeskItemDto['ceoReport']>['operator']>[number];
+
+const CARD_REF = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+/** Where an entry of "What I did" leads: the card page, the DevOps request, or the Desk item. */
+export function operatorHref(link: NonNullable<OperatorEntry['link']>): string | null {
+  if (link.kind === 'card') return `/cards/${CARD_REF.test(link.label) ? link.label : link.id}`;
+  if (link.kind === 'devops') return `/workstations?devopsRequest=${link.id}`;
+  if (link.kind === 'desk') return `/desk/${link.id}`;
+  return null;
+}
+
+/** "What I did" (GW2-07 operator loop): what Ada saw, what she did, the card or request, and why. */
+export function WhatIDidSection({ entries }: { entries: OperatorEntry[] }) {
+  return (
+    <div data-testid="ceo-report-operator">
+      <h3 className="text-sm font-semibold text-fg">What I did ({entries.length})</h3>
+      {entries.length === 0 ? (
+        <p className="text-sm text-subtle">Nothing needed me since the last report.</p>
+      ) : (
+        <ul className="mt-1 divide-y divide-line">
+          {entries.map((e) => {
+            const href = e.link ? operatorHref(e.link) : null;
+            return (
+              <li key={e.key} className="py-1.5 text-sm" data-testid="ceo-report-operator-entry">
+                <p className="text-fg">
+                  {e.outcome === 'left_for_owner' && (
+                    <Badge className="mr-1" tone="amber">
+                      Left for you
+                    </Badge>
+                  )}
+                  Saw: {e.saw}. Did: {e.did}
+                  {e.link && (
+                    <>
+                      {' '}
+                      {href ? (
+                        <Link to={href} className="font-medium underline">
+                          {e.link.label}
+                        </Link>
+                      ) : (
+                        <span className="font-medium">{e.link.label}</span>
+                      )}
+                    </>
+                  )}
+                </p>
+                {e.why && <p className="text-xs text-muted">Why: {e.why}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

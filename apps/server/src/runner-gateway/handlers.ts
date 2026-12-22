@@ -6,6 +6,7 @@ import {
   DEVOPS_STATE_CAPABILITY,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
+  INVOLVEMENT_CHOICE_FEATURE,
   isDelegateServerRpc,
   LOCAL_VAULT_CAPABILITY,
   localStepText,
@@ -16,6 +17,7 @@ import {
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
   RELAY_FEATURE,
+  RELAY_FORGE_HINT_FEATURE,
   ReleaseRefCleanupResultSchema,
   RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
@@ -31,6 +33,7 @@ import { securitySetting } from '../auth/security-settings.ts';
 import { applyBootstrapStepResult } from '../bootstrap/engine.ts';
 import { applyCapabilitiesReport } from '../capabilities/registry.ts';
 import { ceoRpc } from '../ceo/gateway.ts';
+import { applyComputerInvolvementChoice } from '../ceo/involvement-setup.ts';
 import { announceRestart } from '../ceo/restart.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import type { ChatTerminal } from '../chat/relay.ts';
@@ -202,6 +205,7 @@ import {
   applyReleasePrepareResult,
   applyReleaseSignResult,
 } from '../release/signing.ts';
+import { onForgeHint } from '../review/forge-hints.ts';
 import { delegateRpc } from '../sessions/delegate.ts';
 import { playbookRunRpc } from '../sessions/playbooks.ts';
 import type { SessionTerminal } from '../sessions/turns.ts';
@@ -598,6 +602,11 @@ export class RunnerHandlers {
       case 'relay.response':
         this.ctx.services.webhookRelay.onResponse(conn, msg);
         return;
+      case 'relay.forge_hint':
+        await onForgeHint(this.ctx, conn, msg).catch((err) =>
+          this.ctx.log.warn({ err, integrationId: msg.integrationId }, 'forge hint failed'),
+        );
+        return;
       case 'token.rotate':
         this.send(conn, 'token.rotated', { token: await issueRotatedToken(this.ctx, conn.workstationId) });
         return;
@@ -629,6 +638,12 @@ export class RunnerHandlers {
         // GWP-462: the installer's non-Claude choice turns the workstation's "run every agent on" switch on, once
         await applyLocalModelOverride(this.ctx, conn.workstationId, msg);
         return;
+      case 'involvement.choice': {
+        // The Owner's first answer given at this computer: applied once, only for the Owner's own computer
+        const r = await applyComputerInvolvementChoice(this.ctx, conn.workstationId, msg);
+        this.send(conn, 'involvement.choice.result', { choiceId: msg.choiceId, ...r });
+        return this.ack(conn, msg);
+      }
       case 'safety.state':
         // A6: the twelve safety settings of this computer, kept for Settings > Computers (display only)
         {
@@ -1466,6 +1481,7 @@ export class RunnerHandlers {
         CHAT_ACTIVITY_FEATURE,
         DEVOPS_PARK_FEATURE,
         SAFETY_STATE_FEATURE,
+        INVOLVEMENT_CHOICE_FEATURE,
         MAINTENANCE_FEATURE,
         RUN_USAGE_FEATURE,
         RUN_STATUS_ACK_FEATURE,
@@ -1473,6 +1489,7 @@ export class RunnerHandlers {
         CAPABILITY_REGISTRY_FEATURE,
         PACKS_CAPABILITY,
         RELAY_FEATURE,
+        RELAY_FORGE_HINT_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
         TOOL_POLICY_FEATURE,
       ],

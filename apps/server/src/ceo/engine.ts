@@ -26,6 +26,7 @@ import { withActingAgent } from '../eventstore/acting.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { ceoBy } from './actions.ts';
 import { ceoDecisionItemEvents, REVIEWED_CLASSES } from './decisions.ts';
+import { designHoldsKeptForAda } from './design-hold.ts';
 import { ACTIONS } from './registry.ts';
 import type { CeoState } from './state.ts';
 import type { ActionDef, ActionEnv, Executed, Prepared } from './types.ts';
@@ -84,6 +85,10 @@ export interface CallOrigin {
   /** An order turn: the Owner-authorized standing order it enforces, its pinned wording and what it covers. */
   order?: { entryId: string; versionHash: string; covers: string[] } | undefined;
   untrusted: boolean;
+  /** A wake batch holding a message from an organization API key (`ceo_wakes.reason = 'operator_message'`). */
+  fromKey?: boolean | undefined;
+  /** That batch only holds `intent: chat` messages: Ada answers and changes nothing. */
+  keyChatOnly?: boolean | undefined;
   /** An owner-pressed Accept: the policy was the owner's own decision. */
   acceptedFrom?: string | undefined;
 }
@@ -546,7 +551,9 @@ export async function runAction(
       },
       confidence: rpc.confidence,
       // An order the wake's scope pre-filter already bounds is not "triggered by outside text".
-      untrustedOrigin: origin.untrusted && !prepared.trustedByScope,
+      // A message from an API key never counts as bounded: it stays outside text whatever an order says.
+      untrustedOrigin: origin.untrusted && !(prepared.trustedByScope && !origin.fromKey),
+      keyOrigin: origin.fromKey === true,
       reservedKey: prepared.reservedKey ?? null,
       evidenceMissing: !!prepared.needsEvidence && evidence === 0,
       deskMode: mode,
@@ -602,6 +609,17 @@ export async function runAction(
         mode: 'refused',
         actionId: env.actionId,
         message: `Refused: ${verdict.reason}.`,
+      };
+    }
+
+    // A design approval at hands-off is Ada's decision: it never becomes a recommendation on the owner's Desk.
+    if (verdict.verdict === 'recommend' && prepared.noRecommendation) {
+      await ctx.store.append([auditEvent(env, origin, eff, call, prepared, 'refused', verdict, key)]);
+      return {
+        status: 'refused',
+        mode: 'refused',
+        actionId: env.actionId,
+        message: `Refused: ${prepared.noRecommendation}.`,
       };
     }
 
@@ -713,6 +731,12 @@ export async function recommendOnItem(
   ]);
   if (!item) return { status: 'refused', message: 'that desk item does not exist' };
   if (item.status !== 'open') return { status: 'refused', message: `this item is already ${item.status}` };
+  // A recommendation passes a held item to the owner: a design approval held for Ada at hands-off is hers to decide.
+  if ((await designHoldsKeptForAda(ctx.pool, [item.id as string])).size > 0)
+    return {
+      status: 'refused',
+      message: 'at hands-off you decide designs: approve or send back with approve-step',
+    };
   const choiceIds = (RECOMMENDABLE_CHOICES[item.subkind ?? ''] ?? []).map((c) => c.id as string);
   if (
     rpc.option &&

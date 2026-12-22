@@ -47,6 +47,7 @@ import {
   DEPLOY_OWN_SCRIPT_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
+  DESIGN_REVIEW_CAPABILITY,
   DEVOPS_PARK_FEATURE,
   DEVOPS_RECHECK_AFTER_MS,
   DEVOPS_RECHECK_EVERY_MS,
@@ -63,6 +64,7 @@ import {
   EnvEnsurePayloadSchema,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
+  INVOLVEMENT_CHOICE_FEATURE,
   type InstallableRuntime,
   type IntegrationKindId,
   type IpcRpcResponse,
@@ -91,11 +93,13 @@ import {
   type PostAsPlan,
   PostAsPlanSchema,
   PR_LIST_CAPABILITY,
+  PR_LIST_CAPABILITY_2,
   PR_NOTICE_CAPABILITY,
   PR_REVIEW_CAPABILITY,
   PR_REVIEW_FOLLOWUP_CAPABILITY,
   PR_REVIEW_INTENT_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
+  PR_REVIEW_RANGE_CAPABILITY,
   PR_REVIEW_SETTINGS_CAPABILITY,
   PREFLIGHT_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
@@ -108,6 +112,7 @@ import {
   READONLY_DESIGN_CAPABILITY,
   RECIPE_FILES_CAPABILITY,
   RELAY_FEATURE,
+  RELAY_FORGE_HINT_FEATURE,
   RELEASE_DOCS_PREP_ASSISTANT_PACK_CAPABILITY,
   RELEASE_DOCS_PREP_CAPABILITY,
   RELEASE_DOCS_PREP_CHANGELOG_CAPABILITY,
@@ -225,6 +230,8 @@ import {
   toolchainWriteDir,
   withNoToolchainWriter,
 } from './box/tool-box.ts';
+import { BrowserService } from './browser/service.ts';
+import { browserBoxTools, browserToolStatus, resolveRunnerBrowser } from './browser/status.ts';
 import { PackCredentialStore } from './capabilities/pack-credentials.ts';
 import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
@@ -422,6 +429,7 @@ import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
+import { githubWebhookHandler, readGithubWebhookSecret } from './relay/github.ts';
 import { noopIntake, whatsAppHandler } from './relay/whatsapp/handler.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
 import { RepoAccessUpdater } from './repo/access.ts';
@@ -457,6 +465,7 @@ import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
+import { readInvolvementChoice, recordInvolvementResult } from './setup/involvement-choice.ts';
 import { readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
@@ -777,6 +786,8 @@ export class Runner {
   readonly integrations: IntegrationService;
   readonly storage: StorageService;
   private readonly pdf: PdfRenderer;
+  /** The runner's browser tool (`aom browser`) for browser roles' card shifts. */
+  private readonly browser: BrowserService;
   private pdfRepairRun?: { abort: AbortController; done: Promise<void> };
   readonly claudeStore: ClaudeCredentialStore;
   /** Tools agents may use: detected, configured and registered by the DevOps engineer (`aom toolchain`). */
@@ -1041,6 +1052,17 @@ export class Runner {
     const sinkDir = opts.config.relay.sinkDir ?? join(this.paths.relay, 'inbox');
     const relaySink = new FileRelaySink(sinkDir);
     this.relay.register('generic', genericHandler(relaySink));
+    const githubSecrets = join(this.paths.secrets, 'relay-github.json');
+    this.relay.register(
+      'github_webhook',
+      githubWebhookHandler({
+        secretFor: (id) => readGithubWebhookSecret(githubSecrets, id),
+        send: (hint) => {
+          // an older server does not take the hint: its 5-minute poll still picks the pull request up
+          if (this.serverFeatures.has(RELAY_FORGE_HINT_FEATURE)) this.client.send('relay.forge_hint', hint);
+        },
+      }),
+    );
     this.outbox = new Outbox(this.paths.outbox);
     this.serverHttp = new ServerHttp({
       base: () => opts.config.serverUrl,
@@ -1201,6 +1223,21 @@ export class Runner {
             ? null
             : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
       });
+    const browserBox = browserBoxTools();
+    this.browser = new BrowserService({
+      status: () =>
+        browserToolStatus(
+          resolveRunnerBrowser({
+            toolchainsRoot: tcRoot,
+            untrusted: () =>
+              this.sharedBrowsersUsable(tcRoot)
+                ? null
+                : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
+          }),
+          browserBox,
+        ),
+      log: this.log,
+    });
     this.storage = new StorageService({
       secretsDir: this.paths.secrets,
       spoolDir: join(this.paths.root, 'tmp', 'storage'),
@@ -1399,6 +1436,7 @@ export class Runner {
         this.noteAskedCommands(msg, data, mode);
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      browser: this.browser,
       onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
@@ -1817,6 +1855,7 @@ export class Runner {
       if (!this.office) this.reportDevopsState();
       this.sentSafetyState = undefined;
       this.reportSafetyState();
+      this.sendInvolvementChoice();
       this.reportMaintenanceLog();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
@@ -2425,6 +2464,7 @@ export class Runner {
     // Every minute: the sign-in state of the plugin MCP servers, and (while the Claude login is expired) the login probe.
     const m = setInterval(() => {
       this.reportMcpServers(false);
+      this.sendInvolvementChoice();
       // office work only: no Claude Code, Codex or Gemini CLI here, so no login or usage to probe
       if (this.office) return;
       void this.probeAccountLogins();
@@ -2546,6 +2586,7 @@ export class Runner {
         this.pdfRepairRun.done,
         new Promise((r) => setTimeout(r, this.opts.exitGraceMs ?? 10_000).unref()),
       ]);
+    await this.browser.closeAll().catch(() => undefined);
     await this.pdf.close();
     await this.ipc.stop();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
@@ -3280,13 +3321,16 @@ export class Runner {
         HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
+        DESIGN_REVIEW_CAPABILITY,
         RELEASE_FACTS_CAPABILITY,
         PR_LIST_CAPABILITY,
+        PR_LIST_CAPABILITY_2,
         COMMIT_STATUS_CAPABILITY,
         PR_REVIEW_CAPABILITY,
         PROJECT_PLAN_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
         PR_REVIEW_FOLLOWUP_CAPABILITY,
+        PR_REVIEW_RANGE_CAPABILITY,
         PR_REVIEW_INTENT_CAPABILITY,
         PR_REVIEW_SETTINGS_CAPABILITY,
         PR_NOTICE_CAPABILITY,
@@ -4234,6 +4278,10 @@ export class Runner {
       return;
     }
     switch (msg.type) {
+      case 'involvement.choice.result':
+        // applied or not, the question is closed: the stored offer follows the server and the record goes
+        recordInvolvementResult(this.paths.root, msg);
+        break;
       case 'shift.start': {
         if (this.refusedReason) break;
         // office work only, defence in depth (the server never sends these): no code, DevOps or non-model-only shift runs here
@@ -5850,6 +5898,25 @@ export class Runner {
       policyFile,
       platform: process.platform,
     };
+  }
+
+  /**
+   * The Owner's first involvement answer given at this computer: sent to a server that announced it, and kept until the
+   * server answers (sent again on the next welcome or minute). Nothing is sent without a record this runner sealed.
+   */
+  sendInvolvementChoice(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(INVOLVEMENT_CHOICE_FEATURE)) return;
+    const rec = readInvolvementChoice(this.paths.root, this.opts.policyDir ?? policyDir());
+    if (!rec) return;
+    this.client.send('involvement.choice', {
+      choiceId: rec.choiceId,
+      orgId: rec.orgId,
+      level: rec.level,
+      ...(rec.kinds ? { kinds: rec.kinds } : {}),
+      ...(rec.goWithRecommendations === undefined
+        ? {}
+        : { goWithRecommendations: rec.goWithRecommendations }),
+    });
   }
 
   private reportSafetyState(): void {

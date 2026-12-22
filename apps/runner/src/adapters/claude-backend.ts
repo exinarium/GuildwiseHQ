@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type BackendId, normalizeGatewayBaseUrl, splitBackendModel, type Usage } from '@aom/shared';
+import {
+  type BackendId,
+  backendRoleRefusal,
+  normalizeGatewayBaseUrl,
+  splitBackendModel,
+  type Usage,
+} from '@aom/shared';
 import type { BackendConfig } from '../direct/store.ts';
 
 /**
@@ -29,9 +35,8 @@ export function backendRoleProblem(agent: {
   const o = agent.workstationOverride;
   const b = agent.model ? backendOfModel(agent.model) : null;
   if (o && b && o.backend === b.backend && o.model === b.model) return null;
-  if (agent.isDevops || agent.roleKey === 'devops' || agent.roleKey === 'ceo')
-    return `the ${agent.roleKey} role works with the owner's own Claude login and full workstation access, which a backend credential cannot give: use a Claude model`;
-  return null;
+  // one text with the server and the web (shared `backendRoleRefusal`): it names the guarantee, and the tester passes
+  return backendRoleRefusal(agent)?.message ?? null;
 }
 
 const FIELD = (c: BackendConfig, k: string): string => (c.fields[k] ?? '').trim();

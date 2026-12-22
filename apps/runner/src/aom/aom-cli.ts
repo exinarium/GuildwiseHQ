@@ -7,6 +7,9 @@ import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   type BaTaskShift,
+  cleanReasons,
+  type DesignApprovalReviewData,
+  DesignApprovalReviewSchema,
   type DesignAssumption,
   DesignAssumptionSchema,
   type DesignSizeData,
@@ -166,6 +169,13 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
       const key = eq === -1 ? a.slice(2) : a.slice(2, eq);
       let value: string;
       if (eq !== -1) value = a.slice(eq + 1);
+      // `aom browser snapshot --text` (a switch) and `aom browser wait --text "<t>"` (a value).
+      else if (
+        verb === 'browser' &&
+        BROWSER_SWITCHES.has(key) &&
+        (key !== 'text' || argv[1 + i] === undefined || argv[1 + i]?.startsWith('--'))
+      )
+        value = 'true';
       // `aom question --wait [10m]`: the duration is optional.
       else if ((verb === 'question' || verb === 'ceo') && key === 'wait') {
         const next = argv[i + 1];
@@ -567,6 +577,32 @@ function checklistData(ctx: AomContext, p: Parsed): Record<string, unknown> {
         .join('; ')}`,
     );
   return { checklist: parsed.data };
+}
+
+/**
+ * `--checklist-file <json>` of `aom design-review`: one entry per acceptance criterion with its verdict
+ * (`[{ "criterion": "...", "verdict": "addressed|missing|unclear", "note": "..." }]`). Empty when absent.
+ */
+function designCriteria(ctx: AomContext, p: Parsed): DesignApprovalReviewData['criteria'] {
+  const file = one(p, 'checklist-file');
+  if (file === undefined) return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(ctx.readFile(file));
+  } catch (e) {
+    throw new UsageError(
+      `cannot read --checklist-file ${file} as JSON (${(e as NodeJS.ErrnoException).code ?? 'invalid JSON'}): [{"criterion":"...","verdict":"addressed|missing|unclear","note":"..."}]`,
+    );
+  }
+  const parsed = DesignApprovalReviewSchema.shape.criteria.safeParse(json);
+  if (!parsed.success)
+    throw new UsageError(
+      `--checklist-file is not a criteria list: ${parsed.error.issues
+        .slice(0, 3)
+        .map((i) => `${i.path.join('.') || 'criteria'}: ${i.message}`)
+        .join('; ')}`,
+    );
+  return parsed.data;
 }
 
 /** `--risk low|medium|high --risk-file <md> [--qa-focus "<text>"]` of `aom review`: nothing when `--risk` is absent. */
@@ -1077,6 +1113,74 @@ async function investigationReport(
 /** Flags `aom ceo act` reads itself; every other flag is a parameter of the action (`--keep-card` -> `keepCard`). */
 const CEO_CONTROL_FLAGS = new Set(['reason', 'confidence', 'evidence', 'dry-run', 'key', 'json']);
 const camel = (k: string): string => k.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+
+const BROWSER_SWITCHES = new Set(['text', 'full-page', 'no-attach', 'all']);
+const BROWSER_USAGE =
+  'usage: aom browser open <url> | snapshot [--text] | click <selector> | fill <selector> <value> | type <selector> <text> | press <key> | wait <selector> | wait --text "<text>" [--timeout <s>] | screenshot [--name <name>] [--full-page] [--no-attach] | console [--all] | status | close';
+
+/** `aom browser <op> ...`: the runner's browser tool (docs/RUNNER.md "Runner browser tool"); the runner answers it. */
+async function browserVerb(ctx: AomContext, p: Parsed): Promise<number> {
+  const [op, a, ...rest] = p.positionals;
+  const timeout = one(p, 'timeout');
+  const params: Record<string, unknown> = { op };
+  if (timeout !== undefined) {
+    const n = Number(timeout);
+    if (!Number.isFinite(n) || n <= 0) throw new UsageError(BROWSER_USAGE);
+    params.timeout = Math.min(n, 60);
+  }
+  switch (op) {
+    case 'open':
+      if (!a) throw new UsageError(BROWSER_USAGE);
+      params.url = a;
+      break;
+    case 'snapshot':
+      if (has(p, 'text')) params.asText = true;
+      break;
+    case 'click':
+      if (!a) throw new UsageError(BROWSER_USAGE);
+      params.selector = a;
+      break;
+    case 'fill':
+      if (!a || rest.length === 0) throw new UsageError(BROWSER_USAGE);
+      params.selector = a;
+      params.value = rest.join(' ');
+      break;
+    case 'type':
+      if (!a || rest.length === 0) throw new UsageError(BROWSER_USAGE);
+      params.selector = a;
+      params.text = rest.join(' ');
+      break;
+    case 'press':
+      if (!a) throw new UsageError(BROWSER_USAGE);
+      params.key = a;
+      break;
+    case 'wait': {
+      const t = one(p, 'text');
+      if (t !== undefined && t !== 'true') params.text = t;
+      else if (a) params.selector = a;
+      else throw new UsageError(BROWSER_USAGE);
+      break;
+    }
+    case 'screenshot': {
+      const name = one(p, 'name');
+      if (name) params.name = name;
+      if (has(p, 'full-page')) params.fullPage = true;
+      if (has(p, 'no-attach')) params.attach = false;
+      break;
+    }
+    case 'console':
+      if (has(p, 'all')) params.all = true;
+      break;
+    case 'status':
+    case 'close':
+      break;
+    default:
+      throw new UsageError(BROWSER_USAGE);
+  }
+  const r = await rpc(ctx, 'browser', params);
+  ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r, null, 2)}\n`);
+  return 0;
+}
 
 const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostics) | snapshot [--section <name>] | show card|agent|project|shift|desk-item|workstation <ref> | search desk|cards|memory "<q>" | route "<request>" | route --drafts | costs [--days n]
        aom ceo act <action> [--<param> <value>]... --reason "<why>" --confidence 0.0-1.0 [--evidence ledger:<id>|memory:<id>|signal:<id>|hr:<id>]... [--dry-run] [--key <k>]
@@ -2133,6 +2237,26 @@ const VERBS: Record<string, Verb> = {
     }
     throw new UsageError('usage: aom review approve|changes ...');
   },
+  /** Architect, design review stage: approve another architect's design, or send it back with at least one reason. */
+  'design-review': async (ctx, p) => {
+    const sub = p.positionals[0];
+    const usage =
+      'usage: aom design-review approve --note "<why it meets the card>" [--checklist-file <criteria.json>] | aom design-review send-back --reason "<gap>" [--reason "<gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]';
+    const note = textFlag(ctx, p, 'note', false)?.trim();
+    const criteria = designCriteria(ctx, p);
+    if (sub === 'approve') {
+      if (!note) throw new UsageError(usage);
+      return report(ctx, outcome('approve', note, { criteria, note }));
+    }
+    if (sub === 'send-back') {
+      const reasons = cleanReasons(many(p, 'reason'));
+      if (reasons.length === 0)
+        throw new UsageError('a send-back needs at least one reason: --reason "<what is missing or wrong>"');
+      const text = note ?? reasons.join('; ');
+      return report(ctx, outcome('send_back', text, { reasons, criteria, ...(note ? { note } : {}) }));
+    }
+    throw new UsageError(usage);
+  },
   test: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'pass') {
@@ -3010,6 +3134,7 @@ const VERBS: Record<string, Verb> = {
     return 0;
   },
   ceo: ceoVerb,
+  browser: browserVerb,
   backlog: backlogVerb,
   /**
    * `aom skill show <key> [--file <path>]` and `aom skill list [--kind skill|persona|playbook]`: the Capability Registry,
@@ -3318,6 +3443,7 @@ export const USAGE = `usage: aom <verb> [options]
   digest --file <json> [--note "<text>"] | --none   curator: post the digest (empty when nothing qualifies)
   review approve --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--qa-focus "<what a person should test>"] --note "<text>"
   review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--criteria-missed "<c>"]... --note "<text>"
+  design-review approve --note "<why>" [--checklist-file <criteria.json>] | design-review send-back --reason "<gap>" [--reason "<gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]   architect: review another architect's design (change nothing)
   test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]   tester: report one suite run (a pass after a failure counts as flaky)
   env info | logs <service> | restart | suites [propose ...]   tester: the running environment (use \`aom-env --timeout <min> -- <cmd>\` to reach it) and the project's suites
   e2e-change --path <spec> [--path <spec>]... --change "<what to change>"   planner/architect/reviewers: record a change to an existing E2E spec; the tester makes it in the Test stage
@@ -3374,6 +3500,7 @@ export const USAGE = `usage: aom <verb> [options]
   toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)
   fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file>] [--checksums-sig <URL>] | --mirror <URL>) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]   builder and DevOps: the runner downloads an upstream file outside your sandbox, checks it against the project's pinned keys or the publisher's checksums and prints its verified SHA-256. Exit 0 verified, 3 check failed, 4 download failed, 5 refused (an unknown key: raise a Desk question naming its fingerprint). Never ask the owner for a hash. --mirror: for upstreams with no signature or checksum file, the same file from a second listed host; prints the SHA-256 only when both agree. It proves the two hosts agree (not who published it) and never pins: a person approves the pin in the card thread
   backlog suggest --title "<title>" [--description "<what and why>"] [--priority critical|high|normal|low] [--tag <t>]... [--project KEY]   a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides
+  browser open <url> | snapshot [--text] | click <selector> | fill <selector> <value> | type <selector> <text> | press <key> | wait <selector> | wait --text "<text>" | screenshot [--name <n>] | console | status | close   Roles that run browsers: the runner's browser (see your instructions)
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)
   deploy probe --local | --ssh-hosts | --target <name> [--dir D] [--compose-file F] [--url U]   DevOps, in a scan: fixed read-only look at Docker here or a server (names and shapes only)
