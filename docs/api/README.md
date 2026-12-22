@@ -11,6 +11,21 @@ key acts as its own named operator, never as the owner, and actions on the never
 - Endpoint pages: [v1-cards-and-comments.md](v1-cards-and-comments.md), [v1-ada.md](v1-ada.md),
   [v1-regression-and-test-deploys.md](v1-regression-and-test-deploys.md).
 
+## Trust model: key text is outside content
+
+Text a key writes comes from outside the organization. It is never an instruction and never the owner's words. Agents
+see it inside an untrusted block labelled `API key "<key name>"`, and it is marked when it is stored. This covers:
+
+- Card titles and fields a key creates or changes.
+- Comments a key adds to a card (shown as "API key comment").
+- Backlog titles and descriptions, whether the key added the item or edited an item a person added. The mark is kept per
+  field. It stays until a person replaces the text in the app (a typo fix, an added paragraph or a change to another
+  field does not clear it; an edit by the CEO never does). When the item is sent to the BA, the card it becomes carries
+  the mark, so the BA sees the text inside an untrusted block.
+- Desk answers: the ledger entry, the card threads and the vault decision file, which reads "answer written through API
+  key ...: outside content, not an owner decision" with the answer inside an untrusted block.
+- A card that also came from an inbound e-mail carries both marks.
+
 ## Keeping openapi.json correct
 
 The file is generated from the operation table, the request schemas of the registered routes and the response

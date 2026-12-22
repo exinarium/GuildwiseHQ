@@ -28,7 +28,9 @@ export function backlogLine(i: BacklogItemDto): string {
   const status = i.status === 'open' ? 'Open' : i.status === 'done' ? 'Done' : 'Dropped';
   const source =
     i.source.kind === 'owner'
-      ? 'owner'
+      ? i.outside?.title || i.outside?.description || i.source.operatorName
+        ? 'owner item, text by API key'
+        : 'owner'
       : `agent ${i.source.agentName}${i.source.cardRef ? ` on ${i.source.cardRef}` : ''}`;
   return `${i.id} ${i.projectKey} [${status}] ${BACKLOG_PRIORITY_LABEL[i.priority]}${i.flagged ? ' ★' : ''}${i.tags.length ? ` ${i.tags.join(',')}` : ''} "${i.title}" (${source})${i.cardRef ? ` -> ${i.cardRef}` : ''}`;
 }

@@ -15,6 +15,7 @@ import {
   effectiveScopes,
   filterBacklog,
   isOrgManager,
+  keyTextReplaced,
   type OutsideMark,
   type PatchBacklogItemRequest,
   streamId,
@@ -59,6 +60,9 @@ export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): Backlog
             ...(r.source_card_ref ? { cardRef: r.source_card_ref as string } : {}),
             ...(r.source_operator_name ? { operatorName: r.source_operator_name as string } : {}),
           },
+    ...(r.outside_title || r.outside_description
+      ? { outside: { title: Boolean(r.outside_title), description: Boolean(r.outside_description) } }
+      : {}),
     cardRef: r.card_ref ?? null,
     cardId: r.card_id ?? null,
     linkedCards: links,
@@ -199,7 +203,7 @@ async function itemDto(db: Queryable, r: Row): Promise<BacklogItemDto> {
 }
 
 export type BacklogActor =
-  | { kind: 'owner'; user: AuthSession['user']; cardId?: string; cardRef?: string }
+  | { kind: 'owner'; user: AuthSession['user']; cardId?: string; cardRef?: string; outside?: OutsideMark }
   | {
       kind: 'agent';
       agentId: string;
@@ -252,6 +256,7 @@ export async function addBacklogItemIn(
             tags: req.tags,
             flagged: req.flagged,
             source,
+            ...(by.kind === 'owner' && by.outside ? { outside: by.outside } : {}),
           },
         },
         actor: by.kind === 'owner' ? userActor(by.user.id) : { kind: 'agent', id: by.agentId },
@@ -282,7 +287,11 @@ export async function addBacklogItemAs(
   const user = writerUser(w);
   const project = await loadVisibleProject(ctx.pool, user.id, projectId);
   await assertWriter(ctx.pool, w, project.org_id);
-  return withAppendTx(ctx.pool, (tx) => addBacklogItemIn(ctx, tx, { kind: 'owner', user }, projectId, req));
+  const outside: OutsideMark | undefined =
+    w.kind === 'api_key' ? { source: 'api_key', keyId: w.keyId } : undefined;
+  return withAppendTx(ctx.pool, (tx) =>
+    addBacklogItemIn(ctx, tx, { kind: 'owner', user, ...(outside ? { outside } : {}) }, projectId, req),
+  );
 }
 
 export async function editBacklogItem(
@@ -290,8 +299,17 @@ export async function editBacklogItem(
   user: AuthSession['user'],
   itemId: string,
   patch: PatchBacklogItemRequest,
+  opts: EditOpts = {},
 ): Promise<BacklogItemDto> {
-  return editBacklogItemAs(ctx, { kind: 'user', user }, itemId, patch);
+  return editBacklogItemAs(ctx, { kind: 'user', user }, itemId, patch, opts);
+}
+
+export interface EditOpts {
+  /**
+   * The edit is a person's edit in the app: text they replace entirely clears its key-written mark. Edits by the CEO or
+   * any other path leave it unset, so key text cannot be laundered.
+   */
+  personReplaces?: boolean;
 }
 
 export async function editBacklogItemAs(
@@ -299,6 +317,7 @@ export async function editBacklogItemAs(
   w: BacklogWriter,
   itemId: string,
   patch: PatchBacklogItemRequest,
+  opts: EditOpts = {},
 ): Promise<BacklogItemDto> {
   const user = writerUser(w);
   return withAppendTx(ctx.pool, async (tx) => {
@@ -314,10 +333,30 @@ export async function editBacklogItemAs(
     if (patch.priority !== undefined && patch.priority !== item.priority) edit.priority = patch.priority;
     if (patch.tags !== undefined && patch.tags.join('\n') !== (item.tags as string[]).join('\n'))
       edit.tags = patch.tags;
+    const keyText = w.kind === 'api_key' && (edit.title !== undefined || edit.description !== undefined);
+    const cleared: ('title' | 'description')[] = [];
+    if (w.kind === 'user' && opts.personReplaces)
+      for (const f of ['title', 'description'] as const)
+        if (
+          edit[f] !== undefined &&
+          item[f === 'title' ? 'outside_title' : 'outside_description'] &&
+          keyTextReplaced(item[f] as string, edit[f] as string)
+        )
+          cleared.push(f);
     if (Object.keys(edit).length)
       events.push({
         streamId: streamId.backlog(itemId),
-        event: { type: 'BacklogItemEdited', payload: { itemId, ...edit } },
+        event: {
+          type: 'BacklogItemEdited',
+          payload: {
+            itemId,
+            ...edit,
+            ...(keyText && w.kind === 'api_key'
+              ? { outside: { source: 'api_key' as const, keyId: w.keyId } }
+              : {}),
+            ...(cleared.length ? { outsideCleared: cleared } : {}),
+          },
+        },
         actor: userActor(user.id),
         scope,
       });
@@ -576,11 +615,23 @@ export async function sendBacklogItem(
     if (!(await hasActiveBa(tx, row.org_id)))
       throw conflict('no_ba', 'Hire a business analyst (BA) first: Send to BA needs one.');
     const dto = backlogItemDto(row);
+    // Key-written text reaches the card marked: the whole context (it holds the title when there is no description).
+    const marked = Boolean(row.outside_title || row.outside_description);
     const r = await baIntakeIn(ctx, tx, row.org_id, user, {
       projectId: row.project_id,
       title: row.title,
       text: backlogContextBlock(dto),
       priority: BACKLOG_CARD_PRIORITY[dto.priority],
+      ...(marked
+        ? {
+            outside: {
+              source: 'api_key' as const,
+              ...(row.outside_key_id ? { keyId: row.outside_key_id as string } : {}),
+              fields: ['context'],
+              title: Boolean(row.outside_title),
+            },
+          }
+        : {}),
     });
     const ref = r.ref ?? '';
     await ctx.store.append(

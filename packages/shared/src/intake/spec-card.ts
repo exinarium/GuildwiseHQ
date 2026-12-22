@@ -117,6 +117,13 @@ export const SpecCardTaskSchema = z.object({
   title: z.string(),
   cardType: z.string(),
   projectKey: z.string(),
+  /**
+   * Text from outside the organisation (an API key, an e-mail, a webhook): the label of its untrusted block, the
+   * fields it wrote and whether the title is outside text. Absent from an older server (the title then stays plain).
+   */
+  outside: z
+    .object({ label: z.string().max(120), fields: z.array(z.string()), title: z.boolean() })
+    .optional(),
   /** The text fields the card has now (a list field is shown one item per line). */
   fields: z.record(z.string(), z.string()),
   /** The field keys the BA must write (the server checks the card is specified once they are filled). */
@@ -322,13 +329,25 @@ function renderScopingJob(task: SpecCardTask): string {
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[cut]` : s);
 
 export function renderSpecCardPrompt(task: SpecCardTask): string {
-  const out: string[] = [`# Specify ${task.ref}: ${task.title}`];
+  const outside = task.outside;
+  const out: string[] = [
+    outside?.title
+      ? `# Specify ${task.ref}\n\n${renderUntrusted(`${outside.label} subject`, task.title)}`
+      : `# Specify ${task.ref}: ${task.title}`,
+  ];
   out.push(`Type: ${task.cardType}. Project: ${task.projectKey}.`);
   out.push('## What the card says now');
   const have = Object.entries(task.fields).filter(([, v]) => v.trim());
   out.push(
     have.length
-      ? have.map(([k, v]) => renderUntrusted(`Card ${task.ref}, field ${k}`, clip(v, 6000))).join('\n\n')
+      ? have
+          .map(([k, v]) =>
+            renderUntrusted(
+              outside?.fields.includes(k) ? `${outside.label}: field ${k}` : `Card ${task.ref}, field ${k}`,
+              clip(v, 6000),
+            ),
+          )
+          .join('\n\n')
       : 'No text fields are filled.',
   );
   if (task.needsSplit) {

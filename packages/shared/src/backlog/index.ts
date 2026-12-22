@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { renderUntrusted } from '../prompt/untrusted.ts';
 
 /**
  * Project backlog: wanted work kept outside development until the owner sends it to the BA. The filter, the sort and
@@ -101,6 +100,8 @@ export const BacklogItemDto = z.object({
   /** Why it was dropped, and by whom (absent on old items). */
   dropReason: z.string().nullable().optional(),
   droppedBy: z.enum(['owner', 'ceo', 'card']).nullable().optional(),
+  /** Which text a public API key wrote (per field). Absent on old items and in the public API. */
+  outside: z.object({ title: z.boolean(), description: z.boolean() }).optional(),
   /** The latest triage verdict of an open item. */
   triage: z
     .object({
@@ -228,29 +229,58 @@ export function filterBacklog(items: readonly BacklogItemDto[], f: BacklogFilter
   return items.filter((i) => matchesBacklog(i, f)).sort(compareBacklog(f.sort));
 }
 
-/** The text appended to the card's context when the item is sent: description, priority, tags and origin. */
+/** Lower case, punctuation dropped, whitespace collapsed, split into words. */
+function wordsOf(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/**
+ * Whether a person's new text replaces the key-written old text of a backlog field (the mark may clear then). Old text
+ * of 3 or more words is replaced when no 3-word run of it is in the new text; shorter old text is replaced when the new
+ * text does not contain it. Empty new text counts as replaced. Typo fixes, appended paragraphs and partial rewrites keep
+ * the mark.
+ */
+export function keyTextReplaced(oldText: string, newText: string): boolean {
+  const next = wordsOf(newText);
+  if (next.length === 0) return true;
+  const old = wordsOf(oldText);
+  if (old.length === 0) return true;
+  if (old.length < 3) return !` ${next.join(' ')} `.includes(` ${old.join(' ')} `);
+  const runs = new Set<string>();
+  for (let i = 0; i + 3 <= next.length; i++) runs.add(next.slice(i, i + 3).join(' '));
+  for (let i = 0; i + 3 <= old.length; i++) if (runs.has(old.slice(i, i + 3).join(' '))) return false;
+  return true;
+}
+
+/**
+ * The text appended to the card's context when the item is sent: description, priority, tags and origin. Key-written
+ * text is not fenced here: the card's untrusted mark fences the whole context field on every read path.
+ */
 export function backlogContextBlock(item: {
   title: string;
   description: string;
   priority: BacklogPriority;
   tags: readonly string[];
   source: BacklogSourceDto;
+  outside?: { title: boolean; description: boolean } | undefined;
 }): string {
   const text = item.description.trim() || item.title;
-  // An item an API key added is outside content: it reaches the BA inside an untrusted block, never as the owner's words.
-  const byKey = item.source.kind === 'owner' && Boolean(item.source.operatorName);
-  const body = byKey
-    ? renderUntrusted('Backlog item added through an API key', `${item.title}\n\n${text}`)
-    : text;
+  const byKey =
+    Boolean(item.outside?.title || item.outside?.description) ||
+    (item.source.kind === 'owner' && Boolean(item.source.operatorName));
   const parts = [`From the project backlog. Priority: ${BACKLOG_PRIORITY_LABEL[item.priority]}.`];
   if (item.tags.length) parts.push(`Tags: ${item.tags.join(', ')}.`);
-  if (byKey) parts.push('Added through a public API key, not by the owner.');
+  if (byKey) parts.push('Text written through a public API key, not by the owner.');
   if (item.source.kind === 'agent') {
     parts.push(
       `Suggested by ${item.source.agentName}${item.source.cardRef ? ` while working on ${item.source.cardRef}` : ''}.`,
     );
   }
-  return `${body}\n\n---\n${parts.join(' ')}`;
+  return `${text}\n\n---\n${parts.join(' ')}`;
 }
 
 /**

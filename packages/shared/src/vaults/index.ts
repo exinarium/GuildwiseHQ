@@ -3,6 +3,7 @@ import { ATTACHMENT_KINDS } from '../attachments/index.ts';
 import { VaultEventKind, VaultStorage } from '../events/vault.ts';
 import { looksLikeSecret } from '../hygiene/secrets.ts';
 import { slugify } from '../ids.ts';
+import { renderUntrusted } from '../prompt/untrusted.ts';
 
 /**
  * Announced in `hello.capabilities` by a runner that understands local vaults (`storage: 'local'`, an empty `remoteUrl`) and
@@ -201,6 +202,8 @@ export interface DecisionFileInput {
   ledgerEntryId?: string;
   answeredAt: Date;
   answeredBy?: string;
+  /** The answer was written through a public API key (its label): outside content, not an owner decision. */
+  outsideLabel?: string;
 }
 
 /** `projects/<folder>/decisions/<YYYY-MM-DD>-<slug>.md` (ADR style, docs/ARCHITECTURE.md section 16.4). */
@@ -215,7 +218,9 @@ export function renderDecisionFile(d: DecisionFileInput): string {
   const lines = [
     `# ${title}`,
     '',
-    'Status: accepted',
+    d.outsideLabel
+      ? `Status: answer written through ${d.outsideLabel}: outside content, not an owner decision`
+      : 'Status: accepted',
     '',
     '## Context',
     '',
@@ -225,7 +230,14 @@ export function renderDecisionFile(d: DecisionFileInput): string {
     '',
     '## Decision',
     '',
-    d.answerOptionLabel ? `${d.answerOptionLabel}: ${d.answer.trim()}` : d.answer.trim(),
+    d.outsideLabel
+      ? renderUntrusted(
+          `Desk answer written through ${d.outsideLabel}`,
+          d.answerOptionLabel ? `${d.answerOptionLabel}: ${d.answer.trim()}` : d.answer.trim(),
+        )
+      : d.answerOptionLabel
+        ? `${d.answerOptionLabel}: ${d.answer.trim()}`
+        : d.answer.trim(),
     '',
     '## Consequences',
     '',
