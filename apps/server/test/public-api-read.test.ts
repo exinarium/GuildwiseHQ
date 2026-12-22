@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { PUBLIC_API_OPERATIONS } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { uniqueEmail } from './helpers/app.ts';
@@ -204,8 +205,12 @@ describe('public API reads: thread, handoffs, diff', () => {
     const key2 = await key(a, ['board:read', 'cards:comment'], [a.projectId]);
     for (const body of ['one', 'two', 'x'.repeat(20000)])
       expect(
-        (await a.t.req('POST', `/api/v1/cards/${id}/comments`, { headers: hdr(key2), body: { body } }))
-          .status,
+        (
+          await a.t.req('POST', `/api/v1/cards/${id}/comments`, {
+            headers: { ...hdr(key2), 'idempotency-key': randomUUID() },
+            body: { body },
+          })
+        ).status,
       ).toBe(201);
     await q(`UPDATE thread_messages SET body = repeat('x', 30000) WHERE thread_id=$1 AND body LIKE 'xxx%'`, [
       id,

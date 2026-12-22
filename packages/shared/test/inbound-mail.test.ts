@@ -150,6 +150,20 @@ describe('the shift prompt of a card made from e-mail', () => {
   });
 });
 
+describe('the shift prompt of a card written through an API key', () => {
+  it('labels the untrusted blocks with the label the brief gives', () => {
+    const prompt = renderShiftPrompt(
+      brief(
+        {},
+        { untrusted: { source: 'email', label: 'API key "ci-bot"', fields: ['context'], title: true } },
+      ),
+    );
+    expect(prompt).toContain('API key "ci-bot" subject');
+    expect(prompt).toContain('API key "ci-bot": context');
+    expect(prompt).not.toContain('E-mail subject');
+  });
+});
+
 describe('mail helpers', () => {
   it('reads addresses and message ids', () => {
     expect(parseAddress('Ana Smith <Ana@Acme.COM>')).toBe('ana@acme.com');

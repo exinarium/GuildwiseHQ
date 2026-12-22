@@ -16,13 +16,13 @@ import { z } from 'zod';
 import { cardDiff } from '../../commands/approval.ts';
 import { authenticateOrgKey } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
-import { iso, one, rows } from '../../db/sql.ts';
+import { iso, rows } from '../../db/sql.ts';
 import { HttpError, notFound } from '../../errors.ts';
-import { getBoard, getCardDetail } from '../../queries/cards.ts';
+import { getBoard } from '../../queries/cards.ts';
 import { threadMessages } from '../../queries/threads.ts';
 import { typed } from '../util.ts';
 import { byPosition, filterHash, pageOf, pageSorted, readCursor, uuidAt } from './paging.ts';
-import { cut, toCardSummary } from './project-dto.ts';
+import { cut, toCardSummary, toPublicCard, toPublicCardMessage } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { cardSubject, projectSubject } from './resolve.ts';
 import { parseUnifiedDiff } from './unified-diff.ts';
@@ -130,54 +130,8 @@ export function readCardRoutes(ctx: Ctx) {
       { schema: { params: CardParams } },
       async (req, reply): Promise<PublicCard> => {
         const key = await authenticateOrgKey(ctx, req, reply, opOf('cards.get'));
-        const { card, cardId } = await cardSubject(ctx, key, req.params.card);
-        const detail = await getCardDetail(ctx, key.operatorUserId, cardId);
-        const c = detail.card;
-        const f = c.fields as Record<string, unknown>;
-        const str = (k: string): string | null => (typeof f[k] === 'string' ? (f[k] as string) : null);
-        const untrusted = await one(ctx.pool, 'SELECT fields, title FROM card_untrusted WHERE card_id=$1', [
-          cardId,
-        ]);
-        const prUrl = (card.finalize_result as { prUrl?: unknown } | null)?.prUrl;
-        return {
-          id: c.id,
-          ref: c.ref,
-          title: c.title,
-          status: c.status,
-          stage: c.stage,
-          priority: c.priority,
-          repoId: c.repoId,
-          assignee: c.claimedByAgentId
-            ? { agentId: c.claimedByAgentId, name: c.claimedByAgentName ?? '' }
-            : null,
-          blocked: c.status === 'blocked',
-          updatedAt: c.updatedAt,
-          description: str('context'),
-          requirements: str('requirements'),
-          acceptanceCriteria: Array.isArray(f.acceptanceCriteria) ? (f.acceptanceCriteria as string[]) : [],
-          affectedAreas: str('affectedAreas'),
-          constraints: str('constraints'),
-          testPlan: str('testPlan'),
-          type: c.cardType,
-          riskTier: c.riskTier,
-          completionAction: c.completionAction,
-          groupId: c.lean?.groupId ?? null,
-          dependencies: c.dependencies.map((d) => ({
-            cardId: d.cardId,
-            ref: d.ref,
-            title: d.title,
-            status: d.status,
-          })),
-          blockers: detail.blockers?.map((b) => ({ deskItemId: b.deskItemId, title: b.title })) ?? [],
-          branch: c.branchName,
-          pullRequestUrl: typeof prUrl === 'string' ? prUrl : null,
-          createdBy: c.ownerUserId,
-          createdAt: c.createdAt,
-          outsideContent: {
-            fields: ((untrusted?.fields as string[] | undefined) ?? []).length > 0,
-            title: !!untrusted?.title,
-          },
-        };
+        const { cardId } = await cardSubject(ctx, key, req.params.card);
+        return toPublicCard(ctx, key.operatorUserId, cardId);
       },
     );
 
@@ -204,21 +158,9 @@ export function readCardRoutes(ctx: Ctx) {
             ])
           ).map((r) => r.id as string),
         );
-        const data: PublicCardThreadMessage[] = res.messages.map((m) => {
-          const b = cut(m.body, PUBLIC_BODY_MAX);
-          return {
-            id: m.id,
-            kind: m.kind,
-            authorKind: m.authorKind,
-            authorName: m.authorName ?? null,
-            body: b.text,
-            createdAt: m.createdAt,
-            outside:
-              (m.authorUserId !== null && operators.has(m.authorUserId)) ||
-              (m.data as { untrusted?: unknown } | null)?.untrusted === true,
-            ...(b.cut ? { truncated: true as const, bodyLength: m.body.length } : {}),
-          };
-        });
+        const data: PublicCardThreadMessage[] = res.messages.map((m) =>
+          toPublicCardMessage(m, !!m.authorUserId && operators.has(m.authorUserId)),
+        );
         // `hasMore` is the query's own probe (limit + 1); the cursor is the last message of the page.
         const last = data[data.length - 1];
         return {

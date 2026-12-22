@@ -8,14 +8,12 @@ import {
   type ResolveDeskItemRequest,
 } from '@aom/shared';
 import { type AuthSession, sessionOfUser } from '../auth/sessions.ts';
-import { loadVisibleCard } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { dismissOnlyCloses } from '../queries/desk.ts';
 import { addBacklogItemIn } from './backlog.ts';
-import { cardMessage } from './common.ts';
 import { answerDeskItem, dismissDeskItem, resolveDeskItem } from './desk.ts';
 import { assertKeyProject, type OrgKeyAuth } from './org-keys.ts';
 
@@ -28,23 +26,6 @@ export async function operatorOf(ctx: Ctx, key: OrgKeyAuth): Promise<AuthSession
   const s = await sessionOfUser(ctx, key.operatorUserId);
   if (s.user.kind !== 'operator') throw new HttpError(403, 'forbidden', 'forbidden');
   return s.user;
-}
-
-/** `POST /cards/{card}/comments`: the comment is written by the operator; mentions are not processed. */
-export async function commentAsKey(ctx: Ctx, key: OrgKeyAuth, idOrRef: string, body: string) {
-  const user = await operatorOf(ctx, key);
-  return withAppendTx(ctx.pool, async (tx) => {
-    let card: Awaited<ReturnType<typeof loadVisibleCard>>['card'];
-    try {
-      ({ card } = await loadVisibleCard(tx, user.id, idOrRef));
-    } catch {
-      throw notFound('card not found', 'card_not_found');
-    }
-    assertKeyProject(key, card.project_id as string, 'card_not_found');
-    const msg = cardMessage(card, { kind: 'user', userId: user.id }, 'comment', body);
-    await ctx.store.append([msg], { tx });
-    return { cardId: card.id as string, messageId: (msg.event.payload as { messageId: string }).messageId };
-  });
 }
 
 /** `POST /projects/{projectId}/backlog`: the item is added by the operator. */

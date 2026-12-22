@@ -102,7 +102,11 @@ describe('registering a write', () => {
 
   it('every write row of the operations table declares an action', () => {
     for (const o of Object.values(PUBLIC_API_OPERATIONS))
-      if (o.method !== 'GET') expect(() => assertWriteOperation(o)).not.toThrow();
+      if (o.method !== 'GET')
+        // A row with target codes is registered with its classifier.
+        expect(() =>
+          assertWriteOperation(o, o.never?.targetCodes?.length ? { classify: () => null } : {}),
+        ).not.toThrow();
   });
 });
 
@@ -115,7 +119,6 @@ describe('the /api/v1 write guard', () => {
       'POST /api/v1/blog/posts/:slug/share',
     ]);
     expect({ ...KEY_WRITES_PENDING_PIPELINE }).toEqual({
-      'POST /api/v1/cards/:card/comments': 'API-4b',
       'POST /api/v1/projects/:projectId/backlog': 'API-4c',
       'POST /api/v1/desk/:itemId/answer': 'API-4c',
       'POST /api/v1/desk/:itemId/resolve': 'API-4c',
