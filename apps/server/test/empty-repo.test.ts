@@ -348,7 +348,8 @@ describe('the first-branch check stays in the reporting workstation’s projects
     runner.send('repo.sync_status', { status: syncStatus(repoId) });
     await settleOn(runner);
   };
-  const ensuresOn = (runner: FakeRunner) => runner.of('command').filter((c) => c.command === 'env.ensure').length;
+  const ensuresOn = (runner: FakeRunner) =>
+    runner.of('command').filter((c) => c.command === 'env.ensure').length;
   /** The environment check of `projectId`, run by `session` and answered by `runner`: one open "no commits yet" item. */
   async function emptyCheckOn(session: Session, runner: FakeRunner, projectId: string, repoId: string) {
     const from = runner.received.length;
@@ -363,11 +364,19 @@ describe('the first-branch check stays in the reporting workstation’s projects
     await settleOn(runner);
   }
   const itemOf = async (projectId: string) =>
-    (await q(`SELECT * FROM desk_items WHERE subkind=$1 AND project_id=$2`, [DESK_SUBKIND.repoEmpty, projectId]))[0];
+    (
+      await q(`SELECT * FROM desk_items WHERE subkind=$1 AND project_id=$2`, [
+        DESK_SUBKIND.repoEmpty,
+        projectId,
+      ])
+    )[0];
   const lastSeq = async (projectId: string) =>
     String((await q('SELECT COALESCE(max(seq),0) AS s FROM events WHERE project_id=$1', [projectId]))[0]!.s);
   const commandsOn = async (workstationId: string) =>
-    Number((await q('SELECT count(*)::int AS n FROM runner_commands WHERE workstation_id=$1', [workstationId]))[0]!.n);
+    Number(
+      (await q('SELECT count(*)::int AS n FROM runner_commands WHERE workstation_id=$1', [workstationId]))[0]!
+        .n,
+    );
 
   // organization B: another user, their own organization and project, on the same repository address
   let otherOwner: Session;

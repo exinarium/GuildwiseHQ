@@ -33,7 +33,13 @@ export async function applyRepoSyncStatus(ctx: Ctx, workstationId: string, raw: 
   if (branchOnOrigin(s) && (await hasOpenEmptyRepoItem(ctx.pool, s.repoId, workstationId))) {
     const asked = await withAppendTx(ctx.pool, async (tx) => {
       await writeSyncStatus(tx, workstationId, s);
-      const { events, workstationIds } = await firstBranchEvents(ctx, tx, s.repoId, workstationId, s.workingBranch);
+      const { events, workstationIds } = await firstBranchEvents(
+        ctx,
+        tx,
+        s.repoId,
+        workstationId,
+        s.workingBranch,
+      );
       if (events.length) await ctx.store.append(events, { tx });
       return workstationIds;
     });

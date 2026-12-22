@@ -763,8 +763,16 @@ const OPEN_EMPTY_ITEMS_SQL = `SELECT d.id, d.project_id FROM desk_items d
  * Cheap read outside any lock: is a "no commits yet" item open for this repository's remote in a project of the
  * reporting workstation's user?
  */
-export async function hasOpenEmptyRepoItem(db: Queryable, repoId: string, workstationId: string): Promise<boolean> {
-  return !!(await one(db, `${OPEN_EMPTY_ITEMS_SQL} LIMIT 1`, [DESK_SUBKIND.repoEmpty, repoId, workstationId]));
+export async function hasOpenEmptyRepoItem(
+  db: Queryable,
+  repoId: string,
+  workstationId: string,
+): Promise<boolean> {
+  return !!(await one(db, `${OPEN_EMPTY_ITEMS_SQL} LIMIT 1`, [
+    DESK_SUBKIND.repoEmpty,
+    repoId,
+    workstationId,
+  ]));
 }
 
 /**
