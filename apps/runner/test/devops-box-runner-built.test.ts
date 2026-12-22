@@ -15,7 +15,7 @@ import { createServer, request as httpRequest, type Server } from 'node:http';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildClaudeCommand } from '../src/adapters/claude-code.ts';
 import { buildDevopsBoxSettings } from '../src/adapters/claude-policy.ts';
 import { BRIDGE_PORT, launchInHarnessSandbox, probeHarnessSandbox } from '../src/adapters/harness-session.ts';
@@ -642,7 +642,17 @@ describe('S12: CEO full-power turns in the outer box', () => {
   });
 });
 
+/** The caller's shift variables when this file loaded: the tree-pins cases must hand them back unchanged. */
+const callerShift = { token: process.env.AOM_SHIFT_TOKEN, id: process.env.AOM_SHIFT_ID };
+
 describe('nothing box-writable runs unboxed: tree pins and the tool box', () => {
+  // pins are written by the owner at the terminal: the caller's shift variables must not change the result
+  beforeEach(() => {
+    vi.stubEnv('AOM_SHIFT_TOKEN', '');
+    vi.stubEnv('AOM_SHIFT_ID', '');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
   it('a pinned tool folder stays on PATH only while unchanged; unpinned folders under the guarded roots stay off', async () => {
     const { TreePins, binTreeHash } = await import('../src/box/tool-box.ts');
     const { ensurePolicyKey } = await import('../src/policy/integrity.ts');
@@ -724,6 +734,13 @@ describe('nothing box-writable runs unboxed: tree pins and the tool box', () => 
     },
     60_000,
   );
+});
+
+it('the tree-pins cases leave the shift variables of the caller as they found them', () => {
+  expect(process.env.AOM_SHIFT_TOKEN).toBe(callerShift.token);
+  expect(process.env.AOM_SHIFT_ID).toBe(callerShift.id);
+  expect('AOM_SHIFT_TOKEN' in process.env).toBe(callerShift.token !== undefined);
+  expect('AOM_SHIFT_ID' in process.env).toBe(callerShift.id !== undefined);
 });
 
 describe('S7: conflict work in a runner-made scratch clone', () => {
