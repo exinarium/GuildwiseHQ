@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
@@ -368,6 +369,138 @@ test('a red CI on the working branch: Ada files one fix card naming the failing 
   expect(await openOwnerQuestions()).toEqual([]);
 });
 
+test('a submodule pin that lags the latest merge: Ada asks for the pin bump once, at Check-ins and at Hands-off, and asks the owner nothing', async () => {
+  /**
+   * Project OPN: a deploy repository (opn-cloud) that holds two source repositories as submodules (opn-core, opn-api). The
+   * deploy repository is on the paired workstation; its approved recipe deploys "staging" after a merge. Each source has a
+   * merged card and an open "pin was not updated" notice (the one the submodule-pin path leaves when it could not move the
+   * pin). The project stays out of recipe mode, so only the operator pass asks for the pin (the delivery path does not).
+   */
+  const proj = await api.post('/api/projects', { data: { key: 'OPN', name: 'Operator pins' } });
+  expect(proj.status(), await proj.text()).toBe(201);
+  const opn = (await proj.json()).project.id as string;
+  const repo = async (name: string) =>
+    (
+      await q<{ id: string }>(
+        `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, forge_kind)
+         VALUES (gen_random_uuid(),$1,$2,$3,$4,'main','github') RETURNING id`,
+        [opn, name, `git@github.com:acme/${name}.git`, `github.com/acme/${name}`],
+      )
+    )[0]!.id;
+  const deployRepo = await repo('opn-cloud');
+  const sources = { core: await repo('opn-core'), api: await repo('opn-api') };
+  await q(
+    `INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at) VALUES ($1,$2,'/tmp/opn-cloud',now())`,
+    [workstationId, deployRepo],
+  );
+  // a runner that can move a submodule pin (the paired mock reports a development version)
+  await q(`UPDATE workstations SET runner_version='0.1.64' WHERE id=$1`, [workstationId]);
+  expect(
+    (await q<{ status: string }>('SELECT status FROM workstations WHERE id=$1', [workstationId]))[0]?.status,
+  ).toBe('active');
+  const recipe = {
+    version: 1,
+    environments: [
+      {
+        name: 'staging',
+        targets: ['local'],
+        repo: 'opn-cloud',
+        script: 'deploy.sh',
+        args: [],
+        triggers: ['after_merge'],
+        timeoutSec: 600,
+        health: { path: '/health', timeoutSec: 60 },
+        secrets: [],
+        docker: false,
+        releasedBy: 'owner',
+        gate: 'none',
+      },
+    ],
+  };
+  await q(
+    `INSERT INTO delivery_recipes (id, org_id, project_id, vault_id, path, status, present, version, observed_hash, approved_hash,
+                                   parsed, approved_parsed, created_at, updated_at)
+     VALUES (gen_random_uuid(),$1,$2,$3,'projects/opn/delivery','approved',true,1,$4,$4,$5::jsonb,$5::jsonb,now(),now())`,
+    [orgId, opn, `e2e-vault-${opn.slice(0, 8)}`, 'b'.repeat(64), JSON.stringify(recipe)],
+  );
+
+  /** A card of `source` merged at `sha`, and the open notice that its pin in opn-cloud was not moved. */
+  const lagging = async (source: string, name: string, sha: string) => {
+    const res = await api.post('/api/cards', {
+      data: {
+        projectId: opn,
+        repoId: source,
+        title: `Merged into ${name}`,
+        cardType: 'feature',
+        completionAction: 'merge',
+        fields: FIELDS,
+        specify: false,
+      },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+    const cardId = (await res.json()).card.id as string;
+    const now = await advance(0);
+    await q(
+      `INSERT INTO events (stream_id, stream_version, type, payload, actor_kind, org_id, project_id, audience, created_at)
+       VALUES ($1,1,'CardFinalized',$2::jsonb,'system',$3,$4,'project',$5)`,
+      [`e2e-merge-${cardId}`, JSON.stringify({ cardId, resultRef: { mergeCommit: sha } }), orgId, opn, now],
+    );
+    return (
+      await q<{ id: string }>(
+        `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, title, body, subject_key, data, created_at, updated_at)
+         VALUES (gen_random_uuid(),$1,$2,'alert','submodule_pin',$3,'The pin was not updated.',$4,$5::jsonb,$6,$6) RETURNING id`,
+        [
+          orgId,
+          opn,
+          `OPN: the ${name} pin in opn-cloud was not updated`,
+          `submodule_pin:${opn}:${deployRepo}:${source}`,
+          JSON.stringify({ projectId: opn, repoId: deployRepo, sourceRepoId: source }),
+          now,
+        ],
+      )
+    )[0]!.id;
+  };
+  const bumps = (source: string) =>
+    q<{ payload: { commit: string; envs: string[]; workingBranch: string } }>(
+      `SELECT payload FROM runner_commands WHERE type='repo.bump_submodule' AND workstation_id=$1
+         AND payload->>'repoId'=$2 AND payload->>'sourceRepoId'=$3`,
+      [workstationId, deployRepo, source],
+    );
+  const noticeStatus = async (id: string) =>
+    (await q<{ status: string }>('SELECT status FROM desk_items WHERE id=$1', [id]))[0]?.status;
+  const pinActions = (source: string) =>
+    q(`SELECT 1 FROM ceo_actions WHERE org_id=$1 AND idem_key LIKE $2`, [
+      orgId,
+      `operator:pin:${opn}:${deployRepo}:${source}:%`,
+    ]);
+
+  for (const [level, source, name, sha] of [
+    ['check_ins', sources.core, 'opn-core', 'c0de'.repeat(10)],
+    ['hands_off', sources.api, 'opn-api', 'a91a'.repeat(10)],
+  ] as const) {
+    await setLevel(level);
+    const notice = await lagging(source, name, sha);
+    await pass();
+    await pass();
+    // exactly one pin request through the submodule-pin path, for the latest merge, to the environments it deploys
+    const sent = await bumps(source);
+    expect(sent, `${level}: one pin bump for ${name}`).toHaveLength(1);
+    expect(sent[0]!.payload).toMatchObject({ commit: sha, envs: ['staging'], workingBranch: 'main' });
+    expect((await logRows(`pin:${opn}:${deployRepo}:${source}:${sha}`)).map((r) => r.outcome)).toEqual([
+      'acted',
+    ]);
+    expect(await pinActions(source), `${level}: one Ada action for ${name}`).toHaveLength(1);
+    // the notice is closed by the request; nothing asked of the owner
+    expect(await noticeStatus(notice)).not.toBe('open');
+    expect(await openOwnerQuestions(), `${level}: no owner question for a pin`).toEqual([]);
+    // another pass adds nothing
+    await pass();
+    expect(await bumps(source)).toHaveLength(1);
+    expect(await pinActions(source)).toHaveLength(1);
+  }
+  await setLevel('check_ins');
+});
+
 test('an environment problem the owner keeps ("Ask me") is left for the owner on the Desk, not acted on', async () => {
   const cur = (await (await api.get('/api/ceo/policy')).json()).policy;
   const put = await api.put('/api/ceo/policy', {
@@ -465,7 +598,7 @@ test('the daily report on the Desk has "What I did" with each action, its card o
   }>;
   const dto = items.find((i) => i.id === report!.id);
   expect(dto?.ceoReport?.operator?.length ?? 0).toBeGreaterThanOrEqual(3);
-  for (const kind of ['stuck', 'draft_ready', 'environment', 'ci_red'])
+  for (const kind of ['stuck', 'draft_ready', 'environment', 'ci_red', 'pin_lag'])
     expect(
       dto?.ceoReport?.operator?.some((e) => e.kind === kind && e.outcome === 'acted' && !!e.why),
       `${kind} is listed as done with its reason`,
@@ -570,16 +703,28 @@ test('each "What I did" link opens its place: the fix card, the DevOps request t
   await devops.click();
   await expect(page).toHaveURL(new RegExp(`/workstations\\?devopsRequest=${req!.id}$`));
   const row = page.locator(`#devops-request-${req!.id}`);
-  // the link alone must show the request: the owner has never opened this workstation's details
-  await expect
-    .soft(row, 'the DevOps request link shows the request without opening the workstation by hand')
-    .toBeVisible({ timeout: 10_000 });
+  // the link alone must show the request: the owner has never opened this workstation's details (fresh browser context,
+  // no remembered rows), so the page itself opens the workstation the request runs on
+  await expect(
+    row,
+    'the DevOps request link shows the request without opening the workstation by hand',
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Hide details of Operator Box' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('devops-request-link.png'), fullPage: true });
-  if (!(await row.isVisible()))
-    await page.getByRole('button', { name: 'Show details of Operator Box' }).click();
-  await expect(row).toBeVisible();
   await expect(row.getByRole('button', { expanded: true }).first()).toBeVisible();
   await expect(row.getByTestId('devops-thread')).toBeVisible();
+
+  // a request the owner cannot see (unknown id) leaves the Workstations page as it is: no row opened, no error page
+  const fresh = await page
+    .context()
+    .browser()!
+    .newContext({ storageState: await api.storageState(), viewport: { width: 1280, height: 900 } });
+  const other = await fresh.newPage();
+  await other.goto(`/workstations?devopsRequest=${randomUUID()}`);
+  await expect(other.getByRole('button', { name: 'Show details of Operator Box' })).toBeVisible();
+  await expect(other.getByRole('button', { name: 'Hide details of Operator Box' })).toHaveCount(0);
+  await expect(other.locator('[id^="devops-request-"]')).toHaveCount(0);
+  await fresh.close();
 
   // the problem the owner kept carries the "Left for you" chip and opens its Desk item
   block = await open();
