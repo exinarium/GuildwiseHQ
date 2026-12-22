@@ -38,11 +38,12 @@ export const ceoGuaranteeProblem = (where: string, g: CeoGuarantee, why?: string
  * The CEO's real permissions on every runtime (what `buildCeoSettings` gives it on Claude Code): read, its scratch, and a
  * shell limited to aom. The stored role says `shell`; a harness adapter must never read that as a full shell.
  */
-export const CEO_EFFECTIVE_PERMISSIONS: Pick<AgentPermissions, 'allowedTools' | 'writableGlobs' | 'browser'> = {
-  allowedTools: ['read'],
-  writableGlobs: [],
-  browser: false,
-};
+export const CEO_EFFECTIVE_PERMISSIONS: Pick<AgentPermissions, 'allowedTools' | 'writableGlobs' | 'browser'> =
+  {
+    allowedTools: ['read'],
+    writableGlobs: [],
+    browser: false,
+  };
 
 /** Is this the CEO (the built-in role)? */
 export const isCeoRole = (role: { roleKey: string }): boolean => role.roleKey === 'ceo';
@@ -227,7 +228,8 @@ export function runtimeRoleRefusal(
   }
   // the CEO is aom-only everywhere (its stored shell is never given): the browser and path checks below do not apply to it
   if (isCeoRole(role)) {
-    if (!g.aomOnlyShell) return { guarantee: 'aom_only_shell', message: ceoGuaranteeProblem(g.short, 'aomShell') };
+    if (!g.aomOnlyShell)
+      return { guarantee: 'aom_only_shell', message: ceoGuaranteeProblem(g.short, 'aomShell') };
     if (g.aomOnlyShellNeedsHarness && env.harness === false)
       return {
         guarantee: 'aom_only_shell',
@@ -445,7 +447,11 @@ export const DIRECT_RUNTIME_ROLE_TEXT =
  * The direct-model runtime as an agent's home runtime: business roles (office work) and the CEO (its actions are the typed
  * `aom` tool over the same runner IPC); every other role keeps today's text.
  */
-export function directRuntimeRoleProblem(role: { roleKey: string; isDevops?: boolean; business?: boolean }): string | null {
+export function directRuntimeRoleProblem(role: {
+  roleKey: string;
+  isDevops?: boolean;
+  business?: boolean;
+}): string | null {
   if (role.isDevops) return DIRECT_RUNTIME_ROLE_TEXT;
   if (isCeoRole(role) || role.business) return null;
   return DIRECT_RUNTIME_ROLE_TEXT;

@@ -1391,7 +1391,10 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     const r = harnessRig();
     await drain(
       await r.adapter.start({
-        ...shiftInput(r, { roleKey: 'ceo', permissions: { ...PERMS, allowedTools: ['read', 'shell', 'web'] } }),
+        ...shiftInput(r, {
+          roleKey: 'ceo',
+          permissions: { ...PERMS, allowedTools: ['read', 'shell', 'web'] },
+        }),
         kind: 'ceo',
         cwd: r.sandbox.scratch,
       }),

@@ -51,6 +51,7 @@ import {
   writeFileAtomic,
 } from './claude-session-settings.ts';
 import { CodexStreamParser, codexUsageLimit, isCodexAuthFailureText } from './codex-stream-parser.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   BRIDGE_PORT,
   type HarnessLaunch,
@@ -59,7 +60,6 @@ import {
   launchInHarnessSandbox,
   probeHarnessSandbox,
 } from './harness-session.ts';
-import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import type { LoginAccountRegistry } from './login-accounts.ts';
 import { withFileLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';
@@ -964,7 +964,9 @@ export class CodexAdapter implements RuntimeAdapter {
       ceo = harnessCeoProfile({ ...input, chat });
     } catch (err) {
       // the adapter's own prefix, as for its other refusals
-      throw new Error(String((err as Error).message).replace(/^runtime_role_refused:/, 'codex_role_refused:'));
+      throw new Error(
+        String((err as Error).message).replace(/^runtime_role_refused:/, 'codex_role_refused:'),
+      );
     }
     return this.runHarness(input, {
       prompt: 'message' in input ? input.message : input.prompt,
@@ -1407,7 +1409,7 @@ export class CodexAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       extraHosts?: string[];
     },
-    sel:{ via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
+    sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
     codexHome: string,
     own: OwnSessionDir,
     files: ReturnType<CodexAdapter['prepareSessionHome']>,

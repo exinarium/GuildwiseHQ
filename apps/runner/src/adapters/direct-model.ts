@@ -309,7 +309,8 @@ export class DirectModelAdapter implements RuntimeAdapter {
           execute: async (raw: unknown) => {
             const call = raw as { verb: string; args: string[] };
             const text = await runAomTool(call, ipc, signal);
-            if (call.verb === 'ceo' && (call.args[0] === 'done' || call.args[0] === 'report')) reported = true;
+            if (call.verb === 'ceo' && (call.args[0] === 'done' || call.args[0] === 'report'))
+              reported = true;
             return text;
           },
         }) as ToolSet[string],

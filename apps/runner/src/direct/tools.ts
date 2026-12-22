@@ -90,7 +90,8 @@ export async function runAomTool(
   signal?: AbortSignal,
 ): Promise<string> {
   // the hook verbs and the DevOps-only probe are never the model's to call
-  if (input.args[0] === 'guard') throw new ToolRefused('aom guard is run by the runner, not called as a tool');
+  if (input.args[0] === 'guard')
+    throw new ToolRefused('aom guard is run by the runner, not called as a tool');
   if (input.verb === 'deploy' && input.args[0] === 'probe')
     throw new ToolRefused('aom deploy probe is for the DevOps engineer');
   let out = '';
@@ -99,7 +100,14 @@ export async function runAomTool(
   const env: Record<string, string | undefined> = { AOM_IPC_URL: ipc.url, AOM_SHIFT_TOKEN: ipc.token };
   const code = await runAom([input.verb, ...input.args], {
     env,
-    io: { out: (t) => void (out += t), err: (t) => void (err += t) },
+    io: {
+      out: (t) => {
+        out += t;
+      },
+      err: (t) => {
+        err += t;
+      },
+    },
     fetch: ((url: string | URL | Request, init?: RequestInit) =>
       base(url, { ...(init ?? {}), ...(signal ? { signal } : {}) })) as typeof fetch,
     readFile: () => {
@@ -136,7 +144,8 @@ export function buildToolSet(defs: readonly SessionToolDef[], ipc: IpcTarget, si
       execute: async (input: unknown) => {
         const params = { ...((input ?? {}) as Record<string, unknown>), ...(def.fixed ?? {}) };
         try {
-          if (def.via === 'cli') return await runAomTool(params as { verb: string; args: string[] }, ipc, signal);
+          if (def.via === 'cli')
+            return await runAomTool(params as { verb: string; args: string[] }, ipc, signal);
           return capToolResult(resultText(await callRpc(ipc, def.rpc, params, signal)));
         } catch (err) {
           // Whatever the server said, with any key-shaped text removed: the model sees it, a log may keep it.

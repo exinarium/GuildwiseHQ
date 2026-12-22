@@ -85,7 +85,9 @@ describe('DevOps guarantees', () => {
       expect(own).toMatch(/DevOps needs its worktree protection, grant folders/);
       expect(own).toMatch(/own sandbox/);
       // the CEO needs a shell limited to aom, which this runtime does not give (GWP-444)
-      expect(runtimeRoleProblem(fake, { roleKey: 'ceo', permissions: perms() })).toMatch(/a shell limited to aom/);
+      expect(runtimeRoleProblem(fake, { roleKey: 'ceo', permissions: perms() })).toMatch(
+        /a shell limited to aom/,
+      );
     } finally {
       delete (RUNTIME_GUARANTEES as Record<string, unknown>)[fake];
     }

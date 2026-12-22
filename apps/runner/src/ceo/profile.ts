@@ -25,7 +25,10 @@ import {
 export type ChatProfile =
   | { kind: 'restricted' }
   | { kind: 'full'; mode: 'owner' | 'order' }
-  | { kind: 'degraded'; degraded: typeof CEO_DEGRADED_FULL_POWER_OFF | typeof CEO_DEGRADED_FULL_POWER_RUNTIME }
+  | {
+      kind: 'degraded';
+      degraded: typeof CEO_DEGRADED_FULL_POWER_OFF | typeof CEO_DEGRADED_FULL_POWER_RUNTIME;
+    }
   | {
       kind: 'refuse';
       error: 'full_power_off' | 'order_not_authorized' | 'local_turn_required' | 'full_power_runtime';

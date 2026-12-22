@@ -4,9 +4,9 @@ import {
   type AgentPermissions,
   CEO_EFFECTIVE_PERMISSIONS,
   canHireAgentInOrg,
-  ceoModelsOnAgentModel,
   canManageAgentInOrg,
   canWidenPermissions,
+  ceoModelsOnAgentModel,
   checkPermissions,
   claudeBackendRoleProblem,
   DEFAULT_AVATAR_STYLE,
@@ -34,12 +34,12 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { qualifiedSkillKeys } from '../capabilities/agent-skills.ts';
 import { isOthersPrivateRole, loadRole } from '../catalogue/loader.ts';
+import { loadCeo } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { loadCeo } from '../ceo/state.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { providersOf, type RuntimeReport } from '../sessions/offer.ts';
@@ -292,7 +292,11 @@ export async function sandboxGate(
   // Agents work cards and shifts with a shell and edit tools. The direct API models are for session turns, business agents
   // (office work needs neither) and the CEO (its actions are the typed aom tool): the shared rule.
   if (runtimeId === DIRECT_RUNTIME) {
-    const problem = directRuntimeRoleProblem({ roleKey: role?.roleKey ?? '', isDevops: role?.isDevops, business });
+    const problem = directRuntimeRoleProblem({
+      roleKey: role?.roleKey ?? '',
+      isDevops: role?.isDevops,
+      business,
+    });
     if (problem) throw badRequest('runtime_not_for_agents', problem);
   }
   if (runtimeId === DIRECT_RUNTIME) return undefined;

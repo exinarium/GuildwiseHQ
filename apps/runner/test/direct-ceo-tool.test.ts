@@ -1,8 +1,8 @@
 import { CEO_AOM_TOOL, chatToolsFor, IPC_RPC_PATH } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { runAom } from '../src/aom/aom-cli.ts';
-import { directChatTools } from '../src/chat/chat.ts';
 import { selectChatProfile } from '../src/ceo/profile.ts';
+import { directChatTools } from '../src/chat/chat.ts';
 import { buildToolSet, NO_FILES_TEXT, runAomTool, ToolRefused } from '../src/direct/tools.ts';
 
 /** A fake runner IPC: records each rpc body and answers with `answer`. */
@@ -10,7 +10,7 @@ function fakeIpc(answer: (body: { method: string; params: unknown }) => { status
   const bodies: Array<{ method: string; params: unknown }> = [];
   const f = (async (url: string | URL | Request, init?: RequestInit) => {
     expect(String(url)).toBe(`http://ipc${IPC_RPC_PATH}`);
-    expect((init?.headers as Record<string, string>).authorization).toBe('Bearer tok');
+    expect((init?.headers as Record<string, string> | undefined)?.authorization).toBe('Bearer tok');
     const body = JSON.parse(String(init?.body)) as { method: string; params: unknown };
     bodies.push(body);
     const a = answer(body);
@@ -28,13 +28,21 @@ describe("GWP-444: the CEO's aom tool on the direct-model runtime", () => {
     let out = '';
     const code = await runAom(['ceo', ...ARGS], {
       env: { AOM_IPC_URL: 'http://ipc', AOM_SHIFT_TOKEN: 'tok' },
-      io: { out: (s) => void (out += s), err: () => {} },
+      io: {
+        out: (s) => {
+          out += s;
+        },
+        err: () => {},
+      },
       fetch: shell.fetch,
       readFile: () => '',
     });
     expect(code).toBe(0);
     const tool = fakeIpc(ok);
-    const text = await runAomTool({ verb: 'ceo', args: ARGS }, { url: 'http://ipc', token: 'tok', fetch: tool.fetch });
+    const text = await runAomTool(
+      { verb: 'ceo', args: ARGS },
+      { url: 'http://ipc', token: 'tok', fetch: tool.fetch },
+    );
     expect(tool.bodies).toEqual(shell.bodies);
     expect(tool.bodies[0]?.method).toBe('ceo');
     expect(text).toBe(out.replace(/\n*$/, ''));
@@ -46,7 +54,12 @@ describe("GWP-444: the CEO's aom tool on the direct-model runtime", () => {
     const shell = fakeIpc(refuse);
     const code = await runAom(['ceo', ...ARGS], {
       env: { AOM_IPC_URL: 'http://ipc', AOM_SHIFT_TOKEN: 'tok' },
-      io: { out: () => {}, err: (s) => void (err += s) },
+      io: {
+        out: () => {},
+        err: (s) => {
+          err += s;
+        },
+      },
       fetch: shell.fetch,
       readFile: () => '',
     });
@@ -67,7 +80,9 @@ describe("GWP-444: the CEO's aom tool on the direct-model runtime", () => {
       runAomTool({ verb: 'ceo', args: ['report', '--summary-file', '/etc/passwd'] }, target),
     ).rejects.toThrow(NO_FILES_TEXT);
     await expect(runAomTool({ verb: 'ceo', args: ['guard'] }, target)).rejects.toThrow(/runner/);
-    await expect(runAomTool({ verb: 'deploy', args: ['probe', '--local'] }, target)).rejects.toThrow(/DevOps/);
+    await expect(runAomTool({ verb: 'deploy', args: ['probe', '--local'] }, target)).rejects.toThrow(
+      /DevOps/,
+    );
     expect(ipc.bodies).toEqual([]);
   });
 
@@ -105,9 +120,9 @@ describe('GWP-444: full power by runtime', () => {
   });
 
   it('keeps full power on Claude Code with a Claude model; a backend model runs restricted', () => {
-    expect(selectChatProfile({ ceoMode: 'owner', agent: { roleKey: 'ceo', runtime: 'claude-code' } }, local)).toEqual(
-      { kind: 'full', mode: 'owner' },
-    );
+    expect(
+      selectChatProfile({ ceoMode: 'owner', agent: { roleKey: 'ceo', runtime: 'claude-code' } }, local),
+    ).toEqual({ kind: 'full', mode: 'owner' });
     expect(selectChatProfile({ ceoMode: 'owner', agent: { roleKey: 'ceo' } }, local)).toEqual({
       kind: 'full',
       mode: 'owner',

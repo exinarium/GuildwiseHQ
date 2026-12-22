@@ -44,6 +44,7 @@ import {
 } from './claude-session-settings.ts';
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   BRIDGE_PORT,
   type HarnessLaunch,
@@ -53,7 +54,6 @@ import {
   launchInHarnessSandbox,
   probeHarnessSandbox,
 } from './harness-session.ts';
-import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import { OpencodeStreamParser, opencodeUsageLimit } from './opencode-stream-parser.ts';
 import { spawnSession } from './process-session.ts';
 import type {

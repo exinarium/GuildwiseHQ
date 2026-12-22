@@ -24,7 +24,11 @@ describe('the one role x runtime table', () => {
     const ceo = table('RUNNER.md')
       .split('\n')
       .find((l) => l.startsWith('| CEO |'));
-    const cells = ceo?.split('|').slice(2, -1).map((c) => c.trim()) ?? [];
+    const cells =
+      ceo
+        ?.split('|')
+        .slice(2, -1)
+        .map((c) => c.trim()) ?? [];
     expect(cells).toHaveLength(7);
     expect(cells.filter((c) => c.startsWith('no'))).toEqual([`no: ${CEO_GUARANTEES.aomShell}`]);
     expect(cells[3]).toBe(`no: ${CEO_GUARANTEES.aomShell}`);

@@ -6,8 +6,8 @@ import {
   type ChatContext,
   type ChatSegment,
   capChatSegments,
-  chatSegmentsText,
   ceoFullPowerProblem,
+  chatSegmentsText,
   chatToolsFor,
   DEFAULT_DEVOPS_ACCESS,
   DELEGATE_RPC,
@@ -1677,7 +1677,11 @@ function chatWorktree(paths: RunnerPaths, c: ChatContext): string | undefined {
  * gives (the same `chatToolsFor` call), the CEO's `aom` tool included.
  */
 export function directChatTools(
-  msg: { agent: { roleKey: string }; playbookGrants?: readonly unknown[]; delegation?: { targets: readonly unknown[] } },
+  msg: {
+    agent: { roleKey: string };
+    playbookGrants?: readonly unknown[];
+    delegation?: { targets: readonly unknown[] };
+  },
   mayDelegate: boolean,
 ): SessionToolDef[] {
   return chatToolsFor({

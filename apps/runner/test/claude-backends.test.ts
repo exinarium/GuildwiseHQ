@@ -8,12 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import {
-  BUILTIN_ROLES,
-  backendRoleRefusal,
-  type ProviderKeyId,
-  sealLarge,
-} from '@aom/shared';
+import { BUILTIN_ROLES, backendRoleRefusal, type ProviderKeyId, sealLarge } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import {
   backendOfModel,

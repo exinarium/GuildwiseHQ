@@ -24,7 +24,7 @@ export function harnessCeoProfile(input: {
   assertCeoSession(input);
   if (resolve(input.cwd) !== resolve(input.sandbox.scratch))
     throw new Error(
-      "runtime_role_refused: a CEO session works in its own scratch folder; this one was given another working folder, so it does not start",
+      'runtime_role_refused: a CEO session works in its own scratch folder; this one was given another working folder, so it does not start',
     );
   return {
     perms: {
@@ -42,7 +42,11 @@ export function harnessCeoProfile(input: {
  * Only the CEO runs CEO shifts, and the CEO runs only CEO shifts (and chats). Throws otherwise, with the same
  * `runtime_role_refused` prefix as the adapters' other refusals.
  */
-export function assertCeoSession(input: { agent: { roleKey: string }; kind?: string | undefined; chat: boolean }): void {
+export function assertCeoSession(input: {
+  agent: { roleKey: string };
+  kind?: string | undefined;
+  chat: boolean;
+}): void {
   const ceo = input.agent.roleKey === 'ceo';
   if (input.kind === 'ceo' && !ceo) throw new Error('runtime_role_refused: only the CEO runs CEO shifts');
   if (ceo && !input.chat && input.kind !== 'ceo')

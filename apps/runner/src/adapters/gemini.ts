@@ -40,6 +40,7 @@ import {
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
 import { GeminiStreamParser, geminiUsageLimit, isGeminiAuthFailureText } from './gemini-stream-parser.ts';
+import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   type HarnessLaunch,
   harnessTestServices,
@@ -48,7 +49,6 @@ import {
   launchInHarnessSandbox,
   probeHarnessSandbox,
 } from './harness-session.ts';
-import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import type { LoginAccountRegistry } from './login-accounts.ts';
 import { withFileLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';

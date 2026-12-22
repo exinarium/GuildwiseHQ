@@ -105,7 +105,9 @@ describe('which roles may run on codex', () => {
   it('refuses DevOps, the CEO in its own sandbox, shell-less (outside the harness) and path-limited roles; the tester runs', () => {
     expect(codexRoleProblem({ roleKey: 'devops', permissions: p() })).toMatch(/worktree protection/);
     // GWP-444: the CEO only where the box's shell is aom-only
-    expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() })).toMatch(/a shell limited to aom is not available/);
+    expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() })).toMatch(
+      /a shell limited to aom is not available/,
+    );
     expect(codexRoleProblem({ roleKey: 'ceo', permissions: p() }, { harness: true })).toBeNull();
     expect(codexRoleProblem({ roleKey: 'custom', isDevops: true, permissions: p() })).not.toBeNull();
     // a caller that does not say where Codex runs gets the strict answer (as before Q68)

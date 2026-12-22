@@ -39,7 +39,8 @@ function verdicts(role: RoleForRuntimeCheck): Record<string, string | null> {
       out[`${runtime} ${JSON.stringify(env)}`] = runtimeRoleProblem(runtime, role, env);
       out[`${runtime} ${JSON.stringify(env)} allows`] = String(runtimeAllowsRole(runtime, role));
     }
-  for (const env of [undefined, ...ENVS]) out[`codexRoleProblem ${JSON.stringify(env)}`] = codexRoleProblem(role, env);
+  for (const env of [undefined, ...ENVS])
+    out[`codexRoleProblem ${JSON.stringify(env)}`] = codexRoleProblem(role, env);
   for (const model of MODELS) out[`backend ${model}`] = claudeBackendRoleProblem(model, role);
   return out;
 }
