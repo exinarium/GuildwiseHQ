@@ -8,3 +8,4 @@ export * from './operations.ts';
 export * from './read.ts';
 export * from './scopes.ts';
 export * from './webhook-policy.ts';
+export * from './writes.ts';

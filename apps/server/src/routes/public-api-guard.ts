@@ -17,10 +17,6 @@ export const BLOG_V1_WRITE_ROUTES: readonly string[] = Object.freeze([
 
 export const KEY_WRITES_PENDING_PIPELINE: Readonly<Record<string, string>> = Object.freeze({
   'POST /api/v1/cards/:card/comments': 'API-4b',
-  'POST /api/v1/projects/:projectId/backlog': 'API-4c',
-  'POST /api/v1/desk/:itemId/answer': 'API-4c',
-  'POST /api/v1/desk/:itemId/resolve': 'API-4c',
-  'POST /api/v1/desk/:itemId/dismiss': 'API-4c',
 });
 
 const methodsOf = (r: RouteOptions): string[] =>

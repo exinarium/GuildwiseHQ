@@ -71,6 +71,57 @@ never-list codes but no classifier cannot be registered, and any other `/api/v1`
 and the route's classifier (which reads the target from the server's own rows) are checked before the idempotency key
 is claimed and before the command runs.
 
-The Blog writes and the key writes that predate this layer (`POST /api/v1/cards/{card}/comments`,
-`POST /api/v1/projects/{projectId}/backlog`, `POST /api/v1/desk/{itemId}/answer|resolve|dismiss`) are on frozen
-allow-lists; the key writes move onto the pipeline (and then need `Idempotency-Key`) in later changes.
+The Blog writes and the one key write that predates this layer (`POST /api/v1/cards/{card}/comments`) are on frozen
+allow-lists; the comment write moves onto the pipeline (and then needs `Idempotency-Key`) in a later change. The Desk
+and backlog writes below are on the pipeline.
+
+## Desk answers
+
+A key closes a Desk item as its operator user, through the same commands as the web app, so the web app's rule for who
+may answer applies unchanged (a "card access: own" key answers only items on its own cards, or any item under an "any
+manager" decision policy). Every call needs an `Idempotency-Key`.
+
+| Operation | Body | Success |
+| --- | --- | --- |
+| `POST /api/v1/desk/{itemId}/answer` | `{ answer, optionId? }` | 200 `{ item: DeskItem, ledgerEntryId, unblockedCardIds }` |
+| `POST /api/v1/desk/{itemId}/resolve` | `{ resolution: approved\|rejected\|acknowledged, note? }` | 200 `DeskItem` |
+| `POST /api/v1/desk/{itemId}/dismiss` | `{ note? }` | 200 `DeskItem` |
+
+- Scope: `desk:answer:environment` closes environment items only; `desk:answer:all` closes any item that passes the
+  never-list. An environment-only key on another item gets 403 `insufficient_scope` with
+  `details.required = "desk:answer:all"`.
+- Keys never decide approvals that need a passkey, and never anything on the never-list: such an item is refused with
+  403 `never_by_key` and `details.reason` (`owner_reserved`, `involvement_owner`, `recipe_approval`,
+  `security_approval`, `passkey_level`, `plan_approval`, `budget_extension`). The check reads the stored item before
+  the idempotency key is claimed, and again inside the command's transaction. A key's decision is always recorded as
+  made from a computer, whatever the request's device hint says.
+- An item outside the key's projects, and an organization-level item without a project, is 404
+  `desk_item_not_found`.
+- The body is strict: `ledger`, `remember`, `editedBody`, `keepBlockedUntil` or `passkey` is a 400. A key's answer is
+  always a ledger entry of scope `decision`.
+- Errors of the command pass through unchanged, for example 403 `forbidden` (the operator may not answer this item),
+  409 `already_answered`, 400 `wrong_kind`, `use_qa_actions`, `use_approval_actions`, `unknown_option`.
+- What a key writes is marked as outside content: the ledger entry and the card thread answer carry
+  `outside: { source: "api_key", keyId }`, and such a ledger entry never counts as evidence for Ada.
+
+## Backlog changes
+
+| Operation | Body | Success |
+| --- | --- | --- |
+| `POST /api/v1/projects/{projectId}/backlog` | `{ title, description?, priority?, tags? }` | 201 `BacklogItem`, `Location: /api/v1/backlog/{id}` |
+| `PATCH /api/v1/backlog/{itemId}` | `{ title?, description?, priority?, tags?, flagged? }` | 200 `BacklogItem` |
+| `POST /api/v1/backlog/{itemId}/drop` | `{ reason? }` | 200 `BacklogItem` |
+
+- Scope: `backlog:write`. Every call needs an `Idempotency-Key`.
+- Reorder is `PATCH` with `{ priority }`: the Backlog sorts by priority, then newest first. There is no manual order.
+- Remove is drop: the item stays in the history with status `dropped`. There is no hard delete.
+- The item shows in the web Backlog as added by `<key name> (API key)`. The drop reason and the key are kept on the
+  drop event as outside content.
+- Errors: 404 `project_not_found` / `backlog_item_not_found` outside the key's projects, 409 `not_open` for an item
+  that is done or dropped, 409 `project_archived`, 400 `validation_error` for unknown fields (`flagged` on add, `status`,
+  `source`).
+- No backlog action is on the never-list.
+- Park/unpark and link/unlink are not available yet.
+
+Clients of the earlier key routes on these paths: every call now needs `Idempotency-Key`, and resolve and dismiss
+answer the `DeskItem` instead of `{ ok: true }`.

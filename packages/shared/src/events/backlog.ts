@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BacklogPriority, BacklogTag } from '../backlog/index.ts';
 import { defineEvent, Id } from './define.ts';
+import { OutsideMark } from './ledger.ts';
 
 /**
  * Project backlog (stream `backlog-<itemId>`, project scope). Wanted work that is not in development: none of these
@@ -49,7 +50,14 @@ export const backlogEvents = [
   /** A manual drop has no card; a drop because the linked card(s) finished names the card that finished. */
   defineEvent(
     'BacklogItemDropped',
-    z.object({ itemId: Id, cardId: Id.optional(), cardRef: z.string().optional() }),
+    z.object({
+      itemId: Id,
+      cardId: Id.optional(),
+      cardRef: z.string().optional(),
+      /** Why it was dropped, when the dropper said (history only; the API's drop reason). */
+      reason: z.string().max(2000).optional(),
+      outside: OutsideMark.optional(),
+    }),
   ),
   /** The item will be closed by this card: it drops when every non-cancelled linked card is done. */
   defineEvent('BacklogItemLinked', z.object({ itemId: Id, cardId: Id, cardRef: z.string() })),

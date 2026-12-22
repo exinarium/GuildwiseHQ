@@ -11,6 +11,7 @@ import {
   isOrgManager,
   isPhaseDeskSubkind,
   type MarkDeskItemsReadResponse,
+  type OutsideMark,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
   RECOMMENDABLE_CHOICES,
@@ -145,6 +146,9 @@ export async function answerDeskItem(
         'an approval is decided on the card: approve or send back (POST /api/cards/:id/approval/...)',
       );
     if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can answer');
+    // An outside answer (a public API key) is always a plain decision: no standing order, nothing remembered.
+    if (hooks.outside && (req.ledger.scope !== 'decision' || req.remember))
+      throw badRequest('validation_error', 'an API key answer is recorded as a decision only');
     if (req.optionId && !(item.options as Array<{ id: string }>).some((o) => o.id === req.optionId))
       throw badRequest('unknown_option', 'optionId is not one of the item options');
 
@@ -224,6 +228,7 @@ export async function answerDeskItem(
             tags: [],
             sourceDeskItemId: item.id,
             ...(vaultPath ? { vaultPath } : {}),
+            ...(hooks.outside ? { outside: hooks.outside } : {}),
           },
         },
         actor: userActor(user.id),
@@ -236,6 +241,7 @@ export async function answerDeskItem(
         events.push(
           cardMessage(card, { kind: 'user', userId: user.id }, 'answer', req.answer, {
             deskItemId: item.id,
+            ...(hooks.outside ? { outside: hooks.outside } : {}),
           }),
         );
     }
@@ -351,8 +357,9 @@ export async function dismissDeskItem(
   user: AuthSession['user'],
   id: string,
   note?: string,
+  hooks: DeskTxHooks = {},
 ): Promise<void> {
-  await closeItem(ctx, user, id, 'dismissed', { note });
+  await closeItem(ctx, user, id, 'dismissed', { note, withinTx: hooks.withinTx });
 }
 
 /** What a close leaves to do after its transaction commits. */
@@ -401,6 +408,8 @@ export async function deskItemForPasskey(
 /** Work a caller runs inside the answer's own transaction, right before it commits; a throw rolls the answer back. */
 export interface DeskTxHooks {
   withinTx?: ((tx: Tx) => Promise<void>) | undefined;
+  /** Set when a public API key acts: the ledger entry and the thread answer carry it as outside content. */
+  outside?: OutsideMark | undefined;
 }
 
 async function closeItem(

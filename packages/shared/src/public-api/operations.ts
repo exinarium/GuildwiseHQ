@@ -54,7 +54,44 @@ const read = (id: string, path: string, scope: ApiScope | null): PublicApiOperat
   rateClass: 'read',
 });
 
+/** The never-list codes a Desk item itself can carry; the Desk write routes classify every item against them. */
+export const DESK_TARGET_CODES: readonly NeverByKeyCode[] = Object.freeze([
+  'owner_reserved',
+  'involvement_owner',
+  'recipe_approval',
+  'security_approval',
+  'passkey_level',
+  'plan_approval',
+  'budget_extension',
+]);
+
+const deskWrite = (id: string, verb: string): PublicApiOperation => ({
+  id,
+  method: 'POST',
+  path: `/api/v1/desk/{itemId}/${verb}`,
+  // At least the environment scope; the per-item gate asks for `desk:answer:all` on any other item.
+  scope: 'desk:answer:environment',
+  rateClass: 'write',
+  action: id,
+  never: { targetCodes: DESK_TARGET_CODES, where: 'on the Desk' },
+});
+
+const backlogWrite = (id: string, method: PublicApiMethod, path: string): PublicApiOperation => ({
+  id,
+  method,
+  path,
+  scope: 'backlog:write',
+  rateClass: 'write',
+  action: id,
+});
+
 export const PUBLIC_API_OPERATIONS: Readonly<Record<string, PublicApiOperation>> = Object.freeze({
+  'desk.answer': deskWrite('desk.answer', 'answer'),
+  'desk.resolve': deskWrite('desk.resolve', 'resolve'),
+  'desk.dismiss': deskWrite('desk.dismiss', 'dismiss'),
+  'backlog.add': backlogWrite('backlog.add', 'POST', '/api/v1/projects/{projectId}/backlog'),
+  'backlog.edit': backlogWrite('backlog.edit', 'PATCH', '/api/v1/backlog/{itemId}'),
+  'backlog.drop': backlogWrite('backlog.drop', 'POST', '/api/v1/backlog/{itemId}/drop'),
   me: read('me', '/api/v1/me', null),
   'projects.list': read('projects.list', '/api/v1/projects', 'projects:read'),
   'projects.get': read('projects.get', '/api/v1/projects/{projectId}', 'projects:read'),

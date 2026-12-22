@@ -9,7 +9,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { refusalOfDeskRow } from '../../commands/org-key-actions.ts';
-import { assertKeyProject, authenticateOrgKey } from '../../commands/org-keys.ts';
+import { assertKeyProject, authenticateOrgKey, type OrgKeyAuth } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
 import { rows } from '../../db/sql.ts';
 import { HttpError, notFound } from '../../errors.ts';
@@ -193,10 +193,15 @@ export function readDeskRoutes(ctx: Ctx) {
     app.get('/api/v1/desk/:itemId', { schema: { params: ItemParams } }, async (req, reply) => {
       const key = await authenticateOrgKey(ctx, req, reply, opOf('desk.get'));
       await deskItemSubject(ctx, key, req.params.itemId);
-      const dto = await getDeskDto(ctx.pool, key.operatorUserId, req.params.itemId);
-      if (!dto) throw notFound('desk item not found', 'desk_item_not_found');
-      const facts = await deskFacts(ctx, key.orgId, [dto.id]);
-      return toDeskItem(dto, refusalOfDeskRow(facts.get(dto.id) ?? {}, key));
+      return publicDeskItemOf(ctx, key, req.params.itemId);
     });
   };
+}
+
+/** One Desk item as the API shows it to this key (open or closed), with whether the key may close it. */
+export async function publicDeskItemOf(ctx: Ctx, key: OrgKeyAuth, itemId: string): Promise<PublicDeskItem> {
+  const dto = await getDeskDto(ctx.pool, key.operatorUserId, itemId);
+  if (!dto) throw notFound('desk item not found', 'desk_item_not_found');
+  const facts = await deskFacts(ctx, key.orgId, [dto.id]);
+  return toDeskItem(dto, refusalOfDeskRow(facts.get(dto.id) ?? {}, key));
 }

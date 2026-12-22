@@ -435,6 +435,9 @@ Reads that return text written by others (card fields, thread, Desk bodies) retu
 
 ### 8.2 Writes (all need `Idempotency-Key`)
 
+The built Desk answer and backlog writes are documented in `docs/API.md` (sections "Desk answers" and "Backlog
+changes").
+
 | Operation | Method, path | Request | Response | Scope | Errors besides 7.4 | Reuses |
 | --- | --- | --- | --- | --- | --- | --- |
 | Create card | POST `/cards` | `{ projectId, title, description?, requirements?, acceptanceCriteria?, type?, priority?, repoId?, specify?: boolean, backlogItemIds?: uuid[] }` (a subset of `CreateCardRequestSchema`) | 201 `{ card: Card, specified: boolean, missing?: string[] }` | `cards:write` | `project_not_found`, `repo_not_found`, `project_archived` | `createCard` (`commands/cards.ts`). The repository is chosen with `repoId`, validated by the command (`card-repo.ts`). It writes `card_untrusted` (section 10). `linkBacklogItemsIn` when `backlogItemIds` is given |
