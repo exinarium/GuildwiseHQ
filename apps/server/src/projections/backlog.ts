@@ -125,7 +125,8 @@ export const backlogProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE backlog_items SET status='open', dropped_by_card_id=NULL, dropped_by_card_ref=NULL, drop_reason=NULL,
-         dropped_by=NULL, updated_at=$2 WHERE id=$1 AND status='dropped'`,
+         dropped_by=NULL, triage_verdict=NULL, triage_state=NULL, triage_reason=NULL, triage_why=NULL,
+         triage_run_key=NULL, triage_label=NULL, triaged_at=NULL, updated_at=$2 WHERE id=$1 AND status='dropped'`,
       [p.itemId, e.createdAt],
     );
   },
