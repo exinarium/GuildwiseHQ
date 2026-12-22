@@ -724,7 +724,7 @@ describe('codex adapter: sandbox state and refusals', () => {
   it('refuses the DevOps guard and the DevOps/CEO shift kinds', async () => {
     const r = rig();
     await expect(r.adapter.start(shiftInput(r, { devopsGuard: { sessionRef: 'x' } }))).rejects.toThrow(
-      /codex_role_refused/,
+      /codex_role_refused: DevOps needs its/,
     );
     await expect(r.adapter.start(shiftInput(r, { kind: 'ceo' }))).rejects.toThrow(/codex_role_refused/);
   });
@@ -734,7 +734,7 @@ describe('codex adapter: sandbox state and refusals', () => {
     expect(
       codexRoleProblem({ roleKey: 'reviewer', permissions: { ...PERMS, allowedTools: ['read', 'shell'] } }),
     ).toBeNull();
-    expect(codexRoleProblem({ roleKey: 'devops', permissions: PERMS })).toMatch(/guard/);
+    expect(codexRoleProblem({ roleKey: 'devops', permissions: PERMS })).toMatch(/worktree protection/);
     expect(codexRoleProblem({ roleKey: 'x', isDevops: true, permissions: PERMS })).not.toBeNull();
     expect(codexRoleProblem({ roleKey: 'x', permissions: { ...PERMS, allowedTools: ['read'] } })).toMatch(
       /no shell/,

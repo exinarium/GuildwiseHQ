@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type BackendId, normalizeGatewayBaseUrl, splitBackendModel, type Usage } from '@aom/shared';
+import {
+  type BackendId,
+  claudeBackendRoleProblem,
+  normalizeGatewayBaseUrl,
+  splitBackendModel,
+  type Usage,
+} from '@aom/shared';
 import type { BackendConfig } from '../direct/store.ts';
 
 /**
@@ -15,11 +21,17 @@ import type { BackendConfig } from '../direct/store.ts';
 export const backendOfModel = (model: string): { backend: BackendId; model: string } | null =>
   splitBackendModel(model);
 
-/** Roles that never take a backend credential: the CEO and the DevOps engineer run on the owner's own Claude login. */
-export function backendRoleProblem(agent: { roleKey: string; isDevops?: boolean }): string | null {
-  if (agent.isDevops || agent.roleKey === 'devops' || agent.roleKey === 'ceo')
-    return `the ${agent.roleKey} role works with the owner's own Claude login and full workstation access, which a backend credential cannot give: use a Claude model`;
-  return null;
+/**
+ * Why this agent cannot run on its backend model, or null: the shared rule (`claudeBackendRoleProblem`), so the server, the web
+ * and the runner judge alike. The CEO never takes a backend credential; the DevOps engineer only where the safety box carries
+ * the backend's model calls, and its refusal names the guarantees.
+ */
+export function backendRoleProblem(agent: {
+  model: string;
+  roleKey: string;
+  isDevops?: boolean;
+}): string | null {
+  return claudeBackendRoleProblem(agent.model, agent);
 }
 
 const FIELD = (c: BackendConfig, k: string): string => (c.fields[k] ?? '').trim();

@@ -359,12 +359,17 @@ describe('the environment of a backend session', () => {
   it('knows a backend model and refuses DevOps and the CEO', () => {
     expect(backendOfModel('bedrock:us.anthropic.claude-opus-5-5')?.backend).toBe('bedrock');
     expect(backendOfModel('opus')).toBeNull();
-    expect(backendRoleProblem({ roleKey: 'builder' })).toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'builder' })).toBeNull();
     // path-limited edit is enforced by the runner's sandbox, never refused by the backend
-    expect(backendRoleProblem({ roleKey: 'architect' })).toBeNull();
-    expect(backendRoleProblem({ roleKey: 'writer' })).toBeNull();
-    expect(backendRoleProblem({ roleKey: 'ceo' })).toMatch(/own Claude login/);
-    expect(backendRoleProblem({ roleKey: 'x', isDevops: true })).not.toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'architect' })).toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'writer' })).toBeNull();
+    expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'ceo' })).toMatch(/own Claude login/);
+    expect(backendRoleProblem({ model: 'opus', roleKey: 'ceo' })).toBeNull();
+    for (const model of ['bedrock:m', 'vertex:m', 'gateway:m']) {
+      const p = backendRoleProblem({ model, roleKey: 'x', isDevops: true });
+      expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);
+      expect(p).not.toMatch(/full workstation access/);
+    }
   });
 });
 

@@ -699,7 +699,9 @@ describe('the opencode adapter (fake binary)', () => {
       w.start({ agent: { roleKey: 'tester', permissions: { ...PERMS, browser: true } } }),
     ).rejects.toThrow(/runtime_role_refused.*browsers/);
     await expect(w.start({ agent: { roleKey: 'ceo' } })).rejects.toThrow(/guard/);
-    await expect(w.start({ kind: 'devops' })).rejects.toThrow(/DevOps and CEO/);
+    await expect(w.start({ kind: 'devops' })).rejects.toThrow(
+      /approval ceiling, worktree protection, grant folders/,
+    );
     await expect(
       w.adapter.startChat({
         chatId: 'c',

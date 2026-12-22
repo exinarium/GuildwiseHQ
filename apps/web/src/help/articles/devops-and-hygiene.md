@@ -34,6 +34,13 @@ You can ask it directly from anywhere: click **Ask DevOps** in the top bar, choo
 
 Because it is free, you cannot extend it with extra instructions, skills or custom permissions. Only its model, effort and runtime can change.
 
+**Runtimes and the three guarantees.** The DevOps engineer relies on three guarantees: the **approval ceiling** (anything above it waits for a local yes), **worktree protection** (it never changes a card's worktree) and **grant folders** (it writes only in the folders granted to it). The runner holds them with its own safety box, not with a runtime's settings or hooks, so DevOps runs only where the runner can start that box. Today that is Claude Code with a Claude model. Hiring or moving the DevOps engineer elsewhere is refused, and the refusal names the guarantees that cannot be held and why:
+
+- opencode, the Gemini CLI and Codex: the safety box does not run these CLIs yet. Codex in its own sandbox (as on macOS) cannot hold worktree protection or grant folders.
+- Claude Code on Bedrock, Vertex AI or a gateway: the safety box cannot carry that credential yet, and a backend credential never goes into the box.
+
+A runner that is handed a DevOps session it cannot put into the box refuses it with the same words; DevOps never runs outside the box.
+
 ## The DevOps command log {#devops-log}
 
 Every command a DevOps shift ran is logged. The workstation owner sees all of them on that workstation's log page, the organization Owner sees those of the organization's shifts on **Organization > DevOps commands**, and the platform sees counts only.

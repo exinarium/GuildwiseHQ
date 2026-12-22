@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   type AgentPermissions,
+  devopsUnboxedProblem,
   isPathLimitedEdit,
   OPENCODE_RUNTIME,
   type ReportedModel,
@@ -634,8 +635,9 @@ export class OpencodeAdapter implements RuntimeAdapter {
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.kind === 'ceo')
-      throw new Error('runtime_role_refused: DevOps and CEO shifts run on Claude Code');
+    if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops)
+      throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(OPENCODE_RUNTIME)}`);
+    if (input.kind === 'ceo') throw new Error('runtime_role_refused: CEO shifts run on Claude Code');
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
@@ -659,8 +661,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'ceo' || input.agent.roleKey === 'devops')
-      throw new Error('runtime_role_refused: the DevOps and CEO chats run on Claude Code');
+    if (input.agent.isDevops || input.agent.roleKey === 'devops')
+      throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(OPENCODE_RUNTIME)}`);
+    if (input.agent.roleKey === 'ceo')
+      throw new Error('runtime_role_refused: the CEO chats run on Claude Code');
     if (input.intake)
       throw new Error(
         'runtime_role_refused: the intake chat needs the Jira tool (MCP), which opencode does not get',

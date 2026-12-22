@@ -14,8 +14,32 @@ export const OPENCODE_RUNTIME = 'opencode';
 /** Runtimes whose agents run inside a harness sandbox with restrictions, in the order the pickers list them. */
 export const CLI_HARNESS_RUNTIMES: readonly string[] = [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME];
 
-/** Roles that never run on another CLI harness whatever their permissions (their guard and full-power profiles are Claude Code's). */
-export const HARNESS_REFUSED_ROLES: readonly string[] = ['devops', 'ceo'];
+/** Roles that never run on another CLI harness whatever their permissions (the CEO's full-power profile is Claude Code's). */
+export const HARNESS_REFUSED_ROLES: readonly string[] = ['ceo'];
+
+/**
+ * The three guarantees the DevOps engineer relies on, by the words its refusals use (docs/RUNNER.md, "DevOps boxes"). They are
+ * held by the runner (its safety box, the hold of anything above the approval ceiling, the checked grant binds and the card
+ * fence), never by a runtime's own settings or hooks: DevOps runs on a runtime or backend only where that box runs it.
+ */
+export const DEVOPS_GUARANTEES = {
+  approval: 'approval ceiling',
+  worktrees: 'worktree protection',
+  grants: 'grant folders',
+} as const;
+export type DevopsGuarantee = keyof typeof DEVOPS_GUARANTEES;
+const ALL_DEVOPS_GUARANTEES: readonly DevopsGuarantee[] = ['approval', 'worktrees', 'grants'];
+
+/** A DevOps refusal: which guarantees cannot be held, and why. Every DevOps refusal is written with it. */
+export function devopsGuaranteeProblem(missing: readonly DevopsGuarantee[], why: string): string {
+  return `DevOps needs its ${missing.map((m) => DEVOPS_GUARANTEES[m]).join(', ')}, which cannot be held here: ${why}`;
+}
+
+/**
+ * The Claude Code backends whose model calls the DevOps safety box can carry without a credential entering the box (a model
+ * proxy route per backend). Empty until those routes exist: a backend DevOps session would otherwise run outside the box.
+ */
+export const DEVOPS_BOX_BACKENDS: readonly string[] = [];
 
 export interface RuntimeGuarantees {
   runtime: string;
@@ -41,6 +65,13 @@ export interface RuntimeGuarantees {
    * read-only except the allowed folders and files (docs/RUNNER.md, "Path-limited edit").
    */
   pathScopedWrites: boolean;
+  /**
+   * The runner's DevOps safety box can run this CLI (inner and outer box, the model through the proxy, the outer box's command
+   * guard). False: DevOps is refused here, naming the three guarantees.
+   */
+  devopsBox: boolean;
+  /** The box exists only where the session runs in the runner's harness sandbox (Codex: not where it uses its own sandbox). */
+  devopsBoxNeedsHarness?: boolean;
   /**
    * `pathScopedWrites` holds only in the runner's own harness sandbox; the CLI's own sandbox (Codex's permission profile on
    * macOS or with `sandbox: 'native'`) has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
@@ -83,6 +114,9 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     browser: false,
     pathScopedWrites: true,
     pathScopedWritesNeedsHarness: true,
+    // the runner does not launch its DevOps safety box for this CLI yet
+    devopsBox: false,
+    devopsBoxNeedsHarness: true,
   },
   [GEMINI_RUNTIME]: {
     runtime: GEMINI_RUNTIME,
@@ -91,6 +125,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     aomOnlyShell: true,
     browser: false,
     pathScopedWrites: true,
+    devopsBox: false,
   },
   [OPENCODE_RUNTIME]: {
     runtime: OPENCODE_RUNTIME,
@@ -99,6 +134,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     aomOnlyShell: true,
     browser: false,
     pathScopedWrites: true,
+    devopsBox: false,
   },
 };
 
@@ -130,7 +166,9 @@ export function runtimeRoleProblem(
   const g = RUNTIME_GUARANTEES[runtime];
   if (!g) return null;
   const use = 'use Claude Code';
-  if (role.isDevops || HARNESS_REFUSED_ROLES.includes(role.roleKey))
+  // DevOps returns before the permission checks: where the box runs it, the box fixes its tools
+  if (role.isDevops || role.roleKey === 'devops') return devopsRuntimeProblem(runtime, env);
+  if (HARNESS_REFUSED_ROLES.includes(role.roleKey))
     return `the ${role.roleKey} role needs its own guard and full workstation access, which the ${g.short} sandbox cannot provide: ${use}`;
   const p = role.permissions;
   if (!p.allowedTools.includes('shell') && !g.aomOnlyShell)
@@ -152,20 +190,65 @@ export function runtimeRoleProblem(
   return null;
 }
 
+/**
+ * Why the DevOps engineer cannot run on `runtime`, or null when the runner's safety box runs it there (Claude Code, the mock and
+ * any runtime with `devopsBox`). The refusal names the guarantees that cannot be held. Runtime adapters use it for a DevOps
+ * shift or chat they are handed, so that a DevOps session never runs outside the box.
+ */
+export function devopsRuntimeProblem(runtime: string, env: RuntimeEnvironment = {}): string | null {
+  const g = RUNTIME_GUARANTEES[runtime];
+  if (!g) return null;
+  if (!g.devopsBox)
+    return devopsGuaranteeProblem(
+      ALL_DEVOPS_GUARANTEES,
+      `the runner's safety box does not run ${g.short} yet, and ${g.short}'s own settings cannot hold them: use Claude Code`,
+    );
+  if (g.devopsBoxNeedsHarness && env.harness === false)
+    return devopsGuaranteeProblem(
+      ['worktrees', 'grants'],
+      `${g.short} runs in its own sandbox on this workstation, not the runner's safety box: use Claude Code`,
+    );
+  return null;
+}
+
+/**
+ * The refusal a harness adapter gives a DevOps shift or chat it cannot put into the runner's safety box: never run DevOps
+ * outside it. Names the guarantees (the runtime's own reason first, when it has one).
+ */
+export function devopsUnboxedProblem(runtime: string, env: RuntimeEnvironment = {}): string {
+  const short = RUNTIME_GUARANTEES[runtime]?.short ?? runtime;
+  return (
+    devopsRuntimeProblem(runtime, env) ??
+    devopsGuaranteeProblem(
+      ALL_DEVOPS_GUARANTEES,
+      `this ${short} session would run outside the runner's safety box`,
+    )
+  );
+}
+
 /** Should the picker offer this runtime for the role at all (a quick yes/no for the web)? */
 export const runtimeAllowsRole = (runtime: string, role: RoleForRuntimeCheck): boolean =>
   runtimeRoleProblem(runtime, role) === null;
 
 /**
- * Claude Code through Bedrock, Vertex or a gateway uses a credential the runner holds, which the CEO's full-power turns and the
- * DevOps engineer (the owner's own Claude login, the owner's whole machine) cannot take. Null when the model is not a backend model.
+ * Claude Code through Bedrock, Vertex or a gateway uses a credential the runner holds. The CEO's full-power turns cannot take one
+ * (they work with the owner's own Claude login). The DevOps engineer runs on a backend once the safety box carries that backend's
+ * model calls (`DEVOPS_BOX_BACKENDS`); until then its refusal names the guarantees. Null when the model is not a backend model.
  */
 export function claudeBackendRoleProblem(
   model: string,
   role: Pick<RoleForRuntimeCheck, 'roleKey' | 'isDevops'>,
 ): string | null {
-  if (splitBackendModel(model) === null) return null;
-  if (role.isDevops || HARNESS_REFUSED_ROLES.includes(role.roleKey))
+  const b = splitBackendModel(model);
+  if (b === null) return null;
+  if (role.isDevops || role.roleKey === 'devops')
+    return DEVOPS_BOX_BACKENDS.includes(b.backend)
+      ? null
+      : devopsGuaranteeProblem(
+          ALL_DEVOPS_GUARANTEES,
+          `the runner's safety box cannot carry a ${b.backend} credential yet, and it never enters the box: use a Claude model`,
+        );
+  if (HARNESS_REFUSED_ROLES.includes(role.roleKey))
     return `the ${role.roleKey} role works with the owner's own Claude login and full workstation access, which a Bedrock, Vertex or gateway credential cannot give: use a Claude model`;
   return null;
 }
