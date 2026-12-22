@@ -24,6 +24,9 @@ export const CEO_FULL_POWER_CAPABILITY = 'ceo-full-power:1';
 /** `chat.done.degraded`: the turn ran in the restricted profile because the machine owner has not switched full power on. */
 export const CEO_DEGRADED_FULL_POWER_OFF = 'full_power_off';
 
+/** `chat.done.degraded`: the turn ran restricted because the CEO's runtime cannot hold the full-power profile (`ceoFullPowerProblem`). */
+export const CEO_DEGRADED_FULL_POWER_RUNTIME = 'full_power_runtime';
+
 /** A queued owner message older than this asks before it is sent ("This waited 3 days, still want it?"). */
 export const CEO_QUEUE_STALE_HOURS = 72;
 

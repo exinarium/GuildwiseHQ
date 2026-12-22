@@ -14,8 +14,38 @@ export const OPENCODE_RUNTIME = 'opencode';
 /** Runtimes whose agents run inside a harness sandbox with restrictions, in the order the pickers list them. */
 export const CLI_HARNESS_RUNTIMES: readonly string[] = [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME];
 
-/** Roles that never run on another CLI harness whatever their permissions (the CEO's full-power profile is Claude Code's). */
-export const HARNESS_REFUSED_ROLES: readonly string[] = ['ceo'];
+/**
+ * Roles that never run on another CLI harness whatever their permissions. Empty since the CEO runs its restricted profile on
+ * every runtime (GWP-444) and DevOps runs in the runner's safety box (GWP-443); kept for the callers that list it.
+ */
+export const HARNESS_REFUSED_ROLES: readonly string[] = [];
+
+/**
+ * The CEO's guarantees, by the words its refusals use. Its restricted profile (read, its own scratch, the shell limited to aom,
+ * no web or MCP) runs on every runtime that can limit the shell to aom; its full-power profile needs Claude Code.
+ */
+export const CEO_GUARANTEES = {
+  aomShell: 'a shell limited to aom',
+  fullPower: "the full-power profile (Claude Code's deny floor, guard hook and permission relay)",
+} as const;
+export type CeoGuarantee = keyof typeof CEO_GUARANTEES;
+
+/** "the CEO cannot run on <where>: <guarantee> is not available (<why>)": role and runtime words only, never a credential. */
+export const ceoGuaranteeProblem = (where: string, g: CeoGuarantee, why?: string): string =>
+  `the CEO cannot run on ${where}: ${CEO_GUARANTEES[g]} is not available${why ? ` (${why})` : ''}`;
+
+/**
+ * The CEO's real permissions on every runtime (what `buildCeoSettings` gives it on Claude Code): read, its scratch, and a
+ * shell limited to aom. The stored role says `shell`; a harness adapter must never read that as a full shell.
+ */
+export const CEO_EFFECTIVE_PERMISSIONS: Pick<AgentPermissions, 'allowedTools' | 'writableGlobs' | 'browser'> = {
+  allowedTools: ['read'],
+  writableGlobs: [],
+  browser: false,
+};
+
+/** Is this the CEO (the built-in role)? */
+export const isCeoRole = (role: { roleKey: string }): boolean => role.roleKey === 'ceo';
 
 /**
  * The three guarantees the DevOps engineer relies on, by the words its refusals use (docs/RUNNER.md, "DevOps boxes"). They are
@@ -195,6 +225,20 @@ export function runtimeRoleRefusal(
     const message = devopsRuntimeProblem(runtime, env);
     return message === null ? null : { guarantee: 'own_guard', message };
   }
+  // the CEO is aom-only everywhere (its stored shell is never given): the browser and path checks below do not apply to it
+  if (isCeoRole(role)) {
+    if (!g.aomOnlyShell) return { guarantee: 'aom_only_shell', message: ceoGuaranteeProblem(g.short, 'aomShell') };
+    if (g.aomOnlyShellNeedsHarness && env.harness === false)
+      return {
+        guarantee: 'aom_only_shell',
+        message: ceoGuaranteeProblem(
+          `${g.short} here`,
+          'aomShell',
+          `${g.short} runs in its own sandbox on this workstation, not the runner's`,
+        ),
+      };
+    return null;
+  }
   if (HARNESS_REFUSED_ROLES.includes(role.roleKey))
     return {
       guarantee: 'own_guard',
@@ -368,6 +412,32 @@ export function claudeBackendRoleProblem(
           `the runner's safety box cannot carry a ${b.backend} credential yet, and it never enters the box: use a Claude model`,
         );
   return backendRoleRefusal(role)?.message ?? null;
+}
+
+/**
+ * Where a CEO full-power turn (an owner turn or a standing-order turn) can run: Claude Code on any backend (the box carries
+ * the backend's model calls), and the mock. Elsewhere an owner turn runs restricted and says why, and an order turn is refused
+ * with this text.
+ */
+export function ceoFullPowerProblem(runtime: string): string | null {
+  if (runtime === 'claude-code' || runtime === 'mock') return null;
+  return ceoGuaranteeProblem(RUNTIME_GUARANTEES[runtime]?.short ?? runtimeShortName(runtime), 'fullPower');
+}
+
+const runtimeShortName = (runtime: string): string => (runtime === 'direct' ? 'a direct model' : runtime);
+
+/** The words the direct-model runtime refuses an agent with (sandboxGate): it has no shell, no files and no edit tools. */
+export const DIRECT_RUNTIME_ROLE_TEXT =
+  'the direct API models have no shell or edit tools, so an agent cannot run on them: pick them for a Discovery or Boardroom seat instead';
+
+/**
+ * The direct-model runtime as an agent's home runtime: business roles (office work) and the CEO (its actions are the typed
+ * `aom` tool over the same runner IPC); every other role keeps today's text.
+ */
+export function directRuntimeRoleProblem(role: { roleKey: string; isDevops?: boolean; business?: boolean }): string | null {
+  if (role.isDevops) return DIRECT_RUNTIME_ROLE_TEXT;
+  if (isCeoRole(role) || role.business) return null;
+  return DIRECT_RUNTIME_ROLE_TEXT;
 }
 
 /**

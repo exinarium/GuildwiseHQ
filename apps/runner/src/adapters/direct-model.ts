@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  CEO_AOM_TOOL,
+  COMMON_TOOLS,
   chatToolsFor,
   DIRECT_RUNTIME,
   directProvider,
@@ -10,7 +12,7 @@ import {
   splitDirectModel,
   type Usage,
 } from '@aom/shared';
-import { isStepCount, streamText, type ToolSet } from 'ai';
+import { isStepCount, streamText, type ToolSet, tool } from 'ai';
 import { withPromptCaching } from '../direct/cache.ts';
 import { ContextProbe } from '../direct/context-probe.ts';
 import { guardedFetch, type Resolver } from '../direct/guarded-fetch.ts';
@@ -18,7 +20,7 @@ import { ChatHistory, type HistoryMessage } from '../direct/history.ts';
 import { defaultModelFactory, type FetchLike, type ModelFactory, ModelLister } from '../direct/models.ts';
 import { officeShiftTools } from '../direct/office-tools.ts';
 import type { ProviderStore } from '../direct/store.ts';
-import { buildToolSet, summarizeCall } from '../direct/tools.ts';
+import { buildToolSet, runAomTool, summarizeCall } from '../direct/tools.ts';
 import type { Logger } from '../log.ts';
 import { nullLogger } from '../log.ts';
 import { redact } from '../secrets/redact.ts';
@@ -252,6 +254,7 @@ export class DirectModelAdapter implements RuntimeAdapter {
    * handling applies and the card is never left stuck.
    */
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
+    if (input.kind === 'ceo' || input.agent.roleKey === 'ceo') return this.startCeo(input);
     if ((input.kind && input.kind !== 'card') || input.devopsGuard || input.devopsBox)
       throw new Error('the direct-model runtime has no shell or edit tools: it cannot work cards');
     const ipcUrl = input.env?.AOM_IPC_URL;
@@ -280,6 +283,43 @@ export class DirectModelAdapter implements RuntimeAdapter {
     });
   }
 
+  /**
+   * A CEO wake: the CEO's `aom` tool and the read-only common tools, nothing else. The wake succeeds only when an
+   * `aom ceo done` or `aom ceo report` call went through (exit 0), as an office shift needs its report.
+   */
+  private startCeo(input: ShiftStartInput): RuntimeSession {
+    if (input.kind !== 'ceo' || input.agent.roleKey !== 'ceo' || input.devopsGuard || input.devopsBox)
+      throw new Error('runtime_role_refused: only the CEO runs CEO shifts, and the CEO runs only those');
+    const ipcUrl = input.env?.AOM_IPC_URL;
+    const ipcToken = input.env?.AOM_SHIFT_TOKEN;
+    if (!ipcUrl || !ipcToken || !input.prompt)
+      throw new Error('the direct-model runtime cannot run a CEO shift without the runner IPC');
+    const ipc = { url: ipcUrl, token: ipcToken };
+    let reported = false;
+    return this.run({
+      agentModel: input.agent.model,
+      instructions: input.instructionsMarkdown,
+      messages: [{ role: 'user', content: input.prompt }],
+      priorCount: 0,
+      tools: (signal) => ({
+        ...buildToolSet(COMMON_TOOLS, ipc, signal),
+        aom: tool({
+          description: CEO_AOM_TOOL.description,
+          inputSchema: CEO_AOM_TOOL.input as never,
+          execute: async (raw: unknown) => {
+            const call = raw as { verb: string; args: string[] };
+            const text = await runAomTool(call, ipc, signal);
+            if (call.verb === 'ceo' && (call.args[0] === 'done' || call.args[0] === 'report')) reported = true;
+            return text;
+          },
+        }) as ToolSet[string],
+      }),
+      maxSteps: this.opts.maxSteps,
+      timeoutMs: Math.max(60_000, input.maxShiftMinutes * 60_000),
+      finish: () => (reported ? null : 'the CEO ended without aom ceo done or aom ceo report'),
+    });
+  }
+
   /** The memory of the chat is on this workstation (a pruned or unknown id has none). */
   hasSession(input: { sessionId: string }): boolean {
     return this.history.load(input.sessionId).length > 0;
@@ -288,7 +328,12 @@ export class DirectModelAdapter implements RuntimeAdapter {
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
     const tools: SessionToolDef[] = input.sessionTurn
       ? sessionToolsFor(input.sessionTurn.purpose, { delegate: input.delegate === true })
-      : chatToolsFor({ playbook: !!input.playbookGrants?.length, delegate: input.delegate === true });
+      : chatToolsFor({
+          playbook: !!input.playbookGrants?.length,
+          delegate: input.delegate === true,
+          // the CEO acts through its `aom` tool (the same parser, rpc and IPC handler as `aom ceo ...` in a shell)
+          ceo: input.agent.roleKey === 'ceo',
+        });
     const ipcUrl = input.env.AOM_IPC_URL;
     const ipcToken = input.env.AOM_SHIFT_TOKEN;
     // A plain chat remembers its earlier messages (the runtime session id names the file); a session turn carries its history.

@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { CEO_DEGRADED_FULL_POWER_OFF, type CeoOrderSpec } from '@aom/shared';
+import {
+  CEO_DEGRADED_FULL_POWER_OFF,
+  CEO_DEGRADED_FULL_POWER_RUNTIME,
+  type CeoOrderSpec,
+  ceoFullPowerProblem,
+} from '@aom/shared';
 
 /**
  * Which profile a chat turn runs in (docs/design/ceo-front-door.md section 3.2). The SERVER decides the provenance
@@ -13,12 +18,18 @@ import { CEO_DEGRADED_FULL_POWER_OFF, type CeoOrderSpec } from '@aom/shared';
  * - `degraded`: an owner turn without the opt-in or without the local action runs restricted and reports
  *   `chat.done.degraded`.
  * - `refuse`: an order turn that lacks the opt-in or an Owner-marked, hash-matching authorization.
+ * - On a runtime that cannot hold the full-power profile (`ceoFullPowerProblem`: anything but Claude Code), an owner turn is
+ *   `degraded` (`full_power_runtime`) and an order turn refused (`full_power_runtime`), before the opt-in is looked at, so
+ *   no local turn is consumed.
  */
 export type ChatProfile =
   | { kind: 'restricted' }
   | { kind: 'full'; mode: 'owner' | 'order' }
-  | { kind: 'degraded'; degraded: typeof CEO_DEGRADED_FULL_POWER_OFF }
-  | { kind: 'refuse'; error: 'full_power_off' | 'order_not_authorized' | 'local_turn_required' };
+  | { kind: 'degraded'; degraded: typeof CEO_DEGRADED_FULL_POWER_OFF | typeof CEO_DEGRADED_FULL_POWER_RUNTIME }
+  | {
+      kind: 'refuse';
+      error: 'full_power_off' | 'order_not_authorized' | 'local_turn_required' | 'full_power_runtime';
+    };
 
 export const orderVersionHash = (title: string, body: string): string =>
   createHash('sha256').update(`${title}\n${body}`).digest('hex');
@@ -33,7 +44,8 @@ export function orderAuthorized(order: CeoOrderSpec | undefined): boolean {
 export function selectChatProfile(
   msg: {
     ceoMode?: 'owner' | 'order' | undefined;
-    agent: { roleKey: string };
+    /** The agent's runtime (absent: Claude Code, as before). */
+    agent: { roleKey: string; runtime?: string };
     order?: CeoOrderSpec | undefined;
   },
   local: {
@@ -43,6 +55,10 @@ export function selectChatProfile(
   },
 ): ChatProfile {
   if (!msg.ceoMode || msg.agent.roleKey !== 'ceo') return { kind: 'restricted' };
+  if (ceoFullPowerProblem(msg.agent.runtime ?? 'claude-code'))
+    return msg.ceoMode === 'order'
+      ? { kind: 'refuse', error: 'full_power_runtime' }
+      : { kind: 'degraded', degraded: CEO_DEGRADED_FULL_POWER_RUNTIME };
   if (msg.ceoMode === 'order') {
     if (!orderAuthorized(msg.order)) return { kind: 'refuse', error: 'order_not_authorized' };
     if (!local.fullPower) return { kind: 'refuse', error: 'full_power_off' };

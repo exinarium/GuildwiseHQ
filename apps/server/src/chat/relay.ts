@@ -474,9 +474,9 @@ export class ChatRelay {
     // The model: this message's choice, else the conversation's, else the default. `thread` scope makes the choice stick.
     const threadChoice = msg.modelScope === 'thread' && msg.model ? msg.model : undefined;
     const reports = await runtimeReports(ctx.pool, row.workstation_id);
-    // A model picked in this request must be one the workstation can run (a direct model needs its provider's key there).
+    // A model picked in this request must be one the workstation can run (installed, its provider's key or backend there).
     const picked = threadChoice ?? msg.model;
-    if (picked?.runtime === DIRECT_RUNTIME && runtimeProblem(reports, picked))
+    if (picked && runtimeProblem(reports, picked))
       return this.fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
     const resolved = resolveTurnModel(
       row,

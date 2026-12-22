@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   type AgentRuntimeSpec,
+  agentPlacementProblem,
+  CEO_EFFECTIVE_PERMISSIONS,
   CEO_DEGRADED_FULL_POWER_OFF,
   CEO_FULL_POWER_CAPABILITY,
   CEO_QUEUE_STALE_HOURS,
@@ -12,11 +14,9 @@ import {
   type ModelChoice,
   modelChoiceLabel,
   normalizeJobKind,
-  RUNTIME_GUARANTEES,
   type RunnerToServerOf,
   renderConversationHistory,
   resolveModelChoice,
-  splitBackendModel,
   streamId,
   type ToolCounts,
 } from '@aom/shared';
@@ -78,17 +78,17 @@ export function resolveTurnModel(
   reports: readonly RuntimeReport[] = [],
 ): { choice: ModelChoice; source: 'message' | 'thread' | 'default' } | null {
   const providers = providersOf(reports);
-  // The CEO never runs on a CLI harness runtime (Codex, Gemini CLI, opencode: their sandboxes cannot give the CEO's restricted
-  // profile) nor on a Bedrock, Vertex or gateway model (it works with the owner's own Claude login): not a choice for it.
+  // The shared rule decides where the CEO runs (its restricted profile runs on every runtime that can limit the shell to aom,
+  // and on every Claude Code backend): no copy of it here.
+  const ceo = { roleKey: 'ceo', permissions: CEO_EFFECTIVE_PERMISSIONS };
   const known = (c: ModelChoice): boolean =>
-    !RUNTIME_GUARANTEES[c.runtime] &&
-    !(c.runtime === 'claude-code' && splitBackendModel(c.model) !== null) &&
+    agentPlacementProblem(c.runtime, c.model, ceo) === null &&
     isKnownChoice(c, c.runtime === DIRECT_RUNTIME && reports.length ? providers : undefined);
   const r = resolveModelChoice({
     message: message ?? null,
     thread: threadOverride(threadRow),
     default: defaultChoiceOf(agent, chat),
-    isAvailable: (c) => c.runtime !== DIRECT_RUNTIME || !runtimeProblem(reports, c),
+    isAvailable: (c) => !runtimeProblem(reports, c),
   });
   if (r.source !== 'default' && !known(r.choice)) return null;
   return r;
