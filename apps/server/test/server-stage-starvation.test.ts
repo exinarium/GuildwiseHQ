@@ -45,7 +45,10 @@ async function serverStagesWorkflow(baseId: string): Promise<string> {
     outcomes,
   });
   def.stages.push(
-    serverStage('github_review', 'pr_review', [outcome('posted', 'success'), outcome('not_posted', 'failure')]),
+    serverStage('github_review', 'pr_review', [
+      outcome('posted', 'success'),
+      outcome('not_posted', 'failure'),
+    ]),
     serverStage('deploy_test', 'test_deploy', [outcome('ready', 'success')]),
   );
   const id = randomUUID();
@@ -74,7 +77,14 @@ async function cardIn(stage: string, agoMinutes: number): Promise<string> {
     `UPDATE cards SET workflow_version_id=$2, stage=$3, status='queued', claim_id=NULL,
        queued_at=now() - make_interval(mins => $4), repo_id=$5, base_branch='main', finalize_action='merge',
        finalize_result=$6 WHERE id=$1`,
-    [card.id, wfId, stage, agoMinutes, w.repoId, JSON.stringify({ mergeCommit: randomUUID().replace(/-/g, '').padEnd(40, 'a') })],
+    [
+      card.id,
+      wfId,
+      stage,
+      agoMinutes,
+      w.repoId,
+      JSON.stringify({ mergeCommit: randomUUID().replace(/-/g, '').padEnd(40, 'a') }),
+    ],
   );
   return card.id as string;
 }
