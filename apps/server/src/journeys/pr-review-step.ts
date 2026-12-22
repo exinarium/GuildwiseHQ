@@ -31,6 +31,14 @@ export async function previousCardTarget(db: Queryable, instanceId: string): Pro
     [instanceId],
   );
   if (!card) return { ok: false, reason: 'there is no previous card in this journey' };
+  return cardChangeTarget(db, card);
+}
+
+/**
+ * The finished change of a card (needs `id, repo_id, base_branch, finalize_action, finalize_result`): its merge commit
+ * as a range, or its pull request at the last seen head. Shared by the journey step and the workflow stage.
+ */
+export async function cardChangeTarget(db: Queryable, card: Row): Promise<StepTarget> {
   if (!card.repo_id) return { ok: false, reason: 'the previous card has no repository' };
   const result = (card.finalize_result ?? {}) as { mergeCommit?: string; prUrl?: string };
   if (card.finalize_action === 'merge' && result.mergeCommit && SHA40.test(result.mergeCommit)) {

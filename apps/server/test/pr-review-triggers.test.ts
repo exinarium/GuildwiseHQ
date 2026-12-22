@@ -3,6 +3,7 @@ import { PR_LIST_CAPABILITY, PR_REVIEW_REPO_SETTINGS_TODAY, type PrReviewRepoSet
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { applyPrListResult, requestPrList } from '../src/commands/pr-only.ts';
 import { fireDuePrReviewSchedules, scheduleDue } from '../src/review/branch-heads.ts';
+import { stageOutcomeOf } from '../src/review/workflow-stage.ts';
 import { closeAdminPool } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, type World } from './helpers/world.ts';
@@ -87,7 +88,12 @@ describe('pull request opened: webhook and poll pick-up', () => {
     await listAnswer(list, 'webhook');
     await listAnswer(list, 'poll');
     expect(await requests()).toEqual([
-      expect.objectContaining({ source: 'pr_opened', pickup: 'webhook', cap_class: 'auto', follow_up: false }),
+      expect.objectContaining({
+        source: 'pr_opened',
+        pickup: 'webhook',
+        cap_class: 'auto',
+        follow_up: false,
+      }),
     ]);
   });
 
@@ -199,6 +205,16 @@ describe('schedule', () => {
     await seed(B, A, twoDaysAgo());
     expect(await fireDuePrReviewSchedules(w.t.app.ctx)).toEqual([]);
     expect(await requests()).toEqual([]);
+  });
+});
+
+describe('Review on GitHub workflow stage outcome', () => {
+  it('a posted review routes posted whatever its findings; one that could not run or post routes not_posted', () => {
+    expect(stageOutcomeOf('posted')).toBe('posted');
+    expect(stageOutcomeOf('failed')).toBe('not_posted');
+    expect(stageOutcomeOf('skipped')).toBe('not_posted');
+    expect(stageOutcomeOf('queued')).toBeNull();
+    expect(stageOutcomeOf('started')).toBeNull();
   });
 });
 

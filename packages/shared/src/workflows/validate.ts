@@ -72,6 +72,9 @@ export type IssueCode =
   | 'server_has_role'
   | 'env_strict_misplaced'
   | 'evidence_misplaced'
+  // rule 15 (the 'Review on GitHub' server stage)
+  | 'pr_review_not_after_finalize'
+  | 'pr_review_outcomes'
   // custom workflows only
   | 'not_custom'
   | 'invalid_key'
@@ -544,6 +547,30 @@ export function validateWorkflow(
       err(14, 'env_strict_misplaced', `stage '${s.id}': envStrict needs environment 'project'`, s.id);
     if (s.requireBuildEvidence && s.kind !== 'agent')
       err(14, 'evidence_misplaced', `stage '${s.id}': only agent stages can require build evidence`, s.id);
+  }
+
+  // Rule 15: a 'Review on GitHub' server stage reviews the finished change, so it follows Finalize: it is entered only
+  // from Finalize's `finalized` outcome, and it offers the outcomes `posted` and `not_posted`.
+  for (const s of def.stages) {
+    if (s.kind !== 'server' || s.server?.action !== 'pr_review') continue;
+    const entries = def.stages.flatMap((from) =>
+      from.outcomes.filter((o) => o.to === s.id && from.id !== s.id).map((o) => ({ from: from.id, o: o.id })),
+    );
+    if (entries.some((e) => e.from !== 'finalize' || e.o !== 'finalized'))
+      err(
+        15,
+        'pr_review_not_after_finalize',
+        `stage '${s.id}': Review on GitHub must follow Finalize (entered only from its 'finalized' outcome)`,
+        s.id,
+      );
+    const ids = new Set(s.outcomes.map((o) => o.id));
+    if (!ids.has('posted') || !ids.has('not_posted'))
+      err(
+        15,
+        'pr_review_outcomes',
+        `stage '${s.id}': Review on GitHub needs the outcomes 'posted' and 'not_posted'`,
+        s.id,
+      );
   }
 
   // Warnings.

@@ -37,6 +37,7 @@ import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { prReviewStagePass } from '../review/workflow-stage.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { workflowView } from './cards.ts';
 import { canPostAs, explicitPostAs, loadIdentityPlan, POST_AS_RUNNER_TOO_OLD_MESSAGE } from './commit-as.ts';
@@ -401,6 +402,8 @@ export async function testEnvironmentPass(ctx: Ctx): Promise<void> {
     await sweepTestEnvironments(ctx);
     await handleFailedEnvironments(ctx);
     await testDeployPass(ctx);
+    // the 'Review on GitHub' stage after Finalize: requests the review and routes the card on when it ends
+    await prReviewStagePass(ctx).catch((err) => ctx.log.warn({ err }, 'review stage pass failed'));
     await provisionPass(ctx);
   } catch (err) {
     ctx.log.error({ err }, 'test environment pass failed');

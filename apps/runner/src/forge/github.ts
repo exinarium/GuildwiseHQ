@@ -580,7 +580,8 @@ export class GitHubForge implements Forge {
       try {
         const list = JSON.parse(p.stdout || '[]') as { number?: unknown; merge_commit_sha?: unknown }[];
         const hit = Array.isArray(list) ? list.find((x) => x.merge_commit_sha === headSha) : undefined;
-        if (hit && Number.isInteger(hit.number) && (hit.number as number) > 0) mergedPr = hit.number as number;
+        if (hit && Number.isInteger(hit.number) && (hit.number as number) > 0)
+          mergedPr = hit.number as number;
       } catch {
         mergedPr = null;
       }

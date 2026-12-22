@@ -109,7 +109,8 @@ export async function fireDuePrReviewSchedules(ctx: Ctx): Promise<string[]> {
       );
       // the head is read by the list; until it was seen once there is nothing to review
       if (!head) return false;
-      if (!scheduleDue(cron, head.last_scheduled_at ? new Date(head.last_scheduled_at) : null, now)) return false;
+      if (!scheduleDue(cron, head.last_scheduled_at ? new Date(head.last_scheduled_at) : null, now))
+        return false;
       await exec(
         tx,
         `UPDATE pr_review_branch_heads SET last_scheduled_at=$3, last_scheduled_head=$4

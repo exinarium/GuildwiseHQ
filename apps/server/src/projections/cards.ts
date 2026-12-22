@@ -948,7 +948,8 @@ export const cardProjectors: Record<string, Projector> = {
           [
             p.cardId,
             p.toStage,
-            p.toStage === 'qa_steps' ? 'queued' : 'waiting',
+            // the QA steps and a 'Review on GitHub' server stage are worked (queued); manual QA waits for the person
+            p.toStage === 'manual_qa' ? 'waiting' : 'queued',
             e.createdAt,
             p.workflowVersionId ?? null,
           ],
