@@ -231,6 +231,7 @@ export function toShiftDto(s: Row): ShiftDto {
     overflow: s.overflow,
     effort: s.effort ?? null,
     startModel: s.start_model ?? null,
+    requestedModel: s.model,
     startedAt: iso(s.started_at) as string,
     endedAt: iso(s.ended_at),
     durationMs: s.duration_ms,
