@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths } from '../support/env.ts';
-import { pairRunner, startRunner } from '../support/runner.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
+import { approveHeld, pairRunner, startRunner } from '../support/runner.ts';
 import { saveJourneyInDesigner } from '../support/ui.ts';
 
 // Journey waits, gates and webhooks: a wait configured in the designer shows its deadline on the instance; a timeout runs
@@ -14,6 +14,9 @@ import { saveJourneyInDesigner } from '../support/ui.ts';
 // desk or the instance and follows its approve or reject handoff, also after an escalation; an inbound hook with a bad
 // signature is refused with 401 and nothing of the payload is kept, a signed one starts a journey on a new or matched
 // record; an outbound call is sent by the workstation, retried with backoff and its final result shown on the instance.
+// A private or loopback target the workstation's owner has not listed is refused at once (a final failure that follows the
+// failed handoff, never retried); the retry cases list the test receiver as the owner would, which needs the owner's local
+// approval and so is left out of agent sessions.
 // Standalone: its own user, organization, project and mock runner. The server's test clock is moved forward (minutes and
 // hours, never across a day) to make deadlines due.
 test.describe.configure({ mode: 'serial' });
@@ -55,6 +58,7 @@ type Call = {
   status: string;
   attempts: number;
   lastHttpStatus: number | null;
+  lastError: string | null;
   nextAttemptAt: string | null;
 };
 
@@ -599,7 +603,69 @@ const callDef = (path: string) => ({
   ],
 });
 
+test('outbound webhook: a private target the owner has not listed is refused at once, recorded as failed and follows the failed handoff', async () => {
+  const id = await createJourney(callDef('/private'));
+  const inst = await start(id, 'Pia Private');
+  await tick();
+  const refused = await waitFor(
+    'the call to be refused',
+    async () => (await waitsOf(inst)).calls[0] as Call,
+    (c) => c?.status === 'failed',
+  );
+  expect(refused.attempts).toBe(1);
+  expect(refused.lastHttpStatus).toBeNull();
+  expect(refused.nextAttemptAt).toBeNull();
+  expect(refused.lastError ?? '').toMatch(/private network/);
+  await instanceAt(inst, 'manual', 'open');
+  expect(received.filter((r) => r.path === '/private')).toHaveLength(0);
+  await page.goto(`/journeys/instances/${inst}`);
+  const card = page.getByTestId(`call-${refused.id}`);
+  await expect(card.getByText('failed', { exact: true })).toBeVisible();
+  await expect(card).toContainText('1 attempt');
+  await expect(card).toContainText('private network');
+
+  // no automatic retry: the same policy would refuse every try, and the wait does not crash
+  await advance(2 * MIN);
+  await page.waitForTimeout(1_500);
+  const later = (await waitsOf(inst)).calls[0] as Call;
+  expect(later.status).toBe('failed');
+  expect(later.attempts).toBe(1);
+  await instanceAt(inst, 'manual', 'open');
+  expect(received.filter((r) => r.path === '/private')).toHaveLength(0);
+});
+
+test('setup: the owner lists the test receiver as a private endpoint', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+  const endpoint = `127.0.0.1:${new URL(receiverUrl).port}`;
+  const put = await api.put(`/api/workstations/${workstationId}/private-endpoints`, {
+    data: { endpoints: [endpoint] },
+  });
+  expect(put.status(), await put.text()).toBe(202);
+  // provider.endpoints.set is always held on the workstation for the owner's local yes
+  const hold = await waitFor(
+    'the hold of the private endpoint list',
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT hold_id FROM workstation_holds WHERE workstation_id=$1 AND kind='provider.endpoints' AND closed_at IS NULL`,
+        [workstationId],
+      ),
+    (r) => r.length >= 1,
+    60_000,
+  );
+  approveHeld(HOME, hold[0]!.hold_id);
+  await waitFor(
+    'the endpoint on the workstation',
+    async () =>
+      (await (await api.get(`/api/workstations/${workstationId}/providers`)).json()) as {
+        privateEndpoints?: string[];
+      },
+    (p) => (p.privateEndpoints ?? []).includes(endpoint),
+    30_000,
+  );
+});
+
 test('outbound webhook: a failed call is retried after the backoff, and the success shows on the instance', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const id = await createJourney(callDef('/flaky'));
   const inst = await start(id, 'Fay Flaky');
   await tick();
@@ -637,6 +703,7 @@ test('outbound webhook: a failed call is retried after the backoff, and the succ
 });
 
 test('outbound webhook: a call that keeps failing ends as failed on the instance and follows the failed handoff', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const id = await createJourney(callDef('/down'));
   const inst = await start(id, 'Dora Down');
   await tick();
