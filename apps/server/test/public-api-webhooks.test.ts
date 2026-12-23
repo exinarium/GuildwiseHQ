@@ -1,8 +1,10 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createServer, get as httpGet, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { PUBLIC_WEBHOOK_MAX_ATTEMPTS } from '@aom/shared';
+import { PUBLIC_WEBHOOK_MAX_ATTEMPTS, PublicEventSchema } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
+import type { AppendInput } from '../src/eventstore/types.ts';
 import {
   disableQuietFailingWebhooks,
   fanOutWebhooks,
@@ -569,5 +571,63 @@ describe('webhook secrets and the idempotency store', () => {
     expect(
       (await q(`SELECT 1 FROM api_idempotency WHERE idem_key='secret-patch-1' AND state='done'`)).length,
     ).toBe(1);
+  });
+});
+
+describe('outgoing webhooks: Ada events', () => {
+  it('delivers an Ada report as a signed ada.report_posted to a key that reads Ada', async () => {
+    const orgId = (await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0]?.org_id as string;
+    const projects = (await q(`SELECT id FROM projects WHERE org_id=$1 AND status='active'`, [orgId])).map(
+      (r) => r.id as string,
+    );
+    const adaKey = await mkKey(['events:subscribe', 'ada:read'], projects);
+    const sub = await api(adaKey, 'POST', '/api/v1/webhooks', { url, types: ['ada.*'] });
+    expect(sub.status, JSON.stringify(sub.body)).toBe(201);
+    const secret = sub.body.secret as string;
+
+    const itemId = randomUUID();
+    await w.t.app.ctx.store.append([
+      {
+        streamId: `desk-${itemId}`,
+        event: {
+          type: 'DeskItemCreated',
+          payload: {
+            deskItemId: itemId,
+            kind: 'alert',
+            subkind: 'ceo_report',
+            title: 'Daily report 2026-12-02',
+            body: 'All quiet.',
+            options: [],
+            blocking: false,
+            pinned: false,
+            affectedCardIds: [],
+            data: { digest: { localDate: '2026-12-02' } },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(orgId),
+      } as AppendInput,
+    ]);
+    hits = [];
+    answer = 200;
+    await fanOutWebhooks(w.t.app.ctx);
+    await kickWebhookSender(w.t.app.ctx);
+    const hit = hits.find((h) => h.headers['x-guildwise-event'] === 'ada.report_posted');
+    expect(hit).toBeTruthy();
+    const ts = hit?.headers['x-guildwise-timestamp'] as string;
+    const sig = `sha256=${createHmac('sha256', secret).update(`${ts}.${hit?.body}`).digest('hex')}`;
+    expect(hit?.headers['x-guildwise-signature']).toBe(sig);
+    const event = PublicEventSchema.parse(JSON.parse(hit?.body as string));
+    expect(event).toMatchObject({
+      type: 'ada.report_posted',
+      projectId: null,
+      actor: { kind: 'ada', name: 'Ada' },
+      data: { itemId },
+    });
+    const delivered = await q(
+      `SELECT status FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='ada.report_posted'`,
+      [sub.body.id],
+    );
+    expect(delivered.map((d) => d.status)).toEqual(['delivered']);
   });
 });

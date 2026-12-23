@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PUBLIC_API_OPERATIONS } from '@aom/shared';
+import { PUBLIC_API_OPERATIONS, PublicAdaReportSchema } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -507,5 +507,70 @@ describe('public API reads: desk, backlog, delivery, Ada', () => {
     expect(denied.body.error.details.reason).toBe('ada_read_needs_all_projects');
     expect((await get(adaKey, '/api/v1/ada/report')).body.error.code).toBe('report_not_found');
     expect((await get(adaKey, '/api/v1/ada/decided-for-you')).body).toEqual({ data: [], nextCursor: null });
+  });
+
+  it('serves the Ada report: its date, what needs you, what Ada decided and what the team handled', async () => {
+    const adaKey = await key(a, ['ada:read'], [a.projectId, secondProject]);
+    const orgId = (await q('SELECT org_id FROM projects WHERE id=$1', [a.projectId]))[0]?.org_id as string;
+    const decidedId = randomUUID();
+    const recommendedId = randomUUID();
+    await q(
+      `INSERT INTO ceo_actions (id, org_id, class, action, mode, status, confidence, idem_key, result, created_at, event_seq)
+       VALUES ($1,$2,'desk.triage','x','decided','done',1,$3,'{}'::jsonb,now(),
+         (SELECT COALESCE(max(event_seq),0)+1 FROM ceo_actions))`,
+      [decidedId, orgId, `k:${decidedId}`],
+    );
+    const report = async (localDate: string, body: string, at: string) => {
+      const id = randomUUID();
+      await q(
+        `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, title, body, data, created_at, updated_at)
+         VALUES ($1,$2,NULL,'alert','ceo_report',$3,$4,$5,$6,$6)`,
+        [
+          id,
+          orgId,
+          `Daily report ${localDate}`,
+          body,
+          JSON.stringify({
+            digest: { localDate, resolvedByBa: [{ id: 'b1', title: 'Old card', how: 'closed as done' }] },
+            ceo: {
+              actions: [
+                {
+                  id: recommendedId,
+                  class: 'desk.answer',
+                  mode: 'recommended',
+                  subject: 'Pick a release day',
+                },
+                { id: decidedId, class: 'desk.triage', mode: 'decided', subject: null },
+              ],
+            },
+          }),
+          at,
+        ],
+      );
+      return id;
+    };
+    const older = await report('2026-12-01', 'The first report.', '2026-12-01T18:00:00Z');
+    const newer = await report('2026-12-02', 'The second report.', '2026-12-02T18:00:00Z');
+
+    const latest = await get(adaKey, '/api/v1/ada/report');
+    expect(latest.status).toBe(200);
+    const body = PublicAdaReportSchema.strict().parse(latest.body);
+    expect(body).toMatchObject({
+      id: newer,
+      date: '2026-12-02',
+      fallback: false,
+      body: 'The second report.',
+      bodyTruncated: false,
+      needsYou: [{ actionId: recommendedId, class: 'desk.answer', subject: 'Pick a release day' }],
+      handledByTheTeam: [{ id: 'b1', title: 'Old card', outcome: 'closed as done' }],
+    });
+    expect(body.decidedForYou.map((d) => d.id)).toEqual([decidedId]);
+
+    const byDate = await get(adaKey, '/api/v1/ada/report?date=2026-12-01');
+    expect(byDate.status).toBe(200);
+    expect(byDate.body).toMatchObject({ id: older, date: '2026-12-01', body: 'The first report.' });
+    expect((await get(adaKey, '/api/v1/ada/report?date=2026-11-30')).body.error.code).toBe(
+      'report_not_found',
+    );
   });
 });
