@@ -261,7 +261,9 @@ describe('Ada works a key message as an untrusted wake', () => {
     const seen: string[] = [];
     let cursor: string | null = '';
     while (cursor !== null) {
-      const page = (await read(secret, `?limit=2${cursor ? `&cursor=${cursor}` : ''}`)).json();
+      const page: { data: { id: string }[]; nextCursor: string | null } = (
+        await read(secret, `?limit=2${cursor ? `&cursor=${cursor}` : ''}`)
+      ).json();
       seen.push(...page.data.map((m: { id: string }) => m.id));
       cursor = page.nextCursor;
     }
