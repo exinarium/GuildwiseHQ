@@ -2,8 +2,15 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'no
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
-import { OpencodeAdapter, opencodeBoxPermission, opencodeDevopsRefusal } from '../src/adapters/opencode.ts';
+import {
+  OPENCODE_OUTER_LACKS,
+  OpencodeAdapter,
+  opencodeBoxPermission,
+  opencodeDevopsRefusal,
+  opencodeDevopsWork,
+} from '../src/adapters/opencode.ts';
 import type { RuntimeSession } from '../src/adapters/types.ts';
+import { devopsGuardShellProbe } from '../src/box/devops-launch.ts';
 import { grantFolders } from '../src/box/grant-record.ts';
 import { GUARD_SHELL_REFUSED, GUARDED_MARKER } from '../src/box/guard-shell.ts';
 import { OpencodeRuntimeConfigSchema } from '../src/config.ts';
@@ -44,7 +51,8 @@ async function world(
     probe?: string | null;
     key?: boolean;
     command?: { bin: string; args: string[] };
-    outerBox?: boolean;
+    /** the guard shell probe's answer (null: it can run here); absent: the real probe */
+    guardShell?: string | null;
   } = {},
 ) {
   const t = tmp();
@@ -73,7 +81,7 @@ async function world(
       sandboxProbe: () => ({ ok: true, reason: 'test' }),
       boxProbe: () => (o.probe === undefined ? null : o.probe),
       boxedBin: () => ({ path: '/usr/bin/true', real: realpathSync('/usr/bin/true') }),
-      ...(o.outerBox ? { outerBox: true } : {}),
+      ...(o.guardShell !== undefined ? { guardShellProbe: () => o.guardShell ?? null } : {}),
       launch: async (l) => {
         launches.push(l);
         if (l.sandbox.guardShell) {
@@ -193,9 +201,12 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
   });
 
   it('refuses every DevOps start it cannot box, naming the guarantee; never runs one unboxed', async () => {
-    const w = await world();
+    const w = await world({ guardShell: 'no bash on this computer that the guard shell can cover' });
     await expect(w.start({})).rejects.toThrow(/runtime_role_refused.*approval ceiling, worktree protection/);
-    await expect(w.start({ boxRequestId: 'r3' })).rejects.toThrow(/runtime_role_refused.*approval ceiling/);
+    // GWP-519: outer work where the guard shell cannot run here: refused, naming the approval ceiling and the reason
+    await expect(w.start({ boxRequestId: 'r3' })).rejects.toThrow(
+      /runtime_role_refused: DevOps needs its approval ceiling.*no bash on this computer that the guard shell can cover/,
+    );
     await expect(w.start({ boxRequestId: 'r4', devopsBox: true, kind: 'release_prep' })).rejects.toThrow(
       /approval ceiling.*release prep/,
     );
@@ -236,9 +247,19 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
 
   it('the pure rules: refusals and the opened permission keep the role denied prefixes', () => {
     expect(opencodeDevopsRefusal({ kind: 'devops', boxRequestId: 'r', devopsBox: true })).toBeNull();
-    expect(opencodeDevopsRefusal({ kind: 'devops', boxRequestId: 'r' })).toMatch(
-      /^DevOps needs its approval ceiling/,
-    );
+    // GWP-519: the outer box (the guard shell) runs; where the guard shell cannot run here it is refused
+    expect(opencodeDevopsRefusal({ kind: 'devops', boxRequestId: 'r' })).toBeNull();
+    expect(
+      opencodeDevopsRefusal({ kind: 'devops', boxRequestId: 'r' }, { guardShellMissing: 'no bash' }),
+    ).toMatch(/^DevOps needs its approval ceiling, which cannot be held here: .*\(no bash\)/);
+    expect(
+      opencodeDevopsRefusal(
+        { kind: 'devops', boxRequestId: 'r', devopsBox: true },
+        { guardShellMissing: 'no bash' },
+      ),
+    ).toBeNull();
+    expect(opencodeDevopsRefusal({ kind: 'devops' })).toMatch(/grant folders/);
+    expect(opencodeDevopsRefusal({ kind: 'release_prep', boxRequestId: 'r' })).toMatch(/release prep/);
     const p = opencodeBoxPermission({ allowedTools: ['shell'], deniedShellPatterns: ['git push'] }, 'devops');
     expect((p.bash as Record<string, string>)['git push']).toBe('deny');
     expect((p.bash as Record<string, string>)['*']).toBe('allow');
@@ -263,12 +284,12 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
   });
 });
 
-describe('GWP-518: the DevOps outer box on opencode (test hook outerBox; still refused in production)', () => {
+describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () => {
   const SSH = 'ssh deploy@host uptime';
   const ACCESS = { allowInstall: false, allowDocker: false, allowedPaths: [] as string[] };
 
   async function outerWorld() {
-    const w = await world({ outerBox: true });
+    const w = await world({ guardShell: null });
     // a ceiling root outside every temp root (the grant checks refuse folders under tmp), owned by this user, mode 0755
     const srv = realpathSync(homeTemp('ops-srv-'));
     chmodSync(srv, 0o755);
@@ -422,7 +443,7 @@ describe('GWP-518: the DevOps outer box on opencode (test hook outerBox; still r
     expect(w.launches).toHaveLength(0);
   });
 
-  it('keeps release prep, a scan and an unboxed start refused even with the hook; without it the outer start is refused', async () => {
+  it('keeps release prep, a scan and an unboxed start refused; outer work starts, unless the guard shell cannot run here', async () => {
     const w = await outerWorld();
     await expect(w.startOuter({ kind: 'release_prep' })).rejects.toThrow(
       /runtime_role_refused.*release prep/,
@@ -440,11 +461,58 @@ describe('GWP-518: the DevOps outer box on opencode (test hook outerBox; still r
     ).rejects.toThrow(/runtime_role_refused/);
     await expect(w.startOuter({ boxRequestId: undefined })).rejects.toThrow(/runtime_role_refused/);
     expect(w.launches).toHaveLength(0);
-    const plain = await world();
-    await expect(plain.start({ boxRequestId: 'r3' })).rejects.toThrow(
-      /runtime_role_refused.*approval ceiling/,
+    // GWP-519: no test hook: an approved job (no devopsBox, a box request) reaches the outer launch
+    const plain = await world({ guardShell: null });
+    await plain.start({ boxRequestId: 'r3' });
+    expect(plain.launches).toHaveLength(1);
+    expect(plain.launches[0]?.sandbox.guardShell).toBeTruthy();
+    expect(plain.launches[0]?.sandbox.home).toContain(join('config', 'outer', 'r3'));
+    // fail closed: the guard shell cannot run on this computer, nothing is launched
+    const noGuard = await world({ guardShell: 'the real bash the guard shell runs is missing' });
+    await expect(noGuard.start({ boxRequestId: 'r3' })).rejects.toThrow(
+      /runtime_role_refused: DevOps needs its approval ceiling.*the real bash the guard shell runs is missing/,
     );
-    expect(plain.launches).toHaveLength(0);
+    expect(noGuard.launches).toHaveLength(0);
+    expect(noGuard.adapter.guardShellMissing()).toBe('the real bash the guard shell runs is missing');
+  });
+
+  it('opencodeDevopsWork maps a shift start to its work; outerBoxLacks names Docker and the tool write', async () => {
+    expect(opencodeDevopsWork({ kind: 'devops', boxRequestId: 'r', devopsBox: true })).toBe('box');
+    expect(opencodeDevopsWork({ kind: 'devops', boxRequestId: 'r' })).toBe('outer');
+    expect(opencodeDevopsWork({ kind: 'devops' })).toBe('unboxed');
+    expect(opencodeDevopsWork({ kind: 'release_prep', boxRequestId: 'r' })).toBe('prep');
+    expect(
+      opencodeDevopsWork({
+        kind: 'devops',
+        boxRequestId: 'r',
+        devopsGuard: {
+          sessionRef: 's',
+          protectedBranches: [],
+          approvedCommands: [],
+          frozenBranches: [],
+          readOnlyScan: true,
+        },
+      } as never),
+    ).toBe('scan');
+    const w = await world();
+    expect(w.adapter.outerBoxLacks()).toEqual(OPENCODE_OUTER_LACKS);
+    expect(OPENCODE_OUTER_LACKS.docker).toMatch(/Docker/);
+    expect(OPENCODE_OUTER_LACKS.toolWrite).toMatch(/tool folder/);
+  });
+
+  it('devopsGuardShellProbe: a bash to cover, the real bash and the aom command, or the reason (fail closed)', () => {
+    const real = realpathSync('/usr/bin/true');
+    const ok = { covered: () => ['/usr/bin/bash'], realShell: () => real, aom: () => [real, '--x', real] };
+    expect(devopsGuardShellProbe(ok)).toBeNull();
+    expect(devopsGuardShellProbe({ ...ok, covered: () => [] })).toMatch(/no bash/);
+    expect(devopsGuardShellProbe({ ...ok, realShell: () => '/bin/sh' })).toMatch(/real bash/);
+    expect(devopsGuardShellProbe({ ...ok, realShell: () => '/nonexistent/bash' })).toMatch(/real bash/);
+    expect(devopsGuardShellProbe({ ...ok, aom: () => [] })).toMatch(/aom command/);
+    expect(devopsGuardShellProbe({ ...ok, aom: () => [real, '/nonexistent/aom.mjs'] })).toMatch(
+      /aom command/,
+    );
+    // this checkout: the real facts
+    expect(typeof (devopsGuardShellProbe() ?? '')).toBe('string');
   });
 
   it('the refused exit code of the guard shell is the shell\'s "cannot execute"', () => {

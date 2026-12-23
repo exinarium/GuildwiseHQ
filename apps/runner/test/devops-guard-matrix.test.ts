@@ -1,6 +1,11 @@
 import { devopsWorkProblem } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { type DevopsRoute, devopsRouteProblem, devopsWorkOfRoute } from '../src/policy/devops-route.ts';
+import {
+  type DevopsRoute,
+  devopsOuterProblem,
+  devopsRouteProblem,
+  devopsWorkOfRoute,
+} from '../src/policy/devops-route.ts';
 
 /**
  * The DevOps guard matrix per runtime and backend (GWP-443): which work each agent may start, decided by the runner before
@@ -25,8 +30,17 @@ const ROUTES: Record<string, DevopsRoute> = {
   held: HELD,
 };
 
-const verdict = (agent: keyof typeof AGENTS, route: string, kind = 'devops') =>
-  devopsRouteProblem(ROUTES[route] as DevopsRoute, { kind: kind as never, agent: AGENTS[agent] });
+const verdict = (
+  agent: keyof typeof AGENTS,
+  route: string,
+  kind = 'devops',
+  guardShellMissing: string | null = null,
+) =>
+  devopsRouteProblem(
+    ROUTES[route] as DevopsRoute,
+    { kind: kind as never, agent: AGENTS[agent] },
+    guardShellMissing,
+  );
 
 describe('DevOps guard matrix: what each runtime and backend may start', () => {
   it('a Claude subscription starts everything as before (no refusal by runtime)', () => {
@@ -47,19 +61,35 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(verdict('gateway', 'held', 'release_prep')).toMatch(/release prep on a backend model/);
   });
 
-  it('opencode runs the inner box only: nothing is held that it would refuse; the refusal names the approval ceiling', () => {
+  it('opencode runs the inner and the outer box (the guard shell); release prep and scans stay refused', () => {
     expect(verdict('opencode', 'box')).toBeNull();
     // the tidy-up routine runs no AI session: it runs on any runtime
     expect(verdict('opencode', 'hygiene')).toBeNull();
-    for (const r of ['outside', 'held', 'prep'])
-      expect(verdict('opencode', r)).toMatch(
-        /^DevOps needs its approval ceiling, which cannot be held here: /,
-      );
-    expect(verdict('opencode', 'outside')).toMatch(/check each command against the approvals/);
-    expect(verdict('opencode', 'prep')).toMatch(/release prep/);
+    // GWP-519: an approved job and an outside ask run in the outer box with the guard shell
+    expect(verdict('opencode', 'outside')).toBeNull();
+    expect(verdict('opencode', 'held')).toBeNull();
+    expect(verdict('opencode', 'prep')).toMatch(
+      /^DevOps needs its approval ceiling, which cannot be held here: .*release prep/,
+    );
     expect(verdict('opencode', 'scan')).toMatch(
       /approval ceiling, worktree protection, grant folders.*read-only scan/,
     );
+  });
+
+  it('opencode where the guard shell cannot run on this computer: nothing outside the inner box is held (fail closed)', () => {
+    const why = 'no bash on this computer that the guard shell can cover';
+    for (const r of ['outside', 'held'])
+      expect(verdict('opencode', r, 'devops', why)).toMatch(
+        new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*\\(${why}\\)`),
+      );
+    expect(verdict('opencode', 'box', 'devops', why)).toBeNull();
+    // the one outer rule the runner and the supervisor share
+    expect(devopsOuterProblem({ agent: AGENTS.opencode }, null)).toBeNull();
+    expect(devopsOuterProblem({ agent: AGENTS.opencode }, why)).toContain(why);
+    // Claude Code needs no guard shell (its hook): the reason is never read there
+    expect(devopsOuterProblem({ agent: AGENTS.subscription }, why)).toBeNull();
+    expect(devopsOuterProblem({ agent: AGENTS.gateway }, why)).toBeNull();
+    expect(devopsOuterProblem({ agent: { runtime: 'gemini', model: 'g' } }, null)).toMatch(/grant folders/);
   });
 
   it('Bedrock, Vertex, Gemini and Codex stay refused for every kind of work, naming the guarantees', () => {

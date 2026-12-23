@@ -29,12 +29,26 @@ export function classifyWebhookResult(r: {
 export const nextAttemptDelayMs = (attempt: number, retryAfterMs?: number, rand?: () => number): number =>
   Math.max(publicWebhookBackoffMs(attempt, rand), Math.min(retryAfterMs ?? 0, 3_600_000));
 
+/** A subscription is switched off after this many deliveries in a row failed for good... */
+export const WEBHOOK_DISABLE_FAILURES = 50;
+/** ...or when it has had no successful delivery for this long since its first failed try. */
+export const WEBHOOK_DISABLE_FAILING_MS = 72 * 3_600_000;
+
 export const shouldAutoDisable = (
   h: { consecutiveFailures: number; failingSince: Date | null },
   now: Date,
 ): boolean =>
-  h.consecutiveFailures >= 50 ||
-  (h.failingSince !== null && now.getTime() - h.failingSince.getTime() >= 72 * 3_600_000);
+  h.consecutiveFailures >= WEBHOOK_DISABLE_FAILURES ||
+  (h.failingSince !== null && now.getTime() - h.failingSince.getTime() >= WEBHOOK_DISABLE_FAILING_MS);
+
+/**
+ * The same rule for a quiet subscription, checked by the server's periodic sweep (no try runs for it): switched off
+ * only when at least one delivery failed for good and none is still waiting for a retry.
+ */
+export const isQuietFailing = (
+  h: { consecutiveFailures: number; failingSince: Date | null; pendingDeliveries: number },
+  now: Date,
+): boolean => h.consecutiveFailures >= 1 && h.pendingDeliveries === 0 && shouldAutoDisable(h, now);
 
 // ---------------------------------------------------------------------------------------------- DTOs
 

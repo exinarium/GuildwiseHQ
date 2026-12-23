@@ -1,8 +1,12 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createServer, get as httpGet, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { PUBLIC_WEBHOOK_MAX_ATTEMPTS, PublicEventSchema } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { orgScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
+import type { AppendInput } from '../src/eventstore/types.ts';
 import {
+  disableQuietFailingWebhooks,
   fanOutWebhooks,
   kickWebhookSender,
   pruneApiWebhookDeliveries,
@@ -279,6 +283,114 @@ describe('outgoing webhooks: matching, restart, auto-disable and redelivery', ()
     expect(desk.length).toBe(1);
   });
 
+  // The tests below get their own key: a key has at most 10 subscriptions.
+  let ownKey = '';
+  const mkOwn = async (types: string[]): Promise<string> => {
+    ownKey ||= await mkKey(['events:subscribe', 'board:read']);
+    const r = await api(ownKey, 'POST', '/api/v1/webhooks', { url, types });
+    expect(r.status).toBe(201);
+    return r.body.id as string;
+  };
+
+  it('switches off a quiet subscription whose only delivery failed for good, exactly 72 h after the first failure', async () => {
+    const id = await mkOwn(['card.*']);
+    const dId = await pending(id);
+    answer = 500;
+    // Every try fails; each next try is made due at once until the 8 tries are used up.
+    for (let i = 0; i < PUBLIC_WEBHOOK_MAX_ATTEMPTS; i++) {
+      await q(`UPDATE api_webhook_deliveries SET next_attempt_at = now() - interval '1 second' WHERE id=$1`, [
+        dId,
+      ]);
+      await sendDelivery(w.t.app.ctx, dId);
+    }
+    answer = 200;
+    expect((await q('SELECT status FROM api_webhook_deliveries WHERE id=$1', [dId]))[0]?.status).toBe(
+      'failed',
+    );
+    const health = async () =>
+      (
+        await q('SELECT status, disabled_reason, consecutive_failures FROM api_webhooks WHERE id=$1', [id])
+      )[0];
+    expect(await health()).toMatchObject({ status: 'active', consecutive_failures: 1 });
+
+    await q(`UPDATE api_webhooks SET failing_since = now() - interval '71 hours' WHERE id=$1`, [id]);
+    await disableQuietFailingWebhooks(w.t.app.ctx);
+    expect((await health())?.status).toBe('active');
+
+    await q(`UPDATE api_webhooks SET failing_since = now() - interval '72 hours 1 minute' WHERE id=$1`, [id]);
+    await disableQuietFailingWebhooks(w.t.app.ctx);
+    await disableQuietFailingWebhooks(w.t.app.ctx);
+    expect(await health()).toMatchObject({ status: 'disabled', disabled_reason: 'failing' });
+    const desk = await q(
+      `SELECT 1 FROM desk_items WHERE subkind='webhook_disabled' AND status='open' AND data->>'webhookId'=$1`,
+      [id],
+    );
+    expect(desk.length).toBe(1);
+  });
+
+  it('keeps a quiet subscription that still has a retry waiting or recovered', async () => {
+    const waiting = await mkOwn(['card.*']);
+    await pending(waiting);
+    const recovered = await mkOwn(['card.*']);
+    await q(
+      `UPDATE api_webhooks SET consecutive_failures=1, failing_since = now() - interval '4 days' WHERE id=$1`,
+      [waiting],
+    );
+    await q(`UPDATE api_webhooks SET consecutive_failures=0, failing_since=NULL WHERE id=$1`, [recovered]);
+    await disableQuietFailingWebhooks(w.t.app.ctx);
+    const st = await q('SELECT id, status FROM api_webhooks WHERE id = ANY($1)', [[waiting, recovered]]);
+    expect(st.every((r) => r.status === 'active')).toBe(true);
+  });
+
+  it('pages deliveries whose times differ only in microseconds exactly once each, newest first', async () => {
+    const id = await mkOwn(['card.*']);
+    const times = [
+      '2026-12-01T10:00:00.123101Z',
+      '2026-12-01T10:00:00.123201Z',
+      '2026-12-01T10:00:00.123301Z',
+      '2026-12-01T10:00:00.123401Z',
+      '2026-12-01T10:00:00.123501Z',
+      '2026-12-01T10:00:00.123601Z',
+      '2026-12-01T10:00:00.123701Z',
+      '2026-12-01T10:00:00.122000Z',
+      '2026-12-01T10:00:00.124000Z',
+    ];
+    const seeded: Array<{ id: string; at: string }> = [];
+    for (const [i, at] of times.entries()) {
+      const dId = (await q(`SELECT gen_random_uuid() AS g`))[0]?.g as string;
+      await q(
+        `INSERT INTO api_webhook_deliveries (id, webhook_id, seq, event_id, type, body, status, next_attempt_at, created_at)
+         VALUES ($1,$2,$3,$4,'card.moved','{}'::jsonb,'delivered',now(),$5::timestamptz)`,
+        [dId, id, 7000000 + i, `evt_${7000000 + i}`, at],
+      );
+      seeded.push({ id: dId, at });
+    }
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const r = await api(
+        ownKey,
+        'GET',
+        `/api/v1/webhooks/${id}/deliveries?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      );
+      expect(r.status).toBe(200);
+      seen.push(...r.body.data.map((d: { id: string }) => d.id));
+      cursor = r.body.nextCursor;
+      if (!cursor) break;
+    }
+    const expected = [...seeded].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).map((s) => s.id);
+    expect(seen).toEqual(expected);
+    // A cursor made for other filters is refused.
+    const first = await api(ownKey, 'GET', `/api/v1/webhooks/${id}/deliveries?limit=2`);
+    const other = await api(
+      ownKey,
+      'GET',
+      `/api/v1/webhooks/${id}/deliveries?limit=2&status=failed&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+    );
+    expect(other.status).toBe(400);
+    expect(other.body.error.code).toBe('invalid_cursor');
+  });
+
   it('redelivers a delivered event with the same id and records a new attempt', async () => {
     const id = await mk(['card.*']);
     const dId = await pending(id);
@@ -459,5 +571,63 @@ describe('webhook secrets and the idempotency store', () => {
     expect(
       (await q(`SELECT 1 FROM api_idempotency WHERE idem_key='secret-patch-1' AND state='done'`)).length,
     ).toBe(1);
+  });
+});
+
+describe('outgoing webhooks: Ada events', () => {
+  it('delivers an Ada report as a signed ada.report_posted to a key that reads Ada', async () => {
+    const orgId = (await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0]?.org_id as string;
+    const projects = (await q(`SELECT id FROM projects WHERE org_id=$1 AND status='active'`, [orgId])).map(
+      (r) => r.id as string,
+    );
+    const adaKey = await mkKey(['events:subscribe', 'ada:read'], projects);
+    const sub = await api(adaKey, 'POST', '/api/v1/webhooks', { url, types: ['ada.*'] });
+    expect(sub.status, JSON.stringify(sub.body)).toBe(201);
+    const secret = sub.body.secret as string;
+
+    const itemId = randomUUID();
+    await w.t.app.ctx.store.append([
+      {
+        streamId: `desk-${itemId}`,
+        event: {
+          type: 'DeskItemCreated',
+          payload: {
+            deskItemId: itemId,
+            kind: 'alert',
+            subkind: 'ceo_report',
+            title: 'Daily report 2026-12-02',
+            body: 'All quiet.',
+            options: [],
+            blocking: false,
+            pinned: false,
+            affectedCardIds: [],
+            data: { digest: { localDate: '2026-12-02' } },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(orgId),
+      } as AppendInput,
+    ]);
+    hits = [];
+    answer = 200;
+    await fanOutWebhooks(w.t.app.ctx);
+    await kickWebhookSender(w.t.app.ctx);
+    const hit = hits.find((h) => h.headers['x-guildwise-event'] === 'ada.report_posted');
+    expect(hit).toBeTruthy();
+    const ts = hit?.headers['x-guildwise-timestamp'] as string;
+    const sig = `sha256=${createHmac('sha256', secret).update(`${ts}.${hit?.body}`).digest('hex')}`;
+    expect(hit?.headers['x-guildwise-signature']).toBe(sig);
+    const event = PublicEventSchema.parse(JSON.parse(hit?.body as string));
+    expect(event).toMatchObject({
+      type: 'ada.report_posted',
+      projectId: null,
+      actor: { kind: 'ada', name: 'Ada' },
+      data: { itemId },
+    });
+    const delivered = await q(
+      `SELECT status FROM api_webhook_deliveries WHERE webhook_id=$1 AND type='ada.report_posted'`,
+      [sub.body.id],
+    );
+    expect(delivered.map((d) => d.status)).toEqual(['delivered']);
   });
 });

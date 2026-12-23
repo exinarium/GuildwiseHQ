@@ -9,6 +9,7 @@ import { classifyCommand, deleteRootsFor, type GuardConfig, grantFolder, realBas
 import { guardGitHubLimit } from '../forge/repo-limit.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
+import { guardShellPaths, realShellPath } from '../sandbox/harness-sandbox.ts';
 import { selfCommand } from '../shims.ts';
 import { detectionRoots } from '../toolchain/registry.ts';
 import { accountHome } from '../toolchain/user-install.ts';
@@ -46,6 +47,36 @@ export function devopsBoxProbe(platform?: NodeJS.Platform, pathVar?: string): st
   if (!hs.ok) return hs.reason;
   const db = probeDevopsBox(platform);
   if (!db.ok) return db.reason;
+  return null;
+}
+
+const isRegularFile = (p: string): boolean => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * GWP-519: why the DevOps guard shell cannot be put in front of the box's bash on this computer (fail closed), or null. The
+ * same facts the outer launch needs: a bash the shim can cover, the real bash it runs, and the runner's `aom` command it calls.
+ */
+export function devopsGuardShellProbe(
+  facts: { covered: () => string[]; realShell: () => string; aom: () => string[] } = {
+    covered: guardShellPaths,
+    realShell: realShellPath,
+    aom: () => selfCommand('aom'),
+  },
+): string | null {
+  if (!facts.covered().length) return 'no bash on this computer that the guard shell can cover';
+  const real = facts.realShell();
+  if (real === '/bin/sh' || !isRegularFile(real)) return 'the real bash the guard shell runs is missing';
+  const aom = facts.aom();
+  // the node binary and the script (from source the words between are node's import flags)
+  const [node, script] = [aom[0], aom.at(-1)];
+  if (!node || !script || !isRegularFile(node) || !isRegularFile(script))
+    return "the runner's aom command the guard shell calls is missing";
   return null;
 }
 

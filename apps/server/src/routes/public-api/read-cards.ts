@@ -1,6 +1,5 @@
 import {
   BOARD_COLUMN_MAX,
-  encodeCursor,
   opOf,
   PUBLIC_BODY_MAX,
   type PublicBoard,
@@ -8,7 +7,6 @@ import {
   type PublicCardThreadMessage,
   type PublicDiff,
   type PublicHandoff,
-  pageLimit,
   type ThreadMessagesQuery,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -18,10 +16,10 @@ import { authenticateOrgKey } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
 import { iso, rows } from '../../db/sql.ts';
 import { HttpError, notFound } from '../../errors.ts';
+import { byPosition, keysetCursor, keysetPage, keysetSorted } from '../../public-api/keyset.ts';
 import { getBoard } from '../../queries/cards.ts';
 import { threadMessages } from '../../queries/threads.ts';
 import { typed } from '../util.ts';
-import { byPosition, filterHash, pageOf, pageSorted, readCursor, uuidAt } from './paging.ts';
 import { cut, toCardSummary, toPublicCard, toPublicCardMessage } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { cardSubject, projectSubject } from './resolve.ts';
@@ -90,7 +88,7 @@ export function readCardRoutes(ctx: Ctx) {
               cards: shown,
               nextCursor:
                 mine.length > BOARD_COLUMN_MAX && last
-                  ? encodeCursor([...pos(last), filterHash(cardsFilters({ stage: col.name }))])
+                  ? keysetCursor(pos(last), cardsFilters({ stage: col.name }))
                   : null,
             };
           }),
@@ -115,13 +113,11 @@ export function readCardRoutes(ctx: Ctx) {
           )
           .map((x) => x.summary)
           .sort(byPosition(pos, true));
-        return pageSorted(list, {
-          limit: pageLimit(req.query.limit),
-          cursor: req.query.cursor,
-          filters: cardsFilters(req.query),
-          positionOf: pos,
-          desc: true,
-        });
+        return keysetSorted(
+          req.query,
+          { filters: cardsFilters(req.query), positionOf: pos, desc: true },
+          list,
+        );
       },
     );
 
@@ -141,32 +137,37 @@ export function readCardRoutes(ctx: Ctx) {
       async (req, reply) => {
         const key = await authenticateOrgKey(ctx, req, reply, opOf('cards.thread'));
         const { cardId } = await cardSubject(ctx, key, req.params.card);
-        const filters = { kind: req.query.kind ?? null };
-        const after = readCursor(req.query.cursor, filters, 1);
-        const limit = pageLimit(req.query.limit);
-        const res = await threadMessages(
-          ctx.pool,
-          key.operatorUserId,
-          cardId,
-          { limit } as ThreadMessagesQuery,
-          { afterId: after ? uuidAt(after, 0) : null, kind: req.query.kind },
+        return keysetPage(
+          req.query,
+          {
+            filters: { kind: req.query.kind ?? null },
+            shape: ['uuid'],
+            positionOf: (m: PublicCardThreadMessage) => [m.id],
+          },
+          async (after, take) => {
+            const res = await threadMessages(
+              ctx.pool,
+              key.operatorUserId,
+              cardId,
+              { limit: take - 1 } as ThreadMessagesQuery,
+              { afterId: (after?.[0] as string | undefined) ?? null, kind: req.query.kind },
+            );
+            const operators = new Set(
+              (
+                await rows(ctx.pool, `SELECT id FROM users WHERE kind='operator' AND id = ANY($1::uuid[])`, [
+                  res.messages.map((m) => m.authorUserId).filter(Boolean),
+                ])
+              ).map((r) => r.id as string),
+            );
+            // `hasMore` is the query's own probe (limit + 1); the cursor is the last message of the page.
+            return {
+              rows: res.messages.map((m) =>
+                toPublicCardMessage(m, !!m.authorUserId && operators.has(m.authorUserId)),
+              ),
+              more: res.hasMore,
+            };
+          },
         );
-        const operators = new Set(
-          (
-            await rows(ctx.pool, `SELECT id FROM users WHERE kind='operator' AND id = ANY($1::uuid[])`, [
-              res.messages.map((m) => m.authorUserId).filter(Boolean),
-            ])
-          ).map((r) => r.id as string),
-        );
-        const data: PublicCardThreadMessage[] = res.messages.map((m) =>
-          toPublicCardMessage(m, !!m.authorUserId && operators.has(m.authorUserId)),
-        );
-        // `hasMore` is the query's own probe (limit + 1); the cursor is the last message of the page.
-        const last = data[data.length - 1];
-        return {
-          data,
-          nextCursor: res.hasMore && last ? encodeCursor([last.id, filterHash(filters)]) : null,
-        };
       },
     );
 
@@ -176,33 +177,32 @@ export function readCardRoutes(ctx: Ctx) {
       async (req, reply) => {
         const key = await authenticateOrgKey(ctx, req, reply, opOf('cards.handoffs'));
         const { cardId } = await cardSubject(ctx, key, req.params.card);
-        const after = readCursor(req.query.cursor, {}, 1);
-        const limit = pageLimit(req.query.limit);
-        const list = await rows(
-          ctx.pool,
-          `SELECT h.*, a.name AS agent_name FROM card_handoffs h LEFT JOIN agents a ON a.id = h.agent_id
-            WHERE h.card_id=$1
-              AND ($2::uuid IS NULL OR (h.created_at, h.event_seq, h.id) > (
-                    SELECT x.created_at, x.event_seq, x.id FROM card_handoffs x WHERE x.id=$2 AND x.card_id=$1))
-            ORDER BY h.created_at, h.event_seq, h.id LIMIT $3`,
-          [cardId, after ? uuidAt(after, 0) : null, limit + 1],
-        );
-        return pageOf(
-          list.map((h): PublicHandoff => {
-            const n = cut(String(h.note ?? ''), PUBLIC_BODY_MAX);
-            return {
-              id: h.id,
-              stage: h.stage,
-              outcome: h.outcome,
-              by: h.agent_name ?? null,
-              note: n.text,
-              createdAt: iso(h.created_at) as string,
-              ...(n.cut ? { truncated: true as const, bodyLength: String(h.note).length } : {}),
-            };
-          }),
-          limit,
-          (h) => [h.id],
-          {},
+        const list = (after: (string | number)[] | null, take: number) =>
+          rows(
+            ctx.pool,
+            `SELECT h.*, a.name AS agent_name FROM card_handoffs h LEFT JOIN agents a ON a.id = h.agent_id
+              WHERE h.card_id=$1
+                AND ($2::uuid IS NULL OR (h.created_at, h.event_seq, h.id) > (
+                      SELECT x.created_at, x.event_seq, x.id FROM card_handoffs x WHERE x.id=$2 AND x.card_id=$1))
+              ORDER BY h.created_at, h.event_seq, h.id LIMIT $3`,
+            [cardId, after?.[0] ?? null, take],
+          );
+        return keysetPage(
+          req.query,
+          { filters: {}, shape: ['uuid'], positionOf: (h: PublicHandoff) => [h.id] },
+          async (after, take) =>
+            (await list(after, take)).map((h): PublicHandoff => {
+              const n = cut(String(h.note ?? ''), PUBLIC_BODY_MAX);
+              return {
+                id: h.id,
+                stage: h.stage,
+                outcome: h.outcome,
+                by: h.agent_name ?? null,
+                note: n.text,
+                createdAt: iso(h.created_at) as string,
+                ...(n.cut ? { truncated: true as const, bodyLength: String(h.note).length } : {}),
+              };
+            }),
         );
       },
     );

@@ -53,10 +53,15 @@ anyone: when a check fails, step 10 says whom to ask for what.
    - **Suite and regression cards.** The runner runs the whole suite itself as a job, in batches, outside the sandbox
      (Docker projects included when the computer has Docker; otherwise they are listed as "not run: no Docker"). The
      tester reads the results in `$AOM_SUITE_RESULTS` (`summary.json`, `tests.json`) and does not rerun the suite.
-   - **6a. Projects outside the sandbox.** (Docker projects and `storage-vault`.) `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me the pnpm -C e2e summary output"`.
-     Record DevOps's counts as a separate line in your report. Do not wait for the answer; finish the rest first.
+   - **6a. Projects outside the session.** (Docker projects, `storage-vault`, `approval-passkey` and the local-approval
+     tests, see [Agent sessions and local approvals](#agent-sessions-and-local-approvals).)
+     `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me its output"`.
+     Record DevOps's result (command, commit, the per-project lines and `outside-shift: PASS|FAIL`) in the card and as a
+     separate line in your report. Do not wait for the answer; finish the rest first. A full regression is `full:shift`
+     plus `outside-shift`.
 7. **Regression subset:** `aom-env --timeout 20 -- pnpm -C e2e regression -- --project=<name> [--project=<name>]`. Dependencies
-   of a project run automatically; `pnpm -C e2e regression -- --list` shows the names. A Docker project or `storage-vault` goes to DevOps (6a).
+   of a project run automatically; `pnpm -C e2e regression -- --list` shows the names. A Docker project, `storage-vault`,
+   `approval-passkey` or a local-approval test goes to DevOps (6a): inside a session it skips with the local-approval reason.
 8. **Results and logs.** `$AOM_E2E_RESULTS/results.json` (counts), `$AOM_E2E_RESULTS/test-results/` (traces, screenshots),
    `$AOM_E2E_RESULTS/screenshots/`, `$AOM_E2E_RESULTS/report/` (HTML; in a shift `$PLAYWRIGHT_HTML_OUTPUT_DIR` wins and
    lies inside `$AOM_E2E_DIR`, which the next run deletes). Server log `$AOM_E2E_DIR/server.log`, runner logs
@@ -70,8 +75,8 @@ anyone: when a check fails, step 10 says whom to ask for what.
      test runner to clone a new organization vault. That needs the owner's local approval, which the runner never writes
      from an agent session; in a shift its log shows `could not hold the command for a local approval: the local approval
      settings are never written from an agent session`. Option chosen: leave the project out (`full:shift`, "not run here"
-     with that reason) and skip it with the same reason on a direct run with `AOM_SHIFT_TOKEN`/`AOM_SHIFT_ID` set; DevOps runs
-     it with `outside-shift`. Outside a shift the spec writes the approval into its own runner's policy folder
+     with that reason) and skip it with the same reason on a direct run inside an agent session (`IN_AGENT_SESSION`);
+     DevOps runs it with `outside-shift`. Outside a shift the spec writes the approval into its own runner's policy folder
      (`$AOM_E2E_DIR/runner-storage-vault-policy`) before the first start, never into `~/.config/aom-runner`.
    - **Other vault specs.** Every suite runner has its own policy folder `<runner home>-policy` in `$AOM_E2E_DIR`, never
      `~/.config/aom-runner`; global teardown removes the folders. Outside a shift, research, architect, interests,
@@ -108,6 +113,27 @@ anyone: when a check fails, step 10 says whom to ask for what.
    on the card branch, run the affected spec(s), and report every entry on `aom test pass|fail` with
    `--e2e-change-made <n>` (the runner finds the commit) or `--e2e-change-not-made "<n>: <why>"`. The report is refused
    while an entry is not accounted for.
+
+## Agent sessions and local approvals
+
+- **The rule.** `IN_AGENT_SESSION` in `support/env.ts` is the only place that reads the shift variables. Every spec and
+  helper that must know whether it runs inside an agent session imports it; none reads the variables itself. The runner
+  never writes local approval settings (approvals, grants, a local yes or no on a held request) from an agent session
+  (`assertNotAgentSession`), and the owner helpers in `support/runner.ts` refuse the same way. No spec or helper sets,
+  clears or fakes the shift variables to get around it.
+- **What skips inside a session**, with the shared reason `LOCAL_APPROVAL_REASON`:
+  - `storage-vault` and `approval-passkey`: the whole spec.
+  - the local-approval tests of `devops`, `devops-cancel` (its three local-yes tests), `hygiene`, `test-loop` ("app not
+    deployed": the step where the DevOps request is done and the card goes on to finalize; the park itself runs
+    everywhere), `research`, `architect`, `interests`, `interests-migration`, `ranking` and `project-convert`.
+- **The outside-session command.** `pnpm -C e2e outside-shift` runs exactly these projects (and the Docker projects).
+  Inside an agent session it refuses to start (exit code 2) and runs nothing. Outside, it prints the summary, one
+  `ran` or `NOT RUN` line per project and a last line `outside-shift: PASS` or `outside-shift: FAIL`.
+- **Who runs it.** DevOps or the owner, outside any shift. A tester asks
+  `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me its output"` and records the
+  command, the commit and the result in the card.
+- **Full regression** = `full:shift` (in the shift) plus `outside-shift` (DevOps or the owner). The report lists
+  `storage-vault` and `approval-passkey` as run, with their result, from the `outside-shift` run.
 
 ## Database and port of a run
 

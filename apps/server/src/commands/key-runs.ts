@@ -8,7 +8,6 @@ import {
   type RegressionPlatform,
   RUN_START_RATE,
 } from '@aom/shared';
-import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import {
@@ -23,6 +22,7 @@ import { getCardDetail } from '../queries/cards.ts';
 import { cardSummaryOfDetail, toPublicDeployRun } from '../routes/public-api/project-dto.ts';
 import { cardSubject, projectSubject } from '../routes/public-api/resolve.ts';
 import { neverByKey } from '../routes/public-api-write.ts';
+import type { KeyOperator } from './org-key-actions.ts';
 import type { OrgKeyAuth } from './org-keys.ts';
 import { requestRegression } from './regression.ts';
 
@@ -33,8 +33,6 @@ import { requestRegression } from './regression.ts';
  */
 
 export const RUN_START_OPERATIONS = ['regression.start', 'deploys.test'] as const;
-
-type Operator = AuthSession['user'];
 
 /** At most `RUN_START_RATE.limit` started runs or deploys per key per hour (the current request's audit row counts). */
 export async function assertRunStartRate(ctx: Ctx, key: OrgKeyAuth): Promise<void> {
@@ -60,7 +58,7 @@ export async function assertRunStartRate(ctx: Ctx, key: OrgKeyAuth): Promise<voi
 export async function startRegressionAsKey(
   ctx: Ctx,
   key: OrgKeyAuth,
-  operator: Operator,
+  operator: KeyOperator,
   projectId: string,
   platform: RegressionPlatform,
 ): Promise<PublicRegressionRunResponse> {
@@ -148,7 +146,7 @@ export async function publicDeployRuns(
 export async function testDeployAsKey(
   ctx: Ctx,
   key: OrgKeyAuth,
-  operator: Operator,
+  operator: KeyOperator,
   projectId: string,
   body: PublicTestDeployRequest,
 ): Promise<PublicTestDeployResponse> {

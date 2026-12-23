@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { type ApiKey, BLOG_LIMITS, type BlogApiScope } from '@aom/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { checkIp, checkLife, createKeyRecord, newBlogKeySecret, revokeKeyRecord } from '../api-keys/core.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
-import { randomToken, sha256Hex } from '../crypto.ts';
+import { sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { userActor } from './common.ts';
@@ -62,68 +63,61 @@ export async function createApiKey(
     ipAllowList: string[];
   },
 ): Promise<ApiKey & { secret: string }> {
-  const secret = `gwk_${randomToken(32)}`;
+  const { secret, prefix, hash } = newBlogKeySecret();
   const id = randomUUID();
-  const prefix = secret.slice(0, 8);
   // `blog:write` implies reading; `blog:publish` implies writing's visibility, but is granted explicitly
   const scopes = [...new Set(input.scopes)];
-  await exec(
-    ctx.pool,
-    `INSERT INTO blog_api_keys (id, name, prefix, key_hash, scopes, ip_allow_list, created_by, created_at, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [
-      id,
-      input.name,
-      prefix,
-      sha256Hex(secret),
-      scopes,
-      input.ipAllowList,
-      by.id,
-      ctx.clock.now(),
-      input.expiresAt ?? null,
-    ],
-  );
-  await ctx.store.append([
-    {
-      streamId: `apikey-${id}`,
-      event: {
-        type: 'ApiKeyCreated',
-        payload: {
-          keyId: id,
-          name: input.name,
-          scopes,
-          prefix,
-          expiresAt: input.expiresAt ?? null,
-          by: by.id,
+  // The row and its event commit together (the shared key core), or nothing is written.
+  const r = await createKeyRecord(ctx, {
+    table: 'blog_api_keys',
+    events: [
+      {
+        streamId: `apikey-${id}`,
+        event: {
+          type: 'ApiKeyCreated',
+          payload: {
+            keyId: id,
+            name: input.name,
+            scopes,
+            prefix,
+            expiresAt: input.expiresAt ?? null,
+            by: by.id,
+          },
         },
+        actor: userActor(by.id),
+        scope: adminScope,
       },
-      actor: userActor(by.id),
-      scope: adminScope,
+    ],
+    row: {
+      id,
+      name: input.name,
+      prefix,
+      key_hash: hash,
+      scopes,
+      ip_allow_list: input.ipAllowList,
+      created_by: by.id,
+      created_at: ctx.clock.now(),
+      expires_at: input.expiresAt ?? null,
     },
-  ]);
-  const r = (await one(ctx.pool, 'SELECT * FROM blog_api_keys WHERE id=$1', [id])) as Row;
+  });
   return { ...keyDto(r, { requests24h: 0, posts24h: 0 }), secret };
 }
 
 export async function revokeApiKey(ctx: Ctx, by: AuthSession['user'], id: string): Promise<void> {
-  const n = await exec(
-    ctx.pool,
-    'UPDATE blog_api_keys SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL',
-    [id, ctx.clock.now()],
-  );
-  if (!n) {
-    if (!(await one(ctx.pool, 'SELECT 1 FROM blog_api_keys WHERE id=$1', [id])))
-      throw notFound('key not found');
-    return;
-  }
-  await ctx.store.append([
-    {
-      streamId: `apikey-${id}`,
-      event: { type: 'ApiKeyRevoked', payload: { keyId: id, by: by.id } },
-      actor: userActor(by.id),
-      scope: adminScope,
-    },
-  ]);
+  const out = await revokeKeyRecord(ctx, {
+    table: 'blog_api_keys',
+    id,
+    at: ctx.clock.now(),
+    events: () => [
+      {
+        streamId: `apikey-${id}`,
+        event: { type: 'ApiKeyRevoked', payload: { keyId: id, by: by.id } },
+        actor: userActor(by.id),
+        scope: adminScope,
+      },
+    ],
+  });
+  if (!out) throw notFound('key not found');
 }
 
 export async function apiKeyAudit(ctx: Ctx, limit = 100) {
@@ -174,11 +168,14 @@ export async function authenticateKey(
   const k = await one(ctx.pool, 'SELECT * FROM blog_api_keys WHERE key_hash=$1', [sha256Hex(m[1] as string)]);
   if (!k) throw new HttpError(401, 'invalid_key', 'unknown API key');
   const now = ctx.clock.now();
-  if (k.revoked_at) throw new HttpError(401, 'key_revoked', 'this API key was revoked');
-  if (k.expires_at && new Date(k.expires_at) <= now)
-    throw new HttpError(401, 'key_expired', 'this API key has expired');
-  if ((k.ip_allow_list as string[]).length && !(k.ip_allow_list as string[]).includes(req.ip))
-    throw new HttpError(403, 'ip_not_allowed', 'this key may not be used from this address');
+  checkLife(
+    {
+      revokedAt: k.revoked_at ? new Date(k.revoked_at) : null,
+      expiresAt: k.expires_at ? new Date(k.expires_at) : null,
+    },
+    now,
+  );
+  checkIp((k.ip_allow_list as string[] | null) ?? [], req.ip);
   const have = new Set(k.scopes as string[]);
   // blog:write and blog:publish include reading
   if (have.has('blog:write') || have.has('blog:publish')) have.add('blog:read');

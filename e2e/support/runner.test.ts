@@ -4,12 +4,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { IN_AGENT_SESSION } from './env.ts';
 import {
   approveHeld,
+  assertRunnerBuilt,
+  denyHeld,
   grantDevops,
   killFakeServers,
   ownerSetupBeforeStart,
   runnerPolicyDir,
+  writeOwnerPolicy,
 } from './runner.ts';
 
 const exited = (c: ChildProcess, ms: number): Promise<boolean> =>
@@ -50,7 +54,7 @@ test('killFakeServers stops the web servers that serve a folder in the dir, noth
 });
 
 test('ownerSetupBeforeStart merges into the pre-start policy, twice the same, and refuses after the start', {
-  skip: !!(process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID),
+  skip: IN_AGENT_SESSION,
 }, () => {
   const home = join(mkdtempSync(join(tmpdir(), 'aom-e2e-unit-')), 'runner-x');
   const dir = runnerPolicyDir(home);
@@ -66,15 +70,26 @@ test('ownerSetupBeforeStart merges into the pre-start policy, twice the same, an
   assert.equal(existsSync(join(dir, 'policy.json')), true);
 });
 
-test('the owner helpers refuse inside an agent session', () => {
-  const saved = process.env.AOM_SHIFT_ID;
-  process.env.AOM_SHIFT_ID = 'shift-1';
+// Runs only inside an agent session (builder and tester shifts): the variables are never set, cleared or faked here.
+test('the owner helpers refuse inside an agent session', { skip: !IN_AGENT_SESSION }, () => {
+  assert.throws(() => ownerSetupBeforeStart('/nonexistent/h', { setupDone: true }), /agent session/);
+  assert.throws(() => grantDevops('/nonexistent/h', { orgId: 'o', agentId: 'a' }), /agent session/);
+  assert.throws(() => approveHeld('/nonexistent/h', 'x'), /agent session/);
+  assert.throws(() => denyHeld('/nonexistent/h', 'x'), /agent session/);
+  assert.throws(() => writeOwnerPolicy('/nonexistent/h', {}), /agent session/);
+});
+
+test('assertRunnerBuilt names the missing runner build', () => {
+  assert.throws(
+    () => assertRunnerBuilt('/nonexistent/dist/aom-runner.mjs'),
+    /built runner is missing.*aom-runner\.mjs/,
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'aom-e2e-unit-'));
   try {
-    assert.throws(() => ownerSetupBeforeStart('/nonexistent/h', { setupDone: true }), /agent session/);
-    assert.throws(() => grantDevops('/nonexistent/h', { orgId: 'o', agentId: 'a' }), /agent session/);
-    assert.throws(() => approveHeld('/nonexistent/h', 'x'), /agent session/);
+    const bin = join(dir, 'aom-runner.mjs');
+    writeFileSync(bin, '');
+    assert.doesNotThrow(() => assertRunnerBuilt(bin));
   } finally {
-    if (saved === undefined) delete process.env.AOM_SHIFT_ID;
-    else process.env.AOM_SHIFT_ID = saved;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

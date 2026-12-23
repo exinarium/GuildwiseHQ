@@ -1,5 +1,6 @@
 import { CEO_PERMISSION_TIMEOUT_MS, type IpcRpcResponse } from '@aom/shared';
 import { redactCommand } from '../devops/guard.ts';
+import { serveJsonRpcLines } from '../mcp/stdio.ts';
 
 /**
  * The permission relay (docs/design/ceo-front-door.md section 3.5, owner decision 14.1): a tiny stdio MCP server whose one tool
@@ -156,33 +157,6 @@ export class PermissionRelay {
 
   /** Serves newline-delimited JSON-RPC on the streams until stdin ends. */
   async serve(input: AsyncIterable<string | Buffer>, write: (line: string) => void): Promise<void> {
-    let buf = '';
-    const pending: Promise<void>[] = [];
-    const dispatch = (line: string) => {
-      if (!line.trim()) return;
-      pending.push(
-        (async () => {
-          try {
-            const out = await this.handle(JSON.parse(line));
-            if (out) write(`${JSON.stringify(out)}\n`);
-          } catch {
-            write(
-              `${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } })}\n`,
-            );
-          }
-        })(),
-      );
-    };
-    for await (const chunk of input) {
-      buf += chunk.toString();
-      let nl = buf.indexOf('\n');
-      while (nl >= 0) {
-        dispatch(buf.slice(0, nl));
-        buf = buf.slice(nl + 1);
-        nl = buf.indexOf('\n');
-      }
-    }
-    dispatch(buf);
-    await Promise.all(pending);
+    await serveJsonRpcLines(input, write, (msg) => this.handle(msg));
   }
 }

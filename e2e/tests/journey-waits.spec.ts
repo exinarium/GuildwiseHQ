@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, paths } from '../support/env.ts';
@@ -87,6 +87,24 @@ const openDeskItems = (instanceId: string) =>
     "SELECT id, subkind, status FROM desk_items WHERE status='open' AND data->>'instanceId'=$1",
     [instanceId],
   );
+
+/**
+ * The Desk lists its items; an item's details show only once it is open (the first item opens by itself, which one that is
+ * depends on what earlier tests left on the Desk). Opens the item and returns the detail pane.
+ */
+const openOnDesk = async (itemId: string): Promise<Locator> => {
+  await page.goto('/desk');
+  const row = page.getByTestId(`desk-card-${itemId}`);
+  await row.click();
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  return page.getByTestId('desk-item-pane');
+};
+/** The id of the one open Desk item of this kind that belongs to the instance. */
+const deskItemOf = async (instanceId: string, subkind: string): Promise<string> => {
+  const items = (await openDeskItems(instanceId)).filter((d) => d.subkind === subkind);
+  expect(items, `one open ${subkind} item of the instance on the Desk`).toHaveLength(1);
+  return items[0]!.id;
+};
 
 const createJourney = async (definition: Record<string, unknown>): Promise<string> => {
   const r = await api.post('/api/journeys', { data: { projectId, definition } });
@@ -279,8 +297,8 @@ test('timeouts: escalate asks the desk, remind sends a reminder then cancels, go
   await expect(page.getByTestId(`wait-${escWait.id}`).getByTestId('wait-events')).toContainText(
     'Timed out: asked on the desk',
   );
-  await page.goto('/desk');
-  await expect(page.getByTestId('journey-escalation-desk-item')).toBeVisible();
+  const escPane = await openOnDesk(await deskItemOf(esc, 'journey_wait_escalated'));
+  await expect(escPane.getByTestId('journey-escalation-desk-item')).toBeVisible();
   // the Desk shows the item's title in its row and, with the item open, as the detail heading
   await expect(
     page
@@ -378,7 +396,8 @@ test('a gate shows on the desk: approve follows the approved handoff, reject (wi
   for (const inst of [yes, no])
     for (const d of await openDeskItems(inst))
       await expect(page.getByTestId(`desk-card-${d.id}`)).toBeVisible();
-  await expect(page.getByTestId('journey-gate-desk-item')).toHaveCount(1);
+  const gatePane = await openOnDesk(await deskItemOf(yes, 'journey_gate'));
+  await expect(gatePane.getByTestId('journey-gate-desk-item')).toHaveCount(1);
   await page.goto(`/journeys/instances/${yes}`);
   await page.getByTestId('instance-waits').getByRole('button', { name: 'Approve' }).click();
   await instanceAt(yes, 'lease', 'open');
@@ -425,9 +444,8 @@ test('a gate whose deadline passed is escalated and can still be decided; no des
   expect((await openDeskItems(inst)).length).toBeGreaterThanOrEqual(1);
 
   // the escalation is on the desk (a gate is never just continued); extend the deadline, then approve on the instance page
-  await page.goto('/desk');
-  const esc = page.getByTestId('journey-escalation-desk-item');
-  await expect(esc).toHaveCount(1);
+  const deskPane = await openOnDesk(await deskItemOf(inst, 'journey_wait_escalated'));
+  await expect(deskPane.getByTestId('journey-escalation-desk-item')).toHaveCount(1);
   const ext = await api.post(`/api/journey-waits/${w.id}/extend`, {
     data: { duration: { amount: 1, unit: 'days' } },
   });
@@ -715,7 +733,7 @@ test('the desk buttons of a gate and of an escalated wait act on the journey', a
   await instanceAt(inst, 'approval', 'waiting');
   const gate = (await waitsOf(inst)).waits[0] as Wait;
   const desk = (await (await api.get('/api/desk')).json()) as {
-    items: Array<{ subkind: string | null; data?: unknown }>;
+    items: Array<{ id: string; subkind: string | null; data?: unknown }>;
   };
   const gateItems = desk.items.filter((i) => i.subkind === 'journey_gate');
   expect(gateItems, 'one open gate on the desk').toHaveLength(1);
@@ -727,8 +745,8 @@ test('the desk buttons of a gate and of an escalated wait act on the journey', a
       instanceId: inst,
     });
 
-  await page.goto('/desk');
-  const card = page.getByTestId('journey-gate-desk-item');
+  const gateDeskPane = await openOnDesk(item!.id);
+  const card = gateDeskPane.getByTestId('journey-gate-desk-item');
   await expect(card).toHaveCount(1);
   await expect.soft(card.getByRole('link', { name: 'Open the journey' })).toBeVisible({ timeout: 5_000 });
   await card.getByTestId('journey-gate-approve').click();
@@ -750,8 +768,8 @@ test('the desk buttons of a gate and of an escalated wait act on the journey', a
     async () => (await waitsOf(late)).waits[0] as Wait,
     (x) => x?.status === 'escalated',
   );
-  await page.goto('/desk');
-  const esc = page.getByTestId('journey-escalation-desk-item');
+  const lateDeskPane = await openOnDesk(await deskItemOf(late, 'journey_wait_escalated'));
+  const esc = lateDeskPane.getByTestId('journey-escalation-desk-item');
   await expect(esc).toHaveCount(1);
   await expect(esc.getByTestId('journey-wait-continue')).toHaveCount(0);
   await esc.getByTestId('journey-wait-extend').click();
