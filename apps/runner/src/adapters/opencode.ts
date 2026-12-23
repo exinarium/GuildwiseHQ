@@ -28,7 +28,9 @@ import {
   type OpenedToolchainWrite,
   openBoxGrants,
   openOuterToolchainWrite,
+  PREP_WRITE_TEXT,
   pathSpellings,
+  releasePrepBoxProblem,
   startBoxDockerGate,
   writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
@@ -395,7 +397,8 @@ export function opencodeDevopsWork(input: DevopsShiftInput): DevopsWork | 'unbox
  * GWP-443/519: why a DevOps shift cannot run on opencode as asked, naming the guarantee, or null. The inner box (a request
  * with `boxRequestId` and `devopsBox`) and the outer box (approved work, with the runner's guard shell in front of the box's
  * bash, where it can run here: `env.guardShellMissing`) run; a read-only scan runs in the inner box with the guard shell
- * holding the scan allowlist (where the guard shell can run here); release prep runs outside any box and is refused. The
+ * holding the scan allowlist (where the guard shell can run here); release prep runs in the outer box narrowed for it
+ * (GWP-566: `releasePrepBox`, no grants, credentials, tool folder or Docker) with the guard shell. The
  * same rule the runner applies before it holds anything (devopsWorkProblem), so no yes is asked for work refused here. None
  * of them ever runs unboxed.
  */
@@ -977,6 +980,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const outer = shift !== undefined && !shift.devopsBox && !scan;
     // the levels with the guard shell: the outer box, and a scan in the inner box
     const guarded = outer || scan;
+    // GWP-566: a release prep runs in the outer box narrowed for it (no grants, no tool folder, no Docker, no credentials)
+    // (judged by the shift's kind, not its level: a prep asking for the inner box is refused by the backstop below)
+    const prep = shift !== undefined && opencodeDevopsWork(shift) === 'prep';
+    const prepBox = prep ? shift?.releasePrepBox : undefined;
     if (shift && scan) {
       // GWP-563 backstop: a read-only scan gets no write grant, no Docker, no tool write and no outer egress
       if (
@@ -993,8 +1000,13 @@ export class OpencodeAdapter implements RuntimeAdapter {
       const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan', this.guardShellEnv());
       if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
     }
+    if (shift && prep) {
+      // GWP-566 backstop: before any folder, tool write or gatekeeper is opened
+      const problem = releasePrepBoxProblem(shift);
+      if (problem) throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], problem)}`);
+    }
     if (shift && outer) {
-      const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer', this.guardShellEnv());
+      const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', prep ? 'prep' : 'outer', this.guardShellEnv());
       if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
     }
     const missing = this.boxMissing({
@@ -1062,7 +1074,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       claudeBin: bin.real,
       cliInstallDirs: opencodeInstallDirs(bin.real),
       toolchainReadDirs: toolchainDirs,
-      cloneDirs: input.readDirs ?? [],
+      // GWP-566: release prep reads its clone (the worktree's objects and admin dir) read-only
+      cloneDirs: [...new Set([...(input.readDirs ?? []), ...(prepBox ? [prepBox.clone] : [])])],
       ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
       ...(outer
         ? {
@@ -1070,6 +1083,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
               devopsTools: join(root, 'devops-tools'),
               cardWorktrees: join(root, 'worktrees'),
               realHome: this.realHome(),
+              ...(prep ? { releasePrep: true as const } : {}),
             },
           }
         : {}),
@@ -1114,7 +1128,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     // first, then the pinned subroots read fresh); null where the "download tools" tick is off or the folder checks fail.
     // The inner box and chats never get it (the supervisor sends `toolchainWrite` and `dockerGate` for outside runs only).
     const tcw: OpenedToolchainWrite | null =
-      shift && outer
+      shift && outer && !prep
         ? openOuterToolchainWrite(shift.toolchainWrite, {
             platform: this.host.platform ?? process.platform,
             shiftId: shift.shiftId,
@@ -1145,7 +1159,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
       });
     const always = shift ? (shift.alwaysWriteFolders ?? []) : [];
     try {
-      if (shift && outer) {
+      if (shift && prep) {
+        // GWP-566: release prep opens no grant folder (its worktree, the cwd, is its only writable work folder, never recorded)
+        pathGrant = { roots: [], boxHome, deny: devopsGrantExtraDeny(), unavailable: PREP_WRITE_TEXT };
+      } else if (shift && outer) {
         // the outer box: once (re-derived from the approved commands by the guard) and Always folders, then the guard file
         // with exactly the folders the box binds (the same order and builder as Claude Code's outer box)
         const spell = (p: string) => pathSpellings(p, this.realHome());
@@ -1234,7 +1251,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       const sandboxPlan = guard
         ? { ...boxPlan, guardShell: { shim: guard.shell, real: realShellPath() } }
         : boxPlan;
-      const instructions = `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, this.realHome())}`;
+      const instructions = `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, this.realHome(), prep ? PREP_WRITE_TEXT : undefined)}`;
       const agentsFile = join(configDir, 'AGENTS.md');
       writeFileAtomic(agentsFile, instructions);
       const cmd = buildOpencodeCommand(
@@ -1265,7 +1282,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
         // for the agent's information (the guard shell has the file baked in); git over ssh only through the egress proxy,
         // and only in the outer box (a scan has no push)
         env.AOM_DEVOPS_GUARD = guard.file;
-        if (outer) env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
+        // GWP-566: release prep never pushes and has no ssh path at all
+        if (outer && !prep) env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
       }
       // the marker that lets a nested shell skip the guard is never in the CLI's environment
       delete env[GUARDED_MARKER];
@@ -1277,7 +1295,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
         if (docker) Object.assign(env, docker.env);
       }
       const routes = [plan.route];
-      const egress = outer ? shift?.outerEgress : undefined;
+      const egress = outer && !prep ? shift?.outerEgress : undefined;
       // GWP-519: only the owner's entries the box's model routes go to (never the rest of the list)
       const privateEndpoints = [
         ...devopsBoxPrivateEndpoints(routes, this.store?.endpoints() ?? []),

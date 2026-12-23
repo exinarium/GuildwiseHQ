@@ -313,7 +313,11 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
       ),
     ).toBeNull();
     expect(opencodeDevopsRefusal({ kind: 'devops' })).toMatch(/grant folders/);
-    expect(opencodeDevopsRefusal({ kind: 'release_prep', boxRequestId: 'r' })).toMatch(/release prep/);
+    // GWP-566: release prep runs in the outer box with the guard shell; refused where the guard shell cannot run here
+    expect(opencodeDevopsRefusal({ kind: 'release_prep', boxRequestId: 'r' })).toBeNull();
+    expect(
+      opencodeDevopsRefusal({ kind: 'release_prep', boxRequestId: 'r' }, { guardShellMissing: 'no bash' }),
+    ).toMatch(/approval ceiling.*release prep needs/);
     const p = opencodeBoxPermission({ allowedTools: ['shell'], deniedShellPatterns: ['git push'] }, 'devops');
     expect((p.bash as Record<string, string>)['git push']).toBe('deny');
     expect((p.bash as Record<string, string>)['*']).toBe('allow');
@@ -900,7 +904,7 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
     },
   );
 
-  it('keeps release prep, a scan without the inner box and an unboxed start refused; outer work starts, unless the guard shell cannot run here', async () => {
+  it('keeps a release prep without its narrowed box, a scan without the inner box and an unboxed start refused; outer work starts, unless the guard shell cannot run here', async () => {
     const w = await outerWorld();
     await expect(w.startOuter({ kind: 'release_prep' })).rejects.toThrow(
       /runtime_role_refused.*release prep/,
@@ -1344,5 +1348,161 @@ describe('GWP-563: a read-only scan in the inner box', () => {
       await expect(w.startScan(over)).rejects.toThrow(/runtime_role_refused/);
     expect(w.launches).toHaveLength(0);
     expect(grantFolders(w.paths.root)).not.toContain(srv);
+  });
+});
+
+describe('GWP-566: release prep in the outer box, narrowed for it', () => {
+  const RELEASE = 'release/1.6.0';
+  const prepGuard = {
+    sessionRef: 's1',
+    shiftKind: 'release_prep',
+    protectedBranches: [RELEASE],
+    frozenBranches: [RELEASE],
+    approvedCommands: [],
+    noPush: true,
+  };
+  const prepWorld = async (guardShell: string | null = null) => {
+    // the box instructions as the launch saw them (the config folder is removed when the session ends)
+    const agentsMd: string[] = [];
+    const writers: string[] = [];
+    const w = await world({
+      guardShell,
+      afterToolchainWriter: () => writers.push('writer'),
+      atLaunch: (l) => {
+        agentsMd.push(readFileSync(join(dirname(l.sandbox.home), 'AGENTS.md'), 'utf8'));
+      },
+    });
+    const clone = join(w.t, 'repos', 'proj');
+    mkdirSync(join(clone, '.git'), { recursive: true });
+    const prep = (over: Record<string, unknown> = {}) =>
+      w.start({
+        kind: 'release_prep',
+        boxRequestId: 'prep-s1',
+        releasePrepBox: { worktree: w.cwd, clone },
+        devopsGuard: prepGuard,
+        ...over,
+      });
+    return { ...w, clone, prep, agentsMd, writers };
+  };
+
+  it('launches the outer box with the guard shell: the worktree writable, the clone read-only, no credentials, tools, grants or Docker', async () => {
+    const w = await prepWorld();
+    const before = grantFolders(w.paths.root);
+    await w.prep();
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.devopsBox).toBe(true);
+    expect(l.sandbox.guardShell).toBeTruthy();
+    expect(l.sandbox.home).toContain(join('config', 'outer', 'prep-s1'));
+    // the release work is the cwd, writable; the clone read-only
+    expect(l.sandbox.cwd).toBe(w.cwd);
+    expect(l.sandbox.readOnlyCwd).toBe(false);
+    expect(l.sandbox.readDirs).toContain(w.clone);
+    expect(l.sandbox.writable).not.toContain(w.clone);
+    // no git credentials, no devops-tools write, no fd grants (no grant folder, no tool folder)
+    const home = homedir();
+    expect(l.sandbox.readonly).not.toContain(join(home, '.ssh'));
+    expect(l.sandbox.readonly).not.toContain(join(home, '.gitconfig'));
+    expect(l.sandbox.writable).not.toContain(join(w.paths.root, 'devops-tools'));
+    expect(l.sandbox.fdBinds ?? []).toEqual([]);
+    // the card worktrees stay read-only
+    expect(l.sandbox.readonly).toContain(join(w.paths.root, 'worktrees'));
+    // no ssh path, no Docker, no push credentials in the environment
+    for (const k of ['GIT_SSH_COMMAND', 'SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'GIT_ASKPASS', 'DOCKER_HOST'])
+      expect(l.cmd.env[k]).toBeUndefined();
+    // no extra hosts beyond the configured ones (no remotes, no download hosts)
+    for (const h of GITHUB_ASSET_HOSTS) expect(l.extraHosts ?? []).not.toContain(h);
+    expect(l.sandbox.readonly.some((p) => p.includes('aom-dk-'))).toBe(false);
+    // the guard: frozen release branch, no push, no Docker, no tool write; the prep's write text
+    const g = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    expect(g.shiftKind).toBe('release_prep');
+    expect(g.frozenBranches).toEqual([RELEASE]);
+    expect(g.noPush).toBe(true);
+    expect(g.toolchainWrite).toBeUndefined();
+    expect(g.pathGrant?.roots).toEqual([]);
+    expect(g.pathGrant?.unavailable).toMatch(/release prep writes only its task files/);
+    // nothing recorded as a grant folder (the runner's git keeps working in the worktree)
+    expect(grantFolders(w.paths.root)).toEqual(before);
+    // no tool-folder writer entry was ever taken
+    expect(w.writers).toEqual([]);
+    // the box instructions tell the agent not to commit or push
+    expect(w.agentsMd.at(-1)).toMatch(/do not commit or push/);
+    // every model call is still audited through the trusted route
+    expect((l.routes ?? []).map((r) => r.prefix)).toEqual(['/openai']);
+  });
+
+  it.each([
+    ['dockerGate', { dockerGate: { socket: '/run/docker.sock', projectId: 'p', shiftId: 's1' } }],
+    ['toolchainWrite', { toolchainWrite: { root: '/x', dir: '/x/y', write: true } }],
+    ['outerEgress', { outerEgress: { hosts: ['github.com'], endpoints: [], privateEndpoints: [] } }],
+    ['alwaysWriteFolders', { alwaysWriteFolders: ['/srv/app'] }],
+    ['onceWriteFolders', { onceWriteFolders: ['/srv/app'] }],
+    ['ceilingRoots', { ceilingRoots: ['/srv'] }],
+    ['devopsBox', { devopsBox: true }],
+    ['a cwd other than the release work', { cwd: '/tmp' }],
+    ['no releasePrepBox', { releasePrepBox: undefined }],
+    ['no box request', { boxRequestId: undefined }],
+  ])('refuses a release prep with %s before anything opens', async (_name, over) => {
+    const w = await prepWorld();
+    await expect(w.prep(over)).rejects.toThrow(/runtime_role_refused: DevOps needs its approval ceiling/);
+    expect(w.launches).toHaveLength(0);
+    expect(w.guardAtLaunch).toHaveLength(0);
+  });
+
+  it('refuses a release prep where the guard shell cannot run here, naming the reason; nothing launches', async () => {
+    const w = await prepWorld('the real bash the guard shell runs is missing');
+    await expect(w.prep()).rejects.toThrow(
+      /runtime_role_refused: DevOps needs its approval ceiling.*the real bash the guard shell runs is missing\), which release prep needs/,
+    );
+    expect(w.launches).toHaveLength(0);
+  });
+
+  it('refuses a release prep where the box cannot start; nothing launches', async () => {
+    const w = await world({ guardShell: null, probe: 'bubblewrap 0.8 or later is missing' });
+    await expect(
+      w.start({
+        kind: 'release_prep',
+        boxRequestId: 'prep-s1',
+        releasePrepBox: { worktree: w.cwd, clone: w.cwd },
+        devopsGuard: prepGuard,
+      }),
+    ).rejects.toThrow(/bubblewrap/);
+    expect(w.launches).toHaveLength(0);
+  });
+
+  it('the guard shell refuses a rewrite, a move of the frozen branch and any push, and audits each check as release prep', async () => {
+    const w = await prepWorld();
+    await w.prep();
+    const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    const entries: Array<{ shiftKind?: string; decision?: string; rule?: string }> = [];
+    const check = (command: string, head: string | null = null) =>
+      runGuardShellCheck({
+        command,
+        cfg,
+        cwd: w.cwd,
+        report: async (e) => {
+          entries.push(...(e as never[]));
+          return true;
+        },
+        deps: { headBranch: () => head, originUrl: () => null },
+      });
+    const refused: Array<[string, string | null, string]> = [
+      ['git commit --amend -m x', RELEASE, 'frozen_branch'],
+      ['git reset --hard HEAD~1', RELEASE, 'frozen_branch'],
+      [`git update-ref refs/heads/${RELEASE} abc`, null, 'frozen_branch'],
+      [`git branch -f ${RELEASE} abc`, null, 'frozen_branch'],
+      [`git checkout ${RELEASE}`, null, 'frozen_branch'],
+      [`git push -f origin ${RELEASE}`, null, 'push_through_runner'],
+      ['git push origin HEAD:refs/heads/other', null, 'push_through_runner'],
+      [`git -C ${w.clone} push origin x`, null, 'push_through_runner'],
+      ['git send-pack origin other', null, 'push_through_runner'],
+    ];
+    for (const [command, head, rule] of refused) {
+      const r = await check(command, head);
+      expect(r.code, command).toBe(2);
+      expect(r.stderr, command).toContain(rule);
+    }
+    for (const command of ['cat README.md', 'git status', 'git diff']) expect((await check(command)).code).toBe(0);
+    expect(entries.length).toBeGreaterThanOrEqual(refused.length + 3);
+    expect(entries.every((e) => e.shiftKind === 'release_prep')).toBe(true);
   });
 });

@@ -570,3 +570,32 @@ export async function startBoxDockerGate(
     },
   };
 }
+
+/** GWP-566: what release prep may write in its box, for the box instructions and the guard's grant text. */
+export const PREP_WRITE_TEXT =
+  'release prep writes only its task files in its working directory; do not commit or push: the runner commits your files after `aom prep done`';
+
+/** GWP-566: a DevOps agent's release-prep shift (it runs only in the outer box narrowed for it). */
+export const isDevopsPrep = (input: Pick<ShiftStartInput, 'kind' | 'agent'>): boolean =>
+  input.kind === 'release_prep' && !!input.agent.isDevops;
+
+/**
+ * GWP-566: why this release-prep start cannot get the narrowed outer box, or null. Every adapter asks it before it opens a
+ * folder, a gatekeeper or a guard file, so a release prep never runs outside the box or with the outer box's extras.
+ */
+export function releasePrepBoxProblem(input: ShiftStartInput): string | null {
+  const prep = input.releasePrepBox;
+  if (!prep || !input.boxRequestId) return "release prep runs only in the runner's safety box";
+  if (
+    input.devopsBox ||
+    input.dockerGate ||
+    input.toolchainWrite ||
+    input.outerEgress ||
+    input.onceWriteFolders?.length ||
+    input.alwaysWriteFolders?.length ||
+    input.ceilingRoots?.length
+  )
+    return 'release prep gets no grants, no Docker, no tool folder and no network in the safety box';
+  if (resolve(input.cwd) !== resolve(prep.worktree)) return "release prep's working folder is not its release work";
+  return null;
+}

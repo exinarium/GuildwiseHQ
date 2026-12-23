@@ -235,6 +235,12 @@ export interface ShiftStartInput {
    * item. The box opens each one as an Allow once folder through the same `openGrantFolder` (ceiling, deny lists, avoid).
    */
   onceWriteFolders?: string[];
+  /**
+   * GWP-566: a release-prep shift in the outer box. `worktree` (= cwd) is the box's only writable work folder, for this shift
+   * only (never recorded or remembered); `clone` is the project's main clone, read-only (git reads the worktree's objects and
+   * admin dir there). With it the box gets no credentials, no tool folder, no grants, no Docker and no egress besides the model.
+   */
+  releasePrepBox?: { worktree: string; clone: string };
   /** The Claude account this shift runs on (absent: `main`). Its config dir is `sandbox.configDir`, one per account per agent. */
   account?: string;
   /**
