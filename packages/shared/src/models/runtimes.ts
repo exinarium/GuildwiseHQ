@@ -115,6 +115,11 @@ export interface RuntimeGuarantees {
    */
   devopsGuardShell?: boolean;
   /**
+   * The runner runs a read-only DevOps scan of this CLI in its inner box, with the guard shell holding the scan's read-only
+   * allowlist and audit (needs `devopsGuardShell`). Without it a scan is refused here (it runs outside any box on Claude Code).
+   */
+  devopsScanInBox?: boolean;
+  /**
    * `pathScopedWrites` holds only in the runner's own sandbox (the harness box on Linux, the Seatbelt box on macOS:
    * `RuntimeEnvironment.osWriteLimit`); the CLI's own sandbox (Codex's permission profile on macOS or with `sandbox: 'native'`)
    * has not been proven to give it. Same pattern as `aomOnlyShellNeedsHarness`.
@@ -180,7 +185,15 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     // the runner launches opencode in its DevOps safety box: the inner box, and the outer box with the guard shell
     devopsBox: true,
     devopsGuardShell: true,
+    // a read-only scan runs in the inner box with the guard shell
+    devopsScanInBox: true,
   },
+};
+
+/** Does the runner run this runtime's read-only DevOps scans in its inner box (opencode)? False for Claude Code. */
+export const devopsScanInBox = (runtime: string): boolean => {
+  const g = RUNTIME_GUARANTEES[runtime];
+  return g?.devopsScanInBox === true && g.devopsGuardShell === true;
 };
 
 /** Where a runtime runs, for the guarantees that depend on it. */
@@ -194,7 +207,8 @@ export interface RuntimeEnvironment {
   osWriteLimit?: boolean;
   /**
    * Why the guard shell cannot run on this workstation (the runner probes it), or absent when it can or the caller does not
-   * know (the server). Only read for work outside the inner box on a runtime with `devopsGuardShell`.
+   * know (the server). Only read for work outside the inner box on a runtime with `devopsGuardShell`, and for a read-only scan on a
+   * runtime with `devopsScanInBox` (the scan's allowlist and audit sit in the guard shell).
    */
   guardShellMissing?: string;
 }
@@ -345,7 +359,8 @@ export function devopsUnboxedProblem(runtime: string, env: RuntimeEnvironment = 
 /**
  * GWP-443: DevOps work by where it runs. `box`: a request in the runner's inner safety box. `outer`: work outside the inner
  * box after a yes (an approved job, a resume of one, work whose box cannot start), which relies on a command guard checking
- * each command against the approvals. `scan`: a read-only scan, outside any box. `prep`: release prep, outside any box under
+ * each command against the approvals. `scan`: a read-only scan, outside any box on Claude Code, in the inner box with the guard
+ * shell on a runtime with `devopsScanInBox`. `prep`: release prep, outside any box under
  * the command guard. (The tidy-up routine runs no AI session and is not judged here.)
  */
 export type DevopsWork = 'box' | 'outer' | 'scan' | 'prep';
@@ -365,7 +380,8 @@ const DEVOPS_WORK_TEXT: Record<Exclude<DevopsWork, 'box'>, string> = {
  * it holds anything for approval (it never asks for a yes the runtime would then refuse), and the adapters refuse the same
  * work at start. Claude Code on a Claude model: every kind, as before. A runtime the safety box runs (opencode): the inner box,
  * and the outer box where the runner's guard shell checks each command (`devopsGuardShell`, and the guard shell can run on this
- * workstation: `env.guardShellMissing`); scans and release prep run outside any box, under Claude Code's command guard only.
+ * workstation: `env.guardShellMissing`); a read-only scan in the inner box with the guard shell holding its allowlist and audit
+ * (`devopsScanInBox`, and the guard shell can run here); release prep runs outside any box, under Claude Code's command guard only.
  * Claude Code on a backend the box carries (a gateway or Bedrock): the inner and the outer box (its command guard runs in the
  * outer box), not the work that runs
  * outside any box.
@@ -381,11 +397,20 @@ export function devopsWorkProblem(
     const p = devopsRuntimeProblem(runtime, env);
     if (p) return p;
     if (work === 'box') return null;
-    if (work === 'scan')
-      return devopsGuaranteeProblem(
-        ALL_DEVOPS_GUARANTEES,
-        `${DEVOPS_WORK_TEXT.scan} runs outside the runner's safety box, and ${g.short}'s own settings cannot hold them: use Claude Code for it`,
-      );
+    if (work === 'scan') {
+      if (!g.devopsScanInBox || !g.devopsGuardShell)
+        return devopsGuaranteeProblem(
+          ALL_DEVOPS_GUARANTEES,
+          `${DEVOPS_WORK_TEXT.scan} runs outside the runner's safety box, and ${g.short}'s own settings cannot hold them: use Claude Code for it`,
+        );
+      // the scan runs in the inner box; its read-only allowlist and audit sit in the guard shell, which must run here
+      if (env.guardShellMissing)
+        return devopsGuaranteeProblem(
+          ['approval'],
+          `the runner's command guard cannot be put in front of ${g.short}'s shell on this workstation (${env.guardShellMissing}), which ${DEVOPS_WORK_TEXT.scan} needs`,
+        );
+      return null;
+    }
     if (work === 'prep')
       return devopsGuaranteeProblem(
         ['approval'],

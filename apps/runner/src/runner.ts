@@ -63,6 +63,7 @@ import {
   DISK_GUARD_FEATURE,
   type DiskLimitsWire,
   defaultHost,
+  devopsScanInBox,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
   GIB,
@@ -5042,6 +5043,7 @@ export class Runner {
       boxMissing: this.boxMissing(msg),
       boxBroken: this.boxBroken(msg),
       crossRequestOk: (id, agentId) => firstSight && id === requestId && this.crossRequestOk(id, agentId),
+      scanInBox: devopsScanInBox(msg.agent.runtime),
     });
     if (route.route === 'refuse') {
       const broken = this.boxBroken(msg) ? this.boxMissing(msg) : null;
