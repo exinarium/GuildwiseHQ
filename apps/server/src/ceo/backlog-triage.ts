@@ -72,7 +72,14 @@ const truncate = (s: string, n: number): string => {
 
 // ------------------------------------------------------------------------------------------------ detection
 
-/** Every run still open, a new run after a release (30 minutes quiet), and a sweep of an untriaged backlog. */
+/**
+ * Every run still open, a new run after a release (30 minutes quiet), and a sweep of an untriaged backlog.
+ *
+ * At most one weekly sweep per organization runs at a time: while a sweep run of the organization is open no new sweep
+ * starts, and otherwise only one due project is picked. Start order: the project that has waited longest (never
+ * triaged first, then the oldest last triage run of any trigger), then the most untriaged open items, then the project
+ * key A to Z. Release triages are not limited by this and never hold the sweep slot.
+ */
 export async function detectTriageNeeds(db: Queryable, orgId: string, now: Date): Promise<TriageRunInput[]> {
   const out: TriageRunInput[] = [];
   const open = await rows(
@@ -128,14 +135,19 @@ export async function detectTriageNeeds(db: Queryable, orgId: string, now: Date)
     });
   }
 
+  // One weekly sweep per organization at a time: an open sweep holds the slot until it completes, fails or is cancelled
+  // (release and asked runs never hold it). Waiting projects stay due, as they have no run started this week.
+  if (open.some((r) => r.trigger === 'sweep')) return out;
   const weekAgo = new Date(now.getTime() - TRIAGE.sweepDays * 86_400_000);
   for (const r of await rows(
     db,
-    `SELECT p.id, p.key, count(*)::int AS n
+    `SELECT p.id, p.key, count(*)::int AS n,
+            (SELECT max(t.started_at) FROM backlog_triage_runs t WHERE t.project_id = p.id) AS last_at
        FROM projects p JOIN backlog_items b ON b.project_id = p.id AND b.status='open' AND b.triage_verdict IS NULL
       WHERE p.org_id=$1 AND p.status='active'
         AND NOT EXISTS (SELECT 1 FROM backlog_triage_runs t WHERE t.project_id = p.id AND t.started_at > $2)
-      GROUP BY p.id, p.key HAVING count(*) >= $3`,
+      GROUP BY p.id, p.key HAVING count(*) >= $3
+      ORDER BY last_at ASC NULLS FIRST, n DESC, p.key ASC`,
     [orgId, weekAgo, TRIAGE.untriagedThreshold],
   )) {
     if (taken.has(r.id)) continue;
@@ -147,8 +159,31 @@ export async function detectTriageNeeds(db: Queryable, orgId: string, now: Date)
       trigger: 'sweep',
       openItems: r.n,
     });
+    break;
   }
   return out;
+}
+
+/**
+ * Ends a sweep that cannot finish (failed or cancelled), so the organization's next sweep may start on a later pass.
+ * The run row is written when the error came before it existed: the project then has a run this week and is not picked
+ * again, so it cannot block the queue. `counts.ended` records why it ended.
+ */
+export async function endTriageRun(
+  db: Queryable,
+  run: TriageRunInput,
+  level: string,
+  ended: 'failed' | 'cancelled',
+  now: Date,
+): Promise<void> {
+  await exec(
+    db,
+    `INSERT INTO backlog_triage_runs (run_key, org_id, project_id, trigger, level, started_at, completed_at, counts)
+     VALUES ($1,$2,$3,$4,$5,$6,$6,jsonb_build_object('ended',$7::text))
+     ON CONFLICT (run_key) DO UPDATE SET completed_at=EXCLUDED.completed_at,
+       counts = backlog_triage_runs.counts || EXCLUDED.counts`,
+    [run.runKey, run.orgId, run.projectId, run.trigger, level, now, ended],
+  );
 }
 
 // ------------------------------------------------------------------------------------------------ facts
@@ -335,6 +370,13 @@ export async function runBacklogTriage(
 ): Promise<TriageRunResult> {
   const db = ctx.pool;
   const level = involvementOf(ceo.policy).level;
+  if (
+    run.trigger === 'sweep' &&
+    !(await one(db, `SELECT 1 FROM projects WHERE id=$1 AND status='active'`, [run.projectId]))
+  ) {
+    await endTriageRun(db, run, level, 'cancelled', now);
+    return { complete: true, did: 'Stopped the backlog sweep: the project is no longer active.', counts: {} };
+  }
   await exec(
     db,
     `INSERT INTO backlog_triage_runs (run_key, org_id, project_id, trigger, release_label, release_at, level, started_at)
