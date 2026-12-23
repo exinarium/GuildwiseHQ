@@ -1,12 +1,20 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import { OpencodeAdapter, opencodeBoxPermission, opencodeDevopsRefusal } from '../src/adapters/opencode.ts';
+import type { RuntimeSession } from '../src/adapters/types.ts';
 import { grantFolders } from '../src/box/grant-record.ts';
+import { GUARD_SHELL_REFUSED, GUARDED_MARKER } from '../src/box/guard-shell.ts';
 import { OpencodeRuntimeConfigSchema } from '../src/config.ts';
+import { type GuardConfig, runGuardShellCheck } from '../src/devops/guard.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
+import {
+  GUARD_REAL_SHELL_IN_BOX,
+  guardShellPaths,
+  harnessBwrapArgs,
+} from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { homeTemp } from './bin-home.ts';
@@ -32,7 +40,12 @@ const PERMS = {
 };
 
 async function world(
-  o: { probe?: string | null; key?: boolean; command?: { bin: string; args: string[] } } = {},
+  o: {
+    probe?: string | null;
+    key?: boolean;
+    command?: { bin: string; args: string[] };
+    outerBox?: boolean;
+  } = {},
 ) {
   const t = tmp();
   const paths = runnerPaths(join(t, 'data'));
@@ -49,6 +62,8 @@ async function world(
       models: [],
     });
   const launches: HarnessLaunch[] = [];
+  // what the guard folder held at launch (it is removed when the session ends)
+  const guardAtLaunch: Array<{ shell: string; file: string; cfg: GuardConfig }> = [];
   const adapter = new OpencodeAdapter(
     OpencodeRuntimeConfigSchema.parse({ bin: '/usr/bin/true' }) as never,
     paths,
@@ -58,8 +73,17 @@ async function world(
       sandboxProbe: () => ({ ok: true, reason: 'test' }),
       boxProbe: () => (o.probe === undefined ? null : o.probe),
       boxedBin: () => ({ path: '/usr/bin/true', real: realpathSync('/usr/bin/true') }),
+      ...(o.outerBox ? { outerBox: true } : {}),
       launch: async (l) => {
         launches.push(l);
+        if (l.sandbox.guardShell) {
+          const file = l.cmd.env.AOM_DEVOPS_GUARD as string;
+          guardAtLaunch.push({
+            shell: readFileSync(l.sandbox.guardShell.shim, 'utf8'),
+            file,
+            cfg: JSON.parse(readFileSync(file, 'utf8')),
+          });
+        }
         return {
           command: { ...(o.command ?? { bin: '/usr/bin/true', args: [] }), env: {} },
           proxy: { close: async () => {}, denied: () => [], asked: () => [] },
@@ -96,8 +120,9 @@ async function world(
     for await (const _ of s.events()) {
       /* drain */
     }
+    return s;
   };
-  return { t, paths, sb, cwd, adapter, launches, start, agent };
+  return { t, paths, sb, cwd, adapter, launches, guardAtLaunch, start, agent };
 }
 
 describe('DevOps on opencode (the runner-built safety box)', () => {
@@ -235,5 +260,187 @@ describe('DevOps on opencode (the runner-built safety box)', () => {
     expect(cfg.instructions[0]).toContain(join('config', 'inner', 'req6'));
     // removed when the session ends
     expect(existsSync(cfg.instructions[0])).toBe(false);
+  });
+});
+
+describe('GWP-518: the DevOps outer box on opencode (test hook outerBox; still refused in production)', () => {
+  const SSH = 'ssh deploy@host uptime';
+  const ACCESS = { allowInstall: false, allowDocker: false, allowedPaths: [] as string[] };
+
+  async function outerWorld() {
+    const w = await world({ outerBox: true });
+    // a ceiling root outside every temp root (the grant checks refuse folders under tmp), owned by this user, mode 0755
+    const srv = realpathSync(homeTemp('ops-srv-'));
+    chmodSync(srv, 0o755);
+    const grant = join(srv, 'app');
+    mkdirSync(grant, { mode: 0o755 });
+    const startOuter = (over: Record<string, unknown> = {}) =>
+      w.start({
+        boxRequestId: 'out1',
+        ceilingRoots: [srv],
+        alwaysWriteFolders: [grant],
+        env: { PATH: '/usr/bin', HOME: w.sb.home, AOM_SHIFT_TOKEN: 'tok', [GUARDED_MARKER]: '1' },
+        devopsGuard: {
+          sessionRef: 's1',
+          protectedBranches: [],
+          approvedCommands: [],
+          frozenBranches: [],
+          access: ACCESS,
+        },
+        ...over,
+      });
+    return { ...w, srv, grant, startOuter };
+  }
+
+  it('starts the outer box with the guard shell, the guard file read-only and the grants by fd', async () => {
+    const w = await outerWorld();
+    expect(grantFolders(w.paths.root)).not.toContain(w.grant);
+    const s = (await w.startOuter()) as RuntimeSession & {
+      guardConfig?: GuardConfig;
+      grantContext?: unknown;
+      grantFolders?: string[];
+    };
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.devopsBox).toBe(true);
+    expect(l.sandbox.home).toContain(join('config', 'outer', 'out1'));
+    // the guard shell: the shim over the box's bash, the real bash only where the classifier judges it
+    expect(l.sandbox.guardShell?.shim).toMatch(/\.guard\/bash$/);
+    const args = harnessBwrapArgs({
+      ...l.sandbox,
+      proxySocket: '/run/p.sock',
+      bridgePort: 3128,
+      hiddenFromShell: [],
+    });
+    for (const p of guardShellPaths())
+      expect(args.join(' ')).toContain(`--ro-bind ${l.sandbox.guardShell?.shim} ${p}`);
+    expect(args.join(' ')).toContain(`${l.sandbox.guardShell?.real} ${GUARD_REAL_SHELL_IN_BOX}`);
+    // the guard folder and the card worktrees are read-only; never writable
+    const guardDir = dirname(l.sandbox.guardShell?.shim as string);
+    expect(l.sandbox.readonly).toContain(guardDir);
+    expect(l.sandbox.writable.some((p) => p === guardDir || p.startsWith(`${guardDir}/`))).toBe(false);
+    const cards = join(w.paths.root, 'worktrees');
+    expect(l.sandbox.writable.some((p) => p === cards || p.startsWith(`${cards}/`))).toBe(false);
+    // the guard file: the same builder as Claude Code's outer box, with exactly the folders the box binds
+    const g = w.guardAtLaunch.at(-1);
+    expect(g?.file.startsWith(`${guardDir}/`)).toBe(true);
+    expect(g?.cfg.cardWorktreesRoot).toBe(w.paths.worktrees);
+    expect(g?.cfg.pathGrant?.granted).toContain(w.grant);
+    expect(g?.cfg.dockerSwitchOnly).toBe(true);
+    expect(g?.cfg.access?.allowDocker).toBe(false);
+    expect(g?.shell).toContain(`AOM_DEVOPS_GUARD='${g?.file}'`);
+    expect(g?.shell).toContain('devops-guard --shell-check');
+    // the Always folder by its checked fd, recorded before the box started
+    expect(l.sandbox.fdBinds).toEqual([{ fdIndex: 3, real: w.grant, writable: true }]);
+    expect(grantFolders(w.paths.root)).toContain(w.grant);
+    // the CLI never has the nested-shell marker; git over ssh only through the proxy
+    expect(l.cmd.env[GUARDED_MARKER]).toBeUndefined();
+    expect(l.cmd.env.GIT_SSH_COMMAND).toBeTruthy();
+    // the session carries the guard for the runner's own judgement (held commands, refusals)
+    expect(s.guardConfig?.sessionRef).toBe('s1');
+    expect(s.grantContext).toBeTruthy();
+    expect(s.grantFolders).toEqual([w.grant]);
+    // the guard folder is gone with the session
+    expect(existsSync(guardDir)).toBe(false);
+  });
+
+  it('the inner box never gets the guard shell', async () => {
+    const w = await outerWorld();
+    await w.start({ boxRequestId: 'in1', devopsBox: true });
+    expect(w.launches.at(-1)?.sandbox.guardShell).toBeUndefined();
+    expect(w.guardAtLaunch).toHaveLength(0);
+  });
+
+  it('judges the outer box commands with its own guard file: held above the ceiling, worktree and grant refusals named', async () => {
+    const w = await outerWorld();
+    await w.startOuter({
+      devopsGuard: {
+        sessionRef: 's1',
+        protectedBranches: [],
+        approvedCommands: [],
+        frozenBranches: [],
+        access: ACCESS,
+      },
+    });
+    const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    const entries: unknown[] = [];
+    const check = (command: string, c: GuardConfig = cfg) =>
+      runGuardShellCheck({
+        command,
+        cfg: c,
+        cwd: w.cwd,
+        report: async (e) => {
+          entries.push(...e);
+          return true;
+        },
+        deps: { headBranch: () => null, originUrl: () => null },
+      });
+    const held = await check(SSH);
+    expect(held.code).toBe(2);
+    expect(held.stderr).toMatch(/approval ceiling/);
+    expect(held.stderr).toMatch(/aom devops-approval/);
+    const card = await check(`touch ${w.paths.worktrees}/c1/x`);
+    expect(card.code).toBe(2);
+    expect(card.stderr).toMatch(/card_worktree, worktree protection/);
+    const out = await check(`touch ${join(w.srv, 'other')}/x`);
+    expect(out.code).toBe(2);
+    expect(out.stderr).toMatch(/grant folders/);
+    expect((await check(`touch ${w.grant}/x`)).code).toBe(0);
+    expect((await check('ls -la')).code).toBe(0);
+    // every command, allowed or refused, is in the DevOps audit
+    expect(entries).toHaveLength(5);
+    // after approval the same command runs: the approved command is in the next start's guard file
+    await w.startOuter({
+      boxRequestId: 'out2',
+      devopsGuard: {
+        sessionRef: 's1',
+        protectedBranches: [],
+        approvedCommands: [SSH],
+        frozenBranches: [],
+        access: ACCESS,
+      },
+    });
+    const approved = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+    expect(approved.approvedCommands).toEqual([SSH]);
+    expect((await check(SSH, approved)).code).toBe(0);
+  });
+
+  it('refuses Docker and the tool-folder write in the outer box, naming the approval ceiling; nothing starts', async () => {
+    const w = await outerWorld();
+    await expect(
+      w.startOuter({ dockerGate: { upstream: '/var/run/docker.sock', instance: 'i', containerEgress: [] } }),
+    ).rejects.toThrow(/runtime_role_refused: DevOps needs its approval ceiling.*Docker/);
+    await expect(
+      w.startOuter({ toolchainWrite: { root: '/x', dir: '/x/devops', pinned: [] } }),
+    ).rejects.toThrow(/runtime_role_refused: DevOps needs its approval ceiling/);
+    expect(w.launches).toHaveLength(0);
+  });
+
+  it('keeps release prep, a scan and an unboxed start refused even with the hook; without it the outer start is refused', async () => {
+    const w = await outerWorld();
+    await expect(w.startOuter({ kind: 'release_prep' })).rejects.toThrow(
+      /runtime_role_refused.*release prep/,
+    );
+    await expect(
+      w.startOuter({
+        devopsGuard: {
+          sessionRef: 's1',
+          protectedBranches: [],
+          approvedCommands: [],
+          frozenBranches: [],
+          readOnlyScan: true,
+        },
+      }),
+    ).rejects.toThrow(/runtime_role_refused/);
+    await expect(w.startOuter({ boxRequestId: undefined })).rejects.toThrow(/runtime_role_refused/);
+    expect(w.launches).toHaveLength(0);
+    const plain = await world();
+    await expect(plain.start({ boxRequestId: 'r3' })).rejects.toThrow(
+      /runtime_role_refused.*approval ceiling/,
+    );
+    expect(plain.launches).toHaveLength(0);
+  });
+
+  it('the refused exit code of the guard shell is the shell\'s "cannot execute"', () => {
+    expect(GUARD_SHELL_REFUSED).toBe(126);
   });
 });
