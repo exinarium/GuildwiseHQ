@@ -423,7 +423,7 @@ describe('browser service', () => {
 
 describe('browser status and box', () => {
   it('needs Linux, bwrap and socat', () => {
-    expect(browserBoxTools('darwin', () => '/x')).toEqual({
+    expect(browserBoxTools('win32', () => '/x')).toEqual({
       ok: false,
       reason: expect.stringMatching(/Linux/),
     });

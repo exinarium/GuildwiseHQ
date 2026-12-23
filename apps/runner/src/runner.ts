@@ -230,8 +230,9 @@ import {
   toolchainWriteDir,
   withNoToolchainWriter,
 } from './box/tool-box.ts';
+import { MacBoxStart, probeMacBrowserBox } from './browser/mac-box.ts';
 import { BrowserService } from './browser/service.ts';
-import { browserBoxTools, browserToolStatus, resolveRunnerBrowser } from './browser/status.ts';
+import { browserBoxTools, browserToolStatus, resolveRunnerBrowser, seatbeltBox } from './browser/status.ts';
 import { PackCredentialStore } from './capabilities/pack-credentials.ts';
 import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
@@ -1260,19 +1261,30 @@ export class Runner {
             : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
       });
     const browserBox = browserBoxTools();
+    // macOS: the box denies the account home and the runner data folder (agent folders are added per shift)
+    const macBox = { home: accountHome(), deny: [this.paths.root] };
+    // the start probe, once per Chromium build and again after a backoff when it failed; pending counts as ready
+    const macStart = new MacBoxStart(
+      (exe) => probeMacBrowserBox(exe, macBox),
+      (reason) => this.log.warn(`browser: the macOS browser box did not start: ${reason}`),
+    );
     this.browser = new BrowserService({
-      status: () =>
-        browserToolStatus(
-          resolveRunnerBrowser({
-            toolchainsRoot: tcRoot,
-            untrusted: () =>
-              this.sharedBrowsersUsable(tcRoot)
-                ? null
-                : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
-          }),
-          browserBox,
-        ),
+      status: () => {
+        const build = resolveRunnerBrowser({
+          toolchainsRoot: tcRoot,
+          untrusted: () =>
+            this.sharedBrowsersUsable(tcRoot)
+              ? null
+              : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
+        });
+        if (!browserBox.ok || !seatbeltBox(browserBox.tools)) return browserToolStatus(build, browserBox);
+        const boxStart = build.ready ? macStart.check(build.executablePath) : macStart.current();
+        return browserToolStatus(build, browserBox, boxStart);
+      },
       log: this.log,
+      macBox,
+      // a failed launch is shown until a launch or a new probe (at the next status) starts the box again
+      onBoxStart: (s) => macStart.launched(s),
     });
     this.storage = new StorageService({
       secretsDir: this.paths.secrets,

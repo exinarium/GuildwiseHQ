@@ -3420,6 +3420,31 @@ shim). Actions: `open <url>`, `snapshot [--text]`, `click <selector>`, `fill <se
   started with loopback off the proxy (`127.0.0.1,localhost,[::1]` bypass), so it connects straight to those in-box listeners
   (environment ports through the private forwards, test services through the bridges to the proxy), and with a minimal
   environment (`HOME` in the session folder, `PATH`, `LANG`), never the runner's own.
+- **Where it runs on macOS: the Seatbelt browser box** (`apps/runner/src/box/macos-browser-profile.ts`,
+  `apps/runner/src/browser/mac-box.ts`). The same pinned Chromium starts as `/usr/bin/sandbox-exec -f browser.sb
+  <chrome-headless-shell>`, with a runner-generated `(deny default)` profile: read the Chromium build and the system folders
+  (`/usr`, `/bin`, `/sbin`, `/System`, `/Library/Apple`, `/Library/Fonts`, `/private/etc`, the time-zone database), write only
+  the box data folder `<session>/box` (Chromium's profile, `HOME`, `TMPDIR`), and network only to one runner-side loopback port,
+  the TCP bridge to the browser's own egress proxy. Chromium starts without a loopback bypass, so every request, loopback
+  included, goes through that proxy, which lets the shift's environment ports through while the environment still allows them
+  (asked per request, as the Linux forwards do) and refuses every other loopback port. The account home, the runner data folder
+  and the shift's agent folders are denied after the system allows (the browser build under the home is re-opened read-only);
+  writes to `~/Library/LaunchAgents` and the mach services for launchd, LaunchServices, AppleEvents, the keychain
+  (SecurityServer), the clipboard, the window server and TCC are denied last. Every path in the profile is a real path
+  (`/var` is `/private/var`). The session folder itself (launcher, profile, proxy socket) is runner-only; the screenshot is
+  written by the runner, so the evidence folder is not granted to the box. The runner logs
+  `browser of <shift>: started Chromium in the macOS browser box: /usr/bin/sandbox-exec -f <profile> <executable>` at each launch
+  (`sandbox-exec` execs Chromium, so `ps` shows no `sandbox-exec` parent: check Activity Monitor's "Sandbox" column or the
+  log line). Prerequisites: macOS with `/usr/bin/sandbox-exec` and the pinned Chromium for `darwin-x64` or `darwin-arm64`. At
+  the first status with Chromium ready the runner runs a start probe (`--dump-dom about:blank` in a throw-away box); the status
+  then gives one reason per missing prerequisite: `sandbox-exec` missing, Chromium not installed (or not trusted), or `the
+  macOS browser box did not start: <first error line>` (also recorded when a launch fails, cleared by the next successful
+  launch; a failed probe runs again five minutes later, a failed launch at the next status, so no runner restart is needed).
+  The profile lets the folders above the build and the data folder be stat-ed (Chromium resolves its own path) after the home
+  denial, since the last matching rule wins. Known differences from Linux: the loopback is shared with the host (guarded by the profile and the proxy), there is
+  no PID namespace (Chromium can list processes but signal only its own), and the bridge port is reachable by local processes
+  (it leads only to this shift's browser proxy). To see what the profile refuses on a Mac:
+  `log stream --style compact --predicate 'sender == "Sandbox"'`.
 - **Network.** Only the shift's local environment ports, its allowed local test services and a deployed target's hosts
   (`browser/scope.ts`, `urlProblem`). Only `http`/`https` (and `about:blank`); `file:`, `chrome:` and other loopback addresses
   are refused. A server the agent starts in its own shell is not reachable by the browser box (use in-shell Playwright for that).
@@ -3439,10 +3464,10 @@ Which sandbox hosts the browser, per runtime:
 | Runtime | `aom browser` | `playwright test` in the agent's shell |
 | --- | --- | --- |
 | Claude Code (Anthropic or gateway), Linux | the runner's browser box | Claude Code's sandbox (unchanged) |
-| Claude Code, macOS | not available (no bubblewrap); said at start | Claude Code's sandbox (unchanged) |
+| Claude Code, macOS | the runner's browser box (sandbox-exec) | Claude Code's sandbox (unchanged) |
 | opencode, Gemini CLI | the runner's browser box | the runner's harness box |
 | Codex, harness (Linux default) | the runner's browser box | the runner's harness box |
-| Codex, native (macOS, or `sandbox: native`) | the runner's browser box on Linux; not available on macOS | not possible (sockets and network blocked); said at start |
+| Codex, native (macOS, or `sandbox: native`) | the runner's browser box (bubblewrap on Linux, sandbox-exec on macOS) | not possible (sockets and network blocked); said at start |
 
 `RuntimeGuarantees.shellBrowser` records the last column; it is informational and never refuses a role.
 
