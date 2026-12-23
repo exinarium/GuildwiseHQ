@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -39,6 +40,7 @@ import {
   modelProxyPlan,
   PROVIDER_UPSTREAMS,
 } from '../box/launch.ts';
+import { launchMacScopedBox, macHiddenReads } from '../box/macos-launch.ts';
 import { boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
 import { type LedgerDialect, ModelLedger } from '../box/model-ledger.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
@@ -75,6 +77,7 @@ import {
 } from './claude-session-settings.ts';
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
+import { harnessBoxFor, probeHarnessBox } from './harness-box.ts';
 import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   BRIDGE_PORT,
@@ -84,7 +87,6 @@ import {
   installDirsOf,
   type LaunchedHarness,
   launchInHarnessSandbox,
-  probeHarnessSandbox,
 } from './harness-session.ts';
 import { OpencodeStreamParser, opencodeUsageLimit } from './opencode-stream-parser.ts';
 import { spawnSession } from './process-session.ts';
@@ -123,7 +125,8 @@ export function detectOpencode(
   opts: { platform?: NodeJS.Platform; pathVar?: string; home?: string; blocked?: boolean } = {},
 ): string | undefined {
   if (cfg?.enabled === false) return undefined;
-  if ((opts.platform ?? process.platform) !== 'linux') return undefined;
+  const platform = opts.platform ?? process.platform;
+  if (platform !== 'linux' && platform !== 'darwin') return undefined;
   if (opts.blocked && !cfg?.bin) return undefined;
   return findBinary(cfg?.bin ?? 'opencode', opts.pathVar, opts.home);
 }
@@ -142,7 +145,6 @@ export const OPENCODE_PROVIDERS = ['anthropic', 'openai', 'google', 'openai-comp
 
 /** A key the proxy adds is never in the sandbox; this stands in for it where opencode insists on one. */
 export const DUMMY_KEY = 'aom-key-is-added-by-the-runner';
-
 const routePrefix = (id: string): string => (id === 'openai-compatible' ? '/compat' : `/${id}`);
 
 /** The egress route that carries one provider's calls, with the real key in its headers. */
@@ -185,21 +187,25 @@ export function opencodeRoute(p: ProviderConfig): EgressRoute | undefined {
 }
 
 /** The inline `provider` section for the providers held here: every `baseURL` is a route on the proxy, every key a stand-in. */
-export function opencodeProviderConfig(providers: readonly ProviderConfig[]): Record<string, unknown> {
-  const base = `http://127.0.0.1:${BRIDGE_PORT}`;
+export function opencodeProviderConfig(
+  providers: readonly ProviderConfig[],
+  o: { port?: number; apiKey?: string } = {},
+): Record<string, unknown> {
+  const base = `http://127.0.0.1:${o.port ?? BRIDGE_PORT}`;
+  const standIn = o.apiKey ?? DUMMY_KEY;
   const out: Record<string, unknown> = {};
   for (const p of providers) {
     if (p.id === 'anthropic')
-      out.anthropic = { options: { baseURL: `${base}${routePrefix(p.id)}/v1`, apiKey: DUMMY_KEY } };
+      out.anthropic = { options: { baseURL: `${base}${routePrefix(p.id)}/v1`, apiKey: standIn } };
     else if (p.id === 'openai')
-      out.openai = { options: { baseURL: `${base}${routePrefix(p.id)}/v1`, apiKey: DUMMY_KEY } };
+      out.openai = { options: { baseURL: `${base}${routePrefix(p.id)}/v1`, apiKey: standIn } };
     else if (p.id === 'google')
-      out.google = { options: { baseURL: `${base}${routePrefix(p.id)}/v1beta`, apiKey: DUMMY_KEY } };
+      out.google = { options: { baseURL: `${base}${routePrefix(p.id)}/v1beta`, apiKey: standIn } };
     else if (p.id === 'openai-compatible' && p.baseUrl)
       out['openai-compatible'] = {
         npm: '@ai-sdk/openai-compatible',
         name: 'OpenAI-compatible endpoint',
-        options: { baseURL: `${base}${routePrefix(p.id)}`, apiKey: DUMMY_KEY },
+        options: { baseURL: `${base}${routePrefix(p.id)}`, apiKey: standIn },
         models: Object.fromEntries(p.models.map((m) => [m, { name: m }])),
       };
   }
@@ -437,6 +443,8 @@ export interface OpencodeHost {
   sandboxProbe?: () => { ok: boolean; reason: string };
   /** Test hook: start the command without the sandbox. */
   launch?: (l: HarnessLaunch) => Promise<LaunchedHarness>;
+  /** Test hook (macOS): start the command without sandbox-exec (default: `launchMacScopedBox`). */
+  macLaunch?: typeof launchMacScopedBox;
   /** Test hook: the model list opencode reports for a set of configured providers. */
   listModels?: (providers: readonly ProviderConfig[]) => Promise<string[]>;
   /** Test hook: a fake API on localhost, reached through the routes. */
@@ -485,8 +493,9 @@ export class OpencodeAdapter implements RuntimeAdapter {
   private pathLimitedInput() {
     return {
       runtime: 'opencode' as const,
-      platform: this.host.platform ?? process.platform,
+      platform: this.platform(),
       probe: () => this.sandboxProblem(),
+      ...(this.host.sandboxProbe ? { seatbeltProbe: this.host.sandboxProbe } : {}),
     };
   }
 
@@ -496,7 +505,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
   }
 
   private sandboxProblem(): { ok: boolean; reason: string } {
-    return (this.host.sandboxProbe ?? (() => probeHarnessSandbox(this.host.platform)))();
+    return (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
+  }
+
+  private platform(): NodeJS.Platform {
+    return this.host.platform ?? process.platform;
   }
 
   /**
@@ -737,35 +750,40 @@ export class OpencodeAdapter implements RuntimeAdapter {
     }
     const repoAgents = join(input.cwd, 'AGENTS.md');
     const instructions = [...(ownAgents ? [ownAgents] : []), ...(existsSync(repoAgents) ? [repoAgents] : [])];
-    const configContent = {
-      $schema: 'https://opencode.ai/config.json',
-      enabled_providers: all.map((p) => p.id),
-      provider: opencodeProviderConfig(all),
-      model: input.agent.model,
-      autoupdate: false,
-      share: 'disabled',
-      permission: opencodePermission({ perms: opts.perms, roleKey: opts.roleKey, chat: opts.chat }),
-      // the session's own instructions first (as the global file was), then the repository's own AGENTS.md, read as the other
-      // runtimes read theirs (its opencode.json and `.opencode/` are not)
-      ...(instructions.length ? { instructions } : {}),
-    };
-    const cmd = buildOpencodeCommand(
-      {
-        prompt: opts.prompt,
-        model: input.agent.model,
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        sessionEnv: this.sessionEnv(input),
-        configContent,
-        ohome,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
+    // macOS: a per-session bearer on every route stands in for the key (the key stays in the runner's proxy)
+    const seatbelt = harnessBoxFor(this.platform()) === 'seatbelt';
+    const bearer = seatbelt ? `aom-opencode-box-${randomBytes(24).toString('base64url')}` : undefined;
+    const cmdFor = (port: number): ReturnType<typeof buildOpencodeCommand> =>
+      buildOpencodeCommand(
+        {
+          prompt: opts.prompt,
+          model: input.agent.model,
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          sessionEnv: this.sessionEnv(input),
+          configContent: {
+            $schema: 'https://opencode.ai/config.json',
+            enabled_providers: all.map((p) => p.id),
+            provider: opencodeProviderConfig(all, { port, ...(bearer ? { apiKey: bearer } : {}) }),
+            model: input.agent.model,
+            autoupdate: false,
+            share: 'disabled',
+            permission: opencodePermission({ perms: opts.perms, roleKey: opts.roleKey, chat: opts.chat }),
+            // the session's own instructions first (as the global file was), then the repository's own AGENTS.md, read as the
+            // other runtimes read theirs (its opencode.json and `.opencode/` are not)
+            ...(instructions.length ? { instructions } : {}),
+          },
+          ohome,
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+    const cmd = cmdFor(BRIDGE_PORT);
     const routes = all.flatMap((p): EgressRoute[] => {
       const r = opencodeRoute(p);
       if (!r) return [];
       const over = this.host.routeUpstream?.(p.id);
-      return [over ? { ...r, upstream: over, allowPrivateUpstream: true, orgSourced: false } : r];
+      const route = over ? { ...r, upstream: over, allowPrivateUpstream: true, orgSourced: false } : r;
+      return [bearer ? { ...route, bearer } : route];
     });
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
     const script = selfCommand('aom').at(-1);
@@ -814,7 +832,22 @@ export class OpencodeAdapter implements RuntimeAdapter {
       },
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
-    const harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
+    let harness: LaunchedHarness;
+    if (seatbelt) {
+      // macOS: the whole CLI in the runner's Seatbelt box. The keys are not in the box (routes + bearer).
+      const { cmd: _c, ...rest } = launch;
+      harness = await (this.host.macLaunch ?? launchMacScopedBox)({
+        ...rest,
+        wholeCli: true,
+        hiddenReads: macHiddenReads(root, this.realHome(), this.parentEnv()),
+        home: this.realHome(),
+        cmd: (port) => {
+          const c = cmdFor(port);
+          return { bin: c.bin, args: c.args, env: c.env };
+        },
+      });
+      process.stderr.write("opencode: started in the runner's Seatbelt box (sandbox-exec)\n");
+    } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new OpencodeStreamParser({
       model: input.agent.model,
       chat: opts.chat,

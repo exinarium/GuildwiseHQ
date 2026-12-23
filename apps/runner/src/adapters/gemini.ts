@@ -30,6 +30,7 @@ import {
   harnessOuterLacks,
   launchHarnessDevopsBox,
 } from '../box/harness-devops-box.ts';
+import { launchMacScopedBox, macHiddenReads } from '../box/macos-launch.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
@@ -57,6 +58,7 @@ import {
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
 import { GeminiStreamParser, geminiUsageLimit, isGeminiAuthFailureText } from './gemini-stream-parser.ts';
+import { harnessBoxFor, probeHarnessBox } from './harness-box.ts';
 import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
   BRIDGE_PORT,
@@ -65,7 +67,6 @@ import {
   installDirsOf,
   type LaunchedHarness,
   launchInHarnessSandbox,
-  probeHarnessSandbox,
 } from './harness-session.ts';
 import type { LoginAccountRegistry } from './login-accounts.ts';
 import { withFileLock } from './login-lock.ts';
@@ -111,7 +112,8 @@ export function detectGemini(
   opts: { platform?: NodeJS.Platform; pathVar?: string; home?: string; blocked?: boolean } = {},
 ): string | undefined {
   if (cfg?.enabled === false) return undefined;
-  if ((opts.platform ?? process.platform) !== 'linux') return undefined;
+  const platform = opts.platform ?? process.platform;
+  if (platform !== 'linux' && platform !== 'darwin') return undefined;
   if (opts.blocked && !cfg?.bin) return undefined;
   return findBinary(cfg?.bin ?? 'gemini', opts.pathVar, opts.home);
 }
@@ -145,6 +147,8 @@ export function geminiInstallDirs(bin: string): string[] {
 export interface GeminiSettingsInput {
   /** The API key goes through the runner's proxy: the CLI is told to use a key (a dummy) and a local base URL. */
   auth: 'oauth-personal' | 'gemini-api-key';
+  /** GWP-570 (macOS): no pseudo-terminal shell (the Seatbelt box opens no pty); the CLI runs shell commands through a pipe. */
+  noInteractiveShell?: boolean;
 }
 
 /** The agent's `settings.json` (user scope). Written at every session start, so nothing an earlier session wrote stays. */
@@ -164,7 +168,7 @@ export function geminiSettings(i: GeminiSettingsInput): Record<string, unknown> 
     hooksConfig: { enabled: false },
     // no MCP server of the repository
     mcp: { allowed: [] },
-    tools: { sandbox: false },
+    tools: { sandbox: false, ...(i.noInteractiveShell ? { shell: { enableInteractiveShell: false } } : {}) },
     skills: { enabled: true },
     ui: { hideBanner: true, hideTips: true },
   };
@@ -339,6 +343,8 @@ export interface GeminiCommandInput {
   /** `key`: the CLI is pointed at the runner's proxy route and given a dummy key. */
   auth: 'login' | 'key';
   bridgePort: number;
+  /** GWP-570 (macOS): the per-session route bearer the CLI sends instead of the fixed stand-in. */
+  keyStandIn?: string;
 }
 
 /** A Gemini session id is a UUID. */
@@ -370,7 +376,7 @@ export function buildGeminiCommand(
   const provider: Record<string, string> = {};
   if (i.auth === 'key') {
     // the real key stays in the runner: the proxy adds it to the request
-    provider.GEMINI_API_KEY = 'aom-key-is-added-by-the-runner';
+    provider.GEMINI_API_KEY = i.keyStandIn ?? 'aom-key-is-added-by-the-runner';
     provider.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${i.bridgePort}/gemini`;
   }
   const env = agentEnv(i.sessionEnv, provider, parent, {
@@ -650,6 +656,10 @@ const expandHome = (p: string, home: string): string => (p.startsWith('~') ? joi
 
 // ------------------------------------------------------------------------------------------------ the adapter
 
+/** GWP-570: why a Gemini login does not run on macOS. */
+export const MAC_GEMINI_LOGIN_REASON =
+  "On macOS the Gemini CLI runs only with a Google Gemini key: its Google sign-in cannot be kept from the agent's commands in the macOS sandbox. Add a Google Gemini key under Model providers.";
+
 export interface GeminiHost {
   platform?: NodeJS.Platform;
   /** The owner's real home (where `~/.gemini` is). */
@@ -666,6 +676,8 @@ export interface GeminiHost {
   extraArgs?: string[];
   /** Test hook: start the command without the sandbox (unit tests with a fake binary run where there is no bubblewrap). */
   launch?: (l: HarnessLaunch) => Promise<LaunchedHarness>;
+  /** Test hook (macOS): start the command without sandbox-exec (default: `launchMacScopedBox`). */
+  macLaunch?: typeof launchMacScopedBox;
   /** The named Google-login accounts of this workstation (S-A); absent: only the main login exists. */
   accounts?: LoginAccountRegistry;
   /** Test hook: the DevOps safety box's probe (null: the box can start here). */
@@ -731,7 +743,7 @@ export class GeminiAdapter implements RuntimeAdapter {
   /** Brings the registry's login state of every account in line with the files and the last sessions. */
   private syncAccounts(): void {
     const reg = this.host.accounts;
-    if (!reg || this.cfg.authMode === 'api_key') return;
+    if (!reg || this.effectiveAuthMode() === 'api_key') return;
     reg.poll();
     for (const a of reg.list()) {
       if (!a.hasLogin()) a.auth.markNone();
@@ -753,8 +765,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       return { state: 'missing' };
     }
     // the main account also runs on the Google key when there is one (authMode auto/api_key)
-    const keyRuns = a.main && this.cfg.authMode !== 'login' && !!this.store?.holds('google');
-    if (this.cfg.authMode !== 'api_key' && a.auth.state !== 'ok' && !keyRuns)
+    const keyRuns = a.main && this.effectiveAuthMode() !== 'login' && !!this.store?.holds('google');
+    if (this.effectiveAuthMode() !== 'api_key' && a.auth.state !== 'ok' && !keyRuns)
       return { state: 'login', login: a.auth.state === 'none' ? 'none' : 'expired' };
     if (a.usage.state === 'limited')
       return {
@@ -777,7 +789,9 @@ export class GeminiAdapter implements RuntimeAdapter {
     | { via: 'login' }
     | { via: 'key'; apiKey: string; source: 'org' | 'workstation' }
     | { via: 'none'; reason: string } {
-    const mode = this.cfg.authMode;
+    const mode = this.effectiveAuthMode();
+    if (this.cfg.authMode === 'login' && this.macKeyOnly())
+      return { via: 'none', reason: MAC_GEMINI_LOGIN_REASON };
     // An account the project chose: a named LOGIN account of this workstation when one has that name, else a named key
     // account (or `org`) of the Google key. A name that is neither selects nothing (the server only sends known names).
     const named = account && account !== 'main';
@@ -789,8 +803,9 @@ export class GeminiAdapter implements RuntimeAdapter {
       return { via: 'key', apiKey: key.apiKey, source: key.source ?? 'workstation' };
     return {
       via: 'none',
-      reason:
-        mode === 'api_key'
+      reason: this.macKeyOnly()
+        ? MAC_GEMINI_LOGIN_REASON
+        : mode === 'api_key'
           ? 'Gemini has no API key on this workstation: add a Google Gemini key under Model providers'
           : 'Gemini is not signed in on this workstation: run `GEMINI_FORCE_FILE_STORAGE=true gemini` as the runner user and sign in with Google (or add a Google Gemini key under Model providers)',
     };
@@ -800,8 +815,9 @@ export class GeminiAdapter implements RuntimeAdapter {
   private pathLimitedInput() {
     return {
       runtime: 'gemini' as const,
-      platform: this.host.platform ?? process.platform,
+      platform: this.platform(),
       probe: () => this.sandboxProblem(),
+      ...(this.host.sandboxProbe ? { seatbeltProbe: this.host.sandboxProbe } : {}),
     };
   }
 
@@ -811,7 +827,20 @@ export class GeminiAdapter implements RuntimeAdapter {
   }
 
   private sandboxProblem(): { ok: boolean; reason: string } {
-    return (this.host.sandboxProbe ?? (() => probeHarnessSandbox(this.host.platform)))();
+    return (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
+  }
+
+  private platform(): NodeJS.Platform {
+    return this.host.platform ?? process.platform;
+  }
+
+  /** GWP-570: on macOS the Google sign-in cannot be kept from the agent's commands, so the CLI runs on a Google Gemini key only. */
+  private macKeyOnly(): boolean {
+    return this.platform() === 'darwin';
+  }
+
+  private effectiveAuthMode(): GeminiConfig['authMode'] {
+    return this.macKeyOnly() ? 'api_key' : this.cfg.authMode;
   }
 
   /** The Gemini CLI always runs in the harness box: its shell reaches the network through the runner's egress proxy only. */
@@ -824,9 +853,9 @@ export class GeminiAdapter implements RuntimeAdapter {
     const sel = this.authSelection();
     this.syncAccounts();
     // availability only: a key of some organization counts, but a run uses it only for the organization it names
-    const keyHeld = this.cfg.authMode !== 'login' && !!this.store?.holds('google');
+    const keyHeld = this.effectiveAuthMode() !== 'login' && !!this.store?.holds('google');
     const reg = this.host.accounts;
-    const anyLogin = !!reg && this.cfg.authMode !== 'api_key' && reg.anyUsable();
+    const anyLogin = !!reg && this.effectiveAuthMode() !== 'api_key' && reg.anyUsable();
     const auth = sel.via === 'none' && !keyHeld && !anyLogin ? ('expired' as const) : ('ok' as const);
     const models = this.cfg.models.map((id) => ({ id, label: id }));
     let version = 'unknown';
@@ -867,7 +896,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(sel.via !== 'none' || keyHeld
         ? { authVia: sel.via === 'login' ? ('login' as const) : ('key' as const) }
         : {}),
-      ...(reg && this.cfg.authMode !== 'api_key' ? { accounts: reg.infos() } : {}),
+      ...(reg && this.effectiveAuthMode() !== 'api_key' ? { accounts: reg.infos() } : {}),
       ...(reg?.main.usage.state === 'limited' && reg.main.usage.limitedUntil
         ? { usage: 'limited' as const, limitedUntil: reg.main.usage.limitedUntil }
         : {}),
@@ -1068,7 +1097,10 @@ export class GeminiAdapter implements RuntimeAdapter {
     const dir = dotGemini(ghome);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const split = geminiSessionSettings(
-      geminiSettings({ auth: sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key' }),
+      geminiSettings({
+        auth: sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key',
+        ...(this.macKeyOnly() ? { noInteractiveShell: true } : {}),
+      }),
       geminiInstructionsName(own.key),
     );
     writeIfChanged(join(dir, 'settings.json'), `${JSON.stringify(split.shared, null, 2)}\n`);
@@ -1316,23 +1348,31 @@ export class GeminiAdapter implements RuntimeAdapter {
     const includeDirs = [
       ...new Set([...(('addDirs' in input ? input.addDirs : []) ?? []), ...(input.readDirs ?? [])]),
     ];
-    const cmd = buildGeminiCommand(
-      {
-        prompt: opts.prompt,
-        model: input.agent.model,
-        ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
-        includeDirs,
-        policyFile,
-        sessionEnv: this.sessionEnv(input, defaultsFile),
-        ghome,
-        auth: sel.via,
-        bridgePort: 3128,
-      },
-      this.cfg,
-      this.parentEnv(),
-    );
-    if (this.host.extraArgs?.length)
-      cmd.args.splice(cmd.args.indexOf('--admin-policy'), 0, ...this.host.extraArgs);
+    // macOS: the CLI holds a per-session bearer for the route, never the key (the key stays in the runner's proxy)
+    const seatbelt = harnessBoxFor(this.platform()) === 'seatbelt';
+    const bearer = seatbelt ? `aom-gemini-box-${randomBytes(24).toString('base64url')}` : undefined;
+    const cmdFor = (port: number): ReturnType<typeof buildGeminiCommand> => {
+      const c = buildGeminiCommand(
+        {
+          prompt: opts.prompt,
+          model: input.agent.model,
+          ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
+          includeDirs,
+          policyFile,
+          sessionEnv: this.sessionEnv(input, defaultsFile),
+          ghome,
+          auth: sel.via,
+          bridgePort: port,
+          ...(bearer ? { keyStandIn: bearer } : {}),
+        },
+        this.cfg,
+        this.parentEnv(),
+      );
+      if (this.host.extraArgs?.length)
+        c.args.splice(c.args.indexOf('--admin-policy'), 0, ...this.host.extraArgs);
+      return c;
+    };
+    const cmd = cmdFor(3128);
     const loginPaths = LOGIN_FILES.map((n) => join(dotGemini(ghome), n));
     // A key session never reads the login copy, but its tokens are still redacted from anything it logs.
     if (sel.via === 'key') for (const p of loginPaths) if (existsSync(p)) registerGeminiLoginSecrets(p);
@@ -1357,6 +1397,7 @@ export class GeminiAdapter implements RuntimeAdapter {
                 prefix: '/gemini',
                 upstream: this.host.upstream?.url ?? 'https://generativelanguage.googleapis.com',
                 headers: { 'x-goog-api-key': sel.apiKey },
+                ...(bearer ? { bearer } : {}),
               },
             ],
           }
@@ -1373,7 +1414,31 @@ export class GeminiAdapter implements RuntimeAdapter {
       unsetForShell: ['GEMINI_API_KEY', 'GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH'],
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
-    const harness: LaunchedHarness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
+    let harness: LaunchedHarness;
+    if (seatbelt) {
+      // macOS: the whole CLI in the runner's Seatbelt box. No second sandbox for the shell exists there, so nothing is
+      // hidden by a shim: the key is not in the box (route + bearer) and the login copies are masked outright.
+      const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
+      const { hiddenFromShell: _h, unsetForShell: _u, cmd: _c, ...rest } = launch;
+      const accountFolders = this.host.accounts?.list().map((a) => a.folder) ?? [];
+      harness = await (this.host.macLaunch ?? launchMacScopedBox)({
+        ...rest,
+        wholeCli: true,
+        hiddenReads: macHiddenReads(root, this.realHome(), this.parentEnv(), [
+          this.loginDir(),
+          ...accountFolders,
+        ]),
+        home: this.realHome(),
+        masked: { files: [...loginPaths, join(dotGemini(ghome), 'google_accounts.json')] },
+        cmd: (port) => {
+          const c = cmdFor(port);
+          return { bin: c.bin, args: c.args, env: c.env };
+        },
+      });
+      (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(
+        "started in the runner's Seatbelt box (sandbox-exec)",
+      );
+    } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new GeminiStreamParser({
       model: input.agent.model,
       chat: opts.chat,
