@@ -217,7 +217,9 @@ export class FakeRunner {
   report(shiftId: string, report: Record<string, unknown>, extra: Record<string, unknown> = {}) {
     const reportId = randomUUID();
     const bindHead =
-      report.kind === 'outcome' && this.isVerdictOutcome(shiftId, report.outcomeId) && !Object.hasOwn(extra, 'headSha');
+      report.kind === 'outcome' &&
+      this.isVerdictOutcome(shiftId, report.outcomeId) &&
+      !Object.hasOwn(extra, 'headSha');
     const head = bindHead ? { headSha: this.startedHeads.get(shiftId) ?? 'abc1234' } : {};
     const id = this.send('shift.report', { shiftId, reportId, report, ...head, ...extra });
     return { id, reportId };

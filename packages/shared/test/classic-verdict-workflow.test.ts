@@ -75,11 +75,13 @@ describe('verdict kinds by stage and outcome (not by role)', () => {
   it('hasReviewVerdict: the code family has a review approval, workflows without verdicts do not', () => {
     for (const w of [codeWorkflowV1, codeWorkflowV5, codeWorkflowV6, codeWorkflowV7, codeWorkflowV8])
       expect(hasReviewVerdict(w)).toBe(true);
-    for (const w of [researchWorkflowV1, feedWorkflowV1, ...BUSINESS_WORKFLOWS]) expect(hasReviewVerdict(w)).toBe(false);
+    for (const w of [researchWorkflowV1, feedWorkflowV1, ...BUSINESS_WORKFLOWS])
+      expect(hasReviewVerdict(w)).toBe(false);
   });
 
   it('verdictKindOfStage: review stages, the test stage, nothing else', () => {
-    for (const stage of ['pre_review', 'review', 'merge_review']) expect(verdictKindOfStage(stage)).toBe('review');
+    for (const stage of ['pre_review', 'review', 'merge_review'])
+      expect(verdictKindOfStage(stage)).toBe('review');
     expect(verdictKindOfStage('test')).toBe('test');
     for (const stage of ['build', 'spec', 'docs', 'finalize', 'test_deploy', 'custom_stage'])
       expect(verdictKindOfStage(stage)).toBeNull();

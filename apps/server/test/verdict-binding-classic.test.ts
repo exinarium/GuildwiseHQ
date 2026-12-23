@@ -280,18 +280,19 @@ describe('classic workflows: verdicts bound to the commit', () => {
     });
   });
 
-  it('landingBinding: classic for v1 to v5, lean for the lean team code, none without verdicts to bind to', async () => {
+  it('landingBinding: classic for v1 to v5, none without verdicts to bind to (lean: code-v6-more)', async () => {
     await freshState();
     const card = await w.card({ investigationOnly: true, fields: { context: 'why', requirements: 'what' } });
     const row = await cardRow(card.id);
     await inRolledBackTransaction(async (db) => {
       expect(await landingBinding(db, { ...row, investigation_only: false })).toBe('classic');
-      expect(await landingBinding(db, { ...row, investigation_only: false, workflow_version_id: await versionId(3) })).toBe(
-        'classic',
-      );
-      expect(await landingBinding(db, { ...row, investigation_only: false, workflow_version_id: await versionId(6) })).toBe(
-        'lean',
-      );
+      expect(
+        await landingBinding(db, {
+          ...row,
+          investigation_only: false,
+          workflow_version_id: await versionId(3),
+        }),
+      ).toBe('classic');
       expect(await landingBinding(db, { ...row, investigation_only: true })).toBe('none');
       expect(await landingBinding(db, { ...row, workflow_version_id: null })).toBe('none');
     });

@@ -17,9 +17,9 @@ import {
   landingCheck,
   landingLapseEvents,
   reviewCarry,
-  UNREVIEWED_REASON,
   testCarry,
   testerCommitCarry,
+  UNREVIEWED_REASON,
   verdictLapse,
 } from '../src/commands/verdict-binding.ts';
 
@@ -322,7 +322,9 @@ describe('landingCheck: what a landing gate may land', () => {
   it('lean team: a head that was reviewed and tested lands, with no head nothing changes', () => {
     expect(landingCheck({ head_sha: A, reviewed_sha: A, tested_sha: A }, 'lean')).toEqual({ kind: 'ok' });
     expect(landingCheck({ head_sha: A, reviewed_sha: A, tested_sha: null }, 'lean')).toEqual({ kind: 'ok' });
-    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: null }, 'lean')).toEqual({ kind: 'ok' });
+    expect(landingCheck({ head_sha: null, reviewed_sha: null, tested_sha: null }, 'lean')).toEqual({
+      kind: 'ok',
+    });
   });
 
   it('classic with a head: lands only the head while the verdicts hold', () => {
@@ -431,6 +433,8 @@ describe('mergeReviewedSha: a merge review approval records the resolved merge i
     expect(mergeReviewedSha(card, { start_sha: B }, 'failure')).toEqual({});
     for (const stage of ['review', 'pre_review', 'test', 'build', 'finalize'])
       expect(mergeReviewedSha({ ...card, stage }, { start_sha: B }, 'success')).toEqual({});
-    expect(mergeReviewedSha({ stage: 'merge_review', head_sha: null }, { start_sha: null }, 'success')).toEqual({});
+    expect(
+      mergeReviewedSha({ stage: 'merge_review', head_sha: null }, { start_sha: null }, 'success'),
+    ).toEqual({});
   });
 });

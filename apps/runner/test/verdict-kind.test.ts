@@ -12,11 +12,15 @@ const outcome = (id: string, verdict?: 'review' | 'test' | null) => ({
 describe('reportVerdictKind: the server names the verdict, an older server falls back to the stage', () => {
   it("the server's word wins, whatever the stage", () => {
     expect(reportVerdictKind({ stage: 'qa', outcomes: [outcome('ok', 'test')] }, 'ok')).toBe('test');
-    expect(reportVerdictKind({ stage: 'security', outcomes: [outcome('ok', 'review')] }, 'ok')).toBe('review');
+    expect(reportVerdictKind({ stage: 'security', outcomes: [outcome('ok', 'review')] }, 'ok')).toBe(
+      'review',
+    );
   });
 
   it('null means not a verdict, even on a review or test stage', () => {
-    expect(reportVerdictKind({ stage: 'review', outcomes: [outcome('approve', null)] }, 'approve')).toBeNull();
+    expect(
+      reportVerdictKind({ stage: 'review', outcomes: [outcome('approve', null)] }, 'approve'),
+    ).toBeNull();
     expect(reportVerdictKind({ stage: 'test', outcomes: [outcome('pass', null)] }, 'pass')).toBeNull();
     expect(reportVerdictKind({ stage: 'build', outcomes: [outcome('handoff', null)] }, 'handoff')).toBeNull();
   });

@@ -166,7 +166,11 @@ export function landingCheck(card: Row, binding: LandingBinding): LandingCheck {
   if (binding === 'lean') {
     const head = card.head_sha as string | null;
     if (head && !card.reviewed_sha)
-      return { kind: 'lapsed', lapse: { verdict: 'review', boundSha: head, actualSha: head }, unreviewed: true };
+      return {
+        kind: 'lapsed',
+        lapse: { verdict: 'review', boundSha: head, actualSha: head },
+        unreviewed: true,
+      };
     return { kind: 'ok' };
   }
   const head = card.head_sha as string | null;
