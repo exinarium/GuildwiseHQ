@@ -64,7 +64,14 @@ import {
   runSubagentDone,
   runSubagentGuard,
 } from '../delegate/subagent-guard.ts';
-import { gitHeadBranch, gitOriginUrl, loadGuardConfig, runGuardHook } from '../devops/guard.ts';
+import {
+  gitHeadBranch,
+  gitOriginUrl,
+  loadGuardConfig,
+  loadGuardConfigStrict,
+  runGuardHook,
+  runGuardShellCheck,
+} from '../devops/guard.ts';
 import type { HygieneRun } from '../devops/hygiene.ts';
 import {
   missingTokenMessage,
@@ -135,6 +142,7 @@ const BOOLEAN_FLAGS = new Set([
   'no-free-text',
   'tests-only',
   'dev',
+  'shell-check',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
@@ -262,6 +270,22 @@ export function renderFetchPinned(r: FetchPinnedBody): string {
     ...(r.out ? [`  out:     ${r.out}`] : []),
     '',
   ].join('\n');
+}
+
+/** How long the guard shell's check waits for the runner to record a command before it refuses the command. */
+const SHELL_CHECK_AUDIT_MS = 15_000;
+
+/** `p`, or `fallback` when `p` has not settled after `ms`. */
+async function withinMs<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /** Where `parseArgs` keeps the command after `--` of `aom run`. */
@@ -2568,7 +2592,40 @@ const VERBS: Record<string, Verb> = {
    * The DevOps guard hook (a Claude Code PreToolUse hook on Bash, see devops/guard.ts): reads the hook input on stdin,
    * records the command through the runner and prints the permission decision. Not listed in `aom help`: agents never call it.
    */
-  'devops-guard': async (ctx) => {
+  'devops-guard': async (ctx, p) => {
+    if (has(p, 'shell-check')) {
+      // the guard shell of a DevOps box (see box/guard-shell.ts): the command raw on stdin, exit 0 runs it, 2 refuses it
+      const strict = loadGuardConfigStrict(ctx.env.AOM_DEVOPS_GUARD);
+      let command = '';
+      try {
+        command = ctx.readFile('-');
+      } catch {
+        command = '';
+      }
+      const r = await runGuardShellCheck({
+        command,
+        cfg: strict,
+        cwd: process.cwd(),
+        deps: {
+          ...(strict?.frozenBranches?.length || strict?.cardWorktreesRoot
+            ? { headBranch: gitHeadBranch }
+            : {}),
+          ...(strict?.appRepos?.length ? { originUrl: gitOriginUrl } : {}),
+        },
+        // a runner that does not answer in time refuses the command instead of hanging the agent
+        report: (entries) =>
+          withinMs(
+            rpc(ctx, 'devops.audit', { entries }).then(
+              () => true,
+              () => false,
+            ),
+            SHELL_CHECK_AUDIT_MS,
+            false,
+          ),
+      });
+      if (r.stderr) ctx.io.err(`${r.stderr}\n`);
+      return r.code;
+    }
     const guardCfg = loadGuardConfig(ctx.env.AOM_DEVOPS_GUARD);
     const r = await runGuardHook({
       stdin: ctx.readFile('-'),
