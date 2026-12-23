@@ -143,7 +143,8 @@ export async function createReviewCheckout(input: {
     } catch (err) {
       throw new SymlinkNeutralisationError((err instanceof Error ? err.message : String(err)).slice(0, 200));
     }
-    // placeholders first (the sandbox mounts over these names), then the write bit goes
+    // placeholders first (the sandbox mounts over these names, including the scrub's node_modules and .claude folders),
+    // then the write bit goes
     createSandboxPlaceholders(checkout);
     setTreeWritable(checkout, false);
     return { path: checkout, headSha: spec.headSha, neutralisedLinks };

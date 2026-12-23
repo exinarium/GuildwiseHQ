@@ -153,12 +153,11 @@ export const journeyProjectors: Record<string, Projector> = {
 
   JourneyStepCompleted: async (tx, e) => {
     const p = ev<'JourneyStepCompleted'>(e).payload;
-    await exec(tx, `UPDATE journey_step_runs SET status=$3, ended_at=$4 WHERE instance_id=$1 AND visit=$2`, [
-      p.instanceId,
-      p.visit,
-      p.result,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE journey_step_runs SET status=$3, ended_at=$4, outcome=$5, failure_reason=$6 WHERE instance_id=$1 AND visit=$2`,
+      [p.instanceId, p.visit, p.result, e.createdAt, p.outcome ?? null, p.reason ?? null],
+    );
   },
 
   JourneyStepPlaybookStarted: async (tx, e) => {

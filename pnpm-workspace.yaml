@@ -4,6 +4,10 @@ packages:
   - e2e
   - benchmarks/*
 
+# A pnpm that differs from packageManager runs as it is instead of switching itself to the pinned version, so commands
+# also work without access to the npm registry. CI installs the pinned version itself (pnpm/action-setup).
+pmOnFail: ignore
+
 allowBuilds:
   esbuild: true
   # The desktop app (apps/desktop) runs Electron; from Electron 42 the binary downloads on first run, not in an

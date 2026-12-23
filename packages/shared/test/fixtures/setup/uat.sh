@@ -167,32 +167,13 @@ svc_state() {
   [ -n "$id" ] || return 0
   docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$id" 2>/dev/null || true
 }
-# a companion is in place: a one-time service has finished with exit code 0, any other service runs
-companion_ok() {
-  if is_one_shot "$1"; then [ "$(svc_state "$1")" = "exited 0" ]; else svc_running "$1"; fi
-}
-# wait until a one-time service has finished; it must end with exit code 0
-wait_one_shot() {
-  local st waited=0
-  while :; do
-    st="$(svc_state "$1")"
-    case "$st" in
-      '') die "the one-time service $1 has no container after it was started" ;;
-      exited\ *|dead\ *) break ;;
-    esac
-    [ "$waited" -lt "$ONESHOT_TIMEOUT" ] || die "the one-time service $1 did not finish within ${ONESHOT_TIMEOUT}s"
-    sleep 2
-    waited=$((waited + 2))
-  done
-  [ "${st##* }" = 0 ] || die "the one-time service $1 failed with exit code ${st##* } (see: docker compose logs $1)"
-}
 find_missing_companions() {
   local s
   missing_cs=()
   for s in $(dc config --services); do
     [ "$s" != "$SERVICE" ] || continue
     ! is_one_shot "$s" || continue
-    companion_ok "$s" || missing_cs+=("$s")
+    svc_running "$s" || missing_cs+=("$s")
   done
 }
 no_companion_missing() {
@@ -239,6 +220,10 @@ fi
 # step 2: rebuild and restart only app
 if [ "$DRY_RUN" = 1 ]; then
   would "build $TAG from the approved version and restart only $SERVICE (nothing else is stopped)"
+  for s in $ONE_SHOT; do
+    [ "$s" != "$SERVICE" ] || continue
+    would "not run $s: a one-time service that is not ticked"
+  done
   dc config -q || die "the compose file does not validate"
 else
   OVERRIDE="$WORK/override.yml"
@@ -252,9 +237,7 @@ if [ "$DRY_RUN" = 1 ]; then
   would "check $HEALTH_URL answers, and put the previous version back if it does not"
   find_missing_companions
   if [ "${#missing_cs[@]}" -gt 0 ]; then
-    for s in "${missing_cs[@]}"; do
-      if is_one_shot "$s"; then would "run $s once (it has not finished successfully yet)"; else would "start $s (not running)"; fi
-    done
+    for s in "${missing_cs[@]}"; do would "start $s (not running)"; done
   else
     would "start no companion (every other service is running or not part of this setup)"
   fi
@@ -272,13 +255,8 @@ if [ "${#missing_cs[@]}" -gt 0 ]; then
     die "a companion service did not start (${missing_cs[*]}); see the compose error above"
   fi
   for s in "${missing_cs[@]}"; do
-    if is_one_shot "$s"; then
-      wait_one_shot "$s"
-      say "ran one-time service $s (exit code 0)"
-    else
-      svc_running "$s" || die "the companion $s is not running after it was started"
-      say "started companion $s"
-    fi
+    svc_running "$s" || die "the companion $s is not running after it was started"
+    say "started companion $s"
   done
 else
   say "no companion needed starting"

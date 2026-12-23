@@ -47,6 +47,7 @@ import { createDevOpsRequestIn } from './devops.ts';
 import { cardIntegrationTests, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
 import { effectiveScope } from './regression-scope.ts';
 import { branchKey, capsOf, findReplay, pastPurpose, requestStopIn, sweepPastPurposeIn } from './runs.ts';
+import { dueServerStageCards } from './server-stage-due.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
 import { keepsReviewedCommit } from './verdict-binding.ts';
 
@@ -454,13 +455,8 @@ async function provisionPass(ctx: Ctx): Promise<void> {
 
 // ------------------------------------------------------------------------------ test deploy (lean team)
 
-const TEST_DEPLOY_SQL = `
-SELECT c.id FROM cards c
-  JOIN projects p ON p.id = c.project_id AND p.status = 'active' AND p.paused_at IS NULL
-  JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
- WHERE st.kind = 'server' AND c.status = 'queued' AND c.claim_id IS NULL
- ORDER BY c.queued_at NULLS LAST, c.created_at
- LIMIT 20`;
+/** The batch of cards one test deploy pass looks at (only cards waiting in a `test_deploy` stage). */
+const TEST_DEPLOY_BATCH = 20;
 
 /**
  * The server-run Test deploy stage (lean team, design 5.6): no agent works here. For a card queued in a `server` stage with the
@@ -471,7 +467,7 @@ SELECT c.id FROM cards c
  * environments, nobody to run the tests) raises one desk item and the card waits.
  */
 export async function testDeployPass(ctx: Ctx): Promise<void> {
-  const due = await rows<{ id: string }>(ctx.pool, TEST_DEPLOY_SQL);
+  const due = await dueServerStageCards(ctx.pool, 'test_deploy', TEST_DEPLOY_BATCH);
   const wss = new Set<string>();
   for (const { id } of due) {
     try {

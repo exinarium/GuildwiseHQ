@@ -101,6 +101,9 @@ read the log.
 
 ## Design
 
+> Replaced in part by GWP-551 (`GWP-551-card-55-deploy-setup-a-one-time-job-runs-again-wit.md`): a ticked one-time service
+> no longer runs "until it has succeeded once" after the app is up; it runs once for each new version, before the app.
+
 ### 1. `packages/shared/src/delivery/probe.ts`: model and shared rule
 
 Add to `ProbeComposeServiceSchema`, both optional so stored reports and older runners keep parsing:
