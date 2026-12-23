@@ -18,6 +18,7 @@ import {
 import { ModelChip } from './ceo/ModelChip.tsx';
 import { useCeoName } from './ceo/useCeoName.ts';
 import { Composer } from './chat/Composer.tsx';
+import { KeyChatBanner, keyFailedMessageIds } from './chat/KeyChatBanner.tsx';
 import { MessageList, type StreamTurn } from './chat/MessageList.tsx';
 import { useDraft } from './chat/useDraft.ts';
 import { useOlderMessages } from './chat/useOlderMessages.ts';
@@ -79,9 +80,13 @@ export function ChatPanel({
   /** Put in the composer for the user to review and send (a prefilled request to the CEO). */
   initialDraft?: string;
 }) {
-  const chat = useChat(threadId).data;
+  const chatQuery = useChat(threadId);
+  const chat = chatQuery.data;
   const name = agentName ?? chat?.agentName;
-  const isCeo = chat?.agentRole === 'ceo';
+  /** The chat of an organization API key with Ada: the Owner reads it, only the key writes in it (through the API). */
+  const keyChat = chat?.apiKey;
+  /** The CEO chat with its extras (state cards, model, suggestions); not in a key's chat. */
+  const isCeo = chat?.agentRole === 'ceo' && !keyChat;
   /** Old DevOps conversations are read-only: DevOps works through the CEO now. */
   const retiredDevops = chat?.agentRole === 'devops';
   /** The standing "BA reports" conversation is read-only too: the CEO writes the daily report now. */
@@ -177,6 +182,7 @@ export function ChatPanel({
 
   const older = useOlderMessages(threadId, messages.data?.messages ?? [], messages.data?.hasMore ?? false);
   const list = older.messages;
+  const failedIds = keyChat ? keyFailedMessageIds(list) : undefined;
   const offline = online !== undefined ? !online : chat ? !chat.workstationOnline : false;
   const busy = stream !== null && !stream.finished;
   const ceoState = useCeoChatState(threadId, isCeo, busy).data;
@@ -238,9 +244,10 @@ export function ChatPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="chat-panel">
+      {keyChat && <KeyChatBanner apiKey={keyChat} />}
       {isCeo && ceoState && <FullPowerLine fullPower={ceoState.fullPower} ceoName={ceoState.agentName} />}
       {isCeo && <QueuedBanner state={ceoState} notice={queuedNotice} />}
-      {offline && !isCeo && (
+      {offline && !isCeo && !keyChat && (
         <Callout tone="warning" role="alert" data-testid="chat-offline">
           {name} is offline: its workstation is not connected. Messages are not queued.
         </Callout>
@@ -255,6 +262,7 @@ export function ChatPanel({
         agentName={name ?? 'agent'}
         agentId={chat?.agentId}
         showModel={isCeo}
+        {...(failedIds ? { failedIds } : {})}
         pending={pending}
         stream={shownStream}
         empty={empty}
@@ -283,7 +291,11 @@ export function ChatPanel({
         </Callout>
       )}
       <ErrorBox error={messages.error} />
-      {retiredDevops ? (
+      {keyChat ? (
+        <Callout tone="info" role="note" data-testid="key-chat-read-only">
+          Read only: only the key writes in this chat, through the API.
+        </Callout>
+      ) : chatQuery.isPending ? null : retiredDevops ? (
         <Callout tone="info" role="note" data-testid="devops-read-only">
           DevOps now works through {ceoName}. This conversation is read-only: ask {ceoName} instead.
         </Callout>

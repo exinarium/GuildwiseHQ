@@ -25,6 +25,7 @@ export function MessageList({
   agentName,
   agentId,
   showModel,
+  failedIds,
   pending,
   stream,
   empty,
@@ -38,6 +39,8 @@ export function MessageList({
   agentId?: string | undefined;
   /** CEO chat: show the model chip on agent turns. */
   showModel: boolean;
+  /** A key's chat: the user messages Ada gave up on. */
+  failedIds?: ReadonlySet<string> | undefined;
   pending: { id: string; body: string } | null;
   stream: StreamTurn | null;
   empty: ReactNode;
@@ -124,7 +127,13 @@ export function MessageList({
             )}
             {messages.map((m) =>
               m.authorKind === 'user' ? (
-                <UserBubble key={m.id} body={m.body} at={m.createdAt} queued={m.data.queued === true} />
+                <UserBubble
+                  key={m.id}
+                  body={m.body}
+                  at={m.createdAt}
+                  queued={m.data.queued === true}
+                  failed={failedIds?.has(m.id) === true}
+                />
               ) : m.authorKind === 'system' ? (
                 <li
                   key={m.id}

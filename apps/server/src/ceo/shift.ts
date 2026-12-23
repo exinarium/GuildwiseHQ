@@ -4,6 +4,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { keyBatchMessages, settleKeyBatch } from './key-chat.ts';
 
 type EndOutcome = 'reported' | 'no_report' | 'stopped' | 'crashed' | 'timeout' | 'rejected' | 'lost';
 
@@ -67,16 +68,14 @@ export async function endCeoShift(
   if (batch) {
     const failed = !(outcome === 'rejected' || outcome === 'lost' || outcome === 'stopped');
     const attempts = Number(batch.attempts) + (failed ? 1 : 0);
+    const at = extra.at ?? new Date();
+    const error = (extra.error ?? DEFAULT_ERROR[outcome] ?? outcome).slice(0, 500);
+    // Read before the wakes below lose their batch_id.
+    const keySnap = await keyBatchMessages(tx, batch.id);
     await exec(
       tx,
       `UPDATE ceo_batches SET status='failed', attempts=$2, outcome=$3, error=$4, updated_at=$5 WHERE id=$1`,
-      [
-        batch.id,
-        attempts,
-        outcome,
-        (extra.error ?? DEFAULT_ERROR[outcome] ?? outcome).slice(0, 500),
-        extra.at ?? new Date(),
-      ],
+      [batch.id, attempts, outcome, error, at],
     );
     await exec(
       tx,
@@ -84,6 +83,7 @@ export async function endCeoShift(
               batch_id=NULL, attempts=$2::int WHERE batch_id=$1 AND status='taken'`,
       [batch.id, attempts],
     );
+    if (keySnap) events.push(...(await settleKeyBatch(tx, { ...batch, error }, keySnap, failed, at)));
   }
   return events;
 }
