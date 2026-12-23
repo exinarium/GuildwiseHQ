@@ -349,8 +349,11 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
   `<data dir>/ceo-conversations/<agent id>/<thread id>/{config,work}` (0700). The next full-power turn of the same thread
   resumes the earlier session there (log: `full-power turn resumes session <id> of conversation <thread>`), so the model sees the
   earlier turns. Only the transcript is kept: every turn still gets a new token, floor, guard state and brief in its own turn
-  directory, full power is checked again, `config/` is reset to the one transcript and `work/` is emptied. The kept dir is removed
-  when the CEO's first full-power turn of another thread runs (New chat), when a CEO turn runs restricted (full power off), and by
+  directory, full power is checked again, `config/` is reset to the one transcript and `work/` is emptied. Every folder in the
+  kept dir is forced to 0700 and every file (the transcript) to 0600 at the start and the end of each turn, and a symlink inside
+  is removed; full-power turns do not run on native Windows (WSL2 only), so no Windows ACL is involved. The kept dir is removed
+  when the CEO's first full-power turn of another thread runs (New chat), when a CEO turn runs restricted (full power off, on any
+  runtime), and by
   a sweep at runner start and every hour (idle more than 24 hours, or not the CEO's newest conversation); at start the sweep also
   removes leftover turn directories. A missing or broken dir, an unknown session or a resume that fails before any output starts
   a fresh session with the conversation history (WARN in the log, `resumed: false` to the server). Order turns keep the

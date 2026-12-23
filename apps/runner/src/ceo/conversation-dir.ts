@@ -80,10 +80,39 @@ export function openConversationDir(
       corrupt = true;
     }
   }
+  // a dir kept by an earlier turn (or an older runner) is tightened before it is used again; the end-of-turn seal logs failures
+  sealConversationDir(c.dir);
   utimesSync(c.dir, now, now);
   if (corrupt) return { fresh: true, why: 'corrupt' };
   if (!existed) return { fresh: true, why: 'new' };
   return { fresh: false };
+}
+
+/**
+ * Makes a kept conversation private: every real folder 0700, every regular file 0600. A symlink, fifo or socket inside is
+ * removed (never followed and never chmod'ed: chmod follows a link). Never throws; returns false when something failed.
+ */
+export function sealConversationDir(dir: string): boolean {
+  let ok = true;
+  const walk = (p: string): void => {
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(p);
+    } catch {
+      return;
+    }
+    try {
+      if (st.isDirectory()) {
+        chmodSync(p, 0o700);
+        for (const name of readdirSync(p)) walk(join(p, name));
+      } else if (st.isFile()) chmodSync(p, 0o600);
+      else rmSync(p, { force: true });
+    } catch {
+      ok = false;
+    }
+  };
+  walk(dir);
+  return ok;
 }
 
 /** Removes a conversation dir; never throws. */
