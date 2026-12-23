@@ -45,7 +45,7 @@ import {
   realShellPath,
   systemRoBinds,
 } from '../sandbox/harness-sandbox.ts';
-import { harnessWriteScope } from '../sandbox/path-limited.ts';
+import { harnessWriteScope, withWriteScope } from '../sandbox/path-limited.ts';
 import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
@@ -1105,15 +1105,18 @@ export class OpencodeAdapter implements RuntimeAdapter {
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });
-    return this.run(input, {
-      prompt: input.prompt,
-      chat: false,
-      readOnlyCwd: !edit,
-      mayCommit: edit && perms.mayCommit,
-      perms,
-      roleKey: input.agent.roleKey,
-      ...(writeScope ? { writeScope } : {}),
-    });
+    return withWriteScope(
+      await this.run(input, {
+        prompt: input.prompt,
+        chat: false,
+        readOnlyCwd: !edit,
+        mayCommit: edit && perms.mayCommit,
+        perms,
+        roleKey: input.agent.roleKey,
+        ...(writeScope ? { writeScope } : {}),
+      }),
+      writeScope,
+    );
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {

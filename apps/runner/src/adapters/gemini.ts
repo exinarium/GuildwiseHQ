@@ -24,7 +24,7 @@ import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { harnessWriteScope } from '../sandbox/path-limited.ts';
+import { harnessWriteScope, withWriteScope } from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
@@ -1221,15 +1221,18 @@ export class GeminiAdapter implements RuntimeAdapter {
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });
-    return this.run(input, {
-      prompt: input.prompt,
-      chat: false,
-      readOnlyCwd: !edit,
-      mayCommit: edit && perms.mayCommit,
-      perms,
-      roleKey: input.agent.roleKey,
-      ...(writeScope ? { writeScope } : {}),
-    });
+    return withWriteScope(
+      await this.run(input, {
+        prompt: input.prompt,
+        chat: false,
+        readOnlyCwd: !edit,
+        mayCommit: edit && perms.mayCommit,
+        perms,
+        roleKey: input.agent.roleKey,
+        ...(writeScope ? { writeScope } : {}),
+      }),
+      writeScope,
+    );
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {

@@ -73,6 +73,14 @@ export function scopedLauncherFor(platform: NodeJS.Platform): 'seatbelt' | 'bwra
 }
 
 /**
+ * The session a path-limited start returns, with the write scope its box was started with (`RuntimeSession.writeScope`): a merge
+ * of main during the session that conflicts outside it is undone. A session without a scope is returned as it is.
+ */
+export function withWriteScope<S extends object>(session: S, scope: WriteScope | null | undefined): S {
+  return scope ? Object.assign(session, { writeScope: scope }) : session;
+}
+
+/**
  * For a harness adapter: the write scope of a path-limited card shift, or a thrown `runtime_role_refused: path-limited edit
  * cannot be enforced ...` when it cannot be enforced. Null for a session that is not path-limited.
  */

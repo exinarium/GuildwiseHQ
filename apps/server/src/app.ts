@@ -282,6 +282,7 @@ const ENCODED_INVITATION_TOKEN =
  * `/m/desk/<t>`, also inside a login `next=`) and their undo links (`/api/m/desk/undo/<t>`), and the secret of a
  * journey hook called in the path form (`/api/hooks/<id>/<secret>`). Password-reset and email verification links
  * (`/api/auth/password-reset/<t>`, `/reset-password/<t>`, `/verify-email/<t>`, R13) too.
+ * Query secrets are also found with the key or the `?`, `&`, `=` percent-encoded (a link nested in a `next=`).
  */
 export function redactUrl(url: string): string {
   return (
@@ -302,9 +303,17 @@ export function redactUrl(url: string): string {
       .replace(/(\/(?:reset-password|verify-email)\/)[^/?#\s]+/gi, '$1[redacted]')
       // the terminal installer's short-lived session token (the desktop app's `/install/app/<file>` holds none)
       .replace(/(\/install\/)(?!app\/)[^/?#\s]+/gi, '$1[redacted]')
-      .replace(/([?&](?:token|code|invite|pairing[_-]?code)=)[^&#\s]*/gi, '$1[redacted]')
-      // the signed links of the render job API (R16): the signature and its expiry
-      .replace(/([?&](?:sig|exp)=)[^&#\s]*/gi, '$1[redacted]')
+      // the separator `?`/`&` and the `=` as they are, or percent-encoded once or twice (a link in a `next=`)
+      .replace(
+        /((?:[?&]|%(?:25)?(?:3F|26))(?:token|code|invite|pairing[_-]?code)(?:=|%(?:25)?3D))[^&#\s]*/gi,
+        '$1[redacted]',
+      )
+      // the signed links of the render job API (R16): the signature and its expiry, also with the key letters
+      // percent-encoded
+      .replace(
+        /((?:[?&]|%(?:25)?(?:3F|26))(?:(?:s|%(?:25)?[57]3)(?:i|%(?:25)?[46]9)(?:g|%(?:25)?[46]7)|(?:e|%(?:25)?[46]5)(?:x|%(?:25)?[57]8)(?:p|%(?:25)?[57]0))(?:=|%(?:25)?3D))[^&#\s]*/gi,
+        '$1[redacted]',
+      )
       // a journey hook called as `/api/hooks/<id>/<secret>`: keep the id, hide the secret
       .replace(/(\/api\/hooks\/[^/?#\s]+\/)[^/?#\s]+/gi, '$1[redacted]')
   );

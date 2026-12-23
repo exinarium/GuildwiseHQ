@@ -82,6 +82,8 @@ In the project's **Architect** settings, **Merge the latest main branch first** 
 
 **Conflicted** means the merge went into the card branch instead (the working branch is protected or moved before the runner could finish). The architect resolves the conflict by editing the conflicted files, then `aom git merge-main` or let the runner finish the merge when the shift ends. On a card without an architect the conflict is left unresolved and the desk asks you what to do.
 
+If the merge conflicts in files the architect may not change (outside its write scope), the runner undoes the merge and the card goes ahead on its branch as it is; the merge is tried again at the next architect shift.
+
 See [The architect > Merge the latest main branch first](/help/architect#merge-main).
 
 ## A workflow variant is waiting for approval {#variant-awaiting-approval}

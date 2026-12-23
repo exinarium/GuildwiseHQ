@@ -69,6 +69,52 @@
         "ENABLE_TOOL_SEARCH": "false",
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
       }
+    },
+    "gateway": {
+      "route": {
+        "prefix": "/gateway",
+        "upstream": "http://127.0.0.1:4000/llm",
+        "allowPaths": ["/llm/v1/messages", "/llm/v1/messages/count_tokens"],
+        "headers": {
+          "authorization": "Bearer gw-REAL"
+        },
+        "bearer": "<bearer>",
+        "allowPrivateUpstream": true
+      },
+      "env": {
+        "ANTHROPIC_AUTH_TOKEN": "<bearer>"
+      },
+      "boxEnv": {
+        "ANTHROPIC_AUTH_TOKEN": "<bearer>",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:3128/gateway",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_TOOL_SEARCH": "false",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
+      }
+    },
+    "gatewayOrg": {
+      "route": {
+        "prefix": "/gateway",
+        "upstream": "https://gateway.example.com/v1/proxy",
+        "allowPaths": ["/v1/proxy/v1/messages", "/v1/proxy/v1/messages/count_tokens"],
+        "headers": {
+          "x-api-key": "gw-ORG-REAL"
+        },
+        "bearer": "<bearer>",
+        "orgSourced": true
+      },
+      "env": {
+        "ANTHROPIC_AUTH_TOKEN": "<bearer>"
+      },
+      "boxEnv": {
+        "ANTHROPIC_AUTH_TOKEN": "<bearer>",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:3128/gateway",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "ENABLE_TOOL_SEARCH": "false",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
+      }
     }
   },
   "plans": {

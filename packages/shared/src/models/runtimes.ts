@@ -67,9 +67,10 @@ export function devopsGuaranteeProblem(missing: readonly DevopsGuarantee[], why:
 /**
  * The Claude Code backends whose model calls the DevOps safety box can carry without a credential entering the box (a model
  * proxy route per backend). A gateway (a local model behind one too): its token is added by the runner's proxy outside the
- * box. Bedrock and Vertex sign or mint their credentials, which the box's proxy does not do yet: refused, naming the guarantees.
+ * box. Bedrock: the runner's route signs each request (AWS SigV4 or the Bedrock API key) outside the box. Vertex mints its
+ * token, which the box's proxy does not do yet: refused, naming the guarantees.
  */
-export const DEVOPS_BOX_BACKENDS: readonly string[] = ['gateway'];
+export const DEVOPS_BOX_BACKENDS: readonly string[] = ['gateway', 'bedrock'];
 
 export interface RuntimeGuarantees {
   runtime: string;
@@ -365,8 +366,8 @@ const DEVOPS_WORK_TEXT: Record<Exclude<DevopsWork, 'box'>, string> = {
  * work at start. Claude Code on a Claude model: every kind, as before. A runtime the safety box runs (opencode): the inner box,
  * and the outer box where the runner's guard shell checks each command (`devopsGuardShell`, and the guard shell can run on this
  * workstation: `env.guardShellMissing`); scans and release prep run outside any box, under Claude Code's command guard only.
- * Claude Code on a backend the
- * box carries (a gateway): the inner and the outer box (its command guard runs in the outer box), not the work that runs
+ * Claude Code on a backend the box carries (a gateway or Bedrock): the inner and the outer box (its command guard runs in the
+ * outer box), not the work that runs
  * outside any box.
  */
 export function devopsWorkProblem(

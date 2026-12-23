@@ -49,6 +49,12 @@ const STRICT_GOLDEN = readFileSync(
   'utf8',
 );
 
+/** The this-computer script as it was before one-time jobs ran once for each new version (the first adopter's uat.sh). */
+const ONCE_EVER_GOLDEN = readFileSync(
+  new URL('./fixtures/setup/local-once-ever-jobs-earlier.sh', import.meta.url),
+  'utf8',
+);
+
 describe('earlierScriptsOf', () => {
   it('reproduces, byte for byte, what the earlier generator wrote for a server that builds here with build settings', () => {
     const r = compiled(adopter((_, p) => (p.app = { ...p.app, build: BUILD })));
@@ -65,16 +71,17 @@ describe('earlierScriptsOf', () => {
     expect(earlierScriptsOf(r.setup, envOf(r.setup, 'production'))).toEqual([]);
   });
 
-  it('gives, byte for byte, the scripts from before companions and before one-time services for an environment on this computer', () => {
+  it('gives, byte for byte, the scripts from before companions, before one-time services and before one-time jobs for an environment on this computer', () => {
     const r = compiled(adopter());
     const earlier = earlierScriptsOf(r.setup, envOf(r.setup, 'uat'));
-    expect(earlier).toEqual([LOCAL_GOLDEN, STRICT_GOLDEN]);
+    expect(earlier).toEqual([LOCAL_GOLDEN, STRICT_GOLDEN, ONCE_EVER_GOLDEN]);
     const now = r.files.find((f) => f.path === 'scripts/uat.sh')?.content;
     expect(now).not.toBe(LOCAL_GOLDEN);
     expect(now).not.toBe(STRICT_GOLDEN);
+    expect(now).not.toBe(ONCE_EVER_GOLDEN);
   });
 
-  it('gives only the strict companion script for a this-computer environment that lists its companions', () => {
+  it('gives the strict companion script and the one from before one-time jobs for a this-computer environment that lists its companions', () => {
     const r = compiled(
       adopter((u) => {
         const up = u.steps.find((s) => s.kind === 'compose_up_local') as Record<string, unknown>;
@@ -82,7 +89,19 @@ describe('earlierScriptsOf', () => {
       }),
     );
     const earlier = earlierScriptsOf(r.setup, envOf(r.setup, 'uat'));
-    expect(earlier).toHaveLength(1);
+    expect(earlier).toHaveLength(2);
+    // before one-time jobs: a listed one-time service ran until it had succeeded once, after the app was up
+    const onceEver = earlier[1] as string;
+    expect(onceEver).toContain("  for s in 'caddy' 'migrate'; do");
+    expect(onceEver).toContain('    companion_ok "$s" || missing_cs+=("$s")');
+    expect(onceEver).not.toContain('run_job');
+    // apart from the list (and the default set's one-time skip), it is the script that release wrote without a list
+    expect(onceEver).toBe(
+      ONCE_EVER_GOLDEN.replace(
+        '  for s in $(dc config --services); do',
+        "  for s in 'caddy' 'migrate'; do",
+      ).replace('    ! is_one_shot "$s" || continue\n', ''),
+    );
     const now = r.files.find((f) => f.path === 'scripts/uat.sh')?.content;
     expect(earlier[0]).not.toBe(now);
     expect(earlier[0]).toContain("  for s in 'caddy' 'migrate'; do");

@@ -394,7 +394,7 @@ exports[`the CEO on every runtime: other roles keep their verdicts > curator: un
 
 exports[`the CEO on every runtime: other roles keep their verdicts > devops: unchanged on every runtime and backend 1`] = `
 {
-  "backend bedrock:us.anthropic.claude": "DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: the runner's safety box cannot carry a bedrock credential yet, and it never enters the box: use a Claude model",
+  "backend bedrock:us.anthropic.claude": null,
   "backend gateway:qwen3-coder": null,
   "backend sonnet": null,
   "backend vertex:claude-x@1": "DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: the runner's safety box cannot carry a vertex credential yet, and it never enters the box: use a Claude model",

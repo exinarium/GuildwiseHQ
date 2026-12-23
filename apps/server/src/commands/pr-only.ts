@@ -239,9 +239,11 @@ export async function applyPrListResult(
     if (!r || !r.ok) {
       const state = r && !r.ok && r.reason === 'unsupported' ? 'unsupported' : 'failed';
       const detail = r && !r.ok ? r.reason : 'error';
+      // a failed answer forgets the visibility: unknown is the safe side (no card link for a fork)
       await exec(
         tx,
-        `UPDATE pr_review_polls SET state=$3, detail=$4, checked_at=$5 WHERE project_repo_id=$1 AND request_id=$2`,
+        `UPDATE pr_review_polls SET state=$3, detail=$4, checked_at=$5, repo_visibility=NULL
+          WHERE project_repo_id=$1 AND request_id=$2`,
         [
           repoId,
           requestId,
@@ -252,10 +254,12 @@ export async function applyPrListResult(
       );
       return;
     }
+    // always overwritten: an answer without a visibility (an older runner) makes it unknown again
     await exec(
       tx,
-      `UPDATE pr_review_polls SET state='ok', detail=NULL, checked_at=$3 WHERE project_repo_id=$1 AND request_id=$2`,
-      [repoId, requestId, now],
+      `UPDATE pr_review_polls SET state='ok', detail=NULL, checked_at=$3, repo_visibility=$4
+        WHERE project_repo_id=$1 AND request_id=$2`,
+      [repoId, requestId, now, r.visibility ?? null],
     );
     const repo = await one(
       tx,

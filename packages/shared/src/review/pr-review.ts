@@ -71,6 +71,13 @@ export const BranchHeadSchema = z.object({
 });
 export type BranchHead = z.infer<typeof BranchHeadSchema>;
 
+/**
+ * The visibility of a repository as its git host reports it. `internal` (readable across an enterprise) is not
+ * `private`: a fork pull request there is treated like one on a public repository.
+ */
+export const PrRepoVisibilitySchema = z.enum(['public', 'private', 'internal']);
+export type PrRepoVisibility = z.infer<typeof PrRepoVisibilitySchema>;
+
 /** `command.result` of `repo.list_prs`. `complete: false`: there were more open pull requests than listed. */
 export const RepoListPrsResultSchema = z.discriminatedUnion('ok', [
   z.object({
@@ -79,6 +86,8 @@ export const RepoListPrsResultSchema = z.discriminatedUnion('ok', [
     changes: z.array(OpenChangeSchema).max(PR_LIST_LIMIT),
     /** The heads of the branches asked for (`pr-list:2` runners); a branch that could not be read is left out. */
     branches: z.array(BranchHeadSchema).max(10).optional(),
+    /** The base repository's visibility; absent when the runner could not read it (treated as public). */
+    visibility: PrRepoVisibilitySchema.optional(),
   }),
   z.object({
     ok: z.literal(false),
@@ -723,3 +732,37 @@ export const PrReviewQueueDtoSchema = z.object({
   items: z.array(PrReviewQueueItemSchema),
 });
 export type PrReviewQueueDto = z.infer<typeof PrReviewQueueDtoSchema>;
+
+/** Plain words for the codes a PR review request's reason carries (`<round state>: <code>`, for example `failed: forbidden`). */
+const PR_REVIEW_FAILURE_TEXT: Record<string, string> = {
+  not_found: 'the pull request could not be found on GitHub',
+  forbidden: 'GitHub refused the review (no access)',
+  unreachable: 'GitHub could not be reached',
+  timeout: 'the review took too long and was stopped',
+  timed_out: 'the review took too long and was stopped',
+  no_token: 'no comment-only GitHub token is set for this repository',
+  head_moved: 'the pull request changed while it was reviewed',
+  stale_head: 'the pull request changed while it was reviewed',
+  heads_differ: 'the pull request changed while it was reviewed',
+  runtime_unavailable: 'no reviewer workstation could run the review',
+  no_checkout: 'no reviewer workstation could run the review',
+  post_unfinished: 'posting to GitHub did not finish',
+  model_error: 'the reviewer model failed',
+  bad_output: 'the reviewer model failed',
+  cancelled: 'the review was cancelled',
+};
+
+/**
+ * The plain sentence for why a PR review could not run or be posted, from a request reason. The most specific known code
+ * wins (`failed: forbidden` is "GitHub refused the review"); an unknown reason is kept in brackets. Always a sentence.
+ */
+export function prReviewFailureText(reason: string | null | undefined): string {
+  const r = (reason ?? '').trim();
+  if (!r) return 'the review could not run or be posted (unknown reason)';
+  const codes = r.split(/[^A-Za-z_]+/).filter(Boolean);
+  // the end code comes after the round state: look from the end
+  for (const c of [...codes].reverse()) {
+    if (Object.hasOwn(PR_REVIEW_FAILURE_TEXT, c)) return PR_REVIEW_FAILURE_TEXT[c] as string;
+  }
+  return `the review could not run or be posted (${r})`;
+}

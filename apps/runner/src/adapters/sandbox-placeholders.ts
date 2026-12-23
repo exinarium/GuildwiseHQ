@@ -4,9 +4,11 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   rmdirSync,
   statSync,
   unlinkSync,
+  writeSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { git } from '../git/git.ts';
@@ -62,6 +64,9 @@ export const SANDBOX_PROTECTED_DIRS = ['.vscode', '.idea'] as const;
 /**
  * The empty folders Claude Code's scrub start-up makes in the working directory (2.1.330), deepest first: removed at
  * shift end while they are empty (`rmdir` fails on anything with content, so a real `node_modules` or `.claude` stays).
+ * They are also mount points: in a working directory that is read-only on disk (a PR review checkout) bwrap cannot make
+ * them (`bwrap: Can't mkdir <checkout>/node_modules: Read-only file system`), so `createSandboxPlaceholders` makes the
+ * missing ones (shallowest first) before the tree loses its write bit.
  */
 export const SCRUB_STUB_DIRS = [
   join('node_modules', '.bin'),
@@ -70,7 +75,27 @@ export const SCRUB_STUB_DIRS = [
   join('.claude', 'agents'),
   '.claude',
 ] as const;
-export const SANDBOX_PROTECTED_GIT_FILES = ['config.lock', 'config.worktree.lock'] as const;
+/**
+ * `modules` and `hooks` are protected the same way: when one is missing (a repository with no submodules has no
+ * `modules`), bwrap makes an empty file as its mount point, which fails in a checkout that is read-only on disk
+ * (`bwrap: Can't create file at <checkout>/.git/modules: Read-only file system`). The stub is an empty read-only file,
+ * like the one bwrap would make; git only looks inside them for a submodule or a hook, which a read-only shift never runs.
+ */
+export const SANDBOX_PROTECTED_GIT_FILES = [
+  'config.lock',
+  'config.worktree.lock',
+  'config.worktree',
+  'modules',
+  'hooks',
+] as const;
+/** The folders Claude Code mounts over inside a `.git` directory: made empty when missing, removed while still empty. */
+export const SANDBOX_PROTECTED_GIT_DIRS = ['worktrees', 'glab-cli'] as const;
+/**
+ * `commondir` is a mount point too, but git reads it: an empty one fails (`fatal: failed to read .../commondir`). The
+ * stub points the repository at itself (`.`), which is what a standalone repository means without the file. Made only
+ * when missing (a real linked worktree's `commondir` is never touched) and removed only while it still holds exactly this.
+ */
+export const SANDBOX_COMMONDIR_STUB = '.\n';
 
 /**
  * Names (at the worktree root) of the sandbox mount stubs: the protected files, which show up in `git status` as empty
@@ -299,29 +324,46 @@ export async function restoreTrackedSandboxStubs(cwd: string): Promise<string[]>
 export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => void {
   const files: string[] = [];
   const dirs: string[] = [];
-  try {
-    for (const n of SANDBOX_PROTECTED_FILES) {
-      const p = join(cwd, n);
-      if (existsSync(p)) continue;
+  // best effort, one name at a time: a name that cannot be made (a worktree that cannot be written to) is as before
+  const makeFile = (p: string) => {
+    try {
+      if (existsSync(p)) return;
       closeSync(openSync(p, 'wx', 0o444));
       files.push(p);
-    }
-    for (const n of SANDBOX_PROTECTED_DIRS) {
-      const p = join(cwd, n);
-      if (existsSync(p)) continue;
-      mkdirSync(p);
+    } catch {}
+  };
+  const makeDir = (p: string) => {
+    try {
+      if (existsSync(p)) return;
+      mkdirSync(p); // never recursive: the parent exists already (made or checked just before)
       dirs.push(p);
-    }
-    const gitDir = join(cwd, '.git');
-    if (isDir(gitDir))
-      for (const n of SANDBOX_PROTECTED_GIT_FILES) {
-        const p = join(gitDir, n);
-        if (existsSync(p)) continue;
-        closeSync(openSync(p, 'wx', 0o444));
-        files.push(p);
+    } catch {}
+  };
+  for (const n of SANDBOX_PROTECTED_FILES) makeFile(join(cwd, n));
+  for (const n of SANDBOX_PROTECTED_DIRS) makeDir(join(cwd, n));
+  // shallowest first (the list is deepest first); never through a symbolic link, wherever it points
+  for (const n of [...SCRUB_STUB_DIRS].reverse()) {
+    if (throughLink(cwd, n)) continue;
+    makeDir(join(cwd, n));
+  }
+  const gitDir = join(cwd, '.git');
+  let commondir: string | undefined;
+  if (isDir(gitDir)) {
+    for (const n of SANDBOX_PROTECTED_GIT_FILES) makeFile(join(gitDir, n));
+    for (const n of SANDBOX_PROTECTED_GIT_DIRS) makeDir(join(gitDir, n));
+    const p = join(gitDir, 'commondir');
+    try {
+      if (!existsSync(p)) {
+        // 'wx': never over an existing name, a dangling symbolic link included
+        const fd = openSync(p, 'wx', 0o444);
+        try {
+          writeSync(fd, SANDBOX_COMMONDIR_STUB);
+        } finally {
+          closeSync(fd);
+        }
+        commondir = p;
       }
-  } catch {
-    // best effort: a worktree that cannot be written to is as before
+    } catch {}
   }
   return () => {
     // another shift of this worktree still runs: it may be using these as mount points; the last one to end cleans up
@@ -331,10 +373,34 @@ export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => 
         if (statSync(p).size === 0) unlinkSync(p);
       } catch {}
     }
-    for (const p of dirs) {
+    if (commondir) {
+      try {
+        if (
+          !lstatSync(commondir).isSymbolicLink() &&
+          readFileSync(commondir, 'utf8') === SANDBOX_COMMONDIR_STUB
+        )
+          unlinkSync(commondir);
+      } catch {}
+    }
+    // deepest first: a nested folder (node_modules/.bin) goes before its parent
+    for (const p of [...dirs].reverse()) {
       try {
         rmdirSync(p);
       } catch {}
     }
   };
+}
+
+/** True when an existing component of `rel` under `cwd` (including the last) is a symbolic link. */
+function throughLink(cwd: string, rel: string): boolean {
+  let p = cwd;
+  for (const part of rel.split(/[\\/]/)) {
+    p = join(p, part);
+    try {
+      if (lstatSync(p).isSymbolicLink()) return true;
+    } catch {
+      return false; // missing: nothing below it exists either
+    }
+  }
+  return false;
 }

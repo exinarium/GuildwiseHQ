@@ -23,7 +23,11 @@ export function InstanceHistory({ history }: { history: InstanceView['history'] 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-subtle">#{h.visit}</span>
             <span className="font-medium text-fg">{h.stepLabel}</span>
-            <Badge tone={TONE[h.status] ?? 'neutral'}>{h.status}</Badge>
+            {h.failed ? (
+              <Badge tone="danger">failed</Badge>
+            ) : (
+              <Badge tone={TONE[h.status] ?? 'neutral'}>{h.status}</Badge>
+            )}
             {h.cardRef && (
               <Link className="text-sm text-brand underline" to={`/cards/${h.cardRef}`}>
                 {h.cardRef}
@@ -38,6 +42,11 @@ export function InstanceHistory({ history }: { history: InstanceView['history'] 
           <p className="mt-1 text-xs text-muted">
             Entered {fmt(h.enteredAt)} · Started {fmt(h.startedAt)} · Ended {fmt(h.endedAt)}
           </p>
+          {h.failed && (
+            <p className="mt-1 text-sm text-fg" data-testid="journey-step-failure">
+              Why it failed: {h.failureReason || 'No reason recorded'}
+            </p>
+          )}
         </li>
       ))}
     </ol>

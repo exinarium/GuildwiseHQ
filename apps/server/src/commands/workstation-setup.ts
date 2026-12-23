@@ -775,6 +775,34 @@ export async function hasOpenEmptyRepoItem(
   ]));
 }
 
+/** Why a workstation's report about a repository is refused (null: it may report). */
+export type RepoReportRefusal = 'unknown_repo' | 'not_held' | 'not_active_member';
+
+/**
+ * May this workstation report on this project repository? It must hold the clone (a `workstation_repos` row, which
+ * `matchRepos` only writes for projects of its user) and its user must still be an active member of the repository's
+ * project (rows outlive a removal until the next repos report).
+ */
+export async function repoReportRefusal(
+  db: Queryable,
+  workstationId: string,
+  repoId: string,
+): Promise<RepoReportRefusal | null> {
+  const r = await one<{ held: boolean; member: boolean }>(
+    db,
+    `SELECT EXISTS (SELECT 1 FROM workstation_repos wr
+                     WHERE wr.workstation_id = $2 AND wr.project_repo_id = pr.id) AS held,
+            EXISTS (SELECT 1 FROM workstations w ${activeMemberJoin('pr.project_id', 'w.user_id')}
+                     WHERE w.id = $2) AS member
+       FROM project_repos pr WHERE pr.id = $1`,
+    [repoId, workstationId],
+  );
+  if (!r) return 'unknown_repo';
+  if (!r.held) return 'not_held';
+  if (!r.member) return 'not_active_member';
+  return null;
+}
+
 /**
  * A sync found the working branch on origin. Each open "no commits yet" item of a repository with the same remote, in a
  * project where the reporting workstation's user is an active member, is resolved, and each of those projects gets its

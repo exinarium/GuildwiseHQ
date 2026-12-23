@@ -33,7 +33,7 @@ import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { proxyEnv } from '../sandbox/harness-sandbox.ts';
 import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
-import { harnessWriteScope, scopedLauncherFor } from '../sandbox/path-limited.ts';
+import { harnessWriteScope, scopedLauncherFor, withWriteScope } from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
@@ -1623,15 +1623,18 @@ export class CodexAdapter implements RuntimeAdapter {
     });
     // macOS: a path-limited session runs in the runner's Seatbelt box, never in Codex's own profile
     if (this.sandboxKind() === 'harness' || (writeScope && this.seatbeltScoped(true)))
-      return this.runHarness(input, {
-        prompt: input.prompt,
-        chat: false,
-        readOnlyCwd: !edit,
-        mayCommit: edit && perms.mayCommit,
-        perms,
-        roleKey: input.agent.roleKey,
-        ...(writeScope ? { writeScope } : {}),
-      });
+      return withWriteScope(
+        await this.runHarness(input, {
+          prompt: input.prompt,
+          chat: false,
+          readOnlyCwd: !edit,
+          mayCommit: edit && perms.mayCommit,
+          perms,
+          roleKey: input.agent.roleKey,
+          ...(writeScope ? { writeScope } : {}),
+        }),
+        writeScope,
+      );
     // never reached for a path-limited session (refused above), checked again: no unconfined launch
     if (writeScope) throw new Error('codex_role_refused: path-limited edit needs the runner sandbox');
     await this.assertCanRun(input.account);

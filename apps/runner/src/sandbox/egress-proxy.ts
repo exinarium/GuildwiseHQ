@@ -81,6 +81,17 @@ export interface EgressRoute {
    * filtered list instead of replacing it.
    */
   requiredHeaders?: Record<string, string>;
+  /**
+   * The upstream auth headers computed over the exact request sent, after the filter (AWS SigV4, or a key read per request).
+   * Applied last, over `strictStringify(body)`; filtered routes only (a route with it and no `requestFilter` is refused at
+   * start). Null or a throw: no credential here (503, a fixed text; the error is never shown or logged).
+   */
+  signRequest?: (r: {
+    method: string;
+    url: URL;
+    body: Buffer;
+    headers: Record<string, string>;
+  }) => Record<string, string> | null;
 }
 
 /** runner-bare-bin (B2): the model ledger's view of a filtered route. Errors it throws are caught and never break the pipe. */
@@ -419,6 +430,16 @@ async function filterRequest(
   }
   out['content-length'] = String(body.length);
   out['accept-encoding'] = 'identity';
+  if (route.signRequest) {
+    let signed: Record<string, string> | null;
+    try {
+      signed = route.signRequest({ method: req.method ?? 'POST', url: target, body, headers: { ...out } });
+    } catch {
+      signed = null;
+    }
+    if (!signed) return { fail: 503, text: 'no credential for the model on this computer' };
+    for (const [k, v] of Object.entries(signed)) out[k.toLowerCase()] = v;
+  }
   if (route.observe?.request) {
     const o = route.observe;
     guarded(() => o.request?.(r.body, target.pathname));
@@ -439,6 +460,10 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
   const portOk = (p: number): boolean => (o.allowedPorts ? o.allowedPorts.includes(p) : ALLOWED_PORTS.has(p));
   const sockets = new Set<Socket>();
   const routes = [...(o.routes ?? [])].sort((a, b) => b.prefix.length - a.prefix.length);
+  // a signed route always forwards the rebuilt body it signed, never the client's bytes
+  for (const r of routes)
+    if (r.signRequest && !r.requestFilter)
+      throw new Error(`the route ${r.prefix} signs requests but has no request filter`);
   const testServices = canonicalTestServices(o.testServices ?? []);
 
   const server: Server = createHttpServer((req, res) => {
