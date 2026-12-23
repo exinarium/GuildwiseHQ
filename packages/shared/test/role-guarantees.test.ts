@@ -24,6 +24,9 @@ function oldRefused(runtime: string, role: RoleForRuntimeCheck, env: RuntimeEnvi
   if (!CLI_HARNESS_RUNTIMES.includes(runtime)) return false;
   // DevOps runs in the runner's safety box on opencode (GWP-443)
   if ((role.isDevops || role.roleKey === 'devops') && runtime === 'opencode') return false;
+  // and on Gemini and Codex in the runner's harness sandbox (GWP-509); Codex in its own sandbox stays refused
+  if ((role.isDevops || role.roleKey === 'devops') && (runtime === 'gemini' || runtime === 'codex'))
+    return runtime === 'codex' && env.harness === false;
   // the CEO runs its restricted profile where the shell can be limited to aom (GWP-444)
   if (role.roleKey === 'ceo') return runtime === 'codex' && env.harness === false;
   if (role.isDevops || role.roleKey === 'devops') return true;
@@ -87,7 +90,7 @@ describe('role guarantees: refusals name the guarantee', () => {
     ...over,
   });
   const cases: Array<[string, RoleForRuntimeCheck, RuntimeEnvironment, string]> = [
-    ['gemini', { roleKey: 'devops', isDevops: true, permissions: p() }, {}, 'own_guard'],
+    ['codex', { roleKey: 'devops', isDevops: true, permissions: p() }, { harness: false }, 'own_guard'],
     ['codex', { roleKey: 'ceo', permissions: p() }, { harness: false }, 'aom_only_shell'],
     [
       'codex',

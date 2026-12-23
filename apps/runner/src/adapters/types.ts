@@ -8,6 +8,7 @@ import type {
   ReportedKey,
   ReportedModel,
   ReportedProvider,
+  RuntimeEnvironment,
   Usage,
 } from '@aom/shared';
 import type { GrantContext } from '../box/folder-check.ts';
@@ -461,6 +462,11 @@ export interface RuntimeAdapter {
   guardShellMissing?(): string | null;
   /** GWP-519: what this runtime's outer DevOps box cannot provide yet, with the reason; absent: nothing is missing. */
   outerBoxLacks?(): { docker?: string; toolWrite?: string };
+  /**
+   * GWP-509: where the DevOps rule sees this runtime run here (Codex: the runner's harness sandbox or its own), for the
+   * runner's checks before it routes or holds anything; absent: nothing to add.
+   */
+  devopsEnvironment?(): Pick<RuntimeEnvironment, 'harness'>;
   /**
    * Writes the instructions where a runtime reads them from a shared file (the mock). The CLI runtimes take them with the start
    * input (`instructionsMarkdown`) instead and implement this as a no-op.
