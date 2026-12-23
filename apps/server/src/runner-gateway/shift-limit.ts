@@ -1,4 +1,5 @@
 import {
+  HEARTBEAT_SEC,
   SHIFT_KINDS_OUTSIDE_LIMIT,
   SHIFT_LIMIT_CAPABILITY,
   type ShiftLimitSetting,
@@ -60,6 +61,42 @@ export function recordEnforcedLimit(
   else delete conn.enforcedSource;
   conn.enforcedAt = now;
 }
+
+/** After a `busy` refusal (with capacity) a workstation counts as full this long, or until a heartbeat shows room. */
+export const BUSY_HOLD_MS = 2 * HEARTBEAT_SEC * 1000;
+/** A heartbeat's shift list older than this is not used to count slots (the runner may have freed them since). */
+export const REPORTED_SHIFTS_FRESH_MS = 2 * HEARTBEAT_SEC * 1000;
+
+/** The limit the dispatcher holds a workstation to: the server's and the one the runner reports it enforces. */
+export const dispatchShiftLimit = (conn: RunnerConn): number =>
+  Math.min(conn.maxShifts, conn.enforcedMaxShifts ?? UNLIMITED_SHIFTS);
+
+/**
+ * A heartbeat: keep the shift ids it lists (a shift the server ended still holds a slot while the runner cleans it up)
+ * and end a busy hold once the runner reports a free slot.
+ */
+export function recordReportedShifts(
+  conn: RunnerConn,
+  activeShifts: readonly string[],
+  load: { runningShifts: number },
+  now: Date,
+  isId: (s: string) => boolean,
+): void {
+  conn.reportedShifts = activeShifts.filter(isId);
+  conn.reportedAt = now;
+  if (conn.busyUntil !== undefined && load.runningShifts < dispatchShiftLimit(conn)) delete conn.busyUntil;
+}
+
+/** A `busy` refusal with the runner's capacity: the workstation is full now; hold it for `BUSY_HOLD_MS`. */
+export function recordBusyRefusal(conn: RunnerConn, nowMs: number): void {
+  conn.busyUntil = nowMs + BUSY_HOLD_MS;
+}
+
+/** The shift ids of a recent heartbeat (none when it is older than `REPORTED_SHIFTS_FRESH_MS`). */
+export const freshReportedShifts = (conn: RunnerConn, nowMs: number): string[] =>
+  conn.reportedAt && nowMs - conn.reportedAt.getTime() <= REPORTED_SHIFTS_FRESH_MS
+    ? (conn.reportedShifts ?? [])
+    : [];
 
 export type ShiftLimitSync = 'in_sync' | 'applying' | 'mismatch' | 'unknown';
 

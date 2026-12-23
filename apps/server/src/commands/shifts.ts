@@ -2002,9 +2002,12 @@ export async function applyShiftRejected(
                   : `Shift rejected by the runner (${msg.reason}${msg.detail ? `: ${msg.detail}` : ''}); the card is back in the queue.`;
   const released = await releaseClaimEvents(tx, card, 'runner_rejected', text, 'rejected', extra, rejection);
   // The reason is stored on the shift itself (measurement): what the runner said, not only that it said no.
+  // The structured code next to it: detectors and reports read the code, never the free text.
   for (const ev of released)
-    if (ev.event.type === 'ShiftEnded' && ev.event.payload.shiftId === s.id)
+    if (ev.event.type === 'ShiftEnded' && ev.event.payload.shiftId === s.id) {
       ev.event.payload.rejectionReason = `${msg.reason}${msg.detail ? `: ${msg.detail}` : ''}`.slice(0, 600);
+      ev.event.payload.rejectionCode = msg.reason;
+    }
   await ctx.store.append(released, { tx });
 }
 

@@ -1,4 +1,10 @@
-import { type FloorDigest, highRiskSummary, type SignalBrief } from '@aom/shared';
+import {
+  FULL_CAPACITY_REPORT,
+  type FloorDigest,
+  highRiskSummary,
+  ShiftRejectReasonSchema,
+  type SignalBrief,
+} from '@aom/shared';
 import { spendDigest } from '../costs/index.ts';
 import { iso, type Queryable, rows } from '../db/sql.ts';
 import { plainText, questionTitles, summarize } from './report-text.ts';
@@ -124,6 +130,24 @@ export async function buildFloorDigest(
       ORDER BY h.held_at, h.id LIMIT ${HIGH_RISK_LIMIT}`,
     [orgId, now, new Date(now.getTime() - 3600_000)],
   );
+  // Computers that kept refusing shifts as busy (at their shift limit): one row per computer, only when the refusals
+  // are spread over a while (one burst is not "at full capacity"). A capacity fact, never a bug or a Desk item.
+  const fullCapacity = await rows(
+    db,
+    `SELECT w.name AS ws_name, count(*)::int AS n, min(s.ended_at) AS first_at, max(s.ended_at) AS last_at
+       FROM shifts s JOIN workstations w ON w.id = s.workstation_id
+      WHERE s.org_id=$1 AND s.outcome='rejected' AND s.rejection_code=$2 AND s.ended_at > $3
+      GROUP BY w.id, w.name
+     HAVING count(*) >= $4 AND max(s.ended_at) - min(s.ended_at) >= make_interval(mins => $5)
+      ORDER BY n DESC, w.name`,
+    [
+      orgId,
+      ShiftRejectReasonSchema.enum.busy,
+      new Date(now.getTime() - FULL_CAPACITY_REPORT.lookbackHours * 3600_000),
+      FULL_CAPACITY_REPORT.minRefusals,
+      FULL_CAPACITY_REPORT.minSpanMinutes,
+    ],
+  );
   // High-risk cards that finished without the owner approval because the project turned it off (the per-card marker is
   // set when the review or the finalize gate waived it), and the projects where the switch is off now.
   const waivedAll = await rows(
@@ -208,6 +232,14 @@ export async function buildFloorDigest(
       card: h.card_ref ?? null,
       heldAt: (h.held_at as Date).toISOString(),
       ageMinutes: Math.max(0, Math.floor((now.getTime() - (h.held_at as Date).getTime()) / 60_000)),
+    })),
+    fullCapacity: fullCapacity.map((c) => ({
+      workstation: c.ws_name,
+      refusals: c.n,
+      hours: Math.max(
+        1,
+        Math.ceil((new Date(c.last_at).getTime() - new Date(c.first_at).getTime()) / 3_600_000),
+      ),
     })),
     highRiskApprovalOff: approvalOff.map((r) => ({
       projectKey: r.key,

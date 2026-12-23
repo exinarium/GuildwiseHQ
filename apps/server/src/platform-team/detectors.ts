@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DESK_SUBKIND, maskText, REJECTION_STORM, topFrames } from '@aom/shared';
+import { DESK_SUBKIND, maskText, REJECTION_STORM, ShiftRejectReasonSchema, topFrames } from '@aom/shared';
 import type { FastifyRequest } from 'fastify';
 import { detectLoops } from '../ceo/detectors.ts';
 import type { Ctx } from '../context.ts';
@@ -223,8 +223,10 @@ async function scanRejectionStorms(ctx: Ctx): Promise<number> {
        FROM shifts s LEFT JOIN cards c ON c.id = s.card_id
       WHERE s.outcome = 'rejected' AND s.ended_at > $1 AND s.rejection_reason IS NOT NULL
         AND s.rejection_reason NOT IN ('busy', 'auth_expired', 'runtime_unavailable')
+        AND s.rejection_code IS DISTINCT FROM $3
       GROUP BY s.workstation_id, s.rejection_reason HAVING count(*) >= $2`,
-    [since, REJECTION_STORM.count],
+    // A busy refusal is a computer at full capacity, not a defect (the floor report notes a lasting one).
+    [since, REJECTION_STORM.count, ShiftRejectReasonSchema.enum.busy],
   );
   const bucket = Math.floor(ctx.clock.now().getTime() / 3_600_000);
   for (const s of list) {
