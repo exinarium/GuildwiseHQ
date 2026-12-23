@@ -38,7 +38,7 @@ By default a markdown file in the repository, `docs/investigations/<ref>-<title>
 
 ## Merge the latest main branch first {#merge-main}
 
-When a repository has a main branch and a different working branch, the runner merges main into the working branch before work starts (on by default; a project or card can switch it off). If the working branch is protected or changed meanwhile, the card branch takes the merge. A **conflict** is resolved by the architect; on a card without one the merge is skipped with a note on the card and your desk.
+When a repository has a main branch and a different working branch, the runner merges main into the working branch before work starts (on by default; a project or card can switch it off). If the working branch is protected or changed meanwhile, the card branch takes the merge. A **conflict** is resolved by the architect; on a card without one the merge is skipped with a note on the card and your desk. At the start of a shift a conflicted file joins what the architect may change, so it can resolve it. A conflict in a path it cannot change, or a merge it starts later with `aom git merge-main` that conflicts outside its write scope, is undone: the worktree is left as it was, the paths are named on the card, and the merge is tried again at the next architect shift.
 
 ## What the architect may touch {#access}
 

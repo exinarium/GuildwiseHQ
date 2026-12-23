@@ -18,7 +18,7 @@ import {
   SET_VERSION_1_1,
   type SeededCase,
 } from './manifest.ts';
-import { classifyFinding, severityAtLeast } from './match.ts';
+import { classifyFinding, normPath, severityAtLeast } from './match.ts';
 import { git, materialiseCase, PatchError } from './materialise.ts';
 
 export type ProblemCode =
@@ -36,6 +36,7 @@ export type ProblemCode =
   | 'change-typecheck'
   | 'defect-not-in-change'
   | 'sample-mismatch'
+  | 'window-not-file-lines'
   | 'oracle-passes-on-defect'
   | 'fix-does-not-apply'
   | 'oracle-fails-on-fix'
@@ -148,6 +149,66 @@ export function touchedLines(patch: string): Map<string, Set<number>> {
     removing = false;
     if (raw.startsWith('+') || raw.startsWith(' ')) line++;
   }
+  return out;
+}
+
+/**
+ * New-file line of each line of a patch file, per file: 1-based line of the patch → new-file line. Only `+` and
+ * context lines have one; headers, hunk lines and removed lines are absent.
+ */
+export function patchLineMap(patch: string): Map<string, Map<number, number>> {
+  const out = new Map<string, Map<number, number>>();
+  let file: string | null = null;
+  let line = 0;
+  patch.split('\n').forEach((raw, index) => {
+    if (raw.startsWith('+++ ')) {
+      const p = raw.slice(4).trim();
+      file = p === '/dev/null' ? null : p.replace(/^b\//, '');
+      if (file && !out.has(file)) out.set(file, new Map());
+      return;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk) {
+      line = Number(hunk[1]);
+      return;
+    }
+    if (!file || raw.startsWith('--- ') || raw.startsWith('diff ') || raw.startsWith('index ')) return;
+    if (raw.startsWith('+') || raw.startsWith(' ')) {
+      out.get(file)?.set(index + 1, line);
+      line++;
+    }
+  });
+  return out;
+}
+
+/**
+ * Line numbers of a seeded case that are not new-file lines: a location in a changed file whose ends land on changed
+ * lines more often when read as line numbers of the patch than as lines of the patched file, and a sample line outside
+ * the defect range.
+ */
+export function windowProblems(entry: SeededCase, patch: string): string[] {
+  const touched = touchedLines(patch);
+  const byPatchLine = patchLineMap(patch);
+  const out: string[] = [];
+  for (const loc of entry.match.locations) {
+    const t = touched.get(loc.path);
+    const p = byPatchLine.get(loc.path);
+    if (!t || !p) continue; // a file the change does not touch: only the past-the-end check applies
+    const fit = (s: number, e: number) => Number(t.has(s)) + Number(t.has(e));
+    const ps = p.get(loc.startLine);
+    const pe = p.get(loc.endLine);
+    if (ps !== undefined && pe !== undefined && fit(ps, pe) > fit(loc.startLine, loc.endLine))
+      out.push(
+        `window ${loc.path}:${loc.startLine}-${loc.endLine} reads as line numbers of the patch (file lines ${ps}-${pe}); give new-file line numbers`,
+      );
+  }
+  const d = entry.defect;
+  for (const s of [entry.samples.caught, entry.samples.wrongReason])
+    if (
+      s.line !== null &&
+      (normPath(s.path) !== normPath(d.path) || s.line < d.startLine || s.line > d.endLine)
+    )
+      out.push(`sample ${s.path}:${s.line} is not inside the defect ${d.path}:${d.startLine}-${d.endLine}`);
   return out;
 }
 
@@ -393,6 +454,7 @@ function checkSamplesAndLocations(entry: SeededCase, tree: string, patch: string
       l.endLine === entry.defect.endLine,
   );
   if (!isLocation) push('defect-not-in-change', 'the defect range is not one of the match locations');
+  for (const message of windowProblems(entry, patch)) push('window-not-file-lines', message);
   for (const loc of entry.match.locations) {
     const file = path.join(tree, loc.path);
     if (!fs.existsSync(file)) {

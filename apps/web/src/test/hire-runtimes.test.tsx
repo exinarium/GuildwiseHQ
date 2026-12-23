@@ -451,6 +451,21 @@ describe('write limit (path-limited edit) in the hire dialogs', () => {
       expect(option).toHaveAttribute('title', expect.stringContaining('cannot be enforced here'));
     });
 
+  for (const roleKey of ['architect', 'writer'])
+    it.each(RUNTIMES)(
+      `${roleKey}: %s with no working write limit cannot be picked, the other runtimes can`,
+      async (rt) => {
+        stations = [withWriteLimit({ [rt]: 'not_working' })];
+        await openHire(roleKey, rt);
+        const select = screen.getByRole('combobox', { name: 'Runtime' });
+        const option = within(select).getByRole('option', { name: `${rt} (no write limit here)` });
+        expect(option).toBeDisabled();
+        expect(option).toHaveAttribute('title', expect.stringContaining('cannot be enforced here'));
+        for (const other of RUNTIMES.filter((r) => r !== rt))
+          expect(within(select).getByRole('option', { name: other })).toBeEnabled();
+      },
+    );
+
   it('the same computer takes a builder, and the architect on a runtime that proved it', async () => {
     stations = [withWriteLimit({ codex: 'not_working', gemini: 'proven' })];
     roles.push(BUILTIN_ROLES.find((r) => r.key === 'builder'));
