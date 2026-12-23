@@ -27,6 +27,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 - After a projection rebuild, new API request log rows and webhook attempts no longer fail with a duplicate key (and a retried webhook is no longer sent twice): the rebuild keeps the id sequences of the tables it preserves.
 - A Claude Code gateway saved without a token (a local llama-server, Ollama or LM Studio) no longer stops every shift with "Not logged in": the runner passes a placeholder token. A gateway URL ending in `/v1` is saved without it, and one saved before is used without it, so requests go to `/v1/messages` instead of `/v1/v1/messages`. The form says when it removed `/v1`.
 
+### Security
+
+- pnpm is pinned to 12.30.1 (was 12.8.1) in `packageManager`, the lockfile and the server image, which fixes GHSA-jg5c-8mvg-5wph (pnpm 12.0.0 to 12.9.x could write files outside the store when it installed a crafted package version).
+
 ## [1.12.2] - 2026-12-10
 
 ### Added
