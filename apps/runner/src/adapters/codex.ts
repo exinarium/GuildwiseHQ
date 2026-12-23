@@ -14,24 +14,35 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import {
   type AgentPermissions,
   CODEX_RUNTIME,
   codexRoleProblem,
+  devopsRuntimeProblem,
   devopsUnboxedProblem,
+  isDevopsRole,
   isPathLimitedEdit,
   pathLimitedEditRefusal,
+  RUNTIME_GUARANTEES,
+  type RuntimeEnvironment,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
+import {
+  type HarnessBoxCli,
+  harnessDevopsRefusal,
+  harnessOuterLacks,
+  launchHarnessDevopsBox,
+} from '../box/harness-devops-box.ts';
 import { launchMacScopedBox, macHiddenReads, probeMacScopedBox } from '../box/macos-launch.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { proxyEnv } from '../sandbox/harness-sandbox.ts';
+import { guardShellPaths, proxyEnv, realShellPath } from '../sandbox/harness-sandbox.ts';
 import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
 import {
   harnessWriteScope,
@@ -40,10 +51,11 @@ import {
   scopedLauncherFor,
   withWriteScope,
 } from '../sandbox/path-limited.ts';
-import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
+import { toolchainsRoot } from '../toolchain/user-install.ts';
 import { type BinLookup, lookupBin } from './bin-lookup.ts';
 import {
   agentEnv,
@@ -690,6 +702,54 @@ export interface CodexHost {
   shieldBwrap?: () => BinLookup;
   /** Test hook (main-clone shield): the nested-bwrap self-test. */
   shieldProbe?: (roots: string[], bwrap: string) => Promise<ShieldProbe>;
+  /** Test hook (DevOps box): the box's probe (null: the box can start here). */
+  boxProbe?: () => string | null;
+  /** Test hook (DevOps box): why the guard shell cannot run here (null: it can). */
+  guardShellProbe?: () => string | null;
+  /**
+   * Test hook (DevOps box): why the guard shell cannot be shown to cover every command Codex runs (null: it can). Default:
+   * `codexShellCoverage` with the runner user's login shell.
+   */
+  shellCoverage?: () => string | null;
+  /** Test hook (DevOps box): the checked binary of a boxed start. */
+  boxedBin?: () => { path: string; real: string };
+  /** Test hook (DevOps box): the runner's PATH for the box's probe and the binary lookup. */
+  pathVar?: string;
+}
+
+const CODEX_SHORT = RUNTIME_GUARANTEES[CODEX_RUNTIME]?.short ?? 'Codex';
+
+/**
+ * GWP-509: why the runner's guard shell cannot be shown to sit in front of every command Codex starts in the DevOps outer box,
+ * or null. Codex runs commands through the runner user's login shell (`<shell> -c`), so a login shell the guard shell does not
+ * cover (zsh, fish) would bypass it. And until a real Codex binary has been checked to send every command (its exec and unified
+ * exec tools) through that shell in the box, the outer box stays refused: the guard is never assumed. The inner box (no guard,
+ * as on every runtime) still runs.
+ */
+export function codexShellCoverage(
+  loginShell: string,
+  covered: readonly string[] = guardShellPaths(),
+  real: string = realShellPath(),
+  verified = false,
+): string | null {
+  const resolved = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const shell = loginShell.trim();
+  const ok =
+    shell !== '' &&
+    (covered.includes(shell) ||
+      resolved(shell) === resolved(real) ||
+      covered.some((c) => resolved(c) === resolved(shell)));
+  if (!ok)
+    return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the runner's guard shell does not cover: make bash the runner user's login shell`;
+  if (!verified)
+    return "it has not yet been checked that every command Codex starts goes through the runner's guard shell";
+  return null;
 }
 
 const PROBE_TTL_MS = 10 * 60_000;
@@ -1002,6 +1062,163 @@ export class CodexAdapter implements RuntimeAdapter {
 
   private seatbeltProbe(): { ok: boolean; reason: string } {
     return this.host.seatbeltProbe?.() ?? probeMacScopedBox(this.host.platform ?? process.platform);
+  }
+
+  // -------------------------------------------------------------------------------------- DevOps safety box
+
+  /** GWP-509: where the DevOps rule sees Codex run: the runner's harness sandbox, or Codex's own sandbox. */
+  devopsEnvironment(): Pick<RuntimeEnvironment, 'harness'> {
+    return { harness: this.sandboxKind() === 'harness' };
+  }
+
+  /** GWP-509: the OpenAI key a DevOps box's route carries (a ChatGPT login never enters the box), whatever `authMode` says. */
+  private devopsKey(orgId?: string): { apiKey: string; source: 'org' | 'workstation' } | null {
+    if (this.cfg.apiKey) return { apiKey: this.cfg.apiKey, source: 'workstation' };
+    const k = this.host.store?.get('openai', orgId);
+    return k?.apiKey ? { apiKey: k.apiKey, source: k.source ?? 'workstation' } : null;
+  }
+
+  /**
+   * GWP-509: why the DevOps safety box cannot start here for this agent, or null. Codex in its own sandbox: the shared refusal
+   * (fail closed for every caller); then bubblewrap and the box; then an OpenAI key the box's route can carry. The runner parks a
+   * DevOps request whose box cannot start; it never runs outside the box.
+   */
+  boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
+    if (this.sandboxKind() !== 'harness')
+      return devopsRuntimeProblem(CODEX_RUNTIME, { harness: false }) ?? 'Codex runs in its own sandbox here';
+    if ((this.host.platform ?? process.platform) !== 'linux')
+      return 'Codex runs in the safety box only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    if (probe) return probe;
+    if (!agent) return null;
+    if (!this.devopsKey(agent.orgId))
+      return 'Codex has no OpenAI key on this workstation for DevOps: add one under Workstations > Model providers or set runtimes.codex.apiKey (the safety box never holds a ChatGPT login or a key)';
+    return null;
+  }
+
+  /**
+   * GWP-509: why the DevOps guard shell cannot be put in front of every command Codex starts in the outer box, or null: the guard
+   * shell itself, then the login shell Codex starts commands with (`codexShellCoverage`). Fails closed.
+   */
+  guardShellMissing(): string | null {
+    const probe = (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
+    if (probe) return probe;
+    return (this.host.shellCoverage ?? (() => codexShellCoverage(userInfo().shell ?? '')))();
+  }
+
+  /** GWP-509: Codex's outer box has no Docker gatekeeper and no tool-folder write yet. */
+  outerBoxLacks(): { docker?: string; toolWrite?: string } {
+    return harnessOuterLacks(CODEX_SHORT);
+  }
+
+  private devopsEnv(): RuntimeEnvironment {
+    const missing = this.guardShellMissing();
+    return { ...this.devopsEnvironment(), ...(missing ? { guardShellMissing: missing } : {}) };
+  }
+
+  /** The codex binary of a boxed start, looked up on the runner's own PATH and checked (as opencode's). */
+  private boxedBin(): { path: string; real: string } {
+    if (this.host.boxedBin) return this.host.boxedBin();
+    const r = lookupBin(this.cfg.bin, this.host.pathVar ?? process.env.PATH ?? '', {
+      forbiddenRoots: [
+        ...(this.paths ? [this.paths.root] : []),
+        toolchainsRoot(),
+        agentTmpRoot(),
+        tmpdir(),
+        '/tmp',
+        '/var/tmp',
+        '/dev/shm',
+      ],
+      uid: typeof process.geteuid === 'function' ? process.geteuid() : null,
+    });
+    if (!r.ok) throw new Error(`could not start codex: ${r.reason}`);
+    return { path: r.path, real: r.real };
+  }
+
+  /** GWP-509: Codex as the DevOps box launches it: a key through the route, a fresh CODEX_HOME, never a login or `auth.json`. */
+  private boxCli(): HarnessBoxCli {
+    const key = (input: ShiftStartInput | ChatStartInput) => {
+      const k = this.devopsKey(input.orgId);
+      if (!k) throw new Error('the safety box for DevOps cannot start on this computer: no OpenAI key');
+      return k;
+    };
+    return {
+      runtime: CODEX_RUNTIME,
+      short: CODEX_SHORT,
+      bin: () => this.boxedBin(),
+      installDirs: (real) => [...new Set([dirname(real), ...codexInstallDirs(real)])],
+      boxMissing: (agent) => this.boxMissing(agent),
+      guardShellEnv: () => this.devopsEnv(),
+      command: (o) => {
+        const codexHome = join(o.configDir, 'codex');
+        rmSync(codexHome, { recursive: true, force: true });
+        mkdirSync(join(codexHome, 'rules'), { recursive: true, mode: 0o700 });
+        writeFileSync(join(codexHome, 'AGENTS.md'), o.instructions, { mode: 0o600 });
+        // the role's denied prefixes, defence in depth (the box and the guard are the boundary)
+        writeFileSync(
+          join(codexHome, 'rules', 'aom.rules'),
+          codexRules(o.input.agent.permissions, o.input.agent.roleKey, true),
+          { mode: 0o600 },
+        );
+        const cmd = buildCodexHarnessCommand(
+          {
+            prompt: o.chat ? (o.input as ChatStartInput).message : (o.input as ShiftStartInput).prompt,
+            cwd: o.input.cwd,
+            model: o.input.agent.model,
+            ...(o.input.agent.effort ? { effort: o.input.agent.effort } : {}),
+            ...(o.input.resumeSessionId ? { resumeSessionId: o.input.resumeSessionId } : {}),
+            shellEnv: { ...this.shellEnv(o.input), ...proxyEnv(BRIDGE_PORT), HOME: o.boxHome, TMPDIR: o.tmp },
+            web: false,
+            codexHome,
+            auth: 'key',
+            bridgePort: BRIDGE_PORT,
+          },
+          this.cfg,
+          this.parentEnv(),
+        );
+        this.withExtra(cmd);
+        return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [codexHome] };
+      },
+      routes: (input) => [
+        {
+          prefix: '/openai',
+          upstream: this.host.upstream?.url ?? 'https://api.openai.com',
+          headers: { authorization: `Bearer ${key(input).apiKey}` },
+          ...(this.host.upstream ? { allowPrivateUpstream: true, orgSourced: false } : {}),
+        },
+      ],
+      session: (input, chat) => {
+        const parser = new CodexStreamParser({
+          model: input.agent.model,
+          chat,
+          key: { source: key(input).source, provider: 'openai' },
+        });
+        return {
+          parseLine: (l) => parser.parseLine(l),
+          usage: () => parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          exitError: () => (parser.resultError ? `codex: ${parser.resultError}` : undefined),
+          authFailure: () => parser.authFailure,
+          usageLimit: (stderr) =>
+            codexUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
+            codexUsageLimit(stderr, this.host.now?.()),
+        };
+      },
+    };
+  }
+
+  private startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    return launchHarnessDevopsBox(this.boxCli(), input, chat, {
+      paths: this.paths,
+      realHome: this.realHome(),
+      toolchainPaths: this.cfg.toolchainPaths ?? [],
+      extraAllowedDomains: this.cfg.extraAllowedDomains ?? [],
+      endpoints: this.host.store?.endpoints() ?? [],
+      launch: this.host.launch,
+      ...(this.host.upstream
+        ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
+        : {}),
+    });
   }
 
   private assertRole(roleKey: string, isDevops: boolean | undefined, permissions: AgentPermissions): void {
@@ -1644,10 +1861,13 @@ export class CodexAdapter implements RuntimeAdapter {
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops)
-      throw new Error(
-        `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, { harness: this.sandboxKind() === 'harness' })}`,
-      );
+    if (input.devopsGuard || input.kind === 'devops' || isDevopsRole(input.agent)) {
+      // GWP-509: DevOps on Codex runs only in the runner's safety box, in its harness sandbox (never Codex's own sandbox):
+      // the inner box, or the outer box with the guard shell; fails closed where the guard shell cannot cover Codex's shell
+      const refusal = harnessDevopsRefusal(CODEX_RUNTIME, input, this.devopsEnv());
+      if (refusal) throw new Error(`codex_role_refused: ${refusal}`);
+      return this.startBoxed(input, false);
+    }
     if (isCeoSession(input)) return this.startCeo(input, false);
     const perms = input.agent.permissions;
     const edit = perms.allowedTools.includes('edit');
@@ -1726,10 +1946,14 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'devops')
-      throw new Error(
-        `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, { harness: this.sandboxKind() === 'harness' })}`,
-      );
+    if (isDevopsRole(input.agent)) {
+      // GWP-509: a DevOps chat turn runs in the inner box (harness sandbox only); never anywhere else
+      if (input.devopsBox !== true || this.sandboxKind() !== 'harness')
+        throw new Error(
+          `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, this.devopsEnvironment())}`,
+        );
+      return this.startBoxed(input, true);
+    }
     if (input.agent.roleKey === 'ceo') return this.startCeo(input, true);
     if (input.intake)
       throw new Error(

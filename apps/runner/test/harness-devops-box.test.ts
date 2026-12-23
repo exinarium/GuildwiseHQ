@@ -1,0 +1,343 @@
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { CodexAdapter, codexShellCoverage } from '../src/adapters/codex.ts';
+import { GeminiAdapter, geminiBoxPolicy } from '../src/adapters/gemini.ts';
+import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
+import type { RuntimeAdapter } from '../src/adapters/types.ts';
+import { GUARDED_MARKER } from '../src/box/guard-shell.ts';
+import { harnessDevopsRefusal, harnessOuterLacks } from '../src/box/harness-devops-box.ts';
+import { CodexRuntimeConfigSchema, GeminiRuntimeConfigSchema } from '../src/config.ts';
+import type { GuardConfig } from '../src/devops/guard.ts';
+import { ProviderStore } from '../src/direct/store.ts';
+import { runnerPaths } from '../src/paths.ts';
+import { guardShellPaths, realShellPath } from '../src/sandbox/harness-sandbox.ts';
+import { ensureSandbox } from '../src/sandbox/sandbox.ts';
+import { RunnerKeys } from '../src/secrets/keys.ts';
+import { cleanupTmp, tmp } from './helpers.ts';
+import { sealWs } from './seal-helpers.ts';
+
+vi.mock('node:fs', async (importOriginal) =>
+  (await import('./userns-root.ts')).overflowOwnerAsRoot(await importOriginal<typeof import('node:fs')>()),
+);
+
+cleanupTmp();
+
+/**
+ * GWP-509: the DevOps engineer on the Gemini CLI and on Codex (in the runner's harness sandbox) runs in the same runner-built
+ * safety box as on opencode: the inner box, or the outer box with the guard shell over the box's bash; the model only through
+ * the route (the key is added outside, no login or key in the box). Codex in its own sandbox is refused.
+ */
+
+const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a3';
+const PERMS = {
+  allowedTools: ['read', 'edit', 'shell'],
+  deniedShellPatterns: [],
+  writableGlobs: null,
+  mayCommit: false,
+  browser: false,
+  riskTiers: ['small', 'large'],
+  readOrgRepos: false,
+  repoIds: null,
+};
+
+type Runtime = 'gemini' | 'codex';
+const KEY = { gemini: 'AIza-REAL-GOOGLE', codex: 'sk-oai-REAL' } as const;
+
+async function world(
+  runtime: Runtime,
+  o: {
+    probe?: string | null;
+    key?: boolean;
+    guardShell?: string | null;
+    /** Codex: the guard shell covers every command (the login-shell check); default: covered */
+    coverage?: string | null;
+    sandbox?: 'harness' | 'native';
+  } = {},
+) {
+  const t = tmp();
+  const paths = runnerPaths(join(t, 'data'));
+  const sb = await ensureSandbox(paths, A, 'Ops');
+  const cwd = join(t, 'request');
+  mkdirSync(cwd, { recursive: true });
+  const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
+  const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
+  const provider = runtime === 'gemini' ? 'google' : 'openai';
+  if (o.key !== false)
+    store.set({
+      provider,
+      keyId: keys.publicKey.keyId,
+      ciphertext: await sealWs(keys, provider, KEY[runtime]),
+      models: [],
+    });
+  const launches: HarnessLaunch[] = [];
+  const guardAtLaunch: Array<{ shell: string; cfg: GuardConfig }> = [];
+  const common = {
+    platform: 'linux' as const,
+    boxProbe: () => (o.probe === undefined ? null : o.probe),
+    boxedBin: () => ({ path: '/usr/bin/true', real: realpathSync('/usr/bin/true') }),
+    guardShellProbe: () => (o.guardShell === undefined ? null : o.guardShell),
+    launch: async (l: HarnessLaunch) => {
+      launches.push(l);
+      if (l.sandbox.guardShell)
+        guardAtLaunch.push({
+          shell: readFileSync(l.sandbox.guardShell.shim, 'utf8'),
+          cfg: JSON.parse(readFileSync(l.cmd.env.AOM_DEVOPS_GUARD as string, 'utf8')),
+        });
+      return {
+        command: { bin: '/usr/bin/true', args: [], env: {} },
+        proxy: { close: async () => {}, denied: () => [], asked: () => [] },
+        cleanup: async () => {},
+      };
+    },
+  };
+  const adapter =
+    runtime === 'gemini'
+      ? new GeminiAdapter(GeminiRuntimeConfigSchema.parse({ bin: '/usr/bin/true' }) as never, paths, store, {
+          ...common,
+          sandboxProbe: () => ({ ok: true, reason: 'test' }),
+        })
+      : new CodexAdapter(
+          CodexRuntimeConfigSchema.parse({ bin: '/usr/bin/true', sandbox: o.sandbox ?? 'harness' }) as never,
+          paths,
+          {
+            ...common,
+            store,
+            harnessProbe: () => ({ ok: true, reason: 'test' }),
+            shellCoverage: () => (o.coverage === undefined ? null : o.coverage),
+          },
+        );
+  const agent = {
+    agentId: A,
+    name: 'Ops',
+    roleKey: 'devops',
+    seniority: 'senior',
+    runtime,
+    model: runtime === 'gemini' ? 'gemini-2.5-pro' : 'gpt-5',
+    skills: [],
+    permissions: PERMS,
+    isDevops: true,
+  };
+  const start = async (over: Record<string, unknown> = {}) => {
+    const s = await adapter.start({
+      shiftId: 's1',
+      prompt: 'check the service',
+      instructionsMarkdown: '# DevOps\n',
+      cwd,
+      sandbox: sb,
+      env: { PATH: '/usr/bin', HOME: sb.home, AOM_SHIFT_TOKEN: 'tok' },
+      maxShiftMinutes: 5,
+      agent,
+      kind: 'devops',
+      devopsGuard: { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] },
+      ...over,
+    } as never);
+    for await (const _ of s.events()) {
+      /* drain */
+    }
+    return s;
+  };
+  const chat = async (over: Record<string, unknown> = {}) => {
+    const s = await adapter.startChat({
+      chatId: 'c1',
+      message: 'hello',
+      cwd,
+      sandbox: sb,
+      env: { PATH: '/usr/bin', HOME: sb.home },
+      agent,
+      ...over,
+    } as never);
+    for await (const _ of s.events()) {
+      /* drain */
+    }
+    return s;
+  };
+  return { t, paths, sb, cwd, adapter, launches, guardAtLaunch, start, chat };
+}
+
+const SHORT = { gemini: 'Gemini CLI', codex: 'Codex' } as const;
+
+describe.each(['gemini', 'codex'] as const)(
+  'GWP-509: DevOps on %s in the runner-built safety box',
+  (runtime) => {
+    it('starts a DevOps request in the inner box: no key, login or guard shell in the box; the model through the route', async () => {
+      const w = await world(runtime);
+      await w.start({ boxRequestId: 'req1', devopsBox: true });
+      const l = w.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.guardShell).toBeUndefined();
+      expect(l.cliHosts).toEqual([]);
+      // never the shims a DevOps box refuses
+      expect(l.hiddenFromShell ?? []).toEqual([]);
+      expect(l.replaceShell).toBeFalsy();
+      expect(l.aomOnlyShell).toBeFalsy();
+      expect(l.sandbox.writeScope).toBeUndefined();
+      // the key is added by the route, outside the box; never in the CLI's environment or argv
+      const route = l.routes?.[0];
+      expect(route?.prefix).toBe(runtime === 'gemini' ? '/gemini' : '/openai');
+      expect(JSON.stringify(route?.headers)).toContain(KEY[runtime]);
+      expect(JSON.stringify(l.cmd)).not.toContain(KEY[runtime]);
+      expect(l.cmd.env[GUARDED_MARKER]).toBeUndefined();
+      // the card worktrees are not mounted in the inner box
+      expect(JSON.stringify(l.sandbox)).not.toContain(join(w.paths.root, 'worktrees'));
+    });
+
+    it('starts approved work in the outer box with the guard shell over the box bash and a guard file', async () => {
+      const w = await world(runtime);
+      const s = await w.start({ boxRequestId: 'req1', devopsBox: false });
+      const l = w.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.guardShell?.real).toBe(realShellPath());
+      expect(l.cmd.env.AOM_DEVOPS_GUARD).toMatch(/\.guard\//);
+      expect(l.cmd.env.GIT_SSH_COMMAND).toBeDefined();
+      expect(w.guardAtLaunch).toHaveLength(1);
+      expect(w.guardAtLaunch[0]?.cfg.sessionRef).toBe('s1');
+      expect(w.guardAtLaunch[0]?.shell).toContain(w.guardAtLaunch[0] ? 'aom' : '');
+      expect((s as { guardConfig?: GuardConfig }).guardConfig?.sessionRef).toBe('s1');
+      expect(l.hiddenFromShell ?? []).toEqual([]);
+      expect(l.replaceShell).toBeFalsy();
+    });
+
+    it('a DevOps chat turn runs in the inner box; outside the box it is refused', async () => {
+      const w = await world(runtime);
+      await w.chat({ devopsBox: true });
+      expect(w.launches.at(-1)?.sandbox.guardShell).toBeUndefined();
+      await expect(w.chat({})).rejects.toThrow(
+        /role_refused: DevOps needs its approval ceiling, worktree protection, grant folders/,
+      );
+    });
+
+    it('box missing: the request is refused with the named reason and nothing is launched', async () => {
+      const w = await world(runtime, { probe: 'bubblewrap is not installed' });
+      expect(w.adapter.boxMissing()).toBe('bubblewrap is not installed');
+      await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(
+        /the safety box for DevOps cannot start on this computer: bubblewrap is not installed/,
+      );
+      expect(w.launches).toHaveLength(0);
+    });
+
+    it('no API key: boxMissing names it (a login never enters the box) and nothing is launched', async () => {
+      const w = await world(runtime, { key: false });
+      const p = w.adapter.boxMissing({ model: 'm' });
+      expect(p).toMatch(/key on this workstation for DevOps/);
+      expect(p).toMatch(/never holds/);
+      await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(
+        /cannot start on this computer/,
+      );
+      expect(w.launches).toHaveLength(0);
+    });
+
+    it('guard shell missing: approved outer work is refused naming the approval ceiling; the inner box still runs', async () => {
+      const w = await world(runtime, { guardShell: 'no bash here that the guard shell can cover' });
+      await expect(w.start({ boxRequestId: 'req1', devopsBox: false })).rejects.toThrow(
+        /role_refused: DevOps needs its approval ceiling, which cannot be held here: .*no bash here/,
+      );
+      expect(w.launches).toHaveLength(0);
+      await w.start({ boxRequestId: 'req1', devopsBox: true });
+      expect(w.launches).toHaveLength(1);
+    });
+
+    it('never unboxed: a DevOps shift with no box request, a scan and release prep are refused before any launch', async () => {
+      const w = await world(runtime);
+      await expect(w.start({})).rejects.toThrow(/would run outside the runner's safety box/);
+      await expect(
+        w.start({
+          boxRequestId: 'r',
+          devopsGuard: {
+            sessionRef: 's1',
+            protectedBranches: [],
+            approvedCommands: [],
+            frozenBranches: [],
+            readOnlyScan: true,
+          },
+        }),
+      ).rejects.toThrow(/read-only scan/);
+      await expect(w.start({ kind: 'release_prep', boxRequestId: 'r' })).rejects.toThrow(/release prep/);
+      expect(w.launches).toHaveLength(0);
+    });
+
+    it('Docker and the tool-folder write are refused in the outer box (not built yet), naming the runtime', async () => {
+      const w = await world(runtime);
+      expect(w.adapter.outerBoxLacks?.()).toEqual(harnessOuterLacks(SHORT[runtime]));
+      await expect(w.start({ boxRequestId: 'r', devopsBox: false, dockerGate: {} })).rejects.toThrow(
+        new RegExp(`${SHORT[runtime]}'s outer box has no Docker gatekeeper yet`),
+      );
+      expect(w.launches).toHaveLength(0);
+    });
+
+    it('non-DevOps roles are not sent to the box', async () => {
+      const w = await world(runtime);
+      expect(
+        harnessDevopsRefusal(runtime, { kind: 'devops', boxRequestId: 'r', devopsBox: true }),
+      ).toBeNull();
+      expect((w.adapter as RuntimeAdapter).devopsEnvironment?.() ?? {}).toEqual(
+        runtime === 'codex' ? { harness: true } : {},
+      );
+    });
+  },
+);
+
+describe('GWP-509: Codex in its own sandbox and its login shell', () => {
+  it('Codex in its own sandbox: refused before anything starts, naming the reason and the way out', async () => {
+    const w = await world('codex', { sandbox: 'native' });
+    expect((w.adapter as RuntimeAdapter).devopsEnvironment?.()).toEqual({ harness: false });
+    const missing = w.adapter.boxMissing() as string;
+    expect(missing).toMatch(/own sandbox/);
+    expect(missing).toContain('runtimes.codex.sandbox "harness"');
+    expect(missing).toContain('another runtime');
+    for (const over of [
+      { boxRequestId: 'r', devopsBox: true },
+      { boxRequestId: 'r', devopsBox: false },
+    ])
+      await expect(w.start(over)).rejects.toThrow(
+        /^codex_role_refused: DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: Codex runs in its own sandbox/,
+      );
+    await expect(w.chat({ devopsBox: true })).rejects.toThrow(/codex_role_refused: .*own sandbox/);
+    expect(w.launches).toHaveLength(0);
+  });
+
+  it('a login shell the guard shell does not cover refuses the outer box, naming it', () => {
+    const covered = guardShellPaths();
+    expect(codexShellCoverage('/usr/bin/zsh', covered, realShellPath(), true)).toMatch(
+      /login shell \(\/usr\/bin\/zsh\), which the runner's guard shell does not cover: make bash/,
+    );
+    expect(codexShellCoverage('', covered, realShellPath(), true)).toMatch(/none set/);
+    expect(codexShellCoverage(covered[0] as string, covered, realShellPath(), true)).toBeNull();
+    // until a real Codex has been checked to send every command through it, the outer box stays refused (fail closed)
+    expect(codexShellCoverage(covered[0] as string, covered, realShellPath())).toMatch(
+      /not yet been checked/,
+    );
+  });
+
+  it('by default Codex outer work is refused through guardShellMissing; the inner box runs', async () => {
+    const w = await world('codex', { coverage: codexShellCoverage(guardShellPaths()[0] as string) });
+    await expect(w.start({ boxRequestId: 'r', devopsBox: false })).rejects.toThrow(
+      /^codex_role_refused: DevOps needs its approval ceiling, which cannot be held here: .*not yet been checked/,
+    );
+    await w.start({ boxRequestId: 'r', devopsBox: true });
+    expect(w.launches).toHaveLength(1);
+  });
+
+  it('Codex in the box gets a fresh CODEX_HOME with the instructions and the rules, never auth.json', async () => {
+    const w = await world('codex');
+    await w.start({ boxRequestId: 'req1', devopsBox: true });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    const home = l.cmd.env.CODEX_HOME as string;
+    expect(home).toMatch(/codex$/);
+    expect(l.cmd.args.join(' ')).toContain('forced_login_method="api"');
+    expect(l.cmd.args.join(' ')).toContain('sandbox_mode="danger-full-access"');
+  });
+});
+
+describe('GWP-509: the Gemini CLI policy in the box', () => {
+  it('opens the shell and edits, keeps the denied prefixes, refuses the web, questions and MCP', () => {
+    const p = geminiBoxPolicy(
+      { allowedTools: ['shell'], deniedShellPatterns: ['git push'] } as never,
+      'devops',
+    );
+    expect(p).toContain('commandPrefix = ["git push"');
+    expect(p).toContain('toolName = ["run_shell_command", "write_file", "replace"]');
+    expect(p).toMatch(/google_web_search[\s\S]*decision = "deny"/);
+    expect(p).toContain('ask_user');
+    expect(p).toContain('toolName = "mcp_*"');
+    expect(p).not.toMatch(/decision = "ask_user"/);
+  });
+});

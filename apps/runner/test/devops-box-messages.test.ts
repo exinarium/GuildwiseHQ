@@ -1,4 +1,6 @@
+import { devopsRuntimeProblem, devopsWorkProblem } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { codexShellCoverage } from '../src/adapters/codex.ts';
 import { devopsBoxPrivateEndpoints, devopsBoxRefuseHost } from '../src/adapters/harness-session.ts';
 import {
   boxRefusal,
@@ -28,6 +30,37 @@ describe('GWP-519: the way out of the box messages', () => {
     expect(outsideWay(PROBLEM)).toBe(
       `This request cannot leave the inner box: ${PROBLEM}. Report what could not be done in \`aom devops-done\`.`,
     );
+  });
+
+  it('GWP-509: on Codex they name its guard shell reasons (not yet checked; a login shell the guard shell does not cover)', () => {
+    const notChecked = codexShellCoverage('/bin/bash', ['/bin/bash'], '/bin/bash') as string;
+    const zsh = codexShellCoverage('/usr/bin/zsh', ['/bin/bash'], '/bin/bash', true) as string;
+    expect(notChecked).toContain('not yet been checked');
+    expect(zsh).toContain('/usr/bin/zsh');
+    expect(zsh).toContain('make bash the runner user');
+    expect(codexShellCoverage('/bin/bash', ['/bin/bash'], '/bin/bash', true)).toBeNull();
+    for (const why of [notChecked, zsh]) {
+      const problem = devopsWorkProblem('codex', 'gpt-5', 'outer', {
+        harness: true,
+        guardShellMissing: why,
+      }) as string;
+      expect(problem).toContain('approval ceiling');
+      expect(problem).toContain(why);
+      for (const text of [outsideWay(problem), boxRefusal('git.push', problem), devopsBoxNote(problem)]) {
+        expect(text).toContain(why);
+        expect(text).toContain('aom devops-done');
+        expect(text).not.toContain('aom devops-outside --needs');
+      }
+    }
+  });
+
+  it('GWP-509: Codex in its own sandbox names the reason and the way out', () => {
+    const problem = devopsRuntimeProblem('codex', { harness: false }) as string;
+    expect(problem).toContain('runs in its own sandbox');
+    expect(problem).toContain('runtimes.codex.sandbox "harness"');
+    expect(problem).toContain('pick another runtime');
+    expect(devopsRuntimeProblem('codex', { harness: true })).toBeNull();
+    expect(devopsRuntimeProblem('gemini')).toBeNull();
   });
 
   it('without one, each offers the ask and says the yes continues in the outer safety box', () => {

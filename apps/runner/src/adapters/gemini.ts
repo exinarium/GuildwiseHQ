@@ -10,16 +10,26 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, hostname, userInfo } from 'node:os';
+import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
   type AgentPermissions,
   devopsUnboxedProblem,
   GEMINI_RUNTIME,
+  isDevopsRole,
   isPathLimitedEdit,
+  RUNTIME_GUARANTEES,
+  type RuntimeEnvironment,
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { devopsBoxProbe, devopsGuardShellProbe } from '../box/devops-launch.ts';
+import {
+  type HarnessBoxCli,
+  harnessDevopsRefusal,
+  harnessOuterLacks,
+  launchHarnessDevopsBox,
+} from '../box/harness-devops-box.ts';
 import { launchMacScopedBox, macHiddenReads } from '../box/macos-launch.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
@@ -31,10 +41,12 @@ import {
   pathLimitedEnforcement,
   withWriteScope,
 } from '../sandbox/path-limited.ts';
-import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
+import { toolchainsRoot } from '../toolchain/user-install.ts';
+import { lookupBin } from './bin-lookup.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
 import {
   AOM_SESSIONS_DIR,
@@ -49,6 +61,7 @@ import { GeminiStreamParser, geminiUsageLimit, isGeminiAuthFailureText } from '.
 import { harnessBoxFor, probeHarnessBox } from './harness-box.ts';
 import { harnessCeoProfile, isCeoSession } from './harness-ceo.ts';
 import {
+  BRIDGE_PORT,
   type HarnessLaunch,
   harnessTestServices,
   installDirsOf,
@@ -122,6 +135,7 @@ export function geminiMainFolder(
   return env.GEMINI_CLI_HOME ? join(env.GEMINI_CLI_HOME, '.gemini') : join(home, '.gemini');
 }
 const dotGemini = (ghome: string): string => join(ghome, '.gemini');
+const GEMINI_SHORT = RUNTIME_GUARANTEES[GEMINI_RUNTIME]?.short ?? 'Gemini CLI';
 
 /** The CLI's install folders (the bundle and its package), read-only inside the sandbox. */
 export function geminiInstallDirs(bin: string): string[] {
@@ -270,6 +284,45 @@ export function geminiPolicy(i: GeminiPolicyInput): string {
     'decision = "deny"',
     'priority = 990',
     `denyMessage = ${q('the sign-in files are not available to an agent')}`,
+  ]);
+  rule(['toolName = "mcp_*"', 'decision = "deny"', 'priority = 800']);
+  return out.join('\n');
+}
+
+/**
+ * GWP-509: the Gemini CLI's policy inside the DevOps box. The box is the boundary (its mounts, the fd grants, the egress, the
+ * guard shell in the outer box), so the CLI's own layer is opened as opencode's is: the shell (the role's denied prefixes stay)
+ * and the write tools. Never the web, a search, a question, memory or an MCP tool. No ask rule: an ask is a refusal headless.
+ */
+export function geminiBoxPolicy(
+  perms: Pick<AgentPermissions, 'allowedTools' | 'deniedShellPatterns'>,
+  roleKey: string,
+): string {
+  const out: string[] = [];
+  const rule = (lines: string[]): void => {
+    out.push(`[[rule]]\n${lines.join('\n')}\n`);
+  };
+  const prefixes = deniedShellPrefixes(perms, roleKey);
+  if (prefixes.length)
+    rule([
+      'toolName = "run_shell_command"',
+      `commandPrefix = [${prefixes.map(q).join(', ')}]`,
+      'decision = "deny"',
+      'priority = 900',
+      `denyMessage = ${q('not allowed for this agent')}`,
+    ]);
+  rule(['toolName = ["run_shell_command", "write_file", "replace"]', 'decision = "allow"', 'priority = 100']);
+  rule([
+    `toolName = [${['google_web_search', 'web_fetch'].map(q).join(', ')}]`,
+    'decision = "deny"',
+    'priority = 800',
+    `denyMessage = ${q('the DevOps safety box has no web tool')}`,
+  ]);
+  rule([
+    `toolName = [${['save_memory', 'ask_user', 'enter_plan_mode', 'exit_plan_mode'].map(q).join(', ')}]`,
+    'decision = "deny"',
+    'priority = 800',
+    `denyMessage = ${q('not available to an agent')}`,
   ]);
   rule(['toolName = "mcp_*"', 'decision = "deny"', 'priority = 800']);
   return out.join('\n');
@@ -627,6 +680,14 @@ export interface GeminiHost {
   macLaunch?: typeof launchMacScopedBox;
   /** The named Google-login accounts of this workstation (S-A); absent: only the main login exists. */
   accounts?: LoginAccountRegistry;
+  /** Test hook: the DevOps safety box's probe (null: the box can start here). */
+  boxProbe?: () => string | null;
+  /** Test hook: why the DevOps guard shell cannot run here (null: it can). */
+  guardShellProbe?: () => string | null;
+  /** Test hook: the checked binary of a boxed start. */
+  boxedBin?: () => { path: string; real: string };
+  /** Test hook: the runner's PATH for the box's probe and the binary lookup. */
+  pathVar?: string;
 }
 
 export class GeminiAdapter implements RuntimeAdapter {
@@ -848,6 +909,152 @@ export class GeminiAdapter implements RuntimeAdapter {
    * `GEMINI.aom-<key>.md`; nothing shared is written, so an overlapping session of the same agent never sees them.
    */
   async writeInstructions(_sandbox: Pick<SandboxInfo, 'configDir'>, _markdown: string): Promise<void> {}
+
+  // -------------------------------------------------------------------------------------- DevOps safety box
+
+  /** GWP-509: the Google key a DevOps box's route carries (a login never enters the box), whatever `authMode` says. */
+  private devopsKey(
+    orgId?: string,
+    account?: string,
+  ): { apiKey: string; source: 'org' | 'workstation' } | null {
+    const named = account && account !== 'main' && !this.host.accounts?.get(account) ? account : undefined;
+    const k = this.store?.get('google', orgId, named);
+    return k?.apiKey ? { apiKey: k.apiKey, source: k.source ?? 'workstation' } : null;
+  }
+
+  /**
+   * GWP-509: why the DevOps safety box cannot start here for this agent (Linux, bubblewrap, the harness sandbox, the box itself,
+   * then a Google key the box's route can carry), or null. The runner parks a DevOps request whose box cannot start; it is
+   * never run outside the box.
+   */
+  boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
+    if ((this.host.platform ?? process.platform) !== 'linux') return 'the Gemini CLI runs only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    if (probe) return probe;
+    if (!agent) return null;
+    if (!this.devopsKey(agent.orgId, agent.account))
+      return 'the Gemini CLI has no Google Gemini key on this workstation for DevOps: add one under Workstations > Model providers (the safety box never holds a Google login or a key)';
+    return null;
+  }
+
+  /** GWP-509: why the DevOps guard shell cannot be put in front of the outer box's bash on this computer, or null. */
+  guardShellMissing(): string | null {
+    return (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
+  }
+
+  /** GWP-509: the Gemini CLI's outer box has no Docker gatekeeper and no tool-folder write yet. */
+  outerBoxLacks(): { docker?: string; toolWrite?: string } {
+    return harnessOuterLacks(GEMINI_SHORT);
+  }
+
+  private guardShellEnv(): RuntimeEnvironment {
+    const missing = this.guardShellMissing();
+    return missing ? { guardShellMissing: missing } : {};
+  }
+
+  /** The gemini binary of a boxed start, looked up on the runner's own PATH and checked (as opencode's). */
+  private boxedBin(): { path: string; real: string } {
+    if (this.host.boxedBin) return this.host.boxedBin();
+    const r = lookupBin(this.cfg.bin, this.host.pathVar ?? process.env.PATH ?? '', {
+      forbiddenRoots: [
+        ...(this.paths ? [this.paths.root] : []),
+        toolchainsRoot(),
+        agentTmpRoot(),
+        tmpdir(),
+        '/tmp',
+        '/var/tmp',
+        '/dev/shm',
+      ],
+      uid: typeof process.geteuid === 'function' ? process.geteuid() : null,
+    });
+    if (!r.ok) throw new Error(`could not start the Gemini CLI: ${r.reason}`);
+    return { path: r.path, real: r.real };
+  }
+
+  /** GWP-509: the Gemini CLI as the DevOps box launches it: a key through the route, never a login, skills or the owner's files. */
+  private boxCli(): HarnessBoxCli {
+    const route = (input: ShiftStartInput | ChatStartInput) => {
+      const key = this.devopsKey(input.orgId, input.account);
+      if (!key)
+        throw new Error('the safety box for DevOps cannot start on this computer: no Google Gemini key');
+      return key;
+    };
+    return {
+      runtime: GEMINI_RUNTIME,
+      short: GEMINI_SHORT,
+      bin: () => this.boxedBin(),
+      installDirs: (real) => geminiInstallDirs(real),
+      boxMissing: (agent) => this.boxMissing(agent),
+      guardShellEnv: () => this.guardShellEnv(),
+      command: (o) => {
+        const dir = dotGemini(o.boxHome);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileAtomic(
+          join(dir, 'settings.json'),
+          `${JSON.stringify(geminiSettings({ auth: 'gemini-api-key' }), null, 2)}\n`,
+        );
+        const instructionsFile = join(dir, 'GEMINI.md');
+        writeFileAtomic(instructionsFile, o.instructions);
+        const policyFile = join(o.configDir, 'aom-policy.toml');
+        writeFileAtomic(policyFile, geminiBoxPolicy(o.input.agent.permissions, o.input.agent.roleKey));
+        const cmd = buildGeminiCommand(
+          {
+            prompt: o.chat ? (o.input as ChatStartInput).message : (o.input as ShiftStartInput).prompt,
+            model: o.input.agent.model,
+            ...(o.input.resumeSessionId ? { resumeSessionId: o.input.resumeSessionId } : {}),
+            includeDirs: [...new Set([...o.grantDirs, ...(o.input.readDirs ?? [])])],
+            policyFile,
+            sessionEnv: { ...this.sessionEnv(o.input), HOME: o.boxHome, TMPDIR: o.tmp },
+            ghome: o.boxHome,
+            auth: 'key',
+            bridgePort: BRIDGE_PORT,
+          },
+          this.cfg,
+          this.parentEnv(),
+        );
+        return { args: cmd.args, env: cmd.env, stdin: cmd.stdin, files: [instructionsFile] };
+      },
+      routes: (input) => [
+        {
+          prefix: '/gemini',
+          upstream: this.host.upstream?.url ?? 'https://generativelanguage.googleapis.com',
+          headers: { 'x-goog-api-key': route(input).apiKey },
+          ...(this.host.upstream ? { allowPrivateUpstream: true, orgSourced: false } : {}),
+        },
+      ],
+      session: (input, chat) => {
+        const parser = new GeminiStreamParser({
+          model: input.agent.model,
+          chat,
+          key: { source: route(input).source, provider: 'google' },
+        });
+        return {
+          parseLine: (l) => parser.parseLine(l),
+          usage: () => parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          exitError: () => (parser.resultError ? `gemini: ${parser.resultError}` : undefined),
+          authFailure: () => parser.authFailure,
+          usageLimit: (stderr) =>
+            geminiUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
+            geminiUsageLimit(stderr, this.host.now?.()),
+        };
+      },
+    };
+  }
+
+  private startBoxed(input: ShiftStartInput | ChatStartInput, chat: boolean): Promise<RuntimeSession> {
+    return launchHarnessDevopsBox(this.boxCli(), input, chat, {
+      paths: this.paths,
+      realHome: this.realHome(),
+      toolchainPaths: this.cfg.toolchainPaths,
+      extraAllowedDomains: this.cfg.extraAllowedDomains,
+      endpoints: this.store?.endpoints() ?? [],
+      launch: this.host.launch,
+      ...(this.host.upstream
+        ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
+        : {}),
+    });
+  }
 
   // -------------------------------------------------------------------------------------------- session
 
@@ -1280,8 +1487,13 @@ export class GeminiAdapter implements RuntimeAdapter {
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops)
-      throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(GEMINI_RUNTIME)}`);
+    if (input.devopsGuard || input.kind === 'devops' || isDevopsRole(input.agent)) {
+      // GWP-509: DevOps on the Gemini CLI runs only in the runner's safety box (the inner box, or the outer box with the guard
+      // shell), never in the plain harness sandbox; fails closed where the guard shell cannot run here
+      const refusal = harnessDevopsRefusal(GEMINI_RUNTIME, input, this.guardShellEnv());
+      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
+      return this.startBoxed(input, false);
+    }
     if (isCeoSession(input)) {
       // GWP-444: the CEO's restricted profile (aom-only shell, its scratch only, no web, no extra host)
       const ceo = harnessCeoProfile({ ...input, chat: false });
@@ -1319,8 +1531,12 @@ export class GeminiAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'devops')
-      throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(GEMINI_RUNTIME)}`);
+    if (isDevopsRole(input.agent)) {
+      // GWP-509: a DevOps chat turn runs in the inner box; never in the plain harness sandbox
+      if (input.devopsBox !== true)
+        throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(GEMINI_RUNTIME)}`);
+      return this.startBoxed(input, true);
+    }
     if (input.agent.roleKey === 'ceo') {
       const ceo = harnessCeoProfile({ ...input, chat: true });
       return this.run(input, {
