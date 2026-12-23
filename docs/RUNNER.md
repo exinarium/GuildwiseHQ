@@ -1333,6 +1333,23 @@ A full suite or regression card does not make a tester run the end-to-end suite.
 - When the job is final, a tester shift starts. It gets the results in `$AOM_SUITE_RESULTS`, does not rerun the suite, and files the bug cards. `aom test pass` is refused unless the job passed; `aom test fail` is refused while a failed test is named in neither a `Test: <file> > <title>` line nor a `Not filed: <file> > <title>: <reason>` line.
 - A project with no end-to-end suite, or without a runner that has `suite-job:1`, keeps the old flow (a tester runs the suite itself); a card note says when the runner is too old.
 
+## Disk space
+
+The runner reads the free space of the drive that holds its data folder (card folders, agent folders, caches) every
+minute and before each new shift.
+
+- **Warning limit** (default 15 GB): below it the workstation's owner gets one Desk notice per low-disk episode, with the
+  free space and what uses the most (card folders, agent folders, caches, Docker). It closes by itself once 2 GB more
+  than the limit is free (17 GB by default).
+- **Stop limit** (default 5 GB): below it the runner starts no new shift. Running shifts, resumed shifts, DevOps shifts
+  and chat/CEO turns go on; waiting cards stay queued. The Workstations page says why. Shifts start again by themselves
+  once 1 GB more than the limit is free (6 GB by default).
+- Change both limits per computer on the Workstations page (owner only), or in `config.json` with `diskWarnGb` and
+  `diskStopGb`; the owner's setting wins. The stop limit must be at least 1 GB and lower than the warning limit.
+- A failed reading never holds a shift: the last reading counts for 5 minutes, after that shifts start.
+- The runner deletes nothing itself. The older hard floor stays: no shift starts with less than 1 GB in the data folder
+  or 512 MB in the OS temp folder.
+
 ## Troubleshooting
 
 ```sh

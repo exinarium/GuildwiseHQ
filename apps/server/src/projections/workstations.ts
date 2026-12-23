@@ -44,6 +44,14 @@ export const workstationProjectors: Record<string, Projector> = {
       p.limit === 'unlimited',
     ]);
   },
+  WorkstationDiskLimitsSet: async (tx, e) => {
+    const p = (e.event as EventOf<'WorkstationDiskLimitsSet'>).payload;
+    await exec(tx, 'UPDATE workstations SET disk_warn_gb=$2, disk_stop_gb=$3 WHERE id=$1', [
+      p.workstationId,
+      p.warnGb,
+      p.stopGb,
+    ]);
+  },
   WorkstationModelOverrideSet: async (tx, e) => {
     const p = (e.event as EventOf<'WorkstationModelOverrideSet'>).payload;
     await exec(tx, 'UPDATE workstations SET model_override=$2 WHERE id=$1', [

@@ -59,9 +59,13 @@ import {
   DevopsApprovalDataSchema,
   type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
+  DISK_GUARD_CAPABILITY,
+  DISK_GUARD_FEATURE,
+  type DiskLimitsWire,
   defaultHost,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
+  GIB,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
   INVOLVEMENT_CHOICE_FEATURE,
@@ -376,6 +380,14 @@ import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
+import {
+  DEFAULT_DISK_STOP_BYTES,
+  DEFAULT_DISK_WARN_BYTES,
+  DISK_READ_INTERVAL_MS,
+  measureDiskUsage,
+  validateDiskLimits,
+} from './health/disk.ts';
+import { DiskGuard, type ResolvedDiskLimits } from './health/disk-guard.ts';
 import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
@@ -1483,6 +1495,8 @@ export class Runner {
       ...(opts.runTiming ? { timing: opts.runTiming } : {}),
     });
     this.supervisor = new ShiftSupervisor({
+      diskHold: () => this.diskGuard.startHold(),
+      diskHoldReason: () => (this.serverFeatures.has(DISK_GUARD_FEATURE) ? 'busy' : 'worktree_failed'),
       hostedCi: async (i) =>
         collectHostedForShift(this.forgeEnv, {
           remoteUrl: (await this.findRepo(i.remoteUrlNormalized))?.remoteUrl,
@@ -1940,6 +1954,9 @@ export class Runner {
       opts.onRunnerPin?.(w.runnerPin?.version ?? null);
       this.approvals.publish(true);
       this.applyShiftLimit(w.limits.shiftLimit, w.limits.maxConcurrentShifts, w.limits.source);
+      // an older server sends no disk limits: the runner's config or the defaults apply
+      this.diskLimitsSetting = w.diskLimits ?? null;
+      this.diskGuard.limitsChanged();
       this.writeStatus(true);
       // the first connection of this process starts the readiness log; a reconnect keeps what was recorded
       if (!this.readiness.snapshot().connectedAt) this.readiness.connected();
@@ -2345,6 +2362,60 @@ export class Runner {
   private smokeStarted = false;
   /** What the server announced in its last `welcome` (`features`). */
   private serverFeatures = new Set<string>();
+  /** The owner's disk limits from `welcome` / `disk.limits` (null: none; config or defaults apply). */
+  private diskLimitsSetting: DiskLimitsWire | null = null;
+  private diskGuardInstance: DiskGuard | undefined;
+  /** Created on first use (the paths and the client exist by then). */
+  private get diskGuard(): DiskGuard {
+    this.diskGuardInstance ??= this.makeDiskGuard();
+    return this.diskGuardInstance;
+  }
+  private makeDiskGuard(): DiskGuard {
+    return new DiskGuard({
+      root: this.paths.root,
+      limits: () => this.diskLimits(),
+      log: this.log,
+      measure: () =>
+        measureDiskUsage(this.paths.root, {
+          docker: localRunDockerOff(this.authority.policy()).length === 0 ? defaultDockerCli() : null,
+          toolRoot: this.opts.toolchainsRoot ?? toolchainsRoot(),
+        }),
+      onStatus: (s) => {
+        if (this.client.isReady && this.serverFeatures.has(DISK_GUARD_FEATURE))
+          this.client.send('disk.status', s);
+      },
+    });
+  }
+  private diskLimitsInvalidLogged = false;
+
+  /**
+   * The disk limits in force: the owner's workstation setting, else `config.json` (`diskWarnGb` / `diskStopGb`, read
+   * fresh so an edit applies without a restart), else the defaults; each limit on its own. An invalid pair (stop at or
+   * above warn) falls back to the defaults for both, logged once.
+   */
+  diskLimits(): ResolvedDiskLimits {
+    const c = this.freshConfig();
+    const set = this.diskLimitsSetting;
+    const cfgWarn = c.diskWarnGb !== undefined ? c.diskWarnGb * GIB : null;
+    const cfgStop = c.diskStopGb !== undefined ? c.diskStopGb * GIB : null;
+    const warnBytes = set?.warnBytes ?? cfgWarn ?? DEFAULT_DISK_WARN_BYTES;
+    const stopBytes = set?.stopBytes ?? cfgStop ?? DEFAULT_DISK_STOP_BYTES;
+    const source =
+      set && (set.warnBytes !== null || set.stopBytes !== null)
+        ? 'workstation_setting'
+        : cfgWarn !== null || cfgStop !== null
+          ? 'runner_config'
+          : 'default';
+    const problem = validateDiskLimits(warnBytes, stopBytes);
+    if (problem) {
+      if (!this.diskLimitsInvalidLogged)
+        this.log.warn(`disk limits not usable (${problem}); using the defaults`);
+      this.diskLimitsInvalidLogged = true;
+      return { warnBytes: DEFAULT_DISK_WARN_BYTES, stopBytes: DEFAULT_DISK_STOP_BYTES, source: 'default' };
+    }
+    this.diskLimitsInvalidLogged = false;
+    return { warnBytes, stopBytes, source };
+  }
   private readonly capabilities: CapabilityRegistry;
   private readonly packs: PackManager;
 
@@ -2599,6 +2670,11 @@ export class Runner {
     // CI services a crash left behind go before the first ci.run can arrive; every run waits for this sweep
     void this.ciExec.prepare();
     this.codeWorkStarted.ci = true;
+    // low disk: read the free space every minute (warning once, hold new shifts below the stop limit)
+    void this.diskGuard.tick();
+    const dg = setInterval(() => void this.diskGuard.tick(), DISK_READ_INTERVAL_MS);
+    dg.unref();
+    this.timers.push(dg);
     const t = setInterval(() => void this.rescan(), this.opts.rescanMs ?? 600_000);
     t.unref();
     this.timers.push(t);
@@ -3429,6 +3505,7 @@ export class Runner {
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
+        DISK_GUARD_CAPABILITY,
         HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
@@ -6665,6 +6742,20 @@ export class Runner {
         const p = CommandPayloadSchemas['shifts.limit'].parse(payload);
         this.applyShiftLimit(p.shiftLimit, p.maxConcurrentShifts, p.source);
         done(true, { maxConcurrentShifts: this.limit.max, source: this.limit.source });
+      } else if (command === 'disk.limits') {
+        // The owner changed the disk limits on Settings > Computers: the next reading and start use them, no restart.
+        const p = CommandPayloadSchemas['disk.limits'].parse(payload);
+        const problem = validateDiskLimits(
+          p.warnBytes ?? DEFAULT_DISK_WARN_BYTES,
+          p.stopBytes ?? DEFAULT_DISK_STOP_BYTES,
+        );
+        if (problem) done(false, { error: problem });
+        else {
+          this.diskLimitsSetting = p;
+          this.diskGuard.limitsChanged();
+          const l = this.diskLimits();
+          done(true, { warnBytes: l.warnBytes, stopBytes: l.stopBytes, source: l.source });
+        }
       } else if (command === 'worktrees.sweep') {
         // The hygiene job's sweep: the result is an answer (ok:true) even when nothing could be swept.
         CommandPayloadSchemas['worktrees.sweep'].parse(payload);

@@ -112,6 +112,8 @@ export const DESK_SUBKIND = {
   workstationLocalStep: 'workstation_local_step',
   /** A24: something a workstation holds until its owner approves it there (or with a passkey). One item per hold. */
   workstationHold: 'workstation_hold',
+  /** A workstation's disk is low (under its warning limit): one notice per low-disk episode, closed once there is room. */
+  workstationLowDisk: 'workstation_low_disk',
   /** easy-runner-setup: the approvals page on the workstation could not start (another program uses its port). */
   workstationWindowError: 'workstation_window_error',
   /** The runner's role smoke test failed for a role on a workstation: that role gets no work there (an alert). */

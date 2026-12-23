@@ -178,6 +178,7 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   [DESK_SUBKIND.regressionTargetMismatch]: 'notice',
   [DESK_SUBKIND.conflictAttempt]: 'notice',
   [DESK_SUBKIND.workstationWindowError]: 'notice',
+  [DESK_SUBKIND.workstationLowDisk]: 'notice',
   [DESK_SUBKIND.roleSmokeFailed]: 'notice',
   [DESK_SUBKIND.claudeUsageLimit]: 'notice',
   [DESK_SUBKIND.noArchitect]: 'notice',

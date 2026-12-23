@@ -1,5 +1,6 @@
 import {
   type BrokenRepoReport,
+  type DiskStatusPayload,
   type HeldItem,
   type HelloLocal,
   type LocalStep,
@@ -44,6 +45,8 @@ export interface RunnerConn {
   enforcedMaxShifts?: number;
   enforcedSource?: ShiftLimitSource;
   enforcedAt?: Date;
+  /** The last `disk.status` (`disk-guard:1`; in memory only). Absent: an older runner or no report yet (unknown, not low). */
+  disk?: DiskStatusPayload & { receivedAt: Date };
   /** The runner announced `shift-limit:2` in `hello` (it reports the limit it enforces). */
   reportsShiftLimit?: boolean;
   /** The runner announced `devops-state:1` in `hello`: it pushes `devops.state`, so a park resumes without a probe. */

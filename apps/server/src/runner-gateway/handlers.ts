@@ -4,6 +4,7 @@ import {
   DELEGATE_GRANTS_FEATURE,
   DEVOPS_PARK_FEATURE,
   DEVOPS_STATE_CAPABILITY,
+  DISK_GUARD_FEATURE,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
   INVOLVEMENT_CHOICE_FEATURE,
@@ -161,6 +162,7 @@ import {
   syncClaudeAuthNotice,
   syncClaudeUsageNotice,
   syncLocalStepNotices,
+  syncLowDiskNotice,
   syncMcpSignInNotices,
   syncWindowErrorNotice,
 } from '../commands/workstation-notices.ts';
@@ -218,6 +220,7 @@ import {
   failCommandFinal,
   requeueSentCommands,
 } from './commands-queue.ts';
+import { diskLimitsWire } from './disk-limits.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
 import { syncLocalHolds } from './local-holds.ts';
@@ -612,6 +615,17 @@ export class RunnerHandlers {
       case 'token.rotate':
         this.send(conn, 'token.rotated', { token: await issueRotatedToken(this.ctx, conn.workstationId) });
         return;
+      case 'disk.status': {
+        const wasHeld = conn.disk?.hold === true;
+        const { type: _type, ...status } = msg;
+        conn.disk = { ...status, receivedAt: this.ctx.clock.now() };
+        // Room again: cards waiting for this workstation start now rather than at the next dispatch pass.
+        if (wasHeld && !status.hold) this.ctx.services.dispatcher.trigger();
+        await syncLowDiskNotice(this.ctx, { id: conn.workstationId, userId: conn.userId }, status).catch(
+          (err) => this.ctx.log.warn({ err }, 'low disk notice failed'),
+        );
+        return;
+      }
       case 'vault.status':
         await markVaultStatus(this.ctx, conn.workstationId, msg);
         // A project vault that pulled may carry a changed recipe: have it read again (only projects that have one).
@@ -1333,11 +1347,12 @@ export class RunnerHandlers {
     conn.helloAt = now;
     // The owner's choice on the Workstations page wins over what the runner reports from its config (backlog #76).
     conn.reportedMaxShifts = msg.maxConcurrentShifts;
-    const setting = shiftLimitSettingOf(
-      (await one(ctx.pool, 'SELECT shift_limit, shift_limit_unlimited FROM workstations WHERE id=$1', [
-        conn.workstationId,
-      ])) ?? {},
+    const limitRow = await one(
+      ctx.pool,
+      'SELECT shift_limit, shift_limit_unlimited, disk_warn_gb, disk_stop_gb FROM workstations WHERE id=$1',
+      [conn.workstationId],
     );
+    const setting = shiftLimitSettingOf(limitRow ?? {});
     conn.maxShifts = effectiveShiftLimit(ctx, setting, msg.maxConcurrentShifts);
     conn.limitSource = shiftLimitSourceFor(ctx, setting);
     conn.limitChangedAt = now;
@@ -1497,7 +1512,10 @@ export class RunnerHandlers {
         RELAY_FORGE_HINT_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
         TOOL_POLICY_FEATURE,
+        DISK_GUARD_FEATURE,
       ],
+      // The owner's low-disk limits (null: not chosen; the runner's config or the default applies).
+      diskLimits: diskLimitsWire(limitRow ?? {}),
       // R21, R27: the runner then refuses to start as a root-equivalent user, whatever its local policy says.
       ...((await securitySetting(ctx, 'requireSignedRunners')) ? { requireSignedRunners: true } : {}),
       // easy-runner-setup: names for `guildwise-runner setup` (refreshed on every connect; never a grant)

@@ -218,6 +218,7 @@ import {
   VaultWriteFileCommandSchema,
 } from '../vaults/index.ts';
 import { type AgentRuntimeSpec, AgentRuntimeSpecSchema } from './agent-runtime.ts';
+import { DiskLimitsWireSchema, DiskStatusPayloadSchema } from './disk.ts';
 import { LedgerMatchSchema, RpcMethodSchema, ShiftReportSchema } from './ipc.ts';
 import {
   ApprovalDenyPayloadSchema,
@@ -1685,6 +1686,8 @@ export const RunnerCommandNameSchema = z.enum([
   'app.sync',
   'app.access_check',
   'shifts.limit',
+  /** The owner changed the disk limits (`disk-guard:1`): apply them at once. */
+  'disk.limits',
   'runner.pin',
   'runner.update.check',
   /** Run the preflight checks now and send a `preflight.report` ("Check again" on Settings). */
@@ -1865,6 +1868,8 @@ export const CommandPayloadSchemas = {
     /** Additive: where `maxConcurrentShifts` comes from (`ShiftLimitSource`, a string on the wire). */
     source: WireShiftLimitSourceSchema.optional(),
   }),
+  /** The owner's disk limits in bytes (null: not chosen); see `DiskLimitsWireSchema`. */
+  'disk.limits': DiskLimitsWireSchema,
   /**
    * Safe mode (platform team): run exactly this runner version (an older one too: a rollback), or null to follow the
    * latest release again. The same value rides on `welcome.runnerPin`; a runner without the `runner-pin:1` capability
@@ -2766,6 +2771,8 @@ export const DevopsStateSchema = msg('devops.state', {
 });
 /** A6: the twelve safety settings and the preset of this computer, sent on welcome and when they change. Not acked. */
 export const SafetyStateMsgSchema = msg('safety.state', SafetyStatePayloadSchema.shape);
+/** Free space on the runner's drive and whether it holds new shifts (`disk-guard:1`; only to a server with the feature). */
+export const DiskStatusSchema = msg('disk.status', DiskStatusPayloadSchema.shape);
 /** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 export const ReleaseArtefactPreparedSchema = msg(
   'release.artefact.prepared',
@@ -2796,6 +2803,8 @@ export const WelcomeSchema = msg('welcome', {
     .optional(),
   /** Additive: what this server understands beyond the base protocol (`CHAT_ACTIVITY_FEATURE`). */
   features: z.array(z.string()).optional(),
+  /** Additive (`disk-guard:1`): the owner's disk limits for this workstation (absent: an older server). */
+  diskLimits: DiskLimitsWireSchema.optional(),
   /**
    * 1.10.0 (R21, R27): "Only signed runners" is on here. The runner caches it and then refuses to start when its user is
    * root-equivalent, whatever its local `startupRefusal` says (the server may narrow, never widen).
@@ -3434,6 +3443,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   DevopsStateSchema,
   SafetyStateMsgSchema,
   ReleaseArtefactPreparedSchema,
+  DiskStatusSchema,
   CopyDialFailedSchema,
   AckSchema,
 ]);
