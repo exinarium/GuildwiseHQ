@@ -3439,7 +3439,9 @@ shim). Actions: `open <url>`, `snapshot [--text]`, `click <selector>`, `fill <se
   the first status with Chromium ready the runner runs a start probe (`--dump-dom about:blank` in a throw-away box); the status
   then gives one reason per missing prerequisite: `sandbox-exec` missing, Chromium not installed (or not trusted), or `the
   macOS browser box did not start: <first error line>` (also recorded when a launch fails, cleared by the next successful
-  launch). Known differences from Linux: the loopback is shared with the host (guarded by the profile and the proxy), there is
+  launch; a failed probe runs again five minutes later, a failed launch at the next status, so no runner restart is needed).
+  The profile lets the folders above the build and the data folder be stat-ed (Chromium resolves its own path) after the home
+  denial, since the last matching rule wins. Known differences from Linux: the loopback is shared with the host (guarded by the profile and the proxy), there is
   no PID namespace (Chromium can list processes but signal only its own), and the bridge port is reachable by local processes
   (it leads only to this shift's browser proxy). To see what the profile refuses on a Mac:
   `log stream --style compact --predicate 'sender == "Sandbox"'`.

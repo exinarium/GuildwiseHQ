@@ -12,6 +12,7 @@ import { MACH_NEVER } from '../src/box/macos-profile.ts';
 import {
   launchMacBrowserWith,
   liveEnvPorts,
+  MacBoxStart,
   type MacBrowserDeps,
   macBoxDataDir,
   macBrowserEnv,
@@ -106,6 +107,17 @@ describe('the macOS browser profile', () => {
     expect(meta).toContain('(literal "/Users/dev/.local")');
     expect(meta).toContain('(literal "/private/var/folders/ab/T/aom-br-x")');
     expect(meta).not.toContain('subpath');
+    expect(meta).toContain('(literal "/Users/dev")');
+  });
+
+  it('allows the ancestor stat after the home denial, so the last matching rule grants it', () => {
+    const deny = indexOf(p, (l) => l.startsWith('(deny file-read* file-write*'));
+    const meta = indexOf(p, (l) => l.startsWith('(allow file-read-metadata'));
+    expect(deny).toBeGreaterThan(-1);
+    expect(meta).toBeGreaterThan(deny);
+    // and no later rule takes the stat back
+    const after = lines(p).slice(meta + 1);
+    expect(after.some((l) => l.startsWith('(deny file-read'))).toBe(false);
   });
 
   it('uses the paths as given (real paths) and refuses folders inside a denied one', () => {
@@ -401,6 +413,69 @@ describe('the box start probe', () => {
         5000,
       ),
     ).toEqual({ ok: false, reason: 'Chromium did not answer within 5 s' });
+  });
+});
+
+describe('the box start state', () => {
+  const fail = { ok: false as const, reason: 'Chromium did not answer within 30 s' };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('probes once per build while it passes', async () => {
+    const probe = vi.fn(async () => null);
+    const s = new MacBoxStart(probe);
+    expect(s.check('/b/c')).toBeNull();
+    await flush();
+    s.check('/b/c');
+    await flush();
+    expect(probe).toHaveBeenCalledTimes(1);
+    s.check('/b/d');
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed probe after the backoff, not before, and never two at once', async () => {
+    let t = 1000;
+    const results: (typeof fail | null)[] = [fail, null];
+    const probe = vi.fn(async () => results.shift() ?? null);
+    const failures: string[] = [];
+    const s = new MacBoxStart(
+      probe,
+      (r) => failures.push(r),
+      60_000,
+      () => t,
+    );
+    s.check('/b/c');
+    s.check('/b/c');
+    expect(probe).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(s.check('/b/c')).toEqual(fail);
+    expect(failures).toEqual([fail.reason]);
+    t += 59_999;
+    s.check('/b/c');
+    expect(probe).toHaveBeenCalledTimes(1);
+    t += 1;
+    expect(s.check('/b/c')).toEqual(fail);
+    expect(probe).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(s.current()).toBeNull();
+  });
+
+  it('shows a failed launch until the next status probes again, and a rejected probe as a failure', async () => {
+    const probe = vi.fn<(exe: string) => Promise<null>>(async () => null);
+    const s = new MacBoxStart(probe);
+    s.check('/b/c');
+    await flush();
+    s.launched(fail);
+    expect(s.current()).toEqual(fail);
+    s.check('/b/c');
+    expect(probe).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(s.current()).toBeNull();
+    const broken = new MacBoxStart(async () => {
+      throw new Error('spawn EACCES');
+    });
+    broken.check('/b/c');
+    await flush();
+    expect(broken.current()).toEqual({ ok: false, reason: 'spawn EACCES' });
   });
 });
 

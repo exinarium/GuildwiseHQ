@@ -265,3 +265,61 @@ export async function probeMacBrowserBox(
     rmSync(sessionDir, { recursive: true, force: true });
   }
 }
+
+/** How long a failed start probe is shown before the probe runs again (a first-run Gatekeeper scan can be slow). */
+export const MAC_PROBE_RETRY_MS = 5 * 60_000;
+
+/**
+ * The start state of the macOS box: the probe runs once per Chromium build, and again `retryMs` after a failure; a failed
+ * launch is shown until the next status probes again. `probe` reports the result; the state is read with `current()`.
+ */
+export class MacBoxStart {
+  private state: BoxStartState = null;
+  private probed = '';
+  private running = false;
+  private retryAt = 0;
+
+  constructor(
+    private readonly probe: (executablePath: string) => Promise<BoxStartState>,
+    private readonly onFailure: (reason: string) => void = () => {},
+    private readonly retryMs = MAC_PROBE_RETRY_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Called at each status with Chromium ready: starts the probe when it is due. Returns the state known now. */
+  check(executablePath: string): BoxStartState {
+    const due = this.probed !== executablePath || (this.state !== null && this.now() >= this.retryAt);
+    if (due && !this.running) {
+      this.probed = executablePath;
+      this.running = true;
+      void this.probe(executablePath).then(
+        (s) => this.settle(s),
+        (err: unknown) =>
+          this.settle({ ok: false, reason: err instanceof Error ? err.message : String(err) }),
+      );
+    }
+    return this.state;
+  }
+
+  /** A launch result: a failure is shown and the probe runs again at the next status; a success clears it. */
+  launched(s: BoxStartState): void {
+    this.state = s;
+    if (s) {
+      this.probed = '';
+      this.retryAt = 0;
+    }
+  }
+
+  current(): BoxStartState {
+    return this.state;
+  }
+
+  private settle(s: BoxStartState): void {
+    this.running = false;
+    this.state = s;
+    if (s) {
+      this.retryAt = this.now() + this.retryMs;
+      this.onFailure(s.reason);
+    }
+  }
+}
