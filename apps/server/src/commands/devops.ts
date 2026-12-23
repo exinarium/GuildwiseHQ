@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   blockedSwitch,
   type CreateDevOpsRequest,
+  closestByTier,
   DEFAULT_AVATAR_STYLE,
   DESK_SUBKIND,
   DEVOPS_OUTCOME_APPROVAL,
@@ -25,13 +26,18 @@ import {
   devopsHomeRuntimeProblem,
   devopsSwitchOn,
   devopsWorkProblem,
+  findModelOption,
   type HygieneSpec,
   isDestructiveDevopsRequest,
   isDevopsQuestion,
+  isKnownChoice,
   isOrgManager,
   localCommandOk,
+  modelChoicesFor,
   type PatchDevOpsAccessRequest,
   type RunnerToServerOf,
+  type RuntimeExtras,
+  type RuntimeInfo,
   randomAvatarSeed,
   streamId,
   WRITE_PLACES_NOTE,
@@ -212,20 +218,69 @@ export async function hireDevopsForOrgIn(
   return events.length;
 }
 
+/** What `alignDevopsRuntime` reads of a runtime the runner reports (`RuntimeInfo`); only `id` and `available` are required. */
+export type AlignRuntime = Pick<RuntimeInfo, 'id' | 'available'> &
+  Partial<Pick<RuntimeInfo, 'version' | 'auth' | 'usage' | 'accounts' | 'models' | 'providers' | 'backends'>>;
+
+/** `version` values a runner reports when the runtime's binary does not run (missing, broken) or is blocked. */
+const NOT_RUNNING = new Set(['unknown', 'blocked']);
+
+/**
+ * The runtime is installed and runs but is paused for a while: its sign-in expired or its usage limit was hit (on the
+ * main account or on an account). A runtime the report lacks, whose binary does not run, or that is unavailable for any
+ * other reason is not paused. A paused runtime never moves the DevOps engineer.
+ */
+export function runtimePaused(r: AlignRuntime | undefined): boolean {
+  if (!r || r.available) return false;
+  if (r.version !== undefined && NOT_RUNNING.has(r.version)) return false;
+  return (
+    r.auth === 'expired' ||
+    r.usage === 'limited' ||
+    (r.accounts ?? []).some((x) => x.login === 'expired' || x.usage === 'limited')
+  );
+}
+
+/**
+ * The model (and effort) the DevOps engineer gets on `next`: its own when `next` knows it, else the option of `next`
+ * closest to its model's size (medium when unknown, the DevOps role default), else its own (nothing to choose from).
+ * The effort is kept when the new model offers it, else `medium` when offered, else the model's first level, else none.
+ */
+export function devopsModelOn(
+  next: AlignRuntime,
+  cur: { runtime: string; model: string; effort: string | null },
+): { model: string; effort: string | null } {
+  const extras: RuntimeExtras = {
+    ...(next.backends ? { backends: next.backends } : {}),
+    ...(next.models ? { models: { [next.id]: next.models } } : {}),
+  };
+  if (isKnownChoice({ runtime: next.id, model: cur.model }, next.providers, extras))
+    return { model: cur.model, effort: cur.effort };
+  const options = modelChoicesFor([next.id], next.providers, extras).flatMap((g) => g.models);
+  const tier = findModelOption({ runtime: cur.runtime, model: cur.model })?.tier ?? 'medium';
+  const pick = closestByTier(options, tier) ?? options[0];
+  if (!pick) return { model: cur.model, effort: cur.effort };
+  const lv = pick.effortLevels;
+  const effort =
+    cur.effort && lv.includes(cur.effort) ? cur.effort : lv.includes('medium') ? 'medium' : (lv[0] ?? null);
+  return { model: pick.id, effort };
+}
+
 /**
  * After `hello` and `runtimes.report`: a DevOps agent whose runtime the workstation lacks, or whose runtime DevOps may not use
  * (`devopsHomeRuntimeProblem`), moves to an available runtime the shared DevOps rule accepts (not the mock first). When no
  * available runtime is accepted, an agent whose runtime is present stays and one whose runtime is missing moves to the first
- * available runtime as before, so the runner's DevOps runtime refusal still reaches the requests.
+ * available runtime as before, so the runner's DevOps runtime refusal still reaches the requests. A runtime that is only
+ * paused (`runtimePaused`: its sign-in expired or its usage limit was hit) counts as present: the engineer waits for it. A
+ * move sets a model the new runtime knows (`devopsModelOn`), never the old runtime's model name.
  */
 export async function alignDevopsRuntime(
   ctx: Ctx,
   workstationId: string,
-  runtimes: Array<{ id: string; available: boolean }>,
+  runtimes: readonly AlignRuntime[],
 ): Promise<void> {
   const list = await rows(
     ctx.pool,
-    `SELECT a.id, a.org_id, a.runtime, a.model, w.model_override AS ws_model_override
+    `SELECT a.id, a.org_id, a.runtime, a.model, a.effort, w.model_override AS ws_model_override
        FROM agents a JOIN workstations w ON w.id = a.workstation_id
       WHERE a.workstation_id=$1 AND a.is_devops AND a.status='active'`,
     [workstationId],
@@ -235,14 +290,21 @@ export async function alignDevopsRuntime(
   const accepted = (id: string): boolean => devopsHomeRuntimeProblem(id) === null;
   const fits = available.filter((r) => accepted(r.id));
   for (const a of list) {
-    const here = available.some((r) => r.id === a.runtime);
+    // A paused runtime (sign-in expired, usage limit) counts as here: it comes back, and the engineer waits for it.
+    const here =
+      available.some((r) => r.id === a.runtime) || runtimePaused(runtimes.find((r) => r.id === a.runtime));
     // Stays: its runtime is here and DevOps may use it, or nothing here is accepted (no move between refused runtimes).
     if (here && (accepted(a.runtime) || fits.length === 0)) continue;
     const pool = fits.length > 0 ? fits : available;
     const next = pool.find((r) => r.id !== 'mock') ?? pool[0];
     if (!next || next.id === a.runtime) continue;
-    // The model names are runtime specific: the role default model applies to the claude-code runtime only.
-    const model = next.id === 'mock' ? 'mock' : String(a.model ?? '');
+    // The model names are runtime specific: the new runtime gets one it knows.
+    const curEffort = a.effort == null ? null : String(a.effort);
+    const { model, effort } = devopsModelOn(next, {
+      runtime: String(a.runtime),
+      model: String(a.model ?? ''),
+      effort: curEffort,
+    });
     const eff = effectiveAgentRow({ runtime: next.id, model, ws_model_override: a.ws_model_override });
     // One transaction: the runtime never changes without the requests it can now do reopened.
     await withAppendTx(ctx.pool, async (tx) => {
@@ -254,7 +316,11 @@ export async function alignDevopsRuntime(
               type: 'AgentChanged',
               payload: {
                 agentId: a.id,
-                changes: { runtime: next.id, ...(next.id === 'mock' ? { model: 'mock' } : {}) },
+                changes: {
+                  runtime: next.id,
+                  ...(model !== a.model ? { model } : {}),
+                  ...(effort !== curEffort ? { effort } : {}),
+                },
               },
             },
             actor: SYSTEM_ACTOR,

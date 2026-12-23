@@ -7,6 +7,7 @@ import {
   type BoardRoundDto,
   type BoardStateDto,
   CHAIR_SEAT,
+  closestByTier,
   DEFAULT_BOARD_MODELS,
   DIRECT_RUNTIME,
   directModelId,
@@ -61,17 +62,6 @@ export type ModelRole = 'persona' | 'chair' | 'synthesis';
 
 /** The size a role wants when its default runtime is not on offer: cheap personas, a middle Chair, a strong synthesis. */
 const ROLE_TIER: Record<ModelRole, ModelTier> = { persona: 'small', chair: 'medium', synthesis: 'large' };
-const TIER_ORDER: readonly ModelTier[] = ['small', 'medium', 'large'];
-
-/** The model of `options` closest to `want` (exact tier first, then the nearest size, then the first). */
-function byTier<T extends { tier?: ModelTier | undefined }>(
-  options: readonly T[],
-  want: ModelTier,
-): T | undefined {
-  const rank = (t: ModelTier | undefined) => TIER_ORDER.indexOf(t ?? 'medium');
-  const w = rank(want);
-  return [...options].sort((x, y) => Math.abs(rank(x.tier) - w) - Math.abs(rank(y.tier) - w))[0];
-}
 
 /**
  * The model a role runs on when the owner chose nothing: the cheap defaults of `DEFAULT_BOARD_MODELS`, or, when the
@@ -89,14 +79,14 @@ export function defaultModelFor(
   const builtin = runtimes.find((r) => MODEL_CHOICES[r]);
   if (builtin) {
     const models = MODEL_CHOICES[builtin] ?? [];
-    const pick = byTier(models, ROLE_TIER[role]);
+    const pick = closestByTier(models, ROLE_TIER[role]);
     return { runtime: builtin, model: (pick ?? models[0])?.id ?? d.model };
   }
   const direct = providers.flatMap((p) =>
     p.models.map((m) => ({ id: directModelId(p.id, m.id), tier: m.tier })),
   );
   if (runtimes.includes(DIRECT_RUNTIME) && direct.length) {
-    const pick = byTier(direct, ROLE_TIER[role]);
+    const pick = closestByTier(direct, ROLE_TIER[role]);
     if (pick) return { runtime: DIRECT_RUNTIME, model: pick.id };
   }
   return { runtime: runtimes.find((r) => r !== DIRECT_RUNTIME) ?? runtimes[0] ?? d.runtime, model: d.model };
