@@ -476,6 +476,9 @@ describe("park and next-batch verdicts in Ada's decision memory", () => {
     )) as any[];
     expect(lesson).toHaveLength(1);
     expect(lesson[0].source_ref).toBe(decision.source_ref);
+    // kept by the owner: the API carries no verdict, so the page shows no Park badge
+    const kept = (await ok<any>(owner('GET', `/api/backlog/${id('park')}`))).item;
+    expect(kept.triage).toBeNull();
     // a later run parks it no more: the owner kept it
     await triage(`asked:${randomUUID()}:after-undo`);
     const v = await verdictOf(id('park'));
@@ -489,5 +492,67 @@ describe("park and next-batch verdicts in Ada's decision memory", () => {
     await triage(`asked:${randomUUID()}:hands-on`);
     expect((await verdictOf(parked)).state).not.toBe('acted');
     expect(await memoryOf(parked)).toHaveLength(0);
+  });
+});
+
+describe("the owner's answer 'Keep them open'", () => {
+  it('keeps every listed item open with no verdict in the backlog API, so no Drop badge', async () => {
+    await setLevel('check_ins');
+    await item('Tooltip jitter on the burndown chart', { status: 'dropped', reason: 'not worth a fix' });
+    const mine = await item('Tooltip jitter on the burndown chart', { source: 'owner' });
+    const runKey = `asked:${randomUUID()}:keep`;
+    const ceo = await loadCeo(w.t.app.ctx.pool, org);
+    const projectKey = (await q('SELECT key FROM projects WHERE id=$1', [w.projectId]))[0]?.key as string;
+    await runBacklogTriage(
+      w.t.app.ctx,
+      ceo as NonNullable<typeof ceo>,
+      { orgId: org, projectId: w.projectId, projectKey, runKey, trigger: 'asked', openItems: 1 },
+      w.t.clock.now(),
+    );
+    const v = await verdictOf(mine);
+    expect([v.verdict, v.state]).toEqual(['drop', 'with_owner']);
+    const desk = (await q(
+      `SELECT d.id, d.data FROM desk_items d JOIN backlog_triage_runs r ON r.desk_item_id = d.id
+        WHERE r.run_key=$1 AND d.status='open'`,
+      [runKey],
+    )) as any[];
+    expect(desk).toHaveLength(1);
+    const listed = (desk[0].data.items as Array<{ itemId: string; verdict: string }>).map((i) => i.itemId);
+    expect(listed).toContain(mine);
+    // before the answer the item carries Ada's drop verdict
+    const list = async () =>
+      (
+        await ok<any>(
+          w.t.req('GET', `/api/projects/${w.projectId}/backlog?status=open,dropped`, {
+            cookie: w.owner.cookie,
+          }),
+        )
+      ).items as any[];
+    expect((await list()).find((i) => i.id === mine)?.triage?.verdict).toBe('drop');
+
+    await ok<any>(
+      w.t.req('POST', `/api/desk/${desk[0].id}/answer`, {
+        cookie: w.owner.cookie,
+        body: { optionId: 'o2', answer: 'Keep them open' },
+      }),
+    );
+    const items = await list();
+    for (const itemId of listed) {
+      expect((await row(itemId)).status).toBe('open');
+      expect((await verdictOf(itemId)).state).toBe('owner_kept');
+      const dto = items.find((i) => i.id === itemId);
+      expect(dto?.status).toBe('open');
+      expect(dto?.triage).toBeNull();
+      expect(
+        (await ok<any>(w.t.req('GET', `/api/backlog/${itemId}`, { cookie: w.owner.cookie }))).item.triage,
+      ).toBeNull();
+    }
+    // the verdict history and the item's columns stay: the sweep still counts the item as triaged
+    expect((await row(mine)).triage_verdict).toBe('drop');
+    expect(
+      await count(`SELECT count(*) AS n FROM backlog_triage_verdicts WHERE item_id=$1 AND verdict='drop'`, [
+        mine,
+      ]),
+    ).toBe(1);
   });
 });
