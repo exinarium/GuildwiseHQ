@@ -60,6 +60,12 @@ export interface EgressRoute {
    */
   bearer?: string;
   /**
+   * GWP-560: the one header the session's bearer must arrive in. Unset: `x-api-key`, `authorization: Bearer` or
+   * `x-goog-api-key` (as before; the Anthropic, gateway, Vertex and Gemini routes). Set: only that header is read, and a
+   * request that also carries another bearer header is refused (401). Never sent upstream either way.
+   */
+  bearerHeader?: 'x-api-key' | 'authorization';
+  /**
    * quiet-approvals S10: headers computed per request (a login token the runner keeps fresh outside every box). GWP-522: may
    * be async (a token minted on demand); a `RouteCredentialError` becomes a 502 with its message, any other throw a 502 with a
    * fixed text. Null: no credential here (503).
@@ -482,6 +488,42 @@ async function filterRequest(
   return { body, headers: out, ...(route.observe ? { observe: route.observe } : {}) };
 }
 
+/**
+ * GWP-560: the bearer a request presents on a route, or null (refused). Without `bearerHeader`: `x-api-key` first, then
+ * `authorization: Bearer`, then (GWP-564) `x-goog-api-key` (as before). With it: only that header, and null when another
+ * bearer header (`x-api-key`, `authorization` or `x-goog-api-key`) is present too.
+ */
+export function presentedBearer(
+  route: Pick<EgressRoute, 'bearerHeader'>,
+  h: IncomingHttpHeaders,
+): string | null {
+  const key = typeof h['x-api-key'] === 'string' ? h['x-api-key'] : undefined;
+  const auth = h.authorization;
+  const bearer = /^Bearer (.+)$/.exec(String(auth ?? ''))?.[1] || undefined;
+  const goog = typeof h['x-goog-api-key'] === 'string' ? h['x-goog-api-key'] : undefined;
+  const googPresent = h['x-goog-api-key'] !== undefined;
+  if (route.bearerHeader === 'x-api-key') return auth === undefined && !googPresent ? (key ?? null) : null;
+  if (route.bearerHeader === 'authorization')
+    return h['x-api-key'] === undefined && !googPresent ? (bearer ?? null) : null;
+  return key ?? bearer ?? goog ?? null;
+}
+
+/** GWP-560: the bearer headers a request carries, for the deny line: names and the auth scheme only, never a value. */
+export function bearerHeadersPresent(h: IncomingHttpHeaders): string {
+  const out: string[] = [];
+  if (h['x-api-key'] !== undefined) out.push('x-api-key');
+  if (h.authorization !== undefined) {
+    const scheme =
+      String(h.authorization)
+        .split(/\s/, 1)[0]
+        ?.replace(/[^A-Za-z0-9-]/g, '')
+        .slice(0, 20) ?? '';
+    out.push(`authorization(${scheme})`);
+  }
+  if (h['x-goog-api-key'] !== undefined) out.push('x-goog-api-key');
+  return out.length ? out.join(',') : 'none';
+}
+
 /** Starts the proxy on a Unix socket (mode 0600). The caller closes it when the session ends. */
 export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressProxy> {
   const denied = new Set<string>();
@@ -562,10 +604,11 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         return fail(403, 'path not allowed');
       }
       if (route.bearer !== undefined) {
-        const given =
-          (typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'] : undefined) ??
-          (/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1] || undefined) ??
-          (typeof req.headers['x-goog-api-key'] === 'string' ? req.headers['x-goog-api-key'] : undefined);
+        const given = presentedBearer(route, req.headers);
+        if (given === null && route.bearerHeader)
+          process.stderr.write(
+            `deny model route ${route.prefix}: bearer expected in ${route.bearerHeader}; present: ${bearerHeadersPresent(req.headers)}\n`,
+          );
         const a = Buffer.from(given ?? '');
         const b = Buffer.from(route.bearer);
         if (a.length !== b.length || !timingSafeEqual(a, b)) return fail(401, 'not this session');

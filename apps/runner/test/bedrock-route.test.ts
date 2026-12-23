@@ -7,7 +7,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { backendProcessEnv } from '../src/adapters/claude-backend.ts';
 import { boxedModelEnv, ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import {
+  BEDROCK_BOX_AUTH,
   BEDROCK_MODEL_ROUTE,
+  type BedrockBoxAuth,
   type BedrockKeys,
   bedrockKeysOf,
   bedrockModelCredential,
@@ -168,6 +170,39 @@ describe('the Bedrock route plan', () => {
     });
     expect(JSON.stringify(env)).not.toContain(PAIR.secretAccessKey);
     expect(JSON.stringify(env)).not.toContain(PAIR.accessKeyId);
+  });
+
+  it('GWP-560: the shipped mode takes the bearer in x-api-key only; the bearer mode in authorization only; skip-auth in both', () => {
+    expect(BEDROCK_BOX_AUTH).toBe('x-api-key');
+    const def = modelProxyPlan(cred(() => ({ ...PAIR })));
+    expect(def.route.bearerHeader).toBe('x-api-key');
+    expect(def.env.ANTHROPIC_CUSTOM_HEADERS).toBe(`x-api-key: ${def.bearer}`);
+    expect(def.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(def.env.CLAUDE_CODE_SKIP_BEDROCK_AUTH).toBe('1');
+    const bearer = modelProxyPlan(
+      cred(() => ({ ...PAIR })),
+      undefined,
+      { bedrockAuth: 'bearer' },
+    );
+    expect(bearer.route.bearerHeader).toBe('authorization');
+    expect(bearer.env.ANTHROPIC_AUTH_TOKEN).toBe(bearer.bearer);
+    expect(bearer.env.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined();
+    expect(bearer.env.CLAUDE_CODE_SKIP_BEDROCK_AUTH).toBe('1');
+    expect(bearer.env.CLAUDE_CODE_USE_BEDROCK).toBe('1');
+    // an explicit x-api-key is the shipped mode
+    expect(
+      modelProxyPlan(
+        cred(() => null),
+        undefined,
+        { bedrockAuth: 'x-api-key' },
+      ).route.bearerHeader,
+    ).toBe('x-api-key');
+    // no AWS_* credential name carries the bearer in either mode
+    for (const p of [def, bearer])
+      expect(Object.keys(p.env).filter((k) => /^AWS_/.test(k))).toEqual([
+        'AWS_REGION',
+        'AWS_EC2_METADATA_DISABLED',
+      ]);
   });
 
   it("a workstation's own endpoint may be private; an organization's is checked as an org endpoint", () => {
@@ -368,43 +403,60 @@ const CRED_KEY = /^AWS_(ACCESS|SECRET|SESSION|BEARER|PROFILE|SHARED|CONFIG|WEB_I
 
 describe('the guard: no AWS credential in a Bedrock box (AC 2)', () => {
   it('the box environment holds none of the credential values or variables, also when the runner had them', () => {
-    for (const fields of [
-      <Record<string, string>>{
-        region: 'us-east-1',
-        accessKeyId: SENTINEL.accessKeyId,
-        secretAccessKey: SENTINEL.secretAccessKey,
-        sessionToken: SENTINEL.sessionToken,
-      },
-      <Record<string, string>>{ region: 'us-east-1', bearerToken: SENTINEL.bearerToken },
-    ]) {
-      const cfg = bedrockConfig(fields);
-      const bk = { env: backendProcessEnv(cfg, MODEL) };
-      // the unboxed session's environment does carry them (other roles, unchanged)
-      expect(JSON.stringify(bk.env)).toMatch(/SENTINEL/);
-      const plan = modelProxyPlan(bedrockModelCredential(cfg, MODEL, () => cfg));
-      // as if the command's own environment had inherited them
-      const cmdEnv = {
-        PATH: '/usr/bin',
-        AWS_ACCESS_KEY_ID: SENTINEL.accessKeyId,
-        AWS_SECRET_ACCESS_KEY: SENTINEL.secretAccessKey,
-        AWS_SESSION_TOKEN: SENTINEL.sessionToken,
-        AWS_BEARER_TOKEN_BEDROCK: SENTINEL.bearerToken,
-        AWS_PROFILE: 'p',
-        AWS_SHARED_CREDENTIALS_FILE: '/x',
-        AWS_CONTAINER_CREDENTIALS_FULL_URI: 'http://169.254.170.2/x',
-        ANTHROPIC_API_KEY: 'sk-ant-REAL',
-      };
-      const env = boxedModelEnv(cmdEnv, plan, 3128, bk);
-      const text = JSON.stringify(env);
-      for (const v of Object.values(SENTINEL)) expect(text).not.toContain(v);
-      expect(Object.keys(env).filter((k) => CRED_KEY.test(k))).toEqual([]);
-      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-      expect(env.ANTHROPIC_MODEL).toBe(MODEL);
-      expect(env.AWS_REGION).toBe('us-east-1');
-      expect(env.CLAUDE_CODE_SKIP_BEDROCK_AUTH).toBe('1');
-      // the route itself carries no key in its fixed headers: the signer reads it per request
-      expect(JSON.stringify(plan.route)).not.toMatch(/SENTINEL/);
-    }
+    for (const mode of ['x-api-key', 'bearer'] as BedrockBoxAuth[])
+      for (const fields of [
+        <Record<string, string>>{
+          region: 'us-east-1',
+          accessKeyId: SENTINEL.accessKeyId,
+          secretAccessKey: SENTINEL.secretAccessKey,
+          sessionToken: SENTINEL.sessionToken,
+        },
+        <Record<string, string>>{ region: 'us-east-1', bearerToken: SENTINEL.bearerToken },
+      ]) {
+        const cfg = bedrockConfig(fields);
+        const bk = { env: backendProcessEnv(cfg, MODEL) };
+        // the unboxed session's environment does carry them (other roles, unchanged)
+        expect(JSON.stringify(bk.env)).toMatch(/SENTINEL/);
+        const plan = modelProxyPlan(
+          bedrockModelCredential(cfg, MODEL, () => cfg),
+          undefined,
+          {
+            bedrockAuth: mode,
+          },
+        );
+        // as if the command's own environment had inherited them
+        const cmdEnv = {
+          PATH: '/usr/bin',
+          ANTHROPIC_AUTH_TOKEN: 'sk-ant-INHERITED',
+          AWS_ACCESS_KEY_ID: SENTINEL.accessKeyId,
+          AWS_SECRET_ACCESS_KEY: SENTINEL.secretAccessKey,
+          AWS_SESSION_TOKEN: SENTINEL.sessionToken,
+          AWS_BEARER_TOKEN_BEDROCK: SENTINEL.bearerToken,
+          AWS_PROFILE: 'p',
+          AWS_SHARED_CREDENTIALS_FILE: '/x',
+          AWS_CONTAINER_CREDENTIALS_FULL_URI: 'http://169.254.170.2/x',
+          ANTHROPIC_API_KEY: 'sk-ant-REAL',
+        };
+        const env = boxedModelEnv(cmdEnv, plan, 3128, bk);
+        const text = JSON.stringify(env);
+        for (const v of Object.values(SENTINEL)) expect(text).not.toContain(v);
+        expect(Object.keys(env).filter((k) => CRED_KEY.test(k))).toEqual([]);
+        expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+        expect(env.ANTHROPIC_MODEL).toBe(MODEL);
+        expect(env.AWS_REGION).toBe('us-east-1');
+        expect(env.CLAUDE_CODE_SKIP_BEDROCK_AUTH).toBe('1');
+        // GWP-560: the placeholder survives in the mode's own variable, and it is the only sk-ant- value in the box
+        if (mode === 'bearer') {
+          expect(env.ANTHROPIC_AUTH_TOKEN).toBe(plan.bearer);
+          expect(env.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined();
+        } else {
+          expect(env.ANTHROPIC_CUSTOM_HEADERS).toBe(`x-api-key: ${plan.bearer}`);
+          expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+        }
+        expect(text.match(/sk-ant-[A-Za-z0-9_-]+/g)?.every((v) => v === plan.bearer)).toBe(true);
+        // the route itself carries no key in its fixed headers: the signer reads it per request
+        expect(JSON.stringify(plan.route)).not.toMatch(/SENTINEL/);
+      }
   });
 
   it('the subscription and gateway box environments are what they were before the extraction', () => {
@@ -515,13 +567,20 @@ async function boxProxy(route: ReturnType<typeof modelProxyPlan>['route'], port:
     refuseHost: isModelApiHost,
   });
   const call = (path: string, key: string, body = BODY): Promise<{ status: number; bytes: Buffer }> =>
+    send(path, { 'x-api-key': key }, body);
+  /** GWP-560: a request with any credential headers the box might send. */
+  const send = (
+    path: string,
+    headers: Record<string, string>,
+    body = BODY,
+  ): Promise<{ status: number; bytes: Buffer }> =>
     new Promise((resolve) => {
       const req = httpRequest(
         {
           socketPath,
           path,
           method: 'POST',
-          headers: { 'x-api-key': key, 'content-type': 'application/json' },
+          headers: { ...headers, 'content-type': 'application/json' },
         },
         (res) => {
           const parts: Buffer[] = [];
@@ -532,7 +591,7 @@ async function boxProxy(route: ReturnType<typeof modelProxyPlan>['route'], port:
       req.on('error', () => resolve({ status: -1, bytes: Buffer.alloc(0) }));
       req.end(body);
     });
-  return { proxy, call };
+  return { proxy, call, send };
 }
 
 describe('the Bedrock route in the egress proxy (a fake Bedrock on this workstation)', () => {
@@ -573,6 +632,89 @@ describe('the Bedrock route in the egress proxy (a fake Bedrock on this workstat
       expect((await call(`${BEDROCK_MODEL_ROUTE}${WIRE}/invoke`, plan.bearer)).status).toBe(200);
       expect(up.seen[2]?.headers.authorization).toMatch(/Credential=AKID_B\//);
       expect(up.seen[2]?.headers['x-amz-security-token']).toBe('TOKEN_B');
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it('GWP-560: each mode admits only its own header; the other one, both or none get 401 and nothing is forwarded', async () => {
+    for (const mode of ['x-api-key', 'bearer'] as BedrockBoxAuth[]) {
+      const up = await fakeBedrock();
+      const plan = modelProxyPlan(
+        cred(() => PAIR, { baseUrl: up.url }),
+        undefined,
+        { bedrockAuth: mode },
+      );
+      const { proxy, send } = await boxProxy(plan.route, Number(new URL(up.url).port));
+      const path = `${BEDROCK_MODEL_ROUTE}${WIRE}/invoke`;
+      const asKey = { 'x-api-key': plan.bearer };
+      const asBearer = { authorization: `Bearer ${plan.bearer}` };
+      const [own, other] = mode === 'bearer' ? [asBearer, asKey] : [asKey, asBearer];
+      const lines: string[] = [];
+      const write = process.stderr.write.bind(process.stderr);
+      process.stderr.write = ((c: string | Uint8Array, ...rest: never[]) => {
+        lines.push(String(c));
+        return write(c, ...rest);
+      }) as typeof process.stderr.write;
+      try {
+        expect((await send(path, other)).status).toBe(401);
+        expect((await send(path, { ...asKey, ...asBearer })).status).toBe(401);
+        expect((await send(path, {})).status).toBe(401);
+        expect(up.seen).toHaveLength(0);
+        expect((await send(path, own)).status).toBe(200);
+        expect(up.seen).toHaveLength(1);
+        const h = up.seen[0]?.headers ?? {};
+        expect(h.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\//);
+        expect(h['x-amz-date']).toMatch(/^\d{8}T\d{6}Z$/);
+        expect(h['x-amz-content-sha256']).toMatch(/^[0-9a-f]{64}$/);
+        expect(h['x-api-key']).toBeUndefined();
+        expect(JSON.stringify(h)).not.toContain(plan.bearer);
+      } finally {
+        process.stderr.write = write;
+        await proxy.close();
+      }
+      // the deny line names the expected header and what came, never the bearer
+      const deny = lines.filter((l) =>
+        l.startsWith(`deny model route ${BEDROCK_MODEL_ROUTE}: bearer expected`),
+      );
+      expect(deny).toHaveLength(3);
+      expect(deny[0]).toContain(`expected in ${mode === 'bearer' ? 'authorization' : 'x-api-key'}`);
+      expect(deny[2]).toContain('present: none');
+      for (const l of deny) expect(l).not.toContain(plan.bearer);
+    }
+  });
+
+  it("GWP-560 (AC 3): every other credential header from the box is stripped; the x-amz-* upstream are the signer's", async () => {
+    const up = await fakeBedrock();
+    let keys: BedrockKeys = PAIR;
+    const plan = modelProxyPlan(cred(() => keys, { baseUrl: up.url }));
+    const { proxy, send } = await boxProxy(plan.route, Number(new URL(up.url).port));
+    const path = `${BEDROCK_MODEL_ROUTE}${WIRE}/invoke`;
+    const extra = {
+      'x-amz-security-token': 'BOX',
+      'x-amz-date': '19700101T000000Z',
+      'x-amz-content-sha256': 'BOX',
+      'proxy-authorization': 'Basic BOX',
+      cookie: 'a=BOX',
+      'x-goog-api-key': 'BOX',
+      'api-key': 'BOX',
+      'x-amzn-bedrock-trace': 'ENABLED',
+    };
+    try {
+      expect((await send(path, { 'x-api-key': plan.bearer, ...extra })).status).toBe(200);
+      const h = up.seen[0]?.headers ?? {};
+      expect(JSON.stringify(h)).not.toContain('BOX');
+      expect(h['x-amz-date']).not.toBe('19700101T000000Z');
+      expect(h['x-amz-security-token']).toBeUndefined();
+      expect(h['x-amzn-bedrock-trace']).toBeUndefined();
+      expect(h.cookie).toBeUndefined();
+      // a Bedrock API key: upstream authorization is the key, never the box's
+      keys = { bearerToken: 'ABSK-KEY' };
+      expect((await send(path, { 'x-api-key': plan.bearer, ...extra })).status).toBe(200);
+      const k = up.seen[1]?.headers ?? {};
+      expect(k.authorization).toBe('Bearer ABSK-KEY');
+      expect(JSON.stringify(k)).not.toContain('BOX');
+      expect(JSON.stringify(k)).not.toContain(plan.bearer);
     } finally {
       await proxy.close();
     }

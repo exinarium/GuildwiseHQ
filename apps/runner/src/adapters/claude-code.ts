@@ -46,6 +46,7 @@ import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import { type GrantContext, openNamedFolder } from '../box/folder-check.ts';
 import {
+  type BedrockBoxAuth,
   type BoxPlanInput,
   bedrockModelCredential,
   boundDirsOf,
@@ -874,6 +875,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
        * (a fake on 127.0.0.1). Never passed by registry.ts.
        */
       googleToken?: { fetch: FetchFn; allowTokenUri?: boolean; now?: () => number };
+      /** Test hook (GWP-560): the header a boxed Bedrock route takes its bearer in (default `BEDROCK_BOX_AUTH`). Never passed by registry.ts. */
+      bedrockAuth?: BedrockBoxAuth;
     } = {},
   ) {
     this.registry =
@@ -1775,6 +1778,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         serverTools,
         observe: ledger.observer(),
         ...(this.host.modelCapture ? { capture: this.host.modelCapture } : {}),
+        ...(this.host.bedrockAuth ? { bedrockAuth: this.host.bedrockAuth } : {}),
       },
     };
   }
