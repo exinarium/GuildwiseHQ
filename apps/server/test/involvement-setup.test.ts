@@ -160,13 +160,13 @@ describe("an answer relayed by the Owner's computer (desktop app, terminal insta
 
   it('the offer asks while nobody has chosen, and stops asking after the answer', async () => {
     await freshOrg();
-    expect((await offer())?.involvement).toEqual({ level: 'check_ins', ask: true });
+    expect((await offer())?.involvement).toEqual({ level: 'check_ins', ask: true, devopsOutside: 'ada' });
     const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
       orgId: org,
       level: 'hands_off',
     });
     expect(r).toEqual({ applied: true, level: 'hands_off' });
-    expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false });
+    expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false, devopsOutside: 'ada' });
     expect((await stored()).level).toBe('hands_off');
   });
 
@@ -187,7 +187,7 @@ describe("an answer relayed by the Owner's computer (desktop app, terminal insta
 
   it('an organization that already chose, or has no block, is not asked', async () => {
     await freshOrg('none');
-    expect((await offer())?.involvement).toEqual({ level: 'hands_on', ask: false });
+    expect((await offer())?.involvement).toEqual({ level: 'hands_on', ask: false, devopsOutside: 'owner' });
     const r = await applyComputerInvolvementChoice(w.t.app.ctx, w.workstationId, {
       orgId: org,
       level: 'hands_off',
@@ -251,7 +251,7 @@ describe('a level chosen in Settings > Ada closes the setup question', () => {
     const step = await hubStep();
     expect(step?.state).toBe('done');
     expect(step?.values.involvementLevel).toBe('hands_on');
-    expect((await offer())?.involvement).toEqual({ level: 'hands_on', ask: false });
+    expect((await offer())?.involvement).toEqual({ level: 'hands_on', ask: false, devopsOutside: 'owner' });
     const n = await versions();
     const web = await ok<any>(owner('POST', '/api/ceo/involvement/first', { level: 'check_ins' }));
     expect(web).toEqual({ applied: false, level: 'hands_on' });
@@ -287,7 +287,7 @@ describe('a level chosen in Settings > Ada closes the setup question', () => {
     await ok(owner('PUT', '/api/ceo/policy', { policy: { ...p, minConfidence: 0.8 } }));
     expect((await stored()).chosen).toBe(false);
     expect((await hubStep())?.state).toBe('todo');
-    expect((await offer())?.involvement).toEqual({ level: 'check_ins', ask: true });
+    expect((await offer())?.involvement).toEqual({ level: 'check_ins', ask: true, devopsOutside: 'ada' });
   });
 
   it('a save never reopens a chosen level', async () => {
@@ -331,5 +331,19 @@ describe('the setup hub step', () => {
     );
     expect(done?.state).toBe('done');
     expect(done?.values.involvementLevel).toBe('hands_off');
+  });
+});
+
+describe('the offer reports switch 7 read only, for a later computer', () => {
+  const offer = async () =>
+    (await setupOffersFor(w.t.app.ctx.pool, w.workstationId)).orgs.find((o) => o.orgId === org);
+  const current = async () => (await ok<any>(owner('GET', '/api/ceo/policy'))).policy as CeoPolicy;
+
+  it('carries the effective switch 7 next to the level, also when it is set by hand', async () => {
+    await freshOrg();
+    await ok(owner('POST', '/api/ceo/involvement/first', { level: 'hands_off' }));
+    expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false, devopsOutside: 'ada' });
+    await ok(owner('PUT', '/api/ceo/policy', { policy: setSwitch(await current(), 'devops_outside', 'owner') }));
+    expect((await offer())?.involvement).toEqual({ level: 'hands_off', ask: false, devopsOutside: 'owner' });
   });
 });

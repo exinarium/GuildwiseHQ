@@ -56,6 +56,10 @@ export interface AppApiDeps {
   involvementChoose?(
     body: unknown,
   ): { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
+  /** The row-2 answer on a later computer ("Start without asking" for DevOps); written only on this computer. */
+  devopsOfferChoose?(
+    body: unknown,
+  ): { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
   log?: (line: string) => void;
   now?: () => number;
   host?: string;
@@ -232,6 +236,11 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
       if (req.method === 'POST' && path === 'involvement/choose' && deps.involvementChoose) {
         const r = await deps.involvementChoose(body);
         log(`app: involvement choice answered ${r.status}`);
+        return send(res, r.status, r.body);
+      }
+      if (req.method === 'POST' && path === 'involvement/devops-offer' && deps.devopsOfferChoose) {
+        const r = await deps.devopsOfferChoose(body);
+        log(`app: devops offer answered ${r.status}`);
         return send(res, r.status, r.body);
       }
       return send(res, 404, { error: 'not found' });
