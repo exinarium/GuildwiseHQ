@@ -6,7 +6,11 @@ import { GeminiAdapter, geminiBoxPolicy } from '../src/adapters/gemini.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import type { RuntimeAdapter } from '../src/adapters/types.ts';
 import { GUARDED_MARKER } from '../src/box/guard-shell.ts';
-import { harnessDevopsRefusal, harnessOuterLacks } from '../src/box/harness-devops-box.ts';
+import {
+  harnessDevopsRefusal,
+  harnessOuterLacks,
+  launchHarnessDevopsBox,
+} from '../src/box/harness-devops-box.ts';
 import { CodexRuntimeConfigSchema, GeminiRuntimeConfigSchema } from '../src/config.ts';
 import type { GuardConfig } from '../src/devops/guard.ts';
 import { ProviderStore } from '../src/direct/store.ts';
@@ -252,6 +256,39 @@ describe.each(['gemini', 'codex'] as const)(
       ).rejects.toThrow(/read-only scan/);
       await expect(w.start({ kind: 'release_prep', boxRequestId: 'r' })).rejects.toThrow(/release prep/);
       expect(w.launches).toHaveLength(0);
+    });
+
+    it('GWP-566: release prep is refused with the prep text, and the box itself refuses one that reaches it', async () => {
+      const w = await world(runtime);
+      const text = `${SHORT[runtime]}'s safety box cannot narrow itself for release prep yet`;
+      await expect(
+        w.start({
+          kind: 'release_prep',
+          boxRequestId: 'prep-s1',
+          releasePrepBox: { worktree: w.cwd, clone: w.cwd },
+        }),
+      ).rejects.toThrow(text);
+      // the backstop in the launcher: a prep that slipped past the shared table never reaches the mounts or the guard file
+      const cli = {
+        runtime,
+        short: SHORT[runtime],
+        bin: () => {
+          throw new Error('must not be reached');
+        },
+      } as never;
+      for (const over of [
+        { kind: 'release_prep' },
+        { kind: 'devops', releasePrepBox: { worktree: w.cwd, clone: w.cwd } },
+        {
+          kind: 'devops',
+          devopsGuard: { sessionRef: 's', shiftKind: 'release_prep', protectedBranches: [], approvedCommands: [] },
+        },
+      ])
+        await expect(
+          launchHarnessDevopsBox(cli, { shiftId: 's1', cwd: w.cwd, boxRequestId: 'prep-s1', ...over } as never, false, {} as never),
+        ).rejects.toThrow(new RegExp(`runtime_role_refused: .*${text}`));
+      expect(w.launches).toHaveLength(0);
+      expect(w.guardAtLaunch).toHaveLength(0);
     });
 
     it('Docker and the tool-folder write are refused in the outer box (not built yet), naming the runtime', async () => {
