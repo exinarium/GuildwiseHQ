@@ -270,8 +270,8 @@ describe('card-review benchmark: a checkout root of its own', () => {
     const o = opts(paths, adapter, { signal: ac.signal });
     await expect(runBenchmark(o)).rejects.toBeInstanceOf(RunInterrupted);
     expect(seen.stopped).toBe(true);
-    // the checkout root's exit hook and the benchmark lease's exit hook
-    expect(seen.exitDuring).toBe(exitListeners + 2);
+    // the checkout root's exit hook, the benchmark lease's exit hook and the sample's agent folder exit hook
+    expect(seen.exitDuring).toBe(exitListeners + 3);
     expect(existsSync(checkoutsOf(paths))).toBe(false);
     expect(existsSync(paths.agents) ? readdirSync(paths.agents) : []).toEqual([]);
     expect(existsSync(join(o.out, 'result.json'))).toBe(false);

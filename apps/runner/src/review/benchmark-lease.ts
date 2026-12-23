@@ -12,13 +12,16 @@ import {
 import { join } from 'node:path';
 import type { RunnerPaths } from '../paths.ts';
 import { pidAlive, procStartTimeSync } from '../runs/proc.ts';
+import { wipeAgent } from '../sandbox/sandbox.ts';
 
 /**
  * A review benchmark runs as its own process for hours against the runner's data dir. The runner's start-up sweeps
  * remove review folders no live run of the runner holds; after a restart the runner remembers nothing, so they would
  * remove the folders of a benchmark that is still running. The benchmark therefore holds a lease on disk: one file per
  * benchmark process in `<root>/review-leases/`, naming its pid, the kernel start time of that pid and every run id,
- * agent id and checkout root it uses. A sweep keeps what a live lease names; a lease never makes anything be deleted.
+ * agent id and checkout root it uses. A sweep keeps what a live lease names. A lease makes nothing be deleted, with one
+ * exception: the random agent ids a DEAD card-review lease names (its benchmark was killed, e.g. with SIGKILL, before it
+ * could remove them) are removed at the runner's next start (`sweepDeadLeaseAgents`), as their only creator is gone.
  *
  * Ordering (race-free): the benchmark adds an id or root to its lease BEFORE it creates anything for it, and a sweep
  * lists its folder FIRST and reads the leases AFTER, so every folder a listing saw is already named in the lease read.
@@ -248,6 +251,36 @@ export function liveBenchmarkLeases(
     for (const r of rec.checkoutRoots) checkoutRoots.add(r);
   }
   return { pids, runIds, agentIds, checkoutRoots };
+}
+
+/**
+ * Runner start, before `sweepBenchmarkLeases` drops the dead lease files: removes `agents/<id>` (and its temp dir) of
+ * every agent id a dead card-review lease names. A live lease's ids, ids in `keepIds()` (persisted shift agents, live
+ * leases) and pr-review leases are never touched; only validated ids are used, and `agents/<id>` itself is removed
+ * (a symlink inside it is removed as a link, never followed). Returns how many it removed; never throws.
+ */
+export async function sweepDeadLeaseAgents(
+  paths: RunnerPaths,
+  keepIds: () => ReadonlySet<string>,
+  deps: LeaseDeps = realDeps,
+): Promise<number> {
+  let removed = 0;
+  try {
+    const dead = readLeases(paths).filter(
+      (e): e is LeaseEntry & { rec: LeaseRecord } =>
+        !!e.rec && e.rec.target === 'card-review' && !leaseIsLive(e.rec, deps),
+    );
+    if (!dead.length) return 0;
+    const keep = keepIds();
+    const ids = new Set(dead.flatMap((e) => e.rec.agentIds).filter((id) => ID.test(id) && !keep.has(id)));
+    for (const id of ids) {
+      const r = await wipeAgent(paths, id).catch(() => ({ removed: false }));
+      if (r.removed) removed++;
+    }
+  } catch {
+    // the next start tries again
+  }
+  return removed;
 }
 
 /**

@@ -483,7 +483,7 @@ import { RepoMover } from './repo/move.ts';
 import { RemoteAccess } from './repo/remote-access.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
 import { sweepCheckoutRoots } from './review/benchmark/card-stage.ts';
-import { liveBenchmarkLeases, sweepBenchmarkLeases } from './review/benchmark-lease.ts';
+import { liveBenchmarkLeases, sweepBenchmarkLeases, sweepDeadLeaseAgents } from './review/benchmark-lease.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
@@ -2571,6 +2571,8 @@ export class Runner {
       .then(async (n) => {
         n += await sweepPrReviewAgents(this.paths, this.prReviews.liveRunIds());
         n += sweepCheckoutRoots(this.paths.root, () => liveBenchmarkLeases(this.paths).checkoutRoots);
+        // agent folders of a card-review benchmark that was killed (its dead lease names them), before the lease goes
+        n += await sweepDeadLeaseAgents(this.paths, () => new Set(this.sweepSkipAgentIds()));
         if (n) this.log.info(`review sweep: removed ${n} leftover reviewer run folder(s)`);
         sweepBenchmarkLeases(this.paths);
       })
