@@ -3,11 +3,13 @@ import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import {
   type BackendId,
+  bedrockSourceOf,
   claudeBackendRoleProblem,
   normalizeGatewayBaseUrl,
   splitBackendModel,
   type Usage,
 } from '@aom/shared';
+import type { AwsKeys } from '../direct/aws-credentials.ts';
 import type { BackendConfig } from '../direct/store.ts';
 
 /**
@@ -56,7 +58,7 @@ export const GATEWAY_NO_TOKEN = 'no-token';
 export function backendProcessEnv(
   cred: BackendConfig,
   model: string,
-  files: { vertexKeyFile?: string } = {},
+  files: { vertexKeyFile?: string; bedrockKeys?: AwsKeys } = {},
 ): Record<string, string> {
   const env: Record<string, string> = {
     ANTHROPIC_MODEL: model,
@@ -73,7 +75,17 @@ export function backendProcessEnv(
   if (cred.id === 'bedrock') {
     env.CLAUDE_CODE_USE_BEDROCK = '1';
     env.AWS_REGION = FIELD(cred, 'region');
-    if (FIELD(cred, 'bearerToken')) env.AWS_BEARER_TOKEN_BEDROCK = FIELD(cred, 'bearerToken');
+    const source = bedrockSourceOf(cred.fields).kind;
+    // GWP-561: a profile or role source: the keys the runner got for this session at its start (never AWS_PROFILE: the claude
+    // process would then read ~/.aws); without them (a boxed session, whose route signs), no key at all
+    if (source !== 'keys') {
+      const k = files.bedrockKeys;
+      if (k) {
+        env.AWS_ACCESS_KEY_ID = k.accessKeyId;
+        env.AWS_SECRET_ACCESS_KEY = k.secretAccessKey;
+        if (k.sessionToken) env.AWS_SESSION_TOKEN = k.sessionToken;
+      }
+    } else if (FIELD(cred, 'bearerToken')) env.AWS_BEARER_TOKEN_BEDROCK = FIELD(cred, 'bearerToken');
     else {
       env.AWS_ACCESS_KEY_ID = FIELD(cred, 'accessKeyId');
       env.AWS_SECRET_ACCESS_KEY = FIELD(cred, 'secretAccessKey');

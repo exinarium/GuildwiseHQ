@@ -1,6 +1,7 @@
 import {
   type BackendDef,
   backendDef,
+  bedrockOrgSourceProblem,
   DIRECT_PROVIDERS,
   type DirectProviderDef,
   directProvider,
@@ -34,13 +35,21 @@ export const parseModelIds = (text: string): string[] => [
 
 export const isBackend = (id: ProviderKeyId): boolean => backendDef(id) !== undefined;
 
-/** Why the draft cannot be sent yet (or null), in the words the form shows. */
-export function draftProblem(id: ProviderKeyId, d: CredentialDraft): string | null {
+/**
+ * Why the draft cannot be sent yet (or null), in the words the form shows. `orgSourced`: an organization's credential (it
+ * cannot name an AWS profile of a workstation).
+ */
+export function draftProblem(
+  id: ProviderKeyId,
+  d: CredentialDraft,
+  o: { orgSourced?: boolean } = {},
+): string | null {
   const be = backendDef(id);
   if (be) {
     const fields = { ...d.fields };
     return (
       validateBackendFields(be.id, fields) ??
+      (o.orgSourced && be.id === 'bedrock' ? bedrockOrgSourceProblem(fields) : null) ??
       (be.id === 'gateway' && parseModelIds(d.models).length === 0
         ? 'Add at least one model id: a gateway serves what it is set up with'
         : null)

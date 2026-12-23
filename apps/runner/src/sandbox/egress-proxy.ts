@@ -99,14 +99,15 @@ export interface EgressRoute {
   /**
    * The upstream auth headers computed over the exact request sent, after the filter (AWS SigV4, or a key read per request).
    * Applied last, over `strictStringify(body)`; filtered routes only (a route with it and no `requestFilter` is refused at
-   * start). Null or a throw: no credential here (503, a fixed text; the error is never shown or logged).
+   * start). Null or a throw: no credential here (503, a fixed text; the error is never shown or logged). GWP-561: it may be
+   * async (keys fetched and renewed on demand); a `RouteCredentialError` becomes a 502 with its message.
    */
   signRequest?: (r: {
     method: string;
     url: URL;
     body: Buffer;
     headers: Record<string, string>;
-  }) => Record<string, string> | null;
+  }) => Record<string, string> | null | Promise<Record<string, string> | null>;
 }
 
 /** The query strings a filtered route forwards when it names none: none, or Claude Code's `?beta=true`. */
@@ -329,6 +330,12 @@ const routeBytes = new WeakMap<EgressRoute, number>();
 /** GWP-522: a model credential the route could not get; its message is safe to show (it never holds a secret). */
 export class RouteCredentialError extends Error {}
 
+/** GWP-522: the 502 of a credential the route could not get, with its (safe) reason, also written to stderr. */
+function routeCredentialFailure(why: string): { fail: number; text: string } {
+  process.stderr.write(`model route credential: ${why.slice(0, 200)}\n`);
+  return { fail: 502, text: `the runner's model route could not get the model credential: ${why}` };
+}
+
 /**
  * GWP-522: a route's per-request credential headers, awaited. Null is 503 (no credential here); a `RouteCredentialError` is a
  * 502 that names its reason; any other failure a 502 with a fixed text (its message is never shown).
@@ -340,9 +347,9 @@ async function routeCredentialHeaders(
   try {
     extra = (await route.dynamicHeaders?.()) ?? null;
   } catch (err) {
-    const why = err instanceof RouteCredentialError ? err.message : 'the model credential could not be read';
-    process.stderr.write(`model route credential: ${why.slice(0, 200)}\n`);
-    return { fail: 502, text: `the runner's model route could not get the model credential: ${why}` };
+    return routeCredentialFailure(
+      err instanceof RouteCredentialError ? err.message : 'the model credential could not be read',
+    );
   }
   if (!extra) return { fail: 503, text: 'no credential for the model on this computer' };
   return { headers: extra };
@@ -474,8 +481,14 @@ async function filterRequest(
   if (route.signRequest) {
     let signed: Record<string, string> | null;
     try {
-      signed = route.signRequest({ method: req.method ?? 'POST', url: target, body, headers: { ...out } });
-    } catch {
+      signed = await route.signRequest({
+        method: req.method ?? 'POST',
+        url: target,
+        body,
+        headers: { ...out },
+      });
+    } catch (err) {
+      if (err instanceof RouteCredentialError) return routeCredentialFailure(err.message);
       signed = null;
     }
     if (!signed) return { fail: 503, text: 'no credential for the model on this computer' };

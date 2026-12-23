@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { HarnessLaunch } from '../adapters/harness-session.ts';
+import { AwsCredentialError, type AwsCredentialSource } from '../direct/aws-credentials.ts';
 import {
   CLOUD_PLATFORM_SCOPE,
   type FetchFn,
@@ -109,8 +110,13 @@ export type ModelCredential =
       /** The plain model id (`bk.model`): it limits the route's paths. */
       model: string;
       source: 'org' | 'workstation';
-      /** Re-read on every request; null: no credential here (the request gets 503). */
+      /** Re-read on every request; null: no credential here (the request gets 503). Not used when `renewing` is set. */
       keys: () => BedrockKeys | null;
+      /**
+       * GWP-561: an AWS profile or role source (fixed at session start): the route asks its cache for the keys on every request
+       * (a failure is a 502 naming the source and the fix) and drops them when AWS says they expired.
+       */
+      renewing?: AwsCredentialSource;
     }
   /**
    * GWP-564: a key or endpoint of the direct-model store that opencode uses (never put into a box). An Anthropic key is the
@@ -184,12 +190,14 @@ export function bedrockKeysOf(cfg: BackendConfig | undefined): BedrockKeys | nul
 
 /**
  * GWP-521: the model credential of a Bedrock backend session. Region and endpoint come from the credential at session start
- * (a change needs a new shift); `keys` calls `reread` (the credential store) on every request.
+ * (a change needs a new shift); `keys` calls `reread` (the credential store) on every request. GWP-561: with a renewing source
+ * (an AWS profile or a role, fixed at session start), `keys` asks its cache instead, and a failure names the source.
  */
 export function bedrockModelCredential(
   cfg: BackendConfig,
   model: string,
   reread: () => BackendConfig | undefined,
+  source?: AwsCredentialSource | null,
 ): Extract<ModelCredential, { kind: 'bedrock' }> {
   const baseUrl = (cfg.fields.baseUrl ?? '').trim();
   return {
@@ -198,8 +206,32 @@ export function bedrockModelCredential(
     ...(baseUrl ? { baseUrl } : {}),
     model,
     source: cfg.source === 'org' ? 'org' : 'workstation',
-    keys: () => bedrockKeysOf(reread()),
+    keys: source ? () => null : () => bedrockKeysOf(reread()),
+    ...(source ? { renewing: source } : {}),
   };
+}
+
+/**
+ * GWP-561: the keys of a Bedrock credential for one request: the renewing source's (cached, fetched again before they expire;
+ * a failure is a `RouteCredentialError` that names the source and the fix), else the stored keys as `keys` reads them.
+ */
+export async function bedrockRequestKeys(
+  cred: Extract<ModelCredential, { kind: 'bedrock' }>,
+): Promise<BedrockKeys | null> {
+  const source = cred.renewing;
+  if (!source) return cred.keys();
+  try {
+    return await source.credentials();
+  } catch (err) {
+    throw new RouteCredentialError(bedrockSourceFailure(source, err));
+  }
+}
+
+/** GWP-561: the safe text of a renewing source that failed: its label and, for its own errors, the fixed reason. */
+export function bedrockSourceFailure(source: AwsCredentialSource, err: unknown): string {
+  return `Bedrock credentials (${source.label}): ${
+    err instanceof AwsCredentialError ? err.message : 'the credentials could not be fetched'
+  }`;
 }
 
 /**
@@ -211,29 +243,50 @@ export function bedrockModelCredential(
 export function bedrockSigner(
   cred: Extract<ModelCredential, { kind: 'bedrock' }>,
   now: () => Date = () => new Date(),
+): (r: BedrockSignInput) => Record<string, string> | null {
+  return (r) => signBedrockRequest(cred.keys(), cred.region, r, now);
+}
+
+/** GWP-561: the request the Bedrock signer signs (the egress route's `signRequest` input). */
+export type BedrockSignInput = Parameters<NonNullable<EgressRoute['signRequest']>>[0];
+
+/**
+ * GWP-561: the signer of the Bedrock route: `bedrockSigner` for stored keys (synchronous, re-read per request), and for a
+ * renewing source an async signer over its current keys.
+ */
+export function bedrockRouteSigner(
+  cred: Extract<ModelCredential, { kind: 'bedrock' }>,
+  now: () => Date = () => new Date(),
 ): NonNullable<EgressRoute['signRequest']> {
-  return (r) => {
-    const k = cred.keys();
-    if (!k) return null;
-    if ('bearerToken' in k) return { authorization: `Bearer ${k.bearerToken}` };
-    const signed = signV4({
-      method: r.method,
-      host: r.url.host,
-      path: uriEncode(r.url.pathname, true),
-      query: Object.fromEntries(r.url.searchParams),
-      payloadHash: createHash('sha256').update(r.body).digest('hex'),
-      region: cred.region,
-      service: 'bedrock',
-      accessKeyId: k.accessKeyId,
-      secretAccessKey: k.secretAccessKey,
-      ...(k.sessionToken ? { sessionToken: k.sessionToken } : {}),
-      now: now(),
-    });
-    const out: Record<string, string> = {};
-    for (const h of ['authorization', 'x-amz-date', 'x-amz-content-sha256', 'x-amz-security-token'])
-      if (signed[h] !== undefined) out[h] = signed[h];
-    return out;
-  };
+  if (!cred.renewing) return bedrockSigner(cred, now);
+  return async (r) => signBedrockRequest(await bedrockRequestKeys(cred), cred.region, r, now);
+}
+
+function signBedrockRequest(
+  k: BedrockKeys | null,
+  region: string,
+  r: BedrockSignInput,
+  now: () => Date,
+): Record<string, string> | null {
+  if (!k) return null;
+  if ('bearerToken' in k) return { authorization: `Bearer ${k.bearerToken}` };
+  const signed = signV4({
+    method: r.method,
+    host: r.url.host,
+    path: uriEncode(r.url.pathname, true),
+    query: Object.fromEntries(r.url.searchParams),
+    payloadHash: createHash('sha256').update(r.body).digest('hex'),
+    region,
+    service: 'bedrock',
+    accessKeyId: k.accessKeyId,
+    secretAccessKey: k.secretAccessKey,
+    ...(k.sessionToken ? { sessionToken: k.sessionToken } : {}),
+    now: now(),
+  });
+  const out: Record<string, string> = {};
+  for (const h of ['authorization', 'x-amz-date', 'x-amz-content-sha256', 'x-amz-security-token'])
+    if (signed[h] !== undefined) out[h] = signed[h];
+  return out;
 }
 
 /** GWP-522: the route of a Vertex AI model. */
@@ -573,6 +626,21 @@ function bedrockProxyPlan(
   const ids = [...new Set([cred.model, encodeURIComponent(cred.model)])];
   const bearer = `sk-ant-br-box-${nonce}`;
   const auth = o.bedrockAuth ?? BEDROCK_BOX_AUTH;
+  // GWP-561: a renewing source drops its keys when AWS says they expired (a 401, or a 403 ExpiredToken*), so the next request
+  // fetches; the session's observer is called as before (a ledger instance: its methods are called on it, never copied off it)
+  const renewing = cred.renewing;
+  const inner = o.observe;
+  const observe: RouteObserver | undefined = renewing
+    ? {
+        request: (body, path) => inner?.request?.(body, path),
+        response: (status, headers) => {
+          const kind = headers['x-amzn-errortype'];
+          const errType = Array.isArray(kind) ? (kind[0] ?? '') : (kind ?? '');
+          if (status === 401 || (status === 403 && /^ExpiredToken/i.test(errType))) renewing.invalidate();
+          return inner?.response?.(status, headers);
+        },
+      }
+    : inner;
   return {
     bearer,
     route: {
@@ -587,11 +655,11 @@ function bedrockProxyPlan(
         dialect: 'bedrock',
         ...(o.capture ? { capture: o.capture } : {}),
       }),
-      ...(o.observe ? { observe: o.observe } : {}),
+      ...(observe ? { observe } : {}),
       headers: {},
       bearer,
       bearerHeader: auth === 'bearer' ? 'authorization' : 'x-api-key',
-      signRequest: bedrockSigner(cred),
+      signRequest: bedrockRouteSigner(cred),
       // the AWS host is public https; a workstation's own endpoint may be private, an organization's may not
       ...(cred.source === 'org' ? { orgSourced: true } : cred.baseUrl ? { allowPrivateUpstream: true } : {}),
     },

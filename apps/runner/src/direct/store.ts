@@ -6,6 +6,7 @@ import {
   backendDef,
   backendDetail,
   baseUrlEndpointProblem,
+  bedrockOrgSourceProblem,
   DIRECT_PROVIDER_IDS,
   type DirectProviderId,
   directProvider,
@@ -540,7 +541,10 @@ export class ProviderStore {
     } catch {
       return { stored: false, error: 'the credentials could not be decrypted: enter them again' };
     }
-    const bad = validateBackendFields(id, fields);
+    // an organization's Bedrock credential cannot name an AWS profile of this workstation
+    const bad =
+      validateBackendFields(id, fields) ??
+      (source === 'org' && id === 'bedrock' ? bedrockOrgSourceProblem(fields) : null);
     if (bad) return { stored: false, error: bad };
     // a gateway's host and host/v1 are the same gateway: a legacy key bound to .../v1 can be shared again from the fields without it
     const gw = (x: string | undefined) => normalizeGatewayBaseUrl(normalizeEndpoint(x)).url;
