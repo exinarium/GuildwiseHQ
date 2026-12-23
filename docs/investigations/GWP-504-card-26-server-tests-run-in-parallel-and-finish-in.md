@@ -140,9 +140,9 @@ Worker count:
 ```ts
 import { availableParallelism } from 'node:os';
 
-/** AOM_TEST_WORKERS: a whole number ≥ 1 (capped at the CPU count). Default: a quarter of the CPUs, 1 to 4. */
+/** AOM_TEST_WORKERS: a whole number ≥ 1 (capped at the CPU count). Default: half of the CPUs, 1 to 8 (see 4.1.1). */
 export function resolveWorkers(raw: string | undefined, cpus = availableParallelism()): number {
-  if (raw === undefined || raw.trim() === '') return Math.max(1, Math.min(4, Math.floor(cpus / 4)));
+  if (raw === undefined || raw.trim() === '') return Math.max(1, Math.min(8, Math.floor(cpus / 2)));
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1) throw new Error(`AOM_TEST_WORKERS must be a whole number of at least 1, got "${raw}"`);
   return Math.min(n, cpus);
@@ -176,6 +176,13 @@ leak between files, run with it; slower, same tests).
 Keep the existing comments' intent: replace "All suites share the run's test database; run files one at a time" with
 a comment that says each worker has its own database (section 4.2). `testTimeout` and `hookTimeout` stay exactly as
 they are.
+
+#### 4.1.1 Default worker count (decided in the build, from measurements)
+
+The design first said a quarter of the CPUs, 1 to 4. The build measured the suite at about 98 minutes of test time (sum
+of the per-file times, section 9): 4 workers on devbox (16 CPUs) would need about 25 of the 30 minutes, too little room
+for a loaded workstation. 8 workers finished the full suite in 12.6 minutes with no `too many clients` and no deadlock.
+Decision: **half of the CPUs, 1 to 8** (8 on devbox). `AOM_TEST_WORKERS` lowers it on a busy machine.
 
 ### 4.2 One database per worker
 
@@ -236,7 +243,9 @@ importing only `pg` and node built-ins; existing signatures stay compatible):
 ### 4.3 Which files stay sequential, and why
 
 None need to for database reasons (section 2.4): every reason the files ran one at a time was the shared database,
-which is gone. `server-sequential` starts **empty**. A file goes there only when the order checks (section 6, steps 4
+which is gone. `server-sequential` started **empty**; after the first full run it holds `run-database.test.ts` (it
+creates and drops databases on the test server; next to 8 workers cloning theirs, its `CREATE DATABASE` waited past the
+30 s hook and test timeouts; it passes alone and with 4 workers). A file goes there only when the order checks (section 6, steps 4
 and 5) show it fails in parallel and passes alone, and the cause is CPU timing rather than shared data (which can no
 longer happen); each entry gets its reason in `SEQUENTIAL`. Moving a file never changes the file.
 
@@ -279,7 +288,7 @@ retry in `q()`.
 
 - files run in parallel, one database per worker (`<base>_w<N>`, created from the migrated run database, dropped at the
   end; leftovers of a killed run are removed by the next run);
-- `AOM_TEST_WORKERS` (default: a quarter of the CPUs, 1 to 4), `--maxWorkers` still works; `AOM_TEST_ISOLATE=1`;
+- `AOM_TEST_WORKERS` (default: half of the CPUs, 1 to 8, see 4.1.1), `--maxWorkers` still works; `AOM_TEST_ISOLATE=1`;
 - the three projects and how a file gets into `server-isolated` / `server-sequential`;
 - only one run per base database at a time (as before); use `AOM_TEST_RUN_ID` or `AOM_TEST_DB_URL` for a second run;
 - how to make the timing report;
@@ -389,3 +398,24 @@ log, `AOM_TEST_WORKERS=1` vs default, the leftover check). Say so in the handoff
   installer-instances, empty-repo, org-mode, cli-password-stdin, admin-create, run-database (CREATE DATABASE hook/test timeouts at
   30 s under 8 workers), ceo-review-discussion, desk-snooze (401), public-api-replay-floor. org-provider-keys fails identically on
   the original config (pre-existing).
+
+### 9.1 Triage of the failed files (devbox, 2026-12-23, second build shift)
+
+The 11 files that failed in the 8-worker run, plus `costs.test.ts` and `ceo-authority.test.ts` from the earlier run,
+ran as one 12-file selection on the new config (4 workers, run id `gwp504tri`) and on the original config (files one
+at a time, `vitest.config.ts` of the base commit, run id `gwp504tro`):
+
+| File | New config (4 workers) | Original config (sequential) | Verdict |
+|---|---|---|---|
+| admin-create | 1 failed (tsx `createIpcServer`) | 1 failed, same | environment (tsx cannot open its IPC socket in the sandbox) |
+| cli-password-stdin | 2 failed (tsx `createIpcServer`) | 2 failed, same | environment, as above |
+| installer-release | 1 failed (`detect_docker` rootful/shared) | 1 failed, same | environment (Docker socket of the host) |
+| installer-instances | 1 failed (`creates guildwise-runner-uat ...`) | 2 failed (same one + `installs into /usr/local/lib/guildwise/<name>/ ...`) | environment (installer paths and users of the host) |
+| empty-repo | 1 failed (`two projects on the same remote are each checked once`) | 1 failed, same | pre-existing |
+| run-database | passed | passed | load: `CREATE DATABASE` timed out at 30 s next to 8 cloning workers → `SEQUENTIAL` |
+| ceo-review-discussion, desk-snooze, org-mode, public-api-replay-floor, costs, ceo-authority | passed | passed | not reproduced alone or with 4 workers; checked again in the full runs below |
+| org-provider-keys (earlier) | — | fails the same on the original config | pre-existing |
+
+Totals of the selection: new config 5 failed / 7 passed files, 6 failed / 197 passed tests; original config 5 failed /
+7 passed files, 7 failed / 196 passed tests (installer-instances has one environment failure more there). Same 203
+tests in both.
