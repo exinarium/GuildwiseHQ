@@ -268,6 +268,22 @@ export const devopsEvents = [
       attempt: z.number().int().min(2),
     }),
   ),
+  /**
+   * A request closed for its DevOps runtime is reopened once, by the system, when the engineer's runtime changes to
+   * one that can do the work. The request keeps a marker, so it is never reopened this way again.
+   */
+  defineEvent(
+    'DevOpsRequestReopened',
+    z.object({
+      requestId: Id,
+      attempt: z.number().int().min(2),
+      agentId: Id,
+      /** The runtime that refused the request. */
+      fromRuntime: z.string().min(1).max(60),
+      /** The engineer's runtime now. */
+      toRuntime: z.string().min(1).max(60),
+    }),
+  ),
   defineEvent(
     'DevOpsAccessChanged',
     z.object({ workstationId: Id, access: DevOpsAccessSchema, changedBy: Id }),

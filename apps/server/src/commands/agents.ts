@@ -47,7 +47,9 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { providersOf, type RuntimeReport } from '../sessions/offer.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { orgScope, userActor } from './common.ts';
+import { runtimeReopenEvents } from './devops.ts';
 import { releaseClaimsOfAgentEvents } from './devops-retire.ts';
 import { mcpServerCandidates } from './mcp-servers.ts';
 import { serveOnHireIn } from './workstation-serving.ts';
@@ -666,10 +668,25 @@ export async function patchAgent(
           scope: agentScope(a),
         },
         ...(await ceoModelsMove(tx, user.id, a, next)),
+        ...(await devopsRuntimeReopen(tx, a, next)),
       ],
       { tx },
     );
   });
+}
+
+/** The DevOps engineer moved to another runtime: the requests closed for the old one that it can now do reopen once. */
+async function devopsRuntimeReopen(tx: Tx, a: Row, next: AgentChanges): Promise<AppendInput[]> {
+  if (!a.is_devops || !next.runtime || next.runtime === a.runtime) return [];
+  const ws = a.workstation_id
+    ? await one(tx, 'SELECT model_override FROM workstations WHERE id=$1', [a.workstation_id])
+    : undefined;
+  const eff = effectiveAgentRow({
+    runtime: next.runtime,
+    model: String(next.model ?? a.model ?? ''),
+    ws_model_override: ws?.model_override,
+  });
+  return runtimeReopenEvents(tx, a.id as string, eff.runtime, eff.model);
 }
 
 /**

@@ -1,5 +1,8 @@
-import { streamId } from '@aom/shared';
+import { devopsWorkProblem, RUNTIME_GUARANTEES, streamId } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { alignDevopsRuntime, runtimeReopenEvents } from '../src/commands/devops.ts';
+import { refusedWorkKind, runtimeReopenText } from '../src/commands/devops-refusal.ts';
+import { withAppendTx } from '../src/db/tx.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -179,5 +182,131 @@ describe('other rejections are unchanged', () => {
     const shiftId = await dispatched(id);
     await reject(shiftId, { detail: 'box failed: see runtime_role_refused: in the log' });
     expect((await row(id)).status).toBe('queued');
+  });
+});
+
+// A runtime change of the DevOps engineer reopens the requests closed for the old runtime, once (GWP-562 follow-up).
+describe('the DevOps engineer moves to a runtime that can do the work', () => {
+  const ctx = () => w.t.app.ctx;
+  const reopenedEvents = async (requestId: string) =>
+    (await eventTypes(requestId)).filter((t) => t === 'DevOpsRequestReopened').length;
+  const lines = async (threadId: string, requestId?: string) =>
+    (
+      await q(`SELECT body, data FROM thread_messages WHERE thread_id=$1 AND kind='system'`, [threadId])
+    ).filter(
+      (m) =>
+        m.data?.runtimeReopened === true &&
+        (requestId === undefined || m.data?.devopsRequestId === requestId),
+    );
+  // A runtime that does work in the safety box but no read-only scan, and one that does both.
+  const ids = Object.keys(RUNTIME_GUARANTEES);
+  const boxOnly = ids.find((id) => !devopsWorkProblem(id, '', 'box') && devopsWorkProblem(id, '', 'scan'));
+  const both = ids.find(
+    (id) => id !== 'mock' && !devopsWorkProblem(id, '', 'box') && !devopsWorkProblem(id, '', 'scan'),
+  );
+
+  const refused = async (summary: string, scan = false) => {
+    const id = await request(summary);
+    dispatcher().cooldown.clear(); // the engineer's pause after the previous refusal
+    const shiftId = await dispatched(id);
+    await reject(shiftId, { detail: `runtime_role_refused: ${WHY}` });
+    if (scan)
+      await q(
+        `UPDATE devops_requests SET context = COALESCE(context, '{}'::jsonb) || '{"requestKind":"run_scan"}'::jsonb WHERE id=$1`,
+        [id],
+      );
+    expect((await row(id)).status).toBe('failed');
+    return id;
+  };
+  const engineer = async (requestId: string) => String((await row(requestId)).devops_agent_id);
+  const moveTo = (agentId: string, runtime: string) =>
+    withAppendTx(ctx().pool, async (tx) => {
+      await q(`UPDATE agents SET runtime=$2 WHERE id=$1`, [agentId, runtime]);
+      return runtimeReopenEvents(tx, agentId, runtime, '');
+    });
+
+  it('the text helpers name the work and the runtimes', () => {
+    expect(refusedWorkKind({ context: { requestKind: 'run_scan' } })).toBe('scan');
+    expect(refusedWorkKind({ context: { requestKind: 'deploy_scan' } })).toBe('scan');
+    expect(refusedWorkKind({ context: {} })).toBe('box');
+    expect(runtimeReopenText('opencode', 'claude-code', 'a read-only scan', 2)).toBe(
+      'Reopened: the DevOps engineer now runs on claude-code instead of opencode, which can do a read-only scan. Attempt 2.',
+    );
+  });
+
+  it('reopens every request refused for the old runtime once, with one line each, and nothing else', async () => {
+    expect(boxOnly && both).toBeTruthy();
+    const a = await refused('install jq after a refusal');
+    const scan = await refused('scan after a refusal', true);
+    // closed for another reason: no runtime refusal
+    const other = await request('install ripgrep, crashed');
+    await q(`UPDATE devops_requests SET status='failed' WHERE id=$1`, [other]);
+    const agentId = await engineer(a);
+    const before = await row(a);
+
+    // the owner's edit path: a runtime that does box work but no scan
+    await ok<any>(
+      w.t.req('PATCH', `/api/agents/${agentId}`, {
+        cookie: w.owner.cookie,
+        body: { runtime: boxOnly, acknowledgeUnsandboxed: true },
+      }),
+    );
+    const reopened = await row(a);
+    expect(reopened.status).toBe('queued');
+    expect(reopened.attempt).toBe(Number(before.attempt ?? 1) + 1);
+    expect(reopened.context.runtimeRefusal).toBeUndefined();
+    expect(reopened.context.runtimeReopened).toMatchObject({
+      from: before.context.runtimeRefusal.runtime,
+      to: boxOnly,
+    });
+    expect(await reopenedEvents(a)).toBe(1);
+    expect(await lines(reopened.thread_id)).toHaveLength(1);
+    expect(await lines(cardId, a)).toHaveLength(1);
+    // the scan: the new runtime still cannot do it, so it stays closed and keeps no marker
+    const s1 = await row(scan);
+    expect(s1.status).toBe('failed');
+    expect(s1.context.runtimeReopened).toBeUndefined();
+    expect((await row(other)).status).toBe('failed');
+
+    // a change to a runtime that can scan: the scan reopens once, the first request is not touched again
+    await q(`UPDATE devops_requests SET status='failed' WHERE id=$1`, [a]);
+    const evs = await moveTo(agentId, both as string);
+    await withAppendTx(ctx().pool, (tx) => ctx().store.append(evs, { tx }));
+    expect((await row(scan)).status).toBe('queued');
+    expect(await reopenedEvents(scan)).toBe(1);
+    expect(await reopenedEvents(a)).toBe(1);
+    expect((await row(a)).status).toBe('failed');
+    expect(await lines(cardId, scan)).toHaveLength(1);
+
+    // the same change again, or another one: nothing more
+    expect(await moveTo(agentId, both as string)).toHaveLength(0);
+    await q(`UPDATE devops_requests SET status='failed' WHERE id=$1`, [scan]);
+    expect(await moveTo(agentId, boxOnly as string)).toHaveLength(0);
+    expect(await reopenedEvents(scan)).toBe(1);
+    expect(await lines(cardId, a)).toHaveLength(1);
+    expect((await row(other)).status).toBe('failed');
+    await q(`UPDATE agents SET runtime='mock', model='mock' WHERE id=$1`, [agentId]);
+  });
+
+  it('the system path: a hello without the engineer runtime moves it and reopens once', async () => {
+    const id = await refused('install fd after a refusal');
+    const agentId = await engineer(id);
+    await alignDevopsRuntime(ctx(), w.workstationId, [
+      { id: 'mock', available: false },
+      { id: both as string, available: true },
+    ]);
+    expect((await q('SELECT runtime FROM agents WHERE id=$1', [agentId]))[0]?.runtime).toBe(both);
+    expect((await row(id)).status).toBe('queued');
+    expect(await reopenedEvents(id)).toBe(1);
+    const actor = (
+      await q(`SELECT actor_kind FROM events WHERE stream_id=$1 AND type='DevOpsRequestReopened'`, [
+        streamId.thread(id),
+      ])
+    )[0];
+    expect(actor?.actor_kind).toBe('system');
+    // the same report again: the engineer's runtime is available, nothing happens
+    await alignDevopsRuntime(ctx(), w.workstationId, [{ id: both as string, available: true }]);
+    expect(await reopenedEvents(id)).toBe(1);
+    await q(`UPDATE agents SET runtime='mock', model='mock' WHERE id=$1`, [agentId]);
   });
 });
