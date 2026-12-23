@@ -82,6 +82,27 @@ export const BACKENDS: readonly BackendDef[] = [
         hint: 'Only for temporary credentials',
       },
       {
+        key: 'awsProfile',
+        label: 'AWS profile on this workstation',
+        secret: false,
+        optional: true,
+        hint: "A profile in the runner user's AWS config (SSO, assume-role or credential_process). The runner renews its keys itself. Leave the keys empty. Needs AWS CLI v2.",
+      },
+      {
+        key: 'roleArn',
+        label: 'IAM role to assume',
+        secret: false,
+        optional: true,
+        hint: 'The runner assumes this role with the access key above and renews the temporary keys itself.',
+      },
+      {
+        key: 'externalId',
+        label: 'External id for the role',
+        secret: false,
+        optional: true,
+        hint: "Only if the role's trust policy asks for one.",
+      },
+      {
         key: 'baseUrl',
         label: 'Bedrock endpoint URL',
         secret: false,
@@ -90,7 +111,7 @@ export const BACKENDS: readonly BackendDef[] = [
       },
     ],
     dataNote:
-      "Requests go from this workstation straight to Amazon Bedrock in your AWS account with the credentials you enter. Guildwise never sees them or the traffic. Anthropic's usage limits of a Claude subscription do not apply; AWS bills the tokens. A DevOps engineer's requests go through this workstation's runner, which signs them; the credential never enters its safety box.",
+      "Requests go from this workstation straight to Amazon Bedrock in your AWS account with the credentials you enter. Guildwise never sees them or the traffic. Anthropic's usage limits of a Claude subscription do not apply; AWS bills the tokens. A DevOps engineer's requests go through this workstation's runner, which signs them; the credential never enters its safety box. With an AWS profile or a role, the runner gets and renews the temporary keys on this workstation.",
     models: [
       { id: 'us.anthropic.claude-opus-5-5', label: 'Claude Opus 5.5 (US profile)', tier: 'large' },
       { id: 'us.anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (US profile)', tier: 'medium' },
@@ -233,6 +254,42 @@ export function backendEndpointProblem(
   }
 }
 
+/**
+ * Where a Bedrock credential's keys come from: the stored keys as they are (a Bedrock API key, or an access key pair with an
+ * optional session token), a named AWS profile of the workstation (SSO, assume-role or credential_process; resolved by the
+ * runner), or a role the runner assumes with the stored key pair. Inferred from the fields; validateBackendFields keeps them
+ * apart.
+ */
+export type BedrockSource =
+  | { kind: 'keys' }
+  | { kind: 'profile'; profile: string }
+  | { kind: 'role'; roleArn: string; externalId?: string };
+
+export function bedrockSourceOf(f: Record<string, string>): BedrockSource {
+  const v = (k: string) => (f[k] ?? '').trim();
+  if (v('awsProfile')) return { kind: 'profile', profile: v('awsProfile') };
+  if (v('roleArn'))
+    return {
+      kind: 'role',
+      roleArn: v('roleArn'),
+      ...(v('externalId') ? { externalId: v('externalId') } : {}),
+    };
+  return { kind: 'keys' };
+}
+
+/** An AWS profile name the runner passes to the AWS CLI (never starting with `-`, so it is never read as an option). */
+export const AWS_PROFILE_NAME = /^[A-Za-z0-9_.+@][A-Za-z0-9_.+@-]{0,63}$/;
+/** An IAM role ARN. */
+export const AWS_ROLE_ARN = /^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@/-]{1,512}$/;
+const AWS_EXTERNAL_ID = /^[\w+=,.@:/-]{2,1224}$/;
+
+/** Why an organization's Bedrock credential cannot use these fields (it names a workstation's AWS profile), or null. */
+export function bedrockOrgSourceProblem(fields: Record<string, string>): string | null {
+  return (fields.awsProfile ?? '').trim()
+    ? "an organization's Bedrock credential cannot use an AWS profile of a workstation: use an access key, with a role to assume if you want renewing keys"
+    : null;
+}
+
 /** Why these field values cannot work, or null. Used by the page before sealing and by the runner before storing. */
 export function validateBackendFields(
   id: BackendId,
@@ -262,10 +319,28 @@ export function validateBackendFields(
       return 'the AWS region looks wrong (for example us-east-1)';
     const hasKeys = !!v('accessKeyId') && !!v('secretAccessKey');
     const someKey = !!v('accessKeyId') || !!v('secretAccessKey');
+    if (v('awsProfile')) {
+      const org = endpointOpts.orgSourced ? bedrockOrgSourceProblem(fields) : null;
+      if (org) return org;
+      if (!AWS_PROFILE_NAME.test(v('awsProfile')))
+        return 'the AWS profile name looks wrong (letters, digits and _ . + @ -, not starting with -)';
+      if (v('bearerToken') || someKey || v('sessionToken') || v('roleArn'))
+        return 'an AWS profile replaces the keys and the role: leave them empty';
+      return url('baseUrl', 'the Bedrock endpoint URL');
+    }
+    if (v('roleArn')) {
+      if (!AWS_ROLE_ARN.test(v('roleArn')))
+        return 'the IAM role looks wrong (for example arn:aws:iam::123456789012:role/bedrock)';
+      if (v('bearerToken')) return 'a Bedrock API key cannot assume a role';
+      if (!hasKeys) return 'assuming a role needs an AWS access key';
+      if (v('externalId') && !AWS_EXTERNAL_ID.test(v('externalId'))) return 'the external id looks wrong';
+      return url('baseUrl', 'the Bedrock endpoint URL');
+    }
+    if (v('externalId')) return 'an external id is only used with a role to assume';
     if (v('bearerToken') && someKey) return 'enter either a Bedrock API key or an AWS access key, not both';
     if (someKey && !hasKeys) return 'an AWS access key needs both the key id and the secret';
     if (!v('bearerToken') && !hasKeys)
-      return 'enter a Bedrock API key, or an AWS access key id and secret access key';
+      return 'enter a Bedrock API key, an AWS access key, or an AWS profile of this workstation';
     return url('baseUrl', 'the Bedrock endpoint URL');
   }
   if (id === 'vertex') {

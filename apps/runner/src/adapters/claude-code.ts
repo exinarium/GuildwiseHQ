@@ -49,6 +49,8 @@ import {
   type BedrockBoxAuth,
   type BoxPlanInput,
   bedrockModelCredential,
+  bedrockRequestKeys,
+  bedrockSourceFailure,
   boundDirsOf,
   boxedBackendEnv,
   boxedClaudeEnv,
@@ -77,6 +79,12 @@ import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
 import { alwaysPathRefusal, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
+import {
+  AwsCredentialError,
+  type AwsCredentialSource,
+  type AwsSourceDeps,
+  bedrockCredentialSource,
+} from '../direct/aws-credentials.ts';
 import { type FetchFn, GoogleTokenError, parseServiceAccount } from '../direct/google-sa.ts';
 import type { BackendConfig, ProviderStore } from '../direct/store.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
@@ -138,6 +146,9 @@ const BOX_CLOUD_CREDENTIAL_ENV = [
   'AWS_SESSION_TOKEN',
   'AWS_BEARER_TOKEN_BEDROCK',
   'AWS_PROFILE',
+  'AWS_DEFAULT_PROFILE',
+  'AWS_ROLE_ARN',
+  'AWS_ROLE_SESSION_NAME',
   'AWS_SHARED_CREDENTIALS_FILE',
   'AWS_CONFIG_FILE',
   'AWS_WEB_IDENTITY_TOKEN_FILE',
@@ -895,6 +906,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       googleToken?: { fetch: FetchFn; allowTokenUri?: boolean; now?: () => number };
       /** Test hook (GWP-560): the header a boxed Bedrock route takes its bearer in (default `BEDROCK_BOX_AUTH`). Never passed by registry.ts. */
       bedrockAuth?: BedrockBoxAuth;
+      /**
+       * Test hook (GWP-561): how a Bedrock profile or role source gets its keys (a fake AWS CLI, a fake STS on 127.0.0.1, a
+       * clock). Never passed by registry.ts.
+       */
+      awsCredentials?: Omit<AwsSourceDeps, 'sessionRef'>;
     } = {},
   ) {
     this.registry =
@@ -1626,10 +1642,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    */
   private boxCredential(input: ShiftStartInput, bk?: BackendSession): ModelCredential {
     if (bk) {
-      // GWP-521: the key material is read again from the store for each request (temporary credentials)
+      // GWP-521: the key material is read again from the store for each request (temporary credentials); GWP-561: a profile
+      // or role source gets and renews its keys in runner memory, per session
       if (bk.backend === 'bedrock')
-        return bedrockModelCredential(bk.config, bk.model, () =>
-          this.host.providers?.getBackend('bedrock', input.orgId, input.account),
+        return bedrockModelCredential(
+          bk.config,
+          bk.model,
+          () => this.host.providers?.getBackend('bedrock', input.orgId, input.account),
+          this.bedrockSource(bk.config, input.shiftId, 'could not start the DevOps box on Bedrock'),
         );
       // GWP-522: the access token is minted and refreshed from the service account in runner memory, per session
       if (bk.backend === 'vertex') {
@@ -1664,7 +1684,44 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         const why = err instanceof GoogleTokenError ? err.message : 'the access token could not be minted';
         throw new Error(`could not start the DevOps box on Vertex AI: ${why}`);
       }
+    // GWP-561: a profile or role source gets its first keys before the box starts (an expired SSO login fails the start)
+    if (cred.kind === 'bedrock' && cred.renewing)
+      try {
+        await bedrockRequestKeys(cred);
+      } catch (err) {
+        throw new Error(`could not start the DevOps box on Bedrock: ${(err as Error).message}`);
+      }
     return cred;
+  }
+
+  /**
+   * GWP-561: the renewing source of a Bedrock credential (an AWS profile or a role), or null for stored keys. A source that
+   * cannot be built fails the start with `what`, naming the source.
+   */
+  private bedrockSource(cfg: BackendConfig, sessionRef: string, what: string): AwsCredentialSource | null {
+    try {
+      return bedrockCredentialSource(cfg, { ...this.host.awsCredentials, sessionRef });
+    } catch (err) {
+      throw new Error(
+        `${what}: Bedrock credentials: ${err instanceof AwsCredentialError ? err.message : 'the credential source cannot be used'}`,
+      );
+    }
+  }
+
+  /**
+   * GWP-561: an unboxed or path-limited Bedrock session on a profile or role source gets the source's keys once, at its start,
+   * in its process env (as stored keys are); they are not renewed during the session. A failing source fails the start.
+   */
+  private async bedrockStartKeys(bk: BackendSession | undefined, sessionRef: string): Promise<void> {
+    if (bk?.backend !== 'bedrock') return;
+    const source = this.bedrockSource(bk.config, sessionRef, 'could not start on Bedrock');
+    if (!source) return;
+    try {
+      const keys = await source.credentials();
+      bk.env = backendProcessEnv(bk.config, bk.model, { bedrockKeys: keys });
+    } catch (err) {
+      throw new Error(`could not start on Bedrock: ${bedrockSourceFailure(source, err)}`);
+    }
   }
 
   /** The usage of a boxed session, from the proxy's ledger; a backend session's is stamped as its unboxed one is. */
@@ -1703,13 +1760,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       !(input.agent.isDevops && input.boxRequestId)
     )
       throw new Error(`runtime_role_refused: ${devopsBackendUnboxed('this DevOps shift')}`);
-    const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account, {
-      boxed: !!(input.agent.isDevops && input.boxRequestId),
-    });
+    const boxed = !!(input.agent.isDevops && input.boxRequestId);
+    const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account, { boxed });
     this.assertClaudeSignIn(bk, account);
     // The Vertex key file exists from here on: whatever fails before the process runs (and so before its exit hook can remove
     // the file) removes it.
     try {
+      // GWP-561: a boxed session's route gets the keys itself; any other gets them once, now
+      if (!boxed) await this.bedrockStartKeys(bk, input.shiftId);
       return await this.startShiftSession(input, account, bk, scope ?? undefined);
     } catch (err) {
       bk?.cleanup();
@@ -2747,6 +2805,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     this.assertClaudeSignIn(bk, account);
     // see `start`: the Vertex key file is removed when anything fails before the process runs
     try {
+      // GWP-561: a chat is never boxed: a profile or role source gives its keys once, now
+      await this.bedrockStartKeys(bk, input.chatId);
       // REVIEW B1: the command gets the split folders too (as `start` does): the own main clone is never an `--add-dir`
       // (Claude Code opens an added directory writable, GWP-86); the git dir stays one
       const cmdInput = workPolicy

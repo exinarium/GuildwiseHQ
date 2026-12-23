@@ -421,7 +421,7 @@ function ShareAgainDialog({
   const share = useShareOrgProviderKey(p.provider);
   const toast = useToast();
   const target = toTarget(w);
-  const problem = draftProblem(p.provider, draft);
+  const problem = draftProblem(p.provider, draft, { orgSourced: true });
   return (
     <Dialog
       open
@@ -483,7 +483,7 @@ function SetKeyDialog({
   const [picked, setPicked] = useState<Set<string>>(() => new Set(targets.map((t) => t.workstationId)));
   const me = useMe();
   const set = useSetOrgProviderKey(p.provider);
-  const problem = draftProblem(p.provider, draft);
+  const problem = draftProblem(p.provider, draft, { orgSourced: true });
   const chosen = targets
     .filter((t) => picked.has(t.workstationId))
     .map(toTarget)
