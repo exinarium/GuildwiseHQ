@@ -154,6 +154,11 @@ const config = defineConfig({
     // The vault folder of Storage connections: needs the owner's local approval for a new vault on its own test runner, which the
     // runner refuses from an agent session, so it is left out of tester shifts (LOCAL_APPROVAL_PROJECTS). Own user and runner.
     { name: 'storage-vault', testMatch: 'storage-vault.spec.ts', dependencies: ['auth'] },
+    {
+      name: 'maintenance-vault-file',
+      testMatch: 'maintenance-vault-file.spec.ts',
+      dependencies: ['auth'],
+    },
     // Public form files straight from the browser to an https S3 stand-in (presigned PUT), and the local relay: its own
     // user and mock runner.
     { name: 'storage-direct', testMatch: 'storage-direct.spec.ts', dependencies: ['auth'] },

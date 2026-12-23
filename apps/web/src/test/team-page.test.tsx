@@ -12,7 +12,9 @@ const USER = ID(1);
 const WS1 = ID(10);
 const WS2 = ID(11);
 const PROJ = ID(70);
-const NOW = Date.now();
+// A fixed local clock (Thu 15 Oct 2026, no DST change near it): the page must not depend on when the test runs.
+const at = (h: number, m: number) => new Date(2026, 9, 15, h, m, 0, 0).getTime();
+const NOW = at(12, 0);
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -233,6 +235,8 @@ const me = () => ({
 });
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   hired = undefined;
   hrAgents = [];
   shifts = [];
@@ -276,7 +280,10 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetchMock);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 const mount = (qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) => {
   render(
@@ -476,13 +483,18 @@ describe('Capacity', () => {
     expect(cap).toHaveTextContent('Room for 2 more at once.');
   });
 
-  it('says it is at the limit, with the reset time', async () => {
+  it.each([
+    ['23:59', at(23, 59), 'Fri 16 Oct 00:59'], // the reset falls tomorrow: the day is named
+    ['00:00', at(0, 0), '01:00'],
+    ['12:00', at(12, 0), '13:00'],
+  ])('says it is at the limit, with the reset time (clock at %s)', async (_label, clock, shown) => {
+    vi.setSystemTime(clock);
     hrAgents = fullTeam();
-    stations = [station(WS1, 'Olga PC', 'limited', new Date(NOW + 3_600_000).toISOString())];
+    stations = [station(WS1, 'Olga PC', 'limited', new Date(clock + 3_600_000).toISOString())];
     mount();
     const cap = await screen.findByTestId('team-capacity');
     await waitFor(() => expect(cap).toHaveTextContent('At the limit of your AI plan'));
-    expect(cap).toHaveTextContent(/Work goes on by itself when it resets at \S+\./);
+    expect(cap).toHaveTextContent(`Work goes on by itself when it resets at ${shown}.`);
     expect(await state()).toBe('limited');
   });
 

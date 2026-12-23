@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { vaultFileContent, vaultFileStep } from './mock-vault-file.ts';
 
 type Action =
   | 'ok'
@@ -842,6 +843,45 @@ async function devopsMain(brief: DevopsBrief): Promise<number> {
     emit({
       kind: 'final',
       text: `mock devops scan (${note}): ${r.code === 0 ? r.out.trim() : (r.err || r.out).trim()}`,
+    });
+    return 0;
+  }
+  // Replace a stored file document under the maintenance permission (`[vault_file:<PROJECT KEY>:<to>]`). The file is
+  // written under the shift's scratch folder: the request folder is not one of the roots `vault-file` reads from.
+  // A refusal (permission off) still ends the request as done: the refusal is in the DevOps log and in the summary.
+  const vaultFile = vaultFileStep(d.summary);
+  if (vaultFile) {
+    const { name, title, body } = vaultFileContent(vaultFile.to);
+    const dir = join(process.env.AOM_SCRATCH ?? process.cwd(), '.guildwise-mock');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, name);
+    writeFileSync(file, body);
+    const v = aom([
+      'maintenance',
+      'vault-file',
+      '--file',
+      file,
+      '--project',
+      vaultFile.project,
+      '--to',
+      vaultFile.to,
+      '--title',
+      title,
+    ]);
+    const note = (v.code === 0 ? v.out.trim() : `maintenance refused: ${(v.err || v.out).trim()}`).slice(
+      0,
+      300,
+    );
+    const r = aom([
+      'devops-done',
+      '--summary',
+      `mock: ${note}`,
+      '--command',
+      `aom maintenance vault-file --project ${vaultFile.project} --to ${vaultFile.to}`,
+    ]);
+    emit({
+      kind: 'final',
+      text: `mock devops vault file (${note}): ${r.code === 0 ? r.out.trim() : (r.err || r.out).trim()}`,
     });
     return 0;
   }

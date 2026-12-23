@@ -124,6 +124,15 @@ export function grantDevops(home: string, grant: { orgId: string; agentId: strin
   });
 }
 
+/** `guildwise-runner maintenance on|off <org>` on the runner of `home`, as the owner would type it. */
+export function maintenanceSwitch(home: string, state: 'on' | 'off', orgId: string): string {
+  assertOwnerTerminal();
+  return execFileSync('node', [paths.runnerBin, 'maintenance', state, orgId], {
+    env: runnerEnv(home),
+    encoding: 'utf8',
+  });
+}
+
 /** `guildwise-runner deny <id>` on the runner of `home`, as the owner would type it. */
 export function denyHeld(home: string, holdId: string): string {
   assertOwnerTerminal();
