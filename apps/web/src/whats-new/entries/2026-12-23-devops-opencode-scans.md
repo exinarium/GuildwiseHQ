@@ -1,5 +1,5 @@
 ---
-title: DevOps on opencode can now run read-only scans in the safety box
+title: DevOps on opencode runs read-only scans in the safety box
 date: 2026-12-23
 audience: owner
 help: /help/devops-and-hygiene#devops-engineer
