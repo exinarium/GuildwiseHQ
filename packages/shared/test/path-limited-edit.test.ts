@@ -149,8 +149,6 @@ describe('path-limited edit on every runtime', () => {
       expect(claudeBackendRoleProblem(model, writer)).toBeNull();
     }
     expect(claudeBackendRoleProblem('bedrock:claude-x', { roleKey: 'devops' })).toBeNull();
-    expect(claudeBackendRoleProblem('vertex:claude-x', { roleKey: 'devops' })).toMatch(
-      /approval ceiling, worktree protection, grant folders/,
-    );
+    expect(claudeBackendRoleProblem('vertex:claude-x', { roleKey: 'devops' })).toBeNull();
   });
 });

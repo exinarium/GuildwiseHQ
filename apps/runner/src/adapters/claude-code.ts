@@ -118,8 +118,8 @@ function boxedBackendSessionEnv(
 }
 
 /**
- * Cloud credential variables that never enter a box (GWP-521, defence in depth: none is ever put there). `AWS_CONTAINER_*` by
- * prefix.
+ * Cloud credential variables that never enter a box (GWP-521, GWP-522 for Google; defence in depth: none is ever put there).
+ * `AWS_CONTAINER_*` by prefix.
  */
 const BOX_CLOUD_CREDENTIAL_ENV = [
   'AWS_ACCESS_KEY_ID',
@@ -130,6 +130,11 @@ const BOX_CLOUD_CREDENTIAL_ENV = [
   'AWS_SHARED_CREDENTIALS_FILE',
   'AWS_CONFIG_FILE',
   'AWS_WEB_IDENTITY_TOKEN_FILE',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'GOOGLE_OAUTH_ACCESS_TOKEN',
+  'CLOUDSDK_AUTH_ACCESS_TOKEN',
+  'CLOUDSDK_AUTH_ACCESS_TOKEN_FILE',
+  'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE',
 ];
 
 /**

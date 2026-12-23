@@ -88,7 +88,9 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
       expect(verdict('vertex', r)).toBe(verdict('subscription', r));
     }
     for (const r of ['scan', 'prep'])
-      expect(verdict('vertex', r)).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders/);
+      expect(verdict('vertex', r)).toMatch(
+        /^DevOps needs its approval ceiling, worktree protection, grant folders/,
+      );
     expect(devopsOuterProblem({ agent: AGENTS.vertex }, 'no bash')).toBeNull();
   });
 

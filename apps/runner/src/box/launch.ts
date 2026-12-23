@@ -64,8 +64,9 @@ export function isModelApiHost(host: string): boolean {
     .replace(/\.$/, '')
     .replace(/^\[|\]$/g, '');
   if (/^bedrock-runtime(-fips)?\.[a-z0-9-]+\.amazonaws\.com$/.test(h)) return true;
-  // GWP-522: Vertex AI's multi-region hosts
+  // GWP-522: Vertex AI's multi-region and regional hosts
   if (/^aiplatform\.[a-z0-9-]+\.rep\.googleapis\.com$/.test(h)) return true;
+  if (/^[a-z0-9-]+-aiplatform\.googleapis\.com$/.test(h)) return true;
   return MODEL_API_HOSTS.some((m) => h === m || h.endsWith(`.${m}`));
 }
 
@@ -224,7 +225,8 @@ export function vertexModelCredential(
   o: { now?: () => number; allowTokenUri?: boolean } = {},
 ): Extract<ModelCredential, { kind: 'vertex' }> {
   const sa = parseServiceAccount(cfg.fields.serviceAccountJson);
-  if (!sa) throw new Error('the Vertex AI service account key cannot be used (it is not a service account key)');
+  if (!sa)
+    throw new Error('the Vertex AI service account key cannot be used (it is not a service account key)');
   const projectId = (cfg.fields.projectId ?? '').trim();
   const region = (cfg.fields.region ?? '').trim() || 'global';
   if (!/^[a-z0-9-]+$/.test(projectId)) throw new Error('the Vertex AI credential has no valid project');
