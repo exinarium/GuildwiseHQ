@@ -27,6 +27,10 @@ export const ISOLATED: Record<string, string> = {};
 export const SEQUENTIAL: Record<string, string> = {
   'test/run-database.test.ts':
     'creates and drops databases on the test server: next to the workers cloning theirs (CREATE DATABASE ... TEMPLATE) its own CREATE DATABASE and DROP DATABASE (each waits for a checkpoint) went past the 30 s hook and test timeouts with 8 workers, and once even alone after the other files',
+  'test/remote-worker-heartbeat.test.ts':
+    'CPU timing: the late-heartbeat test expects the render to have reached its voice step within one fake-timer advance; with 8 busy workers the real async work before it was still running (step input), in two parallel runs; it passes alone and on the original config',
+  'test/forms-offline-flow.test.ts':
+    'CPU timing: the journey case reads the offline-link desk notice right after the sweep; with 8 busy workers it was not written yet (and once a resetDb deadlock), in two parallel runs; it passes alone and on the original config',
 };
 
 export type FileGroups = { shared: string[]; isolated: string[]; sequential: string[] };
