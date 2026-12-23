@@ -1017,8 +1017,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers`;
   }
 
-  private assertBox(): void {
-    const missing = this.boxMissing();
+  private assertBox(agent?: BoxAgent): void {
+    const missing = this.boxMissing(agent);
     if (missing) throw new Error(`the safety box for DevOps cannot start on this computer: ${missing}`);
   }
 
@@ -1760,7 +1760,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (realClaudeBlocked()) throw new RealClaudeBlockedError();
     // The DevOps engineer runs without the OS sandbox, so a missing bwrap/socat does not stop it. A scan is the exception:
     // it runs inside the sandbox or not at all (fail closed, whatever the runner's sandbox mode says).
-    if (input.devopsBox) this.assertBox();
+    // the box is judged for the agent's own model: a backend model needs that backend here, not this computer's Claude key
+    if (input.devopsBox)
+      this.assertBox({
+        model: input.agent.model,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
+        ...(input.account ? { account: input.account } : {}),
+      });
     else if (input.agent.isDevops && input.devopsGuard?.readOnlyScan === true) this.assertScanSandbox();
     else if (!input.agent.isDevops) this.assertCanRun();
     // path-limited edit (architect, writer): the runner's sandbox with a write scope, or a refusal naming the guarantee
