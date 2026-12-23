@@ -1,5 +1,5 @@
-import type { RuntimeAdapter } from '../adapters/types.ts';
 import { resetHarnessProbe } from '../adapters/harness-session.ts';
+import type { RuntimeAdapter } from '../adapters/types.ts';
 import { resetMacScopedProbe } from '../box/macos-launch.ts';
 import type { PathLimitedEnforcement } from './path-limited.ts';
 

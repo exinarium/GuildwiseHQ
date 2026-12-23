@@ -503,8 +503,8 @@ import {
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
 import { scratchGitStepKey } from './sandbox/scratch-git.ts';
-import { WriteLimitReport } from './sandbox/write-limit-report.ts';
 import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
+import { WriteLimitReport } from './sandbox/write-limit-report.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
@@ -2144,7 +2144,8 @@ export class Runner {
       await this.writeLimits.refresh(this.adapters.values(), { fresh: true });
       for (const [id] of this.adapters) {
         const f = this.writeLimits.get(id);
-        if (f?.writeLimit === 'not_working') this.log.warn(`write limit not working for ${id}: ${f.writeLimitReason}`);
+        if (f?.writeLimit === 'not_working')
+          this.log.warn(`write limit not working for ${id}: ${f.writeLimitReason}`);
       }
       if (send) await this.reportRuntimes();
     } catch (err) {

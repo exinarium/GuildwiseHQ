@@ -398,3 +398,75 @@ describe('HirePackDialog on every runtime', () => {
     expect(posts(HIRE)[0]).toMatchObject({ acknowledgeUnsandboxed: true });
   });
 });
+
+describe('write limit (path-limited edit) in the hire dialogs', () => {
+  /** The workstation with the given runtimes reporting their write limit. */
+  const withWriteLimit = (
+    limits: Partial<Record<Runtime, 'proven' | 'not_working' | 'unknown' | undefined>>,
+  ) => {
+    const s = station([]);
+    return {
+      ...s,
+      runtimes: s.runtimes.map((r) => {
+        const state = limits[r.id as Runtime];
+        return state
+          ? {
+              ...r,
+              writeLimit: state,
+              ...(state === 'not_working'
+                ? { writeLimitReason: 'path-limited edit cannot be enforced here: test' }
+                : {}),
+            }
+          : r;
+      }),
+    };
+  };
+  const openHire = async (roleKey: string, rt: Runtime) => {
+    const user = userEvent.setup();
+    wrap(<HireDialog open onOpenChange={() => undefined} prefill={{ roleKey, projectId: PROJ }} />);
+    const select = await screen.findByRole('combobox', { name: 'Runtime' });
+    await waitFor(() => expect(within(select).getByRole('option', { name: rt })).toBeInTheDocument());
+    await user.selectOptions(select, rt);
+    return user;
+  };
+
+  for (const roleKey of ['architect', 'writer'])
+    it(`${roleKey} on a runtime with no working write limit: reason shown, hire blocked`, async () => {
+      stations = [withWriteLimit({ codex: 'not_working' })];
+      const user = await openHire(roleKey, 'codex');
+      expect(await screen.findByTestId('hire-write-limit-problem')).toHaveTextContent(
+        'path-limited edit cannot be enforced here',
+      );
+      const hireButton = screen.getByRole('button', { name: 'Hire' });
+      expect(hireButton).toBeDisabled();
+      await user.click(hireButton);
+      expect(posts('/api/agents')).toHaveLength(0);
+    });
+
+  it('the same computer takes a builder, and the architect on a runtime that proved it', async () => {
+    stations = [withWriteLimit({ codex: 'not_working', gemini: 'proven' })];
+    roles.push(BUILTIN_ROLES.find((r) => r.key === 'builder'));
+    try {
+      await openHire('builder', 'codex');
+      expect(screen.queryByTestId('hire-write-limit-problem')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Hire' })).toBeEnabled();
+    } finally {
+      roles.pop();
+    }
+  });
+
+  it('an architect on a computer that has not reported: a note, and the hire is not blocked', async () => {
+    stations = [station([])];
+    await openHire('architect', 'gemini');
+    expect(await screen.findByTestId('hire-write-limit-unknown')).toBeInTheDocument();
+    expect(screen.queryByTestId('hire-write-limit-problem')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Hire' })).toBeEnabled();
+  });
+
+  it('the crew (it includes an architect) is blocked on a computer whose Claude Code write limit is not working', async () => {
+    stations = [withWriteLimit({ 'claude-code': 'not_working' })];
+    wrap(<CrewHireDialog open onOpenChange={() => undefined} />);
+    expect(await screen.findByTestId('crew-write-limit-problem')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^hire/i })).toBeDisabled();
+  });
+});

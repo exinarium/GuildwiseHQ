@@ -638,12 +638,20 @@ export async function patchAgent(
           })
         : undefined;
     // A new role or new permissions on the same runtime: the agent stays where it is, so the write limit is checked here.
-    if ((roleChanged || changes.permissions) && !(next.runtime && next.runtime !== a.runtime) && a.workstation_id) {
+    if (
+      (roleChanged || changes.permissions) &&
+      !(next.runtime && next.runtime !== a.runtime) &&
+      a.workstation_id
+    ) {
       const perms = (next.permissions ?? role?.definition.permissions) as AgentPermissions | undefined;
       assertWriteLimit(
         await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [a.workstation_id]),
         next.runtime ?? a.runtime,
-        { roleKey: next.roleKey ?? a.role_key, isDevops: a.is_devops === true, ...(perms ? { permissions: perms } : {}) },
+        {
+          roleKey: next.roleKey ?? a.role_key,
+          isDevops: a.is_devops === true,
+          ...(perms ? { permissions: perms } : {}),
+        },
       );
     }
     await ctx.store.append(

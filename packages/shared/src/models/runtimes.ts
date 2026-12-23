@@ -162,9 +162,10 @@ export const needsWriteLimit = (role: RoleForRuntimeCheck): boolean =>
   !role.isDevops && role.roleKey !== 'devops' && !isCeoRole(role) && isPathLimitedEdit(role);
 
 /** What a runtime report says about the write limit; absent (an older runner, not checked yet) is unknown. */
-export function writeLimitOf(
-  r: { writeLimit?: WriteLimitState; writeLimitReason?: string } | undefined,
-): { state: WriteLimitState; reason?: string } {
+export function writeLimitOf(r: { writeLimit?: WriteLimitState; writeLimitReason?: string } | undefined): {
+  state: WriteLimitState;
+  reason?: string;
+} {
   const state = r?.writeLimit ?? 'unknown';
   return r?.writeLimitReason ? { state, reason: r.writeLimitReason } : { state };
 }

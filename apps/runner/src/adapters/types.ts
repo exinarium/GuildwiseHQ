@@ -10,11 +10,11 @@ import type {
   ReportedProvider,
   Usage,
 } from '@aom/shared';
-import type { PathLimitedEnforcement } from '../sandbox/path-limited.ts';
 import type { GrantContext } from '../box/folder-check.ts';
 import type { GrantedSkill } from '../capabilities/materialize.ts';
 import type { GuardConfig } from '../devops/guard.ts';
 import type { ReviewerRun } from '../review/reviewer-sandbox.ts';
+import type { PathLimitedEnforcement } from '../sandbox/path-limited.ts';
 import type { Sandbox } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 

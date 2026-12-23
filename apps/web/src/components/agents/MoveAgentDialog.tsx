@@ -1,10 +1,17 @@
-import { agentPlacementProblem, CEO_EFFECTIVE_PERMISSIONS, isCeoRole } from '@aom/shared';
+import {
+  type AgentPermissions,
+  agentPlacementProblem,
+  CEO_EFFECTIVE_PERMISSIONS,
+  getBuiltinRole,
+  isCeoRole,
+} from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMoveTargets, useRehomeAgent } from '../../api/queries/members.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Dialog, ErrorBox, Select, TextInput } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 
 /** What the move dialog needs to know about an agent (the Agents page and the org chart both map to it). */
 export type MovableAgent = {
@@ -16,6 +23,8 @@ export type MovableAgent = {
   isDevops: boolean;
   /** The agent's role: the CEO's fixed profile lets the dialog say before the move where it cannot run. */
   roleKey?: string;
+  /** The agent's permissions (the write limit rule needs them); a built-in role's are used when absent. */
+  permissions?: AgentPermissions;
 };
 
 /**
@@ -50,6 +59,17 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
           permissions: CEO_EFFECTIVE_PERMISSIONS,
         })
       : null;
+  // path-limited edit (the architect, the writer): a computer that reported no working write limit cannot take it
+  const movePermissions =
+    agent?.permissions ?? (agent?.roleKey ? getBuiltinRole(agent.roleKey)?.permissions : undefined);
+  const writeLimit =
+    station && agent?.roleKey && movePermissions
+      ? writeLimitCheck(station.runtimes, effRuntime, {
+          roleKey: agent.roleKey,
+          isDevops: agent.isDevops,
+          permissions: movePermissions,
+        })
+      : { problem: null, unknown: false };
   const rehomeUnsandboxed = !!station && isRuntimeUnsandboxed(station.runtimes, effRuntime);
   const [rehomeAck, setRehomeAck] = useState(false);
   const devopsThere = agent?.isDevops && station?.devops ? station.devops : null;
@@ -71,7 +91,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
           className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!eff || devopsThere) return;
+            if (!eff || devopsThere || writeLimit.problem) return;
             rehome.mutate(
               {
                 agentId: agent.id,
@@ -140,6 +160,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
               {ceoProblem}
             </p>
           )}
+          <WriteLimitNotice {...writeLimit} testId="move-write-limit" />
           <TextInput
             label="Model"
             placeholder={agent.model}
@@ -168,7 +189,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
             <Button
               type="submit"
               variant="primary"
-              disabled={rehome.isPending || !eff || !!devopsThere || !!ceoProblem}
+              disabled={rehome.isPending || !eff || !!devopsThere || !!ceoProblem || !!writeLimit.problem}
             >
               {rehoming ? 'Re-home' : 'Move'}
             </Button>

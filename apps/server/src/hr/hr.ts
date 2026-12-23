@@ -22,7 +22,13 @@ import {
 import { orgRoleOf, type Who } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadRole } from '../catalogue/loader.ts';
-import { agentScope, assertWriteLimit, fireAgent, manageableAgent, suggestNames } from '../commands/agents.ts';
+import {
+  agentScope,
+  assertWriteLimit,
+  fireAgent,
+  manageableAgent,
+  suggestNames,
+} from '../commands/agents.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { isNearDuplicate } from '../commands/ledger-checks.ts';
 import type { Ctx } from '../context.ts';
@@ -273,11 +279,15 @@ export async function applyRecommendation(
         const juniorId = randomUUID();
         const perms = a.permissions ?? {};
         // the junior is placed on the same computer and runtime: a write limit that stopped working since is refused here too
-        assertWriteLimit(await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [a.workstation_id]), a.runtime, {
-          roleKey: a.role_key,
-          isDevops: a.is_devops === true,
-          ...(a.permissions ? { permissions: a.permissions } : {}),
-        });
+        assertWriteLimit(
+          await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [a.workstation_id]),
+          a.runtime,
+          {
+            roleKey: a.role_key,
+            isDevops: a.is_devops === true,
+            ...(a.permissions ? { permissions: a.permissions } : {}),
+          },
+        );
         const effect = `${a.name} now takes large cards (${action.seniorModel}); ${name} was hired for small ones (${action.juniorModel})`;
         await ctx.store.append(
           [
