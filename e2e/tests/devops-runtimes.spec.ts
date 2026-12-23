@@ -177,9 +177,7 @@ test("the help article and the what's-new entry describe DevOps on every runtime
       )
       .first(),
   ).toBeVisible();
-  await expect(
-    page.getByText('Claude Code on Vertex AI:', { exact: false }).first(),
-  ).toBeVisible();
+  await expect(page.getByText('Claude Code on Vertex AI:', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('The Gemini CLI and Codex:', { exact: false }).first()).toBeVisible();
   await page.goto('/help');
   await page.getByTestId('help-open-whats-new').click();
