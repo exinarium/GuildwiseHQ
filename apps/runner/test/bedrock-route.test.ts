@@ -749,11 +749,13 @@ describe('the Bedrock route in the egress proxy (a fake Bedrock on this workstat
       'x-amz-content-sha256': 'BOX',
       'proxy-authorization': 'Basic BOX',
       cookie: 'a=BOX',
-      'x-goog-api-key': 'BOX',
       'api-key': 'BOX',
       'x-amzn-bedrock-trace': 'ENABLED',
     };
     try {
+      // x-goog-api-key is a bearer header too: on the strict route it next to x-api-key is refused, nothing forwarded
+      expect((await send(path, { 'x-api-key': plan.bearer, 'x-goog-api-key': 'BOX' })).status).toBe(401);
+      expect(up.seen).toHaveLength(0);
       expect((await send(path, { 'x-api-key': plan.bearer, ...extra })).status).toBe(200);
       const h = up.seen[0]?.headers ?? {};
       expect(JSON.stringify(h)).not.toContain('BOX');

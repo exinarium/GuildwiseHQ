@@ -513,11 +513,14 @@ export function bearerHeadersPresent(h: IncomingHttpHeaders): string {
   const out: string[] = [];
   if (h['x-api-key'] !== undefined) out.push('x-api-key');
   if (h.authorization !== undefined) {
-    const scheme =
-      String(h.authorization)
-        .split(/\s/, 1)[0]
-        ?.replace(/[^A-Za-z0-9-]/g, '')
-        .slice(0, 20) ?? '';
+    // a scheme only when the value has one ("<scheme> <credentials>"); a bare token is never logged, not even in part
+    const value = String(h.authorization);
+    const scheme = /\s/.test(value)
+      ? (value
+          .split(/\s/, 1)[0]
+          ?.replace(/[^A-Za-z0-9-]/g, '')
+          .slice(0, 20) ?? '')
+      : '';
     out.push(`authorization(${scheme})`);
   }
   if (h['x-goog-api-key'] !== undefined) out.push('x-goog-api-key');

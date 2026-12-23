@@ -93,6 +93,8 @@ describe('bearerHeadersPresent: the deny line names headers and the scheme, neve
     expect(bearerHeadersPresent({ authorization: `${'X'.repeat(40)}:secret value` })).toBe(
       `authorization(${'X'.repeat(20)})`,
     );
+    // a bare token (no scheme) is not logged, not even its first characters
+    expect(bearerHeadersPresent({ authorization: 'sk-ant-SECRETTOKEN' })).toBe('authorization()');
   });
 });
 
