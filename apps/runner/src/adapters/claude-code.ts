@@ -62,6 +62,7 @@ import {
 } from '../box/launch.ts';
 import { launchMacBox, launchMacScopedBox, macBoxMissing, probeMacScopedBox } from '../box/macos-launch.ts';
 import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
+import { type BoxModelAudit, boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
 import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL } from '../browser/mcp.ts';
@@ -78,7 +79,12 @@ import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { shieldCommand } from '../sandbox/main-clone-shield.ts';
-import { harnessWriteScope, pathLimitedEnforcement, scopedLauncherFor } from '../sandbox/path-limited.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  scopedLauncherFor,
+} from '../sandbox/path-limited.ts';
 import { type WriteScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
@@ -1686,6 +1692,22 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
   }
 
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private pathLimitedInput() {
+    const platform = this.host.platform ?? process.platform;
+    return {
+      runtime: 'claude-code' as const,
+      platform,
+      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
+      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(this.pathLimitedInput());
+  }
+
   /**
    * Path-limited edit (docs/RUNNER.md): the write scope of an architect's or writer's card shift, or a thrown
    * `runtime_role_refused: path-limited edit cannot be enforced on this workstation: <reason>` (macOS, no working sandbox, a
@@ -1705,10 +1727,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         input.kind !== 'ceo' &&
         a.permissions.allowedTools.includes('edit') &&
         isPathLimitedEdit(a),
-      runtime: 'claude-code',
-      platform,
-      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
-      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
+      ...this.pathLimitedInput(),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? a.permissions.writableGlobs ?? [],
       warn: (m) => process.stderr.write(`WARN path-limited edit: ${m}\n`),
@@ -1741,15 +1760,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   /** runner-bare-bin (B2): the session's model ledger, and the route options that feed it. */
   private modelRoute(
     serverTools: 'none' | 'web_search',
-    audit?: {
-      sink: NonNullable<ShiftStartInput['boxAudit']>;
-      sessionRef: string;
-      shiftKind: 'devops' | 'release_prep';
-    },
+    audit?: BoxModelAudit,
   ): { ledger: ModelLedger; upstream: string; opts: Parameters<typeof modelProxyPlan>[2] } {
-    const ledger = new ModelLedger(
-      audit ? { audit: audit.sink, sessionRef: audit.sessionRef, shiftKind: audit.shiftKind } : {},
-    );
+    const ledger = new ModelLedger(ledgerAuditOptions(audit));
     return {
       ledger,
       upstream: this.host.modelUpstream ?? MODEL_UPSTREAM,
@@ -2128,23 +2141,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
   }
 
-  /** runner-bare-bin (S7): the ledger's audit sink of a boxed DevOps shift (absent without one). */
-  private auditOf(input: ShiftStartInput):
-    | {
-        sink: NonNullable<ShiftStartInput['boxAudit']>;
-        sessionRef: string;
-        shiftKind: 'devops' | 'release_prep';
-      }
-    | undefined {
-    if (!input.boxAudit) return undefined;
-    return {
-      sink: input.boxAudit,
-      sessionRef: input.shiftId,
-      shiftKind:
-        input.devopsGuard?.shiftKind === 'release_prep' || input.kind === 'release_prep'
-          ? 'release_prep'
-          : 'devops',
-    };
+  /** runner-bare-bin (S7): the ledger's audit sink of a boxed DevOps shift (absent without one); shared with opencode. */
+  private auditOf(input: ShiftStartInput): BoxModelAudit | undefined {
+    return boxAuditOf(input);
   }
 
   /** quiet-approvals S5: the same session on macOS, in the Seatbelt profile of its level (unit-tested; Mac QA required). */
@@ -2767,12 +2766,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     )
       return null;
     const platform = this.host.platform ?? process.platform;
-    const e = pathLimitedEnforcement({
-      runtime: 'claude-code',
-      platform,
-      probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
-      seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
-    });
+    const e = pathLimitedEnforcement(this.pathLimitedInput());
     if (e.kind === 'refused') {
       if (work) throw new Error(`runtime_role_refused: ${e.reason}`);
       return null;

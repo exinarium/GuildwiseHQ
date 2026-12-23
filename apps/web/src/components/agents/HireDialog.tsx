@@ -18,10 +18,17 @@ import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { getLastProjectKey } from '../../lib/lastProject.ts';
 import { useBusinessView } from '../../lib/orgMode.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import {
+  agentWarning,
+  isRuntimeUnsandboxed,
+  sandboxReasonOf,
+  writeLimitCheck,
+  writeLimitOption,
+} from '../../lib/sandbox.ts';
 import { unionExtras } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Callout, Dialog, ErrorBox, Segmented, Select, TextInput } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 import { isOfficeOnly, isOfficeRefusalError, OfficeRefusalNotice } from '../workstations/OfficeOnly.tsx';
 import { HirePackAgentForm } from './HirePackAgentForm.tsx';
 import { type Access, ProjectAccessEditor } from './ProjectAccess.tsx';
@@ -162,6 +169,14 @@ export function HireDialog({
           { roleKey: role.key, permissions: role.permissions },
         )
       : null;
+  // path-limited edit: a computer that reported no working write limit cannot take the architect or the writer
+  const writeLimit =
+    !office && station && role?.permissions
+      ? writeLimitCheck(station.runtimes, effectiveRuntime, {
+          roleKey: role.key,
+          permissions: role.permissions,
+        })
+      : { problem: null, unknown: false };
   const stationList = station ? [station] : [];
   // no direct providers: an agent never runs on the direct API models
   const modelSuggestions = modelChoicesFor([effectiveRuntime], [], unionExtras(stationList)).flatMap((g) =>
@@ -181,6 +196,7 @@ export function HireDialog({
       errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed workstation';
     if (!name.trim()) errs.name = 'A name is required';
     if (runtimeProblem) errs.runtime = runtimeProblem;
+    if (writeLimit.problem) errs.runtime = writeLimit.problem;
     if (effectiveAccess.allowed !== null && effectiveAccess.allowed.length === 0)
       errs.access = 'Pick at least one project, or allow any project';
     if (!effectiveStation) errs.workstation = 'Add a workstation first';
@@ -327,11 +343,18 @@ export function HireDialog({
                   onChange={(e) => setRuntime(e.target.value)}
                   error={errors.runtime}
                 >
-                  {runtimeOptions.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
+                  {runtimeOptions.map((r) => {
+                    const o = writeLimitOption(
+                      station?.runtimes,
+                      r,
+                      role?.permissions ? { roleKey: role.key, permissions: role.permissions } : undefined,
+                    );
+                    return (
+                      <option key={r} value={r} disabled={o.disabled} title={o.title}>
+                        {o.label}
+                      </option>
+                    );
+                  })}
                 </Select>
                 <div>
                   <TextInput
@@ -365,6 +388,7 @@ export function HireDialog({
               This role cannot run on {effectiveRuntime}: {runtimeProblem}
             </Callout>
           )}
+          <WriteLimitNotice {...writeLimit} testId="hire-write-limit" />
           {modelCaution && (
             <Callout tone="warning" data-testid="hire-model-caution">
               {modelCaution}
@@ -464,7 +488,7 @@ export function HireDialog({
             <Button
               type="submit"
               variant="primary"
-              disabled={hire.isPending || hireDraft.isPending || officeRefused}
+              disabled={hire.isPending || hireDraft.isPending || officeRefused || !!writeLimit.problem}
             >
               Hire
             </Button>

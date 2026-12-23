@@ -1,4 +1,4 @@
-import type { RuntimeInfo } from '@aom/shared';
+import { type RoleForRuntimeCheck, type RuntimeInfo, writeLimitPlacement } from '@aom/shared';
 
 /** Where the sandbox guidance lives (the heading "Windows: run the runner inside WSL2"). */
 export const SANDBOX_DOCS_URL =
@@ -40,3 +40,37 @@ export const isRuntimeUnsandboxed = (runtimes: RuntimeInfo[], runtimeId: string)
 
 export const sandboxReasonOf = (runtimes: RuntimeInfo[], runtimeId: string): string | undefined =>
   runtimes.find((r) => r.id === runtimeId)?.sandboxReason;
+
+/**
+ * Path-limited edit (the architect, the writer): what the computer reported about the runner's write limit for this runtime.
+ * `problem` is the reason the runtime cannot take the role (the rule the server refuses with); `unknown` is the non-blocking
+ * note. Built on the shared rule: no second copy of it.
+ */
+export function writeLimitCheck(
+  runtimes: RuntimeInfo[],
+  runtimeId: string,
+  role: RoleForRuntimeCheck | undefined,
+): { problem: string | null; unknown: boolean } {
+  if (!Array.isArray(role?.permissions?.allowedTools)) return { problem: null, unknown: false };
+  const p = writeLimitPlacement(
+    role,
+    runtimeId,
+    runtimes.find((r) => r.id === runtimeId),
+  );
+  return { problem: p?.kind === 'refused' ? p.reason : null, unknown: p?.kind === 'unknown' };
+}
+
+/**
+ * A runtime option of a role picker: disabled, with the reason as its tooltip, when the computer reported no working write limit
+ * for this role (the architect, the writer). Same rule as `writeLimitCheck`.
+ */
+export function writeLimitOption(
+  runtimes: RuntimeInfo[] | undefined,
+  runtimeId: string,
+  role: RoleForRuntimeCheck | undefined,
+): { disabled: boolean; label: string; title?: string } {
+  const { problem } = writeLimitCheck(runtimes ?? [], runtimeId, role);
+  return problem
+    ? { disabled: true, label: `${runtimeId} (no write limit here)`, title: problem }
+    : { disabled: false, label: runtimeId };
+}

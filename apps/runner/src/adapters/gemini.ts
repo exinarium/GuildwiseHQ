@@ -24,7 +24,12 @@ import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { harnessWriteScope, withWriteScope } from '../sandbox/path-limited.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  withWriteScope,
+} from '../sandbox/path-limited.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
@@ -730,6 +735,20 @@ export class GeminiAdapter implements RuntimeAdapter {
     };
   }
 
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private pathLimitedInput() {
+    return {
+      runtime: 'gemini' as const,
+      platform: this.host.platform ?? process.platform,
+      probe: () => this.sandboxProblem(),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(this.pathLimitedInput());
+  }
+
   private sandboxProblem(): { ok: boolean; reason: string } {
     return (this.host.sandboxProbe ?? (() => probeHarnessSandbox(this.host.platform)))();
   }
@@ -1216,9 +1235,7 @@ export class GeminiAdapter implements RuntimeAdapter {
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
     const writeScope = harnessWriteScope({
       pathLimited: edit && isPathLimitedEdit(input.agent),
-      runtime: 'gemini',
-      platform: this.host.platform ?? process.platform,
-      probe: () => this.sandboxProblem(),
+      ...this.pathLimitedInput(),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });

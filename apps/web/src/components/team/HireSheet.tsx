@@ -7,7 +7,7 @@ import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { getLastProjectKey } from '../../lib/lastProject.ts';
 import { useBusinessView } from '../../lib/orgMode.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
 import { ModelSelect, toChoice, unionExtras } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import {
@@ -21,6 +21,7 @@ import {
   TextInput,
   useToast,
 } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 import { isOfficeOnly, OfficeRefusalNotice } from '../workstations/OfficeOnly.tsx';
 import type { HirePrefill } from './AdaSuggestion.tsx';
 import { leastBusyComputer } from './defaults.ts';
@@ -143,6 +144,13 @@ function SheetForm({
           permissions: role.permissions,
         })
       : null;
+  const writeLimit =
+    !office && station && role?.permissions
+      ? writeLimitCheck(station.runtimes, effectiveRuntime, {
+          roleKey: role.key,
+          permissions: role.permissions,
+        })
+      : { problem: null, unknown: false };
   const unsandboxed = !office && !!station && isRuntimeUnsandboxed(station.runtimes, effectiveRuntime);
   const ackKey = `${effectiveComputer}:${effectiveRuntime}`;
   const acked = ackedFor === ackKey;
@@ -160,6 +168,7 @@ function SheetForm({
     if (unsandboxed && !acked)
       errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed workstation';
     if (runtimeProblem) errs.runtime = runtimeProblem;
+    if (writeLimit.problem) errs.runtime = writeLimit.problem;
     if (!effectiveComputer) errs.computer = 'Connect a computer first';
     setErrors(errs);
     if (Object.keys(errs).length || !role || officeRefused) return;
@@ -192,7 +201,7 @@ function SheetForm({
     );
   };
 
-  const blocked = loading || noComputer || officeRefused || hire.isPending;
+  const blocked = loading || noComputer || officeRefused || hire.isPending || !!writeLimit.problem;
   return (
     <form
       onSubmit={submit}
@@ -318,6 +327,7 @@ function SheetForm({
                   This role cannot run on {effectiveRuntime}: {runtimeProblem}
                 </Callout>
               )}
+              <WriteLimitNotice {...writeLimit} testId="hire-write-limit" />
             </div>
           </Disclosure>
           {noComputer && (

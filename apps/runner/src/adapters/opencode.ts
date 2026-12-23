@@ -34,7 +34,17 @@ import {
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import type { GrantContext } from '../box/folder-check.ts';
 import { GUARDED_MARKER, writeDevopsGuardShell } from '../box/guard-shell.ts';
-import { type BoxPlanInput, boxSandbox } from '../box/launch.ts';
+import {
+  type BoxPlanInput,
+  boxSandbox,
+  MODEL_UPSTREAM,
+  type ModelCredential,
+  type ModelProxyPlan,
+  modelProxyPlan,
+  PROVIDER_UPSTREAMS,
+} from '../box/launch.ts';
+import { boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
+import { type LedgerDialect, ModelLedger } from '../box/model-ledger.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { OpencodeRuntimeConfig } from '../config.ts';
 import type { GuardConfig } from '../devops/guard.ts';
@@ -49,7 +59,12 @@ import {
   realShellPath,
   systemRoBinds,
 } from '../sandbox/harness-sandbox.ts';
-import { harnessWriteScope, withWriteScope } from '../sandbox/path-limited.ts';
+import {
+  harnessWriteScope,
+  type PathLimitedEnforcement,
+  pathLimitedEnforcement,
+  withWriteScope,
+} from '../sandbox/path-limited.ts';
 import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
@@ -194,6 +209,85 @@ export function opencodeProviderConfig(providers: readonly ProviderConfig[]): Re
       };
   }
   return out;
+}
+
+/**
+ * GWP-564: the credential a DevOps box's model proxy carries for the agent's provider (the same `modelProxyPlan` as Claude
+ * Code's: an Anthropic key is its `api_key` kind, unchanged), the ledger dialect of its wire format, or why it cannot.
+ * `upstream` (a test hook) replaces the vendor API or the endpoint before the plan is built, never after.
+ */
+export function opencodeModelCredential(
+  p: ProviderConfig,
+  model: string,
+  upstream?: string,
+): { cred: ModelCredential; upstream?: string; dialect: LedgerDialect } | { problem: string } {
+  const source = p.source === 'org' ? 'org' : 'workstation';
+  switch (p.id) {
+    case 'anthropic':
+      if (!p.apiKey) return { problem: 'anthropic has no key here' };
+      return {
+        cred: { kind: 'api_key', apiKey: p.apiKey },
+        ...(upstream ? { upstream } : {}),
+        dialect: 'anthropic',
+      };
+    case 'openai':
+    case 'google':
+      if (!p.apiKey) return { problem: `${p.id} has no key here` };
+      return {
+        cred: {
+          kind: 'provider',
+          provider: p.id,
+          apiKey: p.apiKey,
+          baseUrl: upstream ?? PROVIDER_UPSTREAMS[p.id],
+          model,
+          source,
+        },
+        dialect: p.id === 'openai' ? 'openai-responses' : 'gemini',
+      };
+    case 'openai-compatible': {
+      const baseUrl = upstream ?? p.baseUrl;
+      if (!baseUrl) return { problem: 'the OpenAI-compatible endpoint has no address' };
+      return {
+        cred: {
+          kind: 'provider',
+          provider: 'openai-compatible',
+          ...(p.apiKey ? { apiKey: p.apiKey } : {}),
+          baseUrl,
+          model,
+          source,
+        },
+        dialect: 'openai-chat',
+      };
+    }
+    default:
+      return { problem: `${String(p.id)} cannot be carried by the runner's audited model route` };
+  }
+}
+
+/**
+ * GWP-564: the inline `provider` section of a DevOps box: the one provider of its model, whose `baseURL` is the plan's
+ * route and whose key is the plan's per-session bearer (never the real key, never the stand-in).
+ */
+export function opencodeBoxProviderConfig(p: ProviderConfig, plan: ModelProxyPlan): Record<string, unknown> {
+  const base = `http://127.0.0.1:${BRIDGE_PORT}${plan.route.prefix}`;
+  const suffix = p.id === 'google' ? '/v1beta' : p.id === 'openai-compatible' ? '' : '/v1';
+  const options = { baseURL: `${base}${suffix}`, apiKey: plan.bearer };
+  if (p.id !== 'openai-compatible') return { [p.id]: { options } };
+  return {
+    'openai-compatible': {
+      npm: '@ai-sdk/openai-compatible',
+      name: 'OpenAI-compatible endpoint',
+      options,
+      models: Object.fromEntries(p.models.map((m) => [m, { name: m }])),
+    },
+  };
+}
+
+/** GWP-564: the refusal of a DevOps box whose audited model route cannot be set up (it never runs without it). */
+export function opencodeModelRouteRefusal(provider: string, why: string): Error {
+  return new Error(
+    `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], `the runner could not set up the audited model route for ${provider || 'the provider'} (${why}), and DevOps never runs without it`)}`,
+  );
 }
 
 // ------------------------------------------------------------------------------------------------ permissions
@@ -386,6 +480,20 @@ export class OpencodeAdapter implements RuntimeAdapter {
     return (this.store?.configured(orgId, pick) ?? []).filter((p) =>
       (OPENCODE_PROVIDERS as readonly string[]).includes(p.id),
     );
+  }
+
+  /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
+  private pathLimitedInput() {
+    return {
+      runtime: 'opencode' as const,
+      platform: this.host.platform ?? process.platform,
+      probe: () => this.sandboxProblem(),
+    };
+  }
+
+  /** What an architect's or writer's shift would get here now (the runtime report). */
+  async pathLimitedEnforcement(): Promise<PathLimitedEnforcement> {
+    return pathLimitedEnforcement(this.pathLimitedInput());
   }
 
   private sandboxProblem(): { ok: boolean; reason: string } {
@@ -757,7 +865,27 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const p = this.providers(agent.orgId, { provider: id, account: agent.account }).find((x) => x.id === id);
     if (!p || !opencodeRoute(p))
       return `${id || 'the provider'} is not set up on this workstation for DevOps: add its key or endpoint under Workstations > Model providers (the safety box never holds a key)`;
+    // GWP-564: the same dry check as the boxed start: the audited model route must be buildable
+    const why = this.modelRouteProblem(p, agent.model);
+    if (why) return `${id} cannot be carried by the runner's audited model route for DevOps: ${why}`;
     return null;
+  }
+
+  /** GWP-564: the credential of the box's model route for `p` (with the test hook's upstream), or why there is none. */
+  private boxModelCredential(p: ProviderConfig, model: string): ReturnType<typeof opencodeModelCredential> {
+    return opencodeModelCredential(p, model.slice(model.indexOf('/') + 1), this.host.routeUpstream?.(p.id));
+  }
+
+  /** GWP-564: why the audited model route of `p` cannot be built (a dry plan without an observer), or null. */
+  private modelRouteProblem(p: ProviderConfig, model: string): string | null {
+    const m = this.boxModelCredential(p, model);
+    if ('problem' in m) return m.problem;
+    try {
+      modelProxyPlan(m.cred, m.upstream ?? MODEL_UPSTREAM, { serverTools: 'none' });
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : 'the model route could not be built';
+    }
   }
 
   /** GWP-519: why the DevOps guard shell cannot be put in front of the outer box's bash on this computer, or null. */
@@ -842,6 +970,31 @@ export class OpencodeAdapter implements RuntimeAdapter {
       ...(input.account ? { account: input.account } : {}),
     });
     if (missing) throw new Error(`the safety box for DevOps cannot start on this computer: ${missing}`);
+    // GWP-564: the model only through Claude Code's model proxy plan (one route: the model's provider), fed into the ledger
+    // that writes the DevOps audit; a shift never runs without it
+    const used = this.providerOf(input.agent.model, input.orgId, input.account);
+    const m = this.boxModelCredential(used, input.agent.model);
+    if ('problem' in m) throw opencodeModelRouteRefusal(used.id, m.problem);
+    const audit = shift ? boxAuditOf(shift) : undefined;
+    if (shift && !audit)
+      throw opencodeModelRouteRefusal(used.id, 'the runner did not attach the model-call audit to this box');
+    const ledger = new ModelLedger({
+      ...ledgerAuditOptions(audit),
+      dialect: m.dialect,
+      shellTools: ['bash'],
+    });
+    let plan: ModelProxyPlan;
+    try {
+      plan = modelProxyPlan(m.cred, m.upstream ?? MODEL_UPSTREAM, {
+        serverTools: 'none',
+        observe: ledger.observer(),
+      });
+    } catch (e) {
+      throw opencodeModelRouteRefusal(
+        used.id,
+        e instanceof Error ? e.message : 'the model route could not be built',
+      );
+    }
     const bin = this.boxedBin();
     const requestId = 'shiftId' in input ? (input.boxRequestId as string) : `chat-${input.chatId}`;
     const agentDir = dirname(input.sandbox.home);
@@ -1051,11 +1204,6 @@ export class OpencodeAdapter implements RuntimeAdapter {
       const instructions = `${input.instructionsMarkdown ?? ''}${boxGrantLines(grants, boxHome, this.realHome())}`;
       const agentsFile = join(configDir, 'AGENTS.md');
       writeFileAtomic(agentsFile, instructions);
-      const all = this.providers(input.orgId, {
-        provider: input.agent.model.split('/')[0] ?? '',
-        account: input.account,
-      });
-      const used = this.providerOf(input.agent.model, input.orgId, input.account);
       const cmd = buildOpencodeCommand(
         {
           prompt: chat ? (input as ChatStartInput).message : (input as ShiftStartInput).prompt,
@@ -1064,9 +1212,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
           sessionEnv: { ...this.sessionEnv(input), HOME: boxHome, TMPDIR: tmp },
           configContent: {
             $schema: 'https://opencode.ai/config.json',
-            enabled_providers: all.map((p) => p.id),
-            provider: opencodeProviderConfig(all),
+            // GWP-564: only the model's provider, its key the route's bearer; titles go to the same model (and path)
+            enabled_providers: [used.id],
+            provider: opencodeBoxProviderConfig(used, plan),
             model: input.agent.model,
+            small_model: input.agent.model,
             autoupdate: false,
             share: 'disabled',
             permission: opencodeBoxPermission(input.agent.permissions, input.agent.roleKey),
@@ -1093,12 +1243,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
         delete env.DOCKER_CONTEXT;
         if (docker) Object.assign(env, docker.env);
       }
-      const routes = all.flatMap((p): EgressRoute[] => {
-        const r = opencodeRoute(p);
-        if (!r) return [];
-        const over = this.host.routeUpstream?.(p.id);
-        return [over ? { ...r, upstream: over, allowPrivateUpstream: true, orgSourced: false } : r];
-      });
+      const routes = [plan.route];
       const egress = outer ? shift?.outerEgress : undefined;
       // GWP-519: only the owner's entries the box's model routes go to (never the rest of the list)
       const privateEndpoints = [
@@ -1150,8 +1295,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
         contextTokens: () => parser.contextTokens(),
         ...(input.logFile ? { logFile: input.logFile } : {}),
         exitError: () => (parser.resultError ? `opencode: ${parser.resultError}` : undefined),
-        authFailure: (_stderr) => parser.authFailure,
+        // GWP-564: the proxy's view (the upstream status, outside the box) first
+        authFailure: (_stderr) => ledger.authFailed || parser.authFailure,
         usageLimit: (stderr) =>
+          ledger.usageLimit() ??
           opencodeUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
           opencodeUsageLimit(stderr, this.host.now?.()),
         onExit: async () => {
@@ -1214,9 +1361,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     // path-limited edit: the runner's sandbox with a write scope, or a refusal naming the guarantee (never unconfined)
     const writeScope = harnessWriteScope({
       pathLimited: edit && isPathLimitedEdit(input.agent),
-      runtime: 'opencode',
-      platform: this.host.platform ?? process.platform,
-      probe: () => this.sandboxProblem(),
+      ...this.pathLimitedInput(),
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });
