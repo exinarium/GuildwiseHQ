@@ -1,8 +1,10 @@
 import {
+  effectiveSwitch,
   type InvolvementLevel,
   involvementOf,
   type SetupOffersWire,
   SetupOffersWireSchema,
+  type SwitchValue,
 } from '@aom/shared';
 import { loadCeo } from '../ceo/state.ts';
 import { type Queryable, rows } from '../db/sql.ts';
@@ -53,8 +55,12 @@ export async function setupOffersFor(db: Queryable, workstationId: string): Prom
   );
   const roleName = (r: string | null) =>
     r === 'owner' ? 'Owner' : r === 'admin' ? 'Admin' : r === 'member' ? 'Member' : 'Member';
-  // The involvement question: Owner asked while nobody has chosen, Admin sees the level, a Member nothing.
-  const involvement = new Map<string, { level: InvolvementLevel; ask: boolean }>();
+  // The involvement question: Owner asked while nobody has chosen, Admin sees the level, a Member nothing. Switch 7
+  // goes with the level (read only): a later computer offers "Start without asking" only when it is at "Ada decides".
+  const involvement = new Map<
+    string,
+    { level: InvolvementLevel; ask: boolean; devopsOutside: SwitchValue }
+  >();
   for (const o of orgs) {
     if (o.role !== 'owner' && o.role !== 'admin') continue;
     const ceo = await loadCeo(db, o.org_id).catch(() => null);
@@ -62,6 +68,7 @@ export async function setupOffersFor(db: Queryable, workstationId: string): Prom
     involvement.set(o.org_id, {
       level: involvementOf(ceo.policy).level,
       ask: o.role === 'owner' && ceo.policy.involvement?.chosen === false,
+      devopsOutside: effectiveSwitch(ceo.policy, 'devops_outside'),
     });
   }
   const wire = {

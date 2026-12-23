@@ -295,3 +295,24 @@ describe('app API approval passkey', () => {
     });
   });
 });
+
+describe('app API row-2 offer on a later computer', () => {
+  it('POST involvement/devops-offer passes the body on, logs only the status, and is 404 without the route', async () => {
+    const devopsOfferChoose = vi.fn((_b: unknown) => ({ status: 200, body: { devopsOffer: 'auto' } }));
+    const { logs } = await start({ devopsOfferChoose });
+    expect(
+      await call('POST', '/app/v1/involvement/devops-offer', {
+        body: JSON.stringify({ devopsRequests: 'auto' }),
+      }),
+    ).toEqual({ status: 200, body: { devopsOffer: 'auto' } });
+    expect(devopsOfferChoose).toHaveBeenCalledWith({ devopsRequests: 'auto' });
+    expect(logs).toContain('app: devops offer answered 200');
+    expect((await call('POST', '/app/v1/involvement/devops-offer', { auth: null, body: '{}' })).status).toBe(
+      401,
+    );
+    expect(devopsOfferChoose).toHaveBeenCalledTimes(1);
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+    await start();
+    expect((await call('POST', '/app/v1/involvement/devops-offer', { body: '{}' })).status).toBe(404);
+  });
+});

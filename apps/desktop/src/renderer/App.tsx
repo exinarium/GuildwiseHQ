@@ -24,6 +24,8 @@ export interface Bridge {
   safety?(preset: 'balanced' | 'strict'): Promise<void>;
   /** The involvement question: the answer as clicked, or 'dismiss' for "Not now" (sends nothing). */
   involvement?(answer: InvolvementAnswer | 'dismiss'): Promise<void>;
+  /** A later computer's answer to "Start without asking" for DevOps (row 2 on this computer only). */
+  devopsOffer?(answer: 'auto' | 'ask'): Promise<void>;
   runner(verb: 'start' | 'stop' | 'restart'): Promise<void>;
   install(server: string, code?: string): Promise<void>;
   pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
@@ -94,6 +96,7 @@ export function Step({
   involvement,
   onInvolvement = () => {},
   onInvolvementNotNow = () => {},
+  onDevopsOffer = () => {},
   devopsTooLate = false,
 }: {
   step: StepLine;
@@ -105,6 +108,7 @@ export function Step({
   involvement?: InvolvementStepView;
   onInvolvement?: (a: InvolvementAnswer) => void;
   onInvolvementNotNow?: () => void;
+  onDevopsOffer?: (a: 'auto' | 'ask') => void;
   devopsTooLate?: boolean;
 }) {
   return (
@@ -138,6 +142,7 @@ export function Step({
           tooLate={devopsTooLate}
           onChoose={onInvolvement}
           onNotNow={onInvolvementNotNow}
+          onDevopsOffer={onDevopsOffer}
         />
       )}
       {(step.button === 'create-passkey' || (step.step === 'passkey' && step.button === 'try-again')) && (
@@ -500,6 +505,7 @@ export function SetupWindow({
                 involvement={state.involvement}
                 onInvolvement={(a) => void bridge.involvement?.(a)}
                 onInvolvementNotNow={() => void bridge.involvement?.('dismiss')}
+                onDevopsOffer={(a) => void bridge.devopsOffer?.(a)}
                 devopsTooLate={state.devopsTooLate}
               />
             ))}

@@ -351,7 +351,7 @@ test('Not now saves nothing and keeps Check-ins; a level picked in Settings > Ad
   const pc = await pairComputer(api, 'Later PC');
   const w1 = await pc.connect();
   expect(w1.features as string[]).toContain('involvement-choice:1');
-  expect(offerOf(w1, orgId)?.involvement).toEqual({ level: 'check_ins', ask: true });
+  expect(offerOf(w1, orgId)?.involvement).toEqual({ level: 'check_ins', ask: true, devopsOutside: 'ada' });
 
   // the owner picks Hands-on in Settings > Ada instead
   await page.goto('/settings/ada');
@@ -375,7 +375,7 @@ test('Not now saves nothing and keeps Check-ins; a level picked in Settings > Ad
   const web = await firstAnswer(api, { level: 'check_ins' });
   expect(await web.json()).toEqual({ applied: false, level: 'hands_on' });
   const w2 = await pc.connect();
-  expect(offerOf(w2, orgId)?.involvement).toEqual({ level: 'hands_on', ask: false });
+  expect(offerOf(w2, orgId)?.involvement).toEqual({ level: 'hands_on', ask: false, devopsOutside: 'owner' });
   expect(await pc.choose(orgId, 'check_ins')).toEqual({ applied: false, level: 'hands_on' });
   expect((await policyOf(api)).involvement.level).toBe('hands_on');
   expect(await policyEvents(orgId)).toHaveLength(events1);
@@ -406,7 +406,7 @@ test("the answer given at the Owner's computer is applied once: stored, the hub 
 
   // asked once: the next connect offers no question, a second answer (another computer, the web) is not applied
   const w2 = await pc.connect();
-  expect(offerOf(w2, orgId)?.involvement).toEqual({ level: 'hands_on', ask: false });
+  expect(offerOf(w2, orgId)?.involvement).toEqual({ level: 'hands_on', ask: false, devopsOutside: 'owner' });
   expect(await pc.choose(orgId, 'hands_off')).toEqual({ applied: false, level: 'hands_on' });
   expect(await (await firstAnswer(api, { level: 'hands_off' })).json()).toEqual({
     applied: false,
