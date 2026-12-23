@@ -44,7 +44,7 @@ import {
   wsHas,
 } from './pack-support.ts';
 import { refreshProjectSkillsNotice } from './project-skills-notice.ts';
-import { deliver } from './workstation-setup.ts';
+import { deliver, workstationIsProjectMember } from './workstation-setup.ts';
 
 /**
  * Capability packs (docs/ARCHITECTURE.md section 38.4). The owner adds a git URL and ref; a workstation fetches it, the first
@@ -948,7 +948,10 @@ async function integrityFailedOn(db: Queryable, packId: string, workstationId: s
   ));
 }
 
-/** `capabilities.project.report`: what a project's checkout carries. Only a member of the project's organization may report. */
+/**
+ * `capabilities.project.report`: what a project's checkout carries. Only an active member of the project, in its
+ * organization, may report (GWP-573: the GWP-536 membership rule). A refused report stores nothing and changes no notice.
+ */
 export async function applyProjectCapabilitiesReport(
   ctx: Ctx,
   ws: { id: string; userId: string },
@@ -956,7 +959,22 @@ export async function applyProjectCapabilitiesReport(
 ): Promise<void> {
   const p = await one(ctx.pool, 'SELECT id, org_id FROM projects WHERE id=$1', [msg.projectId]);
   if (!p) return;
-  if (!(await orgRoleOf(ctx.pool, ws.userId, p.org_id))) return;
+  const refused: 'not_org_member' | 'not_active_member' | null = !(await orgRoleOf(
+    ctx.pool,
+    ws.userId,
+    p.org_id,
+  ))
+    ? 'not_org_member'
+    : !(await workstationIsProjectMember(ctx.pool, ws.id, p.id))
+      ? 'not_active_member'
+      : null;
+  if (refused) {
+    ctx.log.warn(
+      { workstationId: ws.id, userId: ws.userId, projectId: msg.projectId, check: refused },
+      `project capabilities report refused: ${refused}`,
+    );
+    return;
+  }
   const m = msg as ProjectCapabilitiesReport;
   await ctx.store.append([
     {
