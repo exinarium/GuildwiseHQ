@@ -35,31 +35,35 @@ afterAll(async () => {
   for (const c of cleanups) await c();
 });
 
-interface Tool {
-  name?: string;
-  namespace?: string;
-  tools?: Tool[];
+/**
+ * What the fake model asks Codex to run. This Codex lists no top-level tools: nested tools, MCP tools included, are deferred
+ * and reached from JavaScript through the custom tool `exec` (`tools.mcp__<server>__<tool>`), so the call is made blind and the
+ * script reports which `aom_browser` tools the session lists and what the call returned or threw.
+ */
+const EXEC_SCRIPT = `
+const listed = ALL_TOOLS.filter((t) => t.name.includes('aom_browser')).map((t) => t.name);
+text('LISTED ' + JSON.stringify(listed));
+try {
+  const r = await tools.mcp__aom_browser__browser({ op: 'open', url: 'http://127.0.0.1:5173/' });
+  text('RESULT ' + JSON.stringify(r));
+} catch (e) {
+  text('ERROR ' + String((e && e.message) || e));
 }
+`;
 
-/** The browser tool as the request lists it: a flat function `mcp__aom_browser__browser`, or a namespace holding `browser`. */
-function findBrowserTool(body: string): { name: string; namespace?: string } | undefined {
-  let tools: Tool[] = [];
+/** The text of the `exec` call's output in the request that follows it. */
+function execOutput(body: string): string {
   try {
-    tools = (JSON.parse(body) as { tools?: Tool[] }).tools ?? [];
+    const input = (JSON.parse(body) as { input?: Array<{ type?: string; output?: unknown }> }).input ?? [];
+    const out = input.find((i) => i.type === 'custom_tool_call_output')?.output;
+    if (typeof out === 'string') return out;
+    return Array.isArray(out) ? out.map((o: { text?: string }) => o.text ?? '').join('\n') : '';
   } catch {
-    return undefined;
+    return '';
   }
-  for (const t of tools) {
-    if (t.name?.includes('aom_browser') && t.tools?.length) {
-      const inner = t.tools.find((x) => x.name?.includes('browser'));
-      if (inner?.name) return { name: inner.name, namespace: t.name };
-    }
-    if (t.name?.includes('aom_browser') && t.name.endsWith('browser')) return { name: t.name };
-  }
-  return undefined;
 }
 
-function fakeApi(bodies: string[]): Promise<{ url: string }> {
+function fakeApi(bodies: string[]): Promise<{ url: string; port: number }> {
   let calls = 0;
   const server = createServer((req, res) => {
     let b = '';
@@ -77,16 +81,9 @@ function fakeApi(bodies: string[]): Promise<{ url: string }> {
       const ev = (t: string, d: object) =>
         res.write(`event: ${t}\ndata: ${JSON.stringify({ type: t, ...d })}\n\n`);
       ev('response.created', { response: { id: `resp_${calls}` } });
-      const tool = calls === 1 ? findBrowserTool(b) : undefined;
-      if (tool)
+      if (calls === 1)
         ev('response.output_item.done', {
-          item: {
-            type: 'function_call',
-            call_id: 'call_1',
-            name: tool.name,
-            ...(tool.namespace ? { namespace: tool.namespace } : {}),
-            arguments: JSON.stringify({ op: 'open', url: 'http://127.0.0.1:5173/' }),
-          },
+          item: { type: 'custom_tool_call', call_id: 'call_1', name: 'exec', input: EXEC_SCRIPT },
         });
       else
         ev('response.output_item.done', {
@@ -107,13 +104,13 @@ function fakeApi(bodies: string[]): Promise<{ url: string }> {
     });
   });
   servers.push(server);
+  // Loopback in both modes: the harness box reaches it through the runner's proxy as a declared local test service
+  // (set up in `gate` for this test only), so no product setting is touched.
   return new Promise((r) =>
-    server.listen(0, '127.0.0.1', () =>
-      r({
-        // the harness box reaches the fake API through the runner's proxy, by a host name the upstream setting maps to it
-        url: `http://${MODE === 'harness' ? 'fake.test' : '127.0.0.1'}:${(server.address() as { port: number }).port}`,
-      }),
-    ),
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as { port: number }).port;
+      r({ url: `http://127.0.0.1:${port}`, port });
+    }),
   );
 }
 
@@ -227,7 +224,6 @@ async function gate(config: 'A' | 'B') {
       home: join(dir, 'owner-home'),
       parent: { PATH: process.env.PATH ?? '' },
       extraArgs,
-      ...(MODE === 'harness' ? { upstream: { url: api.url } } : {}),
     },
   );
   const nodeBin = dirname(realpathSync(process.execPath));
@@ -264,19 +260,22 @@ async function gate(config: 'A' | 'B') {
     maxShiftMinutes: 3,
     logFile: join(dir, 'shift.jsonl'),
     browserMcp: true,
+    ...(MODE === 'harness' ? { testServiceDomains: [`127.0.0.1:${api.port}`] } : {}),
   } as never);
   const events: RuntimeEvent[] = [];
   for await (const e of session.events()) events.push(e);
   const log = readFileSync(join(dir, 'shift.jsonl'), 'utf8');
   const second = bodies[1] ?? '';
-  const ran = second.includes('GATE-PAGE-TITLE');
-  const refused = /cancelled|requires approval|rejected|denied/i.exec(second)?.[0];
+  const out = execOutput(second);
+  const ran = out.includes('GATE-PAGE-TITLE');
+  const listed = /LISTED \[[^\]]*aom_browser/.test(out);
+  const detail = out.replace(/\s+/g, ' ').slice(0, 300);
   const version = spawnSync(BIN as string, ['--version'], { encoding: 'utf8' }).stdout.trim();
   const argv = log.includes('mcp_servers') ? 'see shift.jsonl' : 'n/a';
   console.log(
-    `GATE version=${version} mode=${MODE} config=${config} argv=${argv} outcome=${ran ? 'tool ran' : `tool did not run${refused ? ` (${refused})` : ''}`}`,
+    `GATE version=${version} mode=${MODE} config=${config} argv=${argv} listed=${listed} outcome=${ran ? 'tool ran' : `tool did not run (${detail || 'no exec output; no request after the call'})`}`,
   );
-  return { ran, bodies, events, ipc };
+  return { ran, listed, bodies, events, ipc };
 }
 
 describe.skipIf(!BIN || !bwrapOk)('typed browser tool on the real codex binary (gate)', () => {
@@ -284,12 +283,15 @@ describe.skipIf(!BIN || !bwrapOk)('typed browser tool on the real codex binary (
     root = realpathSync(homeTemp('cx-mcp-'));
   });
   for (const config of ['A', 'B'] as const)
-    it(`config ${config}: the tool is listed and the call outcome is recorded (B must open the page)`, async () => {
+    it(`config ${config}: the call outcome is recorded (B must list the tool and open the page)`, async () => {
       const r = await gate(config);
-      expect(r.bodies[0]).toContain('aom_browser');
+      expect(r.bodies.length).toBeGreaterThan(1);
       // config A (no approval key) is recorded, not required: under approval_policy=never Codex may refuse the call
       // (the GATE line says which). Config B is the one that must run the tool.
-      if (config === 'B') expect(r.ran).toBe(true);
+      if (config === 'B') {
+        expect(r.listed).toBe(true);
+        expect(r.ran).toBe(true);
+      }
       expect(r.events.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
     }, 180_000);
 });
