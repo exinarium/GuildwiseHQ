@@ -18,7 +18,7 @@ import {
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { homeTemp } from './bin-home.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, tmp, visibleMountAt } from './helpers.ts';
 import { sealWs } from './seal-helpers.ts';
 
 vi.mock('node:fs', async (importOriginal) =>
@@ -311,9 +311,16 @@ describe('GWP-518: the DevOps outer box on opencode (test hook outerBox; still r
       bridgePort: 3128,
       hiddenFromShell: [],
     });
+    // the CLI's own folder (here /usr/bin, as for a distro-installed opencode) is bound read-only too: the shim must still be
+    // what the box shows at every covered path, so it is bound after every other mount
+    expect(l.sandbox.readonly).toContain(dirname(realpathSync('/usr/bin/true')));
     for (const p of guardShellPaths())
-      expect(args.join(' ')).toContain(`--ro-bind ${l.sandbox.guardShell?.shim} ${p}`);
-    expect(args.join(' ')).toContain(`${l.sandbox.guardShell?.real} ${GUARD_REAL_SHELL_IN_BOX}`);
+      expect(visibleMountAt(args, p)).toEqual(['--ro-bind', l.sandbox.guardShell?.shim, p]);
+    expect(visibleMountAt(args, GUARD_REAL_SHELL_IN_BOX)).toEqual([
+      '--ro-bind',
+      l.sandbox.guardShell?.real,
+      GUARD_REAL_SHELL_IN_BOX,
+    ]);
     // the guard folder and the card worktrees are read-only; never writable
     const guardDir = dirname(l.sandbox.guardShell?.shim as string);
     expect(l.sandbox.readonly).toContain(guardDir);

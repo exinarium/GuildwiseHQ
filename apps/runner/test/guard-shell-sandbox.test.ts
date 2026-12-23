@@ -1,5 +1,5 @@
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { launchInHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { GUARDED_MARKER } from '../src/box/guard-shell.ts';
@@ -12,7 +12,7 @@ import {
   realShellPath,
   wrapInHarnessSandbox,
 } from '../src/sandbox/harness-sandbox.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, tmp, visibleMountAt } from './helpers.ts';
 
 cleanupTmp();
 
@@ -87,6 +87,26 @@ describe('GWP-518 T-sandbox: the guard shell in a DevOps box', () => {
     expect(args.slice(-2)).toEqual(['--remount-ro', '/']);
     // the real bash's base name is `bash`, so the guard judges a direct call to it as a shell
     expect(GUARD_REAL_SHELL_IN_BOX.split('/').pop()).toBe('bash');
+  });
+
+  it('a read-only bind of the folder holding bash (a CLI or toolchain folder) never shows the unguarded bash again', () => {
+    const covered = guardShellPaths();
+    const bashDir = dirname(realShellPath());
+    const ancestors = [...new Set([bashDir, ...covered.map((p) => dirname(p)), '/usr', '/run'])];
+    for (const over of [
+      { readonly: ancestors },
+      { writable: [], readonly: [bashDir], fdFence: [bashDir] },
+      { fdBinds: [{ fdIndex: 9, real: bashDir, writable: false }] },
+    ] as Array<Partial<HarnessSandboxInput>>) {
+      const args = harnessBwrapArgs(input(over));
+      for (const p of covered) expect(visibleMountAt(args, p)).toEqual(['--ro-bind', GUARD.shim, p]);
+      expect(visibleMountAt(args, GUARD_REAL_SHELL_IN_BOX)).toEqual([
+        '--ro-bind',
+        GUARD.real,
+        GUARD_REAL_SHELL_IN_BOX,
+      ]);
+      expect(args.slice(-2)).toEqual(['--remount-ro', '/']);
+    }
   });
 
   it('the launcher is the real bash (never the guard shell), and without the guard shell it is /bin/sh as before', () => {

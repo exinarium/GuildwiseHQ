@@ -172,14 +172,22 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
     if (e === 'ro') args.push('--ro-bind', d, d);
     else if (e) args.push('--symlink', e.link, d);
   }
+  let guardShellArgs: string[] = [];
   if (i.guardShell) {
     if (!i.devopsBox) throw new Error('the DevOps guard shell is for a DevOps box only');
     if (i.shellOverride || i.shimDir)
       throw new Error('the DevOps guard shell cannot be combined with another shell shim');
     const covered = guardShellPaths();
     if (!covered.length) throw new Error('no bash on this host for the DevOps guard shell to cover');
-    args.push('--ro-bind', i.guardShell.real, GUARD_REAL_SHELL_IN_BOX);
-    for (const p of covered) args.push('--ro-bind', i.guardShell.shim, p);
+    const { shim, real } = i.guardShell;
+    // bound LAST (after every mount, fd bind and fence): a later bind of an ancestor (a CLI or toolchain folder such as
+    // `/usr/bin`) would otherwise show the host's unguarded bash again at a covered path
+    guardShellArgs = [
+      '--ro-bind',
+      real,
+      GUARD_REAL_SHELL_IN_BOX,
+      ...covered.flatMap((p) => ['--ro-bind', shim, p]),
+    ];
   }
   if (i.shellOverride) {
     args.push('--ro-bind', i.shellOverride.real, REAL_SHELL_IN_BOX);
@@ -207,6 +215,7 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
   }
   args.push(...fdArgs);
   for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind', p, p);
+  args.push(...guardShellArgs);
   // gate-fixes-5 (F1): a DevOps box's root is read-only, LAST, so a write to a folder that is not bound fails loudly
   // (EROFS) instead of landing in the box's tmpfs root and vanishing with the shift. Not recursive: every bind, /tmp, /run
   // and /dev keep their own modes.
