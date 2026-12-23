@@ -335,10 +335,19 @@ describe('GWP-565: DevOps on opencode, whose outer box has the Docker gatekeeper
     );
     const msg = opencodeMsg(env.agentId);
     msg.devops.access = { ...msg.devops.access, allowDocker: true };
-    (env.harness.runner as any).approved().record(msg.devops.requestId, msg);
+    // the runner narrows the Desk's Docker yes to the ceiling before it matches an approval, and records the narrowed
+    // job when the owner approves it: the remembered yes is the job without Docker
+    const approvedJob = {
+      ...msg,
+      devops: { ...msg.devops, access: { ...msg.devops.access, allowDocker: false } },
+    };
+    (env.harness.runner as any).approved().record(msg.devops.requestId, approvedJob);
     env.harness.server.send('shift.start', msg);
     await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
     const input = env.adapter.inputs[0] as ShiftStartInput;
+    // the outer box (the approved job), not the inner one
+    expect(input.devopsBox).toBeFalsy();
+    expect(input.boxRequestId).toBe(msg.devops.requestId);
     expect(input.dockerGate).toBeUndefined();
     expect(input.devopsGuard?.dockerUnavailable).toContain('off on this computer');
     expect(env.adapter.instructions[0]).toContain('Docker: not available');

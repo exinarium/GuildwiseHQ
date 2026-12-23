@@ -798,6 +798,15 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
           seen.push({ method: req.method ?? '', url: req.url ?? '', body: b });
           if (req.url?.endsWith('/_ping')) return res.end('OK');
           res.setHeader('content-type', 'application/json');
+          // the gatekeeper makes its internal default network before the first container: none yet, then made
+          if (req.method === 'GET' && req.url?.startsWith('/networks/')) {
+            res.statusCode = 404;
+            return res.end('{}');
+          }
+          if (req.url === '/networks/create') {
+            res.statusCode = 201;
+            return res.end(JSON.stringify({ Id: 'net-id-1' }));
+          }
           res.statusCode = req.url?.includes('/containers/create') ? 201 : 200;
           res.end('{}');
         });
@@ -854,6 +863,9 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
         const created = seen.find((s) => s.url.includes('/containers/create'));
         expect(created?.body).toContain('"guildwise.devops.request":"out1"');
         expect(created?.body).toContain('"guildwise.devops.shift":"s1"');
+        // the container joins the gatekeeper's own network, made internal (no internet)
+        const net = seen.find((s) => s.method === 'POST' && s.url === '/networks/create');
+        expect(net?.body).toContain('"Internal":true');
         expect(seen.some((s) => s.url.includes('/info'))).toBe(false);
         expect(w.guardAtLaunch.at(-1)?.cfg.access?.allowDocker).toBe(true);
         // closed with the session
