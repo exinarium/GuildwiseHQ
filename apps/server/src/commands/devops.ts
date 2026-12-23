@@ -24,6 +24,7 @@ import {
   type DevopsSwitch,
   devopsHomeRuntimeProblem,
   devopsSwitchOn,
+  devopsWorkProblem,
   type HygieneSpec,
   isDestructiveDevopsRequest,
   isDevopsQuestion,
@@ -48,12 +49,13 @@ import { badRequest, conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { effectiveAgentRow } from '../workstations/model-route.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
 import { cardThreadNote } from './devops-ada.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
-import { refusedWorkOf, runtimeRefusalText } from './devops-refusal.ts';
+import { refusedWorkKind, refusedWorkOf, runtimeRefusalText, runtimeReopenText } from './devops-refusal.ts';
 import {
   autoApprovalEvents,
   devopsQuestionEvents,
@@ -223,7 +225,9 @@ export async function alignDevopsRuntime(
 ): Promise<void> {
   const list = await rows(
     ctx.pool,
-    `SELECT id, org_id, runtime FROM agents WHERE workstation_id=$1 AND is_devops AND status='active'`,
+    `SELECT a.id, a.org_id, a.runtime, a.model, w.model_override AS ws_model_override
+       FROM agents a JOIN workstations w ON w.id = a.workstation_id
+      WHERE a.workstation_id=$1 AND a.is_devops AND a.status='active'`,
     [workstationId],
   );
   const available = runtimes.filter((r) => r.available);
@@ -238,21 +242,84 @@ export async function alignDevopsRuntime(
     const next = pool.find((r) => r.id !== 'mock') ?? pool[0];
     if (!next || next.id === a.runtime) continue;
     // The model names are runtime specific: the role default model applies to the claude-code runtime only.
-    await ctx.store.append([
-      {
-        streamId: streamId.agent(a.id),
-        event: {
-          type: 'AgentChanged',
-          payload: {
-            agentId: a.id,
-            changes: { runtime: next.id, ...(next.id === 'mock' ? { model: 'mock' } : {}) },
+    const model = next.id === 'mock' ? 'mock' : String(a.model ?? '');
+    const eff = effectiveAgentRow({ runtime: next.id, model, ws_model_override: a.ws_model_override });
+    // One transaction: the runtime never changes without the requests it can now do reopened.
+    await withAppendTx(ctx.pool, async (tx) => {
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.agent(a.id),
+            event: {
+              type: 'AgentChanged',
+              payload: {
+                agentId: a.id,
+                changes: { runtime: next.id, ...(next.id === 'mock' ? { model: 'mock' } : {}) },
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: orgScope(a.org_id),
           },
+          ...(await runtimeReopenEvents(tx, a.id, eff.runtime, eff.model)),
+        ],
+        { tx },
+      );
+    });
+  }
+}
+
+/**
+ * The DevOps engineer `agentId` now runs on `runtime`/`model` (effective, after the workstation's switch). Every request
+ * of that engineer closed for another runtime (GWP-562), never reopened this way before, that Retry would allow and whose
+ * work the new runtime can do is queued again, with one line on its thread and one on its card. The marker the reopen
+ * leaves is never cleared, so a later change reopens it no more; a request the new runtime still cannot do keeps no
+ * marker and waits for a change that can.
+ */
+export async function runtimeReopenEvents(
+  tx: Tx,
+  agentId: string,
+  runtime: string,
+  model: string,
+): Promise<AppendInput[]> {
+  const list = await rows(
+    tx,
+    `SELECT r.*, a.status AS agent_status, w.status AS workstation_status,
+            (SELECT e.id FROM run_environments e WHERE e.devops_request_id = r.id LIMIT 1) AS env_id
+       FROM devops_requests r
+       JOIN agents a ON a.id = r.devops_agent_id
+       JOIN workstations w ON w.id = r.workstation_id
+      WHERE r.devops_agent_id = $1 AND r.status = 'failed'
+        AND r.context ? 'runtimeRefusal'
+        AND NOT (r.context ? 'runtimeReopened')
+        AND r.context->'runtimeRefusal'->>'runtime' IS DISTINCT FROM $2
+      ORDER BY r.created_at
+      FOR UPDATE OF r`,
+    [agentId, runtime],
+  );
+  const out: AppendInput[] = [];
+  for (const req of list) {
+    if (retryBlockedReason(req)) continue;
+    if (devopsWorkProblem(runtime, model, refusedWorkKind(req))) continue;
+    const card = req.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [req.card_id]) : null;
+    if (card && (card.status === 'done' || card.status === 'cancelled')) continue;
+    const from = String((req.context as { runtimeRefusal: { runtime: string } }).runtimeRefusal.runtime);
+    const attempt = Number(req.attempt ?? 1) + 1;
+    const text = runtimeReopenText(from, runtime, refusedWorkOf(req), attempt);
+    out.push(
+      {
+        streamId: streamId.thread(req.id),
+        event: {
+          type: 'DevOpsRequestReopened',
+          payload: { requestId: req.id, attempt, agentId, fromRuntime: from, toRuntime: runtime },
         },
         actor: SYSTEM_ACTOR,
-        scope: orgScope(a.org_id),
+        scope: orgScope(req.org_id),
       },
-    ]);
+      threadMessage(req.thread_id, req.org_id, { kind: 'system' }, 'system', text, { runtimeReopened: true }),
+      ...cardThreadNote(card, text, { devopsRequestId: req.id, runtimeReopened: true }),
+    );
   }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------- requests

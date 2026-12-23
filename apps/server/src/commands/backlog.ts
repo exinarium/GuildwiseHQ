@@ -69,16 +69,19 @@ export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): Backlog
     droppedByCardRef: r.dropped_by_card_ref ?? null,
     dropReason: r.drop_reason ?? null,
     droppedBy: r.dropped_by ?? null,
-    triage: r.triage_verdict
-      ? {
-          verdict: r.triage_verdict,
-          state: r.triage_state,
-          reason: r.triage_reason ?? '',
-          why: r.triage_why ?? null,
-          releaseLabel: r.triage_label ?? null,
-          at: iso(r.triaged_at) as string,
-        }
-      : null,
+    // The owner kept the item open ("Keep them open", or the undo of a park or next batch): Ada's verdict no longer
+    // applies to it, so it carries none. The item's columns and the verdict history stay (the sweep reads them).
+    triage:
+      r.triage_verdict && r.triage_state !== 'owner_kept'
+        ? {
+            verdict: r.triage_verdict,
+            state: r.triage_state,
+            reason: r.triage_reason ?? '',
+            why: r.triage_why ?? null,
+            releaseLabel: r.triage_label ?? null,
+            at: iso(r.triaged_at) as string,
+          }
+        : null,
     createdAt: iso(r.created_at) as string,
     updatedAt: iso(r.updated_at) as string,
   };
