@@ -396,8 +396,9 @@ export const cardEvents = [
       baseBranch: z.string(),
       conflictedFiles: z.array(z.string()),
       /**
-       * Set by the rebase path when git listed conflicting files. A build pass whose only cause is a marked conflict is
-       * not counted against the build-pass budget. Absent on older events and on the DevOps-failure event, which count.
+       * Set by the rebase path when git listed conflicting files, and by the held-finalize path when DevOps could not
+       * resolve the conflict. A build pass whose only cause is a marked conflict is not counted against the build-pass
+       * budget. Absent on older events, which count.
        */
       realConflict: z.boolean().optional(),
     }),

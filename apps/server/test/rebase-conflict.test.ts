@@ -197,7 +197,7 @@ describe('a build pass caused only by a real rebase conflict is not counted', ()
     expect((await usage(card.id)).buildPasses).toBe(1);
   });
 
-  it('an unmarked RebaseConflict (DevOps could not resolve, no files) still counts', async () => {
+  it('an older unmarked RebaseConflict (no realConflict marker, no files) still counts', async () => {
     const card = await setup('Unmarked');
     await p.toTest('Bea', ['Rex']);
     const row = await cardRow(card.id);
