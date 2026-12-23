@@ -764,3 +764,36 @@ describe('the DevOps chat and backend box shift (Claude Code’s own sandbox): R
     );
   });
 });
+
+describe('GWP-566: the outer box narrowed for release prep', () => {
+  it('drops the git credentials and the devops-tools write; every other outer bind stays', () => {
+    const f = fixture();
+    const outer = planInput(f, 'outer');
+    const prep: BoxPlanInput = { ...outer, outer: { ...f.outer, releasePrep: true } };
+    delete prep.fdBinds;
+    const a = boxSandbox(outer);
+    const b = boxSandbox(prep);
+    const creds = [join(f.outer.realHome, '.ssh'), join(f.outer.realHome, '.gitconfig')];
+    for (const c of creds) {
+      expect(a.readonly).toContain(c);
+      expect(b.readonly).not.toContain(c);
+    }
+    expect(a.writable).toContain(f.outer.devopsTools);
+    expect(b.writable).toEqual([f.configDir]);
+    // the card worktrees stay read-only; the request folder (the release work) is the writable cwd
+    expect(b.readonly).toContain(f.outer.cardWorktrees);
+    expect(b.cwd).toBe(f.requestDir);
+    expect(b.readOnlyCwd).toBe(false);
+    expect(b.readDirs).toEqual(outer.cloneDirs);
+    // the rest of the plan is the outer box's
+    expect(b.readonly.filter((p) => !creds.includes(p))).toEqual(a.readonly.filter((p) => !creds.includes(p)));
+    // Claude Code's working folders: no credentials, no devops-tools
+    const bound = new Set(boundDirsOf(b));
+    const dirs = boxWorkDirs(prep, (p) => bound.has(p), systemRoBinds());
+    expect(dirs.credentials).toEqual([]);
+    expect(dirs.dirs).not.toContain(f.outer.devopsTools);
+    // the bubblewrap argv never binds a credential
+    const argv = argvOf(b, f.root);
+    for (const c of creds) expect(argv).not.toContain(c);
+  });
+});
