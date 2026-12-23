@@ -570,3 +570,406 @@ export function listsAgainstNever(L: FilterLists = LISTS): string[] {
   for (const k of BEDROCK_DIFF.addKeys) if (NEVER.keys.includes(k)) hits.push(`bedrock key ${k}`);
   return hits;
 }
+
+// ------------------------------------------------------------------------------------------------ GWP-564: provider dialects
+
+/** GWP-564: the other model API formats opencode's providers speak (the Anthropic one is `anthropicRequestFilter`'s). */
+export type ProviderDialect = 'openai-responses' | 'openai-chat' | 'gemini';
+
+/**
+ * GWP-564: what a box may never send on a provider route, checked before the lists: server-side tools, stored or remote
+ * state, and inputs that make the vendor fetch something (an MCP server, a URL, a stored file).
+ */
+export const PROVIDER_NEVER = {
+  keys: {
+    'openai-responses': ['background', 'conversation', 'previous_response_id', 'prompt'],
+    'openai-chat': ['web_search_options', 'audio', 'prediction'],
+    gemini: ['cachedContent'],
+  } as Readonly<Record<ProviderDialect, readonly string[]>>,
+  /** Any tool type but a plain function (OpenAI). */
+  toolType: (t: string): boolean =>
+    /^(mcp|web_search|file_search|code_interpreter|image_generation|computer_use|local_shell|custom|apply_patch)/.test(
+      t,
+    ),
+  /** Gemini tool entries other than function declarations. */
+  geminiTools: [
+    'googleSearch',
+    'googleSearchRetrieval',
+    'urlContext',
+    'codeExecution',
+    'retrieval',
+    'computerUse',
+    'fileSearch',
+    'googleMaps',
+    'enterpriseWebSearch',
+  ] as readonly string[],
+  /** Content fields that point the vendor at something outside the request. */
+  fields: ['file_id', 'file_url', 'fileData', 'fileUri', 'server_url', 'connector_id'] as readonly string[],
+  /** Input item and part types (OpenAI) that carry files, server tools or stored items. */
+  partType: (t: string): boolean =>
+    /^(input_file|file|mcp_|web_search_call|file_search_call|code_interpreter_call|image_generation_call|computer_call|local_shell_call|item_reference)/.test(
+      t,
+    ),
+} as const;
+
+export interface ProviderLists {
+  topKeys: readonly string[];
+  roles: readonly string[];
+  /** OpenAI: content part type -> its permitted fields (besides `type`); Gemini: the permitted part fields. */
+  parts: Readonly<Record<string, readonly string[]>>;
+  /** Responses: input item type -> its permitted fields (besides `type`). */
+  items: Readonly<Record<string, readonly string[]>>;
+  headers: readonly string[];
+  headerPrefixes: readonly string[];
+}
+
+/** GWP-564 (B6): the fixed lists of each provider dialect, from the request code of opencode 1.19.4's AI SDK providers. */
+export const PROVIDER_LISTS: Readonly<Record<ProviderDialect, ProviderLists>> = {
+  'openai-responses': {
+    topKeys: [
+      'model',
+      'input',
+      'instructions',
+      'max_output_tokens',
+      'temperature',
+      'top_p',
+      'tools',
+      'tool_choice',
+      'parallel_tool_calls',
+      'stream',
+      'store',
+      'include',
+      'reasoning',
+      'text',
+      'prompt_cache_key',
+      'service_tier',
+      'user',
+      'safety_identifier',
+      'truncation',
+      'metadata',
+    ],
+    roles: ['system', 'developer', 'user', 'assistant'],
+    parts: {
+      input_text: ['text'],
+      output_text: ['text', 'annotations', 'logprobs'],
+      input_image: ['image_url', 'detail'],
+      refusal: ['refusal'],
+    },
+    items: {
+      message: ['role', 'content', 'id', 'status'],
+      function_call: ['call_id', 'name', 'arguments', 'id', 'status'],
+      function_call_output: ['call_id', 'output', 'id', 'status'],
+      reasoning: ['id', 'summary', 'encrypted_content', 'content', 'status'],
+    },
+    headers: ['accept', 'user-agent', 'openai-beta'],
+    headerPrefixes: ['x-stainless-'],
+  },
+  'openai-chat': {
+    topKeys: [
+      'model',
+      'messages',
+      'max_tokens',
+      'max_completion_tokens',
+      'temperature',
+      'top_p',
+      'frequency_penalty',
+      'presence_penalty',
+      'seed',
+      'stop',
+      'stream',
+      'stream_options',
+      'tools',
+      'tool_choice',
+      'parallel_tool_calls',
+      'response_format',
+      'reasoning_effort',
+      'user',
+    ],
+    roles: ['system', 'developer', 'user', 'assistant', 'tool'],
+    parts: { text: ['text'], image_url: ['image_url'] },
+    items: {},
+    headers: ['accept', 'user-agent'],
+    headerPrefixes: ['x-stainless-'],
+  },
+  gemini: {
+    topKeys: ['contents', 'systemInstruction', 'generationConfig', 'tools', 'toolConfig', 'safetySettings'],
+    roles: ['user', 'model'],
+    parts: {
+      gemini: ['text', 'inlineData', 'functionCall', 'functionResponse', 'thought', 'thoughtSignature'],
+    },
+    items: {},
+    headers: ['accept', 'user-agent', 'x-goog-api-client'],
+    headerPrefixes: [],
+  },
+};
+
+/**
+ * GWP-564: the request filter of an opencode provider route, the same contract as `anthropicRequestFilter`: an allowlist
+ * (`PROVIDER_LISTS`) with `PROVIDER_NEVER` checked first, function tools only, image parts only as inline `data:`, and the
+ * upstream headers built from scratch (the route adds the key).
+ */
+export function providerRequestFilter(o: {
+  dialect: ProviderDialect;
+  capture?: ModelCapture;
+  /** Test only: a different list, still checked against `PROVIDER_NEVER` first. */
+  testLists?: ProviderLists;
+}): (value: JsonValue, headers: IncomingHttpHeaders, path?: string) => FilterResult {
+  const L = o.testLists ?? PROVIDER_LISTS[o.dialect];
+  return (value, headers, path = '') => {
+    const ev: ModelCaptureEvent = {
+      path,
+      keys: [],
+      blockTypes: [],
+      fields: [],
+      toolTypes: [],
+      betas: { confirmed: [], stripped: [] },
+      headers: { forwarded: [], dropped: [] },
+    };
+    const note = (list: string[], v: string): void => {
+      if (!list.includes(v) && list.length < 500) list.push(v);
+    };
+    try {
+      const out: Record<string, string> = { 'content-type': 'application/json' };
+      for (const [name, raw] of Object.entries(headers)) {
+        const k = name.toLowerCase();
+        if (k === 'content-type' || k === 'content-length' || k === 'host' || k === 'accept-encoding')
+          continue;
+        const vals = headerValues(raw);
+        const listed = L.headers.includes(k) || L.headerPrefixes.some((p) => k.startsWith(p));
+        if (!listed || vals.length !== 1 || !PRINTABLE.test(vals[0] as string)) {
+          note(ev.headers.dropped, k.slice(0, 60));
+          continue;
+        }
+        out[k] = vals[0] as string;
+        note(ev.headers.forwarded, k);
+      }
+      if (!isObj(value)) refuse('the request body is not an object');
+      const body = value as Obj;
+      const keys = Object.keys(body);
+      for (const k of keys)
+        if (PROVIDER_NEVER.keys[o.dialect].includes(k)) refuse(`"${k}" is never allowed from a box`);
+      for (const k of keys) {
+        if (!L.topKeys.includes(k)) refuse(`unknown request key "${k.slice(0, 60)}"`);
+        note(ev.keys, k);
+      }
+      const c: PCtx = { L, ev, note };
+      if (o.dialect === 'openai-responses') checkResponses(body, c);
+      else if (o.dialect === 'openai-chat') checkChat(body, c);
+      else checkGemini(body, c);
+      o.capture?.(ev);
+      return { body: value, headers: out };
+    } catch (err) {
+      const why = err instanceof Refuse ? err.message : 'the request could not be checked';
+      ev.refused = why;
+      try {
+        o.capture?.(ev);
+      } catch {
+        // a test hook never breaks the route
+      }
+      return { refuse: why };
+    }
+  };
+}
+
+interface PCtx {
+  L: ProviderLists;
+  ev: ModelCaptureEvent;
+  note: (l: string[], v: string) => void;
+}
+
+/** No field of `o` points the vendor at something outside the request. */
+function noNeverFields(o: Obj, what: string): void {
+  for (const k of Object.keys(o))
+    if (PROVIDER_NEVER.fields.includes(k)) refuse(`"${k}" in ${what} is never allowed from a box`);
+}
+
+/** An image the vendor gets inline only, never by a URL it would fetch. */
+function inlineImage(url: JsonValue | undefined, what: string): void {
+  if (!isStr(url) || !url.startsWith('data:')) refuse(`${what} must be an inline data: URL`);
+}
+
+/** An OpenAI content part (Responses or chat). */
+function checkPart(p: JsonValue, c: PCtx): void {
+  if (!isObj(p) || !isStr(p.type)) refuse('a content part must be an object with a type');
+  const o = p as Obj;
+  const t = o.type as string;
+  noNeverFields(o, `a ${t.slice(0, 40)} part`);
+  if (PROVIDER_NEVER.partType(t)) refuse(`part "${t.slice(0, 60)}" is never allowed from a box`);
+  const fields = c.L.parts[t];
+  if (!fields) refuse(`unknown part type "${t.slice(0, 60)}"`);
+  for (const k of Object.keys(o))
+    if (k !== 'type' && !(fields as readonly string[]).includes(k))
+      refuse(`unknown field "${k.slice(0, 40)}" in a ${t} part`);
+  c.note(c.ev.blockTypes, t);
+  if (t === 'input_image') inlineImage(o.image_url, 'input_image.image_url');
+  if (t === 'image_url') {
+    exact(o.image_url, 'image_url', ['url'], ['detail']);
+    inlineImage((o.image_url as Obj).url, 'image_url.url');
+  }
+  if ((t === 'input_text' || t === 'output_text' || t === 'text') && !isStr(o.text)) refuse(`${t}.text`);
+}
+
+function checkContent(x: JsonValue | undefined, c: PCtx, what: string): void {
+  if (x === undefined || x === null || isStr(x)) return;
+  if (!Array.isArray(x)) refuse(`${what} must be a string or parts`);
+  for (const p of x as JsonValue[]) checkPart(p, c);
+}
+
+/** A JSON-schema tool parameter object whose `$ref`s stay inside it. */
+function checkSchema(s: JsonValue | undefined, what: string): void {
+  if (s === undefined) return;
+  if (!isObj(s)) refuse(`${what} must be an object`);
+  checkRefs(s as JsonValue);
+}
+
+function checkFunctionTool(t: JsonValue, c: PCtx, chat: boolean): void {
+  if (!isObj(t) || !isStr(t.type)) refuse('a tool must be an object with a type');
+  const type = (t as Obj).type as string;
+  if (PROVIDER_NEVER.toolType(type)) refuse(`tool type "${type.slice(0, 60)}" is never allowed from a box`);
+  if (type !== 'function') refuse(`unknown tool type "${type.slice(0, 60)}"`);
+  const f = chat ? (t as Obj).function : t;
+  if (chat) exact(t, 'tool', ['type', 'function'], []);
+  exact(f, chat ? 'tool.function' : 'tool', chat ? ['name'] : ['type', 'name'], [
+    'description',
+    'parameters',
+    'strict',
+  ]);
+  const fo = f as Obj;
+  if (!isStr(fo.name)) refuse('tool.name');
+  if (fo.description !== undefined && !isStr(fo.description)) refuse('tool.description');
+  checkSchema(fo.parameters, 'tool.parameters');
+  c.note(c.ev.toolTypes, 'function');
+}
+
+function checkToolChoice(x: JsonValue | undefined): void {
+  if (x === undefined || isStr(x)) {
+    if (isStr(x) && !['auto', 'none', 'required'].includes(x)) refuse('tool_choice');
+    return;
+  }
+  if (!isObj(x) || (x as Obj).type !== 'function') refuse('tool_choice names a function only');
+}
+
+function checkResponses(b: Obj, c: PCtx): void {
+  if (b.tools !== undefined) {
+    if (!Array.isArray(b.tools)) refuse('"tools" must be an array');
+    for (const t of b.tools as JsonValue[]) checkFunctionTool(t, c, false);
+  }
+  checkToolChoice(b.tool_choice);
+  if (b.instructions !== undefined && !isStr(b.instructions)) refuse('"instructions" must be a string');
+  if (b.include !== undefined && !(Array.isArray(b.include) && b.include.every(isStr)))
+    refuse('"include" must be strings');
+  const input = b.input;
+  if (input === undefined || isStr(input)) return;
+  if (!Array.isArray(input)) refuse('"input" must be a string or items');
+  for (const it of input as JsonValue[]) {
+    if (!isObj(it)) refuse('an input item must be an object');
+    const o = it as Obj;
+    noNeverFields(o, 'an input item');
+    const t = isStr(o.type) ? o.type : isStr(o.role) ? 'message' : '';
+    if (PROVIDER_NEVER.partType(t)) refuse(`input item "${t.slice(0, 60)}" is never allowed from a box`);
+    const fields = c.L.items[t];
+    if (!fields) refuse(`unknown input item "${t.slice(0, 60)}"`);
+    for (const k of Object.keys(o))
+      if (k !== 'type' && !(fields as readonly string[]).includes(k))
+        refuse(`unknown field "${k.slice(0, 40)}" in a ${t} item`);
+    c.note(c.ev.fields, `input.${t}`);
+    if (t === 'message') {
+      if (!isStr(o.role) || !c.L.roles.includes(o.role)) refuse('message.role');
+      checkContent(o.content, c, 'message.content');
+    }
+    if (t === 'function_call' && (!isStr(o.name) || !isStr(o.arguments) || !isStr(o.call_id)))
+      refuse('function_call needs call_id, name and arguments');
+    if (t === 'function_call_output') {
+      if (!isStr(o.call_id)) refuse('function_call_output.call_id');
+      checkContent(o.output, c, 'function_call_output.output');
+    }
+  }
+}
+
+function checkChat(b: Obj, c: PCtx): void {
+  if (b.tools !== undefined) {
+    if (!Array.isArray(b.tools)) refuse('"tools" must be an array');
+    for (const t of b.tools as JsonValue[]) checkFunctionTool(t, c, true);
+  }
+  checkToolChoice(b.tool_choice);
+  if (!Array.isArray(b.messages)) refuse('"messages" must be an array');
+  for (const m of b.messages as JsonValue[]) {
+    exact(m, 'message', ['role'], ['content', 'name', 'tool_calls', 'tool_call_id', 'reasoning_content']);
+    const mm = m as Obj;
+    if (!isStr(mm.role) || !c.L.roles.includes(mm.role)) refuse('message.role');
+    c.note(c.ev.fields, `message.role.${mm.role as string}`);
+    checkContent(mm.content, c, 'message.content');
+    if (mm.tool_calls !== undefined) {
+      if (!Array.isArray(mm.tool_calls)) refuse('message.tool_calls');
+      for (const t of mm.tool_calls as JsonValue[]) {
+        exact(t, 'tool_call', ['id', 'type', 'function'], []);
+        if ((t as Obj).type !== 'function') refuse('tool_call.type');
+        exact((t as Obj).function, 'tool_call.function', ['name', 'arguments'], []);
+      }
+    }
+  }
+}
+
+function checkGeminiParts(x: JsonValue | undefined, c: PCtx, what: string): void {
+  if (!Array.isArray(x)) refuse(`${what} must be parts`);
+  const fields = c.L.parts.gemini as readonly string[];
+  for (const p of x as JsonValue[]) {
+    if (!isObj(p)) refuse('a part must be an object');
+    const o = p as Obj;
+    noNeverFields(o, 'a part');
+    for (const k of Object.keys(o)) {
+      if (!fields.includes(k)) refuse(`unknown part field "${k.slice(0, 40)}"`);
+      c.note(c.ev.blockTypes, k);
+    }
+    if (o.text !== undefined && !isStr(o.text)) refuse('part.text');
+    if (o.inlineData !== undefined) exact(o.inlineData, 'inlineData', ['mimeType', 'data'], []);
+    if (o.functionCall !== undefined) exact(o.functionCall, 'functionCall', ['name'], ['args', 'id']);
+    if (o.functionResponse !== undefined)
+      exact(o.functionResponse, 'functionResponse', ['name', 'response'], ['id']);
+  }
+}
+
+function checkGemini(b: Obj, c: PCtx): void {
+  if (b.tools !== undefined) {
+    if (!Array.isArray(b.tools)) refuse('"tools" must be an array');
+    for (const t of b.tools as JsonValue[]) {
+      if (!isObj(t)) refuse('a tool must be an object');
+      for (const k of Object.keys(t as Obj))
+        if (PROVIDER_NEVER.geminiTools.includes(k)) refuse(`tool "${k}" is never allowed from a box`);
+      exact(t, 'tool', ['functionDeclarations'], []);
+      const decls = (t as Obj).functionDeclarations;
+      if (!Array.isArray(decls)) refuse('tool.functionDeclarations');
+      for (const d of decls as JsonValue[]) {
+        exact(d, 'functionDeclaration', ['name'], ['description', 'parameters', 'parametersJsonSchema']);
+        checkSchema((d as Obj).parameters, 'functionDeclaration.parameters');
+        checkSchema((d as Obj).parametersJsonSchema, 'functionDeclaration.parametersJsonSchema');
+      }
+      c.note(c.ev.toolTypes, 'functionDeclarations');
+    }
+  }
+  if (b.systemInstruction !== undefined) {
+    exact(b.systemInstruction, 'systemInstruction', ['parts'], ['role']);
+    checkGeminiParts((b.systemInstruction as Obj).parts, c, 'systemInstruction.parts');
+  }
+  if (!Array.isArray(b.contents)) refuse('"contents" must be an array');
+  for (const m of b.contents as JsonValue[]) {
+    exact(m, 'content', ['parts'], ['role']);
+    const r = (m as Obj).role;
+    if (r !== undefined && (!isStr(r) || !c.L.roles.includes(r))) refuse('content.role');
+    checkGeminiParts((m as Obj).parts, c, 'content.parts');
+  }
+}
+
+/** GWP-564 (B6 test): every provider allowlist entry that `PROVIDER_NEVER` matches (must be empty). */
+export function providerListsAgainstNever(): string[] {
+  const hits: string[] = [];
+  for (const [d, L] of Object.entries(PROVIDER_LISTS) as Array<[ProviderDialect, ProviderLists]>) {
+    for (const k of L.topKeys) if (PROVIDER_NEVER.keys[d].includes(k)) hits.push(`${d} key ${k}`);
+    for (const p of [...Object.keys(L.parts), ...Object.keys(L.items)])
+      if (PROVIDER_NEVER.partType(p)) hits.push(`${d} part ${p}`);
+    for (const f of [...Object.values(L.parts).flat(), ...Object.values(L.items).flat()])
+      if (PROVIDER_NEVER.fields.includes(f) || PROVIDER_NEVER.geminiTools.includes(f))
+        hits.push(`${d} field ${f}`);
+  }
+  return hits;
+}

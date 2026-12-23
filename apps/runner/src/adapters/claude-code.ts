@@ -62,6 +62,7 @@ import {
 } from '../box/launch.ts';
 import { launchMacBox, launchMacScopedBox, macBoxMissing, probeMacScopedBox } from '../box/macos-launch.ts';
 import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
+import { type BoxModelAudit, boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
 import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool-box.ts';
@@ -1782,15 +1783,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   /** runner-bare-bin (B2): the session's model ledger, and the route options that feed it. */
   private modelRoute(
     serverTools: 'none' | 'web_search',
-    audit?: {
-      sink: NonNullable<ShiftStartInput['boxAudit']>;
-      sessionRef: string;
-      shiftKind: 'devops' | 'release_prep';
-    },
+    audit?: BoxModelAudit,
   ): { ledger: ModelLedger; upstream: string; opts: Parameters<typeof modelProxyPlan>[2] } {
-    const ledger = new ModelLedger(
-      audit ? { audit: audit.sink, sessionRef: audit.sessionRef, shiftKind: audit.shiftKind } : {},
-    );
+    const ledger = new ModelLedger(ledgerAuditOptions(audit));
     return {
       ledger,
       upstream: this.host.modelUpstream ?? MODEL_UPSTREAM,
@@ -2219,23 +2214,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
   }
 
-  /** runner-bare-bin (S7): the ledger's audit sink of a boxed DevOps shift (absent without one). */
-  private auditOf(input: ShiftStartInput):
-    | {
-        sink: NonNullable<ShiftStartInput['boxAudit']>;
-        sessionRef: string;
-        shiftKind: 'devops' | 'release_prep';
-      }
-    | undefined {
-    if (!input.boxAudit) return undefined;
-    return {
-      sink: input.boxAudit,
-      sessionRef: input.shiftId,
-      shiftKind:
-        input.devopsGuard?.shiftKind === 'release_prep' || input.kind === 'release_prep'
-          ? 'release_prep'
-          : 'devops',
-    };
+  /** runner-bare-bin (S7): the ledger's audit sink of a boxed DevOps shift (absent without one); shared with opencode. */
+  private auditOf(input: ShiftStartInput): BoxModelAudit | undefined {
+    return boxAuditOf(input);
   }
 
   /** quiet-approvals S5: the same session on macOS, in the Seatbelt profile of its level (unit-tested; Mac QA required). */

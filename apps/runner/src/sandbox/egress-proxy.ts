@@ -55,8 +55,8 @@ export interface EgressRoute {
    */
   allowPaths?: string[];
   /**
-   * quiet-approvals S10: the per-session bearer the runner issued. A request must present it (`x-api-key` or
-   * `authorization: Bearer`); it is never sent upstream. The route dies with the proxy at the session's end (revoked).
+   * quiet-approvals S10: the per-session bearer the runner issued. A request must present it (`x-api-key`,
+   * `authorization: Bearer` or, GWP-564, the Google SDK's `x-goog-api-key`); it is never sent upstream. The route dies with the proxy at the session's end (revoked).
    */
   bearer?: string;
   /** quiet-approvals S10: headers computed per request (a login token the runner keeps fresh outside every box). */
@@ -72,6 +72,11 @@ export interface EgressRoute {
     headers: IncomingHttpHeaders,
     path: string,
   ) => { body: JsonValue; headers: Record<string, string> } | { refuse: string };
+  /**
+   * GWP-564: the exact query strings a filtered route forwards (`''` is none); the query is rebuilt from this list, never
+   * forwarded raw. Absent: `DEFAULT_ALLOW_QUERY` (the Anthropic route's).
+   */
+  allowQuery?: readonly string[];
   /** runner-bare-bin: the largest request body a filtered route buffers (default 32 MiB); over it: 413. */
   maxRequestBytes?: number;
   /** runner-bare-bin (B2): sees each checked request and tees each upstream response (outside the box). */
@@ -93,6 +98,9 @@ export interface EgressRoute {
     headers: Record<string, string>;
   }) => Record<string, string> | null;
 }
+
+/** The query strings a filtered route forwards when it names none: none, or Claude Code's `?beta=true`. */
+export const DEFAULT_ALLOW_QUERY: readonly string[] = ['', '?beta=true'];
 
 /** runner-bare-bin (B2): the model ledger's view of a filtered route. Errors it throws are caught and never break the pipe. */
 export interface RouteObserver {
@@ -347,9 +355,10 @@ async function filterRequest(
     ?.trim()
     .toLowerCase();
   if (ct !== 'application/json') return { fail: 415, text: 'content-type must be application/json' };
-  if (target.search !== '' && target.search !== '?beta=true') return { fail: 400, text: 'query not allowed' };
-  // the query is rebuilt, never forwarded raw
-  target.search = target.search === '?beta=true' ? '?beta=true' : '';
+  const query = (route.allowQuery ?? DEFAULT_ALLOW_QUERY).find((q) => q === target.search);
+  if (query === undefined) return { fail: 400, text: 'query not allowed' };
+  // the query is rebuilt from the route's own list, never forwarded raw
+  target.search = query;
   const max = route.maxRequestBytes ?? 32 * 1024 * 1024;
   const declared = Number(req.headers['content-length'] ?? Number.NaN);
   if (Number.isFinite(declared) && declared > max)
@@ -529,7 +538,8 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
       if (route.bearer !== undefined) {
         const given =
           (typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'] : undefined) ??
-          (/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1] || undefined);
+          (/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1] || undefined) ??
+          (typeof req.headers['x-goog-api-key'] === 'string' ? req.headers['x-goog-api-key'] : undefined);
         const a = Buffer.from(given ?? '');
         const b = Buffer.from(route.bearer);
         if (a.length !== b.length || !timingSafeEqual(a, b)) return fail(401, 'not this session');

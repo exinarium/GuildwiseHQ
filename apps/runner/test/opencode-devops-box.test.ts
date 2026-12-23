@@ -8,11 +8,14 @@ import {
   opencodeBoxPermission,
   opencodeDevopsRefusal,
   opencodeDevopsWork,
+  opencodeModelCredential,
 } from '../src/adapters/opencode.ts';
 import type { RuntimeSession } from '../src/adapters/types.ts';
 import { devopsGuardShellProbe } from '../src/box/devops-launch.ts';
 import { grantFolders } from '../src/box/grant-record.ts';
 import { GUARD_SHELL_REFUSED, GUARDED_MARKER } from '../src/box/guard-shell.ts';
+import { MODEL_ROUTE, modelProxyPlan } from '../src/box/launch.ts';
+import { strictParse } from '../src/box/strict-json.ts';
 import { OpencodeRuntimeConfigSchema } from '../src/config.ts';
 import { type GuardConfig, runGuardShellCheck } from '../src/devops/guard.ts';
 import { ProviderStore } from '../src/direct/store.ts';
@@ -53,8 +56,17 @@ async function world(
     command?: { bin: string; args: string[] };
     /** the guard shell probe's answer (null: it can run here); absent: the real probe */
     guardShell?: string | null;
+    /** GWP-564: the agent model's provider (default openai) */
+    provider?: 'openai' | 'anthropic' | 'google' | 'openai-compatible';
+    /** GWP-564: the model id after `provider/` (default model-a) */
+    modelId?: string;
+    /** GWP-564: the OpenAI-compatible endpoint */
+    baseUrl?: string;
+    /** GWP-564: the test hook's upstream of the provider's route */
+    routeUpstream?: string;
   } = {},
 ) {
+  const provider = o.provider ?? 'openai';
   const t = tmp();
   const paths = runnerPaths(join(t, 'data'));
   const sb = await ensureSandbox(paths, A, 'Ops');
@@ -62,13 +74,22 @@ async function world(
   mkdirSync(cwd, { recursive: true });
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
-  if (o.key !== false)
+  if (provider === 'openai-compatible')
     store.set({
-      provider: 'openai',
+      provider,
       keyId: keys.publicKey.keyId,
-      ciphertext: await sealWs(keys, 'openai', 'sk-oai-REAL'),
+      baseUrl: o.baseUrl ?? 'https://llm.example.com/v1',
+      models: [o.modelId ?? 'model-a'],
+    });
+  else if (o.key !== false)
+    store.set({
+      provider,
+      keyId: keys.publicKey.keyId,
+      ciphertext: await sealWs(keys, provider, `sk-${provider}-REAL`),
       models: [],
     });
+  // GWP-564: what the box's model ledger wrote to the DevOps audit
+  const audits: unknown[] = [];
   const launches: HarnessLaunch[] = [];
   // what the guard folder held at launch (it is removed when the session ends)
   const guardAtLaunch: Array<{ shell: string; file: string; cfg: GuardConfig }> = [];
@@ -82,6 +103,7 @@ async function world(
       boxProbe: () => (o.probe === undefined ? null : o.probe),
       boxedBin: () => ({ path: '/usr/bin/true', real: realpathSync('/usr/bin/true') }),
       ...(o.guardShell !== undefined ? { guardShellProbe: () => o.guardShell ?? null } : {}),
+      ...(o.routeUpstream ? { routeUpstream: () => o.routeUpstream } : {}),
       launch: async (l) => {
         launches.push(l);
         if (l.sandbox.guardShell) {
@@ -106,7 +128,7 @@ async function world(
     roleKey: 'devops',
     seniority: 'senior',
     runtime: 'opencode',
-    model: 'openai/model-a',
+    model: `${provider}/${o.modelId ?? 'model-a'}`,
     skills: [],
     permissions: PERMS,
     isDevops: true,
@@ -123,6 +145,8 @@ async function world(
       agent,
       kind: 'devops',
       devopsGuard: { sessionRef: 's1', protectedBranches: [], approvedCommands: [], frozenBranches: [] },
+      // the supervisor attaches the model-call audit to every boxed DevOps shift
+      boxAudit: (e: unknown[]) => audits.push(...e),
       ...over,
     } as never);
     for await (const _ of s.events()) {
@@ -130,7 +154,7 @@ async function world(
     }
     return s;
   };
-  return { t, paths, sb, cwd, adapter, launches, guardAtLaunch, start, agent };
+  return { t, paths, sb, cwd, adapter, launches, guardAtLaunch, start, agent, audits, store };
 }
 
 describe('DevOps on opencode (the runner-built safety box)', () => {
@@ -517,5 +541,181 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
 
   it('the refused exit code of the guard shell is the shell\'s "cannot execute"', () => {
     expect(GUARD_SHELL_REFUSED).toBe(126);
+  });
+});
+
+describe('GWP-564: the same trusted model-proxy plan and audit as Claude Code', () => {
+  const routeOf = (l: HarnessLaunch) => {
+    expect(l.routes ?? []).toHaveLength(1);
+    return (l.routes ?? [])[0] as NonNullable<HarnessLaunch['routes']>[number];
+  };
+  const cfgOf = (l: HarnessLaunch) => JSON.parse(l.cmd.env.OPENCODE_CONFIG_CONTENT as string);
+
+  it('anthropic: the route equals Claude Code API-key plan (prefix, upstream, paths, key header, filter, bearer)', async () => {
+    const w = await world({ provider: 'anthropic' });
+    await w.start({ boxRequestId: 'g1', devopsBox: true });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    const r = routeOf(l);
+    const cc = modelProxyPlan({ kind: 'api_key', apiKey: 'sk-anthropic-REAL' });
+    expect(r.prefix).toBe(cc.route.prefix);
+    expect(r.upstream).toBe(cc.route.upstream);
+    expect(r.allowPaths).toEqual(cc.route.allowPaths);
+    expect(r.headers).toEqual(cc.route.headers);
+    expect(r.requestFilter).toBeTypeOf('function');
+    expect(r.observe).toBeDefined();
+    expect(r.bearer).toMatch(/^sk-ant-api03-box-/);
+    const cfg = cfgOf(l);
+    expect(cfg.enabled_providers).toEqual(['anthropic']);
+    expect(cfg.provider.anthropic.options).toEqual({
+      baseURL: `http://127.0.0.1:3128${MODEL_ROUTE}/v1`,
+      apiKey: r.bearer,
+    });
+    expect(cfg.small_model).toBe('anthropic/model-a');
+    expect(JSON.stringify(l.cmd.env)).not.toMatch(/REAL/);
+  });
+
+  it.each([
+    ['openai', '/openai', ['/v1/responses'], '/v1'],
+    [
+      'google',
+      '/google',
+      ['/v1beta/models/gm:streamGenerateContent', '/v1beta/models/gm:generateContent'],
+      '/v1beta',
+    ],
+  ] as const)(
+    '%s: one route of the shared plan, the bearer as the config key, inner and outer alike',
+    async (provider, prefix, paths, suffix) => {
+      const w = await world({ provider, modelId: 'gm', guardShell: null });
+      for (const over of [{ boxRequestId: 'gi', devopsBox: true }, { boxRequestId: 'go' }]) {
+        await w.start(over);
+        const l = w.launches.at(-1) as HarnessLaunch;
+        const r = routeOf(l);
+        expect(r.prefix).toBe(prefix);
+        expect(r.allowPaths).toEqual(paths);
+        expect(r.bearer).toMatch(new RegExp(`^sk-box-${provider}-`));
+        expect(r.requestFilter).toBeTypeOf('function');
+        expect(r.observe).toBeDefined();
+        expect(JSON.stringify(r.headers)).toContain(`sk-${provider}-REAL`);
+        const cfg = cfgOf(l);
+        expect(cfg.enabled_providers).toEqual([provider]);
+        expect(cfg.provider[provider].options).toEqual({
+          baseURL: `http://127.0.0.1:3128${prefix}${suffix}`,
+          apiKey: r.bearer,
+        });
+        expect(JSON.stringify(l.cmd.env)).not.toMatch(/REAL/);
+      }
+    },
+  );
+
+  it('openai-compatible: the gateway rules (base path kept, the endpoint the owner chose)', async () => {
+    const w = await world({ provider: 'openai-compatible', baseUrl: 'https://llm.example.com/v1' });
+    await w.start({ boxRequestId: 'gc', devopsBox: true });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    const r = routeOf(l);
+    expect(r.prefix).toBe('/compat');
+    expect(r.upstream).toBe('https://llm.example.com/v1');
+    expect(r.allowPaths).toEqual(['/v1/chat/completions']);
+    expect(r.allowPrivateUpstream).toBe(true);
+    const cfg = cfgOf(l);
+    expect(cfg.provider['openai-compatible'].options.apiKey).toBe(r.bearer);
+    expect(cfg.provider['openai-compatible'].options.baseURL).toBe('http://127.0.0.1:3128/compat');
+  });
+
+  it('a model call through the route lands in the DevOps audit with the same fields as Claude Code', async () => {
+    const w = await world({ provider: 'openai' });
+    await w.start({ boxRequestId: 'ga', devopsBox: true, shiftId: 's9' });
+    const r = routeOf(w.launches.at(-1) as HarnessLaunch);
+    const sink = r.observe?.response?.(200, { 'content-type': 'text/event-stream' });
+    sink?.write(
+      Buffer.from(
+        `data: ${JSON.stringify({
+          type: 'response.output_item.done',
+          item: {
+            type: 'function_call',
+            call_id: 'call_1',
+            name: 'bash',
+            arguments: '{"command":"systemctl status x"}',
+          },
+        })}\n\n`,
+      ),
+    );
+    sink?.end();
+    expect(w.audits).toEqual([
+      {
+        at: expect.any(String),
+        sessionRef: 's9',
+        kind: 'shift',
+        shiftKind: 'devops',
+        decision: 'allowed',
+        rule: 'proxy:requested call_1',
+        command: 'systemctl status x',
+      },
+    ]);
+  });
+
+  it('the route refuses what a box may not send (server tools) and needs the bearer', async () => {
+    const w = await world({ provider: 'openai' });
+    await w.start({ boxRequestId: 'gr', devopsBox: true });
+    const r = routeOf(w.launches.at(-1) as HarnessLaunch);
+    const f = r.requestFilter as NonNullable<typeof r.requestFilter>;
+    const mcp = f(
+      strictParse(Buffer.from('{"model":"m","tools":[{"type":"mcp","server_url":"https://x"}]}'), {
+        maxDepth: 64,
+        maxNodes: 1000,
+      }),
+      {},
+      '/v1/responses',
+    );
+    expect('refuse' in mcp).toBe(true);
+    expect(r.allowPaths).not.toContain('/v1/files');
+    expect(r.bearer).toBeTruthy();
+  });
+
+  it('refuses with a reason when the route cannot be set up, and never launches', async () => {
+    // a shift without the audit
+    const w1 = await world({ provider: 'openai' });
+    await expect(w1.start({ boxRequestId: 'x1', devopsBox: true, boxAudit: undefined })).rejects.toThrow(
+      /runtime_role_refused: .*audited model route for openai \(the runner did not attach the model-call audit/,
+    );
+    expect(w1.launches).toEqual([]);
+    // a Gemini model id that is not a plain id
+    const w2 = await world({ provider: 'google', modelId: 'a..b' });
+    expect(w2.adapter.boxMissing({ model: 'google/a..b' })).toMatch(
+      /cannot be carried by the runner's audited model route for DevOps: the Gemini model id is not a plain id/,
+    );
+    await expect(w2.start({ boxRequestId: 'x2', devopsBox: true })).rejects.toThrow(/not a plain id/);
+    expect(w2.launches).toEqual([]);
+    // a provider with no key
+    const w3 = await world({ provider: 'google', key: false });
+    expect(w3.adapter.boxMissing({ model: 'google/model-a' })).toMatch(
+      /not set up on this workstation for DevOps/,
+    );
+    // a bad endpoint from the test hook
+    const w4 = await world({ provider: 'openai', routeUpstream: 'ftp://nowhere' });
+    expect(w4.adapter.boxMissing({ model: 'openai/model-a' })).toMatch(/must be http or https/);
+    await expect(w4.start({ boxRequestId: 'x4', devopsBox: true })).rejects.toThrow(/must be http or https/);
+    expect(w4.launches).toEqual([]);
+  });
+
+  it('opencodeModelCredential maps each provider and names what is missing', () => {
+    expect(opencodeModelCredential({ id: 'anthropic', apiKey: 'k', models: [] }, 'm')).toEqual({
+      cred: { kind: 'api_key', apiKey: 'k' },
+      dialect: 'anthropic',
+    });
+    expect(opencodeModelCredential({ id: 'openai', models: [] }, 'm')).toEqual({
+      problem: 'openai has no key here',
+    });
+    expect(opencodeModelCredential({ id: 'openai-compatible', models: [] }, 'm')).toEqual({
+      problem: 'the OpenAI-compatible endpoint has no address',
+    });
+    const g = opencodeModelCredential(
+      { id: 'google', apiKey: 'k', models: [], source: 'org' },
+      'gm',
+      'http://up',
+    );
+    expect(g).toMatchObject({
+      cred: { provider: 'google', baseUrl: 'http://up', model: 'gm', source: 'org' },
+      dialect: 'gemini',
+    });
   });
 });

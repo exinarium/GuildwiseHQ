@@ -8,7 +8,12 @@ import type { EgressRoute, RouteObserver } from '../sandbox/egress-proxy.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { signV4, uriEncode } from '../storage/s3-sign.ts';
 import type { BoxLevel } from './config-dir.ts';
-import { anthropicRequestFilter, type ModelCapture, type ServerTools } from './model-filter.ts';
+import {
+  anthropicRequestFilter,
+  type ModelCapture,
+  providerRequestFilter,
+  type ServerTools,
+} from './model-filter.ts';
 
 /**
  * quiet-approvals phase B: the two DevOps boxes the runner builds itself (D7 (b)) around Claude Code, whose own sandbox is
@@ -94,7 +99,38 @@ export type ModelCredential =
       source: 'org' | 'workstation';
       /** Re-read on every request; null: no credential here (the request gets 503). */
       keys: () => BedrockKeys | null;
+    }
+  /**
+   * GWP-564: a key or endpoint of the direct-model store that opencode uses (never put into a box). An Anthropic key is the
+   * `api_key` kind, the same as Claude Code's; this kind covers the providers with another wire format.
+   */
+  | {
+      kind: 'provider';
+      provider: ModelProvider;
+      /** Absent: a keyless endpoint (a local model). */
+      apiKey?: string;
+      /** The vendor API (`https://api.openai.com`, `https://generativelanguage.googleapis.com`) or the owner's endpoint. */
+      baseUrl: string;
+      /** The plain model id (after `provider/`): it names Gemini's paths. */
+      model: string;
+      source: 'org' | 'workstation';
     };
+
+/** GWP-564: the opencode providers carried by the `provider` credential kind. */
+export type ModelProvider = 'openai' | 'google' | 'openai-compatible';
+
+/** GWP-564: the route prefix of each provider (apart from the Anthropic route). */
+export const PROVIDER_MODEL_ROUTES: Readonly<Record<ModelProvider, string>> = {
+  openai: '/openai',
+  google: '/google',
+  'openai-compatible': '/compat',
+};
+
+/** GWP-564: the vendor API of a provider with a fixed one. */
+export const PROVIDER_UPSTREAMS: Readonly<Record<'openai' | 'google', string>> = {
+  openai: 'https://api.openai.com',
+  google: 'https://generativelanguage.googleapis.com',
+};
 
 /** AWS key material for Bedrock, read by the runner per request (never put into a box). */
 export type BedrockKeys =
@@ -257,6 +293,7 @@ export function modelProxyPlan(
   const nonce = randomBytes(24).toString('base64url');
   if (cred.kind === 'gateway') return gatewayProxyPlan(cred, nonce, o);
   if (cred.kind === 'bedrock') return bedrockProxyPlan(cred, nonce, o);
+  if (cred.kind === 'provider') return providerProxyPlan(cred, nonce, o);
   const base = {
     prefix: MODEL_ROUTE,
     upstream,
@@ -345,6 +382,74 @@ function gatewayProxyPlan(
       ...(cred.source === 'org' ? { orgSourced: true } : { allowPrivateUpstream: true }),
     },
     env: { ANTHROPIC_AUTH_TOKEN: bearer },
+  };
+}
+
+/**
+ * GWP-564: the route of an opencode provider that does not speak the Anthropic format: the same shape as the gateway's (a
+ * per-session bearer, only the model paths under the upstream's base path, a checked request filter, the ledger, the key
+ * added outside the box). OpenAI: `/v1/responses`; Google: the session model's two generate paths (`?alt=sse` allowed);
+ * an OpenAI-compatible endpoint: `<base path>/chat/completions`, with the gateway's private and org rules.
+ */
+function providerProxyPlan(
+  cred: Extract<ModelCredential, { kind: 'provider' }>,
+  nonce: string,
+  o: ModelRouteOptions,
+): ModelProxyPlan {
+  const what = cred.provider === 'openai-compatible' ? 'the endpoint' : `the ${cred.provider} API`;
+  let base: URL;
+  try {
+    base = new URL(cred.baseUrl);
+  } catch {
+    throw new Error(`${what} has no valid address`);
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:')
+    throw new Error(`${what} must be http or https`);
+  const upstream = cred.baseUrl.replace(/\/+$/, '');
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const capture = o.capture ? { capture: o.capture } : {};
+  let allowPaths: string[];
+  let headers: Record<string, string> = {};
+  let dialect: 'openai-responses' | 'openai-chat' | 'gemini';
+  let allowQuery: readonly string[] | undefined;
+  if (cred.provider === 'google') {
+    if (!cred.model || /[/?#]|\.\./.test(cred.model))
+      throw new Error('the Gemini model id is not a plain id');
+    const id = encodeURIComponent(cred.model);
+    allowPaths = [
+      `${basePath}/v1beta/models/${id}:streamGenerateContent`,
+      `${basePath}/v1beta/models/${id}:generateContent`,
+    ];
+    if (cred.apiKey) headers = { 'x-goog-api-key': cred.apiKey };
+    dialect = 'gemini';
+    allowQuery = ['', '?alt=sse'];
+  } else {
+    allowPaths = [cred.provider === 'openai' ? `${basePath}/v1/responses` : `${basePath}/chat/completions`];
+    if (cred.apiKey) headers = { authorization: `Bearer ${cred.apiKey}` };
+    dialect = cred.provider === 'openai' ? 'openai-responses' : 'openai-chat';
+  }
+  if (cred.provider !== 'openai-compatible' && !cred.apiKey) throw new Error(`${what} has no key here`);
+  const bearer = `sk-box-${cred.provider}-${nonce}`;
+  return {
+    bearer,
+    route: {
+      prefix: PROVIDER_MODEL_ROUTES[cred.provider],
+      upstream,
+      allowPaths,
+      ...(allowQuery ? { allowQuery } : {}),
+      requestFilter: providerRequestFilter({ dialect, ...capture }),
+      ...(o.observe ? { observe: o.observe } : {}),
+      headers,
+      bearer,
+      // an endpoint of this workstation (a local model) may be loopback or private; an organization's never is by default
+      ...(cred.provider !== 'openai-compatible'
+        ? {}
+        : cred.source === 'org'
+          ? { orgSourced: true }
+          : { allowPrivateUpstream: true }),
+    },
+    // opencode takes the bearer as its provider key in its inline config, never from the environment
+    env: {},
   };
 }
 
