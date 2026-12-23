@@ -744,6 +744,11 @@ export interface SupervisorDeps {
    * Absent: the tool is not provided, and the shift is told so at start.
    */
   browser?: ShiftBrowser;
+  /**
+   * The runner config `browserMcp`: whether this runtime and model get the typed browser tool as well (docs/RUNNER.md
+   * "Typed tool"). Asked only for a browser shift whose tool is available, on an adapter that can serve it. Absent: never.
+   */
+  browserMcpWanted?: (runtime: string, model: string | undefined) => boolean;
   /** Test/dev override of `maxShiftMinutes` (milliseconds). */
   maxShiftMsOverride?: number;
   /** How long a report waits for `shift.report.result` before being treated as queued. Default 120 s. */
@@ -1069,6 +1074,8 @@ interface ActiveShift {
   hostedCi?: Promise<HostedCiEvidence>;
   /** A suite card's tester: the suite job's results copied into the shift's scratch (null: the job folder is not here). */
   suiteResults?: SuiteResultsCopy | null;
+  /** The adapter serves the typed browser tool in this shift (a browser shift with the tool available, switched on). */
+  browserMcp?: boolean;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
   lastRefusalHash?: string;
   /** The dependencies were prepared (or found prepared) before this shift's handoff checks. */
@@ -1171,6 +1178,24 @@ export interface IdleLimits {
 /** A shift that may use the runner's browser tool: a card shift of a role that runs browsers, never DevOps. */
 export function browserShift(msg: ShiftStartMsg): boolean {
   return msg.kind === 'card' && !msg.agent.isDevops && msg.agent.permissions.browser === true;
+}
+
+/**
+ * Whether a shift gets the typed browser tool (docs/RUNNER.md "Typed tool"): a browser shift whose `aom browser` is
+ * available, on an adapter that can serve the tool, with the runner config `browserMcp` on for its runtime and model.
+ */
+export function typedBrowserTool(
+  msg: ShiftStartMsg,
+  tool: BrowserToolState,
+  adapter: Pick<RuntimeAdapter, 'browserMcp'> | undefined,
+  wanted: ((runtime: string, model: string | undefined) => boolean) | undefined,
+): boolean {
+  return (
+    browserShift(msg) &&
+    tool.available &&
+    adapter?.browserMcp === true &&
+    wanted?.(msg.agent.runtime, msg.agent.model) === true
+  );
 }
 
 /**
@@ -2875,7 +2900,14 @@ export class ShiftSupervisor {
                 shellReason ??
                 'the shared Playwright browser cache is not installed or not readable by this shift (the Development environment check installs it)',
             };
-      texts.instructions += `\n${browserNote({ tool, shell })}\n`;
+      // the typed browser tool: only where `aom browser` is available, on an adapter that serves it, when switched on
+      s.browserMcp = typedBrowserTool(
+        msg,
+        tool,
+        this.deps.adapters.get(msg.agent.runtime),
+        this.deps.browserMcpWanted,
+      );
+      texts.instructions += `\n${browserNote({ tool, shell, typed: s.browserMcp })}\n`;
       if (!tool.available) this.addProgress(s, 'status', noBrowserProgress(tool.reason));
     }
     // A suite card whose suite already ran as a runner job: the tester reads the results and never reruns the suite.
@@ -3079,6 +3111,7 @@ export class ShiftSupervisor {
           ? { boxAudit: (entries: DevopsAuditEntry[]) => this.boxAudit(s, entries) }
           : {}),
         ...(s.scratchClone ? { boxReadOnly: s.scratchClone.protectedPaths } : {}),
+        ...(s.browserMcp ? { browserMcp: true as const } : {}),
         ...(s.devopsMode === 'outside'
           ? {
               outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),

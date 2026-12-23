@@ -61,6 +61,7 @@ import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
 import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool-box.ts';
+import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL } from '../browser/mcp.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
@@ -337,6 +338,22 @@ export function hookPrefix(configDir: string, env: Record<string, string | undef
   const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
   const file = env[SHIFT_ENV_POINTER];
   return `cd ${quote(configDir)} && ${file ? `${SHIFT_ENV_POINTER}=${quote(file)} ` : ''}`;
+}
+
+/**
+ * The typed browser tool's `mcp.json` entry (docs/RUNNER.md "Typed tool"): the runner's own `aom browser-mcp`, started by
+ * Claude Code like the guard hooks (`hookPrefix`: the config dir and the session env file's path). Never the shift token:
+ * only the env file's path is written, and the file is the session's 0600 one.
+ */
+export function browserMcpServerEntry(
+  configDir: string,
+  env: Record<string, string | undefined>,
+): Record<string, { command: string; args: string[] }> {
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  const aom = [...selfCommand('aom'), 'browser-mcp'].map(quote).join(' ');
+  return {
+    [BROWSER_MCP_SERVER]: { command: '/bin/sh', args: ['-c', `${hookPrefix(configDir, env)}exec ${aom}`] },
+  };
 }
 
 /**
@@ -756,6 +773,8 @@ export { GUARD_DIR, guardFileFor } from '../box/devops-launch.ts';
 
 export class ClaudeCodeAdapter implements RuntimeAdapter {
   readonly id = 'claude-code';
+  /** Serves the typed browser tool when the supervisor asks (`ShiftStartInput.browserMcp`). */
+  readonly browserMcp = true as const;
 
   constructor(
     private readonly cfg: ClaudeConfig,
@@ -2427,6 +2446,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       });
       input = this.prepareSubagents(dir, own.dir, input, settings);
       if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
+      // the typed browser tool: one allow rule and one runner server; grants, deny rules and the sandbox stay as they are
+      const browserTool =
+        input.browserMcp && !input.agent.isDevops ? browserMcpServerEntry(dir, input.env) : undefined;
+      if (browserTool)
+        settings.permissions.allow = [...new Set([...settings.permissions.allow, BROWSER_MCP_TOOL])];
       const sessionSettings = this.writeSessionSettings(dir, own, settings);
       // A read-only worktree (reviewer): Claude Code's sandbox must find its protected dotfile names already there.
       const dropPlaceholders = settings.sandbox?.filesystem.denyWrite.includes(input.cwd)
@@ -2436,6 +2460,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         own.dir,
         input.agent.permissions.allowedTools,
         input.agent.isDevops ? undefined : input.mcpServers,
+        undefined,
+        browserTool,
       );
       const instructionsFile = this.writeSessionInstructions(dir, own.dir, input.instructionsMarkdown);
       // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
@@ -3036,12 +3062,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * `mcp:<name>` permission for them (both are required). The full server configuration comes from this workstation's
    * plugins (it never travelled through the server) and is written readable by the runner user only. The BA's intake
    * chat keeps its configured Jira MCP file; granted servers are added to it. `dir` is the session's own folder (GWP-77).
+   * `runnerServers` are the runner's own servers (the typed browser tool): added after the plugin servers, never in `used`.
    */
   writeMcpConfig(
     dir: string,
     allowedTools: readonly string[],
     granted: readonly string[] | undefined,
     base?: string,
+    runnerServers?: Record<string, unknown>,
   ): PluginMcpServer[] {
     let doc: { mcpServers: Record<string, unknown> } = { mcpServers: {} };
     if (base) {
@@ -3054,6 +3082,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     const want = this.mcpWant(allowedTools, granted);
     if (want) Object.assign(doc.mcpServers, want.mcpServers);
+    if (runnerServers) Object.assign(doc.mcpServers, runnerServers);
     const path = join(dir, 'mcp.json');
     writeFileSync(path, `${JSON.stringify(doc)}\n`, { mode: 0o600 });
     try {

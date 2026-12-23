@@ -254,7 +254,14 @@ import {
   ciSecretReleaseOf,
   ciSecretSameSlot,
 } from './ci/secrets.ts';
-import { CodexRuntimeConfigSchema, loadConfig, type RunnerConfig, saveConfig } from './config.ts';
+import {
+  browserMcpIgnored,
+  browserMcpWanted,
+  CodexRuntimeConfigSchema,
+  loadConfig,
+  type RunnerConfig,
+  saveConfig,
+} from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
@@ -1211,6 +1218,7 @@ export class Runner {
         },
         { codex: this.codexAccounts, gemini: this.geminiAccounts },
       );
+    for (const line of browserMcpIgnored(opts.config.browserMcp, this.adapters)) this.log.warn(line);
     this.plans = new PlanRuns({ adapters: this.adapters, paths: this.paths, log: (l) => this.log.info(l) });
     this.prReviews = new PrReviewCommands({
       paths: this.paths,
@@ -1465,6 +1473,7 @@ export class Runner {
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
       browser: this.browser,
+      browserMcpWanted: (runtime, model) => browserMcpWanted(this.freshConfig().browserMcp, runtime, model),
       onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
