@@ -6,6 +6,7 @@ import {
   changeLevel,
   clonePolicy,
   DEFAULT_CEO_POLICY,
+  devopsOfferApplies,
   effectiveSwitch,
   evaluatePolicy,
   HARD_NEVER,
@@ -296,5 +297,25 @@ describe('chosen marker (first answer in setup)', () => {
   it('presets and the new-organization block carry chosen: true; only provisioning writes false', () => {
     for (const l of INVOLVEMENT_LEVELS) expect(involvementPreset(l).chosen).toBe(true);
     expect(NEW_ORG_INVOLVEMENT.chosen).toBe(true);
+  });
+});
+
+describe('devopsOfferApplies (GW2-07 8.1)', () => {
+  it('is true for Hands-off and Check-ins', () => {
+    expect(devopsOfferApplies('hands_off')).toBe(true);
+    expect(devopsOfferApplies('check_ins')).toBe(true);
+  });
+  it('is false for Hands-on, even with switch 7 passed at Ada decides', () => {
+    expect(devopsOfferApplies('hands_on')).toBe(false);
+    expect(devopsOfferApplies('hands_on', { devops_outside: 'ada' })).toBe(false);
+  });
+  it('is false when switch 7 is at Ask me', () => {
+    expect(devopsOfferApplies('check_ins', { devops_outside: 'owner' })).toBe(false);
+    expect(devopsOfferApplies('hands_off', { devops_outside: 'owner' })).toBe(false);
+  });
+  it('leaves the presets as they were', () => {
+    expect(involvementPreset('check_ins').kinds.devops_outside).toBe('ada');
+    expect(involvementPreset('hands_off').kinds.devops_outside).toBe('ada');
+    expect(involvementPreset('hands_on').kinds.devops_outside).toBe('owner');
   });
 });

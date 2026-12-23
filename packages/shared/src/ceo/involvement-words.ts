@@ -235,6 +235,27 @@ export const INVOLVEMENT_WORDS = {
     release_production: 'Releases to your live site.',
     sensitive_code: 'Changes to sign-in, permissions, secrets, data or billing.',
   } satisfies Record<InvolvementKind, string>,
+  /** GW2-07 8.1, boards inv-01 and inv-01s: the DevOps-requests offer on the computer being set up. */
+  devopsOffer: {
+    /** inv-01; `computer` is "this PC" on Windows, else "this computer". */
+    callout: (levelTitle: string, computer: string): string =>
+      `Because you chose ${levelTitle}, DevOps on ${computer} starts what the website asks without asking you, inside the private space and within ${computer}'s safety settings.`,
+    /** 8.1: the note on row 2 in the 12-settings preview. */
+    because: (levelTitle: string): string => `Because you chose ${levelTitle}`,
+    auto: 'Start without asking',
+    ask: 'Ask me first',
+    /** inv-01s. */
+    strictNote:
+      'This computer is set to Strict, so DevOps still asks you here before working outside the private space. Ada can only recommend. Change it in Safety settings.',
+    strictSub: "The stricter of the organization's choice and this computer's safety settings always wins.",
+    /** Undrawn: shown when the owner chose "Ask me first" in the preview. */
+    closed: (computer: string): string => `DevOps on ${computer} asks you first.`,
+    /** Undrawn: the window ended before the answer arrived. */
+    tooLate: (computer: string): string =>
+      `DevOps on ${computer} still asks you first. Change it in Safety settings with your approval passkey.`,
+    /** Undrawn (terminal). */
+    terminalChoice: '1) Start without asking  2) Ask me first',
+  },
   /** The line shown once a level is stored (the question is never asked again). */
   setLine: (level: InvolvementLevel, orgName: string): string =>
     `Involvement: ${INVOLVEMENT_LEVEL_WORDS[level].title} (set for ${orgName}). Change in Settings > Ada.`,

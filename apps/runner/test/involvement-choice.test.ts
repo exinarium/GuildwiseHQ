@@ -100,7 +100,12 @@ describe('setup --guided', () => {
       parseSetupOptions({ guided: true }, {}),
     );
     expect(r.exitCode).toBe(0);
-    expect(asked).toEqual(['text:Type 1 or 2:', 'text:Type 1, 2 or 3 (Enter: Check-ins):']);
+    // Hands-off and Check-ins also get the row-2 offer for this computer (GW2-07 8.1); Hands-on does not
+    expect(asked).toEqual([
+      'text:Type 1 or 2:',
+      'text:Type 1, 2 or 3 (Enter: Check-ins):',
+      ...(level === 'hands_on' ? [] : [`choose:${INVOLVEMENT_WORDS.devopsOffer.terminalChoice}`]),
+    ]);
     const rec = JSON.parse(readFileSync(m.recordFile, 'utf8'));
     expect(rec).toMatchObject({ orgId: ORG_A, level, version: 1 });
     expect(checkSeal(m.policyDir, rec).check).toBe('ok');
