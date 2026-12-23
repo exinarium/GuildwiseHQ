@@ -517,3 +517,52 @@ runs last. It now has `groupOrder` 1.
 
 Not done in this shift: a green full run with this fix, two runs in a row, `AOM_TEST_WORKERS=1` vs default, and the
 baseline numbers (the baseline ran from a separate copy; its JSON is not reachable from this worktree).
+
+### 9.5 Baseline and after-report (fifth build shift, devbox, 2026-12-23, quiet devbox)
+
+The baseline is `docs/investigations/GWP-504-baseline.json` (original config, one worker, commit 4afa14ddd, run id
+`gwp504base`, no time limit). The branch was then rebased on `development` 3240e9916, which has 16 more test files and
+more tests in 17 existing files. The after-reports ran at 3240e9916 + this branch, through the normal command with the
+30-minute limit: `AOM_TEST_RUN_ID=<id> AOM_TEST_TIMINGS=<file> timeout 30m pnpm exec vitest run --reporter=default
+--reporter=./test/reporters/file-timings.ts` (default workers: 8 on the 16-CPU devbox).
+
+| Run | Config | Wall | Files | Tests | Sum of per-file time | Median per file |
+|---|---|---|---|---|---|---|
+| Baseline `gwp504base` (4afa14ddd) | original, 1 worker | **6,260 s** (104 min) | 775: 771 passed, 3 failed, 1 skipped | 7,817: 7,797 passed, 5 failed, 15 skipped | 6,147 s | 6.5 s (collect 3.1 s) |
+| After `gwp504f1` (3240e9916 + branch) | 8 workers, `timeout 30m` | **637 s** (10.6 min, summary printed) | 791: 781 passed, 9 failed, 1 skipped | 8,000: 7,970 passed, 15 failed, 15 skipped | 4,924 s | 3.0 s (collect 10 ms) |
+| After `gwp504f2` (same, the run right after) | same | F2_WALL | F2_FILES | F2_TESTS | F2_SUM | F2_MEDIAN |
+
+Slowest files in `gwp504f1`: code-v6 362 s, runner-gateway 121 s, recommendations 100 s, stop-loss-rebuild 78 s,
+r2-sessions 69 s (baseline: code-v6 203 s, recommendations 79 s, r2-sessions 58 s).
+
+**Counts.** The 775 baseline files all ran in `gwp504f1` with no file missing; per file, the test count is equal or higher.
+Every higher count is in a file that `development` changed between 4afa14ddd and 3240e9916 (the number of
+`it(`/`test(` declarations grew in each: involvement-approvals, public-api-read/-webhooks/-ada/-cards/-never-list/-openapi,
+maintenance-writes, ceo-operator-backlog, verdict-binding(-classic), suite-jobs, pr-review-card-prs, ceo-policy-reset,
+pr-review-workflow-stage, involvement-go-with, outbox-work-ref): 7,817 → 7,881 tests in the 775 common files, plus 119
+tests in the 16 new files. No skipped count went up (15 in both); this branch changes no test file.
+
+**Failures in `gwp504f1`, each checked:**
+
+| File | Failed | Baseline | Verdict |
+|---|---|---|---|
+| installer-release | 1 (`detect_docker`) | 3 failed | environment (Docker socket of the host; 9.1) |
+| codespaces-bootstrap | 1 | 1 failed | same as baseline |
+| empty-repo | 1 | 1 failed | same as baseline |
+| admin-create, cli-password-stdin | 1, 2 | passed | sandbox environment: tsx cannot open its IPC socket here; fail the same on the original config in the sandbox (9.1) |
+| installer-instances, installer-legacy | 1, 1 | passed | sandbox environment (host paths and users, file owner; installer-legacy named on the card) |
+| member-removal | 4 (30 s timeout in the first test, the rest follow from it) | passed at 4afa14ddd | **fails the same on the original config at 3240e9916**, alone: `vitest run -c <vitest.config.ts of 3240e9916> test/member-removal.test.ts test/runner-gateway.test.ts` → 7 failed / 18 passed, the same 7 tests. A regression on `development` after the baseline, not from parallelism |
+| runner-gateway | 3 (30 s timeouts) | passed at 4afa14ddd | as member-removal: same 3 tests fail on the original config at 3240e9916 |
+
+No `deadlock detected` or `too many clients` line. The log has 62 `worker N uses database …` lines, all distinct names
+(`aom_test_gwp504f1_w<pool id>p<pid>`, every one `created from template`); the first is the sequential file's. The
+sweeper dropped 13 of them during the run, the teardown the other 49 in **6.8 s**.
+
+**Isolated-file databases (review point 4):** 52 isolated files, so about 52 process databases per run plus one per
+shared worker. Each `CREATE DATABASE … TEMPLATE` takes about 40 ms; ended processes' databases are dropped every 15 s by the
+global setup, so at most a few dozen exist at a time (each a copy of the migrated, empty template). Measured teardown:
+6.8 s for 49 drops (f1).
+
+**Run order (review point 3):** fixed in 9.4 (`groupOrder` 1 for `server-sequential`); in `gwp504f1` the sequential
+file's database (`…_w1p120`) is the first worker line of the run, so the comments in `vitest.config.ts` and
+`file-groups.ts` now describe what happens.

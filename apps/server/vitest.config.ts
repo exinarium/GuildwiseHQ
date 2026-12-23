@@ -17,7 +17,7 @@ const TEST_DB =
 process.env.DATABASE_URL = TEST_DB;
 
 // Files run in parallel. The run database above is migrated once and is only a template: each worker clones its own
-// database from it, <run database>_w<VITEST_POOL_ID> (test/worker-database.ts), so no two workers write to the same one.
+// database from it, <run database>_w<pool id>p<pid> (test/worker-database.ts), so no two workers write to the same one.
 // Most files share their worker's module graph (isolate: false: the app is imported once per worker, not once per file);
 // files that patch modules or process state get a fresh worker each (test/file-groups.ts). AOM_TEST_WORKERS sets the
 // worker count (default: half of the CPUs, 1 to 8); AOM_TEST_ISOLATE=1 runs every file in a fresh worker.
