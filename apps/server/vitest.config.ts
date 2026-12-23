@@ -49,8 +49,8 @@ const shared = {
 };
 
 // No extends: true here, it would run the root globalSetup once more per project. Shared and isolated files must not share
-// a groupOrder: the pool drops a warm shared worker when an isolated file comes next. An isolated file's process gets a
-// database of its own (<run database>_w<pool id>p<pid>): a pool id is not private to one isolated process at a time. The
+// a groupOrder: the pool drops a warm shared worker when an isolated file comes next. Each worker process gets a database
+// of its own (<run database>_w<pool id>p<pid>, test/worker-database.ts): a pool id is not private to one process. The
 // sequential files run first, one at a time, before this run's workers load the database server. Their groupOrder must not
 // be 0: vitest 4.1 moves a project with isolate: true, maxWorkers: 1 and groupOrder 0 into a group of its own that runs
 // last (groupSpecs in vitest/dist/chunks/cli-api).
@@ -64,7 +64,6 @@ const projects = [
     test: {
       ...shared,
       ...rest,
-      env: isolate ? { ...shared.env, AOM_TEST_DB_PER_PROCESS: '1' } : shared.env,
       name,
       include: files,
       isolate,

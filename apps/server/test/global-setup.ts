@@ -8,6 +8,7 @@ import {
   dropMarkedDatabases,
   dropRunDatabase,
   quoteIdent,
+  RUN_MARK,
   STALE_MS,
   sweepStaleRunDatabases,
   sweepStaleWorkerDatabases,
@@ -101,6 +102,48 @@ async function dropWorkerDatabases(url: string, base: string): Promise<void> {
   }
 }
 
+/** True while a process with this id runs (EPERM: it runs, but belongs to someone else). */
+function alive(id: number): boolean {
+  try {
+    process.kill(id, 0);
+    return true;
+  } catch (err) {
+    return (err as { code?: string }).code === 'EPERM';
+  }
+}
+
+/**
+ * Every 15 s during the run, drops this run's worker databases whose process has ended (an isolated file's process, a
+ * recycled worker), so a run holds about one per live worker instead of one per isolated file until the teardown. An
+ * ended process holds no connection, so no running file loses data. Errors are ignored: the teardown drops the rest.
+ */
+function sweepEndedWorkers(url: string, base: string): () => Promise<void> {
+  const re = new RegExp(`^${base}_w\\d{1,3}p(\\d{1,10})$`);
+  let busy: Promise<void> | null = null;
+  const sweep = async (): Promise<void> => {
+    await withAdmin(url, async (c) => {
+      const rows = await c.query<{ datname: string; d: string | null }>(
+        `SELECT datname, shobj_description(oid, 'pg_database') AS d FROM pg_database`,
+      );
+      for (const r of rows.rows) {
+        const owner = Number(re.exec(r.datname)?.[1]);
+        if (!owner || alive(owner) || !r.d?.startsWith(RUN_MARK)) continue;
+        await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(r.datname)} WITH (FORCE)`).catch(() => undefined);
+      }
+    }).catch(() => undefined);
+  };
+  const timer = setInterval(() => {
+    busy ??= sweep().finally(() => {
+      busy = null;
+    });
+  }, 15_000);
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    await busy;
+  };
+}
+
 const log = (line: string): void => {
   process.stdout.write(`${line}\n`);
 };
@@ -118,6 +161,7 @@ export default async function setup() {
     : await ensureDatabase(url, dbName, false).catch(() => false);
   await migrate(url);
   await prepareWorkerDatabases(url, dbName);
+  const stopSweep = sweepEndedWorkers(url, dbName);
 
   // One temp root per run: the test workers (forked after this) inherit TMPDIR, so every tmpdir() dir a test makes lands
   // here and goes at the end of the run, also when tests fail or the run is interrupted. AOM_AGENT_TMP_ROOT does the same
@@ -131,6 +175,7 @@ export default async function setup() {
   const onExit = () => removeTree(root);
   process.once('exit', onExit);
   return async () => {
+    await stopSweep();
     process.off('exit', onExit);
     removeTree(root);
     // A killed run (SIGTERM, a timeout) skips this: its marked databases go with a later run's sweep.

@@ -129,9 +129,9 @@ Three projects, defined inline (no `extends: true`), all spreading one shared op
 
 | Project | Files | `isolate` | `groupOrder` | Workers |
 |---|---|---|---|---|
-| `server` | all files not listed below | `false` | 1 (was 0) | root `maxWorkers` |
-| `server-isolated` | files that patch modules or process state (auto-detected + a short hand list) | `true` | 2 (was 1) | root `maxWorkers` |
-| `server-sequential` | files that must run alone (hand list with a reason each; **empty at the start**) | `true` | 0 (was 2, see 4.3) | `maxWorkers: 1` |
+| `server` | all files not listed below | `false` | 2 (was 0) | root `maxWorkers` |
+| `server-isolated` | files that patch modules or process state (auto-detected + a short hand list) | `true` | 3 (was 1) | root `maxWorkers` |
+| `server-sequential` | files that must run alone (hand list with a reason each; **empty at the start**) | `true` | 1 (was 2, see 4.3) | `maxWorkers: 1` |
 
 Leave a project out of `projects` when its list is empty (vitest must not report "no test files" for it).
 
@@ -254,8 +254,8 @@ None need to for database reasons (section 2.4): every reason the files ran one 
 which is gone. `server-sequential` started **empty**; after the first full run it holds `run-database.test.ts` (it
 creates and drops databases on the test server; next to 8 workers cloning theirs, its `CREATE DATABASE` waited past the
 30 s hook and test timeouts; it passes alone and with 4 workers). In the third build shift it timed out once more while
-running alone **after** the other files, so `server-sequential` now runs **first** (`groupOrder` 0, then `server` 1,
-`server-isolated` 2), before this run's workers write to the database server: `DROP DATABASE` waits for a checkpoint,
+running alone **after** the other files, so `server-sequential` now runs **first** (`groupOrder` 1, then `server` 2,
+`server-isolated` 3; not 0, see 9.4), before this run's workers write to the database server: `DROP DATABASE` waits for a checkpoint,
 measured 0.3 to 11.6 s on the shared test server. A file goes there only when the order checks (section 6, steps 4
 and 5) show it fails in parallel and passes alone, and the cause is CPU timing rather than shared data (which can no
 longer happen); each entry gets its reason in `SEQUENTIAL`. Moving a file never changes the file.
@@ -486,7 +486,34 @@ Still open: a full green run at the default inside 30 min on a devbox that is no
 the baseline itself (running on devbox since 07:52 SAST from a separate copy); `AOM_TEST_WORKERS=1` vs default; two runs
 in a row. If devbox stays this loaded, 8 workers is too many: the load, not the suite, pushes tests past 30 s.
 
-**Correction:** the logs of `gwp504p3` and `gwp504e1` show that `server-sequential` did **not** run first: its process
-(`…_w1p412` in `gwp504p3`) started after the shared and isolated files, although its `groupOrder` is now 0. run-database
-passed in `gwp504p3` anyway (lighter load). Why vitest 4.1 does not order this project first is not yet found; until it
-is, the 4.3 text "runs first" describes the intent, not the measured behaviour.
+**Correction (found and fixed in 9.4):** in `gwp504p3` and `gwp504e1` `server-sequential` did **not** run first: vitest
+4.1 (`groupSpecs`) moves a project with `isolate: true`, `maxWorkers: 1` and `groupOrder` 0 into a group of its own that
+runs last. It now has `groupOrder` 1.
+
+### 9.4 Fourth build shift (devbox, 2026-12-23): run order fixed, a database per worker process
+
+- **Run order:** the cause of 9.3's correction is vitest 4.1 `groupSpecs`: a project with `isolate: true`,
+  `maxWorkers: 1` and `groupOrder` 0 goes into a group of its own that runs last. `server-sequential` now has
+  `groupOrder` 1 (`server` 2, `server-isolated` 3). Trial `gwp504q1`: the run-database process (`…_w1p114`) was the first
+  database line of the run; 9 files / 131 tests passed, including boardroom, recommendations and ba-tasks (the 9.3
+  timeouts, so load, not leaks: they pass with 4 workers at load 14).
+- **Full run `gwp504e2` (run id `gwp504e1` reused, default 8 workers, `timeout 30m`, load 33-41):** summary printed after
+  **1,660 s** (27.7 min): Test Files 78 failed | 707 passed | 1 skipped (786); Tests 367 failed | 7,292 passed | 289
+  skipped (7,948). The file count is 786, not 775: the branch was rebased on a newer `development`, which added files.
+  It also served as the kill test: it started on the 60 leftover databases of the killed `gwp504e1` run and logged
+  `dropped worker databases left by an earlier run: …` before the workers started.
+  **Cause of the failures:** the 8 shared workers logged only pool ids 1-7, and a second process logged
+  `worker 1 uses database …_w1 (reused)`, so two **shared** workers ran on pool id 1 at the same time (166×
+  `401 authentication required`, `workflow 'code' does not exist`: one file's `resetDb` emptied the other's data). A
+  pool id is not private to one live process in vitest 4.1, shared or isolated.
+- **Fix:** every worker process now clones `<base>_w<pool id>p<pid>` (the `AOM_TEST_DB_PER_PROCESS` switch is gone). A
+  shared worker keeps its database for all of its files; an isolated file's process has one for that file. The global
+  setup drops the databases of ended processes every 15 s (marked, matching this base, process gone: `kill(pid, 0)`), so
+  a run holds about one per live worker; the teardown drops the rest. The in-setup drop tried first cost about 3,100 s of
+  summed setup time in `gwp504e2` (DROP waits for a checkpoint under load), hence the main-process sweeper. Counts: 733
+  shared, 52 isolated, 1 sequential file. Trial `gwp504q2` (10 files: sequential, isolated, and shared files that failed
+  in `gwp504e2`): 10 passed, 134 tests passed, 10 process databases created, 8 dropped by the sweeper during the run, 2
+  at teardown in 2.1 s.
+
+Not done in this shift: a green full run with this fix, two runs in a row, `AOM_TEST_WORKERS=1` vs default, and the
+baseline numbers (the baseline ran from a separate copy; its JSON is not reachable from this worktree).
