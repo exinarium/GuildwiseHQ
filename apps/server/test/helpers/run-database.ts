@@ -115,8 +115,9 @@ export async function createRunDatabase(
 export const WORKER_STALE_MS = 2 * 3600_000;
 
 /**
- * The database of one vitest worker: <base>_w<pool id>, or <base>_w<pool id>p<pid> for a worker process that runs a single
- * file (isolated files: a pool id can be in use by two such processes at once, so only the process id makes it private).
+ * The database of one vitest worker process: <base>_w<pool id>p<pid>. test/worker-database.ts always passes the pid: vitest
+ * 4.1 can give one pool id to two live processes (shared or isolated), so only the process id makes it private. Without a
+ * pid the name is <base>_w<pool id>.
  */
 export function workerDatabaseName(base: string, poolId: string, pid?: number): string {
   if (!/^\d{1,3}$/.test(poolId)) throw new Error(`not a vitest pool id: ${poolId}`);

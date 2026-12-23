@@ -1,7 +1,8 @@
 // Runs in the worker before every test file: each vitest worker process has a database of its own,
 // <base>_w<VITEST_POOL_ID>p<pid>, cloned from the run's migrated database (the template). The process id, not the pool id,
-// keeps workers apart: vitest 4.1 was seen giving one pool id to two live workers. A shared worker (isolate: false) keeps
-// its database for all its files; an isolated file's process has one for that file. The global setup drops the
+// keeps workers apart: vitest 4.1 was seen giving one pool id to two live workers. Every worker process uses this form: a
+// shared worker (isolate: false) keeps its database for all its files, an isolated file's process has one for that file
+// alone. The global setup drops the
 // databases of ended processes during the run, the rest at the end, and leftovers of a killed run at the next start.
 import {
   createRunDatabase,
@@ -22,7 +23,8 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string, pid: number
   const base = new URL(baseUrl).pathname.replace(/^\//, '');
   const name = workerDatabaseName(base, poolId, pid);
   const url = workerDatabaseUrl(baseUrl, poolId, pid);
-  let how = 'reused';
+  const FALLBACK = 'created and migrated (the template was in use)';
+  let how: string = 'created from template';
   await withAdmin(baseUrl, async (c) => {
     await c.query('SELECT pg_advisory_lock($1)', [CLONE_LOCK]);
     try {
@@ -31,19 +33,18 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string, pid: number
         [name],
       );
       if (exists.rowCount) {
-        // Only this run's own clone is reused (the global setup dropped older marked ones); never one made by hand.
+        // Never reused: a marked one belongs to an ended process whose id was given out again and is dropped below; one
+        // made by hand is refused.
         if (!exists.rows[0]?.d?.startsWith(RUN_MARK)) {
           throw new Error(
             `database ${name} exists and was not created by the test harness: drop it by hand or pick another test database`,
           );
         }
-        // A per-process database that exists already belongs to an ended process whose id was given out again: start clean.
         await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(name)} WITH (FORCE)`);
       }
       for (let attempt = 0; ; attempt++) {
         try {
           await createRunDatabase(c, name, { replaceMarked: false, template: base });
-          how = 'created from template';
           return;
         } catch (err) {
           // 55006: someone is connected to the template database
@@ -53,7 +54,7 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string, pid: number
             continue;
           }
           await createRunDatabase(c, name, { replaceMarked: false });
-          how = 'created and migrated (the template was in use)';
+          how = FALLBACK;
           return;
         }
       }
@@ -63,7 +64,7 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string, pid: number
   });
   // Migrated after the clone lock is released, on the worker's own database only: the other workers never wait for it,
   // and migrate()'s own advisory lock is per database.
-  if (how !== 'reused' && how !== 'created from template') {
+  if (how === FALLBACK) {
     const { migrate } = await import('../src/db/migrate.ts');
     await migrate(url);
   }
