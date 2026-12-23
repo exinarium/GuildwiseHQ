@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { join } from 'node:path';
@@ -21,8 +22,10 @@ cleanupTmp();
 /**
  * GWP-521 with the real bubblewrap (skipped without it):
  * - the guard (AC 2, design test 7b): a DevOps box on Bedrock, inner and outer, started by the adapter with a stand-in `claude`
- *   that writes its own environment (`/proc/self/environ`), its arguments and a search of everything the box can read (`/`,
- *   without /proc, /sys and /dev) for the runner's credential values. None of them is found;
+ *   that writes its own environment (`/proc/self/environ`), its arguments and a search of every file the box can read (a
+ *   walk of `/` without /proc, /sys and /dev), grepping the ones written since the run started, for this run's credential
+ *   values (new in every run, so no older file can hold one). None of them is found; a canary written into a read-only
+ *   folder the box shows is found, so a broken search cannot pass;
  * - opt-in (design test 9, `AOM_CLAUDE_REAL_BIN`): the real Claude Code in the inner box on Bedrock, against a fake Bedrock
  *   on this workstation behind the runner's route. It shows which path, headers and body keys Claude Code sends, and that its
  *   bearer reaches the route: the fake sees only the runner's signature.
@@ -42,25 +45,38 @@ afterAll(() => {
 });
 
 const MODEL = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
+// The credential values are new in every run: a file can hold one only if it was written after this point, and any write
+// (also a create, rename, link or chmod) sets the file's ctime, which no process can set back. Taken before the values
+// exist, minus 2 s for the clock's granularity.
+const SINCE = Math.floor(Date.now() / 1000) - 2;
+const RUN = randomBytes(4).toString('hex');
 const SENTINEL = {
-  accessKeyId: 'AKIASENTINEL0000',
-  secretAccessKey: 'SENTINEL-SECRET-6f1d',
-  sessionToken: 'SENTINEL-SESSION-93ab',
-  bearerToken: 'SENTINEL-BEARER-27ce',
+  accessKeyId: `AKIASENT${RUN.toUpperCase()}`,
+  secretAccessKey: `SENTINEL-SECRET-${RUN}`,
+  sessionToken: `SENTINEL-SESSION-${RUN}`,
+  bearerToken: `SENTINEL-BEARER-${RUN}`,
 };
 const VALUES = Object.values(SENTINEL);
 const CRED_KEY = /^AWS_(ACCESS|SECRET|SESSION|BEARER|PROFILE|SHARED|CONFIG|WEB_IDENTITY|CONTAINER)/;
+/** The positive control: a file written into a read-only folder the box shows must be found by the same search. */
+const CANARY = `CANARY-${RUN}`;
 
 /** A pattern the stand-in's own file (readable in the box) does not contain: split in two shell words. */
 const shellPattern = (v: string) => `-e '${v.slice(0, 4)}''${v.slice(4)}'`;
 
+// Every regular file the box can read (a walk of `/` without /proc, /sys and /dev; find, like grep -r, follows no
+// symlink and crosses the box's bind mounts), its content searched when it changed since SINCE. Reading the content of
+// the whole box (the host's /usr is bound in) took longer than the case's limit on a CI image with a large /usr.
 const STANDIN = `#!/bin/sh
 out="$PWD/out.txt"
+changed="$PWD/changed.lst"
 { echo ENV-BEGIN
   tr '\\0' '\\n' < /proc/self/environ
   echo ENV-END
   for a in "$@"; do echo "ARG=$a"; done
-  grep -rIlF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev ${VALUES.map(shellPattern).join(' ')} / 2>/dev/null | sed 's/^/HIT=/'
+  find / \\( -path /proc -o -path /sys -o -path /dev \\) -prune -o -type f -newerct @${SINCE} -print0 > "$changed" 2>/dev/null
+  xargs -0 -r grep -IlF ${VALUES.map(shellPattern).join(' ')} -- < "$changed" 2>/dev/null | sed 's/^/HIT=/'
+  xargs -0 -r grep -IlF ${shellPattern(CANARY)} -- < "$changed" 2>/dev/null | sed 's/^/CANARY=/'
   echo DONE
 } > "$out" 2>&1
 exit 0
@@ -174,6 +190,8 @@ describe.skipIf(!bwrapOk)('the guard with the real bubblewrap: a DevOps box on B
       const bin = join(dir, 'claude');
       writeFileSync(bin, STANDIN);
       chmodSync(bin, 0o755);
+      // bound read-only into the box as the CLI's folder
+      writeFileSync(join(dir, 'canary.txt'), `${CANARY}\n`);
       const r = await startBox({
         level,
         bin,
@@ -199,6 +217,10 @@ describe.skipIf(!bwrapOk)('the guard with the real bubblewrap: a DevOps box on B
       ).toEqual([]);
       for (const v of VALUES) expect(out, `the box saw ${v}`).not.toContain(v);
       expect(out.split('\n').filter((l) => l.startsWith('HIT='))).toEqual([]);
+      // the search works: it found the canary, and only it
+      const canary = out.split('\n').filter((l) => l.startsWith('CANARY='));
+      expect(canary, out).toHaveLength(1);
+      expect(canary[0]).toMatch(/\/canary\.txt$/);
       // GWP-560 (AC 5): only the placeholder is visible, in the shipped mode's variable, and it is the only sk-ant- value
       expect(BEDROCK_BOX_AUTH).toBe('x-api-key');
       const placeholder = /^ANTHROPIC_CUSTOM_HEADERS=x-api-key: (sk-ant-br-box-[A-Za-z0-9_-]+)$/m.exec(
