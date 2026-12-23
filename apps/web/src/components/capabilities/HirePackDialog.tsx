@@ -4,8 +4,10 @@ import { useMe } from '../../api/queries/auth.ts';
 import { useHireFromPack, usePackPersonas } from '../../api/queries/my-capabilities.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
+import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
 import { type Access, ProjectAccessEditor } from '../agents/ProjectAccess.tsx';
 import { ModelSelect, unionExtras, unionProviders } from '../ModelSelect.tsx';
+import { SandboxWarning } from '../SandboxWarning.tsx';
 import {
   Badge,
   Button,
@@ -54,6 +56,14 @@ export function HirePackDialog({
   const [workstationId, setWorkstationId] = useState('');
   const [model, setModel] = useState('');
   const station = mine.find((w) => w.id === (workstationId || mine[0]?.id));
+  // The runtime the agents run on: the one picked with the model, else Claude Code (the server's default for persona roles and
+  // business seats). The server's refusal of an unsandboxed hire comes back asynchronously as a plain error without a code, so
+  // there is no server-driven confirmation here: the shared check alone decides.
+  const effectiveRuntime = (model && model.split('/')[0]) || 'claude-code';
+  const unsandboxed = !!station && isRuntimeUnsandboxed(station.runtimes, effectiveRuntime);
+  const [ackedFor, setAckedFor] = useState('');
+  const ackKey = `${station?.id}:${effectiveRuntime}`;
+  const acked = ackedFor === ackKey;
   const personas = q.data?.personas ?? [];
   const chosen = personas.filter((p) => p.key in picked);
   const toggle = (key: string, name: string) =>
@@ -73,6 +83,7 @@ export function HirePackDialog({
           ...(model && runtime && m.length ? { runtime, model: m.join('/') } : {}),
           capacity: 1,
           ...(privatePack ? { acknowledgePrivateText: true } : {}),
+          ...(unsandboxed && acked ? { acknowledgeUnsandboxed: true } : {}),
           ...(isManager ? {} : { allowedProjectIds: effectiveAccess.allowed ?? [] }),
         },
       },
@@ -92,7 +103,8 @@ export function HirePackDialog({
     chosen.every((p) => (picked[p.key] ?? '').trim()) &&
     !!station &&
     accessOk &&
-    (!privatePack || consent);
+    (!privatePack || consent) &&
+    (!unsandboxed || acked);
   return (
     <Dialog
       open
@@ -204,7 +216,10 @@ export function HirePackDialog({
             <Select
               label="Workstation"
               value={station?.id ?? ''}
-              onChange={(e) => setWorkstationId(e.target.value)}
+              onChange={(e) => {
+                setWorkstationId(e.target.value);
+                setAckedFor('');
+              }}
               hint="One of yours. The agent runs there."
             >
               {mine.map((w) => (
@@ -217,12 +232,34 @@ export function HirePackDialog({
             <ModelSelect
               label="Model"
               value={model}
-              onChange={setModel}
+              onChange={(v) => {
+                setModel(v);
+                setAckedFor('');
+              }}
               runtimes={(station?.runtimes ?? []).filter((r) => r.available).map((r) => r.id)}
               providers={unionProviders(station ? [station] : [])}
               extras={unionExtras(station ? [station] : [])}
               defaultLabel="The role's default"
             />
+            {unsandboxed && station && (
+              <div className="flex flex-col gap-2" data-testid="persona-hire-unsandboxed">
+                <SandboxWarning testId="persona-hire-sandbox-warning" role="alert" lead="Warning:">
+                  {agentWarning(station.name, sandboxReasonOf(station.runtimes, effectiveRuntime))}
+                </SandboxWarning>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={acked}
+                    onChange={(e) => setAckedFor(e.target.checked ? ackKey : '')}
+                  />
+                  <span>
+                    I understand {chosen.length > 1 ? 'these agents run' : 'this agent runs'} without an OS
+                    sandbox on {station.name}
+                  </span>
+                </label>
+              </div>
+            )}
             {!isManager && (
               <div data-testid="hire-access">
                 <ProjectAccessEditor
