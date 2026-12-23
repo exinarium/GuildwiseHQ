@@ -2098,7 +2098,10 @@ only the write scope is bound writable after it (`apps/runner/src/sandbox/write-
   read-only in the box. The login never enters the box: direct Anthropic goes through the model route (`/anthropic`, the
   credential added outside), a gateway through a `/gateway` route (its token added outside; a workstation's local or LAN
   endpoint is allowed as the upstream, an organization's must be public https), Bedrock and Vertex by their own hosts with the
-  credential removed from every command claude starts and the Vertex key file hidden from the shell. Inside the box `WebFetch`
+  credential removed from every command claude starts and the Vertex key file hidden from the shell. Vertex's host is the one
+  Claude Code picks for the region (`aiplatform.googleapis.com` for `global`, `aiplatform.us.rep.googleapis.com` and
+  `aiplatform.eu.rep.googleapis.com` for the multi-regions `us` and `eu`, `<region>-aiplatform.googleapis.com` for a single
+  region), plus `oauth2.googleapis.com` and the backend's own endpoint if it has one. Inside the box `WebFetch`
   reaches only the allowed hosts. On macOS the same plan runs in the runner's Seatbelt box (below); Bedrock and Vertex are
   refused there (their credential cannot be kept from the commands claude starts).
 - **Merges.** A merge of main that conflicts in a file the session cannot write is undone (`git merge --abort` in the
