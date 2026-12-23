@@ -1,22 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 import { BASE_URL, DB_NAME, LOCAL_APPROVAL_REASON, RESULTS_DIR } from './support/env.ts';
+import { DOCKER_PROJECTS, LOCAL_APPROVAL_PROJECTS } from './support/outside-session.ts';
 
 /**
  * Projects that cannot run in a tester shift: Docker projects (a shift has no Docker daemon) and projects that need a local
  * approval on their own test runner (the runner refuses that from an agent session). With AOM_E2E_NO_DOCKER=1 (script
  * `full:shift`) they are left out and named in the JSON report's metadata, and DevOps runs them (script `docker`, or
- * `outside-shift` for all of them).
+ * `outside-shift` for all of them, support/outside-session.ts).
  */
-export const DOCKER_PROJECTS = [
-  'deploy-setup',
-  'deploy-connect',
-  'deploy-move',
-  'journey-containers',
-  'journey-containers-teardown',
-  'deploy-setup-journey',
-];
-export const LOCAL_APPROVAL_PROJECTS = ['storage-vault', 'approval-passkey'];
-export { LOCAL_APPROVAL_REASON };
+export { DOCKER_PROJECTS, LOCAL_APPROVAL_PROJECTS, LOCAL_APPROVAL_REASON };
 
 const NO_DOCKER = process.env.AOM_E2E_NO_DOCKER === '1';
 const NO_DOCKER_REASON = 'Docker is not available in tester shifts: run by DevOps';
