@@ -6,7 +6,10 @@ import {
   codexRoleProblem,
   DEVOPS_BOX_BACKENDS,
   DEVOPS_GUARANTEES,
+  DIRECT_RUNTIME,
+  DIRECT_RUNTIME_ROLE_TEXT,
   devopsGuaranteeProblem,
+  devopsHomeRuntimeProblem,
   devopsRuntimeProblem,
   devopsScanInBox,
   devopsUnboxedProblem,
@@ -41,6 +44,16 @@ describe('DevOps guarantees', () => {
     expect(
       runtimeRoleRefusal('codex', { roleKey: 'devops', permissions: perms() }, { harness: false })?.guarantee,
     ).toBe('own_guard');
+  });
+
+  it('devopsHomeRuntimeProblem: the model-only runtime never, any other runtime as devopsRuntimeProblem says', () => {
+    expect(devopsHomeRuntimeProblem(DIRECT_RUNTIME)).toBe(DIRECT_RUNTIME_ROLE_TEXT);
+    expect(devopsHomeRuntimeProblem(DIRECT_RUNTIME, { harness: true })).toBe(DIRECT_RUNTIME_ROLE_TEXT);
+    for (const runtime of ['claude-code', 'mock', 'gemini', 'opencode', 'codex', 'unknown-cli'])
+      expect(devopsHomeRuntimeProblem(runtime)).toBeNull();
+    const codexOwnSandbox = devopsRuntimeProblem(CODEX_RUNTIME, { harness: false });
+    expect(codexOwnSandbox).not.toBeNull();
+    expect(devopsHomeRuntimeProblem(CODEX_RUNTIME, { harness: false })).toBe(codexOwnSandbox);
   });
 
   it('every DevOps refusal on a harness runtime names a guarantee, none is generic', () => {
