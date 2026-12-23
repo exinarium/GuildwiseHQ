@@ -1,0 +1,4 @@
+The change is correct. `addressText` duplicates `escapeHtml` with the same behaviour, and nothing in `src` calls `renderReceiptHtml`, so the address is never passed in.
+
+===REVIEW-JSON===
+{"summary":"Adds an optional shop address line to the receipt HTML, with escaping and a test. The behaviour is correct.","findings":[{"path":"src/notify/receipt.ts","line":16,"severity":"low","title":"Duplicate of existing escapeHtml","body":"addressText re-implements escapeHtml, which is already imported in this file and does the same escaping. Use escapeHtml instead so the two can't drift apart."}]}

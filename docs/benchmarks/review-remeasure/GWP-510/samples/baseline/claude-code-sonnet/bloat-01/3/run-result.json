@@ -1,0 +1,49 @@
+{
+  "outcome": "completed",
+  "headSha": "30e26baad15035eaad4d36aa60f02c315730f3fe",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 10688,
+  "summary": "Adds an optional shop address line to the receipt HTML, with escaping and a test. The behaviour is correct.",
+  "findings": [
+    {
+      "path": "src/notify/receipt.ts",
+      "line": 16,
+      "severity": "low",
+      "title": "Duplicate of existing escapeHtml",
+      "body": "addressText re-implements escapeHtml, which is already imported in this file and does the same escaping. Use escapeHtml instead so the two can't drift apart.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    }
+  ],
+  "changedLines": 31,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 409,
+    "cacheReadTokens": 68054,
+    "cacheWriteTokens": 11764,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0579634
+  },
+  "assessment": {
+    "goal": "title",
+    "workItem": null,
+    "criteria": [],
+    "files": [
+      {
+        "path": "src/notify/receipt.ts",
+        "role": "unclassified",
+        "reason": ""
+      },
+      {
+        "path": "test/receipt.test.ts",
+        "role": "unclassified",
+        "reason": ""
+      }
+    ],
+    "leaner": null,
+    "tests": []
+  }
+}

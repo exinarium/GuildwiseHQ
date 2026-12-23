@@ -1,0 +1,78 @@
+{
+  "outcome": "completed",
+  "headSha": "f698fb95d5941b0580e14078b10e4406556b39cd",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 16944,
+  "summary": "`Catalog.findBySku` now throws `NotFoundError` for an unknown SKU, so the product API returns 404. Other callers still expect `undefined`, and the existing catalog tests weren't updated for the new behaviour.",
+  "findings": [
+    {
+      "path": "src/orders/cart.ts",
+      "line": 24,
+      "severity": "high",
+      "title": "addLine no longer returns 'unknown_sku'",
+      "body": "`addLine` calls `catalog.findBySku(sku)` and checks `if (!product) return { ok: false, reason: 'unknown_sku' }`. `findBySku` now throws `NotFoundError` instead of returning `undefined`. Adding an unknown SKU therefore throws out of `addLine` rather than returning the `unknown_sku` result, and the `unknown_sku` branch is dead code. Either catch `NotFoundError` here or keep a non-throwing lookup for these callers.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": false
+    },
+    {
+      "path": "src/orders/cart.ts",
+      "line": 37,
+      "severity": "medium",
+      "title": "cartTotal throws when a cart line's SKU is missing",
+      "body": "`cartTotal` skips lines whose product isn't found (`if (product)`). With the new `findBySku` it now throws for such a line, so a cart holding a removed SKU can no longer be totalled. The `if (product)` guard is also dead. Handle `NotFoundError` here, or use a non-throwing lookup.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": false
+    },
+    {
+      "path": "test/catalog.test.ts",
+      "line": 15,
+      "severity": "low",
+      "title": "Catalog tests not updated for the throwing findBySku",
+      "body": "The existing tests still use `findBySku(...)?.name`, which hides the new contract. There is no test that `findBySku` throws `NotFoundError` for an unknown SKU, and no test for the `cart.ts` unknown-SKU path that this change breaks.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": false
+    }
+  ],
+  "changedLines": 20,
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 1242,
+    "cacheReadTokens": 152984,
+    "cacheWriteTokens": 14224,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0846384
+  },
+  "assessment": {
+    "goal": "title",
+    "workItem": null,
+    "criteria": [],
+    "files": [
+      {
+        "path": "src/api/handlers.ts",
+        "role": "unclassified",
+        "reason": ""
+      },
+      {
+        "path": "src/catalog/products.ts",
+        "role": "unclassified",
+        "reason": ""
+      },
+      {
+        "path": "test/handlers.test.ts",
+        "role": "unclassified",
+        "reason": ""
+      }
+    ],
+    "leaner": null,
+    "tests": []
+  }
+}
