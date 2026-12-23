@@ -196,7 +196,8 @@ async function releasePlan(db: Queryable, r: Resolved): Promise<CompensationPlan
 async function hirePlan(db: Queryable, r: Resolved): Promise<CompensationPlan | null> {
   const a = r.action;
   if (!a || a.class !== 'agent.retire' || a.mode !== 'decided' || a.status !== 'done') return null;
-  const agentId = (a.result as { agentId?: string } | null)?.agentId;
+  const res = a.result as { agentId?: string; agentIds?: string[] } | null;
+  const agentId = res?.agentId ?? res?.agentIds?.[0];
   if (!agentId) return null;
   const agent = await one(db, `SELECT * FROM agents WHERE id=$1 AND org_id=$2 AND status='retired'`, [
     agentId,
