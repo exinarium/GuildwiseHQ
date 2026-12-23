@@ -211,11 +211,13 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   }),
   /**
    * `aom ceo correction record`: the owner said "you did X, I'd rather Y" in the chat (owner turns only; the server attaches the
-   * source message). Writes the active `correction` memory at once; `remedy: 'undo'` takes the action back.
+   * source message). Writes the active `correction` memory at once; `remedy: 'undo'` takes the action back. `decision` names a
+   * decision memory with no action (a triage park or next batch): its undo keeps the item open as the owner's.
    */
   z.object({
     op: z.literal('correction'),
     action: z.uuid().optional(),
+    decision: z.uuid().optional(),
     text: z.string().trim().min(3).max(4000),
     rule: z.string().trim().min(3).max(1000),
     remedy: z.enum(['none', 'undo']).default('none'),

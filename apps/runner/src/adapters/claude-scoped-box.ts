@@ -1,15 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-} from 'node:fs';
-import { dirname, join } from 'node:path';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { boxedClaudeEnv, MODEL_PATHS, type ModelProxyPlan } from '../box/launch.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
@@ -257,27 +248,28 @@ const isPlainDir = (p: string): boolean => {
 };
 
 /**
- * At the end of a boxed session: its transcripts (`projects/<key>/<id>.jsonl`, regular files only, never followed through a
- * symlink) go back to the agent's config dir, so a later shift resumes it as any other; then the box's dir is removed.
+ * At the end of a boxed session: its own transcript (`projects/<key>/<id>.jsonl` of the session id Claude reported, a regular
+ * file, never followed through a symlink) goes back to the agent's config dir, so a later shift resumes it as any other; then
+ * the box's dir is removed. Nothing else leaves the box: the box's config dir is writable from inside it, so another session's
+ * transcript or any other file there may be forged. Without a valid session id nothing is copied back.
  */
-export function closeScopedConfigDir(dir: string, agentConfigDir: string): void {
+export function closeScopedConfigDir(
+  dir: string,
+  agentConfigDir: string,
+  own: { cwd: string; sessionId?: string },
+): void {
   try {
-    const projects = join(dir, 'projects');
-    if (isPlainDir(projects))
-      for (const key of readdirSync(projects)) {
-        const from = join(projects, key);
-        if (!isPlainDir(from)) continue;
-        for (const f of readdirSync(from)) {
-          if (!f.endsWith('.jsonl') || !SAFE_SESSION.test(f.slice(0, -'.jsonl'.length))) continue;
-          if (!isPlainFile(join(from, f))) continue;
-          const to = join(agentConfigDir, 'projects', key);
-          if (existsSync(to) && !isPlainDir(to)) continue;
-          mkdirSync(to, { recursive: true, mode: 0o700 });
-          const dest = join(to, f);
-          if (existsSync(dest) && !isPlainFile(dest)) continue;
-          copyFileSync(join(from, f), dest);
-        }
-      }
+    const id = own.sessionId;
+    if (!id || !SAFE_SESSION.test(id) || !isPlainDir(join(dir, 'projects'))) return;
+    const atCwd = transcriptFile(dir, own.cwd, id);
+    const src = isPlainDir(dirname(atCwd)) && isPlainFile(atCwd) ? atCwd : findTranscriptAnywhere(dir, id);
+    if (!src) return;
+    const to = join(agentConfigDir, 'projects', basename(dirname(src)));
+    if (existsSync(to) && !isPlainDir(to)) return;
+    mkdirSync(to, { recursive: true, mode: 0o700 });
+    const dest = join(to, `${id}.jsonl`);
+    if (existsSync(dest) && !isPlainFile(dest)) return;
+    copyFileSync(src, dest);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -161,6 +161,9 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
                         stage: 'finalize',
                         baseBranch: '',
                         conflictedFiles: [],
+                        // A held finalize conflict is a real one (applyFinalizeResult holds only on isRealConflict), so
+                        // the builder pass that combines the branches is free, like any rebase-conflict rework (GWP-411).
+                        realConflict: true,
                       },
                     },
                     actor: SYSTEM_ACTOR,

@@ -129,30 +129,45 @@ export function devopsBoxRefuseHost(routes: readonly EgressRoute[]): (host: stri
   return (h) => isModelApiHost(h) || own.has(normHost(h));
 }
 
-/** Starts the egress proxy for one session and wraps the CLI's command in the sandbox. */
+/**
+ * Starts the egress proxy for one session and wraps the CLI's command in the sandbox. When anything fails on the way, the proxy it
+ * started is closed and its temp folder removed before the error goes on: the caller has no handle to release them.
+ */
 export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<LaunchedHarness> {
   const dir = mkdtempSync(join(tmpdir(), 'aom-eg-'));
-  chmodSync(dir, 0o700);
+  let proxy: EgressProxy | undefined;
+  try {
+    chmodSync(dir, 0o700);
+    proxy = await startEgressProxy({
+      socketPath: join(dir, 'p.sock'),
+      allowedHosts: [...l.cliHosts, ...SHELL_DOMAINS, ...(l.extraHosts ?? [])],
+      ...(l.routes ? { routes: l.routes } : {}),
+      // runner-bare-bin (S5): a DevOps box reaches a model service only through its route, never by CONNECT or a plain request,
+      // whatever `extraHosts` lists
+      ...(l.sandbox.devopsBox
+        ? {
+            // GWP-519: the box's own model routes' hosts too (a local model on the LAN): only through the route
+            refuseHost: devopsBoxRefuseHost(l.routes ?? []),
+            routeHosts: (l.routes ?? []).map((r) => new URL(r.upstream).hostname),
+          }
+        : {}),
+      ...(l.onDeny ? { onDeny: l.onDeny } : {}),
+      ...(l.privateEndpoints?.length ? { privateEndpoints: l.privateEndpoints } : {}),
+      ...(l.publicEndpoints?.length ? { publicEndpoints: l.publicEndpoints } : {}),
+      ...(l.testServices?.length ? { testServices: l.testServices } : {}),
+      ...(l.proxyTest ?? {}),
+    });
+    return wrapLaunch(l, dir, proxy);
+  } catch (err) {
+    await proxy?.close().catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+/** The shell shims and the wrapped command of a launch whose proxy runs (see `launchInHarnessSandbox`). */
+function wrapLaunch(l: HarnessLaunch, dir: string, proxy: EgressProxy): LaunchedHarness {
   const socketPath = join(dir, 'p.sock');
-  const proxy = await startEgressProxy({
-    socketPath,
-    allowedHosts: [...l.cliHosts, ...SHELL_DOMAINS, ...(l.extraHosts ?? [])],
-    ...(l.routes ? { routes: l.routes } : {}),
-    // runner-bare-bin (S5): a DevOps box reaches a model service only through its route, never by CONNECT or a plain request,
-    // whatever `extraHosts` lists
-    ...(l.sandbox.devopsBox
-      ? {
-          // GWP-519: the box's own model routes' hosts too (a local model on the LAN): only through the route
-          refuseHost: devopsBoxRefuseHost(l.routes ?? []),
-          routeHosts: (l.routes ?? []).map((r) => new URL(r.upstream).hostname),
-        }
-      : {}),
-    ...(l.onDeny ? { onDeny: l.onDeny } : {}),
-    ...(l.privateEndpoints?.length ? { privateEndpoints: l.privateEndpoints } : {}),
-    ...(l.publicEndpoints?.length ? { publicEndpoints: l.publicEndpoints } : {}),
-    ...(l.testServices?.length ? { testServices: l.testServices } : {}),
-    ...(l.proxyTest ?? {}),
-  });
   let shimDir: string | undefined;
   const hidden = l.hiddenFromShell ?? [];
   const unset = l.unsetForShell ?? [];

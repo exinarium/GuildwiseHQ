@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
@@ -173,7 +173,7 @@ import { probeClaudeLogin } from './adapters/claude-auth.ts';
 import { sweepVertexKeys } from './adapters/claude-backend.ts';
 import { ClaudeCodeAdapter, realClaudeBlocked } from './adapters/claude-code.ts';
 import { recoverClaudeMainSwap, swapClaudeMain } from './adapters/claude-main-swap.ts';
-import { sweepSessionSettings } from './adapters/claude-session-settings.ts';
+import { isLiveSessionDir, sweepSessionSettings } from './adapters/claude-session-settings.ts';
 import { formatLimitTime } from './adapters/claude-usage-limit.ts';
 import { codexMainFolder, detectCodex } from './adapters/codex.ts';
 import { detectGemini, geminiMainFolder } from './adapters/gemini.ts';
@@ -462,6 +462,8 @@ import { LocalRepoCreator } from './repo/local.ts';
 import { RepoMover } from './repo/move.ts';
 import { RemoteAccess } from './repo/remote-access.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
+import { sweepCheckoutRoots } from './review/benchmark/card-stage.ts';
+import { liveBenchmarkLeases, sweepBenchmarkLeases } from './review/benchmark-lease.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
@@ -485,7 +487,7 @@ import { allowedServices, decidePostMergeServices } from './sandbox/test-service
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
-import { sweepSessionEnvFiles } from './session/shift-credential.ts';
+import { isLiveSessionEnv, sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
 import { readInvolvementChoice, recordInvolvementResult } from './setup/involvement-choice.ts';
@@ -2440,7 +2442,7 @@ export class Runner {
     if (!this.office)
       await sweepThenScan({
         repoRoots: this.opts.config.repoRoots,
-        killOrphans: () => killOrphanSessions(this.paths.root),
+        killOrphans: () => killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids),
         scan: () => this.scan(),
         log: this.log,
       });
@@ -2450,7 +2452,8 @@ export class Runner {
       const store = tipStore();
       if (store) {
         // R3-B1: sessions an earlier runner process left running are killed first, so none writes after the recovery
-        const killed = killOrphanSessions(this.paths.root);
+        // a running review benchmark's own session is not an orphan (its lease names its process)
+        const killed = killOrphanSessions(this.paths.root, liveBenchmarkLeases(this.paths).pids);
         if (killed === null)
           this.log.warn('push records: orphaned agent sessions cannot be looked for on this platform');
         else if (killed > 0)
@@ -2467,22 +2470,25 @@ export class Runner {
         ).catch((err) => this.log.warn(`push records: seeding failed: ${String(err)}`));
       }
     }
-    // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh)
+    // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh); the
+    // folders a running review benchmark's lease names stay (the sweeps read the leases after listing their folder)
     await sweepReviewRuns(this.paths, this.prReviews.liveRunIds())
       .then(async (n) => {
         n += await sweepPrReviewAgents(this.paths, this.prReviews.liveRunIds());
+        n += sweepCheckoutRoots(this.paths.root, () => liveBenchmarkLeases(this.paths).checkoutRoots);
         if (n) this.log.info(`review sweep: removed ${n} leftover reviewer run folder(s)`);
+        sweepBenchmarkLeases(this.paths);
       })
       .catch((err) => this.log.warn(`review sweep failed: ${String(err)}`));
     // Backlog #81: temp content left by earlier shifts (and a crashed runner) goes before anything runs.
-    await sweepAgentTmps(this.paths, this.supervisor.persistedAgentIds())
+    await sweepAgentTmps(this.paths, () => this.sweepSkipAgentIds())
       .then((r) => {
         if (r.removed)
           this.log.info(`temp sweep: removed ${r.removed} entries of ${r.agents} agent temp dir(s)`);
       })
       .catch((err) => this.log.warn(`temp sweep failed: ${String(err)}`));
     // ... and the temp dirs of this runner's agents whose folder is gone (removed outside the runner)
-    await removeOrphanAgentTmps(this.paths, this.supervisor.persistedAgentIds())
+    await removeOrphanAgentTmps(this.paths, () => this.sweepSkipAgentIds())
       .then((n) => {
         if (n) this.log.info(`temp sweep: removed ${n} temp dir(s) of agents that no longer exist`);
       })
@@ -2651,10 +2657,28 @@ export class Runner {
     this.writeStatus(false);
   }
 
-  /** Per-session Claude settings of a crashed runner (GWP-49); sessions of this process are skipped. */
+  /** Agents the start-up temp sweeps skip: shifts about to be resumed and a running review benchmark's agents. */
+  private sweepSkipAgentIds(): string[] {
+    return [...this.supervisor.persistedAgentIds(), ...liveBenchmarkLeases(this.paths).agentIds];
+  }
+
+  /**
+   * Per-session Claude settings of a crashed runner (GWP-49); sessions of this process, and those under an agent a
+   * running review benchmark's lease names, are skipped.
+   */
   private sweepSessionSettingsDirs(when: 'start' | 'stop'): void {
     try {
-      const n = sweepSessionSettings(this.paths.agents);
+      // the leases are read once, at the first look, i.e. after the sweep listed the agents folder
+      let leased: string[] | undefined;
+      const leasedAgentDirs = (): string[] => {
+        if (!leased)
+          leased = [...liveBenchmarkLeases(this.paths).agentIds].map((id) => this.paths.agentDir(id) + sep);
+        return leased;
+      };
+      const n = sweepSessionSettings(
+        this.paths.agents,
+        (dir) => isLiveSessionDir(dir) || leasedAgentDirs().some((a) => dir.startsWith(a)),
+      );
       if (n) this.log.info(`session settings sweep (${when}): removed ${n} leftover session settings dir(s)`);
     } catch (err) {
       this.log.warn(`session settings sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
@@ -2672,7 +2696,17 @@ export class Runner {
 
   private sweepSessionEnv(when: 'start' | 'stop'): void {
     try {
-      const n = sweepSessionEnvFiles(this.paths.root);
+      // a dir is `<session id>.<8 hex>`; one of a running review benchmark's runs stays. The leases are read at the first
+      // look, after the sweep listed the folder (a benchmark names the run before the dir exists).
+      let leased: ReadonlySet<string> | undefined;
+      const leasedRuns = (): ReadonlySet<string> => {
+        if (!leased) leased = liveBenchmarkLeases(this.paths).runIds;
+        return leased;
+      };
+      const n = sweepSessionEnvFiles(
+        this.paths.root,
+        (name) => isLiveSessionEnv(name) || leasedRuns().has(name.slice(0, name.lastIndexOf('.'))),
+      );
       if (n) this.log.info(`session env sweep (${when}): removed ${n} leftover session env dir(s)`);
     } catch (err) {
       this.log.warn(`session env sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);

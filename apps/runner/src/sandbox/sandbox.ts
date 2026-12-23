@@ -525,19 +525,20 @@ export async function cleanAgentTmp(tmp: string): Promise<number> {
 /**
  * Runner start: cleans the TMPDIR of every agent that has a directory under `<data dir>/agents`. The naming scheme
  * `/tmp/aom-<hash of data dir + agent id>` makes other runners' and other agents' dirs unreachable from here.
- * `skipAgentIds`: agents whose shift is about to be resumed.
+ * `skipAgentIds`: agents whose shift is about to be resumed (a function is read after the listing, so an agent named
+ * in a review benchmark's lease before its folder was made is always seen).
  */
 export async function sweepAgentTmps(
   paths: RunnerPaths,
-  skipAgentIds: Iterable<string> = [],
+  skipAgentIds: Iterable<string> | (() => Iterable<string>) = [],
 ): Promise<{ agents: number; removed: number }> {
-  const skip = new Set(skipAgentIds);
   let ids: string[] = [];
   try {
     ids = await readdir(paths.agents);
   } catch {
     return { agents: 0, removed: 0 };
   }
+  const skip = new Set(typeof skipAgentIds === 'function' ? skipAgentIds() : skipAgentIds);
   let agents = 0;
   let removed = 0;
   for (const id of ids) {
@@ -562,10 +563,9 @@ export async function sweepAgentTmps(
  */
 export async function removeOrphanAgentTmps(
   paths: RunnerPaths,
-  skipAgentIds: Iterable<string> = [],
+  skipAgentIds: Iterable<string> | (() => Iterable<string>) = [],
 ): Promise<number> {
   if (process.platform === 'win32') return 0;
-  const skip = new Set(skipAgentIds);
   const root = agentTmpRoot();
   const uid = process.getuid?.();
   let names: string[] = [];
@@ -574,6 +574,8 @@ export async function removeOrphanAgentTmps(
   } catch {
     return 0;
   }
+  // read after the listing (see sweepAgentTmps)
+  const skip = new Set(typeof skipAgentIds === 'function' ? skipAgentIds() : skipAgentIds);
   let removed = 0;
   for (const name of names) {
     if (!/^aom-[0-9a-f]{10}$/.test(name)) continue;

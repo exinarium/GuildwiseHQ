@@ -5,6 +5,7 @@ import { PR_REVIEW_TIMEOUT_MS, PrReviewRunPayloadSchema, type PrReviewRunResult 
 import type { SandboxState } from '../../adapters/claude-policy.ts';
 import type { RuntimeAdapter } from '../../adapters/types.ts';
 import type { RunnerPaths } from '../../paths.ts';
+import { type BenchmarkLease, holdBenchmarkLease } from '../benchmark-lease.ts';
 import { PrReviewCommands } from '../pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../reviewer-tokens.ts';
 import { BASELINE_PROMPT } from './baseline-prompt.ts';
@@ -15,6 +16,7 @@ import {
   type CardStagedCase,
   cardOf,
   createCheckoutRoot,
+  newCheckoutRootName,
   removeCheckoutRoot,
   stageCardCase,
 } from './card-stage.ts';
@@ -155,7 +157,20 @@ export function runBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult> {
 }
 
 async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResult> {
-  if (opts.target === 'card-review') return runCardBenchmark(opts);
+  // held for the whole run: a runner that restarts meanwhile keeps every folder the lease names (benchmark-lease.ts)
+  const lease = holdBenchmarkLease(opts.paths, opts.target === 'card-review' ? 'card-review' : 'pr-review');
+  try {
+    if (opts.target === 'card-review') return await runCardBenchmark(opts, lease);
+    return await runPrBenchmark(opts, lease);
+  } finally {
+    lease.release();
+  }
+}
+
+async function runPrBenchmark(
+  opts: BenchmarkOptions,
+  lease: Pick<BenchmarkLease, 'add'>,
+): Promise<BenchmarkResult> {
   const log = opts.log ?? (() => undefined);
   const now = opts.now ?? (() => new Date());
   const startedAt = now().toISOString();
@@ -202,6 +217,8 @@ async function runBenchmarkInner(opts: BenchmarkOptions): Promise<BenchmarkResul
         const dir = join(opts.out, rel);
         mkdirSync(dir, { recursive: true });
         const runId = randomUUID();
+        // named in the lease before the review creates its run folder, tmp dir and agent folder
+        lease.add({ runIds: [runId] });
         const payload = PrReviewRunPayloadSchema.parse({
           runId,
           projectId: BENCH_PROJECT_ID,
@@ -363,7 +380,10 @@ export function falseAlarmFindingsOf(
  * The card-review target: every case runs as a card Review shift (card-run.ts) for each model and sample, and is scored
  * by the same classifier and summariser as the PR target.
  */
-async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult> {
+async function runCardBenchmark(
+  opts: BenchmarkOptions,
+  lease: Pick<BenchmarkLease, 'add'>,
+): Promise<BenchmarkResult> {
   const log = opts.log ?? (() => undefined);
   const now = opts.now ?? (() => new Date());
   const startedAt = now().toISOString();
@@ -385,7 +405,9 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
   stopIfAborted();
 
   // this run's own checkout root, never the live worktrees folder; removed when the run ends, however it ends
-  const checkoutRoot = createCheckoutRoot(opts.paths.root);
+  const rootName = newCheckoutRootName();
+  lease.add({ checkoutRoots: [rootName] }); // named in the lease before the folder exists
+  const checkoutRoot = createCheckoutRoot(opts.paths.root, rootName);
   const onExit = () => removeCheckoutRoot(opts.paths.root, checkoutRoot);
   process.once('exit', onExit);
   let ipc: Awaited<ReturnType<typeof startCardIpc>> | undefined;
@@ -409,6 +431,7 @@ async function runCardBenchmark(opts: BenchmarkOptions): Promise<BenchmarkResult
               adapter,
               ipc,
               paths: opts.paths,
+              lease,
               checkoutRoot,
               ...(signal ? { signal } : {}),
               runtime: m.runtime,

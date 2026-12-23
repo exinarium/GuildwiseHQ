@@ -2,6 +2,7 @@ import {
   cardTicketRef,
   criteriaFromItems,
   INTENT_LIMITS,
+  type PrRepoVisibility,
   parseCriteriaList,
   type ReviewWorkItem,
   ReviewWorkItemSchema,
@@ -88,13 +89,38 @@ export function workItemFromCard(card: { title: string; fields: unknown }): Revi
   });
 }
 
-/** The linked card of a pull request of `projectId` as a reviewer work item; undefined when none (or ambiguous). */
+/**
+ * May a pull request be linked to a card, so that the card's text may reach the reviewer? Decided by the provider's
+ * facts only, never by the title, the branch or the body. An unknown fork status counts as a fork and an unknown
+ * visibility as public; `internal` is not private. A branch of the repository itself is linked on any visibility.
+ */
+export function mayLinkCard(pr: { crossRepo: boolean | null; visibility: PrRepoVisibility | null }): boolean {
+  if (pr.crossRepo === false) return true;
+  return pr.crossRepo === true && pr.visibility === 'private';
+}
+
+/**
+ * The linked card of a pull request of `projectId` as a reviewer work item; undefined when none (or ambiguous), and
+ * always undefined for a pull request `mayLinkCard` refuses. The guard runs before the query: a fork can match a card
+ * by its exact branch name too, not only by a ref in the title.
+ */
 export async function reviewWorkItemFor(
   db: Queryable,
   projectId: string,
-  pr: { url: string; title: string; headBranch: string },
+  pr: {
+    url: string;
+    title: string;
+    headBranch: string;
+    crossRepo: boolean | null;
+    visibility: PrRepoVisibility | null;
+  },
   log?: (msg: string) => void,
 ): Promise<ReviewWorkItem | undefined> {
+  if (!mayLinkCard(pr)) {
+    // no title, branch or ref in the log: the pull request is attacker-chosen
+    log?.('card link skipped: fork pull request or unknown fork status');
+    return undefined;
+  }
   const tokens = refTokens(pr.title, pr.headBranch);
   const list = await rows(
     db,

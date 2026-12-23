@@ -1,4 +1,4 @@
-import { type CeoPolicy, DEFAULT_CEO_POLICY, withDelegation } from '@aom/shared';
+import { type CeoPolicy, DEFAULT_CEO_POLICY, INVOLVEMENT_PRESETS, withDelegation } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -152,5 +152,37 @@ describe('resetting the CEO policy', () => {
     } finally {
       await q(`UPDATE ceo_settings SET enabled=true WHERE org_id=$1`, [w.owner.id]);
     }
+  });
+
+  it('at an involvement level, a reset after a take-back succeeds, keeps the level and hands the working branch back', async () => {
+    const pol = (await ok<any>(owner('GET', '/api/ceo/policy'))).policy as CeoPolicy;
+    await ok(
+      owner('PUT', '/api/ceo/policy', {
+        policy: {
+          ...pol,
+          involvement: {
+            level: 'check_ins',
+            kinds: INVOLVEMENT_PRESETS.check_ins,
+            handSet: [],
+            goWithRecommendations: false,
+            chosen: true,
+          },
+        },
+        confirmDelegation: true,
+      }),
+    );
+    await takeBack();
+    const involvement = (await stored()).policy.involvement;
+    expect(involvement?.level).toBe('check_ins');
+    const res = await owner('POST', '/api/ceo/policy/reset');
+    expect(res.status).toBe(200);
+    expect(res.body.policy.delegated).toContain('working_branch');
+    const after = await stored();
+    expect(after.policy.delegated).toEqual(DEFAULT_CEO_POLICY.delegated);
+    expect(after.policy.involvement).toEqual(involvement);
+    expect(await lastPolicyEvent()).toMatchObject({
+      note: 'reset to defaults',
+      confirmedDelegation: ['working_branch'],
+    });
   });
 });
