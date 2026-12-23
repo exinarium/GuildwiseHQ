@@ -2154,6 +2154,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
       const releaseWriters = await holdWriters(opened.filter((f) => f.writable !== false).map((f) => f.real));
       const session = spawnSession({
+        otherBranchesFenced: true,
         bin: l.command.bin,
         args: l.command.args,
         cwd: input.cwd,
@@ -2722,6 +2723,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // here; the callers' catch releases the rest (own settings, lease, scoped config dir, the backend key)
     try {
       const session = spawnSession({
+        otherBranchesFenced: true,
         bin: launch.command.bin,
         args: launch.command.args,
         cwd: input.cwd,

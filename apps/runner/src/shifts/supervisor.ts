@@ -5252,6 +5252,13 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (!wt) return;
     const { msg } = s;
+    // the start state is unknown (the listing failed): every other branch would look created by this shift
+    if (!s.branchesAtStart || !(wt.branchName in s.branchesAtStart)) {
+      this.log.warn(
+        `${msg.brief.card.ref} shift ${msg.shiftId}: the branches at the start are unknown; other cards' branches are left as they are`,
+      );
+      return;
+    }
     const since = s.startedAtMs ?? Date.now();
     const protectedBranches = protectedBranchesOf(s);
     const originTips = await this.originTipsFor(s).catch(() => [] as string[]);

@@ -1154,6 +1154,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(sel.via === 'key' ? { key: { source: sel.source, provider: 'google' } } : {}),
     });
     return spawnSession({
+      otherBranchesFenced: true,
       bin: harness.command.bin,
       args: harness.command.args,
       cwd: input.cwd,

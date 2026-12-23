@@ -712,6 +712,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       ...(used.apiKey ? { key: { source: used.source ?? 'workstation', provider: used.id } } : {}),
     });
     return spawnSession({
+      otherBranchesFenced: true,
       bin: harness.command.bin,
       args: harness.command.args,
       cwd: input.cwd,
@@ -1029,6 +1030,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
       const releaseWriters = await holdWriters(opened.map((f) => f.real));
       const session = spawnSession({
+        otherBranchesFenced: true,
         bin: harness.command.bin,
         args: harness.command.args,
         cwd: input.cwd,
