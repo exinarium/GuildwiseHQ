@@ -50,7 +50,6 @@ export class FirstToolCheck {
           else settle({ kind: 'done' });
         },
         (err) => {
-          if (finished) return;
           const reason = String(err instanceof Error ? err.message : err).slice(0, 200);
           this.offReason = `first tool-folder check failed: ${reason}`;
           this.o.log(`${this.offReason}: sessions start with toolchains off`);

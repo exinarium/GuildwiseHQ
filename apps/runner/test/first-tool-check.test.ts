@@ -56,6 +56,16 @@ describe('FirstToolCheck', () => {
     expect(log).toHaveBeenCalledTimes(1);
   });
 
+  it('a check that fails after the timeout replaces the timeout reason with the failure', async () => {
+    let fail!: (e: Error) => void;
+    const gate = new FirstToolCheck(() => new Promise<void>((_, rej) => (fail = rej)), { log: () => {} });
+    await vi.advanceTimersByTimeAsync(FIRST_TOOL_CHECK_LIMIT_MS);
+    expect(gate.reason()).toContain('timed out');
+    fail(new Error('late'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gate.reason()).toBe('first tool-folder check failed: late');
+  });
+
   it('a failing check releases at once with the failure reason', async () => {
     const log = vi.fn();
     const gate = new FirstToolCheck(() => Promise.reject(new Error('disk gone')), { log });
