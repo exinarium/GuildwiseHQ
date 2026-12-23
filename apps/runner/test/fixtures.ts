@@ -31,6 +31,8 @@ const ROLE: Record<Stage, string> = {
 
 export interface ShiftOptions {
   stage?: Stage;
+  /** A built-in role other than the stage's usual one (for example `pre_reviewer` on a review stage). */
+  roleKey?: string;
   remoteNormalized: string;
   projectKey?: string;
   ref?: string;
@@ -81,7 +83,7 @@ export function projectIdFor(key: string): string {
 /** A valid `shift.start` payload for the runner (the server's gateway builds the real one). */
 export function makeShiftStart(o: ShiftOptions): Record<string, unknown> {
   const stage = o.stage ?? 'build';
-  const role = BUILTIN_ROLES.find((r) => r.key === ROLE[stage]);
+  const role = BUILTIN_ROLES.find((r) => r.key === (o.roleKey ?? ROLE[stage]));
   if (!role) throw new Error('role missing');
   const ref = o.ref ?? 'TOY-1';
   const title = o.title ?? 'Add greeting';

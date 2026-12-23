@@ -451,6 +451,7 @@ export class RunnerHandlers {
           reportId: msg.reportId,
           accepted: r.accepted,
           error: r.error,
+          ...(r.code ? { code: r.code } : {}),
           message: r.message,
           matches: r.matches,
           ...(r.continueShift ? { continueShift: true } : {}),

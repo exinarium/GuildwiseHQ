@@ -747,10 +747,10 @@ export async function resolveLargeMergeIn(
   const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
   const scope = projectScope(card.org_id, card.project_id);
   if (resolution === 'approved') {
-    // Classic workflows: the approval waited, so the verdicts are checked again and the landing is bound to their commit.
+    // The approval waited, so the verdicts are checked again (lean and classic); a classic landing is bound to their commit.
     let expectedSha = opts.expectedSha;
-    if (!expectedSha && (await classicBound(tx, card))) {
-      const check = landingCheck(card, true);
+    if (!expectedSha) {
+      const check = landingCheck(card, await classicBound(tx, card));
       if (check.kind === 'lapsed') {
         await ctx.store.append(await landingLapseEvents(tx, card, check), { tx });
         return null;

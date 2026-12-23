@@ -52,7 +52,7 @@ type Script = (x: { cwd: string; ref: string; ctl: Ctl; startSha: string }) => P
 async function afterBuild(
   stage: Stage,
   script: Script,
-  o: { prepare?: (first: string) => Record<string, unknown> } = {},
+  o: { prepare?: (first: string) => Record<string, unknown>; roleKey?: string } = {},
 ) {
   const repo = makeRepo();
   let shift = 0;
@@ -82,6 +82,7 @@ async function afterBuild(
     stage,
     e2eGlobs: ['e2e/**'],
     ...(o.prepare ? { prepare: o.prepare(first) } : {}),
+    ...(o.roleKey ? { roleKey: o.roleKey } : {}),
   });
   const hh = h;
   const outcomes = () =>
@@ -139,6 +140,40 @@ describe('reviewer verdicts are bound to the recorded card branch tip', () => {
         report: { kind: 'outcome', outcomeId: 'changes', note: 'fix it', data: REVIEW_DATA },
       })) as Post;
     });
+    expect(seen.post?.json.accepted).toBe(false);
+    expect(String(seen.post?.json.error)).toContain('the card branch tip could not be confirmed');
+    expect(out.outcomes()).toEqual([]);
+  }, 120_000);
+
+  it('T6b: a pre-reviewer approval carries headSha = the recorded tip too', async () => {
+    const seen: { post?: Post } = {};
+    const out = await afterBuild(
+      'review',
+      async ({ ctl }) => {
+        seen.post = (await ctl.post('/v1/report', {
+          report: { kind: 'outcome', outcomeId: 'approve', note: 'ok', data: REVIEW_DATA },
+        })) as Post;
+      },
+      { roleKey: 'pre_reviewer' },
+    );
+    expect(seen.post?.json.accepted).toBe(true);
+    const sent = out.outcomes();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.headSha).toBe(out.startSha);
+  }, 120_000);
+
+  it('T8b: a pre-reviewer with no record of the card branch: refused, no head guessed, nothing sent', async () => {
+    const seen: { post?: Post } = {};
+    const out = await afterBuild(
+      'review',
+      async ({ cwd, ref, ctl }) => {
+        await dropTip(cwd, ref);
+        seen.post = (await ctl.post('/v1/report', {
+          report: { kind: 'outcome', outcomeId: 'changes', note: 'fix it', data: REVIEW_DATA },
+        })) as Post;
+      },
+      { roleKey: 'pre_reviewer' },
+    );
     expect(seen.post?.json.accepted).toBe(false);
     expect(String(seen.post?.json.error)).toContain('the card branch tip could not be confirmed');
     expect(out.outcomes()).toEqual([]);
