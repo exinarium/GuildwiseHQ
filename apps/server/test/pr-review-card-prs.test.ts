@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { PR_NOTICE_CAPABILITY, PR_REVIEW_INTENT_CAPABILITY, streamId } from '@aom/shared';
+import {
+  PR_NOTICE_CAPABILITY,
+  PR_REVIEW_INTENT_CAPABILITY,
+  type PrRepoVisibility,
+  streamId,
+} from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { applyPrListResult, listReviewEligiblePrs } from '../src/commands/pr-only.ts';
 import { prReviewQueue } from '../src/commands/pr-review-cap.ts';
@@ -8,7 +13,7 @@ import {
   applyPrReviewRunResult,
   dispatchPrReviews,
 } from '../src/commands/pr-review-runs.ts';
-import { pickWorkItemCard } from '../src/review/work-item.ts';
+import { mayLinkCard, pickWorkItemCard } from '../src/review/work-item.ts';
 import { closeAdminPool } from './helpers/db.ts';
 import { BASE, HEAD, manualWorld } from './helpers/pr-review-manual.ts';
 import { until } from './helpers/world.ts';
@@ -32,13 +37,17 @@ beforeAll(async () => {
       `UPDATE workstation_capabilities SET capabilities = capabilities || $2::text[] WHERE workstation_id=$1`,
       [m.w.workstationId, [PR_REVIEW_INTENT_CAPABILITY, PR_NOTICE_CAPABILITY]],
     );
-  card = await m.w.card();
+  const made = await m.w.card();
   await m
     .db()
     .query(
       `UPDATE cards SET branch_name=$2, fields = jsonb_set(fields, '{acceptanceCriteria}', $3::jsonb) WHERE id=$1`,
-      [card.id, CARD_BRANCH, JSON.stringify(CRITERIA)],
+      [made.id, CARD_BRANCH, JSON.stringify(CRITERIA)],
     );
+  // the create answer does not carry the ref: read it, or the title-ref cases would name no card at all
+  const ref = (await m.db().query('SELECT ref FROM cards WHERE id=$1', [made.id])).rows[0].ref;
+  card = { id: made.id, title: made.title, ref };
+  expect(card.ref).toMatch(/^[A-Za-z][A-Za-z0-9]{1,9}-\d+$/);
 });
 afterAll(async () => {
   m.r.close();
@@ -57,8 +66,21 @@ beforeEach(async () => {
 
 const q = () => m.db();
 
-/** The git host's answer to `repo.list_prs`, fed through the same path the runner's answer takes. */
-async function poll(list: Array<{ n: number; head: string; lines?: number; minute?: number }>) {
+type PollChange = {
+  n: number;
+  head: string;
+  lines?: number;
+  minute?: number;
+  /** Default false (a branch of the repository itself); null: the runner did not say (unknown). */
+  crossRepo?: boolean | null;
+  title?: string;
+};
+
+/**
+ * The git host's answer to `repo.list_prs`, fed through the same path the runner's answer takes. `visibility` is the
+ * base repository's visibility; absent when the runner did not report it (unknown).
+ */
+async function poll(list: PollChange[], visibility?: 'public' | 'private' | 'internal') {
   const requestId = randomUUID();
   await q().query(
     `INSERT INTO pr_review_polls (project_repo_id, request_id, workstation_id, state, requested_at)
@@ -76,15 +98,16 @@ async function poll(list: Array<{ n: number; head: string; lines?: number; minut
       changes: list.map((c) => ({
         id: String(c.n),
         url: `https://github.com/acme/toy/pull/${c.n}`,
-        title: `Change ${c.n}`,
+        title: c.title ?? `Change ${c.n}`,
         author: 'dev',
         head: c.head,
         base: 'main',
         createdAt: new Date(Date.UTC(2030, 1, 1, 0, c.minute ?? 0)).toISOString(),
         changedLines: c.lines ?? 40,
         changedFiles: 2,
-        crossRepo: false,
+        ...(c.crossRepo === null ? {} : { crossRepo: c.crossRepo ?? false }),
       })),
+      ...(visibility ? { visibility } : {}),
     },
     undefined,
   );
@@ -244,5 +267,147 @@ describe('the card link rule', () => {
     ];
     expect(pickWorkItemCard(cards, pr).card?.id).toBe('by-url');
     expect(pickWorkItemCard([row({ id: 'by-ref', ref: 'GWP-2' })], pr).card?.id).toBe('by-ref');
+  });
+});
+
+/** A review's input and output must not carry the card's title or criteria. */
+function expectNoCardText(payload: unknown) {
+  const json = JSON.stringify(payload);
+  expect(json).not.toContain(card.title);
+  for (const c of CRITERIA) expect(json).not.toContain(c);
+}
+
+/** Polls one pull request, dispatches its review and returns the run payload the runner would receive. */
+async function runPayloadFor(change: PollChange, visibility?: PrRepoVisibility) {
+  await poll([change], visibility);
+  expect(await dispatchPrReviews(m.ctx())).toBe(1);
+  const [cmd] = await runCommands();
+  return cmd?.payload;
+}
+
+describe('the card link follows the provider facts (GWP-517)', () => {
+  const cases: Array<[boolean | null, PrRepoVisibility | undefined, boolean]> = [
+    [false, undefined, true],
+    [false, 'public', true],
+    [false, 'private', true],
+    [false, 'internal', true],
+    [true, 'private', true],
+    [true, 'public', false],
+    [true, 'internal', false],
+    [true, undefined, false],
+    [null, 'private', false],
+    [null, 'public', false],
+    [null, undefined, false],
+  ];
+  it.each(cases)('crossRepo %s, visibility %s: linked %s', async (crossRepo, visibility, linked) => {
+    // the title names the card and the head branch is the pull request's own: only the facts differ
+    const n = 100 + cases.findIndex((c) => c[0] === crossRepo && c[1] === visibility);
+    const payload = await runPayloadFor(
+      { n, head: `feature/gate-${n}`, title: `${card.ref} change`, crossRepo },
+      visibility,
+    );
+    // the review goes out either way: only the card text depends on the link
+    expect(payload.prNumber).toBe(n);
+    if (linked) {
+      expect(payload.workItem).toMatchObject({ source: 'card', title: card.title, criteria: CRITERIA });
+    } else {
+      expect(payload.workItem).toBeUndefined();
+      expectNoCardText(payload);
+    }
+  });
+
+  it('the truth table of the link rule', () => {
+    for (const [crossRepo, visibility, linked] of cases)
+      expect(mayLinkCard({ crossRepo, visibility: visibility ?? null })).toBe(linked);
+  });
+});
+
+describe('a fork pull request on a public repository (GWP-517)', () => {
+  it('a card ref in the title gives no card text, and the review still goes out', async () => {
+    const payload = await runPayloadFor(
+      { n: 31, head: 'feature/fork-31', title: `${card.ref} fix`, crossRepo: true },
+      'public',
+    );
+    expect(payload.workItem).toBeUndefined();
+    expect(payload.prNumber).toBe(31);
+    expectNoCardText(payload);
+  });
+
+  it('a card ref in the head branch gives no card text', async () => {
+    const payload = await runPayloadFor(
+      { n: 32, head: `fix/${card.ref}`, title: 'fork change', crossRepo: true },
+      'public',
+    );
+    expect(payload.workItem).toBeUndefined();
+    expectNoCardText(payload);
+  });
+
+  it("the card's exact branch name gives no card text", async () => {
+    // a fork can push a branch with the same name: the exact-branch rule must not run for it either
+    const payload = await runPayloadFor(
+      { n: 33, head: CARD_BRANCH, title: 'fork change', crossRepo: true },
+      'public',
+    );
+    expect(payload.workItem).toBeUndefined();
+    expectNoCardText(payload);
+  });
+
+  it('the posted review carries no card criteria', async () => {
+    const payload = await runPayloadFor(
+      { n: 34, head: 'feature/fork-34', title: `${card.ref} fix`, crossRepo: true },
+      'public',
+    );
+    await applyPrReviewRunResult(
+      m.ctx(),
+      payload,
+      true,
+      {
+        outcome: 'completed',
+        headSha: HEAD,
+        baseSha: BASE,
+        durationMs: 60_000,
+        summary: 'One thing to look at.',
+        findings: [
+          {
+            path: 'src/a.ts',
+            line: 3,
+            severity: 'medium',
+            title: 'Unused helper',
+            body: 'Nothing calls it.',
+            anchored: true,
+            kind: 'bloat',
+          },
+        ],
+      },
+      undefined,
+    );
+    const post = await until(
+      async () =>
+        (await q().query(`SELECT payload FROM runner_commands WHERE type='pr_review.post'`)).rows[0]?.payload,
+      3000,
+      'post queued',
+    );
+    expectNoCardText(post);
+    expect(JSON.stringify(post)).not.toContain('Does it do what was asked');
+  });
+});
+
+describe('the provider facts are stored (GWP-517)', () => {
+  it('an unknown fork status is stored as NULL, and the visibility follows each poll', async () => {
+    await poll([{ n: 70, head: 'feature/70', crossRepo: null }], 'private');
+    const change = (await q().query('SELECT cross_repo FROM pr_open_changes WHERE change_id=$1', ['70']))
+      .rows[0];
+    expect(change.cross_repo).toBeNull();
+    const repoVisibility = async () =>
+      (await q().query('SELECT repo_visibility FROM pr_review_polls WHERE project_repo_id=$1', [m.w.repoId]))
+        .rows[0].repo_visibility;
+    expect(await repoVisibility()).toBe('private');
+    // a later answer without a visibility makes it unknown again
+    await poll([{ n: 70, head: 'feature/70', crossRepo: true }]);
+    expect(await repoVisibility()).toBeNull();
+    expect(
+      (await q().query('SELECT cross_repo FROM pr_open_changes WHERE change_id=$1', ['70'])).rows[0]
+        .cross_repo,
+    ).toBe(true);
   });
 });

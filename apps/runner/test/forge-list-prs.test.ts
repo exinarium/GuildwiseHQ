@@ -155,3 +155,43 @@ describe('repo.list_prs answer', () => {
     expect(RepoListPrsResultSchema.safeParse(failing).success).toBe(true);
   });
 });
+
+describe('the repository visibility (GWP-517)', () => {
+  const viewRule = /^gh repo view acme\/web --json visibility --jq \.visibility/;
+
+  it.each([
+    ['PUBLIC\n', 'public'],
+    ['PRIVATE\n', 'private'],
+    ['INTERNAL\n', 'internal'],
+  ])('gh answer %j is %s', async (stdout, visibility) => {
+    const x = new FakeExec([[viewRule, { stdout }]]);
+    expect(await new GitHubForge(env(x)).repoVisibility(repo)).toBe(visibility);
+  });
+
+  it('an unknown answer, or a failed gh, is unknown (null)', async () => {
+    const odd = new FakeExec([[viewRule, { stdout: 'SECRET\n' }]]);
+    expect(await new GitHubForge(env(odd)).repoVisibility(repo)).toBeNull();
+    const failed = new FakeExec([[viewRule, { exitCode: 1, stderr: 'HTTP 404' }]]);
+    expect(await new GitHubForge(env(failed)).repoVisibility(repo)).toBeNull();
+  });
+
+  it('the answer of repo.list_prs carries the visibility when it is read', async () => {
+    const x = new FakeExec([
+      [/^gh pr list/, { stdout: JSON.stringify([ghRow(4)]) }],
+      [viewRule, { stdout: 'PRIVATE\n' }],
+    ]);
+    const out = await listOpenPrs({ payload, remoteUrl: 'git@github.com:acme/web.git', forgeEnv: env(x) });
+    expect(RepoListPrsResultSchema.parse(out)).toMatchObject({ ok: true, visibility: 'private' });
+  });
+
+  it('an unreadable visibility is left out and never fails the list', async () => {
+    const x = new FakeExec([
+      [/^gh pr list/, { stdout: JSON.stringify([ghRow(4)]) }],
+      [viewRule, { exitCode: 1, stderr: 'HTTP 500' }],
+    ]);
+    const out = await listOpenPrs({ payload, remoteUrl: 'git@github.com:acme/web.git', forgeEnv: env(x) });
+    expect(RepoListPrsResultSchema.parse(out)).toMatchObject({ ok: true, complete: true });
+    expect(out.ok && 'visibility' in out).toBe(false);
+    expect(out.ok && out.changes.map((c) => c.id)).toEqual(['4']);
+  });
+});

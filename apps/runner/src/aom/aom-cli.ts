@@ -1214,7 +1214,7 @@ const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostic
        aom ceo review-reply --item <desk item id> --agree|--disagree --reflection "<what you got wrong and why>" --lesson "<rule for next time>" [--card-changes "<comments on the BA's proposed cards>"]   (a decision_review wake)
        aom ceo devops (--project KEY | --env NAME | --workstation <name>) --text "<what DevOps should do>" [--card <ref>] [--again <earlier request id>] [--wait <seconds>] [--reason "..." --confidence ...]
        aom ceo draft-cards --project KEY --file cards.json   (up to 10 draft cards from a JSON array; nothing is specified)
-       aom ceo correction record [--action <action id>] --text "<the owner's words>" --rule "<the rule, in his words>" [--undo]   (owner turns only)
+       aom ceo correction record [--action <action id>] [--decision <decision id>] --text "<the owner's words>" --rule "<the rule, in his words>" [--undo]   (owner turns only)
        aom ceo job start --kind <slug> [--why "<owner's words>"] | job log --kind <slug> --title "..." --summary "..." [--project KEY] [--command "<the main shell command it was done with>"] | job repeats   (work you did yourself instead of through the board)
        aom ceo topic list | topic propose [--from <note id>[,<note id>]] --area deploy|sandbox|auth|secrets|agent-loops|context-limits|cost|testing|review|integrations|other --question "<one generic question>" [--audience developer|ops|founder]   (a research topic for the Guildwise blog; the owner decides what is sent)
        aom ceo order invoke <order id> --wake <wake id> --why "<how this event falls under the order>" --confidence 0.0-1.0   (a wake)
@@ -1668,6 +1668,7 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
       const r = await rpc(ctx, 'ceo', {
         op: 'correction',
         ...(one(p, 'action') ? { action: one(p, 'action') } : {}),
+        ...(one(p, 'decision') ? { decision: one(p, 'decision') } : {}),
         text: textFlag(ctx, p, 'text', true) as string,
         rule: textFlag(ctx, p, 'rule', true) as string,
         remedy: has(p, 'undo') ? 'undo' : 'none',

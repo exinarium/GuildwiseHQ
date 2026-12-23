@@ -590,6 +590,8 @@ export const ceoEvents = [
       class: z.string().max(60).optional(),
       /** The "Decided for you" entry this correction is recorded against. */
       involvementDecisionId: Id.optional(),
+      /** The decision memory of Ada's this correction is about (a decision with no action, such as a triage park). */
+      decisionId: Id.optional(),
     }),
   ),
   /** The correction's rule was edited in the chat card ("Edit"). */
