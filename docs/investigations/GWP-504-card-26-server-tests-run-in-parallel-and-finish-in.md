@@ -419,3 +419,35 @@ at a time, `vitest.config.ts` of the base commit, run id `gwp504tro`):
 Totals of the selection: new config 5 failed / 7 passed files, 6 failed / 197 passed tests; original config 5 failed /
 7 passed files, 7 failed / 196 passed tests (installer-instances has one environment failure more there). Same 203
 tests in both.
+
+### 9.2 Full runs at the new default (8 workers on devbox), `timeout 30m`
+
+| Run | Commit | Wall | Files | Tests | Failed files |
+|---|---|---|---|---|---|
+| `gwp504d1` | 2a344a1c9 (default 8, run-database sequential) | **866 s** (summary printed) | 775: 764 passed, 10 failed, 1 skipped | 7,817: 7,784 passed, 13 failed, 20 skipped | 6 environment/pre-existing (admin-create, cli-password-stdin, installer-instances, installer-legacy, installer-release, empty-repo) + forms-offline-flow, public-forms-complete-race (`deadlock detected` in `resetDb`), remote-worker-heartbeat (all `server-isolated`), run-database (30 s timeout, alone at the end) |
+| `gwp504d2` | 508f3a97c (tried: end other connections on a reused worker database) | 939 s | 775: 758 passed, 16 failed | 7,817: 7,731 passed, 38 failed, 48 skipped | worse: 7 unhandled `terminating connection` errors, ci-manual lost its data mid-test (`project not found`), another `resetDb` deadlock. Reverted (9738e71a6). |
+
+Slowest files (d1): code-v6 560 s, recommendations 180 s, manual-qa 107 s, requirement-gate 105 s. Median per file 3.0 s
+(collect 13 ms). Sum of per-file time 6,500 s.
+
+**Open finding (not fixed):** in `server-isolated`, a fresh process for the next file found up to 5 live connections on
+its `<base>_w<pool id>` database, and data vanished in the middle of a test. The likely cause: two isolated files with
+the same `VITEST_POOL_ID` run at the same time in vitest 4.1, so a per-pool-id database is **not** private for isolated
+files. Every failure only in the parallel runs is in `server-isolated` or comes from the load. All of them pass alone and
+on the original config. Proposed fix for the next build: isolated and sequential files get a database per process
+(`<base>_w<pool id>p<pid>`, cloned in the setup file and dropped by the global setup). That needs the name pattern in
+db.ts, run-database.ts and the global setup widened.
+
+Leftovers: after `gwp504d1` and `gwp504d2`, `pg_database` showed none of their `_wN` databases (teardown logged all
+eight dropped). The `aom_test_gwp504after_w1..w4` left by the killed run of the first build shift were swept by the
+2-hour rule.
+
+Kill test (`gwp504k`): `timeout -s TERM 100s` on a full run → exit 124, `aom_test_gwp504k_w1..w8` left behind. The next
+run on the same base logged `dropped worker databases left by an earlier run: …_w1 … _w8`, passed 33/33
+(costs + run-database), and dropped its own `_w1`. The run database `aom_test_gwp504k` itself stayed (the next run on that
+id replaces it).
+
+resetDb (4.5): not measured on its own; per-file setup median is 2 ms, so it was not rewritten.
+
+Not done: the sequential baseline (2.5-4 h, longer than a shift), the comparison of `AOM_TEST_WORKERS=1` with the
+default, and a green full run.
