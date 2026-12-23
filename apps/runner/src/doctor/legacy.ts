@@ -39,6 +39,8 @@ export interface LegacyProbes {
   shmContainers(recorded: Record<string, TestServicesSeen>): Promise<ShmContainer[] | null>;
   pgpFound(): boolean;
   ytDlpLines(): Promise<DoctorLine[]>;
+  /** The tool folder's pnpm (GHSA-jg5c-8mvg-5wph): none when Guildwise installed no pnpm. */
+  pnpmLines(): DoctorLine[];
   policy(): Policy;
   uid: number | null;
   rootlessDaemon(sockPath: string): Promise<boolean>;
@@ -235,6 +237,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
       line(l.ok, l.name, l.detail, 'yt-dlp', 'yt-dlp', l.ok === true ? undefined : 'install-yt-dlp');
     else line(l.ok, l.name, l.detail, `yt-dlp-unused:${++unused}`, 'yt-dlp');
   }
+  for (const l of p.pnpmLines()) line(l.ok, l.name, l.detail, 'pnpm', 'pnpm');
   // The runner's Docker (deps-without-sudo §4): its own rootless daemon, the accepted installed or shared one, or none.
   if (p.platform !== 'win32') {
     const pol = p.policy();

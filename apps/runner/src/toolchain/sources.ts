@@ -1,8 +1,10 @@
 import { join } from 'node:path';
 import { ANDROID_CMDLINE_TOOLS, BUN_VERSION, GRADLE_VERSION, MAVEN_VERSION, UV_VERSION } from './pins.ts';
+import { PNPM_BINS, pnpmExeTarget, pnpmInstallVersion, pnpmRefusal, pnpmVulnerable } from './pnpm.ts';
 import type { Platform } from './types.ts';
 import {
   type Archive,
+  type Checksum,
   type ResolveContext,
   sumFromText,
   UserInstallError,
@@ -153,6 +155,75 @@ export const bunUserInstall: UserInstallResolver = async (ctx) => {
         version: BUN_VERSION,
         strip: true,
         bins: { bun: 'bun', bunx: 'bun' },
+      },
+    ],
+  };
+};
+
+// ---------------------------------------------------------------------------------------------------- pnpm
+
+const NPM_REGISTRY = 'https://registry.npmjs.org';
+
+/**
+ * The sha512 the npm registry publishes for one exact package version (`dist.integrity`), read over HTTPS at install
+ * time. The metadata must name the same package, version and tarball URL the resolver built.
+ */
+export async function npmDist(
+  ctx: ResolveContext,
+  name: string,
+  version: string,
+  tarball: string,
+): Promise<Checksum> {
+  const meta = JSON.parse(await ctx.fetchText(`${NPM_REGISTRY}/${name.replace('/', '%2f')}/${version}`)) as {
+    name?: string;
+    version?: string;
+    dist?: { tarball?: string; integrity?: string };
+  };
+  if (meta.name !== name || meta.version !== version || meta.dist?.tarball !== tarball)
+    throw new UserInstallError(`the registry's ${name} ${version} metadata does not match`);
+  const m = /^sha512-([A-Za-z0-9+/]+={0,2})$/.exec(meta.dist?.integrity ?? '');
+  if (!m?.[1]) throw new UserInstallError(`no sha512 integrity for ${name} ${version} in the registry metadata`);
+  return { algo: 'sha512', hex: Buffer.from(m[1], 'base64').toString('hex') };
+}
+
+/**
+ * pnpm 11+ as two checksum-verified registry tarballs in `<root>/pnpm/<version>`: the `pnpm` wrapper (its `dist/`
+ * payload), then the platform's native binary from `@pnpm/exe.<target>` in place of the wrapper's placeholder. Nothing
+ * runs pnpm's `install.js` or its first-run download. Older pins (JavaScript pnpm) have no resolver: the npm recipe.
+ */
+export const pnpmUserInstall: UserInstallResolver = async (ctx) => {
+  if (!posix(ctx.platform)) return null;
+  const { version, refusal } = pnpmInstallVersion(ctx.params.pmVersion);
+  if (refusal) throw new UserInstallError(refusal);
+  if (pnpmVulnerable(version)) throw new UserInstallError(pnpmRefusal(version));
+  if (Number.parseInt(version, 10) < 11) return null;
+  const target = pnpmExeTarget(ctx.platform, ctx.arch) ?? unsupported('pnpm', ctx);
+  const dir = join(ctx.root, 'pnpm', version);
+  const wrapperUrl = `${NPM_REGISTRY}/pnpm/-/pnpm-${version}.tgz`;
+  const exe = `@pnpm/exe.${target}`;
+  const exeUrl = `${NPM_REGISTRY}/${exe}/-/exe.${target}-${version}.tgz`;
+  return {
+    archives: [
+      {
+        url: wrapperUrl,
+        checksum: await npmDist(ctx, 'pnpm', version, wrapperUrl),
+        format: 'tar',
+        tool: 'pnpm',
+        version,
+        strip: true,
+      },
+      {
+        url: exeUrl,
+        checksum: await npmDist(ctx, exe, version, exeUrl),
+        format: 'tar',
+        tool: 'pnpm',
+        version,
+        strip: true,
+        into: { dir, mode: 'merge' },
+        keep: ['pnpm'],
+        markers: ['.native'],
+        present: join(dir, '.native'),
+        bins: Object.fromEntries(PNPM_BINS.map((b) => [b, 'pnpm'])),
       },
     ],
   };

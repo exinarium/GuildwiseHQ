@@ -80,6 +80,12 @@ export interface Archive {
    * with a complete install (Playwright's `INSTALLATION_COMPLETE`).
    */
   markers?: string[];
+  /**
+   * Top-level entries (relative names, after `strip`) of the unpacked content to keep; every other entry is removed
+   * before the markers and the move. Each must be there (pnpm's native binary from `@pnpm/exe.<target>`, merged beside
+   * the wrapper package without its `package.json`).
+   */
+  keep?: string[];
   /** Link name in `<root>/bin` -> path relative to the install folder. */
   bins?: Record<string, string>;
 }
@@ -411,6 +417,14 @@ async function installArchive(
             if (!only || !statSync(only).isDirectory())
               throw new UserInstallError(`${basename(file)} does not have a single top-level folder`);
             content = only;
+          }
+          if (a.keep) {
+            for (const k of a.keep) {
+              if (!/^[\w.-]+$/.test(k)) throw new UserInstallError(`bad keep name ${k}`);
+              if (!exists(join(content, k))) throw new UserInstallError(`${basename(file)} has no ${k}`);
+            }
+            for (const name of readdirSync(content))
+              if (!a.keep.includes(name)) rmSync(join(content, name), { recursive: true, force: true });
           }
           for (const m of a.markers ?? []) {
             if (!/^[\w.-]+$/.test(m)) throw new UserInstallError(`bad marker name ${m}`);

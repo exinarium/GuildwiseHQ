@@ -20,6 +20,7 @@ import { HOST_LOCALE_CA_ENV } from '../runs/sandbox-env.ts';
 import { startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { cacheEnv, ensureSharedCaches } from '../sandbox/sandbox.ts';
 import { BREW_BIN_DIRS, type Executor, userBinDirs } from '../toolchain/exec.ts';
+import { pnpmRefusal, pnpmVersionAt, pnpmVulnerable } from '../toolchain/pnpm.ts';
 import { NO_PM_SWITCH } from './install-env.ts';
 
 /**
@@ -1092,6 +1093,12 @@ export async function runDependencyChange(o: {
     });
     if (!found) return refuse(`${plan.cmd} is not installed on this workstation`);
     if ('refusal' in found) return refuse(found.refusal);
+    // GHSA-jg5c-8mvg-5wph: a vulnerable pnpm installs nothing (an unknown version is not refused)
+    const pnpmVersion = plan.cmd === 'pnpm' ? pnpmVersionAt(found.real) : null;
+    if (pnpmVersion && pnpmVulnerable(pnpmVersion))
+      return refuse(
+        `${pnpmRefusal(pnpmVersion)} (${found.real}): run aom toolchain ensure pnpm, or check the environment again on the Desk`,
+      );
     // the checked real path is what runs (and what is re-opened in the box)
     const toolPath = found.real;
     const nodeExec = found.nodeExec ?? process.execPath;

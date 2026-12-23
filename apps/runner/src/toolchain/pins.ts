@@ -12,6 +12,15 @@ export const UV_VERSION = '0.13.9';
 /** github.com/oven-sh/bun/releases (read 2026-11-21). */
 export const BUN_VERSION = '1.4.5';
 
+/**
+ * pnpm: what Guildwise installs when no repository pins a safe version, and the floor below which no pnpm is installed
+ * or counted as ready. GHSA-jg5c-8mvg-5wph: pnpm >= 12.0.0 < 12.10.0 lets a crafted package version write files outside
+ * the store. The tarballs' sha512 is the registry's `dist.integrity` for that exact version, read at install time.
+ * Keep PNPM_VERSION equal to the root package.json `packageManager` (a test checks it).
+ */
+export const PNPM_VERSION = '12.30.1';
+export const PNPM_ADVISORY = { id: 'GHSA-jg5c-8mvg-5wph', from: '12.0.0', fixed: '12.10.0' } as const;
+
 /** maven.apache.org/download.cgi (read 2026-11-21). */
 export const MAVEN_VERSION = '3.10.1';
 

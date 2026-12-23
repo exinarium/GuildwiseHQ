@@ -49,6 +49,7 @@ export function stubProbes(over: Partial<DoctorProbes> = {}): DoctorProbes {
     shmContainers: async () => null,
     pgpFound: () => true,
     ytDlpLines: async () => [{ ok: true, name: 'yt-dlp', detail: '2025.01.01 (/t/yt-dlp)' }],
+    pnpmLines: () => [],
     policy: () => ({ docker: 'rootless', passkeys: [] }) as unknown as Policy,
     uid: 1000,
     rootlessDaemon: async () => true,

@@ -51,6 +51,7 @@ export const PREFLIGHT_CHECK_IDS = [
   'pinned-fetch',
   'yt-dlp',
   'yt-dlp-unused',
+  'pnpm',
   'docker-daemon',
   'devops-box',
   'docker-server-stack',
