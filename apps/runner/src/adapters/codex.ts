@@ -25,6 +25,7 @@ import {
   pathLimitedEditRefusal,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL_NAME } from '../browser/mcp.ts';
 import { launchMacScopedBox, probeMacScopedBox } from '../box/macos-launch.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
@@ -43,6 +44,7 @@ import {
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
+import { SHIFT_ENV_POINTER } from '../session/shift-credential.ts';
 import { selfCommand } from '../shims.ts';
 import { type BinLookup, lookupBin } from './bin-lookup.ts';
 import {
@@ -371,6 +373,38 @@ export function codexRules(
   return `${lines.join('\n')}\n`;
 }
 
+/** The variables the typed tool's child gets from the codex process, by name: a value never shows in argv. */
+export const CODEX_BROWSER_MCP_ENV_VARS = [
+  'AOM_IPC_URL',
+  'AOM_IPC_SOCKET',
+  'AOM_SHIFT_TOKEN',
+  'AOM_SHIFT_ID',
+  SHIFT_ENV_POINTER,
+] as const;
+
+/**
+ * The typed browser tool's `mcp_servers.aom_browser` table (docs/RUNNER.md, "Typed tool"): the runner's own `aom browser-mcp`,
+ * the same program Claude Code starts, so schema, description and refusals are the shared runner-side ones. Its one tool is
+ * approved by name, the Codex form of Claude Code's `mcp__aom_browser__browser` allow rule: `approval_policy`, the sandbox, the
+ * permission profile and every grant stay as they are. Pure; unit tested.
+ */
+export function codexBrowserMcpServer(cwd: string): Record<string, unknown> {
+  const [command, ...args] = [...selfCommand('aom'), 'browser-mcp'];
+  return {
+    command,
+    args,
+    cwd,
+    env_vars: [...CODEX_BROWSER_MCP_ENV_VARS],
+    enabled_tools: [BROWSER_MCP_TOOL_NAME],
+    startup_timeout_sec: 30,
+    tool_timeout_sec: 120,
+    tools: { [BROWSER_MCP_TOOL_NAME]: { approval_mode: 'approve' } },
+  };
+}
+
+/** The sandbox modes that passed the real-binary check of the typed tool (none until the check ran there). */
+export const CODEX_BROWSER_MCP_MODES: ReadonlyArray<'harness' | 'native'> = [];
+
 // ------------------------------------------------------------------------------------------------ command
 
 export interface CodexCommandInput {
@@ -385,6 +419,8 @@ export interface CodexCommandInput {
   /** The role may use web search (Codex's hosted search tool; the shell has no network either way). */
   web: boolean;
   codexHome: string;
+  /** The typed browser tool's `mcp_servers.aom_browser` table (`codexBrowserMcpServer`); absent: the argv is unchanged. */
+  browserMcp?: Record<string, unknown>;
 }
 
 export interface CodexCommand {
@@ -444,6 +480,7 @@ export function buildCodexCommand(
   if (cfg.authMode === 'api_key') overrides.push(['forced_login_method', 'api']);
   if (input.effort && EFFORTS.includes(input.effort))
     overrides.push(['model_reasoning_effort', input.effort]);
+  if (input.browserMcp) overrides.push([`mcp_servers.${BROWSER_MCP_SERVER}`, input.browserMcp]);
   const args = [
     'exec',
     '--json',
@@ -485,6 +522,8 @@ export interface CodexHarnessCommandInput {
   /** `key`: Codex is pointed at the runner's proxy route and given a dummy key; the real one is added upstream. */
   auth: 'login' | 'key';
   bridgePort: number;
+  /** The typed browser tool's `mcp_servers.aom_browser` table (`codexBrowserMcpServer`); absent: the argv is unchanged. */
+  browserMcp?: Record<string, unknown>;
 }
 
 /**
@@ -519,6 +558,7 @@ export function buildCodexHarnessCommand(
     overrides.push(['openai_base_url', `http://127.0.0.1:${i.bridgePort}/openai/v1`]);
   }
   if (i.effort && EFFORTS.includes(i.effort)) overrides.push(['model_reasoning_effort', i.effort]);
+  if (i.browserMcp) overrides.push([`mcp_servers.${BROWSER_MCP_SERVER}`, i.browserMcp]);
   const args = [
     'exec',
     '--json',
@@ -792,6 +832,14 @@ export class CodexAdapter implements RuntimeAdapter {
     const c = this.cfg.sandbox ?? 'auto';
     if (c !== 'auto') return c;
     return (this.host.platform ?? process.platform) === 'linux' ? 'harness' : 'native';
+  }
+
+  /**
+   * The typed browser tool, in the sandbox modes where the real `codex` ran it with approval_policy and the sandbox unchanged
+   * (docs/RUNNER.md, "Typed tool"; test/codex-browser-mcp-real.test.ts). A mode not listed keeps `aom browser` only.
+   */
+  get browserMcp(): true | undefined {
+    return CODEX_BROWSER_MCP_MODES.includes(this.sandboxKind()) ? true : undefined;
   }
 
   /** Only in the harness box does Codex's shell go through the runner's egress proxy; its native sandbox has none. */
@@ -1497,6 +1545,8 @@ export class CodexAdapter implements RuntimeAdapter {
       writeScope?: WriteScope;
       /** The allowed domains besides the model routes (the CEO: none); absent: the workstation's list. */
       extraHosts?: string[];
+      /** Offer the typed browser tool (a shift of a role with the browser; never a chat or the CEO). */
+      browserMcp?: boolean;
     },
   ): Promise<RuntimeSession> {
     const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
@@ -1529,6 +1579,7 @@ export class CodexAdapter implements RuntimeAdapter {
       roleKey: string;
       writeScope?: WriteScope;
       extraHosts?: string[];
+      browserMcp?: boolean;
     },
     sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
     codexHome: string,
@@ -1552,6 +1603,7 @@ export class CodexAdapter implements RuntimeAdapter {
           codexHome: own.dir,
           auth: sel.via,
           bridgePort: port,
+          ...(o.browserMcp ? { browserMcp: codexBrowserMcpServer(own.dir) } : {}),
         },
         this.cfg,
         this.parentEnv(),
@@ -1661,6 +1713,8 @@ export class CodexAdapter implements RuntimeAdapter {
       cwd: input.cwd,
       globs: input.writeScopeGlobs ?? perms.writableGlobs ?? [],
     });
+    // the typed browser tool: a shift with the browser, in a mode that passed the real-binary check (the adapter's capability)
+    const typed = input.browserMcp === true && !input.agent.isDevops;
     // macOS: a path-limited session runs in the runner's Seatbelt box, never in Codex's own profile
     if (this.sandboxKind() === 'harness' || (writeScope && this.seatbeltScoped(true)))
       return withWriteScope(
@@ -1672,6 +1726,7 @@ export class CodexAdapter implements RuntimeAdapter {
           perms,
           roleKey: input.agent.roleKey,
           ...(writeScope ? { writeScope } : {}),
+          ...(typed ? { browserMcp: true } : {}),
         }),
         writeScope,
       );
@@ -1681,7 +1736,7 @@ export class CodexAdapter implements RuntimeAdapter {
     const { codexHome, own } = this.openSession(input, perms, input.agent.roleKey, false);
     try {
       await this.prepareLogin(codexHome, input.account);
-      return await this.startProfiled(input, perms, edit, codexHome, own);
+      return await this.startProfiled(input, perms, edit, codexHome, own, typed);
     } catch (err) {
       own.remove();
       throw err;
@@ -1694,6 +1749,7 @@ export class CodexAdapter implements RuntimeAdapter {
     edit: boolean,
     codexHome: string,
     own: OwnSessionDir,
+    typed: boolean,
   ): Promise<RuntimeSession> {
     const cmd = await this.shieldedProfiled(input.cwd, (shielded) => {
       const c = buildCodexCommand(
@@ -1707,6 +1763,7 @@ export class CodexAdapter implements RuntimeAdapter {
           profile: this.profile(input, !edit, edit && perms.mayCommit, shielded),
           web: perms.allowedTools.includes('web'),
           codexHome: own.dir,
+          ...(typed ? { browserMcp: codexBrowserMcpServer(own.dir) } : {}),
         },
         this.cfg,
         this.parentEnv(),
