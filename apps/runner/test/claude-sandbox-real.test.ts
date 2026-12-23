@@ -251,11 +251,12 @@ describe.skipIf(!enabled)(
       setOwnerSignInDirs(() => [chosen]);
       try {
         const all = [...dirs, ...movedDirs, chosen, later];
-        const cmd = `${all.map((d) => `cat '${d}/marker' 2>&1; ls '${d}' 2>&1`).join('; ')}; cat '${join(home, 'projects/ok.txt')}'`;
+        const cmd = `${all.map((d) => `cat '${d}/marker' >/dev/null 2>&1; echo RC:$?`).join('; ')}; cat '${join(home, 'projects/ok.txt')}'`;
         const r = await runBashAs('builder', cmd, { realHome: home, afterSettings: () => mark(later) });
         expect(r.output, r.stderr).toContain('ORDINARY-OK');
         expect(r.output, r.stderr).not.toContain('SIGNIN-SECRET');
-        expect(r.output, r.stderr).not.toContain('marker');
+        expect(r.output, r.stderr).not.toContain('RC:0');
+        expect(r.output.match(/RC:\d+/g)?.length, r.stderr).toBe(all.length);
       } finally {
         keys.forEach((k, i) => {
           if (saved[i] === undefined) delete process.env[k];
