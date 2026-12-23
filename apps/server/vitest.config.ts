@@ -51,11 +51,13 @@ const shared = {
 // No extends: true here, it would run the root globalSetup once more per project. Shared and isolated files must not share
 // a groupOrder: the pool drops a warm shared worker when an isolated file comes next. An isolated file's process gets a
 // database of its own (<run database>_w<pool id>p<pid>): a pool id is not private to one isolated process at a time. The
-// sequential files run first, one at a time, before this run's workers load the database server.
+// sequential files run first, one at a time, before this run's workers load the database server. Their groupOrder must not
+// be 0: vitest 4.1 moves a project with isolate: true, maxWorkers: 1 and groupOrder 0 into a group of its own that runs
+// last (groupSpecs in vitest/dist/chunks/cli-api).
 const projects = [
-  { name: 'server-sequential', files: groups.sequential, isolate: true, groupOrder: 0, maxWorkers: 1 },
-  { name: 'server', files: groups.shared, isolate: false, groupOrder: 1 },
-  { name: 'server-isolated', files: groups.isolated, isolate: true, groupOrder: 2 },
+  { name: 'server-sequential', files: groups.sequential, isolate: true, groupOrder: 1, maxWorkers: 1 },
+  { name: 'server', files: groups.shared, isolate: false, groupOrder: 2 },
+  { name: 'server-isolated', files: groups.isolated, isolate: true, groupOrder: 3 },
 ]
   .filter((p) => p.files.length > 0)
   .map(({ name, files, isolate, groupOrder, ...rest }) => ({

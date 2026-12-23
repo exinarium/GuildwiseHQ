@@ -77,6 +77,38 @@ async function ensureWorkerDatabase(
   return url;
 }
 
+/** True while a process with this id runs (EPERM: it runs, but belongs to someone else). */
+function alive(id: number): boolean {
+  try {
+    process.kill(id, 0);
+    return true;
+  } catch (err) {
+    return (err as { code?: string }).code === 'EPERM';
+  }
+}
+
+/**
+ * Drops the per-process databases of this run whose process has ended (isolated files that ran before), so a run keeps
+ * about one per worker instead of one per isolated file until the teardown. A process that has ended holds no connection,
+ * so nothing that runs loses its data. Errors are ignored: the teardown drops whatever is left.
+ */
+async function dropEndedProcessDatabases(baseUrl: string, own: number): Promise<void> {
+  const base = new URL(baseUrl).pathname.replace(/^\//, '');
+  const re = new RegExp(`^${base}_w\\d{1,3}p(\\d{1,10})$`);
+  await withAdmin(baseUrl, async (c) => {
+    const rows = await c.query<{ datname: string; d: string | null }>(
+      `SELECT datname, shobj_description(oid, 'pg_database') AS d FROM pg_database WHERE datname LIKE $1`,
+      [`${base}\\_w%p%`],
+    );
+    for (const r of rows.rows) {
+      const m = re.exec(r.datname);
+      const owner = Number(m?.[1]);
+      if (!m || owner === own || alive(owner) || !r.d?.startsWith(RUN_MARK)) continue;
+      await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(r.datname)} WITH (FORCE)`).catch(() => undefined);
+    }
+  }).catch(() => undefined);
+}
+
 const baseUrl = process.env.AOM_TEST_BASE_DB_URL;
 if (!baseUrl)
   throw new Error('AOM_TEST_BASE_DB_URL is not set: run the server tests through vitest.config.ts');
@@ -88,6 +120,7 @@ if (memo) {
   process.env.DATABASE_URL = memo.url;
 } else {
   const url = await ensureWorkerDatabase(baseUrl, poolId, pid);
+  if (pid !== undefined) await dropEndedProcessDatabases(baseUrl, pid);
   g[MEMO] = { url };
   process.env.DATABASE_URL = url;
 }
