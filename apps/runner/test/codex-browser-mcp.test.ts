@@ -306,16 +306,6 @@ async function viaChild(
   while (buf.split('\n').filter(Boolean).length < want && Date.now() < deadline)
     await new Promise((r) => setTimeout(r, 50));
   child.kill();
-  const byId = new Map(
-    buf
-      .split('\n')
-      .filter(Boolean)
-      .map(
-        (l) =>
-          JSON.parse(l) as { id: number; result?: { content: Array<{ text: string }>; isError?: boolean } },
-      ),
-  ).size;
-  void byId;
   return buf
     .split('\n')
     .filter(Boolean)
@@ -347,16 +337,13 @@ describe('typed browser tool: the same refusals on Codex as on Claude Code', () 
       AOM_SHIFT_ID: 's1',
     };
     const entry = codexBrowserMcpServer(w.root) as { command: string; args: string[] };
-    const codexEnv = (token: string) =>
-      Object.fromEntries(
-        CODEX_BROWSER_MCP_ENV_VARS.flatMap((k) =>
-          k === 'AOM_SHIFT_TOKEN'
-            ? [[k, token]]
-            : k in sessionEnv
-              ? [[k, sessionEnv[k as keyof typeof sessionEnv]]]
-              : [],
-        ),
-      ) as Record<string, string>;
+    // only the names the entry forwards reach the child
+    const codexEnv = (token: string): Record<string, string> => {
+      const all: Record<string, string> = { ...sessionEnv, AOM_SHIFT_TOKEN: token };
+      return Object.fromEntries(
+        CODEX_BROWSER_MCP_ENV_VARS.filter((k) => k in all).map((k) => [k, all[k] as string]),
+      );
+    };
     // Claude Code: the mcp.json entry (/bin/sh, the session env file)
     const claudeEnvFile = (token: string): string => {
       const f = join(w.root, `env-${token.slice(0, 6)}.json`);

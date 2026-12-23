@@ -25,8 +25,8 @@ import {
   pathLimitedEditRefusal,
 } from '@aom/shared';
 import { execa } from 'execa';
-import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL_NAME } from '../browser/mcp.ts';
 import { launchMacScopedBox, probeMacScopedBox } from '../box/macos-launch.ts';
+import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL_NAME } from '../browser/mcp.ts';
 import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
