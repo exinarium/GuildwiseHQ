@@ -1,5 +1,6 @@
 import type { AgentPermissions } from '../roles/schema.ts';
 import { splitBackendModel } from './backends.ts';
+import { DIRECT_RUNTIME } from './direct.ts';
 
 /**
  * The CLI harness runtimes besides Claude Code (docs/RUNNER.md, "Sandbox parity of the other runtimes"). Each runs a vendor's
@@ -563,6 +564,16 @@ export function directRuntimeRoleProblem(role: {
   if (role.isDevops) return DIRECT_RUNTIME_ROLE_TEXT;
   if (isCeoRole(role) || role.business) return null;
   return DIRECT_RUNTIME_ROLE_TEXT;
+}
+
+/**
+ * Why the DevOps engineer cannot have `runtime` as its home runtime, or null when it can: the model-only runtime never (no
+ * shell, no files), any other runtime by `devopsRuntimeProblem`. The server passes no environment (it does not know whether
+ * Codex runs in the runner's sandbox); the runner's shift-start check still refuses that case.
+ */
+export function devopsHomeRuntimeProblem(runtime: string, env: RuntimeEnvironment = {}): string | null {
+  if (runtime === DIRECT_RUNTIME) return directRuntimeRoleProblem({ roleKey: 'devops', isDevops: true });
+  return devopsRuntimeProblem(runtime, env);
 }
 
 /**
