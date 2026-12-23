@@ -1,4 +1,5 @@
 import type { RuntimeGuarantees } from '@aom/shared';
+import { BROWSER_MCP_TOOL, BROWSER_MCP_TOOL_NAME } from './mcp.ts';
 
 /** Whether the runner's browser tool (`aom browser`) serves this shift, and what it reaches, or why not. */
 export type BrowserToolState = { available: true; reach: string } | { available: false; reason: string };
@@ -23,15 +24,23 @@ export function shellBrowserReason(g: RuntimeGuarantees | undefined, harnessBox:
  * The browser section of a browser role's shift instructions. Always added for such a shift: it says whether the browser tool
  * is available (or why not) and whether the shell can run browser suites (or why not), so no shift finds out late.
  */
-export function browserNote(o: { tool: BrowserToolState; shell: ShellBrowserState }): string {
+export function browserNote(o: {
+  tool: BrowserToolState;
+  shell: ShellBrowserState;
+  typed?: boolean;
+}): string {
   const lines = ['## Browser'];
-  if (o.tool.available)
+  if (o.tool.available) {
     lines.push(
       'The runner gives you a browser on every runtime: run `aom browser <action>` in your shell. Actions: `open <url>`, `snapshot [--text]`, `click <selector>`, `fill <selector> <value>`, `type <selector> <text>`, `press <key>`, `wait <selector>` or `wait --text "<text>"`, `screenshot [--name <name>]`, `console`, `status`, `close`.',
       'Selectors are Playwright selectors, for example `role=button[name="Save"]` or `text=Sign in`; `snapshot` lists the roles and names on the page.',
       `It reaches: ${o.tool.reach}. A server you start yourself in your shell is not reachable by it. A screenshot is saved under \`$AOM_E2E_DIR/browser\` and attached to the card as evidence.`,
     );
-  else
+    if (o.typed)
+      lines.push(
+        `The same browser is also a typed tool, \`${BROWSER_MCP_TOOL_NAME}\` (\`${BROWSER_MCP_TOOL}\`): one action per call, named by \`op\`; the same actions, reach and refusals as \`aom browser\`.`,
+      );
+  } else
     lines.push(
       `The runner's browser tool (\`aom browser\`) is not available in this shift: ${o.tool.reason}.`,
     );

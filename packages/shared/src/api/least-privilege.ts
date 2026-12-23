@@ -90,6 +90,9 @@ export const MaintenanceActionSchema = z.object({
     .optional(),
   result: z.enum(MAINTENANCE_RESULTS),
   documentId: z.string().max(64).optional(),
+  /** A document replaced or updated: the version before and the version after. */
+  fromVersion: z.number().int().min(1).optional(),
+  toVersion: z.number().int().min(1).optional(),
   vaultCommit: z.string().max(64).optional(),
 });
 export type MaintenanceAction = z.infer<typeof MaintenanceActionSchema>;

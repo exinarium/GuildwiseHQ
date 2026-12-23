@@ -26,7 +26,14 @@ import { workflowView } from './cards.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { approveHeldDraftEvents } from './drafts.ts';
 import { queueOutboundPost } from './outbox.ts';
-import { inQaStage, QA_STAGE, QA_STEPS_STAGE, type QaAssigneeSource, qaStageOf } from './qa-flow.ts';
+import {
+  inQaStage,
+  QA_STAGE,
+  QA_STEPS_STAGE,
+  type QaAssigneeSource,
+  qaAssignee,
+  qaStageOf,
+} from './qa-flow.ts';
 
 /**
  * Manual QA (docs/design/manual-qa.md): the events that open it when a card leaves Finalize, and the person's actions on it:
@@ -129,6 +136,23 @@ function deskQuestion(card: Row, assigneeUserId: string, deskItemId: string, cus
 
 const nameOf = async (db: Queryable, userId: string): Promise<string> =>
   (await one(db, 'SELECT display_name FROM users WHERE id=$1', [userId]))?.display_name ?? 'someone';
+
+/**
+ * A server stage (Review on GitHub) routes a card into a built-in QA stage: QA opens as it does after Finalize. A custom
+ * `human` QA step is opened by `enterHumanStep`. Already open: nothing (once per entry). Nobody to test it: done.
+ */
+export async function qaEntryEvents(
+  db: Queryable,
+  card: Row,
+  toStage: string,
+): Promise<{ toStage: string; events: AppendInput[] }> {
+  if (toStage !== QA_STEPS_STAGE && toStage !== QA_STAGE) return { toStage, events: [] };
+  const qa = card.qa as { state?: string } | null;
+  if (qa && (qa.state === 'open' || qa.state === 'steps')) return { toStage, events: [] };
+  const assignee = await qaAssignee(db, card);
+  if (!assignee) return { toStage: 'done', events: [] };
+  return { toStage, events: qaOpenEvents(card, assignee, toStage, await nameOf(db, assignee.userId)) };
+}
 
 /**
  * The desk item of the card's QA, when it is still open: deciding on the card closes it too. A question normally needs

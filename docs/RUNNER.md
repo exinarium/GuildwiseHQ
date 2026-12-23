@@ -349,8 +349,11 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
   `<data dir>/ceo-conversations/<agent id>/<thread id>/{config,work}` (0700). The next full-power turn of the same thread
   resumes the earlier session there (log: `full-power turn resumes session <id> of conversation <thread>`), so the model sees the
   earlier turns. Only the transcript is kept: every turn still gets a new token, floor, guard state and brief in its own turn
-  directory, full power is checked again, `config/` is reset to the one transcript and `work/` is emptied. The kept dir is removed
-  when the CEO's first full-power turn of another thread runs (New chat), when a CEO turn runs restricted (full power off), and by
+  directory, full power is checked again, `config/` is reset to the one transcript and `work/` is emptied. Every folder in the
+  kept dir is forced to 0700 and every file (the transcript) to 0600 at the start and the end of each turn, and a symlink inside
+  is removed; full-power turns do not run on native Windows (WSL2 only), so no Windows ACL is involved. The kept dir is removed
+  when the CEO's first full-power turn of another thread runs (New chat), when a CEO turn runs restricted (full power off, on any
+  runtime), and by
   a sweep at runner start and every hour (idle more than 24 hours, or not the CEO's newest conversation); at start the sweep also
   removes leftover turn directories. A missing or broken dir, an unknown session or a resume that fails before any output starts
   a fresh session with the conversation history (WARN in the log, `resumed: false` to the server). Order turns keep the
@@ -593,6 +596,11 @@ guildwise-runner doctor             # checks node, git, claude, docker, yt-dlp, 
 **Mock** (test-only, token-free):
 - **enabled** (default `false`): turn on for testing
 - **capabilities** (optional array): limit advertised roles (e.g., `["builder"]`)
+
+**browserMcp** (default `{ "runtimes": [], "models": [] }`, off): the runtimes, and optionally the models (an exact id, or a
+prefix ending in `*`; empty: every model), whose browser shifts also get the runner's browser as a typed tool. Only Claude
+Code can serve it for now; another runtime listed here is ignored with a warning at runner start. Read at every shift start.
+See "Runner browser tool (`aom browser`)", "Typed tool".
 
 #### External integrations
 
@@ -1023,7 +1031,7 @@ Where to switch it:
 
 Each switch that changes the value writes one line to the approvals audit log beside the policy. The runner forwards it to the workstation's DevOps log and, when the computer serves that organization, to the organization's DevOps log, only to a server that announces `maintenance:1`. No secret is ever written to these lines.
 
-**Review benchmark with the main sign-in.** With the permission on, a DevOps shift of that organization can run `aom maintenance benchmark --model <id> [--samples 1 --cases edge-01]`. The runner fetches the repository itself and runs only a commit on the working branch (merged code; a fix on a card branch is merged first, or the owner runs it in their own session). It makes a worktree of that commit in `<data dir>/maintenance/benchmark/by-commit/`, installs its dependencies offline, and starts the real `review-benchmark run` as the runner user with an environment built from nothing (no `CI`, no token). The harness reads the main sign-in itself; the shift never sees it. The output folder (`<data dir>/maintenance/benchmark/<run id>/out`) goes on the card at the start; before anything leaves it, every file is scanned for the sign-in and a file that holds it is replaced by a `.withheld.txt` note. After the scan the runner copies the output (report, result, run log, samples, staged files) into the shift's request folder as `benchmark-<run id>/` and names the copy in the end note on the card; when that folder is gone, the end note says the output stays in the data dir. The worktree is reused only after its install finished; a failed install removes it. One run at a time; switching the permission off stops a running benchmark within two seconds. `aom maintenance benchmark-status <run id>` shows how it goes.
+**Review benchmark with the main sign-in.** With the permission on, a DevOps shift of that organization can run `aom maintenance benchmark --model <id> [--samples 1 --cases edge-01]`. The runner fetches the repository itself and runs only a commit on `origin/<working branch>`, the working branch of the request card's repository as the server sends it with the request (merged code; a fix on a card branch is merged first, or the owner runs it in their own session). A request that carries no working branch (an older server) is refused; the runner never falls back to `origin/HEAD` or `main`. It makes a worktree of that commit in `<data dir>/maintenance/benchmark/by-commit/`, installs its dependencies offline, and starts the real `review-benchmark run` as the runner user with an environment built from nothing (no `CI`, no token). The harness reads the main sign-in itself; the shift never sees it. The output folder (`<data dir>/maintenance/benchmark/<run id>/out`) goes on the card at the start; before anything leaves it, every file is scanned and a file that holds the sign-in (its value or base64 form) or a secret registered in the runner, or that cannot be read, is replaced by a `.withheld.txt` note. A file that only looks like a secret (a placeholder, an example key format, `password=`) is kept and listed as flagged in `secret-scan.txt`, the status and the end note. After the scan the runner copies the output (report, result, run log, samples, staged files) off the event loop into the shift's request folder as `benchmark-<run id>/` and names the copy in the end note on the card; when that folder is gone, the end note says the output stays in the data dir. A missing request, output or staged folder is named in the DevOps log, and the run still ends with its end line and note. The worktree is reused only after its install finished; a failed install removes it. One run at a time; switching the permission off stops a running benchmark within two seconds. `aom maintenance benchmark-status <run id>` shows how it goes.
 
 **Putting back a tool folder.** With the permission on, the runner records the state of each tool folder an approved DevOps run outside the box can write, before the run starts: its tree hash in `restore-points.json` (sealed, in the policy folder) and a copy of its content in `<data dir>/maintenance/restore/`. A folder larger than 2 GiB (runner config `maintenanceRestoreMaxBytes`) gets no copy and cannot be put back. A record whose folder did not change by the end of the run is dropped. `aom maintenance restore-points` lists the rest; `aom maintenance restore --folder <path>` puts the folder back to the recorded hash, checks it and rolls back on a mismatch. The replaced content is kept in `<data dir>/maintenance/restore/replaced/`, never deleted. A restore never pins, downloads or installs anything. Every benchmark run and every restore is written to the workstation's and the organization's DevOps log.
 
@@ -3438,6 +3446,34 @@ Which sandbox hosts the browser, per runtime:
 
 `RuntimeGuarantees.shellBrowser` records the last column; it is informational and never refuses a role.
 
+#### Typed tool (MCP facade)
+
+For models that work better with a typed tool than with a shell command, the same browser can also be offered as one MCP
+tool, `browser` (`mcp__aom_browser__browser`). It is one tool with a typed `op` (one of the actions above) and the action's
+fields (`url`, `selector`, `value`, `text`, `key`, `name`, `fullPage`, `attach`, `asText`, `all`, `timeout`). Its input
+schema is generated from the browser RPC's own types (`BROWSER_OPS` / `BrowserParamsSchema` in `browser/rpc.ts`), so a new
+action or field appears in the tool without a second list.
+
+- **Same scope, results and refusals as `aom browser`.** Every call goes through the same checks as the command
+  (`browser/params.ts`, `browserCallParams`: an unknown action, a missing argument or a bad timeout is refused with the
+  same usage text; a timeout above 60 s is cut to 60) and then the same `browser` IPC request with the shift's token, to
+  the same `BrowserService` and `browserRpc`. The URL scope, the screenshot folder and cap, the card attachment and the
+  redaction are theirs. A refusal is an MCP tool error whose text is what `aom browser` prints after `aom browser: `.
+- **How it runs.** The tool is served by the runner's own `aom browser-mcp` (a hidden verb, not for the model), a stdio MCP
+  server that Claude Code starts from the session's `mcp.json` like the guard hooks: `cd <config dir>`, the path of the
+  session's 0600 env file (`AOM_SHIFT_ENV_FILE`), never the token itself. It reads no file, logs no argument and takes no
+  path or command from its input.
+- **When it is offered.** Only when all hold: the shift is a browser shift and `aom browser` is available in it (so on
+  macOS exactly when `aom browser` is); the runtime's adapter can serve it (only Claude Code for now); and the runner config
+  `browserMcp` lists the runtime (and the model, when `models` is not empty). Switch it on with
+  `"browserMcp": { "runtimes": ["claude-code"], "models": [] }` in `config.json`; it applies from the next shift. The
+  shift's instructions then name the tool in the "Browser" section. Off (the default), nothing changes for any shift.
+- **What it adds.** One entry `aom_browser` in the session's `mcp.json` and one allow rule `mcp__aom_browser__browser`.
+  It is not a plugin server: it needs no project grant or role `mcp:` permission, changes no grant, and is not in the MCP
+  report. The sandbox's file and network rules and the deny rules are unchanged.
+- **Progress.** A call shows in the shift's progress like any tool call (`mcp__aom_browser__browser` with its input), and
+  the card's "External tools used" lists `aom_browser`.
+
 ### Browser roles (testers) and Unix sockets
 
 Playwright/Chromium needs `socket(AF_UNIX)` (Chromium's profile singleton fails with `process_singleton_posix.cc:297
@@ -3711,6 +3747,9 @@ connectors are not covered yet; `discoverPluginMcpServers` is the one source to 
 refused). (3) The hired agent has the permission `mcp:<name>`: from a custom role (role builder, "What it may do") or, for any agent including built-in roles, switched on by the org Owner on the agent's card (Agents page, "External tools (MCP)"; `PATCH /api/agents/:id`, Owner only for additions). The runner gates on the hired agent's effective `allowedTools`. `mcp:*` does not exist
 (the role validator only accepts `mcp:` plus a name of letters, digits, `_`, `.` and `-`), so a role names each server.
 The DevOps engineer, question shifts and BA tasks never get plugin servers; the DevOps chat and shifts behave as before.
+The runner's own typed browser tool (`aom_browser`, see "Runner browser tool", "Typed tool") is not a plugin server and
+none of these keys applies to it: it is the runner's `aom` with fixed arguments, started by Claude Code like the guard hooks,
+it reads only the session env file and talks only to the runner's IPC, and the sandbox's file and network rules are unchanged.
 
 **Discovery** (`src/mcp/plugins.ts`, the way Claude Code does it; files are read, nothing is executed):
 

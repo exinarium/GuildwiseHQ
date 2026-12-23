@@ -1,3 +1,4 @@
+import { VERDICT_HEAD_MISSING } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { classicBound } from '../src/commands/verdict-binding.ts';
 import { closeAdminPool, inRolledBackTransaction, q } from './helpers/db.ts';
@@ -6,10 +7,12 @@ import { leanPipeline, SHA1, SHA2 } from './helpers/lean.ts';
 import {
   approve,
   cardRow,
+  changes,
   DIFF_SMALL,
   eventsOfType,
   handoff,
   hireTeam,
+  testFail,
   testPass,
 } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
@@ -75,6 +78,56 @@ describe('classic workflows: verdicts bound to the commit', () => {
   it('runs on classic code v5', async () => {
     const card = await testedAtSha1();
     expect(await versionId(5)).toBe((await cardRow(card.id)).workflow_version_id);
+  });
+
+  describe('a verdict without a head is refused (verdict_head_missing)', () => {
+    const NO_HEAD = { headSha: undefined };
+    const verdictEvents = async (cardId: string) =>
+      (
+        await q(`SELECT type FROM events WHERE type = ANY($1) AND payload->>'cardId' = $2 ORDER BY seq`, [
+          ['ReviewApproved', 'ChangesRequested', 'TestPassed', 'TestFailed'],
+          cardId,
+        ])
+      ).map((e) => String(e.type));
+
+    it('a review approval and a change request: refused, nothing stored, the card stays in Review', async () => {
+      await freshState();
+      await hireTeam(w);
+      const card = await w.card();
+      // the builder's handoff carries no head: a build is no verdict
+      const build = await p.runAt('Bea', handoff(), { ...DIFF_SMALL, headSha: undefined }, SHA1);
+      expect(build.res).toMatchObject({ accepted: true });
+      expect((await cardRow(card.id)).stage).toBe('review');
+      for (const report of [approve(), changes()]) {
+        const { res } = await p.runAt('Rex', report, NO_HEAD, SHA1);
+        expect(res).toMatchObject({ accepted: false, code: VERDICT_HEAD_MISSING });
+        expect(String(res.error)).toContain(
+          `the review verdict for ${card.ref} arrived without the head commit`,
+        );
+      }
+      expect(await verdictEvents(card.id)).toEqual([]);
+      expect(await cardRow(card.id)).toMatchObject({ stage: 'review', reviewed_sha: null });
+      // with the head, the same approval is accepted
+      const { res } = await p.runAt('Rex', approve(), { headSha: SHA1 }, SHA1);
+      expect(res).toMatchObject({ accepted: true });
+      expect(await cardRow(card.id)).toMatchObject({ stage: 'test', reviewed_sha: SHA1 });
+    });
+
+    it('a test pass and a test failure: refused, nothing stored, the card stays in Test', async () => {
+      const card = await reviewedAtSha1();
+      for (const report of [testPass(), testFail()]) {
+        const { res } = await p.runAt('Tess', report, NO_HEAD, SHA1);
+        expect(res).toMatchObject({ accepted: false, code: VERDICT_HEAD_MISSING });
+        expect(String(res.error)).toContain(
+          `the test verdict for ${card.ref} arrived without the head commit`,
+        );
+      }
+      expect(await verdictEvents(card.id)).toEqual(['ReviewApproved']);
+      expect(await cardRow(card.id)).toMatchObject({ stage: 'test', reviewed_sha: SHA1, tested_sha: null });
+      const { res } = await p.runAt('Tess', testPass(), { headSha: SHA1 }, SHA1);
+      expect(res).toMatchObject({ accepted: true });
+      expect(await cardRow(card.id)).toMatchObject({ stage: 'finalize', tested_sha: SHA1 });
+    });
   });
 
   it('a code change after the review lapses it at the next shift start: back to Build, with a thread message', async () => {

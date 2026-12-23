@@ -264,6 +264,8 @@ export const DevopsShiftSchema = z.object({
       worktreePath: z.string().max(4000).optional(),
       /** The card repository's normalized remote: the runner runs a request on an app repository as the app. */
       remoteUrlNormalized: z.string().max(500).optional(),
+      /** The working branch of the card's repository: the runner runs the maintenance benchmark only on it. */
+      workingBranch: z.string().max(200).optional(),
       /** Files attached to the card (`aom card attachments` copies them next to the shift). */
       attachments: z.array(BriefAttachmentSchema).optional(),
       /** Latest comments, oldest first. */

@@ -53,6 +53,7 @@ import {
   conversationDirOf,
   dropAgentConversations,
   openConversationDir,
+  sealConversationDir,
   sweepConversationDirs,
   sweepTurnDirs,
 } from '../ceo/conversation-dir.ts';
@@ -425,6 +426,9 @@ export class ChatManager {
       this.active.delete(msg.chatId);
       this.remember(msg.chatId);
       if (chat.turnDir) removeTurnDir(chat.turnDir);
+      // the Claude process has exited: what it wrote into the kept dir (the transcript) is made private
+      if (chat.conversationDir && !sealConversationDir(chat.conversationDir))
+        this.log.warn(`chat ${msg.chatId.slice(0, 8)}: the kept conversation dir could not be made private`);
       this.deps.restart?.turnFinished(msg.chatId, this.terminalFrames.get(msg.chatId));
       chat.releaseWorktree?.();
       await chat.releaseWriter?.().catch(() => undefined);
@@ -1477,8 +1481,11 @@ export class ChatManager {
           : profile.error,
       );
     const chosen = this.deps.adapters.get(msg.agent.runtime);
-    if (chosen?.instructionStyle === 'tools')
+    if (chosen?.instructionStyle === 'tools') {
+      // a direct-model CEO turn is restricted too: it ends the full-power conversation as on every other runtime
+      if (profile.kind !== 'full') this.dropFullPowerConversations(msg);
       return this.runDirectChat(chat, chosen, profile.kind === 'degraded' ? profile.degraded : undefined);
+    }
     if (profile.kind === 'full') return this.runOwnerTurn(chat, profile.mode);
     this.dropFullPowerConversations(msg);
     const adapter = this.deps.adapters.get(msg.agent.runtime);

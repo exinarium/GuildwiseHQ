@@ -254,7 +254,14 @@ import {
   ciSecretReleaseOf,
   ciSecretSameSlot,
 } from './ci/secrets.ts';
-import { CodexRuntimeConfigSchema, loadConfig, type RunnerConfig, saveConfig } from './config.ts';
+import {
+  browserMcpIgnored,
+  browserMcpWanted,
+  CodexRuntimeConfigSchema,
+  loadConfig,
+  type RunnerConfig,
+  saveConfig,
+} from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
@@ -339,7 +346,14 @@ import {
 import { setLocalOriginsRoot } from './git/local-origin.ts';
 import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
-import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
+import {
+  recoverActiveClones,
+  rekeyWorktreeRecords,
+  seedOnce,
+  setTipStore,
+  TipStore,
+  tipStore,
+} from './git/pushable-tips.ts';
 import { RefJournal, setRefJournal } from './git/ref-journal.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
 import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
@@ -1204,6 +1218,7 @@ export class Runner {
         },
         { codex: this.codexAccounts, gemini: this.geminiAccounts },
       );
+    for (const line of browserMcpIgnored(opts.config.browserMcp, this.adapters)) this.log.warn(line);
     this.plans = new PlanRuns({ adapters: this.adapters, paths: this.paths, log: (l) => this.log.info(l) });
     this.prReviews = new PrReviewCommands({
       paths: this.paths,
@@ -1458,6 +1473,7 @@ export class Runner {
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
       browser: this.browser,
+      browserMcpWanted: (runtime, model) => browserMcpWanted(this.freshConfig().browserMcp, runtime, model),
       onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
@@ -2428,6 +2444,8 @@ export class Runner {
         await recoverActiveClones(store, (m) => this.log.warn(m)).catch((err) =>
           this.log.warn(`push records: recovery failed: ${String(err)}`),
         );
+        // GWP-498: records an earlier version keyed by a worktree path of a clone without an origin move to the clone
+        await rekeyWorktreeRecords(store, (m) => this.log.info(m));
         await seedOnce(
           store,
           this.catalog.map((r) => r.localPath),
