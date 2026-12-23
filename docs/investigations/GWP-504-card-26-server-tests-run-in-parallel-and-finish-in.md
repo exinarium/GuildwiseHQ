@@ -530,7 +530,8 @@ more tests in 17 existing files. The after-reports ran at 3240e9916 + this branc
 |---|---|---|---|---|---|---|
 | Baseline `gwp504base` (4afa14ddd) | original, 1 worker | **6,260 s** (104 min) | 775: 771 passed, 3 failed, 1 skipped | 7,817: 7,797 passed, 5 failed, 15 skipped | 6,147 s | 6.5 s (collect 3.1 s) |
 | After `gwp504f1` (3240e9916 + branch) | 8 workers, `timeout 30m` | **637 s** (10.6 min, summary printed) | 791: 781 passed, 9 failed, 1 skipped | 8,000: 7,970 passed, 15 failed, 15 skipped | 4,924 s | 3.0 s (collect 10 ms) |
-| After `gwp504f2` (same, the run right after) | same | F2_WALL | F2_FILES | F2_TESTS | F2_SUM | F2_MEDIAN |
+| `gwp504f2` (the run right after) | same | killed from outside after 10 min (exit 144, not the 30 m limit) | — | — | — | — |
+| `gwp504f2` again (kill test) | same | not finished in this shift: devbox load average rose to 60-69 on 16 CPUs (other jobs) | 1,103 result lines after 15 min | — | — | — |
 
 Slowest files in `gwp504f1`: code-v6 362 s, runner-gateway 121 s, recommendations 100 s, stop-loss-rebuild 78 s,
 r2-sessions 69 s (baseline: code-v6 203 s, recommendations 79 s, r2-sessions 58 s).
@@ -557,6 +558,14 @@ tests in the 16 new files. No skipped count went up (15 in both); this branch ch
 No `deadlock detected` or `too many clients` line. The log has 62 `worker N uses database …` lines, all distinct names
 (`aom_test_gwp504f1_w<pool id>p<pid>`, every one `created from template`); the first is the sequential file's. The
 sweeper dropped 13 of them during the run, the teardown the other 49 in **6.8 s**.
+
+**Leftovers and kill test.** After `gwp504f1` ended normally, `pg_database` held no `aom_test%_w<n>…` database of it
+(listed before `gwp504f2`). The first `gwp504f2` was killed part way and left 8:
+`aom_test_gwp504f2_w1p143 … _w7p179, _w1p194`. The next run on the same run id logged `dropped worker databases left by an
+earlier run:` with exactly those 8 before its workers started, then created its own; it ran with no `deadlock detected`
+and no failure in its first 15 minutes, but could not finish inside this shift at load 60-69 (see the table). Still open:
+a second full run in a row on a quiet devbox, and the comparison of `AOM_TEST_WORKERS=1` with the default (a full run at
+one worker is the baseline itself, about 104 min; the files and tests of `gwp504f1` at 8 workers match it as shown above).
 
 **Isolated-file databases (review point 4):** 52 isolated files, so about 52 process databases per run plus one per
 shared worker. Each `CREATE DATABASE … TEMPLATE` takes about 40 ms; ended processes' databases are dropped every 15 s by the
