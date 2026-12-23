@@ -980,7 +980,10 @@ export class RunnerHandlers {
     } else if (cmd?.type === 'repo.sync') {
       // Terminal: the answer is the branch's state; "could not move it" is an answer, not a failure.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
-      if (msg.ok) await applyRepoSyncStatus(this.ctx, conn.workstationId, msg.result);
+      if (msg.ok)
+        await applyRepoSyncStatus(this.ctx, conn.workstationId, msg.result, {
+          expectedRepoId: typeof cmd.payload?.repoId === 'string' ? cmd.payload.repoId : undefined,
+        });
     } else if (cmd?.type === 'graph.org') {
       // Terminal: the organization graph is built in the vault; the answer is counts and is only logged. A request that
       // came in while it ran built nothing yet: it is asked again now.
