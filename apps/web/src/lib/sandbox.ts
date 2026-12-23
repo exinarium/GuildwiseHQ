@@ -59,3 +59,18 @@ export function writeLimitCheck(
   );
   return { problem: p?.kind === 'refused' ? p.reason : null, unknown: p?.kind === 'unknown' };
 }
+
+/**
+ * A runtime option of a role picker: disabled, with the reason as its tooltip, when the computer reported no working write limit
+ * for this role (the architect, the writer). Same rule as `writeLimitCheck`.
+ */
+export function writeLimitOption(
+  runtimes: RuntimeInfo[] | undefined,
+  runtimeId: string,
+  role: RoleForRuntimeCheck | undefined,
+): { disabled: boolean; label: string; title?: string } {
+  const { problem } = writeLimitCheck(runtimes ?? [], runtimeId, role);
+  return problem
+    ? { disabled: true, label: `${runtimeId} (no write limit here)`, title: problem }
+    : { disabled: false, label: runtimeId };
+}

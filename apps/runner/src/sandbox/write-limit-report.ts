@@ -32,10 +32,15 @@ export class WriteLimitReport {
 
   /**
    * Probes every adapter that has the check. `fresh` drops the probes' ten-minute caches first (dropping a cache only makes the
-   * next shift start probe again, never looser). One refresh runs at a time: a second call waits for the running one.
+   * next shift start probe again, never looser). One refresh runs at a time: a second call waits for the running one, and a
+   * `fresh` call that arrives while one runs then runs its own fresh refresh (the running one may hold a stale probe).
    */
   refresh(adapters: Iterable<RuntimeAdapter>, opts: { fresh: boolean }): Promise<void> {
-    if (this.running) return this.running;
+    if (this.running) {
+      if (!opts.fresh) return this.running;
+      const list = [...adapters];
+      return this.running.then(() => this.refresh(list, opts));
+    }
     const list = [...adapters].filter((a) => typeof a.pathLimitedEnforcement === 'function');
     const run = (async () => {
       if (opts.fresh) {

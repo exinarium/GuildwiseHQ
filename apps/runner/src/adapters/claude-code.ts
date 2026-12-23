@@ -1780,11 +1780,6 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
   }
 
-  /**
-   * Path-limited edit (docs/RUNNER.md): the write scope of an architect's or writer's card shift, or a thrown
-   * `runtime_role_refused: path-limited edit cannot be enforced on this workstation: <reason>` (macOS, no working sandbox, a
-   * scope too large). Null for every other session (unchanged).
-   */
   /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
   private pathLimitedInput() {
     const platform = this.host.platform ?? process.platform;
@@ -1801,6 +1796,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return pathLimitedEnforcement(this.pathLimitedInput());
   }
 
+  /**
+   * Path-limited edit (docs/RUNNER.md): the write scope of an architect's or writer's card shift, or a thrown
+   * `runtime_role_refused: path-limited edit cannot be enforced on this workstation: <reason>` (macOS, no working sandbox, a
+   * scope too large). Null for every other session (unchanged).
+   */
   pathLimitedScope(
     input: Pick<ShiftStartInput, 'agent' | 'cwd' | 'kind' | 'writeScopeGlobs' | 'devopsBox' | 'boxRequestId'>,
   ): WriteScope | null {

@@ -7,8 +7,15 @@ import {
 } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { useRoles } from '../../api/queries/agents.ts';
 import { useMoveTargets, useRehomeAgent } from '../../api/queries/members.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
+import {
+  agentWarning,
+  isRuntimeUnsandboxed,
+  sandboxReasonOf,
+  writeLimitCheck,
+  writeLimitOption,
+} from '../../lib/sandbox.ts';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Dialog, ErrorBox, Select, TextInput } from '../ui.tsx';
 import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
@@ -35,6 +42,7 @@ export type MovableAgent = {
 export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null; onClose: () => void }) {
   const targets = useMoveTargets(agent?.id);
   const rehome = useRehomeAgent();
+  const roles = useRoles();
   const rehoming = agent?.status === 'needs_rehome';
   const list = targets.data?.workstations ?? [];
   const [stationId, setStationId] = useState('');
@@ -60,8 +68,11 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
         })
       : null;
   // path-limited edit (the architect, the writer): a computer that reported no working write limit cannot take it
+  // the role list carries a custom role's permissions; a built-in role's are the fallback
   const movePermissions =
-    agent?.permissions ?? (agent?.roleKey ? getBuiltinRole(agent.roleKey)?.permissions : undefined);
+    agent?.permissions ??
+    roles.data?.find((r) => r.definition.key === agent?.roleKey)?.definition.permissions ??
+    (agent?.roleKey ? getBuiltinRole(agent.roleKey)?.permissions : undefined);
   const writeLimit =
     station && agent?.roleKey && movePermissions
       ? writeLimitCheck(station.runtimes, effRuntime, {
@@ -144,11 +155,20 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
             </p>
           )}
           <Select label="Runtime" value={effRuntime} onChange={(e) => setRuntime(e.target.value)}>
-            {(runtimes.length ? runtimes : [agent.runtime]).map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
+            {(runtimes.length ? runtimes : [agent.runtime]).map((r) => {
+              const o = writeLimitOption(
+                station?.runtimes,
+                r,
+                agent.roleKey && movePermissions
+                  ? { roleKey: agent.roleKey, isDevops: agent.isDevops, permissions: movePermissions }
+                  : undefined,
+              );
+              return (
+                <option key={r} value={r} disabled={o.disabled} title={o.title}>
+                  {o.label}
+                </option>
+              );
+            })}
           </Select>
           {runtimeChanges && station && (
             <p className="text-xs text-subtle" data-testid="move-runtime-changes">

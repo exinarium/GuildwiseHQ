@@ -8,7 +8,13 @@ import { packHireMessage, useHirePackAgent, usePackTeam } from '../../api/querie
 import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { getLastProjectKey } from '../../lib/lastProject.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
+import {
+  agentWarning,
+  isRuntimeUnsandboxed,
+  sandboxReasonOf,
+  writeLimitCheck,
+  writeLimitOption,
+} from '../../lib/sandbox.ts';
 import { unionExtras } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Callout, ListSkeleton, Select, TextInput } from '../ui.tsx';
@@ -265,11 +271,20 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
             </Select>
             <Select label="Runtime" value={runtime} onChange={(e) => setRuntime(e.target.value)}>
               <option value="">Default ({seatRole?.defaultModel.runtime ?? 'claude-code'})</option>
-              {runtimeOptions.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
+              {runtimeOptions.map((r) => {
+                const o = writeLimitOption(
+                  station?.runtimes,
+                  r,
+                  seatRole?.permissions
+                    ? { roleKey: seatRole.key, permissions: seatRole.permissions }
+                    : undefined,
+                );
+                return (
+                  <option key={r} value={r} disabled={o.disabled} title={o.title}>
+                    {o.label}
+                  </option>
+                );
+              })}
             </Select>
             <div>
               <TextInput

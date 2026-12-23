@@ -425,15 +425,19 @@ describe('write limit (path-limited edit) in the hire dialogs', () => {
     const user = userEvent.setup();
     wrap(<HireDialog open onOpenChange={() => undefined} prefill={{ roleKey, projectId: PROJ }} />);
     const select = await screen.findByRole('combobox', { name: 'Runtime' });
-    await waitFor(() => expect(within(select).getByRole('option', { name: rt })).toBeInTheDocument());
-    await user.selectOptions(select, rt);
+    // a runtime with no working write limit is a disabled option: it cannot be picked, only already selected
+    await waitFor(() =>
+      expect(within(select).getByRole('option', { name: new RegExp(`^${rt}`) })).toBeInTheDocument(),
+    );
+    const option = within(select).getByRole('option', { name: new RegExp(`^${rt}`) });
+    if (!(option as HTMLOptionElement).disabled) await user.selectOptions(select, rt);
     return user;
   };
 
   for (const roleKey of ['architect', 'writer'])
     it(`${roleKey} on a runtime with no working write limit: reason shown, hire blocked`, async () => {
-      stations = [withWriteLimit({ codex: 'not_working' })];
-      const user = await openHire(roleKey, 'codex');
+      stations = [withWriteLimit({ 'claude-code': 'not_working' })];
+      const user = await openHire(roleKey, 'claude-code');
       expect(await screen.findByTestId('hire-write-limit-problem')).toHaveTextContent(
         'path-limited edit cannot be enforced here',
       );
@@ -441,6 +445,10 @@ describe('write limit (path-limited edit) in the hire dialogs', () => {
       expect(hireButton).toBeDisabled();
       await user.click(hireButton);
       expect(posts('/api/agents')).toHaveLength(0);
+      // the runtime option itself is disabled, with the reason as its tooltip
+      const option = screen.getByRole('option', { name: /claude-code \(no write limit here\)/ });
+      expect(option).toBeDisabled();
+      expect(option).toHaveAttribute('title', expect.stringContaining('cannot be enforced here'));
     });
 
   it('the same computer takes a builder, and the architect on a runtime that proved it', async () => {

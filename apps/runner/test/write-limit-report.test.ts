@@ -101,3 +101,28 @@ describe('the report and the shift start use the same check', () => {
     expect(writeLimitFact(await claude(true).pathLimitedEnforcement())).toEqual({ writeLimit: 'proven' });
   });
 });
+
+describe('WriteLimitReport fresh refresh while one is running', () => {
+  it('a fresh refresh asked during a running one probes again and ends with the newer answer', async () => {
+    const r = new WriteLimitReport();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((res) => {
+      release = res;
+    });
+    let calls = 0;
+    const a = adapter('claude-code', async () => {
+      calls += 1;
+      if (calls === 1) {
+        await gate;
+        return { kind: 'refused', reason: 'stale probe' };
+      }
+      return { kind: 'seatbelt' };
+    });
+    const first = r.refresh([a], { fresh: false });
+    const second = r.refresh([a], { fresh: true });
+    release();
+    await Promise.all([first, second]);
+    expect(calls).toBe(2);
+    expect(r.get('claude-code')).toEqual({ writeLimit: 'proven' });
+  });
+});

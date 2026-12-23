@@ -18,7 +18,13 @@ import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { getLastProjectKey } from '../../lib/lastProject.ts';
 import { useBusinessView } from '../../lib/orgMode.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
+import {
+  agentWarning,
+  isRuntimeUnsandboxed,
+  sandboxReasonOf,
+  writeLimitCheck,
+  writeLimitOption,
+} from '../../lib/sandbox.ts';
 import { unionExtras } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Callout, Dialog, ErrorBox, Segmented, Select, TextInput } from '../ui.tsx';
@@ -337,11 +343,18 @@ export function HireDialog({
                   onChange={(e) => setRuntime(e.target.value)}
                   error={errors.runtime}
                 >
-                  {runtimeOptions.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
+                  {runtimeOptions.map((r) => {
+                    const o = writeLimitOption(
+                      station?.runtimes,
+                      r,
+                      role?.permissions ? { roleKey: role.key, permissions: role.permissions } : undefined,
+                    );
+                    return (
+                      <option key={r} value={r} disabled={o.disabled} title={o.title}>
+                        {o.label}
+                      </option>
+                    );
+                  })}
                 </Select>
                 <div>
                   <TextInput
