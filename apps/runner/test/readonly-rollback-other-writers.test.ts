@@ -165,7 +165,13 @@ describe('read-only rollback and other writers (GWP-444)', () => {
     const third = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'third', `${t.mainSha}^{tree}`]);
     const packed = join(t.pin.commonDir, 'packed-refs');
     // the packed value changes behind git's back (a loose ref shadows nothing here)
-    writeFileSync(packed, readFileSync(packed, 'utf8').replace(`${t.mainSha} refs/heads/packed-only`, `${third} refs/heads/packed-only`));
+    writeFileSync(
+      packed,
+      readFileSync(packed, 'utf8').replace(
+        `${t.mainSha} refs/heads/packed-only`,
+        `${third} refs/heads/packed-only`,
+      ),
+    );
     // another writer moves it again before the restore writes it (loose value wins)
     const fourth = sh(t.repo.clone, 'git', ['commit-tree', '-m', 'fourth', `${t.mainSha}^{tree}`]);
     let calls = 0;

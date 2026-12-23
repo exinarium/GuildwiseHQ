@@ -2571,37 +2571,40 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
       // GWP-538: other cards' branches are fenced only inside the shield (Linux) or by Seatbelt (macOS)
       const otherBranchesFenced = !!shielded.wrapped || (this.host.platform ?? process.platform) === 'darwin';
-      return Object.assign(spawnSession({
-        bin: shielded.bin,
-        args: shielded.args,
-        ...(shielded.wrapped ? { agentWrapped: true } : {}),
-        cwd: input.cwd,
-        env: cmd.env,
-        inheritEnv: false,
-        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
-        parseLine: (l) => parser.parseLine(l),
-        usage: () =>
-          bk
-            ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
-            : parser.usage(),
-        contextTokens: () => parser.contextTokens(),
-        nativeSubagentUsage: () =>
-          input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
-        logFile: input.logFile,
-        exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
-        ...hooks,
-        onExit: async (r) => {
-          try {
-            await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
-          } finally {
-            dropPlaceholders();
-            releaseRepo();
-            bk?.cleanup();
-            if (guard) rmSync(guard.file, { force: true });
-            end();
-          }
-        },
-      }), { otherBranchesFenced });
+      return Object.assign(
+        spawnSession({
+          bin: shielded.bin,
+          args: shielded.args,
+          ...(shielded.wrapped ? { agentWrapped: true } : {}),
+          cwd: input.cwd,
+          env: cmd.env,
+          inheritEnv: false,
+          ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+          parseLine: (l) => parser.parseLine(l),
+          usage: () =>
+            bk
+              ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
+              : parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          nativeSubagentUsage: () =>
+            input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
+          logFile: input.logFile,
+          exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+          ...hooks,
+          onExit: async (r) => {
+            try {
+              await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
+            } finally {
+              dropPlaceholders();
+              releaseRepo();
+              bk?.cleanup();
+              if (guard) rmSync(guard.file, { force: true });
+              end();
+            }
+          },
+        }),
+        { otherBranchesFenced },
+      );
     } catch (err) {
       end();
       throw err;

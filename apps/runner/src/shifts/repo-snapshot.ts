@@ -574,9 +574,11 @@ export async function compareRepo(
     const branch = name.slice('refs/heads/'.length);
     if (protectedSet.has(branch)) return { by: 'shift' };
     if (checkedOut.has(branch)) return { by: 'other', why: 'checked out in another worktree of the clone' };
-    if (journal.some((e) => e.ref === name)) return { by: 'other', why: 'the runner changed it during this shift' };
+    if (journal.some((e) => e.ref === name))
+      return { by: 'other', why: 'the runner changed it during this shift' };
     if (opts.otherCardBranch?.(branch)) return { by: 'other', why: "another card's branch" };
-    if (opts.otherWriterLive?.()) return { by: 'other', why: 'changed while another session ran on this clone' };
+    if (opts.otherWriterLive?.())
+      return { by: 'other', why: 'changed while another session ran on this clone' };
     return { by: 'shift' };
   };
 
@@ -910,7 +912,11 @@ export async function retryPending(pin: PinnedRepo, items: readonly PendingItem[
   }
 }
 
-async function restoreOnce(snap: RepoSnapshot, cardBranch: string, opts: CompareOpts): Promise<RestoreResult> {
+async function restoreOnce(
+  snap: RepoSnapshot,
+  cardBranch: string,
+  opts: CompareOpts,
+): Promise<RestoreResult> {
   const pin = snap.pin;
   // 0. the pointer, always first (gap 4): never through the worktree's own .git
   const problem = pointerProblem(pin);
@@ -930,7 +936,13 @@ async function restoreOnce(snap: RepoSnapshot, cardBranch: string, opts: Compare
     }
     const still = pointerProblem(pin);
     if (still) throw new RestoreError(`the worktree pointer could not be put back: ${still}`);
-    undone.push({ rule: 'readonly_git_pointer_changed', detail: problem, kind: 'file', name: dotGit, by: 'shift' });
+    undone.push({
+      rule: 'readonly_git_pointer_changed',
+      detail: problem,
+      kind: 'file',
+      name: dotGit,
+      by: 'shift',
+    });
   }
   const hookDirs = snap.hookDirs;
   let now = await readRepoState(pin, cardBranch, hookDirs);

@@ -82,7 +82,9 @@ describe('other cards branches without the shield (GWP-538 R2)', () => {
     sh(t.repo.clone, 'git', ['branch', 'guildwise/gwp-4-d', 'main']);
     const changes = await otherBranchChanges(
       t.input({
-        refJournal: () => [{ ref: 'refs/heads/guildwise/gwp-2-b', old: t.mainSha, new: other, at: Date.now() }],
+        refJournal: () => [
+          { ref: 'refs/heads/guildwise/gwp-2-b', old: t.mainSha, new: other, at: Date.now() },
+        ],
         committingBranches: () => new Set(['guildwise/gwp-3-c']),
         syncOnly: async (tip) => tip === t.mainSha,
       }),

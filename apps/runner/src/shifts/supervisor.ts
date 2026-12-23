@@ -5277,7 +5277,8 @@ export class ShiftSupervisor {
         rule: 'commits_on_other_branch',
         detail: `Branches other than ${wt.branchName} changed with this shift's commits and were put back: ${own.map(describeOtherBranch).join(', ')}`,
       };
-      if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+      if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
+        s.guardViolations.push(v);
     }
     const list = restored.map(describeOtherBranch).join('; ');
     const keep = restored

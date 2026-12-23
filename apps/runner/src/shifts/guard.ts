@@ -1486,7 +1486,10 @@ export async function readOnlyRepoViolations(
  */
 export function repoCompareOpts(input: RepoCompareInput): CompareOpts {
   const pin = input.repoAtStart?.pin;
-  const protectedBranches = [...(input.protectedBranches ?? []), ...(input.baseBranch ? [input.baseBranch] : [])];
+  const protectedBranches = [
+    ...(input.protectedBranches ?? []),
+    ...(input.baseBranch ? [input.baseBranch] : []),
+  ];
   return {
     journal: input.refJournal?.() ?? [],
     protectedBranches,

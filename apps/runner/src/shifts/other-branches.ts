@@ -54,7 +54,10 @@ export type OtherBranchInput = Pick<
 export async function otherBranchChanges(input: OtherBranchInput): Promise<OtherBranchChange[]> {
   const now = await snapshotBranches(input.worktree);
   const start = input.branchesAtStart;
-  const protectedSet = new Set([...(input.protectedBranches ?? []), ...(input.baseBranch ? [input.baseBranch] : [])]);
+  const protectedSet = new Set([
+    ...(input.protectedBranches ?? []),
+    ...(input.baseBranch ? [input.baseBranch] : []),
+  ]);
   const siblings = await siblingWorktreeBranches(input.worktree);
   const candidates = [...new Set([...Object.keys(start), ...Object.keys(now)])]
     .filter((b) => start[b] !== now[b])
@@ -72,8 +75,9 @@ export async function otherBranchChanges(input: OtherBranchInput): Promise<Other
   const syncOnly =
     input.syncOnly ??
     ((tip: string, before: string | undefined) =>
-      withTrustedHistory(input.worktree, (h) => isSyncOnly(h, tip, before, input.originTips ?? []))
-        .catch(() => false));
+      withTrustedHistory(input.worktree, (h) => isSyncOnly(h, tip, before, input.originTips ?? [])).catch(
+        () => false,
+      ));
   let shas: Set<string> | null | undefined;
   const out: OtherBranchChange[] = [];
   for (const b of candidates) {
