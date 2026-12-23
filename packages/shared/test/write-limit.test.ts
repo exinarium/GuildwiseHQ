@@ -10,7 +10,7 @@ import {
 const role = (key: string) => {
   const r = BUILTIN_ROLES.find((x) => x.key === key);
   if (!r) throw new Error(key);
-  return { roleKey: r.key, isDevops: r.isDevops, permissions: r.permissions };
+  return { roleKey: r.key, permissions: r.permissions };
 };
 
 describe('write-limit placement rule', () => {
