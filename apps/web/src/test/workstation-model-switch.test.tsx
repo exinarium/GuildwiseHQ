@@ -65,11 +65,12 @@ describe('WorkstationModelSwitch', () => {
     expect(calls[0]?.body).toEqual({ override: null });
   });
 
-  it('off: says the CEO runs restricted and DevOps works only on a gateway', () => {
+  it('off: says the CEO runs restricted and DevOps works on a gateway or on Bedrock', () => {
     wrap(<WorkstationModelSwitch w={ws()} backends={backends} canEdit />);
     const text = document.body.textContent ?? '';
     expect(text).toContain('The CEO runs restricted on it');
-    expect(text).toContain('DevOps works only on a gateway (not on Bedrock or Vertex AI)');
+    expect(text).toContain('DevOps works on a gateway or on Bedrock (not on Vertex AI)');
+    expect(text).not.toContain('not on Bedrock');
   });
 
   it('asks for a backend first when none is set up', () => {

@@ -17,6 +17,7 @@ import {
 const AGENTS = {
   subscription: { runtime: 'claude-code', model: 'claude-opus-5-5' },
   gateway: { runtime: 'claude-code', model: 'gateway:llama3.3:70b' },
+  bedrock: { runtime: 'claude-code', model: 'bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0' },
   opencode: { runtime: 'opencode', model: 'openai/model-a' },
 } as const;
 
@@ -61,6 +62,20 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(verdict('gateway', 'held', 'release_prep')).toMatch(/release prep on a backend model/);
   });
 
+  it('Bedrock (GWP-521) gets the verdicts of a gateway: inner and outer box, a command above the ceiling held; scan and prep refused', () => {
+    for (const r of Object.keys(ROUTES)) expect(verdict('bedrock', r)).toBe(verdict('gateway', r));
+    expect(verdict('bedrock', 'held', 'release_prep')).toBe(verdict('gateway', 'held', 'release_prep'));
+    // the same as on the subscription for the box and for a command held above the ceiling
+    for (const r of ['box', 'held', 'outside']) {
+      expect(verdict('bedrock', r)).toBeNull();
+      expect(verdict('bedrock', r)).toBe(verdict('subscription', r));
+    }
+    for (const r of ['scan', 'prep'])
+      expect(verdict('bedrock', r)).toMatch(
+        /^DevOps needs its approval ceiling, worktree protection, grant folders/,
+      );
+  });
+
   it('opencode runs the inner and the outer box (the guard shell); release prep and scans stay refused', () => {
     expect(verdict('opencode', 'box')).toBeNull();
     // the tidy-up routine runs no AI session: it runs on any runtime
@@ -89,12 +104,12 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     // Claude Code needs no guard shell (its hook): the reason is never read there
     expect(devopsOuterProblem({ agent: AGENTS.subscription }, why)).toBeNull();
     expect(devopsOuterProblem({ agent: AGENTS.gateway }, why)).toBeNull();
+    expect(devopsOuterProblem({ agent: AGENTS.bedrock }, why)).toBeNull();
     expect(devopsOuterProblem({ agent: { runtime: 'gemini', model: 'g' } }, null)).toMatch(/grant folders/);
   });
 
-  it('Bedrock, Vertex, Gemini and Codex stay refused for every kind of work, naming the guarantees', () => {
+  it('Vertex, Gemini and Codex stay refused for every kind of work, naming the guarantees', () => {
     for (const a of [
-      { runtime: 'claude-code', model: 'bedrock:anthropic.claude-x' },
       { runtime: 'claude-code', model: 'vertex:claude-x' },
       { runtime: 'gemini', model: 'gemini-2.5-pro' },
       { runtime: 'codex', model: 'gpt-5' },

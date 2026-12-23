@@ -13,13 +13,16 @@ afterEach(cleanupTmp);
 describe('backendRoleProblem with the workstation switch', () => {
   const ceo = { roleKey: 'ceo', model: 'gateway:qwen3-coder' };
   const devops = { roleKey: 'devops', isDevops: true, model: 'gateway:qwen3-coder' };
-  // the box carries no Bedrock credential: the one built-in role the shared rule still refuses on a backend
+  // the box reaches Bedrock through the runner's signed route
   const devopsBedrock = { roleKey: 'devops', isDevops: true, model: 'bedrock:qwen3-coder' };
+  // the box carries no Vertex credential: the one built-in role the shared rule still refuses on a backend
+  const devopsVertex = { roleKey: 'devops', isDevops: true, model: 'vertex:qwen3-coder' };
 
   it('without the switch, the shared role rule decides: the CEO runs on a backend, DevOps only where its box carries the backend', () => {
     expect(backendRoleProblem(ceo)).toBeNull();
     expect(backendRoleProblem(devops)).toBeNull();
-    expect(backendRoleProblem(devopsBedrock)).toMatch(/cannot carry a bedrock credential/);
+    expect(backendRoleProblem(devopsBedrock)).toBeNull();
+    expect(backendRoleProblem(devopsVertex)).toMatch(/cannot carry a vertex credential/);
   });
 
   it('lets them run when the switch chose exactly that backend and model', () => {
@@ -28,19 +31,19 @@ describe('backendRoleProblem with the workstation switch', () => {
     expect(backendRoleProblem({ ...devops, workstationOverride: o })).toBeNull();
     expect(
       backendRoleProblem({
-        ...devopsBedrock,
-        workstationOverride: { backend: 'bedrock', model: 'qwen3-coder' },
+        ...devopsVertex,
+        workstationOverride: { backend: 'vertex', model: 'qwen3-coder' },
       }),
     ).toBeNull();
   });
 
   it('refuses when the switch names another backend or model than the one started', () => {
     expect(
-      backendRoleProblem({ ...devopsBedrock, workstationOverride: { backend: 'bedrock', model: 'other' } }),
+      backendRoleProblem({ ...devopsVertex, workstationOverride: { backend: 'vertex', model: 'other' } }),
     ).not.toBeNull();
     expect(
       backendRoleProblem({
-        ...devopsBedrock,
+        ...devopsVertex,
         workstationOverride: { backend: 'gateway', model: 'qwen3-coder' },
       }),
     ).not.toBeNull();

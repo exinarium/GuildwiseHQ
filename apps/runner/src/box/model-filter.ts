@@ -109,6 +109,29 @@ export const LISTS: FilterLists = {
   headerPrefixes: ['x-stainless-'],
 };
 
+/** The Bedrock body format's version (`anthropic_version`), the only one the Bedrock route forwards. */
+export const BEDROCK_ANTHROPIC_VERSION = 'bedrock-2023-05-31';
+
+/**
+ * GWP-521: how a Bedrock body differs from the Anthropic one (Claude Code's Bedrock client moves `model` and `stream` into the
+ * path, adds `anthropic_version` and copies the `anthropic-beta` header into `anthropic_beta`). The betas then live in the
+ * body, so neither `anthropic-*` header is forwarded. Everything else is `LISTS`.
+ */
+export const BEDROCK_DIFF = {
+  dropKeys: ['model', 'stream'] as readonly string[],
+  addKeys: ['anthropic_version', 'anthropic_beta'] as readonly string[],
+  dropHeaders: ['anthropic-version', 'anthropic-beta'] as readonly string[],
+} as const;
+
+/** The lists of the Bedrock dialect: `LISTS` (or a test list) with `BEDROCK_DIFF` applied. */
+export function bedrockLists(L: FilterLists = LISTS): FilterLists {
+  return {
+    ...L,
+    topKeys: [...L.topKeys.filter((k) => !BEDROCK_DIFF.dropKeys.includes(k)), ...BEDROCK_DIFF.addKeys],
+    headers: L.headers.filter((h) => !BEDROCK_DIFF.dropHeaders.includes(h)),
+  };
+}
+
 // ------------------------------------------------------------------------------------------------ the capture (test hook)
 
 /** What one request used, and why it was refused or what was stripped. Reported only through a constructor test hook. */
@@ -158,8 +181,11 @@ export function anthropicRequestFilter(o: {
   capture?: ModelCapture;
   /** Test only: a different list, still checked against `NEVER` first. */
   testLists?: FilterLists;
+  /** GWP-521: the body format; `'bedrock'` is Claude Code's Bedrock client's (`BEDROCK_DIFF`). Default `'anthropic'`. */
+  dialect?: 'anthropic' | 'bedrock';
 }): (value: JsonValue, headers: IncomingHttpHeaders, path?: string) => FilterResult {
-  const L = o.testLists ?? LISTS;
+  const bedrock = o.dialect === 'bedrock';
+  const L = bedrock ? bedrockLists(o.testLists ?? LISTS) : (o.testLists ?? LISTS);
   const web = o.serverTools === 'web_search';
   return (value, headers, path = '') => {
     const ev: ModelCaptureEvent = {
@@ -175,10 +201,11 @@ export function anthropicRequestFilter(o: {
       if (!list.includes(v) && list.length < 500) list.push(v);
     };
     try {
-      const out = filterHeaders(headers, L, web, ev, note);
+      const out = filterHeaders(headers, L, web, ev, note, bedrock);
       checkBody(value, L, web, ev, note);
+      const body = bedrock ? bedrockBody(value as Obj, L, web, ev, note) : value;
       o.capture?.(ev);
-      return { body: value, headers: out };
+      return { body, headers: out };
     } catch (err) {
       const why = err instanceof Refuse ? err.message : 'the request could not be checked';
       ev.refused = why;
@@ -198,13 +225,14 @@ function filterHeaders(
   web: boolean,
   ev: ModelCaptureEvent,
   note: (l: string[], v: string) => void,
+  bedrock = false,
 ): Record<string, string> {
   const out: Record<string, string> = { 'content-type': 'application/json' };
   const allowedBetas = new Set([...L.betas, ...(web ? L.webSearchBetas : [])]);
   for (const [name, raw] of Object.entries(h)) {
     const k = name.toLowerCase();
     if (k === 'content-type' || k === 'content-length' || k === 'host' || k === 'accept-encoding') continue;
-    if (k === 'anthropic-beta') {
+    if (k === 'anthropic-beta' && !bedrock) {
       const kept: string[] = [];
       for (const part of headerValues(raw).flatMap((v) => v.split(','))) {
         const b = part.trim();
@@ -268,6 +296,13 @@ function checkBody(
         break;
       case 'stream':
         if (typeof x !== 'boolean') refuse('"stream" must be a boolean');
+        break;
+      case 'anthropic_version':
+        if (x !== BEDROCK_ANTHROPIC_VERSION)
+          refuse(`"anthropic_version" must be ${BEDROCK_ANTHROPIC_VERSION}`);
+        break;
+      case 'anthropic_beta':
+        if (!Array.isArray(x) || !x.every(isStr)) refuse('"anthropic_beta" must be strings');
         break;
       case 'stop_sequences':
         if (!Array.isArray(x) || !x.every(isStr)) refuse('"stop_sequences" must be strings');
@@ -342,6 +377,36 @@ function checkBody(
         break;
     }
   }
+}
+
+/**
+ * GWP-521: the Bedrock body to forward: `anthropic_version` required, `anthropic_beta` filtered by the header's beta rule
+ * (never: refused; listed: kept; anything else: stripped), dropped when nothing is left. A new object; `v` is not changed.
+ */
+function bedrockBody(
+  v: Obj,
+  L: FilterLists,
+  web: boolean,
+  ev: ModelCaptureEvent,
+  note: (l: string[], v: string) => void,
+): JsonValue {
+  if (v.anthropic_version === undefined) refuse('"anthropic_version" is missing');
+  const out: Obj = { ...v };
+  delete out.anthropic_beta;
+  if (v.anthropic_beta === undefined) return out;
+  const allowed = new Set([...L.betas, ...(web ? L.webSearchBetas : [])]);
+  const kept: string[] = [];
+  for (const raw of v.anthropic_beta as string[]) {
+    const b = raw.trim();
+    if (!b) continue;
+    if (NEVER.beta.test(b)) refuse(`beta "${b.slice(0, 60)}" is never allowed from a box`);
+    if (allowed.has(b)) {
+      if (!kept.includes(b)) kept.push(b);
+      note(ev.betas.confirmed, b);
+    } else note(ev.betas.stripped, b.slice(0, 80));
+  }
+  if (kept.length) out.anthropic_beta = kept;
+  return out;
 }
 
 function exact(x: JsonValue | undefined, what: string, required: string[], optional: string[]): void {
@@ -502,5 +567,6 @@ export function listsAgainstNever(L: FilterLists = LISTS): string[] {
   for (const s of L.sourceTypes) if (NEVER.sources.includes(s)) hits.push(`source ${s}`);
   for (const b of [...L.betas, ...L.webSearchBetas]) if (NEVER.beta.test(b)) hits.push(`beta ${b}`);
   for (const e of Object.keys(L.contextEdits)) if (NEVER.beta.test(e)) hits.push(`edit ${e}`);
+  for (const k of BEDROCK_DIFF.addKeys) if (NEVER.keys.includes(k)) hits.push(`bedrock key ${k}`);
   return hits;
 }
