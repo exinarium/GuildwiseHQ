@@ -206,16 +206,17 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(RUNTIME_GUARANTEES.codex?.devopsGuardShell).toBeFalsy();
   });
 
-  it('Claude Code: a Claude model does all; a gateway the inner and outer box; Bedrock and Vertex nothing', () => {
+  it('Claude Code: a Claude model does all; a gateway and Bedrock the inner and outer box; Vertex nothing', () => {
     for (const work of WORKS) expect(devopsWorkProblem('claude-code', 'sonnet', work)).toBeNull();
-    expect(devopsWorkProblem('claude-code', 'gateway:qwen3', 'box')).toBeNull();
-    expect(devopsWorkProblem('claude-code', 'gateway:qwen3', 'outer')).toBeNull();
-    expect(devopsWorkProblem('claude-code', 'gateway:qwen3', 'scan')).toMatch(/grant folders/);
-    expect(devopsWorkProblem('claude-code', 'gateway:qwen3', 'prep')).toMatch(/grant folders/);
-    for (const m of ['bedrock:x', 'vertex:x'])
-      for (const work of WORKS)
-        expect(devopsWorkProblem('claude-code', m, work)).toMatch(
-          /approval ceiling, worktree protection, grant folders/,
-        );
+    for (const m of ['gateway:qwen3', 'bedrock:x']) {
+      expect(devopsWorkProblem('claude-code', m, 'box')).toBeNull();
+      expect(devopsWorkProblem('claude-code', m, 'outer')).toBeNull();
+      expect(devopsWorkProblem('claude-code', m, 'scan')).toMatch(/grant folders/);
+      expect(devopsWorkProblem('claude-code', m, 'prep')).toMatch(/grant folders/);
+    }
+    for (const work of WORKS)
+      expect(devopsWorkProblem('claude-code', 'vertex:x', work)).toMatch(
+        /approval ceiling, worktree protection, grant folders/,
+      );
   });
 });
