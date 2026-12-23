@@ -49,14 +49,14 @@ test.beforeAll(async () => {
     data: { email: ADMIN.email, password: ADMIN.password },
   });
   expect(login.ok(), await login.text()).toBeTruthy();
-  const p1 = await admin.post('/api/projects', { data: { key: 'PAW', name: 'Public API write' } });
+  const p1 = await admin.post('/api/projects', { data: { key: 'PCW', name: 'Public API write' } });
   expect(p1.status(), await p1.text()).toBe(201);
   projectId = (await p1.json()).project.id;
-  const p2 = await admin.post('/api/projects', { data: { key: 'PAX', name: 'Public API write other' } });
+  const p2 = await admin.post('/api/projects', { data: { key: 'PCX', name: 'Public API write other' } });
   expect(p2.status(), await p2.text()).toBe(201);
   otherProjectId = (await p2.json()).project.id;
-  repoId = await addRepo(projectId, 'paw-repo');
-  otherRepoId = await addRepo(otherProjectId, 'pax-repo');
+  repoId = await addRepo(projectId, 'pcw-repo');
+  otherRepoId = await addRepo(otherProjectId, 'pcx-repo');
   const k = await makeKey('e2e-writer', ['projects:read', 'board:read', 'cards:write', 'cards:comment']);
   api = k.ctx;
   keyId = k.id;
