@@ -59,8 +59,12 @@ export interface EgressRoute {
    * `authorization: Bearer`); it is never sent upstream. The route dies with the proxy at the session's end (revoked).
    */
   bearer?: string;
-  /** quiet-approvals S10: headers computed per request (a login token the runner keeps fresh outside every box). */
-  dynamicHeaders?: () => Record<string, string> | null;
+  /**
+   * quiet-approvals S10: headers computed per request (a login token the runner keeps fresh outside every box). GWP-522: may
+   * be async (a token minted on demand); a `RouteCredentialError` becomes a 502 with its message, any other throw a 502 with a
+   * fixed text. Null: no credential here (503).
+   */
+  dynamicHeaders?: () => Record<string, string> | null | Promise<Record<string, string> | null>;
   /**
    * runner-bare-bin (B1, B4, S9): the route rebuilds every request from a checked value. The body is buffered, parsed with
    * `strictParse` and given to the filter with the client's headers; the filter returns the value to forward and the upstream
@@ -308,6 +312,28 @@ function observeResponse(
 const inFlight = new WeakMap<EgressRoute, number>();
 const routeBytes = new WeakMap<EgressRoute, number>();
 
+/** GWP-522: a model credential the route could not get; its message is safe to show (it never holds a secret). */
+export class RouteCredentialError extends Error {}
+
+/**
+ * GWP-522: a route's per-request credential headers, awaited. Null is 503 (no credential here); a `RouteCredentialError` is a
+ * 502 that names its reason; any other failure a 502 with a fixed text (its message is never shown).
+ */
+async function routeCredentialHeaders(
+  route: EgressRoute,
+): Promise<{ headers: Record<string, string> } | { fail: number; text: string }> {
+  let extra: Record<string, string> | null;
+  try {
+    extra = (await route.dynamicHeaders?.()) ?? null;
+  } catch (err) {
+    const why = err instanceof RouteCredentialError ? err.message : 'the model credential could not be read';
+    process.stderr.write(`model route credential: ${why.slice(0, 200)}\n`);
+    return { fail: 502, text: `the runner's model route could not get the model credential: ${why}` };
+  }
+  if (!extra) return { fail: 503, text: 'no credential for the model on this computer' };
+  return { headers: extra };
+}
+
 /**
  * runner-bare-bin (B4, S8, S9): admission, buffering, the strict parse and the filter of one request on a filtered route. Every
  * failure is a status: 503 (busy), 415 (encoding or type), 400 (query, JSON), 413 (too big, the connection closed), 403 (the
@@ -411,9 +437,9 @@ async function filterRequest(
   const out: Record<string, string> = { ...r.headers };
   for (const [k, v] of Object.entries(route.headers)) out[k.toLowerCase()] = v;
   if (route.dynamicHeaders) {
-    const extra = route.dynamicHeaders();
-    if (!extra) return { fail: 503, text: 'no credential for the model on this computer' };
-    for (const [k, v] of Object.entries(extra)) out[k.toLowerCase()] = v;
+    const extra = await routeCredentialHeaders(route);
+    if ('fail' in extra) return extra;
+    for (const [k, v] of Object.entries(extra.headers)) out[k.toLowerCase()] = v;
   }
   for (const [k0, v] of Object.entries(route.requiredHeaders ?? {})) {
     const k = k0.toLowerCase();
@@ -540,9 +566,9 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         delete headers[k];
       for (const [k, v] of Object.entries(route.headers)) headers[k.toLowerCase()] = v;
       if (route.dynamicHeaders) {
-        const extra = route.dynamicHeaders();
-        if (!extra) return fail(503, 'no credential for the model on this computer');
-        for (const [k, v] of Object.entries(extra)) headers[k.toLowerCase()] = v;
+        const extra = await routeCredentialHeaders(route);
+        if ('fail' in extra) return fail(extra.fail, extra.text);
+        for (const [k, v] of Object.entries(extra.headers)) headers[k.toLowerCase()] = v;
       }
       if (route.requestFilter) {
         const r = await filterRequest(route, req, res, target);
