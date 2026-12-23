@@ -249,6 +249,7 @@ Order: **WP1 -> (WP2 || WP3 || WP5) -> WP4 -> WP6 -> WP7**.
   and the structured fields (a text for a list field such as `acceptanceCriteria` becomes items: a JSON array, or one per
   line). A card that lacks a field planning needs, or names an unknown repository, starts as a draft; every draft from a
   webhook call goes to the BA's specify step (it completes what is missing, or reviews a complete draft and confirms it).
+  When the name matches none, the answer to the caller says only that; the run history lists the project's repositories.
 - **Q6 Approval**: custom org workflows and roles approved by Owners and Admins (like variants), with role permission
   widening still Owner-only? *Recommend:* yes.
 - **Q7 Untrusted triggers**: cards from e-mail/webhooks start as drafts for the BA by default, "queue directly" only

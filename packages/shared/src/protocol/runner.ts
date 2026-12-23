@@ -2882,6 +2882,8 @@ export const ShiftReportResultSchema = msg('shift.report.result', {
   reportId: z.uuid(),
   accepted: z.boolean(),
   error: z.string().optional(),
+  /** A stable reason code of a refusal (for example `verdict_head_missing`). */
+  code: z.string().optional(),
   /** Shown to the agent on acceptance (e.g. what happened to its question). */
   message: z.string().optional(),
   /** Ledger entries that matched a question (duplicate check). */

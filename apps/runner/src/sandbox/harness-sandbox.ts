@@ -58,6 +58,11 @@ export interface HarnessSandboxInput {
    * `bash` instead, and the real shell is reachable only at `REAL_SHELL_IN_BOX` (the shim runs it in the nested sandbox).
    */
   shellOverride?: { shim: string; real: string };
+  /**
+   * DevOps outer box only: the guard shell (`box/guard-shell.ts`) bound read-only over the box's bash, so every command the CLI
+   * starts is checked by the DevOps guard first; the real bash is reachable only at `GUARD_REAL_SHELL_IN_BOX`.
+   */
+  guardShell?: { shim: string; real: string };
   nugetFallbackDir?: string;
   dotnetShmDir?: string;
   /** pnpm 12's fixed lock folders under /tmp that passed `usablePnpmLockDirs` (Linux); writable. */
@@ -122,7 +127,16 @@ export function systemRoBinds(): string[] {
   return [...BASE_RO_BINDS, ...SYSTEM_DIRS.filter((d) => systemDirEntry(d) === 'ro')];
 }
 
-export type Mount = { kind: 'bind' | 'ro-bind' | 'tmpfs' | 'ro-null'; src?: string; dest: string };
+/**
+ * `optional`: emitted as `--ro-bind-try` / `--bind-try`, for a path that may vanish between the listing and the spawn (the
+ * ref fence): bubblewrap then skips it instead of failing or creating a mount point on the host (GWP-480).
+ */
+export type Mount = {
+  kind: 'bind' | 'ro-bind' | 'tmpfs' | 'ro-null';
+  src?: string;
+  dest: string;
+  optional?: true;
+};
 
 /** What the mount list needs: the sandbox input, with the egress proxy socket optional (a box plan has none yet). */
 export type HarnessMountInput = Omit<
@@ -167,17 +181,27 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
     if (e === 'ro') args.push('--ro-bind', d, d);
     else if (e) args.push('--symlink', e.link, d);
   }
+  let guardShellArgs: string[] = [];
+  if (i.guardShell) {
+    if (!i.devopsBox) throw new Error('the DevOps guard shell is for a DevOps box only');
+    if (i.shellOverride || i.shimDir)
+      throw new Error('the DevOps guard shell cannot be combined with another shell shim');
+    const covered = guardShellPaths();
+    if (!covered.length) throw new Error('no bash on this host for the DevOps guard shell to cover');
+    const { shim, real } = i.guardShell;
+    // bound LAST (after every mount, fd bind and fence): a later bind of an ancestor (a CLI or toolchain folder such as
+    // `/usr/bin`) would otherwise show the host's unguarded bash again at a covered path
+    guardShellArgs = [
+      '--ro-bind',
+      real,
+      GUARD_REAL_SHELL_IN_BOX,
+      ...covered.flatMap((p) => ['--ro-bind', shim, p]),
+    ];
+  }
   if (i.shellOverride) {
     args.push('--ro-bind', i.shellOverride.real, REAL_SHELL_IN_BOX);
     // the box's bash (and sh) are the shim: whatever starts `/bin/bash` by its absolute path runs the masked shell
-    for (const p of ['/usr/bin/bash', '/bin/bash']) {
-      try {
-        if (exists(p) && !lstatSync(p).isSymbolicLink() && !lstatSync(dirname(p)).isSymbolicLink())
-          args.push('--ro-bind', i.shellOverride.shim, p);
-      } catch {
-        // not there on this distribution
-      }
-    }
+    for (const p of guardShellPaths()) args.push('--ro-bind', i.shellOverride.shim, p);
   }
   const mounts = harnessMounts(i);
   // parents before children, so a read-only parent never hides a writable child bound earlier
@@ -193,13 +217,16 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
     const key = `${m.kind}:${m.dest}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (m.kind === 'bind') args.push('--bind', m.src as string, m.dest);
-    else if (m.kind === 'ro-bind') args.push('--ro-bind', m.src as string, m.dest);
+    if (m.kind === 'bind') args.push(m.optional ? '--bind-try' : '--bind', m.src as string, m.dest);
+    else if (m.kind === 'ro-bind')
+      args.push(m.optional ? '--ro-bind-try' : '--ro-bind', m.src as string, m.dest);
     else if (m.kind === 'ro-null') args.push('--ro-bind', '/dev/null', m.dest);
     else args.push('--tmpfs', m.dest);
   }
   args.push(...fdArgs);
-  for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind', p, p);
+  // `-try`: a fence path removed since the listing is skipped, never created on the host (GWP-480)
+  for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind-try', p, p);
+  args.push(...guardShellArgs);
   // gate-fixes-5 (F1): a DevOps box's root is read-only, LAST, so a write to a folder that is not bound fails loudly
   // (EROFS) instead of landing in the box's tmpfs root and vanishing with the shift. Not recursive: every bind, /tmp, /run
   // and /dev keep their own modes.
@@ -251,7 +278,10 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
     }
   }
   // gate-fixes-2 S7: the ref fence, read-only over the writable refs (bound after them)
-  if (i.gitDirs.length) for (const p of refFence(i.cwd)) bind(p, false);
+  // gate-fixes-2 S7 / GWP-480: `-try`, so a branch deleted since the listing is skipped instead of planted as an empty file
+  if (i.gitDirs.length)
+    for (const p of refFence(i.cwd))
+      if (exists(p)) mounts.push({ kind: 'ro-bind', src: p, dest: p, optional: true });
   // The pointers and the configuration git reads (the worktree's `.git` file, `commondir`, `gitdir`, `config`, `hooks` of its
   // administrative folder) are read-only in the box whatever else is writable: git runs later outside the box and a
   // configuration the agent wrote (core.fsmonitor, a hook) would run there (security review, finding 9). A file bound read-only
@@ -264,6 +294,28 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
 
 /** Where the real shell lives inside a box whose `bash` is replaced by the shim. */
 export const REAL_SHELL_IN_BOX = '/run/aom-real-bash';
+
+/**
+ * The real bash inside a box whose bash is the DevOps guard shell. Its base name is `bash`, so the guard's classifier judges a
+ * call to it as a shell (a name like `aom-real-bash` would let `/run/aom-real-bash -c '<cmd>'` pass unjudged).
+ */
+export const GUARD_REAL_SHELL_IN_BOX = '/run/aom-guard/bash';
+
+/**
+ * The bash paths a shell shim is bound over on this host: `/usr/bin/bash` and `/bin/bash` where each is a real file in a real
+ * folder (a merged-usr link resolves into `/usr`, so it is covered by `/usr/bin/bash`).
+ */
+export function guardShellPaths(): string[] {
+  const out: string[] = [];
+  for (const p of ['/usr/bin/bash', '/bin/bash']) {
+    try {
+      if (exists(p) && !lstatSync(p).isSymbolicLink() && !lstatSync(dirname(p)).isSymbolicLink()) out.push(p);
+    } catch {
+      // not there on this distribution
+    }
+  }
+  return out;
+}
 
 const sq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -398,7 +450,7 @@ export function wrapInHarnessSandbox(
     args: [
       ...harnessBwrapArgs(i),
       '--',
-      i.shellOverride ? REAL_SHELL_IN_BOX : '/bin/sh',
+      i.guardShell ? GUARD_REAL_SHELL_IN_BOX : i.shellOverride ? REAL_SHELL_IN_BOX : '/bin/sh',
       '-c',
       script,
       'sh',

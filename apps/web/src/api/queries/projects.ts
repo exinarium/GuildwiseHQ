@@ -214,8 +214,11 @@ export function useSetFullSuite(id: string) {
 export function useSetRegressionScope(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (scope: RegressionScope) => put(`/projects/${id}/regression-scope`, { scope }),
-    onSuccess: () => {
+    mutationFn: (scope: RegressionScope) =>
+      put<ProjectDetailResponse>(`/projects/${id}/regression-scope`, { scope }),
+    onSuccess: (detail) => {
+      // the panel's stored scope is the server's value at once
+      if (detail?.project) qc.setQueryData(['project', id], detail);
       qc.invalidateQueries({ queryKey: ['project', id] });
       qc.invalidateQueries({ queryKey: ['projects'] });
     },

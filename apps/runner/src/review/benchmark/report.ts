@@ -133,26 +133,28 @@ function cardSections(result: BenchmarkResult, s: ModelSummary): string[] {
     );
   }
   out.push('', '### Misses', '');
-  const misses = mine.filter((x) => x.verdict === 'missed' || x.verdict === 'caught-wrong-reason');
+  const misses = mine.filter(
+    (x) => x.verdict === 'missed' || x.verdict === 'caught-wrong-reason' || x.verdict === 'caught-wrong-kind',
+  );
   if (misses.length === 0) out.push('None.');
   else {
     out.push(
-      '| Case | Sample | Category | Verdict | Decision | Expected finding |',
-      '|---|---|---|---|---|---|',
+      '| Case | Sample | Category | Expected kind | Verdict | Decision | Expected finding |',
+      '|---|---|---|---|---|---|---|',
     );
     for (const x of misses)
       out.push(
-        `| ${x.caseId} | ${x.sample} | ${x.category} | ${x.verdict} | ${x.decision ?? 'none'} | ${cell(result.meta.card?.expectedFindings[x.caseId] ?? '')} |`,
+        `| ${x.caseId} | ${x.sample} | ${x.category} | ${s.byCategoryDetail?.[x.category]?.expectedKind ?? 'any'} | ${x.verdict} | ${x.decision ?? 'none'} | ${cell(result.meta.card?.expectedFindings[x.caseId] ?? '')} |`,
       );
   }
   out.push('', '### False alarms', '');
   const alarms = mine.flatMap((x) => (x.falseAlarmFindings ?? []).map((f) => ({ x, f })));
   if (alarms.length === 0) out.push('None.');
   else {
-    out.push('| Case | Sample | Severity | Location | Title |', '|---|---|---|---|---|');
+    out.push('| Case | Sample | Severity | Kind | Location | Title |', '|---|---|---|---|---|---|');
     for (const { x, f } of alarms)
       out.push(
-        `| ${x.caseId} | ${x.sample} | ${f.severity} | ${f.path ? `${f.path}${f.line ? `:${f.line}` : ''}` : '(no file)'} | ${cell(f.title)} |`,
+        `| ${x.caseId} | ${x.sample} | ${f.severity} | ${f.kind ?? 'defect'} | ${f.path ? `${f.path}${f.line ? `:${f.line}` : ''}` : '(no file)'} | ${cell(f.title)} |`,
       );
   }
   return out;

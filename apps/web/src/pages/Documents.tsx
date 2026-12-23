@@ -13,6 +13,7 @@ import { type FormEvent, useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import {
   documentFileUrl,
+  documentVersionFileUrl,
   useChangeDocumentStatus,
   useDecideDocument,
   useDocument,
@@ -577,7 +578,7 @@ function DocumentTags({ d, canManage }: { d: DocumentDto; canManage: boolean }) 
 }
 
 /** The original file of an uploaded document: its facts, a download link and a preview for images. */
-function FilePanel({ d }: { d: DocumentDto }) {
+function FilePanel({ d, earlier = [] }: { d: DocumentDto; earlier?: number[] }) {
   if (!d.file) return null;
   return (
     <Panel>
@@ -602,6 +603,21 @@ function FilePanel({ d }: { d: DocumentDto }) {
             alt={d.file.name}
             className="max-h-96 max-w-full self-start rounded-control border border-line object-contain"
           />
+        )}
+        {earlier.length > 0 && (
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Earlier versions of the file">
+            {earlier.map((n) => (
+              <li key={n}>
+                <a
+                  href={documentVersionFileUrl(d.id, n, true)}
+                  className="text-brand-text hover:underline"
+                  data-testid={`document-file-version-${n}`}
+                >
+                  Download version {n}
+                </a>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </Panel>
@@ -682,7 +698,7 @@ export function DocumentView() {
       <DocumentTags d={d} canManage={canManage} />
       {d.file && (
         <div className="mt-3">
-          <FilePanel d={d} />
+          <FilePanel d={d} earlier={d.versions.map((v) => v.version).filter((n) => n < d.currentVersion)} />
         </div>
       )}
       <div className="mt-3">

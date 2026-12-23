@@ -26,6 +26,7 @@ import {
   listDocumentTags,
   readDocumentFile,
   readDocumentFileForRunner,
+  readDocumentVersionFile,
   saveDocumentVersion,
   setDocumentTags,
   uploadDocument,
@@ -156,6 +157,16 @@ export function documentRoutes(ctx: Ctx) {
         async (req, reply) => {
           const a = await requireOrg(ctx, req);
           const file = await readDocumentFile(ctx, whoOf(a), req.params.id);
+          return serveAttachment(reply, file, req.query.download !== undefined);
+        },
+      );
+
+      raw.get(
+        '/api/documents/:id/versions/:version/file',
+        { schema: { params: VersionParams, querystring: z.object({ download: z.string().optional() }) } },
+        async (req, reply) => {
+          const a = await requireOrg(ctx, req);
+          const file = await readDocumentVersionFile(ctx, whoOf(a), req.params.id, req.params.version);
           return serveAttachment(reply, file, req.query.download !== undefined);
         },
       );

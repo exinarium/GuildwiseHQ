@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { type BinLookup, lookupBin } from '../adapters/bin-lookup.ts';
+import { branchRefFence } from '../git/harden.ts';
 
 /**
  * The main-clone shield. Claude Code enforces a `denyWrite` path by binding something over it inside bubblewrap; a path that
@@ -30,11 +31,21 @@ import { type BinLookup, lookupBin } from '../adapters/bin-lookup.ts';
  *
  * The one intentional host write stays: `commonDirFence` creates a missing `info/`, `packed-refs` and `objects/info`. They are
  * valid git state, not placeholders.
+ *
+ * The shield also carries the other branches' fence (git/harden.ts `branchRefFence`), bound read-only once for the whole
+ * session with `--ro-bind-try`. `refs/` is real disk, so a plant there is NOT caught by the overlay: had the branch files
+ * stayed in Claude Code's per-command deny list, a branch deleted on the host during the session would come back as an
+ * empty read-only file at the next Bash call, and every fetch in the main clone would fail ("bad object"; GWP-480). A
+ * one-shot `--ro-bind-try` creates nothing: a path missing at start is skipped, and a bind whose target is deleted on the
+ * host later is detached by the kernel. Claude Code's nested binds are recursive, so these read-only submounts stay
+ * read-only inside every Bash call.
  */
 
 export interface ShieldInput {
   /** `gitDirsOf(cwd)`: the common dirs of the session's linked worktree. */
   gitDirs: string[];
+  /** The session's worktree: its other branches (`branchRefFence`) are bound read-only for the session. */
+  cwd?: string;
   bwrap?: string;
 }
 
@@ -63,6 +74,8 @@ export function mainCloneShieldArgs(i: ShieldInput): string[] | undefined {
     const info = join(c, 'objects', 'info');
     if (existsSync(info)) args.push('--overlay-src', info, '--tmp-overlay', info);
   }
+  // after the `refs` binds above, so these read-only binds sit on top of them; `-try`: never a mount point on the host
+  if (i.cwd) for (const p of branchRefFence(i.cwd)) args.push('--ro-bind-try', p, p);
   args.push('--die-with-parent');
   return args;
 }
@@ -204,6 +217,8 @@ export async function shieldCommand<C extends ShieldableCommand>(
   cmd: C,
   o: {
     gitDirs: string[];
+    /** The session's worktree, for the other branches' fence (`ShieldInput.cwd`). */
+    cwd?: string;
     mainCloneShield: 'auto' | 'off';
     sandboxMode: 'required' | 'best_effort' | 'off';
     platform?: NodeJS.Platform;
@@ -215,7 +230,7 @@ export async function shieldCommand<C extends ShieldableCommand>(
 ): Promise<C & { wrapped?: true }> {
   if ((o.platform ?? process.platform) !== 'linux') return cmd;
   if (o.mainCloneShield === 'off' || o.sandboxMode === 'off') return cmd;
-  const args = mainCloneShieldArgs({ gitDirs: o.gitDirs });
+  const args = mainCloneShieldArgs({ gitDirs: o.gitDirs, cwd: o.cwd });
   if (!args) return cmd;
   const roots = shieldRoots(o.gitDirs);
   const found = (o.bwrap ?? lookupShieldBwrap)();
@@ -228,7 +243,7 @@ export async function shieldCommand<C extends ShieldableCommand>(
     if (!warned.has(key)) {
       warned.add(key);
       (o.warn ?? ((m: string) => process.stderr.write(`${m}\n`)))(
-        `WARN sandbox: main-clone shield unavailable (${p.reason}); sandbox stubs can reach ${[...new Set(o.gitDirs)].join(', ')} while sessions run`,
+        `WARN sandbox: main-clone shield unavailable (${p.reason}); sandbox stubs can reach ${[...new Set(o.gitDirs)].join(', ')} while sessions run, and the other branches are not OS-fenced`,
       );
     }
     return cmd;

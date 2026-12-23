@@ -1413,7 +1413,12 @@ export function violationsOf(changes: readonly RepoChange[]): GuardViolation[] {
 }
 
 /** GWP-358: what a read-only shift changed in refs, config, hooks, info and the worktree pointer, judged by value. */
-export async function readOnlyRepoViolations(input: GuardInput): Promise<GuardViolation[]> {
+export async function readOnlyRepoViolations(
+  input: Pick<
+    GuardInput,
+    'repoAtStart' | 'branchName' | 'refJournal' | 'committingBranches' | 'originNow' | 'runnerConfigKeys'
+  >,
+): Promise<GuardViolation[]> {
   const snap = input.repoAtStart;
   if (!snap) return [];
   try {

@@ -3,8 +3,8 @@ import {
   opOf,
   type PublicCiRun,
   type PublicCiStatus,
+  type PublicDeployRun,
   type PublicEnvironment,
-  pageLimit,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -15,8 +15,8 @@ import { iso, rows } from '../../db/sql.ts';
 import { latestCiRunsByPath, listCiRuns } from '../../delivery/ci-runs.ts';
 import { environmentsStatus } from '../../delivery/environments.ts';
 import { listDeployRuns } from '../../delivery/runs.ts';
+import { keysetPage } from '../../public-api/keyset.ts';
 import { typed } from '../util.ts';
-import { pageOf, readCursor, uuidAt } from './paging.ts';
 import { toPublicDeployRun } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { projectSubject } from './resolve.ts';
@@ -69,36 +69,37 @@ export function readDeliveryRoutes(ctx: Ctx) {
         const key = await authenticateOrgKey(ctx, req, reply, opOf('ci.runs'));
         await projectSubject(ctx, key, req.params.projectId);
         const filters = { repoId: req.query.repoId ?? null };
-        const after = readCursor(req.query.cursor, filters, 1);
-        const limit = pageLimit(req.query.limit);
-        const runs = await listCiRuns(ctx.pool, req.params.projectId, req.query.repoId ?? null, limit + 1, {
-          afterId: after ? uuidAt(after, 0) : null,
-        });
-        return pageOf(
-          runs.map(
-            (r): PublicCiRun => ({
-              id: r.id,
-              repoId: r.repoId,
-              repoName: r.repoName,
-              commit: r.commit,
-              trigger: r.trigger,
-              status: r.status,
-              requestedAt: r.requestedAt,
-              finishedAt: r.finishedAt,
-              durationMs: r.durationMs,
-              // Names and statuses only: never the log tail, a failing step's command or a secret.
-              jobs: r.jobs.map((j) => ({
-                name: j.name,
-                status: j.status,
-                durationMs: j.durationMs,
-                failingStep: j.failingStep ? { name: j.failingStep.name, index: j.failingStep.index } : null,
-                secrets: j.secrets.map((s) => ({ name: s.name, supplied: s.supplied })),
-              })),
-            }),
-          ),
-          limit,
-          (r) => [r.id],
-          filters,
+        return keysetPage(
+          req.query,
+          { filters, shape: ['uuid'], positionOf: (r: PublicCiRun) => [r.id] },
+          async (after, take) =>
+            (
+              await listCiRuns(ctx.pool, req.params.projectId, req.query.repoId ?? null, take, {
+                afterId: (after?.[0] as string | undefined) ?? null,
+              })
+            ).map(
+              (r): PublicCiRun => ({
+                id: r.id,
+                repoId: r.repoId,
+                repoName: r.repoName,
+                commit: r.commit,
+                trigger: r.trigger,
+                status: r.status,
+                requestedAt: r.requestedAt,
+                finishedAt: r.finishedAt,
+                durationMs: r.durationMs,
+                // Names and statuses only: never the log tail, a failing step's command or a secret.
+                jobs: r.jobs.map((j) => ({
+                  name: j.name,
+                  status: j.status,
+                  durationMs: j.durationMs,
+                  failingStep: j.failingStep
+                    ? { name: j.failingStep.name, index: j.failingStep.index }
+                    : null,
+                  secrets: j.secrets.map((s) => ({ name: s.name, supplied: s.supplied })),
+                })),
+              }),
+            ),
         );
       },
     );
@@ -131,16 +132,20 @@ export function readDeliveryRoutes(ctx: Ctx) {
         const key = await authenticateOrgKey(ctx, req, reply, opOf('deploy.runs'));
         await projectSubject(ctx, key, req.params.projectId);
         const filters = { env: req.query.env ?? null };
-        const after = readCursor(req.query.cursor, filters, 1);
-        const limit = pageLimit(req.query.limit);
-        const runs = await listDeployRuns(ctx.pool, {
-          orgId: key.orgId,
-          projectId: req.params.projectId,
-          limit: limit + 1,
-          afterId: after ? uuidAt(after, 0) : null,
-          ...(req.query.env ? { env: req.query.env } : {}),
-        });
-        return pageOf(runs.map(toPublicDeployRun), limit, (r) => [r.id], filters);
+        return keysetPage(
+          req.query,
+          { filters, shape: ['uuid'], positionOf: (r: PublicDeployRun) => [r.id] },
+          async (after, take) =>
+            (
+              await listDeployRuns(ctx.pool, {
+                orgId: key.orgId,
+                projectId: req.params.projectId,
+                limit: take,
+                afterId: (after?.[0] as string | undefined) ?? null,
+                ...(req.query.env ? { env: req.query.env } : {}),
+              })
+            ).map(toPublicDeployRun),
+        );
       },
     );
   };

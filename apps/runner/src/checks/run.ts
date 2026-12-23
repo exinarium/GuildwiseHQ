@@ -867,7 +867,13 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   /** `budget` grows when a timeout retry is granted (GWP-454), so the retry and the jobs after it lose no time. */
   type Group = { started: number; budget: number; deadlineCut: boolean };
   const minuteMs = i.minuteMs ?? 60_000;
-  /** What the timeout retries of this handoff added to its deadline so far (ms). */
+  /**
+   * The share of the timeout retry allowance claimed so far (ms). A retry claims its share in the same tick as the
+   * allowance check, before any await, so runs that time out together never claim the same share; a retry that does
+   * not start gives its share back.
+   */
+  let reservedMs = 0;
+  /** What the timeout retries that really started added to the deadline of this handoff so far (ms). */
   let extraMs = 0;
   const runJob = async (job: Job, ix: number, group: Group): Promise<JobRow> => {
     const { budget, deadlineCut } = group;
@@ -1003,50 +1009,64 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         (job.kind !== 'unit' || (!failureSeen(output).seen && failingTestFiles(output).length === 0))
       ) {
         const retryMin = timeoutRetryMin(job.timeoutMin);
-        const grantMs = Math.min(retryMin * minuteMs, i.timeoutRetry.allowanceMs - extraMs);
+        const grantMs = Math.min(retryMin * minuteMs, i.timeoutRetry.allowanceMs - reservedMs);
         timeoutRetry = { firstLimitMin: job.timeoutMin, firstDurationMs: durationMs };
         if (grantMs < ownMs) {
-          retryNote = `; not retried: the timeout retries of this handoff already added ${plural(Math.ceil(extraMs / 60_000), 'minute')}`;
-        } else if (!(await reapGroup(cap.pid))) {
-          retryNote = "; not retried: the first run's processes did not stop";
-        } else if (!i.signal?.aborted) {
-          let l2: CheckLaunch;
+          retryNote = `; not retried: the timeout retries of this handoff already added ${plural(Math.ceil(reservedMs / 60_000), 'minute')}`;
+        } else {
+          // claimed now, with no await between the check above and this line: a parallel run cannot claim it too
+          reservedMs += grantMs;
+          let started = false;
           try {
-            l2 = await i.launch(job.argv, `${job.kind === 'unit' ? 'u' : 'c'}${ix}r-${sha8}`, {
-              unit: job.kind === 'unit',
-            });
-          } catch (err) {
-            return fail(
-              'error',
-              `${(err instanceof Error ? err.message : String(err)).slice(0, 400)} (the timeout retry could not start)`,
-              durationMs,
-            );
+            if (!(await reapGroup(cap.pid))) {
+              retryNote = "; not retried: the first run's processes did not stop";
+            } else if (!i.signal?.aborted) {
+              let l2: CheckLaunch;
+              try {
+                l2 = await i.launch(job.argv, `${job.kind === 'unit' ? 'u' : 'c'}${ix}r-${sha8}`, {
+                  unit: job.kind === 'unit',
+                });
+              } catch (err) {
+                return fail(
+                  'error',
+                  `${(err instanceof Error ? err.message : String(err)).slice(0, 400)} (the timeout retry could not start)`,
+                  durationMs,
+                );
+              }
+              started = true;
+              // the deadline grows by the retry's own limit: it is never cut by the budget and later jobs lose no time
+              extraMs += grantMs;
+              group.budget += grantMs;
+              const retryLimitMin = Math.max(
+                job.timeoutMin,
+                Math.min(retryMin, Math.floor(grantMs / minuteMs)),
+              );
+              i.timeoutRetry.onRetry?.({
+                name: suite.name,
+                kind: job.kind,
+                firstLimitMin: job.timeoutMin,
+                retryLimitMin,
+                retryMs: grantMs,
+              });
+              const firstDurationMs = durationMs;
+              l = l2;
+              ({ cap, durationMs, output, log } = await attempt(l2, grantMs, '-retry'));
+              durationMs += firstDurationMs;
+              budgetCut = false;
+              timeoutRetry = { firstLimitMin: job.timeoutMin, retryLimitMin, firstDurationMs };
+              firstMin = job.timeoutMin;
+              judgeMin = retryLimitMin;
+              retryNote =
+                cap.timedOut && !cap.aborted
+                  ? ''
+                  : !cap.aborted && cap.spawnError === undefined && cap.exitCode === 0
+                    ? `; the first run timed out after ${plural(job.timeoutMin, 'minute')}, passed on retry (limit ${plural(retryLimitMin, 'minute')})`
+                    : ` (after the first run timed out after ${plural(job.timeoutMin, 'minute')})`;
+            }
+          } finally {
+            // a retry that did not start gives its share back
+            if (!started) reservedMs -= grantMs;
           }
-          // the deadline grows by the retry's own limit: it is never cut by the budget and later jobs lose no time
-          extraMs += grantMs;
-          group.budget += grantMs;
-          const retryLimitMin = Math.max(job.timeoutMin, Math.min(retryMin, Math.floor(grantMs / minuteMs)));
-          i.timeoutRetry.onRetry?.({
-            name: suite.name,
-            kind: job.kind,
-            firstLimitMin: job.timeoutMin,
-            retryLimitMin,
-            retryMs: grantMs,
-          });
-          const firstDurationMs = durationMs;
-          l = l2;
-          ({ cap, durationMs, output, log } = await attempt(l2, grantMs, '-retry'));
-          durationMs += firstDurationMs;
-          budgetCut = false;
-          timeoutRetry = { firstLimitMin: job.timeoutMin, retryLimitMin, firstDurationMs };
-          firstMin = job.timeoutMin;
-          judgeMin = retryLimitMin;
-          retryNote =
-            cap.timedOut && !cap.aborted
-              ? ''
-              : !cap.aborted && cap.spawnError === undefined && cap.exitCode === 0
-                ? `; the first run timed out after ${plural(job.timeoutMin, 'minute')}, passed on retry (limit ${plural(retryLimitMin, 'minute')})`
-                : ` (after the first run timed out after ${plural(job.timeoutMin, 'minute')})`;
         }
       }
       let ev: CheckEvidence;
@@ -1285,6 +1305,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     : '';
   const bits = evidence.map((e) => {
     const n = e.kind === 'unit' ? `unit tests "${e.name}"` : e.name;
+    // a timeout that could have been retried but was not (no allowance left, or the retry could not start)
+    const notRetried = e.timeoutRetry !== undefined && e.timeoutRetry.retryLimitMin === undefined;
     return e.status === 'passed'
       ? e.timeoutRetry?.retryLimitMin
         ? `${n} passed on retry (the first run timed out at its ${e.timeoutRetry.firstLimitMin}-min limit; retry limit ${e.timeoutRetry.retryLimitMin} min)`
@@ -1296,8 +1318,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           : e.unfinished === 'not_run'
             ? `${n} not run (deadline reached)`
             : e.unfinished
-              ? `${n} not finished (no failures)`
-              : `${n} ${e.status}`;
+              ? notRetried
+                ? `${n} timed out (no failures), not retried`
+                : `${n} not finished (no failures)`
+              : e.status === 'timeout' && notRetried
+                ? `${n} timed out, not retried`
+                : `${n} ${e.status}`;
   });
   const extraMin = Math.ceil(extraMs / 60_000);
   const retryText = extraMs

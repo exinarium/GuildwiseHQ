@@ -2,6 +2,7 @@ import { PassThrough } from 'node:stream';
 import {
   CreateWebhookRequestSchema,
   DeliveryListQuerySchema,
+  opOf,
   PUBLIC_WEBHOOK_RETENTION_DAYS,
   UpdateWebhookRequestSchema,
 } from '@aom/shared';
@@ -13,6 +14,7 @@ import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { HttpError } from '../errors.ts';
 import { type FeedFilter, visiblePublicEvents } from '../public-api/events/feed.ts';
+import { assertInReplayWindow } from '../public-api/events/replay-floor.ts';
 import {
   createWebhook,
   deleteWebhook,
@@ -42,17 +44,6 @@ const STREAM_MAX_PER_KEY = 2;
 const STREAM_MAX_MS = 3_600_000;
 const HEARTBEAT_MS = 25_000;
 
-async function replayFloor(ctx: Ctx, after: number): Promise<void> {
-  const cutoff = new Date(ctx.clock.now().getTime() - PUBLIC_WEBHOOK_RETENTION_DAYS * 86_400_000);
-  const oldest = Number(
-    (await one(ctx.pool, 'SELECT min(seq) AS s FROM events WHERE created_at >= $1', [cutoff]))?.s ?? 0,
-  );
-  if (after > 0 && oldest > 0 && after < oldest - 1)
-    throw new HttpError(410, 'replay_window_passed', 'that event is older than the replay window', {
-      oldestSeq: oldest,
-    });
-}
-
 const feedKey = (k: OrgKeyAuth) => ({
   orgId: k.orgId,
   projectIds: k.projectIds,
@@ -63,8 +54,7 @@ const feedKey = (k: OrgKeyAuth) => ({
 /** Key-authenticated routes: replay, stream and the key's own webhooks. Registered inside `publicApiRoutes`. */
 export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   const app = typed(fastify);
-  const auth = (req: any, reply: any, operation: string, rateClass: 'read' | 'write') =>
-    authenticateOrgKey(ctx, req, reply, { operation, scope: 'events:subscribe', rateClass });
+  const auth = (req: any, reply: any, id: string) => authenticateOrgKey(ctx, req, reply, opOf(id));
   const owner = (k: OrgKeyAuth): WebhookOwner => ({ kind: 'key', keyId: k.keyId, orgId: k.orgId });
   const filterOf = (q: z.infer<typeof FeedQuery>): FeedFilter => ({
     ...(q.types ? { types: q.types.split(',').map((t) => t.trim()) } : {}),
@@ -72,19 +62,19 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   });
 
   app.get('/api/v1/events', { schema: { querystring: FeedQuery } }, async (req, reply) => {
-    const key = await auth(req, reply, 'events.list', 'read');
+    const key = await auth(req, reply, 'events.list');
     const after = Number(req.query.after ?? 0);
-    await replayFloor(ctx, after);
+    await assertInReplayWindow(ctx, after);
     const limit = req.query.limit ?? 100;
     const page = await visiblePublicEvents(ctx.pool, feedKey(key), after, limit, filterOf(req.query));
     return { data: page.events, nextCursor: page.more || page.events.length ? String(page.scannedTo) : null };
   });
 
   app.get('/api/v1/events/stream', { schema: { querystring: FeedQuery } }, async (req, reply) => {
-    const key = await auth(req, reply, 'events.stream', 'read');
+    const key = await auth(req, reply, 'events.stream');
     const header = req.headers['last-event-id'];
     let last = Number(req.query.after ?? (typeof header === 'string' && /^\d+$/.test(header) ? header : 0));
-    await replayFloor(ctx, last);
+    await assertInReplayWindow(ctx, last);
     if ((openStreams.get(key.keyId) ?? 0) >= STREAM_MAX_PER_KEY)
       throw new HttpError(429, 'too_many_streams', 'this key already has the maximum number of open streams');
     openStreams.set(key.keyId, (openStreams.get(key.keyId) ?? 0) + 1);
@@ -147,18 +137,18 @@ export function eventRoutes(ctx: Ctx, fastify: FastifyInstance): void {
   });
 
   app.get('/api/v1/webhooks', async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.list', 'read');
+    const key = await auth(req, reply, 'webhooks.list');
     return { data: await listWebhooks(ctx, owner(key)), nextCursor: null };
   });
   app.get('/api/v1/webhooks/:id', { schema: { params: IdParams } }, async (req, reply) => {
-    const key = await auth(req, reply, 'webhooks.get', 'read');
+    const key = await auth(req, reply, 'webhooks.get');
     return getWebhook(ctx, owner(key), req.params.id);
   });
   app.get(
     '/api/v1/webhooks/:id/deliveries',
     { schema: { params: IdParams, querystring: DeliveryListQuerySchema } },
     async (req, reply) => {
-      const key = await auth(req, reply, 'webhooks.deliveries.list', 'read');
+      const key = await auth(req, reply, 'webhooks.deliveries.list');
       return listDeliveries(ctx, owner(key), req.params.id, req.query);
     },
   );

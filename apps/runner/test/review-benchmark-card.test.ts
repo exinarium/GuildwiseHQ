@@ -261,6 +261,19 @@ describe('verdict to findings', () => {
       },
     });
     const f = findingsFromCardReview(v, ctx);
+    // the same blocks, places, severities and order as before kinds were added; every finding now has a kind
+    expect(f.map(({ kind: _k, ...rest }) => rest)).toEqual([
+      { path: '', line: null, severity: 'high', title: 'Please fix.', body: 'Please fix.' },
+      {
+        path: 'src/money/money.ts',
+        line: 31,
+        severity: 'high',
+        title: 'Shares add up: money.ts:31 loses the leftover cents',
+        body: 'Shares add up: money.ts:31 loses the leftover cents',
+      },
+      { path: '', line: null, severity: 'low', title: 'Blast radius small.', body: 'Blast radius small.' },
+    ]);
+    expect(f.map((x) => x.kind)).toEqual(['defect', 'criteria', 'defect']);
     expect(f.some((x) => x.line === 31 && x.severity === 'high')).toBe(true);
     expect(f.some((x) => x.line === 12)).toBe(false);
     expect(score(edge, v).verdict).toBe('caught');
@@ -399,8 +412,10 @@ describe('summariseDecisions and the card report', () => {
     expect(md).toContain('2 cases × 2 samples');
     expect(md).toContain('Scoring: RULE');
     expect(md).toContain('### Decisions');
-    expect(md).toMatch(/\| edge-01 \| 2 \| edge-case \| missed \| approve \| Every share is rounded down \|/);
-    expect(md).toContain('| clean-01 | 1 | high | src/x.ts:3 | Wrong |');
+    expect(md).toMatch(
+      /\| edge-01 \| 2 \| edge-case \| any \| missed \| approve \| Every share is rounded down \|/,
+    );
+    expect(md).toContain('| clean-01 | 1 | high | defect | src/x.ts:3 | Wrong |');
   });
 });
 

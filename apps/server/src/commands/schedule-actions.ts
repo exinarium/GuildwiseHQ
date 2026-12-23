@@ -257,6 +257,11 @@ export interface RunOutcome {
   events: AppendInput[];
   status: 'ok' | 'failed' | 'pending';
   summary: string;
+  /**
+   * The text an outside caller may see (the incoming webhook's 202 answer). Absent: `summary` holds nothing private.
+   * An action that puts project data in `summary` and can run from a webhook must set it.
+   */
+  publicSummary?: string;
   result?: ScheduleRunResult;
   delivery?: ScheduleDelivery;
   error?: string;
@@ -264,6 +269,8 @@ export interface RunOutcome {
   /** After the transaction commits: wake the dispatcher, deliver runner commands, make a delivery. */
   after: Array<() => Promise<void>>;
 }
+
+const NO_REPO_MATCH = "the repository name matches none of the project's repositories";
 
 const SYSTEM_BY = (s: Row) => ({ kind: 'system' as const, id: null, name: `Schedule "${s.name}"` });
 
@@ -410,6 +417,8 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
         });
     }
     let toBa = '';
+    // What the webhook caller sees: the same text without the project's repository names.
+    let toCaller = '';
     let baTaskId: string | undefined;
     if (hook) {
       // The fields filled from the payload are outside content: briefs render them in an untrusted block. The repository
@@ -426,8 +435,11 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
           spec.firedFor,
         ],
       );
-      if (card.repo === 'unmatched')
-        toBa += `; the repository name matches none of the project's repositories (it has: ${card.repoNames.join(', ') || 'none'})`;
+      if (card.repo === 'unmatched') {
+        // The run record lists the candidates for the members; the caller learns only that the name did not match.
+        toBa += `; ${NO_REPO_MATCH} (it has: ${card.repoNames.join(', ') || 'none'})`;
+        toCaller += `; ${NO_REPO_MATCH}`;
+      }
       if (asDraft) {
         // The card row must exist before the BA task is queued: append the card's events now.
         await ctx.store.append(events, { tx });
@@ -435,17 +447,16 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
         const next = await sendWebhookDraftToBa(ctx, tx, card.cardId);
         baTaskId = next.taskId;
         toBa += `; ${next.text}`;
+        toCaller += `; ${next.text}`;
       }
     }
+    const head = `Created ${card.ref}${asDraft ? ' as a draft' : ''}${mail ? ' from an e-mail' : hook ? ' from a webhook call' : ''}`;
     return {
       ...base,
       events,
       status: 'ok',
-      summary:
-        `Created ${card.ref}${asDraft ? ' as a draft' : ''}${mail ? ' from an e-mail' : hook ? ' from a webhook call' : ''}${toBa}`.slice(
-          0,
-          2000,
-        ),
+      summary: `${head}${toBa}`.slice(0, 2000),
+      ...(hook ? { publicSummary: `${head}${toCaller}`.slice(0, 2000) } : {}),
       result: { cardIds: [card.cardId], ...(baTaskId ? { baTaskId } : {}) },
       ...(dedupeKey ? { dedupeKey } : {}),
       after: [async () => ctx.services.dispatcher.trigger()],

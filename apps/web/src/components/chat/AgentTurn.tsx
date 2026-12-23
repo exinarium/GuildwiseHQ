@@ -119,22 +119,31 @@ export function UserBubble({
   body,
   at,
   queued,
+  failed,
   testId = 'chat-message',
 }: {
   body: string;
   at?: string;
   queued?: boolean;
+  /** Ada gave up on this message (a key's chat): shown always, not only on hover. */
+  failed?: boolean;
   testId?: string;
 }) {
   return (
     <li
       data-testid={testId}
       data-author-kind="user"
+      {...(failed ? { 'data-failed': 'true' } : {})}
       className="group flex max-w-[88%] flex-col items-end gap-0.5 self-end md:max-w-[75%]"
     >
       <p className="rounded-[18px] rounded-br-[6px] bg-brand px-3.5 py-2 text-base whitespace-pre-wrap text-brand-fg [overflow-wrap:anywhere]">
         {body}
       </p>
+      {failed && (
+        <span data-testid="chat-message-failed" className="text-[11px] text-danger">
+          Not answered: Ada gave up
+        </span>
+      )}
       <span className="flex items-center gap-1.5 text-[11px] text-subtle md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
         {queued && <span>Queued</span>}
         {at && <time dateTime={at}>{formatClock(at)}</time>}

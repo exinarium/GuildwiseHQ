@@ -1,22 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 import { BASE_URL, DB_NAME, LOCAL_APPROVAL_REASON, RESULTS_DIR } from './support/env.ts';
+import { DOCKER_PROJECTS, LOCAL_APPROVAL_PROJECTS } from './support/outside-session.ts';
 
 /**
  * Projects that cannot run in a tester shift: Docker projects (a shift has no Docker daemon) and projects that need a local
  * approval on their own test runner (the runner refuses that from an agent session). With AOM_E2E_NO_DOCKER=1 (script
  * `full:shift`) they are left out and named in the JSON report's metadata, and DevOps runs them (script `docker`, or
- * `outside-shift` for all of them).
+ * `outside-shift` for all of them, support/outside-session.ts).
  */
-export const DOCKER_PROJECTS = [
-  'deploy-setup',
-  'deploy-connect',
-  'deploy-move',
-  'journey-containers',
-  'journey-containers-teardown',
-  'deploy-setup-journey',
-];
-export const LOCAL_APPROVAL_PROJECTS = ['storage-vault', 'approval-passkey'];
-export { LOCAL_APPROVAL_REASON };
+export { DOCKER_PROJECTS, LOCAL_APPROVAL_PROJECTS, LOCAL_APPROVAL_REASON };
 
 const NO_DOCKER = process.env.AOM_E2E_NO_DOCKER === '1';
 const NO_DOCKER_REASON = 'Docker is not available in tester shifts: run by DevOps';
@@ -108,6 +100,7 @@ const config = defineConfig({
     { name: 'regression-scope', testMatch: 'regression-scope.spec.ts', dependencies: ['auth'] },
     // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
     { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
+    { name: 'correct-compensation', testMatch: 'correct-compensation.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
     { name: 'discovery-long-name', testMatch: 'discovery-long-name.spec.ts', dependencies: ['auth'] },
     // Boardroom (phase C): its own user and runner; needs only the shared stack.
@@ -188,6 +181,7 @@ const config = defineConfig({
     { name: 'copy-address', testMatch: 'copy-address.spec.ts', dependencies: ['pairing'] },
     // The 2.0 project page: four tabs with their own addresses, Where it runs before going live, More menu.
     { name: 'project-page', testMatch: 'project-page.spec.ts', dependencies: ['pairing'] },
+    { name: 'web-csp-console', testMatch: 'web-csp-console.spec.ts', dependencies: ['pairing'] },
     // The deploy-setup journey: a stack outside /opt with a literal tag on a throwaway sshd + fake docker, a real registry container,
     // every update method, a second environment, merge of a DevOps proposal, removal. Own runner and project.
     {

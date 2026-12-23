@@ -147,8 +147,13 @@ intent context (`intent-leak`). It runs in this package's unit tests
   far stay in `--out`); a second one quits at once. The shift runs on the real runtime with the reviewer role's own permissions and sandbox, and `aom review` is
   answered by a run-local channel that refuses what the board refuses (risk call, approval checklist). The free-text
   verdict becomes findings by a fixed rule (each tracked file a block names; high for a `changes` verdict, low for an
-  approval or the risk analysis) and is then scored by the same `scoreCase`. The report adds the decisions, the stopped
-  shifts, and the misses and false alarms in detail. Its prompt hash covers the reviewer role text and the card shift
+  approval or the risk analysis) and is then scored by the same `scoreCase`. Each card finding also gets a kind by a
+  fixed rule, so set 1.1 cases are scored by kind like the PR-review target: a missed criterion or a not-met checklist
+  item is `criteria`; any other block takes the first kind whose wording it uses (a weakened, skipped or removed test:
+  `test`; duplicated, unused or needless code: `bloat`; a change outside the card: `scope`; an unmet criterion or
+  requirement: `criteria`), else `defect`. The word lists are plain review vocabulary in `card-findings.ts`
+  (`CARD_KIND_WORDS`), never taken from the set's match keywords. The report adds the decisions, the stopped
+  shifts, and the misses (also caught-wrong-kind, with the expected kind) and false alarms (with their kind) in detail. Its prompt hash covers the reviewer role text and the card shift
   prompt; `compare` refuses results of different targets. It has no `--prompt baseline`.
 
 ```

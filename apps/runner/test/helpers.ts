@@ -238,3 +238,34 @@ export const copyOwnSettingsSh = (dest: string): string =>
 /** The own settings.json of a session that `copyOwnSettingsSh` copied to `dest`. */
 export const ownSettingsCopy = (dest: string): any =>
   JSON.parse(readFileSync(join(dest, 'settings.json'), 'utf8'));
+
+/** Bubblewrap flags that mount something, with the position of their destination after the flag. */
+const BWRAP_DEST_AT: Record<string, number> = {
+  '--bind': 2,
+  '--ro-bind': 2,
+  '--bind-fd': 2,
+  '--ro-bind-fd': 2,
+  '--symlink': 2,
+  '--tmpfs': 1,
+  '--dev': 1,
+  '--proc': 1,
+};
+
+/**
+ * GWP-518: the mount a bubblewrap argv shows at `path` in the box: the LAST mount whose destination is `path` or one of its
+ * ancestors (a later bind of `/usr/bin` hides a file bound at `/usr/bin/bash` earlier). `[flag, src, dest]`; src is empty for
+ * a flag without one.
+ */
+export function visibleMountAt(args: string[], path: string): [string, string, string] | undefined {
+  let seen: [string, string, string] | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i] as string;
+    const at = BWRAP_DEST_AT[flag];
+    if (!at) continue;
+    const dest = args[i + at] as string;
+    const covers = dest === path || path.startsWith(dest.endsWith('/') ? dest : `${dest}/`);
+    if (covers) seen = [flag, at === 2 ? (args[i + 1] as string) : '', dest];
+    i += at;
+  }
+  return seen;
+}

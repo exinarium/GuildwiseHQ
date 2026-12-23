@@ -78,6 +78,21 @@ const call = (s: any, payload: unknown) =>
     payload: JSON.stringify(payload),
   });
 
+const activeRepoNames = async (): Promise<string[]> =>
+  (await q('SELECT name FROM project_repos WHERE project_id=$1 AND removed_at IS NULL', [w.projectId])).map(
+    (x: any) => x.name as string,
+  );
+
+/** The public answer must not name any of the project's repositories (case-sensitive: the project key is in card refs). */
+const expectNoRepoNames = (res: Awaited<ReturnType<typeof call>>, names: string[]) => {
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) {
+    expect(res.body).not.toContain(name);
+    expect(JSON.stringify(res.json())).not.toContain(name);
+    expect(JSON.stringify(res.headers)).not.toContain(name);
+  }
+};
+
 const COMPLETE = (repo: string) => ({
   title: 'Add a retry to the sync job',
   body: 'The sync job gives up on the first timeout.',
@@ -101,6 +116,14 @@ describe('a webhook card with a repository name', () => {
     const u = (await q('SELECT fields FROM card_untrusted WHERE card_id=$1', [card?.id]))[0];
     expect(u?.fields).not.toContain('repo');
     expect(u?.fields).toContain('requirements');
+    // A matched name answers as before: the public text is the run's own summary.
+    const body = res.json();
+    expect(Object.keys(body).sort()).toEqual(['cardIds', 'ok', 'runId', 'status', 'summary']);
+    expect(body).toMatchObject({ ok: true, status: 'ok', cardIds: [card?.id] });
+    const [run] = await runsOf(s.id);
+    expect(body.runId).toBe(run?.id);
+    expect(body.summary).toBe(run?.summary);
+    expect(body.summary).toMatch(/^Created [A-Z]+-\d+ from a webhook call$/);
   });
 
   it('(f) no BA hired: a card that lacks a field stays a draft, the call still answers 202 and the run says so', async () => {
@@ -136,6 +159,16 @@ describe('a webhook card with a repository name', () => {
     expect(summary).toContain('matches none of the project');
     expect(summary).toContain('api');
     expect(JSON.stringify((await runsOf(s.id))[0])).not.toContain('secret-internal-name');
+
+    // The public 202 answer says only that the name did not match; the run record keeps every candidate.
+    const names = await activeRepoNames();
+    expect([...names].sort()).toEqual(['api', toyName].sort());
+    const body = res.json();
+    expect(Object.keys(body).sort()).toEqual(['cardIds', 'ok', 'runId', 'status', 'summary']);
+    expect(body.summary).toContain('matches none of the project');
+    expect(body.summary).not.toBe(summary);
+    expectNoRepoNames(res, names);
+    for (const name of names) expect(summary).toContain(name);
   });
 
   it('(d) a complete draft (queued not allowed) is reviewed by the BA, who confirms it into planning', async () => {
@@ -183,10 +216,16 @@ describe('a project with one repository', () => {
       expect(a).toMatchObject({ status: 'queued', repo_id: w.repoId });
 
       const odd = await make(true);
-      await call(odd, COMPLETE('nope'));
+      const res = await call(odd, COMPLETE('nope'));
+      expect(res.statusCode).toBe(202);
       const [b] = await cardsOf(odd.id);
       expect(b).toMatchObject({ status: 'draft', repo_id: w.repoId });
-      expect(String((await runsOf(odd.id))[0]?.summary)).toContain('matches none');
+      const summary = String((await runsOf(odd.id))[0]?.summary);
+      expect(summary).toContain('matches none');
+      expect(summary).toContain(toyName);
+      expect(await activeRepoNames()).toEqual([toyName]);
+      expect(res.json().summary).toContain('matches none');
+      expectNoRepoNames(res, [toyName]);
     } finally {
       await q(`UPDATE project_repos SET removed_at=NULL WHERE id=$1`, [apiId]);
     }

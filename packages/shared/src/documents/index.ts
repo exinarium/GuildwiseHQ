@@ -349,6 +349,9 @@ export const DocFiledDtoSchema = z.object({
   existing: z.boolean().optional(),
   /** A document written under the maintenance permission: created, updated (new version), or the same file already there. */
   result: z.enum(['created', 'updated', 'unchanged']).optional(),
+  /** A maintenance write: the version before an update, and the version the document holds now. */
+  previousVersion: z.number().int().min(1).optional(),
+  version: z.number().int().min(1).optional(),
 });
 export type DocFiledDto = z.infer<typeof DocFiledDtoSchema>;
 

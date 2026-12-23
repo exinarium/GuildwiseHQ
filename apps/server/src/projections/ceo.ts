@@ -61,6 +61,7 @@ export const ceoProjectors: Record<string, Projector> = {
           ...(p.correction ? { text: p.correction } : {}),
           ...(cur.at ? {} : { at: e.createdAt.toISOString() }),
           ...(p.applied ? { applied: p.applied } : {}),
+          ...(p.compensation ? { compensation: p.compensation } : {}),
           ...(p.reviewId ? { reviewId: p.reviewId } : {}),
           ...(p.memoryId ? { memoryId: p.memoryId } : {}),
           by: p.by,

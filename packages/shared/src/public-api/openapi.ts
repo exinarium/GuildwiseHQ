@@ -7,7 +7,7 @@ import {
   PublicEventSchema,
   PublicSubjectSchema,
 } from './events.ts';
-import { DOC_ONLY_OPERATIONS, NAMED_RESPONSE_SCHEMAS, PUBLIC_API_DOCS } from './openapi-docs.ts';
+import { NAMED_RESPONSE_SCHEMAS, PUBLIC_API_DOCS } from './openapi-docs.ts';
 import { PUBLIC_API_OPERATIONS, type PublicApiOperation } from './operations.ts';
 import { API_SCOPE_IMPLIES, API_SCOPES, type ApiScope } from './scopes.ts';
 import { PUBLIC_WEBHOOK_MAX_ATTEMPTS } from './webhook-policy.ts';
@@ -111,17 +111,15 @@ const tagOf = (op: PublicApiOperation): string => {
 const impliedBy = (scope: ApiScope): ApiScope[] =>
   API_SCOPES.filter((s) => s !== scope && API_SCOPE_IMPLIES[s].includes(scope));
 
-/** Every operation the document covers, in document order. */
-export const documentedOperations = (): PublicApiOperation[] => [
-  ...Object.values(PUBLIC_API_OPERATIONS),
-  ...Object.values(DOC_ONLY_OPERATIONS),
-];
-
 export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenApiDocument {
   const routeOf = new Map<string, CollectedRoute>();
   for (const r of input.routes) routeOf.set(`${r.method.toUpperCase()} ${braces(r.url)}`, r);
 
-  const ops = documentedOperations();
+  // The table is the only route list: every documented operation is a row, every docs entry names a row.
+  const ops: PublicApiOperation[] = Object.values(PUBLIC_API_OPERATIONS);
+  for (const id of Object.keys(PUBLIC_API_DOCS))
+    if (!PUBLIC_API_OPERATIONS[id])
+      throw new Error(`documentation entry ${id} has no row in PUBLIC_API_OPERATIONS`);
   const named = new Map<z.ZodType, string>(Object.entries(NAMED_RESPONSE_SCHEMAS).map(([id, s]) => [s, id]));
 
   // Components: DTOs first, so operations reference them instead of repeating them.
@@ -246,7 +244,10 @@ export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenA
       : '';
 
     const success = String(doc.status ?? 200);
-    const okHeaders: Json = {};
+    const okHeaders: Json = {
+      'RateLimit-Limit': { $ref: '#/components/headers/RateLimitLimit' },
+      'RateLimit-Remaining': { $ref: '#/components/headers/RateLimitRemaining' },
+    };
     if (write) okHeaders['Idempotent-Replayed'] = { $ref: '#/components/headers/IdempotentReplayed' };
     if (doc.location)
       okHeaders.Location = { description: 'The URL of the new resource.', schema: { type: 'string' } };
@@ -317,9 +318,17 @@ export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenA
   for (const [code, text] of Object.entries(ERROR_TEXT))
     responsesComponent[`Error${code}`] = {
       description: text,
-      ...(code === '429' || code === '409'
-        ? { headers: { 'Retry-After': { schema: { type: 'integer' } } } }
-        : {}),
+      ...(code === '429'
+        ? {
+            headers: {
+              'Retry-After': { schema: { type: 'integer' } },
+              'RateLimit-Limit': { $ref: '#/components/headers/RateLimitLimit' },
+              'RateLimit-Remaining': { $ref: '#/components/headers/RateLimitRemaining' },
+            },
+          }
+        : code === '409'
+          ? { headers: { 'Retry-After': { schema: { type: 'integer' } } } }
+          : {}),
       content: {
         'application/json': {
           schema: { $ref: toRef('ErrorBody') },
@@ -373,11 +382,20 @@ export function buildOpenApiDocument(input: { routes: CollectedRoute[] }): OpenA
           in: 'header',
           required: true,
           description:
-            'Required on every write. The same key with the same request replays the stored response (`Idempotent-Replayed: true`).',
+            'Required on every write. The same key with the same request replays the stored response (`Idempotent-Replayed: true`). Except create and rotate-secret: their answer carries a secret, which is never stored, so a repeat with the same key runs again and returns a new subscription or secret.',
           schema: { type: 'string', pattern: IDEMPOTENCY_PATTERN },
         },
       },
       headers: {
+        RateLimitLimit: {
+          description:
+            'The limit of the rate window nearest its limit for this rate class (the same window a 429 reports). Sent on every answer after the key check.',
+          schema: { type: 'integer' },
+        },
+        RateLimitRemaining: {
+          description: 'Requests left in that window, this one counted; 0 on a 429.',
+          schema: { type: 'integer' },
+        },
         IdempotentReplayed: {
           description: '`true` when the response is a replay of the first request.',
           schema: { type: 'string', enum: ['true'] },

@@ -8,6 +8,7 @@ import { loadEnv } from 'vite';
 import { defineConfig, type Plugin } from 'vitest/config';
 import { BRAND } from './src/brand.ts';
 import { resolveProxyTarget } from './src/proxy-target.ts';
+import { zodChunkGroup } from './src/zod-chunk.ts';
 
 /** What "Contact us" tells support about the build: the package version and the commit (APP_VERSION_SHA in a Docker build, where there is no .git). */
 const appVersion = (): string => {
@@ -79,6 +80,7 @@ export default defineConfig(({ mode }) => {
     build: {
       rolldownOptions: {
         input: { main: resolve(webRoot, 'index.html'), form: resolve(webRoot, 'form.html') },
+        output: { codeSplitting: { groups: [zodChunkGroup] } },
       },
     },
     server: {

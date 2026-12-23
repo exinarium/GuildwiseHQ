@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { expect, request, test } from '@playwright/test';
-import { ADMIN, BASE_URL } from '../support/env.ts';
+import { ADMIN, BASE_URL, DATABASE_URL, ROOT } from '../support/env.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -102,4 +103,55 @@ test('a message is accepted once per Idempotency-Key and the thread is read back
   expect(read.status(), await read.text()).toBe(200);
   const data = (await read.json()).data as { id: string; body?: string }[];
   expect(data.filter((m) => m.id === j1.messageId)).toHaveLength(1);
+});
+
+test('the key chat in the web names the key, has no message box, and says revoked after revoke', async ({
+  page,
+}) => {
+  // the organisation's built-in Ada, so the key can post to it
+  execFileSync('pnpm', ['--filter', '@aom/server', 'exec', 'tsx', `${ROOT}/e2e/support/provision-ceo.ts`], {
+    cwd: ROOT,
+    env: { ...process.env, DATABASE_URL, AOM_NO_LEAN_TEAM: 'true' },
+    stdio: 'pipe',
+  });
+  const ada = await request.newContext({
+    baseURL: BASE_URL,
+    extraHTTPHeaders: { Authorization: `Bearer ${adaSecret}` },
+  });
+  const sent = await ada.post('/api/v1/ada/messages', {
+    data: { text: 'Banner check from the key', intent: 'chat' },
+    headers: { 'Idempotency-Key': `e2e-banner-${Date.now()}` },
+  });
+  if (sent.status() === 409) {
+    test.skip(true, 'Ada is off in this organisation');
+    return;
+  }
+  expect(sent.status(), await sent.text()).toBe(202);
+  const { threadId } = await sent.json();
+
+  await signIn(page);
+  const sendRequests: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /message|send/i.test(r.url())) sendRequests.push(r.url());
+  });
+  await page.goto(`/chat/${threadId}`);
+  const banner = page.getByTestId('key-chat-banner');
+  await expect(banner).toContainText('e2e-ada');
+  await expect(banner).toContainText('only through the API');
+  await expect(page.getByTestId('key-chat-read-only')).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^send$/i })).toHaveCount(0);
+  expect(sendRequests).toEqual([]);
+
+  // revoke the key: the banner still names it and says revoked
+  await page.goto('/settings/org');
+  await page.getByRole('tab', { name: 'API keys' }).click();
+  const row = page.getByTestId('api-keys').getByRole('listitem').filter({ hasText: 'e2e-ada' });
+  await row.getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('button', { name: 'Revoke key' }).click();
+  await expect(row).toContainText('revoked');
+  await page.goto(`/chat/${threadId}`);
+  await expect(page.getByTestId('key-chat-banner')).toContainText('e2e-ada');
+  await expect(page.getByTestId('key-chat-banner')).toContainText('revoked');
+  await expect(page.getByRole('textbox')).toHaveCount(0);
 });

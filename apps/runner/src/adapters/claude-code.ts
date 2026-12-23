@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -9,7 +8,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
@@ -31,9 +29,12 @@ import { type BoxLevel, boxConfigDir, resetBoxConfigDir, writeBoxSettings } from
 import {
   boxGrantLines,
   devopsGrantExtraDeny,
+  devopsGuardConfig,
+  guardFileFor,
   type OpenedGrants,
   openBoxGrants,
   pathSpellings,
+  writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
@@ -60,12 +61,12 @@ import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
 import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool-box.ts';
+import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL } from '../browser/mcp.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
-import { alwaysPathRefusal, deleteRootsFor, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
+import { alwaysPathRefusal, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
 import type { ProviderStore } from '../direct/store.ts';
-import { guardGitHubLimit } from '../forge/repo-limit.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
@@ -337,6 +338,22 @@ export function hookPrefix(configDir: string, env: Record<string, string | undef
   const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
   const file = env[SHIFT_ENV_POINTER];
   return `cd ${quote(configDir)} && ${file ? `${SHIFT_ENV_POINTER}=${quote(file)} ` : ''}`;
+}
+
+/**
+ * The typed browser tool's `mcp.json` entry (docs/RUNNER.md "Typed tool"): the runner's own `aom browser-mcp`, started by
+ * Claude Code like the guard hooks (`hookPrefix`: the config dir and the session env file's path). Never the shift token:
+ * only the env file's path is written, and the file is the session's 0600 one.
+ */
+export function browserMcpServerEntry(
+  configDir: string,
+  env: Record<string, string | undefined>,
+): Record<string, { command: string; args: string[] }> {
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  const aom = [...selfCommand('aom'), 'browser-mcp'].map(quote).join(' ');
+  return {
+    [BROWSER_MCP_SERVER]: { command: '/bin/sh', args: ['-c', `${hookPrefix(configDir, env)}exec ${aom}`] },
+  };
 }
 
 /**
@@ -752,43 +769,12 @@ export function accountClaudeConfig(base: ClaudeConfig, credential: AccountCrede
 /** `RuntimeInfoSchema.accounts` allows 20. */
 const MAX_REPORTED_ACCOUNTS = 20;
 
-/** The folder of the per-session DevOps guard files inside an agent's config dir. */
-export const GUARD_DIR = 'devops-guard';
-/** Guard files older than this are removed when a new one is written (a running session has a fresh file). */
-const GUARD_FILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-
-/** The guard file of one session: no two sessions of an agent share one (`kind` is 'shift' or 'chat'). */
-export function guardFileFor(configDir: string, kind: 'shift' | 'chat', sessionRef: string): string {
-  const safe = /^[A-Za-z0-9-]{1,80}$/.test(sessionRef)
-    ? sessionRef
-    : createHash('sha256').update(sessionRef).digest('hex').slice(0, 32);
-  return join(configDir, GUARD_DIR, `${kind}-${safe}.json`);
-}
-
-/** Removes guard files (and the legacy shared `devops-guard.json`) that are over a day old. Never throws. */
-function pruneGuardFiles(configDir: string, now: number = Date.now()): void {
-  const old = (f: string): boolean => {
-    try {
-      return now - statSync(f).mtimeMs > GUARD_FILE_MAX_AGE_MS;
-    } catch {
-      return false;
-    }
-  };
-  try {
-    const legacy = join(configDir, 'devops-guard.json');
-    if (old(legacy)) rmSync(legacy, { force: true });
-    const folder = join(configDir, GUARD_DIR);
-    for (const name of readdirSync(folder)) {
-      const f = join(folder, name);
-      if (name.endsWith('.json') && old(f)) rmSync(f, { force: true });
-    }
-  } catch {
-    // a prune that fails must not stop a start
-  }
-}
+export { GUARD_DIR, guardFileFor } from '../box/devops-launch.ts';
 
 export class ClaudeCodeAdapter implements RuntimeAdapter {
   readonly id = 'claude-code';
+  /** Serves the typed browser tool when the supervisor asks (`ShiftStartInput.browserMcp`). */
+  readonly browserMcp = true as const;
 
   constructor(
     private readonly cfg: ClaudeConfig,
@@ -879,6 +865,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (devops) return Promise.resolve(cmd);
     return shieldCommand(cmd, {
       gitDirs: gitDirsOf(cwd),
+      cwd,
       mainCloneShield: this.cfg.mainCloneShield,
       sandboxMode: this.cfg.sandbox,
     });
@@ -1109,10 +1096,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   ): { command: string; file: string; cfg: GuardConfig } | undefined {
     const cfg = this.guardConfigFor(guard, kind, sandbox, dockerRoute, toolchainWrite, grants);
     if (!cfg) return undefined;
-    const file = guardFileFor(configDir, kind, cfg.sessionRef);
-    pruneGuardFiles(configDir);
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+    const file = writeDevopsGuardFile(configDir, cfg, kind);
     return { command: this.guardCommand(), file, cfg };
   }
 
@@ -1131,73 +1115,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     toolchainWrite?: ToolchainWrite | null,
     grants?: { dirs: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
   ): GuardConfig | undefined {
-    if (!guard || !this.paths) return undefined;
-    // the guard's Docker bit can only lower the access: it is on only where a socket will be there
-    const access = guard.access
-      ? {
-          ...guard.access,
-          allowDocker:
-            guard.access.allowDocker &&
-            (dockerRoute === undefined || (dockerRoute.kind === 'outer' && dockerRoute.docker)),
-        }
-      : undefined;
-    // T10: where the session writes without the paths switch; with installs on, also the toolchain folders
-    const writeRoots = [
-      ...(sandbox ? [sandbox.home, sandbox.scratch, sandbox.tmp] : []),
-      tmpdir(),
-      '/tmp',
-      '/var/tmp',
-      // gate-fixes-3 (N3): the outer box never binds the detection roots writable, so its guard does not offer them
-      ...(guard.access?.allowInstall && dockerRoute?.kind !== 'outer' ? detectionRoots(this.realHome()) : []),
-      ...(toolchainWrite ? this.spellings(toolchainWrite.dir) : []),
-      // gate-fixes-6: every folder the box opened read-write, once or Always (the fds of the bind plan, nothing else)
-      ...(grants?.dirs ?? []).flatMap((g) => this.spellings(g)),
-    ];
-    const githubLimit = guardGitHubLimit();
-    const cfg: GuardConfig = {
-      sessionRef: guard.sessionRef,
+    return devopsGuardConfig({
+      paths: this.paths,
+      realHome: this.realHome(),
+      guard,
       kind,
-      deleteRoots: deleteRootsFor(this.paths.root),
-      home: this.realHome(),
-      protectedBranches: guard.protectedBranches ?? [],
-      approvedCommands: guard.approvedCommands ?? [],
-      ...(guard.readOnlyScan ? { readOnlyScan: true } : {}),
-      ...(guard.readOnlyScan && sandbox ? { scratch: sandbox.scratch } : {}),
-      ...(guard.shiftKind ? { shiftKind: guard.shiftKind } : {}),
-      frozenBranches: guard.frozenBranches ?? [],
-      ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
-      ...(guard.identityEmail ? { identityEmail: guard.identityEmail } : {}),
-      // GWP-247: the hook runs in its own process, so it gets where the team may work on GitHub from here
-      ...(githubLimit ? { githubLimit } : {}),
-      // uat-runner-fixes-3 finding 2: never a write or commit in a card worktree (runner configuration, not the prompt)
-      cardWorktreesRoot: this.paths.worktrees,
-      ...(guard.installScriptsOff ? { installScriptsOff: true } : {}),
-      // T2: the shell never touches the local approval settings, and runs only the read-only runner CLI verbs
-      policyRoot: localPolicyDir(),
-      ...(access ? { access, writeRoots } : {}),
-      ...(dockerRoute?.kind === 'outer' ? { dockerSwitchOnly: true } : {}),
-      ...(guard.dockerUnavailable ? { dockerUnavailable: guard.dockerUnavailable } : {}),
-      ...(toolchainWrite
-        ? {
-            toolchainWrite: {
-              roots: this.spellings(toolchainWrite.root),
-              dirs: this.spellings(toolchainWrite.dir),
-              pinned: toolchainWrite.pinned.flatMap((p) => this.spellings(p)),
-            },
-          }
-        : {}),
-      secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(this.paths?.root ?? '', d)),
-      auditFile: join(this.paths.logs, 'devops-audit.jsonl'),
-      ...(grants
-        ? {
-            pathGrant: {
-              ...grants.pathGrant,
-              ...(grants.dirs.length ? { granted: grants.dirs.flatMap((g) => this.spellings(g)) } : {}),
-            },
-          }
-        : {}),
-    };
-    return cfg;
+      ...(sandbox ? { sandbox } : {}),
+      ...(dockerRoute ? { dockerRoute } : {}),
+      ...(toolchainWrite !== undefined ? { toolchainWrite } : {}),
+      ...(grants ? { grants } : {}),
+    });
   }
 
   /**
@@ -2520,6 +2447,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       });
       input = this.prepareSubagents(dir, own.dir, input, settings);
       if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
+      // the typed browser tool: one allow rule and one runner server; grants, deny rules and the sandbox stay as they are
+      const browserTool =
+        input.browserMcp && !input.agent.isDevops ? browserMcpServerEntry(dir, input.env) : undefined;
+      if (browserTool)
+        settings.permissions.allow = [...new Set([...settings.permissions.allow, BROWSER_MCP_TOOL])];
       const sessionSettings = this.writeSessionSettings(dir, own, settings);
       // A read-only worktree (reviewer): Claude Code's sandbox must find its protected dotfile names already there.
       const dropPlaceholders = settings.sandbox?.filesystem.denyWrite.includes(input.cwd)
@@ -2529,6 +2461,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         own.dir,
         input.agent.permissions.allowedTools,
         input.agent.isDevops ? undefined : input.mcpServers,
+        undefined,
+        browserTool,
       );
       const instructionsFile = this.writeSessionInstructions(dir, own.dir, input.instructionsMarkdown);
       // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
@@ -3129,12 +3063,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * `mcp:<name>` permission for them (both are required). The full server configuration comes from this workstation's
    * plugins (it never travelled through the server) and is written readable by the runner user only. The BA's intake
    * chat keeps its configured Jira MCP file; granted servers are added to it. `dir` is the session's own folder (GWP-77).
+   * `runnerServers` are the runner's own servers (the typed browser tool): added after the plugin servers, never in `used`.
    */
   writeMcpConfig(
     dir: string,
     allowedTools: readonly string[],
     granted: readonly string[] | undefined,
     base?: string,
+    runnerServers?: Record<string, unknown>,
   ): PluginMcpServer[] {
     let doc: { mcpServers: Record<string, unknown> } = { mcpServers: {} };
     if (base) {
@@ -3147,6 +3083,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     const want = this.mcpWant(allowedTools, granted);
     if (want) Object.assign(doc.mcpServers, want.mcpServers);
+    if (runnerServers) Object.assign(doc.mcpServers, runnerServers);
     const path = join(dir, 'mcp.json');
     writeFileSync(path, `${JSON.stringify(doc)}\n`, { mode: 0o600 });
     try {
