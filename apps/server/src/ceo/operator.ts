@@ -22,7 +22,13 @@ import { ciBlockedKey } from '../delivery/ci-gate.ts';
 import { holdFailureFacts } from '../delivery/ci-manual.ts';
 import { liveFixCards } from '../delivery/ci-streak.ts';
 import { latestMerge } from '../delivery/gate.ts';
-import { detectTriageNeeds, runBacklogTriage, type TriageRunInput } from './backlog-triage.ts';
+import {
+  detectTriageNeeds,
+  endTriageRun,
+  runBacklogTriage,
+  type TriageRunInput,
+  type TriageRunResult,
+} from './backlog-triage.ts';
 import { type CallOrigin, makeEnv, ownerPrincipal, runAction } from './engine.ts';
 import {
   closeCleared,
@@ -484,7 +490,23 @@ async function carryOut(
     };
   }
   if (f.triage) {
-    const t = await runBacklogTriage(ctx, ceo, f.triage, now);
+    let t: TriageRunResult;
+    try {
+      t = await runBacklogTriage(ctx, ceo, f.triage, now);
+    } catch (err) {
+      // Release and asked triage keep their path. A sweep that stops on an error ends as failed, so the organization's
+      // next sweep starts on a later pass and the rest of this pass goes on.
+      if (f.triage.trigger !== 'sweep') throw err;
+      ctx.log.error({ err, orgId: ceo.orgId, runKey: f.triage.runKey }, 'backlog sweep failed');
+      await endTriageRun(ctx.pool, f.triage, level, 'failed', now);
+      return {
+        ...base,
+        verdict: 'act',
+        outcome: 'failed',
+        did: 'Started a backlog sweep; it stopped on an error',
+        why: (err as Error).message?.slice(0, 300),
+      };
+    }
     return {
       ...base,
       verdict: 'act',
