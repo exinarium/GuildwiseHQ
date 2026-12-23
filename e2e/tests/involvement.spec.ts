@@ -714,7 +714,11 @@ test.describe('Authority tab: rows set by the involvement level', () => {
     await page.reload();
     await page.getByRole('button', { name: /Reset to defaults/ }).click();
     const dialog = page.getByTestId('ceo-reset-delegations');
-    if (await dialog.count()) await page.getByRole('button', { name: /^Reset|Confirm/ }).last().click();
+    if (await dialog.count())
+      await page
+        .getByRole('button', { name: /^Reset|Confirm/ })
+        .last()
+        .click();
     await expect(page.getByTestId(`ceo-class-${GOVERNED_CLASS}`)).toHaveAttribute('data-governed', 'true');
   });
 
