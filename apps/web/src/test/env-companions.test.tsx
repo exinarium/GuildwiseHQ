@@ -135,4 +135,24 @@ describe('CompanionServices: one-time services', () => {
     expect(checked('migrate')).toBe(true);
     expect(checked('caddy')).toBe(false);
   });
+
+  it('next to a one-time tick box: it runs once on each new version, before the app, and a failure keeps the current one', () => {
+    render(
+      <OneShotHarness services={[{ name: 'app' }, { name: 'caddy' }, { name: 'migrate', restart: 'no' }]} />,
+    );
+    const hint = screen.getByTestId('companion-hint-migrate');
+    expect(hint.textContent).toContain('Runs once on each new version, before the app starts.');
+    expect(hint.textContent).toContain(
+      'If it fails, the update stops and the current version keeps running.',
+    );
+    expect(screen.getByTestId('companion-migrate').getAttribute('aria-describedby')).toBe(
+      'companion-hint-migrate',
+    );
+    // a service that keeps running has no such hint
+    expect(screen.queryByTestId('companion-hint-caddy')).toBeNull();
+    expect(screen.getByTestId('companion-caddy').getAttribute('aria-describedby')).toBeNull();
+    expect(screen.getByTestId('companion-services').textContent).toContain(
+      'a ticked one runs before the app, once for each new version',
+    );
+  });
 });
