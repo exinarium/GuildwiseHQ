@@ -1,12 +1,12 @@
-import { BacklogFilter, opOf, pageLimit } from '@aom/shared';
+import { BacklogFilter, opOf } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getBacklogItem, listBacklog } from '../../commands/backlog.ts';
 import { operatorOf } from '../../commands/org-key-actions.ts';
 import { authenticateOrgKey } from '../../commands/org-keys.ts';
 import type { Ctx } from '../../context.ts';
+import { byPosition, keysetSorted } from '../../public-api/keyset.ts';
 import { typed } from '../util.ts';
-import { byPosition, pageSorted } from './paging.ts';
 import { toBacklogItem } from './project-dto.ts';
 import { ListQuery, ProjectParams } from './read-projects.ts';
 import { backlogItemSubject, projectSubject } from './resolve.ts';
@@ -34,13 +34,11 @@ export function readBacklogRoutes(ctx: Ctx) {
         const res = await listBacklog(ctx, user, { projectId: req.params.projectId }, filter);
         const items = req.query.status === 'parked' ? [] : res.items.map(toBacklogItem);
         const pos = (b: (typeof items)[number]): [string, string] => [b.createdAt, b.id];
-        return pageSorted(items.sort(byPosition(pos, true)), {
-          limit: pageLimit(req.query.limit),
-          cursor: req.query.cursor,
-          filters: { status: req.query.status },
-          positionOf: pos,
-          desc: true,
-        });
+        return keysetSorted(
+          req.query,
+          { filters: { status: req.query.status }, positionOf: pos, desc: true },
+          items.sort(byPosition(pos, true)),
+        );
       },
     );
 

@@ -94,8 +94,27 @@ export const API_KEY_MAX_EXPIRY_DAYS = 365;
 /** last-used is written at most once per this window. */
 export const API_KEY_LAST_USED_THROTTLE_MS = 60_000;
 
-/** The operator name every action of a key is recorded under. */
+/**
+ * The one public name of a key's operator (`api-key:<key name>`): every Public API field that names the operator
+ * (`/me operator.name`, the key list `operator`, event `actor.name`, backlog `source.operatorName`, thread `authorName`,
+ * deploy `requestedBy`, the key audit `actor`) carries this value.
+ */
 export const operatorName = (keyName: string): string => `api-key:${keyName}`;
+
+/** The display name the web shows for a key's operator user (stored on the user row). */
+export const OPERATOR_DISPLAY_SUFFIX = ' (API key)';
+
+/**
+ * The public name of an operator from its stored display name (`<key name> (API key)` -> `api-key:<key name>`). Call
+ * it only for a name known to be an operator's: a name already public stays as it is, any other is taken as the key
+ * name.
+ */
+export const publicOperatorName = (displayName: string): string =>
+  displayName.endsWith(OPERATOR_DISPLAY_SUFFIX)
+    ? operatorName(displayName.slice(0, -OPERATOR_DISPLAY_SUFFIX.length))
+    : displayName.startsWith('api-key:')
+      ? displayName
+      : operatorName(displayName);
 
 export type ApiKeyStatus = 'active' | 'expired' | 'revoked';
 
@@ -116,3 +135,14 @@ export interface OrgApiKeyDto {
   revokedBy: string | null;
   lastUsedAt: string | null;
 }
+
+/**
+ * Whether a key may change a card (docs/api/README.md, "What `cardAccess` allows"). `cardAccess` decides only which
+ * cards of the key's projects a key may change: `all` every card, `own` only the cards its operator created. Reading
+ * and commenting do not depend on it, and it never widens the projects or lifts a scope or the never-list. Every
+ * card-changing route checks it.
+ */
+export const keyMayChangeCard = (
+  k: { cardAccess: 'own' | 'all'; operatorUserId: string },
+  cardOwnerUserId: string | null,
+): boolean => k.cardAccess === 'all' || cardOwnerUserId === k.operatorUserId;

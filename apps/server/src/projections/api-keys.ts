@@ -1,4 +1,4 @@
-import type { EventOf } from '@aom/shared';
+import { type EventOf, OPERATOR_DISPLAY_SUFFIX } from '@aom/shared';
 import { exec } from '../db/sql.ts';
 import type { Projector } from '../eventstore/types.ts';
 import { refreshProjectAccess } from './sharing.ts';
@@ -19,7 +19,7 @@ export const apiKeyProjectors: Record<string, Projector> = {
       [
         p.operatorUserId,
         operatorEmail(p.keyId),
-        `${p.name} (API key)`,
+        `${p.name}${OPERATOR_DISPLAY_SUFFIX}`,
         OPERATOR_PASSWORD_MARKER,
         e.createdAt,
       ],

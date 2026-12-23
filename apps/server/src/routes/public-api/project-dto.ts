@@ -18,6 +18,7 @@ import {
   type PublicDeployRun,
   type PublicDeskItem,
   type PublicProjectSummary,
+  publicOperatorName,
 } from '@aom/shared';
 import type { Ctx } from '../../context.ts';
 import { one, type Row } from '../../db/sql.ts';
@@ -95,7 +96,7 @@ export function toPublicCardMessage(m: ThreadMessageDto, byOperator: boolean): P
     id: m.id,
     kind: m.kind,
     authorKind: m.authorKind,
-    authorName: m.authorName ?? null,
+    authorName: byOperator && m.authorName ? publicOperatorName(m.authorName) : (m.authorName ?? null),
     body: b.text,
     createdAt: m.createdAt,
     outside: byOperator || data?.untrusted === true || data?.outside?.source === 'api_key',
@@ -159,7 +160,10 @@ export function toPublicDeployRun(row: Row): PublicDeployRun {
     commit: r.commit,
     status: r.status,
     waitingFor: r.waitingFor,
-    requestedBy: r.requestedBy?.name ?? null,
+    requestedBy:
+      r.requestedBy?.kind === 'operator' && r.requestedBy.name
+        ? publicOperatorName(r.requestedBy.name)
+        : (r.requestedBy?.name ?? null),
     createdAt: r.createdAt,
     finishedAt: r.finishedAt,
   };
@@ -200,7 +204,9 @@ export function toBacklogItem(b: BacklogItemDto): PublicBacklogItem {
     flagged: b.flagged,
     source: {
       kind: b.source.kind,
-      ...('operatorName' in b.source && b.source.operatorName ? { operatorName: b.source.operatorName } : {}),
+      ...('operatorName' in b.source && b.source.operatorName
+        ? { operatorName: publicOperatorName(b.source.operatorName) }
+        : {}),
       ...('cardRef' in b.source ? { cardRef: b.source.cardRef ?? null } : {}),
     },
     linkedCards: (b.linkedCards ?? []).map((l) => ({ id: l.cardId, ref: l.ref, status: l.status })),
