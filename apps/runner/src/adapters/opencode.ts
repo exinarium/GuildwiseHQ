@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import {
   type AgentPermissions,
   type DevopsWork,
+  devopsGuaranteeProblem,
   devopsUnboxedProblem,
   devopsWorkProblem,
   isDevopsRole,
