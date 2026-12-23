@@ -114,27 +114,36 @@ export async function createRunDatabase(
 /** A marked worker database this old, with nobody connected, belongs to a run that was killed. */
 export const WORKER_STALE_MS = 2 * 3600_000;
 
-/** The database of one vitest worker: <base>_w<pool id>. */
-export function workerDatabaseName(base: string, poolId: string): string {
+/**
+ * The database of one vitest worker: <base>_w<pool id>, or <base>_w<pool id>p<pid> for a worker process that runs a single
+ * file (isolated files: a pool id can be in use by two such processes at once, so only the process id makes it private).
+ */
+export function workerDatabaseName(base: string, poolId: string, pid?: number): string {
   if (!/^\d{1,3}$/.test(poolId)) throw new Error(`not a vitest pool id: ${poolId}`);
-  const name = `${base}_w${poolId}`;
+  if (pid !== undefined && !(Number.isInteger(pid) && pid > 0 && pid < 1e10))
+    throw new Error(`not a process id: ${pid}`);
+  const name = pid === undefined ? `${base}_w${poolId}` : `${base}_w${poolId}p${pid}`;
   if (!NAME_RE.test(name))
     throw new Error(`refusing a database name that is not a plain identifier: ${name}`);
   return name;
 }
 
 /** The base test URL with the database replaced by the worker's own (host, user and options stay). */
-export function workerDatabaseUrl(baseUrl: string, poolId: string): string {
+export function workerDatabaseUrl(baseUrl: string, poolId: string, pid?: number): string {
   const u = new URL(baseUrl);
-  u.pathname = `/${workerDatabaseName(u.pathname.replace(/^\//, ''), poolId)}`;
+  u.pathname = `/${workerDatabaseName(u.pathname.replace(/^\//, ''), poolId, pid)}`;
   return u.toString();
 }
 
 /** Escapes a database name for a regular expression (names are plain identifiers, so only safety). */
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The worker databases of one base: <base>_w1 … <base>_w999. */
-export const workerPattern = (base: string): RegExp => new RegExp(`^${escapeRe(base)}_w\\d{1,3}$`);
+/** The worker databases of one base: <base>_w1 … <base>_w999, and the per-process ones <base>_w<N>p<pid>. */
+export const workerPattern = (base: string): RegExp =>
+  new RegExp(`^${escapeRe(base)}_w\\d{1,3}(p\\d{1,10})?$`);
+
+/** The worker databases of any base (for the sweep of other runs' leftovers). */
+export const ANY_WORKER_PATTERN = /^aom_test(_[a-z0-9]+)?_w\d{1,3}(p\d{1,10})?$/;
 
 async function databaseMarks(c: pg.Client): Promise<{ datname: string; description: string | null }[]> {
   const r = await c.query<{ datname: string; description: string | null }>(

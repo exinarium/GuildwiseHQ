@@ -23,10 +23,10 @@ export const PATCHES_SHARED_STATE =
 
 /** Files that need their own worker though the pattern does not see it: file → why. */
 export const ISOLATED: Record<string, string> = {};
-/** Files that must run alone, after everything else: file → why. */
+/** Files that must run alone, before everything else (nothing of the run loads the database server yet): file → why. */
 export const SEQUENTIAL: Record<string, string> = {
   'test/run-database.test.ts':
-    'creates and drops databases on the test server: next to the workers cloning theirs (CREATE DATABASE ... TEMPLATE) its own CREATE DATABASE waited past the 30 s hook and test timeouts with 8 workers',
+    'creates and drops databases on the test server: next to the workers cloning theirs (CREATE DATABASE ... TEMPLATE) its own CREATE DATABASE and DROP DATABASE (each waits for a checkpoint) went past the 30 s hook and test timeouts with 8 workers, and once even alone after the other files',
 };
 
 export type FileGroups = { shared: string[]; isolated: string[]; sequential: string[] };

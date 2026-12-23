@@ -49,17 +49,20 @@ const shared = {
 };
 
 // No extends: true here, it would run the root globalSetup once more per project. Shared and isolated files must not share
-// a groupOrder: the pool drops a warm shared worker when an isolated file comes next.
+// a groupOrder: the pool drops a warm shared worker when an isolated file comes next. An isolated file's process gets a
+// database of its own (<run database>_w<pool id>p<pid>): a pool id is not private to one isolated process at a time. The
+// sequential files run first, one at a time, before this run's workers load the database server.
 const projects = [
-  { name: 'server', files: groups.shared, isolate: false, groupOrder: 0 },
-  { name: 'server-isolated', files: groups.isolated, isolate: true, groupOrder: 1 },
-  { name: 'server-sequential', files: groups.sequential, isolate: true, groupOrder: 2, maxWorkers: 1 },
+  { name: 'server-sequential', files: groups.sequential, isolate: true, groupOrder: 0, maxWorkers: 1 },
+  { name: 'server', files: groups.shared, isolate: false, groupOrder: 1 },
+  { name: 'server-isolated', files: groups.isolated, isolate: true, groupOrder: 2 },
 ]
   .filter((p) => p.files.length > 0)
   .map(({ name, files, isolate, groupOrder, ...rest }) => ({
     test: {
       ...shared,
       ...rest,
+      env: isolate ? { ...shared.env, AOM_TEST_DB_PER_PROCESS: '1' } : shared.env,
       name,
       include: files,
       isolate,

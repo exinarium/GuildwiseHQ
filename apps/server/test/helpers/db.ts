@@ -1,8 +1,9 @@
 import pg from 'pg';
 
 export const TEST_DB_URL = process.env.DATABASE_URL as string;
-// The run database, or a vitest worker's own copy of it (<run database>_w<pool id>, see test/worker-database.ts).
-if (!/\/aom_test(_[a-z0-9]+)?(_w\d{1,3})?$/.test(TEST_DB_URL ?? ''))
+// The run database, or a vitest worker's own copy of it (<run database>_w<pool id>, or _w<pool id>p<pid> for an isolated
+// file, see test/worker-database.ts).
+if (!/\/aom_test(_[a-z0-9]+)?(_w\d{1,3}(p\d{1,10})?)?$/.test(TEST_DB_URL ?? ''))
   throw new Error(`tests must use aom_test, got ${TEST_DB_URL}`);
 
 let admin: pg.Pool | null = null;

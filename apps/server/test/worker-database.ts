@@ -1,9 +1,12 @@
-// Runs in the worker before every test file: each vitest worker has a database of its own, <base>_w<VITEST_POOL_ID>, cloned
-// from the run's migrated database (the template). No two workers that run at the same time share a pool id, so no two
-// ever write to the same database. The global setup drops the worker databases at the end of the run, and leftovers of a
-// killed run at the start of the next one.
+// Runs in the worker before every test file: each vitest worker has a database of its own, cloned from the run's migrated
+// database (the template). A shared worker (isolate: false, one long-lived process per pool id) uses <base>_w<VITEST_POOL_ID>.
+// A worker that runs a single file (the isolated and sequential projects set AOM_TEST_DB_PER_PROCESS=1) uses
+// <base>_w<VITEST_POOL_ID>p<pid>: the pool hands a pool id to the next file's process before the last one has gone (and
+// two such processes were seen with the same pool id at once), so only the process id keeps their data apart. The global
+// setup drops all of them at the end of the run, and leftovers of a killed run at the start of the next one.
 import {
   createRunDatabase,
+  quoteIdent,
   RUN_MARK,
   withAdmin,
   workerDatabaseName,
@@ -16,10 +19,14 @@ const MEMO = Symbol.for('aom.test.workerDatabase');
 
 type Memo = { url: string };
 
-async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<void> {
+async function ensureWorkerDatabase(
+  baseUrl: string,
+  poolId: string,
+  pid: number | undefined,
+): Promise<string> {
   const base = new URL(baseUrl).pathname.replace(/^\//, '');
-  const name = workerDatabaseName(base, poolId);
-  const url = workerDatabaseUrl(baseUrl, poolId);
+  const name = workerDatabaseName(base, poolId, pid);
+  const url = workerDatabaseUrl(baseUrl, poolId, pid);
   let how = 'reused';
   await withAdmin(baseUrl, async (c) => {
     await c.query('SELECT pg_advisory_lock($1)', [CLONE_LOCK]);
@@ -35,7 +42,9 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
             `database ${name} exists and was not created by the test harness: drop it by hand or pick another test database`,
           );
         }
-        return;
+        if (pid === undefined) return;
+        // A per-process database that exists already belongs to an ended process whose id was given out again: start clean.
+        await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(name)} WITH (FORCE)`);
       }
       for (let attempt = 0; ; attempt++) {
         try {
@@ -65,19 +74,20 @@ async function ensureWorkerDatabase(baseUrl: string, poolId: string): Promise<vo
     await migrate(url);
   }
   process.stdout.write(`worker ${poolId} uses database ${name} (${how})\n`);
+  return url;
 }
 
 const baseUrl = process.env.AOM_TEST_BASE_DB_URL;
 if (!baseUrl)
   throw new Error('AOM_TEST_BASE_DB_URL is not set: run the server tests through vitest.config.ts');
 const poolId = process.env.VITEST_POOL_ID ?? '1';
+const pid = process.env.AOM_TEST_DB_PER_PROCESS === '1' ? process.pid : undefined;
 const g = globalThis as unknown as Record<symbol, Memo | undefined>;
 const memo = g[MEMO];
 if (memo) {
   process.env.DATABASE_URL = memo.url;
 } else {
-  await ensureWorkerDatabase(baseUrl, poolId);
-  const url = workerDatabaseUrl(baseUrl, poolId);
+  const url = await ensureWorkerDatabase(baseUrl, poolId, pid);
   g[MEMO] = { url };
   process.env.DATABASE_URL = url;
 }

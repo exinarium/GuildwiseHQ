@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../src/db/migrate.ts';
 import {
+  ANY_WORKER_PATTERN,
   createRunDatabase,
   dropMarkedDatabases,
   dropRunDatabase,
@@ -77,20 +78,24 @@ async function prepareWorkerDatabases(url: string, base: string): Promise<void> 
   const { dropped, swept } = await withAdmin(url, async (c) => ({
     dropped: await dropMarkedDatabases(c, workerPattern(base)),
     swept: await sweepStaleWorkerDatabases(c, {
-      pattern: /^aom_test(_[a-z0-9]+)?_w\d{1,3}$/,
+      pattern: ANY_WORKER_PATTERN,
       keepPrefix: `${base}_w`,
     }),
   }));
   if (dropped.length) log(`dropped worker databases left by an earlier run: ${dropped.join(', ')}`);
   if (swept.length) log(`dropped stale worker databases of other runs: ${swept.join(', ')}`);
   const workers = process.env.AOM_TEST_WORKERS?.trim() || 'default';
-  log(`test databases: template ${base}, one per worker ${base}_w1..w<N> (AOM_TEST_WORKERS=${workers})`);
+  log(
+    `test databases: template ${base}, one per worker ${base}_w1..w<N>, one per isolated file ${base}_w<N>p<pid> (AOM_TEST_WORKERS=${workers})`,
+  );
 }
 
 async function dropWorkerDatabases(url: string, base: string): Promise<void> {
   try {
+    const started = Date.now();
     const dropped = await withAdmin(url, (c) => dropMarkedDatabases(c, workerPattern(base)));
-    log(`dropped worker databases: ${dropped.join(', ') || 'none'}`);
+    const secs = ((Date.now() - started) / 1000).toFixed(1);
+    log(`dropped worker databases in ${secs} s: ${dropped.join(', ') || 'none'}`);
   } catch {
     /* the next run on this base, or the stale sweep, removes them */
   }
