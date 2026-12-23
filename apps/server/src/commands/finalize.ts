@@ -50,7 +50,7 @@ import { affinityEvent } from './question-flow.ts';
 import { finalizeFailureText, isRealConflict, rebaseConflictEvents } from './rebase.ts';
 import { isHighRisk, riskOf } from './review-risk.ts';
 import { spawnCardEvent } from './spawn.ts';
-import { classicBound, landingCheck, landingLapseEvents, unboundLandingText } from './verdict-binding.ts';
+import { landingBinding, landingCheck, landingLapseEvents, unboundLandingText } from './verdict-binding.ts';
 
 /** A large-tier merge, the kind that waits for the manager unless the owner's project setting lets it through. */
 export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean =>
@@ -647,7 +647,7 @@ export async function requestFinalize(
     if (action === 'pr') await assertNotLocalProject(tx, card.project_id);
     // The review and test verdicts are for one commit: a branch that moved since goes back, nothing is landed.
     // Classic workflows also fail closed on a review with no commit and land only the bound commit.
-    const check = landingCheck(card, await classicBound(tx, card));
+    const check = landingCheck(card, await landingBinding(tx, card));
     if (check.kind === 'lapsed') {
       await ctx.store.append(await landingLapseEvents(tx, card, check), { tx });
       return {
@@ -750,7 +750,7 @@ export async function resolveLargeMergeIn(
     // The approval waited, so the verdicts are checked again (lean and classic); a classic landing is bound to their commit.
     let expectedSha = opts.expectedSha;
     if (!expectedSha) {
-      const check = landingCheck(card, await classicBound(tx, card));
+      const check = landingCheck(card, await landingBinding(tx, card));
       if (check.kind === 'lapsed') {
         await ctx.store.append(await landingLapseEvents(tx, card, check), { tx });
         return null;
@@ -916,7 +916,7 @@ export async function resolveRequirementGapIn(
     ),
   ];
   const fresh = { ...card, finalize_state: null, finalize_desk_item_id: null };
-  const check = landingCheck(fresh, await classicBound(tx, fresh));
+  const check = landingCheck(fresh, await landingBinding(tx, fresh));
   if (check.kind === 'lapsed') {
     await ctx.store.append([...events, ...(await landingLapseEvents(tx, card, check))], { tx });
     return null;

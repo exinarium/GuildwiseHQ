@@ -18,7 +18,6 @@ import {
   type DigestData,
   getOutcome,
   getStage,
-  hasVerdictStages,
   highRiskNotice,
   highRiskPaths,
   highRiskSummary,
@@ -37,6 +36,7 @@ import {
   ownerApprovalSwitchesOf,
   parseTargetLine,
   pathListText,
+  REVIEW_STAGES,
   RequirementChecklistSchema,
   type RunnerToServerOf,
   requiredMissing,
@@ -55,6 +55,8 @@ import {
   unfinishedOnly,
   unfinishedRefusalText,
   VERDICT_HEAD_MISSING,
+  type VerdictKind,
+  verdictKindOf,
   type WorkflowDefinition,
   WorkflowResolveError,
   workflowHasDesignGate,
@@ -1035,6 +1037,7 @@ export async function applyShiftReport(
                 toStage: resolved.toStage,
                 outcome: mainOutcome?.id ?? outcome.id,
                 ...((mainOutcome ? mainOutcome.rework : outcome.rework) ? { rework: true } : {}),
+                ...mergeReviewedSha(card, shift, outcome.kind),
               },
             });
       if (outcome.effect === 'resume_parent' && card.parent_card_id) {
@@ -1151,8 +1154,6 @@ export async function applyShiftReport(
   return { accepted: true, ...(acceptMessage ? { message: acceptMessage } : {}) };
 }
 
-const REVIEW_STAGES = new Set(['pre_review', 'review', 'merge_review']);
-
 /** Why a review verdict cannot be taken: the evidence, the branch and the commit the reviewer read must be one commit. */
 export function reviewShaProblem(card: Row, shift: Row): string | null {
   const ev = card.build_evidence as { sha?: string } | null;
@@ -1170,6 +1171,17 @@ const SHA_RE = /^[0-9a-f]{7,64}$/;
 const shaOrNull = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null);
 const withSha = (sha: string | null): { sha?: string } => (sha ? { sha } : {});
 
+/**
+ * A merge review that approves a resolved merge makes the merge it read the reviewed commit (the earlier approvals stand
+ * for the card's own changes; the review of the resolution covers what the merge brought in). Every other completion
+ * leaves the reviewed commit as it is.
+ */
+export function mergeReviewedSha(card: Row, shift: Row, kind: string): { reviewedSha?: string } {
+  if (card.stage !== 'merge_review' || kind !== 'success') return {};
+  const sha = verdictSha(card, shift);
+  return sha ? { reviewedSha: sha } : {};
+}
+
 /** The commit a review verdict is for: the one the review shift started at (lean team), else the card's head. */
 export function verdictSha(card: Row, shift: Row): string | null {
   return shaOrNull(shift.start_sha) ?? shaOrNull(card.head_sha);
@@ -1186,19 +1198,7 @@ export function testedSha(card: Row, shift: Row): string | null {
   return verdictSha(card, shift);
 }
 
-export type VerdictKind = 'review' | 'test';
-
-/** Which verdict an outcome report is on a workflow with verdicts (lean or classic); null for every other report. */
-export function verdictKindOf(
-  def: Pick<WorkflowDefinition, 'stages'>,
-  stage: string,
-  event: string,
-): VerdictKind | null {
-  if (!hasVerdictStages(def)) return null; // research, feed, business, custom: no verdicts
-  if (event === 'ReviewApproved' || REVIEW_STAGES.has(stage)) return 'review';
-  if (event === 'TestPassed' || event === 'TestFailed' || stage === 'test') return 'test';
-  return null;
-}
+export { type VerdictKind, verdictKindOf };
 
 /** A review or test verdict must name the commit it is for: no head, no verdict (fail closed, never filled in here). */
 export function verdictHeadMissing(

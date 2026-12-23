@@ -37,3 +37,31 @@ export const hasVerdictStages = (def: Pick<WorkflowDefinition, 'stages'>): boole
 export const isClassicVerdictWorkflow = (
   def: Pick<WorkflowDefinition, 'key' | 'leanTeam' | 'stages'>,
 ): boolean => !isLeanTeamWorkflow(def) && hasVerdictStages(def);
+
+/** A workflow with a review verdict to bind a landing to (some outcome approves a review). */
+export const hasReviewVerdict = (def: Pick<WorkflowDefinition, 'stages'>): boolean =>
+  def.stages.some((s) => s.outcomes.some((o) => o.event === 'ReviewApproved'));
+
+/** The stages whose every outcome is a review verdict (pre-review, review, and the review of a resolved merge). */
+export const REVIEW_STAGES: ReadonlySet<string> = new Set(['pre_review', 'review', 'merge_review']);
+
+export type VerdictKind = 'review' | 'test';
+
+/** Which verdict a stage's outcomes are by the stage id alone (a runner's fallback when the brief does not say). */
+export function verdictKindOfStage(stage: string): VerdictKind | null {
+  if (REVIEW_STAGES.has(stage)) return 'review';
+  if (stage === 'test') return 'test';
+  return null;
+}
+
+/** Which verdict an outcome report is on a workflow with verdicts (lean or classic); null for every other report. */
+export function verdictKindOf(
+  def: Pick<WorkflowDefinition, 'stages'>,
+  stage: string,
+  event: string,
+): VerdictKind | null {
+  if (!hasVerdictStages(def)) return null; // research, feed, business, custom: no verdicts
+  if (event === 'ReviewApproved' || REVIEW_STAGES.has(stage)) return 'review';
+  if (event === 'TestPassed' || event === 'TestFailed' || stage === 'test') return 'test';
+  return null;
+}

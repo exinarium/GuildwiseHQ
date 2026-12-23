@@ -1,6 +1,6 @@
 import { VERDICT_HEAD_MISSING } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { classicBound } from '../src/commands/verdict-binding.ts';
+import { classicBound, landingBinding } from '../src/commands/verdict-binding.ts';
 import { closeAdminPool, inRolledBackTransaction, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { leanPipeline, SHA1, SHA2 } from './helpers/lean.ts';
@@ -277,6 +277,24 @@ describe('classic workflows: verdicts bound to the commit', () => {
     await inRolledBackTransaction(async (db) => {
       expect(await classicBound(db, { ...row, investigation_only: true })).toBe(false);
       expect(await classicBound(db, { ...row, investigation_only: false })).toBe(true);
+    });
+  });
+
+  it('landingBinding: classic for v1 to v5, none without verdicts to bind to (lean: code-v6-more)', async () => {
+    await freshState();
+    const card = await w.card({ investigationOnly: true, fields: { context: 'why', requirements: 'what' } });
+    const row = await cardRow(card.id);
+    await inRolledBackTransaction(async (db) => {
+      expect(await landingBinding(db, { ...row, investigation_only: false })).toBe('classic');
+      expect(
+        await landingBinding(db, {
+          ...row,
+          investigation_only: false,
+          workflow_version_id: await versionId(3),
+        }),
+      ).toBe('classic');
+      expect(await landingBinding(db, { ...row, investigation_only: true })).toBe('none');
+      expect(await landingBinding(db, { ...row, workflow_version_id: null })).toBe('none');
     });
   });
 
