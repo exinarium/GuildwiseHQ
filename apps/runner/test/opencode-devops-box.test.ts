@@ -12,13 +12,15 @@ import {
 } from '../src/adapters/opencode.ts';
 import type { RuntimeSession } from '../src/adapters/types.ts';
 import { devopsGuardConfig, devopsGuardShellProbe } from '../src/box/devops-launch.ts';
+import { startDockerProxy } from '../src/box/docker-proxy.ts';
 import { GITHUB_ASSET_HOSTS } from '../src/box/egress-allow.ts';
 import { grantFolders } from '../src/box/grant-record.ts';
 import { GUARD_SHELL_REFUSED, GUARDED_MARKER } from '../src/box/guard-shell.ts';
-import { liveToolchainWriters, TOOLCHAIN_WRITER_LOCK } from '../src/box/tool-box.ts';
+import { liveToolchainWriters, TOOLCHAIN_WRITER_LOCK, TreePins } from '../src/box/tool-box.ts';
 import { OpencodeRuntimeConfigSchema } from '../src/config.ts';
 import { type GuardConfig, runGuardShellCheck } from '../src/devops/guard.ts';
 import { ProviderStore } from '../src/direct/store.ts';
+import { holdWriters } from '../src/git/pushable-tips.ts';
 import { runnerPaths } from '../src/paths.ts';
 import {
   GUARD_REAL_SHELL_IN_BOX,
@@ -34,6 +36,15 @@ import { sealWs } from './seal-helpers.ts';
 vi.mock('node:fs', async (importOriginal) =>
   (await import('./userns-root.ts')).overflowOwnerAsRoot(await importOriginal<typeof import('node:fs')>()),
 );
+// pass-through spies: a test may record which folders hold the writer fence, or stand in for the gatekeeper's socket
+vi.mock('../src/git/pushable-tips.ts', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/git/pushable-tips.ts')>();
+  return { ...m, holdWriters: vi.fn(m.holdWriters) };
+});
+vi.mock('../src/box/docker-proxy.ts', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/box/docker-proxy.ts')>();
+  return { ...m, startDockerProxy: vi.fn(m.startDockerProxy) };
+});
 
 cleanupTmp();
 
@@ -666,6 +677,114 @@ describe('GWP-518/519: the DevOps outer box on opencode (the guard shell)', () =
     expect(existsSync(guardDir)).toBe(false);
   });
 
+  it('GWP-565: a pinned tool version is bound read-only, after the writable devops folders, and never holds the writer fence', async () => {
+    const tc = toolFolder();
+    const tool = join(tc, 'devops', 'jq');
+    const pinnedVersion = join(tool, '1.6');
+    mkdirSync(pinnedVersion, { recursive: true });
+    for (const d of [tool, pinnedVersion]) chmodSync(d, 0o755);
+    const policy = join(tmp(), 'policy');
+    mkdirSync(policy, { recursive: true });
+    // the pin record (written by `toolchain approve` on the owner's side) stands in for TreePins' stored state
+    const pins = vi.spyOn(TreePins.prototype, 'pinnedSubroots').mockReturnValue([pinnedVersion]);
+    const held = vi.mocked(holdWriters);
+    held.mockClear();
+    try {
+      const w = await outerWorld();
+      await withPolicy(policy, () =>
+        w.startOuter({ toolchainWrite: { root: tc, dir: join(tc, 'devops'), pinned: [] } }),
+      );
+      const l = w.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.fdBinds).toEqual([
+        { fdIndex: 3, real: w.grant, writable: true },
+        { fdIndex: 4, real: join(tc, 'devops'), writable: true },
+        { fdIndex: 5, real: tool, writable: true },
+        { fdIndex: 6, real: pinnedVersion, writable: false },
+      ]);
+      // the guard gets the pinned version read fresh, and refuses a write into it
+      const cfg = w.guardAtLaunch.at(-1)?.cfg as GuardConfig;
+      expect(cfg.toolchainWrite?.pinned).toEqual([pinnedVersion]);
+      const pinnedWrite = await runGuardShellCheck({
+        command: `touch ${pinnedVersion}/x`,
+        cfg,
+        cwd: w.cwd,
+        report: async () => true,
+        deps: { headBranch: () => null, originUrl: () => null },
+      });
+      expect(pinnedWrite.code).toBe(2);
+      expect(pinnedWrite.stderr).toContain('toolchain_fixed');
+      // the writer fence: only the folders the box binds writable
+      expect(held).toHaveBeenCalledTimes(1);
+      expect(held.mock.calls[0]?.[0]).toEqual([w.grant, join(tc, 'devops'), tool]);
+      expect(held.mock.calls[0]?.[0]).not.toContain(pinnedVersion);
+    } finally {
+      pins.mockRestore();
+    }
+  });
+
+  it('GWP-565: the gatekeeper wiring without a socket: started with the owner, its folder read-only, DOCKER_HOST only to it, closed with the session', async () => {
+    const closed: string[] = [];
+    const started: Array<Parameters<typeof startDockerProxy>[0]> = [];
+    vi.mocked(startDockerProxy).mockImplementationOnce(async (o) => {
+      started.push(o);
+      return { gate: {} as never, close: async () => void closed.push(o.socketPath) };
+    });
+    let atLaunch: { dockerHost?: string; gateDirThere: boolean } = { gateDirThere: false };
+    const w = await outerWorld({
+      atLaunch: (l) => {
+        const host = l.cmd.env.DOCKER_HOST;
+        atLaunch = {
+          ...(host ? { dockerHost: host } : {}),
+          gateDirThere: !!host && existsSync(dirname(host.replace(/^unix:\/\//, ''))),
+        };
+      },
+    });
+    await w.startOuter({
+      env: {
+        PATH: '/usr/bin',
+        HOME: w.sb.home,
+        AOM_SHIFT_TOKEN: 'tok',
+        DOCKER_HOST: 'unix:///var/run/docker.sock',
+        DOCKER_CONTEXT: 'host',
+      },
+      dockerGate: {
+        upstream: '/var/run/docker.sock',
+        instance: 'i',
+        containerEgress: false,
+        owner: { requestId: 'out1', shiftId: 's1' },
+      },
+      devopsGuard: {
+        sessionRef: 's1',
+        protectedBranches: [],
+        approvedCommands: [],
+        frozenBranches: [],
+        access: { ...ACCESS, allowDocker: true },
+      },
+    });
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(started).toHaveLength(1);
+    const socket = started[0]?.socketPath as string;
+    expect(socket).toMatch(/aom-dk-[^/]+\/docker\.sock$/);
+    expect(started[0]?.upstream).toBe('/var/run/docker.sock');
+    expect(started[0]?.policy.owner).toEqual({ requestId: 'out1', shiftId: 's1' });
+    expect(started[0]?.policy.bindRoots).toEqual([w.cwd]);
+    // the box: DOCKER_HOST to the gate only, no inherited context, the gate folder read-only, the real socket never bound
+    expect(atLaunch).toEqual({ dockerHost: `unix://${socket}`, gateDirThere: true });
+    expect(l.cmd.env.DOCKER_CONTEXT).toBeUndefined();
+    expect(l.sandbox.readonly).toContain(dirname(socket));
+    expect(l.sandbox.writable).not.toContain(dirname(socket));
+    expect([...l.sandbox.readonly, ...l.sandbox.writable].some((p) => p.startsWith('/var/run/docker'))).toBe(
+      false,
+    );
+    // the guard opens Docker only because the gatekeeper runs
+    expect(w.guardAtLaunch.at(-1)?.cfg.access?.allowDocker).toBe(true);
+    // closed with the session, its folder removed
+    expect(closed).toEqual([socket]);
+    expect(existsSync(dirname(socket))).toBe(false);
+  });
+
+  // The end-to-end gatekeeper (a real unix-socket proxy in front of a fake daemon). It runs wherever this process may listen
+  // on a unix socket; a sandbox that refuses that (EPERM) skips it, and the socketless wiring test above still runs.
   itSockets(
     'GWP-565: Docker in the outer box only through the gatekeeper: its folder read-only, DOCKER_HOST to it, containers labelled; gone after the session',
     async () => {
