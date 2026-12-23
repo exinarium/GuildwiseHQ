@@ -12,6 +12,8 @@ const enc2 = (s: string) => enc(enc(s));
 // [input, expected]
 const CASES: Array<[string, string]> = [
   // an invitation link percent-encoded inside next=
+  // the token stops at a literal &: the following query keys stay readable
+  ['/login?next=%2Finvite%2FFAKE-tok_en.~1&a=b&page=2', '/login?next=%2Finvite%2F[redacted]&a=b&page=2'],
   [`/login?next=${enc(`/invite/${T}`)}&a=b`, '/login?next=%2Finvite%2F[redacted]&a=b'],
   [`/login?next=${enc2(`/invite/${T}`)}&a=b`, '/login?next=%252Finvite%252F[redacted]&a=b'],
   [`/login?next=%25252Finvite%25252F${T}&a=b`, '/login?next=%25252Finvite%25252F[redacted]&a=b'],

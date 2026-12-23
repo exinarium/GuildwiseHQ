@@ -279,8 +279,9 @@ const ENCODED_INVITATION_TOKEN =
 /**
  * Secrets that travel in URLs: invitation tokens (`/api/invitations/<t>`, `/invite/<t>`, also percent-encoded inside a
  * `next=`), pairing codes, the one-time desk links of push notifications (`/api/m/desk/<t>`, `/api/m/desk/<t>/apply`,
- * `/m/desk/<t>`, also inside a login `next=`) and their undo links (`/api/m/desk/undo/<t>`), and the secret of a journey hook called in the path form (`/api/hooks/<id>/<secret>`). Password-reset and email
- * verification links (`/api/auth/password-reset/<t>`, `/reset-password/<t>`, `/verify-email/<t>`, R13) too.
+ * `/m/desk/<t>`, also inside a login `next=`) and their undo links (`/api/m/desk/undo/<t>`), and the secret of a
+ * journey hook called in the path form (`/api/hooks/<id>/<secret>`). Password-reset and email verification links
+ * (`/api/auth/password-reset/<t>`, `/reset-password/<t>`, `/verify-email/<t>`, R13) too.
  */
 export function redactUrl(url: string): string {
   return (
