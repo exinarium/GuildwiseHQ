@@ -207,9 +207,10 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     shellBrowser: 'harness',
     pathScopedWrites: true,
     pathScopedWritesNeedsHarness: true,
-    // the runner does not launch its DevOps safety box for this CLI yet
-    devopsBox: false,
+    // the runner launches Codex in its DevOps safety box (inner, and outer with the guard shell) only in its harness sandbox
+    devopsBox: true,
     devopsBoxNeedsHarness: true,
+    devopsGuardShell: true,
   },
   [GEMINI_RUNTIME]: {
     runtime: GEMINI_RUNTIME,
@@ -218,7 +219,9 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     aomOnlyShell: true,
     shellBrowser: true,
     pathScopedWrites: true,
-    devopsBox: false,
+    // the runner launches the Gemini CLI in its DevOps safety box: the inner box, and the outer box with the guard shell
+    devopsBox: true,
+    devopsGuardShell: true,
   },
   [OPENCODE_RUNTIME]: {
     runtime: OPENCODE_RUNTIME,
@@ -287,7 +290,8 @@ export interface RoleRefusal {
  * Why an agent with this role and these permissions cannot run on `runtime`, with the guarantee that cannot be met, or null when
  * it can (or when the runtime is not one with restrictions: Claude Code, the mock). The sandbox of a harness runtime gives a
  * private home, a worktree-only write area, a read allow-list and (Gemini, opencode) a domain allow-list for the network, but it
- * cannot host the DevOps guard or the CEO's full-power profile, and, for a runtime with `aomOnlyShell: false`, remove the shell
+ * cannot host the CEO's full-power profile (the DevOps engineer runs in the runner's safety box where `devopsRuntimeProblem`
+ * allows it), and, for a runtime with `aomOnlyShell: false`, remove the shell
  * tool. Browser roles are not refused: the runner's browser tool runs in its own browser box on every runtime, and whether a
  * browser can be provided on the workstation is said at shift start. The tester's write scope (the project's E2E folders) is
  * held by the runner's commit guard on every runtime, as on Claude Code, whose sandbox does not limit shell writes either. The
@@ -380,8 +384,8 @@ export function devopsRuntimeProblem(runtime: string, env: RuntimeEnvironment = 
     );
   if (g.devopsBoxNeedsHarness && env.harness === false)
     return devopsGuaranteeProblem(
-      ['worktrees', 'grants'],
-      `${g.short} runs in its own sandbox on this workstation, not the runner's safety box: use Claude Code`,
+      ALL_DEVOPS_GUARANTEES,
+      `${g.short} runs in its own sandbox on this workstation, where the runner cannot put its safety box and command guard around it: set the runner to use its own sandbox for ${g.short} (runtimes.${g.runtime}.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer`,
     );
   return null;
 }
