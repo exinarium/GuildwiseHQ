@@ -868,9 +868,10 @@ async function devopsMain(brief: DevopsBrief): Promise<number> {
       '--title',
       title,
     ]);
-    const note = (
-      v.code === 0 ? v.out.trim() : `maintenance refused: ${(v.err || v.out).trim()}`
-    ).slice(0, 300);
+    const note = (v.code === 0 ? v.out.trim() : `maintenance refused: ${(v.err || v.out).trim()}`).slice(
+      0,
+      300,
+    );
     const r = aom([
       'devops-done',
       '--summary',

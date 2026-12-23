@@ -141,7 +141,10 @@ describe('outbound webhook step', () => {
     const reason =
       'the address is on this workstation or its private network, which webhooks may not reach unless the workstation owner allowed it';
     const id = await start(
-      await create([call({ url: 'http://127.0.0.1:4555/flaky' }), manual('after'), manual('failed')], handoffs),
+      await create(
+        [call({ url: 'http://127.0.0.1:4555/flaky' }), manual('after'), manual('failed')],
+        handoffs,
+      ),
     );
     await tick();
     const row = await callRow(id);
@@ -152,9 +155,10 @@ describe('outbound webhook step', () => {
     expect((await inst(id)).current_step_id).toBe('failed');
     const sent = async () =>
       (
-        (await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='journey.webhook.call' AND payload->>'callId'=$1`, [
-          row.id,
-        ])) as any[]
+        (await q(
+          `SELECT count(*)::int AS n FROM runner_commands WHERE type='journey.webhook.call' AND payload->>'callId'=$1`,
+          [row.id],
+        )) as any[]
       )[0].n as number;
     const before = await sent();
     w.t.clock.advance(2 * MIN);
