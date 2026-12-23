@@ -575,3 +575,89 @@ global setup, so at most a few dozen exist at a time (each a copy of the migrate
 **Run order (review point 3):** fixed in 9.4 (`groupOrder` 1 for `server-sequential`); in `gwp504f1` the sequential
 file's database (`…_w1p120`) is the first worker line of the run, so the comments in `vitest.config.ts` and
 `file-groups.ts` now describe what happens.
+
+### 9.6 Sixth build shift (devbox, 2026-12-23 12:37-13:20 SAST): second run, worker-count comparison, regression check
+
+No code change in this shift; the branch now sits on `development` c0b14f44a (26 commits after 3240e9916; in
+`apps/server` only `guided-state.test.ts` gained tests and `src/commands/agents.ts` changed).
+
+**Devbox load.** Load average 28-45 at the start, then **81-88 on 16 CPUs** (other jobs) from about 12:55. Every number
+below was measured under that load, and the second complete run in a row could not be done.
+
+| Run | Command | Result |
+|---|---|---|
+| `gwp504g1` | full suite, default (8 workers), `timeout 30m`, started as a background shell | killed from outside after about 10 min (exit 144: the shell's background limit, not vitest and not the 30 m limit); no summary. The failures by then were only the environment files of 9.1 (installer-instances, installer-legacy, installer-release, admin-create, cli-password-stdin) |
+| `gwp504g1` again | the same, in the foreground, under `aom-env --timeout 15` | stopped by `aom-env` after 15 min (exit 124) at load 81-88, no summary. Failed files by then: the 5 environment files above, empty-repo (baseline), member-removal 4 and runner-gateway 3 (as in `gwp504f1`, see below), recommendations 1, boardroom 2, subworkflows and design-gate-owner-approval (all tests skipped after a 30 s hook timeout), all 30 s timeouts as in `gwp504e1` at load 47-50 (9.3); and assistant 1 test, failed in 4.2 s, error not printed because the run was stopped before the summary (it passed in `gwp504f1`; not checked further in this shift) |
+| `gwp504sd` | 26-file subset (below), default (8 workers) | 575 s (load ~88): Test Files 1 failed, 24 passed, 1 skipped (26); Tests 4 failed, 228 passed, 5 skipped (237). The failures: `ba-tasks` 4 × `Test timed out in 30000ms` |
+| `gwp504mr` | member-removal + runner-gateway on the **original** `vitest.config.ts` of c0b14f44a | 7 failed / 18 passed, see below |
+
+**Kill test, second time (same base).** The killed `gwp504g1` left 8 databases (`aom_test_gwp504g1_w1p143`, `_w1p183`,
+`_w2p144`, `_w3p150`, `_w4p151`, `_w5p158`, `_w6p169`, `_w7p175`). The next run on the same run id logged, before its
+workers started:
+
+```
+dropped worker databases left by an earlier run: aom_test_gwp504g1_w6p169, aom_test_gwp504g1_w2p144, aom_test_gwp504g1_w3p150, aom_test_gwp504g1_w5p158, aom_test_gwp504g1_w1p183, aom_test_gwp504g1_w1p143, aom_test_gwp504g1_w4p151, aom_test_gwp504g1_w7p175
+```
+
+The 8 databases of the killed `gwp504f2` (other base) stayed, as designed: their markers say `aom-test-run
+2026-12-23T10:07:35Z`, 57 minutes old at the time (`WORKER_STALE_MS` is 2 h). Listing used:
+`SELECT datname FROM pg_database WHERE datname LIKE 'aom\_test%\_w%'`. After the stopped `gwp504g1` rerun its own 8 are
+left again (stopped by `aom-env`); the next run on `gwp504g1` drops them, or the 2 h sweep of any other run.
+`gwp504sd` ended normally: 13 distinct `worker N uses database aom_test_gwp504sd_w<pool>p<pid> (created from template)`
+lines (the sweeper drops ended processes' databases during the run without a log line), the teardown the last 4
+(`dropped worker databases in 16.3 s`), no `deadlock detected` and no `too many clients`. The `gwp504g1` rerun log has
+no `deadlock detected` or `too many clients` either.
+
+**Worker count 1 vs default (review point 2): not finished.** The subset is every 32nd test file plus
+`run-database.test.ts` (26 files: 21 `server`, 4 `server-isolated`, 1 `server-sequential`, so all three projects):
+`agent-draft ba-tasks brief-playbooks ceo-decision-memory ceo-signals-sweep code-v6-deploy deploy-commit-gate
+desk-recipients dispatcher-isolated-passes graph-dispatch-once installer-easy-setup involvement-routing login-lockout
+org-agents p3-ceo-notices post-merge-deadline project-archive public-forms-cleanup ratings release-pointer-gate
+restructure-migration security-migration simulation-host testing-rebuild webauthn-assertion run-database`. The default run
+took 575 s at load ~88; the `AOM_TEST_WORKERS=1` run of the same list did not fit in the rest of the shift. `ba-tasks`
+failed with 30 s timeouts in it; the same file failed the same way in `gwp504e1` at load 47-50 (9.3) and passed in
+`gwp504q1` at load 14 (9.4) and in `gwp504f1`, so this is the load, not a leak. Command for the next shift (run both on
+a quiet devbox, compare the pass/fail set per file):
+
+```sh
+cd apps/server
+AOM_TEST_RUN_ID=gwp504s1 AOM_TEST_WORKERS=1 timeout 30m pnpm exec vitest run <the 26 files above>
+AOM_TEST_RUN_ID=gwp504sd timeout 30m pnpm exec vitest run <the 26 files above>
+```
+
+What the baseline already shows for one worker: `gwp504base` is the whole suite in one worker (original config); its
+failure set is installer-release, empty-repo, codespaces-bootstrap. `gwp504f1` (8 workers) failed in those 3 plus
+admin-create, cli-password-stdin, installer-instances, installer-legacy (fail the same on the original config in this
+sandbox, 9.1: tsx IPC socket, host paths and users, file owner) and member-removal, runner-gateway (below). No other
+file differs.
+
+**member-removal and runner-gateway on the original config (review point 3).** `vitest.config.ts` of c0b14f44a (the
+original: `fileParallelism: false`, no worker databases) saved as `apps/server/vitest.orig-base.config.ts` (deleted
+afterwards, not committed), then from the repository root:
+
+```sh
+aom-env --timeout 12 -- env AOM_TEST_RUN_ID=gwp504mr timeout 10m pnpm -C apps/server exec vitest run \
+  -c vitest.orig-base.config.ts test/member-removal.test.ts test/runner-gateway.test.ts
+```
+
+Output (load ~85):
+
+```
+ ❯ test/runner-gateway.test.ts (20 tests | 3 failed) 124101ms
+     × build -> review (changes) -> rework by the original builder -> review (approve) -> test 30068ms
+     × rejects review data that does not match the outcome (score required) 30003ms
+     × large-risk cards need two distinct senior reviewers before test 30004ms
+ ❯ test/member-removal.test.ts (5 tests | 4 failed) 35928ms
+     × setup: the leaver's agent builds, the owner's reviewer bounces it, and the agent holds the card again 30026ms
+     × previews what the owner inherits 85ms
+     × removal: agents need a new home, claims are released with the last handoff, cards move to the owner 319ms
+     × re-homing: only onto the owner's own workstation; name, history and card go on 95ms
+ Test Files  2 failed (2)
+      Tests  7 failed | 18 passed (25)
+```
+
+The same 7 tests as in `gwp504f1` (and as the previous shift's check at 3240e9916), with the original config: they do not
+come from this branch. The three member-removal tests after the first fail because the first one (the setup) timed out.
+
+**Still open:** a second complete full run in a row with its summary, and the 1-worker subset run. Both need a devbox
+that is not at load 80+; at that load even the 26-file subset took 575 s at 8 workers.
