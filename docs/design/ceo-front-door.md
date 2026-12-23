@@ -589,6 +589,12 @@ infer." Over time the corrections and rules describe his way of running the org;
   - `createDevOpsRequest` (the REST route) stays for the hygiene and setup buttons, which are forms, not chats.
 - **Recipe work** is a DevOps request kind `recipe` (section 10) that ends with `aom recipe save` instead of
   `devops-done`.
+- **Runtimes.** The request runs on the DevOps engineer's own runtime and model, under the rules in docs/RUNNER.md,
+  "DevOps on every runtime and backend". Work that DevOps's runtime or backend refuses is refused by the runner before
+  anything is held (`shift.rejected`, `runtime_role_refused: <the guarantees and why>`). The server does not pass that text
+  back: the request goes back in the queue and its thread says the shift did not complete, so the CEO sees a request that
+  is still running, not the refusal (update 2026-12-23, GWP-520). The CEO that calls `aom ceo devops` may itself run on any
+  runtime (restricted outside Claude Code on a Claude model).
 
 ---
 
