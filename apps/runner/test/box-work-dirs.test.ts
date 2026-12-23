@@ -786,7 +786,9 @@ describe('GWP-566: the outer box narrowed for release prep', () => {
     expect(b.readOnlyCwd).toBe(false);
     expect(b.readDirs).toEqual(outer.cloneDirs);
     // the rest of the plan is the outer box's
-    expect(b.readonly.filter((p) => !creds.includes(p))).toEqual(a.readonly.filter((p) => !creds.includes(p)));
+    expect(b.readonly.filter((p) => !creds.includes(p))).toEqual(
+      a.readonly.filter((p) => !creds.includes(p)),
+    );
     // Claude Code's working folders: no credentials, no devops-tools
     const bound = new Set(boundDirsOf(b));
     const dirs = boxWorkDirs(prep, (p) => bound.has(p), systemRoBinds());

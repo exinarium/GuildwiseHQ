@@ -281,11 +281,21 @@ describe.each(['gemini', 'codex'] as const)(
         { kind: 'devops', releasePrepBox: { worktree: w.cwd, clone: w.cwd } },
         {
           kind: 'devops',
-          devopsGuard: { sessionRef: 's', shiftKind: 'release_prep', protectedBranches: [], approvedCommands: [] },
+          devopsGuard: {
+            sessionRef: 's',
+            shiftKind: 'release_prep',
+            protectedBranches: [],
+            approvedCommands: [],
+          },
         },
       ])
         await expect(
-          launchHarnessDevopsBox(cli, { shiftId: 's1', cwd: w.cwd, boxRequestId: 'prep-s1', ...over } as never, false, {} as never),
+          launchHarnessDevopsBox(
+            cli,
+            { shiftId: 's1', cwd: w.cwd, boxRequestId: 'prep-s1', ...over } as never,
+            false,
+            {} as never,
+          ),
         ).rejects.toThrow(new RegExp(`runtime_role_refused: .*${text}`));
       expect(w.launches).toHaveLength(0);
       expect(w.guardAtLaunch).toHaveLength(0);

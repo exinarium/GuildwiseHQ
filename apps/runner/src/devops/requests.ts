@@ -27,6 +27,9 @@ import { versionPinnedToolNames } from '../toolchain/stacks.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 
+/** GWP-566: the box id of a release prep shift (its outer box and config folder are this shift's only). */
+export const prepBoxId = (shiftId: string): string => `prep-${shiftId}`;
+
 /** A DevOps shift works one request of this workstation's DevOps engineer; it has no card or worktree. */
 export const devopsOf = (msg: ShiftStartMsg): DevopsShift | undefined =>
   msg.kind === 'devops' ? msg.devops : undefined;

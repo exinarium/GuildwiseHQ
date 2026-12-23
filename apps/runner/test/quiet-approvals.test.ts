@@ -475,6 +475,28 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
     ).toBe('scan');
   });
 
+  it('GWP-566: a DevOps release prep is refused when the box cannot start (cause box, never held); otherwise as before', () => {
+    const prep = { ...devopsMsg(), kind: 'release_prep' };
+    const r = routeDevopsShift(policyOf(), prep, deps({ prepInBox: true, boxMissing: 'bubblewrap too old' }));
+    expect(r.route).toBe('refuse');
+    if (r.route !== 'refuse') throw new Error('unreachable');
+    expect(r.reason).toBe(
+      "Release prep runs only in the runner's safety box, which cannot start on this computer: bubblewrap too old. Nothing was run. Fix it, then run `guildwise-runner setup` again.",
+    );
+    expect(r.blocked?.cause).toBe('box');
+    expect(r.blocked?.missing).toBe('bubblewrap too old');
+    // auto: refused as well, never run without the box
+    expect(
+      routeDevopsShift(policyOf({ devopsRequests: 'auto' }), prep, deps({ prepInBox: true, boxMissing: 'x' }))
+        .route,
+    ).toBe('refuse');
+    // the box starts: held for the local yes, or as before with auto
+    expect(routeDevopsShift(policyOf(), prep, deps({ prepInBox: true })).route).toBe('hold');
+    expect(
+      routeDevopsShift(policyOf({ devopsRequests: 'auto' }), prep, deps({ prepInBox: true })).route,
+    ).toBe('asBefore');
+  });
+
   it('a scan keeps its read-only sandbox (no hold); conflict work runs in the box (S7); release prep is as before', () => {
     expect(routeDevopsShift(policyOf(), devopsMsg({}, { scanKind: 'run_scan' }), deps()).route).toBe('scan');
     const card = devopsMsg({}, { conflictCard: { ref: 'TOY-1', branch: 'aom/toy-1' } });
