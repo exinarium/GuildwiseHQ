@@ -485,7 +485,7 @@ import { LocalRepoCreator } from './repo/local.ts';
 import { RepoMover } from './repo/move.ts';
 import { RemoteAccess } from './repo/remote-access.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
-import { sweepCheckoutRoots } from './review/benchmark/card-stage.ts';
+import { sweepCheckoutRoots } from './review/benchmark-checkouts.ts';
 import { liveBenchmarkLeases, sweepBenchmarkLeases, sweepDeadLeaseAgents } from './review/benchmark-lease.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
