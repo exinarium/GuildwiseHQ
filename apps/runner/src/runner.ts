@@ -561,13 +561,13 @@ import { inspectRepository } from './toolchain/inspect.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
-import { repairVulnerablePnpm } from './toolchain/pnpm.ts';
 import {
   chromiumMarkersIncomplete,
   PLAYWRIGHT_TOOL_ID,
   playwrightBrowsersPath,
   runnerChromiumStatus,
 } from './toolchain/playwright.ts';
+import { repairVulnerablePnpm } from './toolchain/pnpm.ts';
 import { prepareWorktree, prepNote } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';

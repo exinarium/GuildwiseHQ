@@ -151,12 +151,12 @@ export async function repairVulnerablePnpm(deps: PnpmRepairDeps): Promise<boolea
     deps.warned.add(msg);
     deps.log.warn(msg);
   };
-  const t = await deps.ensure().catch(
-    (err: unknown): { status: string; version?: string; detail?: string } => ({
+  const t = await deps
+    .ensure()
+    .catch((err: unknown): { status: string; version?: string; detail?: string } => ({
       status: 'failed',
       detail: err instanceof Error ? err.message : String(err),
-    }),
-  );
+    }));
   const still = vulnerablePnpmLinks(deps.root);
   if (t && (t.status === 'installed' || t.status === 'ok') && !still.length) {
     deps.log.info(

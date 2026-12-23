@@ -182,7 +182,8 @@ export async function npmDist(
   if (meta.name !== name || meta.version !== version || meta.dist?.tarball !== tarball)
     throw new UserInstallError(`the registry's ${name} ${version} metadata does not match`);
   const m = /^sha512-([A-Za-z0-9+/]+={0,2})$/.exec(meta.dist?.integrity ?? '');
-  if (!m?.[1]) throw new UserInstallError(`no sha512 integrity for ${name} ${version} in the registry metadata`);
+  if (!m?.[1])
+    throw new UserInstallError(`no sha512 integrity for ${name} ${version} in the registry metadata`);
   return { algo: 'sha512', hex: Buffer.from(m[1], 'base64').toString('hex') };
 }
 

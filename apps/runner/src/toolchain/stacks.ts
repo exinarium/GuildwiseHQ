@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { PNPM_VERSION } from './pins.ts';
 import {
   chromiumBuildFor,
   detectPlaywright,
@@ -7,7 +8,6 @@ import {
   playwrightChromiumUserInstall,
   playwrightVersionFor,
 } from './playwright.ts';
-import { PNPM_VERSION } from './pins.ts';
 import { pnpmInstallVersion, pnpmMinVersion, pnpmRefusal, pnpmVulnerable } from './pnpm.ts';
 import {
   androidCmdlineUserInstall,
