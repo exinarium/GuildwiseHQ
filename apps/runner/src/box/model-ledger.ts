@@ -30,7 +30,18 @@ export interface LedgerOptions {
   sessionRef?: string;
   shiftKind?: 'devops' | 'release_prep';
   now?: () => Date;
+  /** GWP-564: the wire format of the route (default `'anthropic'`: Claude Code's, Bedrock's and opencode's Anthropic key). */
+  dialect?: LedgerDialect;
+  /** GWP-564: the tool names that are the shell (default `['Bash']`, Claude Code's; opencode's is `['bash']`). */
+  shellTools?: readonly string[];
 }
+
+/** GWP-564: the model API formats the ledger reads. */
+export type LedgerDialect = 'anthropic' | 'openai-responses' | 'openai-chat' | 'gemini';
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+const recs = (v: unknown): Rec[] => (Array.isArray(v) ? v.filter(isRec) : []);
 
 interface MsgUsage {
   input: number;
@@ -76,7 +87,25 @@ export class ModelLedger {
   /** Every entry recorded so far (tests, diagnostics). */
   readonly entries: DevopsAuditEntry[] = [];
 
-  constructor(private readonly o: LedgerOptions = {}) {}
+  private readonly dialect: LedgerDialect;
+  private readonly shellTools: readonly string[];
+  private gemini = 0;
+
+  constructor(private readonly o: LedgerOptions = {}) {
+    this.dialect = o.dialect ?? 'anthropic';
+    this.shellTools = o.shellTools ?? ['Bash'];
+  }
+
+  private isShell(name: unknown): boolean {
+    return typeof name === 'string' && this.shellTools.includes(name);
+  }
+
+  /** A request-side tool result for a recorded shell call: the box's claim that it ran. */
+  private resultSeen(id: unknown): void {
+    if (typeof id !== 'string' || !this.requested.has(id) || this.seen.has(id)) return;
+    this.seen.add(id);
+    this.record(`proxy:result-seen ${id}`, '');
+  }
 
   get authFailed(): boolean {
     return this.authFailedFlag;
@@ -167,6 +196,10 @@ export class ModelLedger {
   /** The request side: a `tool_result` for a recorded Bash call is the box's claim that it ran. */
   private onRequest(body: JsonValue): void {
     if (!body || typeof body !== 'object' || Array.isArray(body) || body instanceof JsonNumber) return;
+    if (this.dialect !== 'anthropic') {
+      this.onProviderRequest(body as unknown as Rec);
+      return;
+    }
     const msgs = (body as Record<string, JsonValue>).messages;
     if (!Array.isArray(msgs)) return;
     for (const m of msgs) {
@@ -177,13 +210,106 @@ export class ModelLedger {
         if (!b || typeof b !== 'object' || Array.isArray(b) || b instanceof JsonNumber) continue;
         const bb = b as Record<string, JsonValue>;
         if (bb.type !== 'tool_result' || typeof bb.tool_use_id !== 'string') continue;
-        const id = bb.tool_use_id;
-        if (this.requested.has(id) && !this.seen.has(id)) {
-          this.seen.add(id);
-          this.record(`proxy:result-seen ${id}`, '');
-        }
+        this.resultSeen(bb.tool_use_id);
       }
     }
+  }
+
+  /**
+   * GWP-564: the request side of the other dialects. Responses: `input[]` items `function_call_output {call_id}`; chat:
+   * `messages[]` with `role: 'tool', tool_call_id`; Gemini: `contents[].parts[].functionResponse.id` (Gemini often sends no
+   * ids: then no `result-seen` is added, and the `requested` entry stands alone, as it does for any box's own claim).
+   */
+  private onProviderRequest(b: Rec): void {
+    if (this.dialect === 'openai-responses') {
+      for (const it of recs(b.input)) if (it.type === 'function_call_output') this.resultSeen(it.call_id);
+    } else if (this.dialect === 'openai-chat') {
+      for (const m of recs(b.messages)) if (m.role === 'tool') this.resultSeen(m.tool_call_id);
+    } else {
+      for (const c of recs(b.contents))
+        for (const p of recs(c.parts)) if (isRec(p.functionResponse)) this.resultSeen(p.functionResponse.id);
+    }
+  }
+
+  /** GWP-564: one response's (or one stream event's) Responses output item. */
+  private responsesItem(it: Rec): void {
+    if (it.type !== 'function_call' || !this.isShell(it.name)) return;
+    const id = typeof it.call_id === 'string' && it.call_id ? it.call_id : it.id;
+    if (typeof id !== 'string') return;
+    const args = typeof it.arguments === 'string' ? it.arguments : '';
+    this.bash(id, args, args.length > TOOL_INPUT_CAP);
+  }
+
+  /** GWP-564: the Gemini parts of one response or stream event. */
+  private geminiParts(e: Rec): void {
+    for (const c of recs(e.candidates)) {
+      const content = isRec(c.content) ? c.content : {};
+      for (const p of recs(content.parts)) {
+        const f = p.functionCall;
+        if (!isRec(f) || !this.isShell(f.name)) continue;
+        const id = typeof f.id === 'string' && f.id ? f.id : `gemini-${++this.gemini}`;
+        this.bash(id, isRec(f.args) ? f.args : undefined, false);
+      }
+    }
+  }
+
+  /** GWP-564: a non-streamed response body of the other dialects. */
+  private onProviderJson(j: Rec): void {
+    if (this.dialect === 'openai-responses') {
+      for (const it of recs(j.output)) this.responsesItem(it);
+    } else if (this.dialect === 'openai-chat') {
+      for (const c of recs(j.choices)) {
+        const m = isRec(c.message) ? c.message : {};
+        for (const t of recs(m.tool_calls)) {
+          const f = isRec(t.function) ? t.function : {};
+          if (typeof t.id !== 'string' || !this.isShell(f.name)) continue;
+          const args = typeof f.arguments === 'string' ? f.arguments : '';
+          this.bash(t.id, args, args.length > TOOL_INPUT_CAP);
+        }
+      }
+    } else this.geminiParts(j);
+  }
+
+  /**
+   * GWP-564: the stream events of the other dialects. Chat streams build each tool call from `delta.tool_calls[]` pieces by
+   * `index` and record it when its choice ends (or at the stream's end); `[DONE]` is not JSON and never reaches here.
+   */
+  private providerEventHandler(): { handle: (e: Rec) => void; end: () => void } {
+    if (this.dialect === 'openai-responses')
+      return {
+        handle: (e) => {
+          if (e.type === 'response.output_item.done' && isRec(e.item)) this.responsesItem(e.item);
+        },
+        end: () => {},
+      };
+    if (this.dialect === 'gemini') return { handle: (e) => this.geminiParts(e), end: () => {} };
+    const calls = new Map<number, { id: string; name: string; args: string; big: boolean }>();
+    const flush = (): void => {
+      for (const c of calls.values())
+        if (this.isShell(c.name)) this.bash(c.id, c.big ? undefined : c.args, c.big);
+      calls.clear();
+    };
+    return {
+      handle: (e) => {
+        for (const ch of recs(e.choices)) {
+          const d = isRec(ch.delta) ? ch.delta : {};
+          for (const t of recs(d.tool_calls)) {
+            const i = typeof t.index === 'number' ? t.index : 0;
+            const c = calls.get(i) ?? { id: '', name: '', args: '', big: false };
+            const f = isRec(t.function) ? t.function : {};
+            if (typeof t.id === 'string' && t.id) c.id = t.id;
+            if (typeof f.name === 'string' && f.name) c.name = f.name;
+            if (typeof f.arguments === 'string') {
+              if (c.args.length + f.arguments.length > TOOL_INPUT_CAP) c.big = true;
+              else c.args += f.arguments;
+            }
+            calls.set(i, c);
+          }
+          if (ch.finish_reason) flush();
+        }
+      },
+      end: flush,
+    };
   }
 
   /** A JSON (non-streaming) response body. */
@@ -194,12 +320,17 @@ export class ModelLedger {
     } catch {
       return;
     }
+    if (!isRec(j)) return;
+    if (this.dialect !== 'anthropic') {
+      this.onProviderJson(j);
+      return;
+    }
     if (j.type !== 'message') return;
     const key = typeof j.id === 'string' ? j.id : `anon-${++this.anon}`;
     this.setUsage(key, j.usage, typeof j.model === 'string' ? j.model : undefined);
     if (Array.isArray(j.content))
       for (const b of j.content as Array<Record<string, unknown>>)
-        if (b?.type === 'tool_use' && b.name === 'Bash' && typeof b.id === 'string')
+        if (b?.type === 'tool_use' && this.isShell(b.name) && typeof b.id === 'string')
           this.bash(b.id, b.input as Record<string, unknown>, false);
   }
 
@@ -258,7 +389,7 @@ export class ModelLedger {
           const b = (e.content_block ?? {}) as Record<string, unknown>;
           if (
             b.type === 'tool_use' &&
-            b.name === 'Bash' &&
+            this.isShell(b.name) &&
             typeof b.id === 'string' &&
             typeof e.index === 'number'
           ) {
@@ -294,7 +425,8 @@ export class ModelLedger {
   private sseSink(): { write(chunk: Buffer): void; end(): void } {
     let buf = '';
     const dec = new StringDecoder('utf8');
-    const handle = this.eventHandler();
+    const provider = this.dialect === 'anthropic' ? undefined : this.providerEventHandler();
+    const handle = provider ? provider.handle : this.eventHandler();
     const onEvent = (data: string): void => {
       let e: Record<string, unknown>;
       try {
@@ -328,6 +460,7 @@ export class ModelLedger {
       end: () => {
         buf += `${dec.end()}\n\n`;
         drain();
+        provider?.end();
       },
     };
   }

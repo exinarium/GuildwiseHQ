@@ -4,7 +4,7 @@ import { useMe } from '../../api/queries/auth.ts';
 import { useHireFromPack, usePackPersonas } from '../../api/queries/my-capabilities.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
 import { type Access, ProjectAccessEditor } from '../agents/ProjectAccess.tsx';
 import { ModelSelect, unionExtras, unionProviders } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
@@ -19,6 +19,7 @@ import {
   TextInput,
   useToast,
 } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 
 const toolsText = (tools: readonly string[]): string => (tools.length ? tools.join(', ') : 'read');
 
@@ -66,6 +67,21 @@ export function HirePackDialog({
   const acked = ackedFor === ackKey;
   const personas = q.data?.personas ?? [];
   const chosen = personas.filter((p) => p.key in picked);
+  // path-limited edit: a persona with a write scope (an architect or writer seat) cannot go to a computer with no working write limit
+  const writeLimits = station
+    ? chosen.map((p) => ({
+        name: p.name,
+        ...writeLimitCheck(station.runtimes, effectiveRuntime, {
+          roleKey: p.roleKey,
+          permissions: p.permissions,
+        }),
+      }))
+    : [];
+  const writeLimitBlocked = writeLimits.find((w) => w.problem);
+  const writeLimit = {
+    problem: writeLimitBlocked ? `${writeLimitBlocked.name}: ${writeLimitBlocked.problem}` : null,
+    unknown: !writeLimitBlocked && writeLimits.some((w) => w.unknown),
+  };
   const toggle = (key: string, name: string) =>
     setPicked((cur) => {
       const { [key]: gone, ...rest } = cur;
@@ -104,7 +120,8 @@ export function HirePackDialog({
     !!station &&
     accessOk &&
     (!privatePack || consent) &&
-    (!unsandboxed || acked);
+    (!unsandboxed || acked) &&
+    !writeLimit.problem;
   return (
     <Dialog
       open
@@ -241,6 +258,7 @@ export function HirePackDialog({
               extras={unionExtras(station ? [station] : [])}
               defaultLabel="The role's default"
             />
+            <WriteLimitNotice {...writeLimit} testId="persona-hire-write-limit" />
             {unsandboxed && station && (
               <div className="flex flex-col gap-2" data-testid="persona-hire-unsandboxed">
                 <SandboxWarning testId="persona-hire-sandbox-warning" role="alert" lead="Warning:">

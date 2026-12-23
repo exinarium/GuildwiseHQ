@@ -1,4 +1,4 @@
-import { type CrewId, crewPreset, type HireCrewRequest } from '@aom/shared';
+import { type CrewId, crewPreset, getBuiltinRole, type HireCrewRequest } from '@aom/shared';
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router';
 import { useAgents } from '../../api/queries/agents.ts';
@@ -6,9 +6,10 @@ import { useMe } from '../../api/queries/auth.ts';
 import { useAiSeats, useHireCrew } from '../../api/queries/crews.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Dialog, ErrorBox, Select } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 import { AiPlanCard } from './AiPlanCard.tsx';
 import { CrewPicker } from './CrewPicker.tsx';
 import {
@@ -61,11 +62,28 @@ export function CrewHireDialog({
   const ackKey = station?.id ?? '';
   const acked = ackedFor === ackKey;
   const preset = crewPreset(crewId);
+  // path-limited edit: the crew is one transaction, so one agent (the architect, the writer) that cannot be placed blocks it
+  const checks = station
+    ? preset.slots.map((s) => {
+        const role = getBuiltinRole(s.roleKey);
+        return role
+          ? writeLimitCheck(station.runtimes, CREW_RUNTIME, {
+              roleKey: role.key,
+              permissions: role.permissions,
+            })
+          : null;
+      })
+    : [];
+  const writeLimit = {
+    problem: checks.find((c) => c?.problem)?.problem ?? null,
+    unknown: checks.some((c) => c?.unknown),
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
     if (!station) errs.station = NO_COMPUTER_ROW;
+    if (writeLimit.problem) errs.station = writeLimit.problem;
     if (!manager && !effectiveProject) errs.project = PICK_A_PROJECT;
     if (unsandboxed && !acked) errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed computer';
     setErrors(errs);
@@ -125,6 +143,7 @@ export function CrewHireDialog({
           disabled={busy}
         />
         <AiPlanCard crew={preset} seats={seats} />
+        <WriteLimitNotice {...writeLimit} testId="crew-write-limit" />
         {unsandboxed && station && (
           <div className="flex flex-col gap-2" data-testid="crew-unsandboxed">
             <SandboxWarning testId="crew-sandbox-warning" role="alert" lead="Warning:">
@@ -151,7 +170,7 @@ export function CrewHireDialog({
           <Button onClick={() => onOpenChange(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" loading={busy} disabled={!station}>
+          <Button type="submit" variant="primary" loading={busy} disabled={!station || !!writeLimit.problem}>
             {HIRE_THE_CREW}
           </Button>
         </div>
