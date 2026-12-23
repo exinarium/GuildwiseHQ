@@ -3,8 +3,8 @@ import {
   CHAT_ACTIVITY_FEATURE,
   DELEGATE_GRANTS_FEATURE,
   DEVOPS_PARK_FEATURE,
-  DISK_GUARD_FEATURE,
   DEVOPS_STATE_CAPABILITY,
+  DISK_GUARD_FEATURE,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
   INVOLVEMENT_CHOICE_FEATURE,
@@ -162,9 +162,9 @@ import {
   syncClaudeAuthNotice,
   syncClaudeUsageNotice,
   syncLocalStepNotices,
+  syncLowDiskNotice,
   syncMcpSignInNotices,
   syncWindowErrorNotice,
-  syncLowDiskNotice,
 } from '../commands/workstation-notices.ts';
 import {
   activeMemberJoin,
@@ -220,6 +220,7 @@ import {
   failCommandFinal,
   requeueSentCommands,
 } from './commands-queue.ts';
+import { diskLimitsWire } from './disk-limits.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
 import { syncLocalHolds } from './local-holds.ts';
@@ -232,7 +233,6 @@ import {
   shiftLimitSettingOf,
   shiftLimitSourceFor,
 } from './shift-limit.ts';
-import { diskLimitsWire } from './disk-limits.ts';
 import { recordRepoCatalog } from './workstation-repos.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -621,8 +621,8 @@ export class RunnerHandlers {
         conn.disk = { ...status, receivedAt: this.ctx.clock.now() };
         // Room again: cards waiting for this workstation start now rather than at the next dispatch pass.
         if (wasHeld && !status.hold) this.ctx.services.dispatcher.trigger();
-        await syncLowDiskNotice(this.ctx, { id: conn.workstationId, userId: conn.userId }, status).catch((err) =>
-          this.ctx.log.warn({ err }, 'low disk notice failed'),
+        await syncLowDiskNotice(this.ctx, { id: conn.workstationId, userId: conn.userId }, status).catch(
+          (err) => this.ctx.log.warn({ err }, 'low disk notice failed'),
         );
         return;
       }

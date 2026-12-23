@@ -117,7 +117,9 @@ export interface DiskSpace {
   total: number;
 }
 
-type StatFs = (path: string) => Promise<{ bavail: number | bigint; bsize: number | bigint; blocks: number | bigint }>;
+type StatFs = (
+  path: string,
+) => Promise<{ bavail: number | bigint; bsize: number | bigint; blocks: number | bigint }>;
 
 /** Async free-space reading with a time limit (a hung network filesystem must not block the runner). Throws on error. */
 export async function readFreeBytes(
@@ -128,7 +130,10 @@ export async function readFreeBytes(
   const timeoutMs = opts.timeoutMs ?? DISK_READ_TIMEOUT_MS;
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`reading the free space of ${path} timed out after ${timeoutMs} ms`)), timeoutMs);
+    timer = setTimeout(
+      () => reject(new Error(`reading the free space of ${path} timed out after ${timeoutMs} ms`)),
+      timeoutMs,
+    );
     timer.unref?.();
   });
   try {
@@ -300,7 +305,9 @@ export async function measureDiskUsage(root: string, deps: MeasureDeps = {}): Pr
     // Docker measurement switched off.
   } else {
     const docker = deps.docker ?? defaultDockerCli();
-    const df = await docker.run(['system', 'df', '--format', '{{json .}}'], { timeoutMs: DOCKER_DF_TIMEOUT_MS });
+    const df = await docker.run(['system', 'df', '--format', '{{json .}}'], {
+      timeoutMs: DOCKER_DF_TIMEOUT_MS,
+    });
     if (df.spawnError) notes.push('Docker is not installed');
     else if (df.timedOut) notes.push('Docker did not answer');
     else if (df.exitCode !== 0) notes.push('Docker is not reachable');

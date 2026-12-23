@@ -1,7 +1,6 @@
 import type { DiskBreakdown, DiskStatusPayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import type { DockerCli } from '../src/checks/post-merge-images.ts';
-import { DiskGuard, type ResolvedDiskLimits } from '../src/health/disk-guard.ts';
 import {
   DEFAULT_DISK_STOP_BYTES,
   DEFAULT_DISK_WARN_BYTES,
@@ -13,6 +12,7 @@ import {
   readFreeBytes,
   validateDiskLimits,
 } from '../src/health/disk.ts';
+import { DiskGuard, type ResolvedDiskLimits } from '../src/health/disk-guard.ts';
 
 const GB = 1024 ** 3;
 const limits: ResolvedDiskLimits = { warnBytes: 15 * GB, stopBytes: 5 * GB, source: 'default' };
@@ -96,7 +96,9 @@ describe('validateDiskLimits', () => {
     expect(DEFAULT_DISK_WARN_BYTES).toBe(15 * GB);
     expect(DEFAULT_DISK_STOP_BYTES).toBe(5 * GB);
     expect(validateDiskLimits(10 * GB, 10 * GB)).toMatch(/must be lower than the warning limit/);
-    expect(validateDiskLimits(10 * GB, 20 * GB)).toMatch(/stop limit \(20 GB\) must be lower than the warning limit \(10 GB\)/);
+    expect(validateDiskLimits(10 * GB, 20 * GB)).toMatch(
+      /stop limit \(20 GB\) must be lower than the warning limit \(10 GB\)/,
+    );
     expect(validateDiskLimits(-1 * GB, 5 * GB)).toMatch(/at least 1 GB/);
     expect(validateDiskLimits(Number.NaN, 5 * GB)).toMatch(/numbers/);
   });
@@ -186,7 +188,11 @@ describe('DiskGuard', () => {
     l = { warnBytes: 20 * GB, stopBytes: 10 * GB, source: 'workstation_setting' };
     h.guard.limitsChanged();
     expect(h.guard.holding()).toBe(true);
-    expect(h.sent.at(-1)).toMatchObject({ hold: true, stopBytes: 10 * GB, limitSource: 'workstation_setting' });
+    expect(h.sent.at(-1)).toMatchObject({
+      hold: true,
+      stopBytes: 10 * GB,
+      limitSource: 'workstation_setting',
+    });
   });
 
   it('a breakdown that throws still leaves the warning with a failed breakdown and a note', async () => {
@@ -198,7 +204,10 @@ describe('DiskGuard', () => {
     h.setFree(10 * GB);
     await h.guard.tick();
     await h.guard.idle();
-    expect(h.sent.at(-1)).toMatchObject({ level: 'warning', breakdown: { state: 'failed', note: 'measuring failed: boom' } });
+    expect(h.sent.at(-1)).toMatchObject({
+      level: 'warning',
+      breakdown: { state: 'failed', note: 'measuring failed: boom' },
+    });
   });
 
   it('measures the breakdown at most every 30 minutes while low', async () => {
@@ -233,7 +242,8 @@ describe('measureDiskUsage', () => {
     run: async (argv) =>
       argv[0] === 'system'
         ? {
-            output: '{"Type":"Images","Size":"2GB"}\n{"Type":"Containers","Size":"500MB"}\n{"Type":"Build Cache","Size":"0B"}',
+            output:
+              '{"Type":"Images","Size":"2GB"}\n{"Type":"Containers","Size":"500MB"}\n{"Type":"Build Cache","Size":"0B"}',
             capped: false,
             exitCode: 0,
             timedOut: false,
@@ -277,7 +287,16 @@ describe('measureDiskUsage', () => {
   it('Docker not installed: partial with a note', async () => {
     const r = await measureDiskUsage('/data', {
       exec: du,
-      docker: { run: async () => ({ output: '', capped: false, exitCode: null, timedOut: false, aborted: false, spawnError: 'ENOENT' }) },
+      docker: {
+        run: async () => ({
+          output: '',
+          capped: false,
+          exitCode: null,
+          timedOut: false,
+          aborted: false,
+          spawnError: 'ENOENT',
+        }),
+      },
       deviceOf: () => 1,
       platform: 'linux',
     });
@@ -289,7 +308,9 @@ describe('measureDiskUsage', () => {
   it('nothing measurable: failed with a note, never throws', async () => {
     const r = await measureDiskUsage('/data', {
       exec: async () => ({ stdout: '', exitCode: null, timedOut: true }),
-      docker: { run: async () => ({ output: '', capped: false, exitCode: null, timedOut: true, aborted: false }) },
+      docker: {
+        run: async () => ({ output: '', capped: false, exitCode: null, timedOut: true, aborted: false }),
+      },
       deviceOf: () => {
         throw new Error('nope');
       },

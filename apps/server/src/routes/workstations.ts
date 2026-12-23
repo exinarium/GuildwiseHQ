@@ -8,9 +8,9 @@ import {
   RemoveToolchainRequestSchema,
   RetireWorkstationRequestSchema,
   RunnerPairRequestSchema,
+  SetDiskLimitsRequestSchema,
   SetModelOverrideRequestSchema,
   SetOrgFolderRequestSchema,
-  SetDiskLimitsRequestSchema,
   SetShiftLimitRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -29,8 +29,8 @@ import {
   createPairingCode,
   pairRunner,
   renameWorkstation,
-  setModelOverride,
   setDiskLimits,
+  setModelOverride,
   setShiftLimit,
   unlinkImpact,
   unlinkWorkstation,

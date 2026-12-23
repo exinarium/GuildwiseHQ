@@ -10,7 +10,6 @@ import {
 } from '../apps/index.ts';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
 import { BootstrapStepPayloadSchema } from '../bootstrap/protocol.ts';
-import { DiskLimitsWireSchema, DiskStatusPayloadSchema } from './disk.ts';
 import { PackAgentBriefSchema } from '../capabilities/pack-team.ts';
 import {
   PackAuthorSavePayloadSchema,
@@ -219,6 +218,7 @@ import {
   VaultWriteFileCommandSchema,
 } from '../vaults/index.ts';
 import { type AgentRuntimeSpec, AgentRuntimeSpecSchema } from './agent-runtime.ts';
+import { DiskLimitsWireSchema, DiskStatusPayloadSchema } from './disk.ts';
 import { LedgerMatchSchema, RpcMethodSchema, ShiftReportSchema } from './ipc.ts';
 import {
   ApprovalDenyPayloadSchema,

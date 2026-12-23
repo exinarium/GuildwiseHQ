@@ -46,6 +46,7 @@ import { AgentToolchains } from '../components/workstations/AgentToolchains.tsx'
 import { CheckForUpdates } from '../components/workstations/CheckForUpdates.tsx';
 import { ClaudeAccountsTable } from '../components/workstations/ClaudeAccountsTable.tsx';
 import { CloudWorkstations } from '../components/workstations/CloudWorkstations.tsx';
+import { DiskLimits, DiskSpaceStatus } from '../components/workstations/DiskSpace.tsx';
 import { ModelProviders } from '../components/workstations/ModelProviders.tsx';
 import { OfficeOnlyBadge } from '../components/workstations/OfficeOnly.tsx';
 import { OrgSourceFolder } from '../components/workstations/OrgSourceFolder.tsx';
@@ -487,6 +488,7 @@ export function WorkstationCard({
             </Button>
           </div>
         </div>
+        <DiskSpaceStatus w={w} />
         {expanded && (
           <div id={bodyId} data-testid="workstation-details">
             <WorkstationSignIns w={w} />
@@ -541,6 +543,7 @@ export function WorkstationCard({
                 </p>
                 <ShiftLimitStatus w={w} />
                 {!admin && <ShiftLimit w={w} />}
+                {!admin && <DiskLimits w={w} />}
                 {!admin && <CardlessShifts workstationId={w.id} />}
               </div>
               <div>

@@ -1457,7 +1457,13 @@ export class ShiftSupervisor {
     // Low disk: no new shift starts below the stop limit. Running and resumed shifts go on; DevOps shifts free the
     // space; chat and CEO turns write almost nothing. Before the slot check, which must stay synchronous with
     // `active.set`.
-    if (!resume && !opts.recheckOnly && msg.kind !== 'devops' && takesShiftSlot(msg.kind) && this.deps.diskHold) {
+    if (
+      !resume &&
+      !opts.recheckOnly &&
+      msg.kind !== 'devops' &&
+      takesShiftSlot(msg.kind) &&
+      this.deps.diskHold
+    ) {
       const hold = await this.deps.diskHold().catch(() => null);
       if (this.active.has(msg.shiftId)) return; // redelivered while reading
       if (hold) {

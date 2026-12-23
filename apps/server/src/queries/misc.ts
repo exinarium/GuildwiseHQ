@@ -3,6 +3,7 @@ import {
   ComponentRulesSchema,
   DEFAULT_MAX_RUN_ENVIRONMENTS,
   DEFAULT_STOP_LOSS,
+  DISK_GUARD_CAPABILITY,
   detectForgeKind,
   effectiveSignOff,
   isOrgOperational,
@@ -21,7 +22,6 @@ import {
   repoTagUrl,
   reviewSettingsStatus,
   SHIFT_LIMIT_CAPABILITY,
-  DISK_GUARD_CAPABILITY,
   SizeUnitSchema,
   StopLossSettingsSchema,
   StoredRiskMapSchema,
@@ -681,7 +681,13 @@ export function shiftsDto(
 export function diskDto(ctx: Ctx, w: Row, caps: Row | undefined): NonNullable<WorkstationDto['disk']> {
   const conn = ctx.services.runners.isOnline(w.id) ? ctx.services.runners.get(w.id) : undefined;
   const d = conn?.disk;
-  const state = !d ? 'unknown' : d.hold ? 'paused' : d.level === 'warning' || d.level === 'stop' ? 'warning' : d.level;
+  const state = !d
+    ? 'unknown'
+    : d.hold
+      ? 'paused'
+      : d.level === 'warning' || d.level === 'stop'
+        ? 'warning'
+        : d.level;
   return {
     state,
     freeBytes: d?.freeBytes ?? null,

@@ -508,7 +508,10 @@ How to fix it on ${w.name}: if the .git folder holds empty files left by an inte
 /** The Desk text of a low-disk notice; fixed for the whole episode (`reconcile` would replace an item whose text changes). */
 export function lowDiskText(
   workstation: string,
-  s: Pick<DiskStatusPayload, 'freeBytes' | 'path' | 'warnBytes' | 'stopBytes' | 'resumeBytes' | 'warnClearBytes' | 'breakdown'>,
+  s: Pick<
+    DiskStatusPayload,
+    'freeBytes' | 'path' | 'warnBytes' | 'stopBytes' | 'resumeBytes' | 'warnClearBytes' | 'breakdown'
+  >,
 ): { title: string; body: string } {
   const free = s.freeBytes === null ? 'unknown' : formatDiskGb(s.freeBytes);
   const b = s.breakdown;
@@ -518,10 +521,14 @@ export function lowDiskText(
   else {
     const list = [...b.items]
       .sort((x, y) => y.bytes - x.bytes)
-      .map((i) => `${DISK_USAGE_LABEL[i.category]} ${formatDiskGb(i.bytes)}${i.elsewhere ? ' (on another drive)' : ''}`)
+      .map(
+        (i) =>
+          `${DISK_USAGE_LABEL[i.category]} ${formatDiskGb(i.bytes)}${i.elsewhere ? ' (on another drive)' : ''}`,
+      )
       .join(', ');
     uses = `What uses the most: ${list}.`;
-    if (b.state !== 'complete') uses += ` The breakdown is incomplete. Not measured: ${b.note ?? 'part of it'}.`;
+    if (b.state !== 'complete')
+      uses += ` The breakdown is incomplete. Not measured: ${b.note ?? 'part of it'}.`;
   }
   return {
     title: `Low disk space on ${workstation}: ${free} free`,
@@ -543,9 +550,11 @@ export async function syncLowDiskNotice(ctx: Ctx, ws: WsRef, s: DiskStatusPayloa
   const prefix = `low_disk:${ws.id}:`;
   if (s.level === 'ok') {
     await withAppendTx(ctx.pool, async (tx) => {
-      const w = await one<{ low_disk_since: Date | null }>(tx, 'SELECT low_disk_since FROM workstations WHERE id=$1', [
-        ws.id,
-      ]);
+      const w = await one<{ low_disk_since: Date | null }>(
+        tx,
+        'SELECT low_disk_since FROM workstations WHERE id=$1',
+        [ws.id],
+      );
       if (!w?.low_disk_since) return;
       await reconcile(ctx, tx, ws, DESK_SUBKIND.workstationLowDisk, prefix, []);
       await one(tx, 'UPDATE workstations SET low_disk_since=NULL WHERE id=$1 RETURNING id', [ws.id]);
@@ -554,10 +563,11 @@ export async function syncLowDiskNotice(ctx: Ctx, ws: WsRef, s: DiskStatusPayloa
   }
   const now = ctx.clock.now();
   const mails = await withAppendTx(ctx.pool, async (tx) => {
-    await one(tx, 'UPDATE workstations SET low_disk_since=$2 WHERE id=$1 AND low_disk_since IS NULL RETURNING id', [
-      ws.id,
-      now,
-    ]);
+    await one(
+      tx,
+      'UPDATE workstations SET low_disk_since=$2 WHERE id=$1 AND low_disk_since IS NULL RETURNING id',
+      [ws.id, now],
+    );
     const w = await one<{ name: string; low_disk_since: Date | null }>(
       tx,
       'SELECT name, low_disk_since FROM workstations WHERE id=$1',
@@ -565,7 +575,8 @@ export async function syncLowDiskNotice(ctx: Ctx, ws: WsRef, s: DiskStatusPayloa
     );
     if (!w?.low_disk_since) return [];
     const since = new Date(w.low_disk_since);
-    if (s.breakdown?.state === 'pending' && now.getTime() - since.getTime() < LOW_DISK_BREAKDOWN_WAIT_MS) return [];
+    if (s.breakdown?.state === 'pending' && now.getTime() - since.getTime() < LOW_DISK_BREAKDOWN_WAIT_MS)
+      return [];
     const key = `${prefix}${since.toISOString()}`;
     const existing = await one(
       tx,
@@ -576,7 +587,10 @@ export async function syncLowDiskNotice(ctx: Ctx, ws: WsRef, s: DiskStatusPayloa
     const orgs = (await agentOrgs(tx, ws.id)).sort();
     const orgId = orgs[0];
     if (!orgId) {
-      ctx.log.warn({ workstationId: ws.id }, 'low disk notice not raised: no organization uses this workstation');
+      ctx.log.warn(
+        { workstationId: ws.id },
+        'low disk notice not raised: no organization uses this workstation',
+      );
       return [];
     }
     const text = lowDiskText(w.name, s);

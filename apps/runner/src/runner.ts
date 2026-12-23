@@ -59,9 +59,13 @@ import {
   DevopsApprovalDataSchema,
   type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
+  DISK_GUARD_CAPABILITY,
+  DISK_GUARD_FEATURE,
+  type DiskLimitsWire,
   defaultHost,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
+  GIB,
   HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
   INVOLVEMENT_CHOICE_FEATURE,
@@ -147,10 +151,6 @@ import {
   SETUP_SCAN_CAPABILITY,
   type ServerToRunner,
   SHIFT_LIMIT_CAPABILITY,
-  DISK_GUARD_CAPABILITY,
-  DISK_GUARD_FEATURE,
-  type DiskLimitsWire,
-  GIB,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
@@ -380,7 +380,6 @@ import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
-import { DiskGuard, type ResolvedDiskLimits } from './health/disk-guard.ts';
 import {
   DEFAULT_DISK_STOP_BYTES,
   DEFAULT_DISK_WARN_BYTES,
@@ -388,6 +387,7 @@ import {
   measureDiskUsage,
   validateDiskLimits,
 } from './health/disk.ts';
+import { DiskGuard, type ResolvedDiskLimits } from './health/disk-guard.ts';
 import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
@@ -2372,18 +2372,19 @@ export class Runner {
   }
   private makeDiskGuard(): DiskGuard {
     return new DiskGuard({
-    root: this.paths.root,
-    limits: () => this.diskLimits(),
-    log: this.log,
-    measure: () =>
-      measureDiskUsage(this.paths.root, {
-        docker: localRunDockerOff(this.authority.policy()).length === 0 ? defaultDockerCli() : null,
-        toolRoot: this.opts.toolchainsRoot ?? toolchainsRoot(),
-      }),
-    onStatus: (s) => {
-      if (this.client.isReady && this.serverFeatures.has(DISK_GUARD_FEATURE)) this.client.send('disk.status', s);
-    },
-  });
+      root: this.paths.root,
+      limits: () => this.diskLimits(),
+      log: this.log,
+      measure: () =>
+        measureDiskUsage(this.paths.root, {
+          docker: localRunDockerOff(this.authority.policy()).length === 0 ? defaultDockerCli() : null,
+          toolRoot: this.opts.toolchainsRoot ?? toolchainsRoot(),
+        }),
+      onStatus: (s) => {
+        if (this.client.isReady && this.serverFeatures.has(DISK_GUARD_FEATURE))
+          this.client.send('disk.status', s);
+      },
+    });
   }
   private diskLimitsInvalidLogged = false;
 
@@ -2407,7 +2408,8 @@ export class Runner {
           : 'default';
     const problem = validateDiskLimits(warnBytes, stopBytes);
     if (problem) {
-      if (!this.diskLimitsInvalidLogged) this.log.warn(`disk limits not usable (${problem}); using the defaults`);
+      if (!this.diskLimitsInvalidLogged)
+        this.log.warn(`disk limits not usable (${problem}); using the defaults`);
       this.diskLimitsInvalidLogged = true;
       return { warnBytes: DEFAULT_DISK_WARN_BYTES, stopBytes: DEFAULT_DISK_STOP_BYTES, source: 'default' };
     }

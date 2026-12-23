@@ -177,9 +177,22 @@ export class DiskGuard {
   /** Sends the status when what matters changed (level, hold, breakdown state, limits) or it is due for a refresh. */
   private report(force = false): void {
     const s = this.status();
-    const key = JSON.stringify([s.level, s.hold, s.warnBytes, s.stopBytes, s.breakdown?.state, s.breakdown?.measuredAt]);
+    const key = JSON.stringify([
+      s.level,
+      s.hold,
+      s.warnBytes,
+      s.stopBytes,
+      s.breakdown?.state,
+      s.breakdown?.measuredAt,
+    ]);
     const now = this.now();
-    if (!force && this.lastSent && this.lastSent.key === key && now - this.lastSent.at < DISK_STATUS_REFRESH_MS) return;
+    if (
+      !force &&
+      this.lastSent &&
+      this.lastSent.key === key &&
+      now - this.lastSent.at < DISK_STATUS_REFRESH_MS
+    )
+      return;
     this.lastSent = { key, at: now };
     try {
       this.deps.onStatus(s);

@@ -17,6 +17,7 @@ import {
   RetirePreviewSchema,
   type RetireWorkstationRequest,
   RetireWorkstationResponseSchema,
+  type SetDiskLimitsRequest,
   type SetModelOverrideRequest,
   type SetShiftLimitRequest,
   type SetWorkstationServingResponse,
@@ -187,6 +188,15 @@ export function useSetShiftLimit(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (limit: SetShiftLimitRequest['limit']) => put(`/workstations/${id}/shift-limit`, { limit }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
+  });
+}
+
+/** The low-disk limits of the workstation in GB (null: not chosen). */
+export function useSetDiskLimits(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SetDiskLimitsRequest) => put(`/workstations/${id}/disk-limits`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
   });
 }

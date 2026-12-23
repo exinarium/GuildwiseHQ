@@ -2,7 +2,10 @@ import { DISK_GUARD_CAPABILITY, type DiskLimitsWire, GIB } from '@aom/shared';
 import { exec, one, type Queryable } from '../db/sql.ts';
 
 /** The owner's low-disk limits on a workstation row, in bytes for the runner (null: not chosen). */
-export const diskLimitsWire = (row: { disk_warn_gb?: number | null; disk_stop_gb?: number | null }): DiskLimitsWire => ({
+export const diskLimitsWire = (row: {
+  disk_warn_gb?: number | null;
+  disk_stop_gb?: number | null;
+}): DiskLimitsWire => ({
   warnBytes: row.disk_warn_gb == null ? null : Math.round(Number(row.disk_warn_gb) * GIB),
   stopBytes: row.disk_stop_gb == null ? null : Math.round(Number(row.disk_stop_gb) * GIB),
 });

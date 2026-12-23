@@ -25,7 +25,11 @@ async function start(
 }
 
 function send() {
-  const msg = makeShiftStart({ agentId: AGENT, stage: 'build', remoteNormalized: (h as Harness).repo.remoteNormalized });
+  const msg = makeShiftStart({
+    agentId: AGENT,
+    stage: 'build',
+    remoteNormalized: (h as Harness).repo.remoteNormalized,
+  });
   (h as Harness).server.send('shift.start', msg);
   return msg.shiftId as string;
 }
