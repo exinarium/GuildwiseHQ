@@ -2154,6 +2154,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
       const releaseWriters = await holdWriters(opened.filter((f) => f.writable !== false).map((f) => f.real));
       const session = spawnSession({
+        otherBranchesFenced: true,
         bin: l.command.bin,
         args: l.command.args,
         cwd: input.cwd,
@@ -2569,37 +2570,42 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
       const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
-      return spawnSession({
-        bin: shielded.bin,
-        args: shielded.args,
-        ...(shielded.wrapped ? { agentWrapped: true } : {}),
-        cwd: input.cwd,
-        env: cmd.env,
-        inheritEnv: false,
-        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
-        parseLine: (l) => parser.parseLine(l),
-        usage: () =>
-          bk
-            ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
-            : parser.usage(),
-        contextTokens: () => parser.contextTokens(),
-        nativeSubagentUsage: () =>
-          input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
-        logFile: input.logFile,
-        exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
-        ...hooks,
-        onExit: async (r) => {
-          try {
-            await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
-          } finally {
-            dropPlaceholders();
-            releaseRepo();
-            bk?.cleanup();
-            if (guard) rmSync(guard.file, { force: true });
-            end();
-          }
-        },
-      });
+      // GWP-538: other cards' branches are fenced only inside the shield (Linux) or by Seatbelt (macOS)
+      const otherBranchesFenced = !!shielded.wrapped || (this.host.platform ?? process.platform) === 'darwin';
+      return Object.assign(
+        spawnSession({
+          bin: shielded.bin,
+          args: shielded.args,
+          ...(shielded.wrapped ? { agentWrapped: true } : {}),
+          cwd: input.cwd,
+          env: cmd.env,
+          inheritEnv: false,
+          ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+          parseLine: (l) => parser.parseLine(l),
+          usage: () =>
+            bk
+              ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
+              : parser.usage(),
+          contextTokens: () => parser.contextTokens(),
+          nativeSubagentUsage: () =>
+            input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
+          logFile: input.logFile,
+          exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+          ...hooks,
+          onExit: async (r) => {
+            try {
+              await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
+            } finally {
+              dropPlaceholders();
+              releaseRepo();
+              bk?.cleanup();
+              if (guard) rmSync(guard.file, { force: true });
+              end();
+            }
+          },
+        }),
+        { otherBranchesFenced },
+      );
     } catch (err) {
       end();
       throw err;
@@ -2717,6 +2723,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // here; the callers' catch releases the rest (own settings, lease, scoped config dir, the backend key)
     try {
       const session = spawnSession({
+        otherBranchesFenced: true,
         bin: launch.command.bin,
         args: launch.command.args,
         cwd: input.cwd,

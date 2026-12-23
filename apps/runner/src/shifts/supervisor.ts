@@ -483,6 +483,7 @@ import {
   uncommittedOutOfScope,
   workRefGuardInput,
 } from './guard.ts';
+import { describeOtherBranch, otherBranchChanges, restoreOtherBranches } from './other-branches.ts';
 import { Quarantine, sameClonePath } from './quarantine.ts';
 import {
   loadSnapshot,
@@ -533,21 +534,49 @@ const insideCheckout = (name: string, pin: { worktree: string; adminDir: string 
   [pin.worktree, pin.adminDir].some((d) => name === d || name.startsWith(`${d}/`));
 
 /** GWP-358: the card branches of worktrees where a committing shift ran (from, to; no `to` while it runs). */
-const committingWindows: { shiftId: string; branch: string; from: number; to?: number }[] = [];
+const committingWindows: { shiftId: string; branch: string; from: number; to?: number; clone?: string }[] =
+  [];
 export const noteCommittingShift = (
   shiftId: string,
   branch: string,
   ended = false,
   now = Date.now(),
+  clone?: string,
 ): void => {
   const w = committingWindows.find((x) => x.shiftId === shiftId);
   if (w) {
     if (ended) w.to = now;
     return;
   }
-  committingWindows.push({ shiftId, branch, from: now, ...(ended ? { to: now } : {}) });
+  committingWindows.push({
+    shiftId,
+    branch,
+    from: now,
+    ...(ended ? { to: now } : {}),
+    ...(clone ? { clone } : {}),
+  });
   if (committingWindows.length > 500) committingWindows.splice(0, 100);
 };
+/** GWP-538: when this runner process started; windows of shifts before it are unknown. */
+const RUNNER_STARTED_MS = Date.now();
+/**
+ * GWP-538: another committing shift's window on the clone `commonDir` overlapped the time since `sinceMs` (not counting
+ * `except`), or `sinceMs` lies before this runner process started (the windows of that time are unknown: doubt). A window
+ * whose clone is unknown counts.
+ */
+export const otherWriterLiveSince = (
+  sinceMs: number,
+  except: string,
+  commonDir: string,
+  startedMs = RUNNER_STARTED_MS,
+): boolean =>
+  sinceMs < startedMs ||
+  committingWindows.some(
+    (w) =>
+      w.shiftId !== except &&
+      (w.to === undefined || w.to >= sinceMs - 2000) &&
+      (!w.clone || sameClonePath(commonDir, w.clone)),
+  );
 /** Branches whose committing shift overlapped the time since `sinceMs` (not counting `except`). */
 export const committingBranchesSince = (sinceMs: number, except: string): Set<string> =>
   new Set(
@@ -2623,7 +2652,8 @@ export class ShiftSupervisor {
       }
       cwd = s.worktree.path;
       s.releaseWorktree = holdWorktree(cwd, msg.shiftId);
-      if (msg.agent.permissions.mayCommit) noteCommittingShift(msg.shiftId, s.worktree.branchName);
+      if (msg.agent.permissions.mayCommit)
+        noteCommittingShift(msg.shiftId, s.worktree.branchName, false, Date.now(), repo.localPath);
       if (s.worktree.recoveredFrom) {
         const note = `the worktree was left on ${s.worktree.recoveredFrom} (a conflict attempt that did not finish); it was clean and had nothing of its own, so it was switched back to ${s.worktree.branchName}`;
         this.addProgress(s, 'status', note);
@@ -3598,6 +3628,13 @@ export class ShiftSupervisor {
       s.repoRestored = true;
       await this.restoreRepoAtEnd(s);
     }
+
+    // GWP-538: a committing session that ran without the other-branch fence (no main-clone shield) may not leave another
+    // card's branch changed
+    if (s.worktree && msg.agent.permissions.mayCommit && s.session?.otherBranchesFenced !== true)
+      await this.undoOtherBranches(s).catch((err) =>
+        this.log.error(`shift ${msg.shiftId}: other cards' branches could not be checked`, err),
+      );
 
     // a DevOps shift that changed a card worktree after its report (or without one): reverted all the same (finding 2),
     // before any early return below (usage limit, expired login: REVIEW B2)
@@ -4999,16 +5036,36 @@ export class ShiftSupervisor {
     s: ActiveShift,
   ): Pick<
     GuardInput,
-    'repoAtStart' | 'refJournal' | 'committingBranches' | 'originNow' | 'runnerConfigKeys'
+    | 'repoAtStart'
+    | 'refJournal'
+    | 'committingBranches'
+    | 'originNow'
+    | 'runnerConfigKeys'
+    | 'cardRef'
+    | 'projectKey'
+    | 'ownTicketBranchPart'
+    | 'cardBranchPrefix'
+    | 'protectedBranches'
+    | 'baseBranch'
+    | 'otherWriterLive'
   > {
     const snap = s.repoAtStart;
     if (!snap) return {};
+    const { msg } = s;
+    const protectedBranches = protectedBranchesOf(s);
     return {
       repoAtStart: snap,
       refJournal: () => getRefJournal()?.since(snap.takenAtMs) ?? [],
       runnerConfigKeys: () => getRefJournal()?.configKeysSince(snap.takenAtMs) ?? new Set<string>(),
-      committingBranches: () => committingBranchesSince(snap.takenAtMs, s.msg.shiftId),
+      committingBranches: () => committingBranchesSince(snap.takenAtMs, msg.shiftId),
       originNow: () => this.originNow(s),
+      // GWP-538: what tells another writer's branch change from this shift's
+      cardRef: msg.brief.card.ref,
+      projectKey: msg.brief.project.key,
+      ...workRefGuardInput(msg.brief.card, msg.brief.project),
+      ...(protectedBranches.length ? { protectedBranches } : {}),
+      ...(s.worktree?.baseBranch ? { baseBranch: s.worktree.baseBranch } : {}),
+      otherWriterLive: () => otherWriterLiveSince(snap.takenAtMs, msg.shiftId, snap.pin.commonDir),
     };
   }
 
@@ -5142,7 +5199,23 @@ export class ShiftSupervisor {
     if (!snap || (!s.worktree && !s.readOnlyCheckout)) return;
     const ref = s.msg.brief.card.ref;
     try {
-      const undone = await restoreRepo(snap, snapshotBranchOf(s), repoCompareOpts(this.repoGuardInput(s)));
+      const { undone, left } = await restoreRepo(
+        snap,
+        snapshotBranchOf(s),
+        repoCompareOpts(this.repoGuardInput(s)),
+      );
+      if (left.length > 0) {
+        // GWP-538: other writers' ref changes are never put back and are no violation of this shift
+        const kept = left
+          .slice(0, 10)
+          .map((c) => `${c.detail} (${c.why ?? 'another writer'})`)
+          .join('; ');
+        this.log.warn(`${ref} shift ${s.msg.shiftId}: the read-only rollback left as is: ${kept}`);
+        await this.submit(s, {
+          kind: 'comment',
+          note: `Left as is (changed by another writer during this shift): ${kept}. Check them if they look wrong.`,
+        }).catch(() => undefined);
+      }
       if (undone.length === 0) return;
       for (const c of undone) {
         const v = { rule: c.rule, detail: c.detail };
@@ -5167,6 +5240,70 @@ export class ShiftSupervisor {
         err instanceof RestoreError ? err.pending : undefined,
       );
     }
+  }
+
+  /**
+   * GWP-538: at the end of a committing shift whose session ran without the other-branch fence, puts back other cards'
+   * branches it moved, created or deleted (compare-and-swap through the runner's git). The shift's own work on such a
+   * branch is a `commits_on_other_branch` violation; anything else a card comment naming the removed value. The card's
+   * own branch is never touched.
+   */
+  private async undoOtherBranches(s: ActiveShift): Promise<void> {
+    const wt = s.worktree;
+    if (!wt) return;
+    const { msg } = s;
+    // the start state is unknown (the listing failed): every other branch would look created by this shift
+    if (!s.branchesAtStart || !(wt.branchName in s.branchesAtStart)) {
+      this.log.warn(
+        `${msg.brief.card.ref} shift ${msg.shiftId}: the branches at the start are unknown; other cards' branches are left as they are`,
+      );
+      return;
+    }
+    const since = s.startedAtMs ?? Date.now();
+    const protectedBranches = protectedBranchesOf(s);
+    const originTips = await this.originTipsFor(s).catch(() => [] as string[]);
+    const changes = await otherBranchChanges({
+      worktree: wt.path,
+      branchName: wt.branchName,
+      branchesAtStart: s.branchesAtStart,
+      startedAtMs: since,
+      cardRef: msg.brief.card.ref,
+      projectKey: msg.brief.project.key,
+      ...workRefGuardInput(msg.brief.card, msg.brief.project),
+      ...(protectedBranches.length ? { protectedBranches } : {}),
+      ...(wt.baseBranch ? { baseBranch: wt.baseBranch } : {}),
+      ...(originTips.length ? { originTips } : {}),
+      refJournal: () => getRefJournal()?.since(since) ?? [],
+      committingBranches: () => committingBranchesSince(since, msg.shiftId),
+    });
+    if (changes.length === 0) return;
+    const { restored, raced } = await restoreOtherBranches(wt.path, changes);
+    const own = restored.filter((c) => c.own);
+    if (own.length > 0) {
+      const v = {
+        rule: 'commits_on_other_branch',
+        detail: `Branches other than ${wt.branchName} changed with this shift's commits and were put back: ${own.map(describeOtherBranch).join(', ')}`,
+      };
+      if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
+        s.guardViolations.push(v);
+    }
+    const list = restored.map(describeOtherBranch).join('; ');
+    const keep = restored
+      .map((c) =>
+        c.to ? `git update-ref refs/heads/${c.branch} ${c.to}` : `git update-ref -d refs/heads/${c.branch}`,
+      )
+      .join('; ');
+    if (restored.length > 0) {
+      this.log.warn(`${msg.brief.card.ref} shift ${msg.shiftId}: put back other cards' branches: ${list}`);
+      await this.submit(s, {
+        kind: 'comment',
+        note: `The runner put back ${list}: it changed during this shift, which ran without the other-branch fence (main-clone shield unavailable). To keep the change, run \`${keep}\` in ${wt.path}.`,
+      }).catch(() => undefined);
+    }
+    if (raced.length > 0)
+      this.log.warn(
+        `${msg.brief.card.ref} shift ${msg.shiftId}: left as is (moved again while being put back): ${raced.map(describeOtherBranch).join('; ')}`,
+      );
   }
 
   /**

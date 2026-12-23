@@ -13,8 +13,9 @@ cleanupTmp();
 
 /**
  * GWP-480 rework: Codex's own profile on Linux builds a new bubblewrap per command from a table fixed at session start, so
- * the other branches are fenced by the main-clone shield (one --ro-bind-try at its start), not by the table. Without the
- * shield the table keeps the whole fence: the other branches are never left writable.
+ * the other branches are fenced by the main-clone shield (one --ro-bind-try at its start), not by the table. GWP-538:
+ * without the shield the table still keeps the stable fence only (a branch path would be planted as an empty file); the
+ * session reports `otherBranchesFenced: false` and the runner puts other cards' branch changes back at the shift end.
  */
 
 /** A fake bwrap that records its argv and exits 0 (the session never reaches a real codex). */
@@ -123,7 +124,9 @@ describe('Codex own profile on Linux runs inside the main-clone shield (GWP-480)
       shieldBwrap: () => ({ ok: true, path: bwrap.bin, real: bwrap.bin }),
       shieldProbe: async () => ({ ok: true }),
     });
-    await drain(await t.adapter.start(t.input));
+    const session = await t.adapter.start(t.input);
+    expect(session.otherBranchesFenced).toBe(true);
+    await drain(session);
     const args = bwrap.argv();
     const fence = branchRefFence(t.cwd);
     expect(fence).toContain(join(t.common, 'refs', 'heads', 'guildwise', 'x-2a'));
@@ -138,7 +141,7 @@ describe('Codex own profile on Linux runs inside the main-clone shield (GWP-480)
     for (const p of fence) expect(profile, p).not.toContain(JSON.stringify(p));
   });
 
-  it('without the shield (bwrap cannot nest) the profile keeps the whole fence and a warning is given', async () => {
+  it('without the shield (bwrap cannot nest) the profile keeps the stable fence only, unfenced, and a warning is given', async () => {
     resetShieldWarning();
     const warnings: string[] = [];
     const t = setup({
@@ -146,13 +149,18 @@ describe('Codex own profile on Linux runs inside the main-clone shield (GWP-480)
       shieldProbe: async () => ({ ok: false, reason: 'no user namespaces' }),
       warn: (m) => warnings.push(m),
     });
-    await drain(await t.adapter.start(t.input));
+    const session = await t.adapter.start(t.input);
+    expect(session.otherBranchesFenced).toBe(false);
+    await drain(session);
     const profile = profileOf(t.codex.argv());
-    for (const p of refFence(t.cwd)) expect(profile, p).toContain(JSON.stringify(p));
+    // GWP-538: no branch path in the per-command table (it would plant empty files under refs/heads)
+    for (const p of stableRefFence(t.cwd)) expect(profile, p).toContain(JSON.stringify(p));
+    for (const p of branchRefFence(t.cwd)) expect(profile, p).not.toContain(JSON.stringify(p));
     expect(warnings.join('\n')).toContain('main-clone shield unavailable');
+    expect(warnings.join('\n')).toContain('put back at the end of each shift');
   });
 
-  it('mainCloneShield off: not shielded, the whole fence in the profile', async () => {
+  it('mainCloneShield off: not shielded, the stable fence only, unfenced', async () => {
     resetShieldWarning();
     const bwrap = fakeBwrap();
     const t = setup({
@@ -160,9 +168,26 @@ describe('Codex own profile on Linux runs inside the main-clone shield (GWP-480)
       shieldBwrap: () => ({ ok: true, path: bwrap.bin, real: bwrap.bin }),
       shieldProbe: async () => ({ ok: true }),
     });
-    await drain(await t.adapter.start(t.input));
+    const session = await t.adapter.start(t.input);
+    expect(session.otherBranchesFenced).toBe(false);
+    await drain(session);
     const profile = profileOf(t.codex.argv());
-    for (const p of refFence(t.cwd)) expect(profile, p).toContain(JSON.stringify(p));
+    for (const p of stableRefFence(t.cwd)) expect(profile, p).toContain(JSON.stringify(p));
+    for (const p of branchRefFence(t.cwd)) expect(profile, p).not.toContain(JSON.stringify(p));
+  });
+
+  it('bwrap older than 0.9 (Debian 12): the stable fence only, unfenced', async () => {
+    resetShieldWarning();
+    const bwrap = fakeBwrap();
+    const t = setup({
+      shieldBwrap: () => ({ ok: true, path: bwrap.bin, real: bwrap.bin }),
+      shieldProbe: async () => ({ ok: false, reason: 'bwrap too old for --tmp-overlay (0.8.0)' }),
+    });
+    const session = await t.adapter.start(t.input);
+    expect(session.otherBranchesFenced).toBe(false);
+    await drain(session);
+    const profile = profileOf(t.codex.argv());
+    for (const p of branchRefFence(t.cwd)) expect(profile, p).not.toContain(JSON.stringify(p));
   });
 
   it('macOS: never shielded, the whole fence in the profile', async () => {

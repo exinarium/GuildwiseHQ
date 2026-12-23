@@ -4051,6 +4051,16 @@ sandbox stubs: untracked, empty files at the worktree root with one of the prote
 one that was modified still counts. The runner also removes such empty untracked stubs (its own and Claude Code's) when the
 shift ends, before the guard, discard and autocommit run, and `autoCommit` excludes them from `git add` for every role.
 
+Other writers' branches. The read-only rollback puts back only what its own shift changed: a ref change whose new value is a
+commit of the read-only checkout, or a tag, runner ref, main, the working or the base branch, is restored and reported as
+`readonly_ref_changed`; a branch checked out in another worktree of the clone, one the runner touched during the shift,
+another card's branch, or any branch while another session ran on the clone (or since before a runner restart) is left as
+it is and named in a card comment. The ref writes are compare-and-swap; a ref moved during the rollback is left. A
+committing session that ran without the other-branch fence (no main-clone shield: switched off, bubblewrap older than 0.9,
+WSL folders) has other cards' branches it moved, created or deleted put back at the end of the shift, with a card comment
+naming the removed value (a violation when the new tip is the shift's own commit). Codex's own profile keeps only the
+stable ref fence on Linux, shielded or not, and empty loose ref files are removed before the read-only snapshot and restore.
+
 Hotfix #78 (merges failed at Finalize with "could not create the integration worktree ... could not lock config file
 .git/config: File exists"): Claude Code's sandbox protects `<gitDir>/config` together with `config.lock`,
 `config.worktree`, `config.worktree.lock` and `commondir` (strings of the claude 2.1.300 binary). bubblewrap creates a missing

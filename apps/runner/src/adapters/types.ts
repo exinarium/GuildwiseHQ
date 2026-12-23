@@ -312,6 +312,12 @@ export interface RuntimeSession {
    * main during the session that conflicts outside it is undone. Absent: the session has no write scope.
    */
   writeScope?: WriteScope;
+  /**
+   * GWP-538: the session's sandbox kept other cards' branches read-only for its whole life (the main-clone shield on Linux,
+   * Seatbelt on macOS, the harness box). Absent or false: unfenced, so the runner puts back what changed on other cards'
+   * branches at the end of the shift.
+   */
+  otherBranchesFenced?: boolean;
 }
 
 export interface ChatStartInput {

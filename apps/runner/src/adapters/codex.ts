@@ -239,8 +239,10 @@ export interface CodexProfileInput {
   platform?: NodeJS.Platform;
   /**
    * Linux: the session runs inside the main-clone shield, which binds the other branches read-only once at its start
-   * (`branchRefFence`, sandbox/main-clone-shield.ts). The table then keeps only the stable ref fence. Without the shield the
-   * table keeps the whole fence, so the other branches stay read-only. macOS Seatbelt creates nothing: always the whole fence.
+   * (`branchRefFence`, sandbox/main-clone-shield.ts). GWP-538: off macOS the table keeps only the stable ref fence whether
+   * shielded or not (a per-command bind of a branch path plants empty files); without the shield the session reports
+   * `otherBranchesFenced: false` and the runner undoes other cards' branch changes at the end of the shift. macOS Seatbelt
+   * creates nothing: always the whole fence. Kept for the record; it no longer changes the table.
    */
   shielded?: boolean;
 }
@@ -297,12 +299,12 @@ export function codexFilesystem(i: CodexProfileInput): Record<string, unknown> {
         set(p, 'write');
     }
   }
-  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win); in a shielded Linux
-  // session only the part that never disappears during a session, the shield fences the other branches (GWP-480)
+  // gate-fixes-2 S7: the ref fence is read-only inside the writable refs (more specific paths win). Off macOS only the part
+  // that never disappears during a session, shielded or not (GWP-538): Codex binds this table again for every command, and
+  // a sibling branch deleted during the session would come back as an empty file under refs/heads. The shield fences the
+  // other branches; without it the runner puts their changes back at the end of the shift (shifts/other-branches.ts).
   if (i.gitDirs.length)
-    for (const p of i.shielded && (i.platform ?? process.platform) !== 'darwin'
-      ? stableRefFence(i.cwd)
-      : refFence(i.cwd))
+    for (const p of (i.platform ?? process.platform) !== 'darwin' ? stableRefFence(i.cwd) : refFence(i.cwd))
       fs[resolve(p)] = fs[resolve(p)] === 'deny' ? 'deny' : 'read';
   // The same git paths the harness box and the claude policy keep read-only (git, run later outside the sandbox, reads them and
   // some of what they hold starts programs): the worktree's `.git` file and the admin dir's commondir, gitdir, config,
@@ -1299,6 +1301,23 @@ export class CodexAdapter implements RuntimeAdapter {
     account?: string,
     own?: OwnSessionDir,
   ): RuntimeSession {
+    // GWP-538: the other branches are fenced inside the shield (Linux) or by Seatbelt (macOS); never by the table alone
+    const fenced = !!cmd.wrapped || (this.host.platform ?? process.platform) === 'darwin';
+    const session = this.spawnRaw(cmd, cwd, parser, logFile, codexHome, cleanup, account, own);
+    session.otherBranchesFenced = fenced;
+    return session;
+  }
+
+  private spawnRaw(
+    cmd: CodexCommand & { wrapped?: true },
+    cwd: string,
+    parser: CodexStreamParser,
+    logFile: string | undefined,
+    codexHome: string,
+    cleanup?: () => Promise<void>,
+    account?: string,
+    own?: OwnSessionDir,
+  ): RuntimeSession {
     return spawnSession({
       bin: cmd.bin,
       args: cmd.args,
@@ -1583,7 +1602,8 @@ export class CodexAdapter implements RuntimeAdapter {
       chat: o.chat,
       ...(sel.via === 'key' ? { key: { source: sel.source, provider: 'openai' } } : {}),
     });
-    return this.spawn(
+    // GWP-538: the harness box binds every ref fence read-only, so no other branch can change
+    const session = this.spawn(
       { ...cmd, bin: harness.command.bin, args: harness.command.args, env: harness.command.env },
       input.cwd,
       parser,
@@ -1593,6 +1613,8 @@ export class CodexAdapter implements RuntimeAdapter {
       input.account,
       own,
     );
+    session.otherBranchesFenced = true;
+    return session;
   }
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {

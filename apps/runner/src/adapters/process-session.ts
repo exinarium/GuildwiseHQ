@@ -7,6 +7,8 @@ import { killToolProcesses } from './proc-tree.ts';
 import type { NativeSubagentUsage, RuntimeEvent, RuntimeSession } from './types.ts';
 
 export interface ProcessSpec {
+  /** GWP-538: the process runs in a box that binds the other branches' refs read-only (the harness box). */
+  otherBranchesFenced?: boolean;
   bin: string;
   args: string[];
   /** quiet-approvals R5-B1: open fds handed to the child at 3, 4, ... (bubblewrap's `--bind-fd`); closed after spawn. */
@@ -196,6 +198,7 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
   })();
 
   return {
+    ...(spec.otherBranchesFenced ? { otherBranchesFenced: true } : {}),
     events: () => queue.iterable(),
     async stop() {
       if (!exited) {

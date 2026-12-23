@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { git } from '../git/git.ts';
+import { cleanEmptyRefs, git } from '../git/git.ts';
 import { type JournalEntry, journalValue, normalizeConfigKey } from '../git/ref-journal.ts';
 
 /**
@@ -77,6 +77,11 @@ export interface RefState {
   packed: Record<string, string>;
   /** the main checkout's HEAD file: `ref: refs/heads/x` or a sha */
   head: string;
+  /**
+   * GWP-538: branches that are HEAD of another linked worktree of the clone (not the pinned one). Optional: a snapshot
+   * stored by an older runner has none.
+   */
+  checkedOut?: string[];
 }
 
 export type FileCategory = 'pointer' | 'config' | 'hooks' | 'info';
@@ -242,6 +247,9 @@ const skipRef = (name: string, cardBranch: string): boolean =>
   name.startsWith('refs/remotes/') || name === cardRefName(cardBranch) || name === 'refs/stash';
 
 async function readRefs(pin: PinnedRepo, cardBranch: string): Promise<RefState> {
+  // GWP-538: an empty loose ref file planted by a sandbox is a broken ref that would quarantine the clone; it is removed
+  // first (0-byte regular files only, logged)
+  cleanEmptyRefs(pin.commonDir, pin.commonDir);
   const r = await pinned(pin, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)']);
   if (r.exitCode !== 0)
     throw new RestoreError(`the refs could not be read: ${r.stderr.trim() || r.exitCode}`);
@@ -261,7 +269,45 @@ async function readRefs(pin: PinnedRepo, cardBranch: string): Promise<RefState> 
     refs,
     packed,
     head: (readText(join(pin.commonDir, 'HEAD')) ?? '').trim(),
+    checkedOut: siblingCheckouts(pin),
   };
+}
+
+/** The branches other linked worktrees of the clone have checked out, read from their admin folders (file reads only). */
+function siblingCheckouts(pin: PinnedRepo): string[] {
+  const root = join(pin.commonDir, 'worktrees');
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const n of names.sort()) {
+    const dir = join(root, n);
+    if (real(dir) === pin.adminDir) continue;
+    const m = /^ref:\s*refs\/heads\/(\S+)\s*$/.exec(readText(join(dir, 'HEAD')) ?? '');
+    if (m?.[1]) out.push(m[1]);
+  }
+  return out;
+}
+
+/**
+ * GWP-538: the commits the pinned checkout's HEAD pointed at through a commit-creating action since `sinceMs`, read from
+ * the pinned admin folder's HEAD reflog (never through the worktree's `.git`). Checkouts, resets and a rebase's own
+ * start/finish only point HEAD at commits that exist already.
+ */
+function ownHeadShas(pin: PinnedRepo, sinceMs: number): Set<string> {
+  const out = new Set<string>();
+  const since = Math.floor(sinceMs / 1000) - 2;
+  for (const line of (readText(join(pin.adminDir, 'logs', 'HEAD')) ?? '').split('\n')) {
+    const m = /^[0-9a-f]+ ([0-9a-f]{40,64}) .*? (\d+) [+-]\d{4}\t(.*)$/.exec(line);
+    if (!m?.[1] || !m[2]) continue;
+    if (Number(m[2]) < since) continue;
+    if (/^(checkout|reset):|^rebase( -i)? \((start|finish)\):/.test(m[3] ?? '')) continue;
+    out.add(m[1]);
+  }
+  return out;
 }
 
 const listDir = (dir: string, depth: number): string[] => {
@@ -448,6 +494,13 @@ export interface RepoChange {
   detail: string;
   kind: 'ref' | 'file' | 'packed' | 'head';
   name: string;
+  /**
+   * GWP-538: who the change is put on. `shift`: the read-only shift's own (restored, a violation); `other`: another
+   * writer's (left as is and reported, never written).
+   */
+  by: 'shift' | 'other';
+  /** for `other`: why, one short phrase for the log and the card note */
+  why?: string;
 }
 
 export interface CompareOpts {
@@ -460,6 +513,12 @@ export interface CompareOpts {
   isAncestor?: (a: string, b: string) => Promise<boolean>;
   /** config keys the runner's own git wrote since the snapshot (normalized with `configKeyOf`) */
   runnerConfigKeys?: ReadonlySet<string>;
+  /** branches (`x` of `refs/heads/x`) only the runner or the owner may move: main, the working branch, the card's base */
+  protectedBranches?: readonly string[];
+  /** true for a branch that names another card */
+  otherCardBranch?: (branch: string) => boolean;
+  /** another session with a git write scope ran on this clone during the shift, or that cannot be known */
+  otherWriterLive?: () => boolean;
 }
 
 /**
@@ -501,6 +560,28 @@ export async function compareRepo(
     return (await opts.isAncestor?.(from, to).catch(() => false)) ?? false;
   };
 
+  let own: Set<string> | undefined;
+  const checkedOut = new Set([...(start.refs.checkedOut ?? []), ...(now.refs.checkedOut ?? [])]);
+  const protectedSet = new Set(opts.protectedBranches ?? []);
+  /**
+   * GWP-538: who a ref change is put on. Own evidence and protected refs are the shift's; evidence of another writer, or
+   * another writer live on the clone (doubt), leaves the ref as it is; anything else is the shift's (as before).
+   */
+  const attribute = (name: string, b: string | undefined): Pick<RepoChange, 'by' | 'why'> => {
+    own ??= ownHeadShas(snap.pin, snap.takenAtMs);
+    if (b && own.has(b)) return { by: 'shift' };
+    if (!name.startsWith('refs/heads/')) return { by: 'shift' };
+    const branch = name.slice('refs/heads/'.length);
+    if (protectedSet.has(branch)) return { by: 'shift' };
+    if (checkedOut.has(branch)) return { by: 'other', why: 'checked out in another worktree of the clone' };
+    if (journal.some((e) => e.ref === name))
+      return { by: 'other', why: 'the runner changed it during this shift' };
+    if (opts.otherCardBranch?.(branch)) return { by: 'other', why: "another card's branch" };
+    if (opts.otherWriterLive?.())
+      return { by: 'other', why: 'changed while another session ran on this clone' };
+    return { by: 'shift' };
+  };
+
   const names = new Set([...Object.keys(start.refs.refs), ...Object.keys(now.refs.refs)]);
   for (const name of [...names].sort()) {
     const a = start.refs.refs[name];
@@ -516,7 +597,13 @@ export async function compareRepo(
       : !b
         ? `deleted (was ${short(a)})`
         : `moved ${short(a)} -> ${short(b)}`;
-    out.push({ rule: 'readonly_ref_changed', detail: `${name} ${what}`, kind: 'ref', name });
+    out.push({
+      rule: 'readonly_ref_changed',
+      detail: `${name} ${what}`,
+      kind: 'ref',
+      name,
+      ...attribute(name, b),
+    });
   }
   // a packed value that differs from the start and from the start's effective value (a pack-refs that moves no value is no change)
   for (const [name, v] of Object.entries(now.refs.packed)) {
@@ -529,6 +616,7 @@ export async function compareRepo(
       detail: `packed-refs value of ${name} changed to ${short(v)}`,
       kind: 'packed',
       name,
+      by: 'shift',
     });
   }
   if (now.refs.head !== start.refs.head)
@@ -537,6 +625,7 @@ export async function compareRepo(
       detail: `HEAD of the main checkout is now '${now.refs.head}' (was '${start.refs.head}')`,
       kind: 'head',
       name: 'HEAD',
+      by: 'shift',
     });
 
   const hookDirs = snap.hookDirs;
@@ -571,6 +660,7 @@ export async function compareRepo(
           detail: `${p}: ${names2 || 'content'} changed`,
           kind: 'file',
           name: p,
+          by: 'shift',
         });
         continue;
       }
@@ -584,7 +674,7 @@ export async function compareRepo(
           : cat === 'config'
             ? 'readonly_git_config_changed'
             : 'readonly_git_info_changed';
-    out.push({ rule, detail: `${p} ${verb}`, kind: 'file', name: p });
+    out.push({ rule, detail: `${p} ${verb}`, kind: 'file', name: p, by: 'shift' });
   }
   return out;
 }
@@ -618,15 +708,22 @@ function restoreFile(path: string, entry: FileEntry): void {
   atomicWrite(path, entry.content, entry.mode ?? 0o644);
 }
 
+/** What a restore did: the shift's own changes it undid, and other writers' changes it left as they are (GWP-538). */
+export interface RestoreResult {
+  undone: RepoChange[];
+  left: RepoChange[];
+}
+
 /**
- * Puts the snapshot back: the pointer first, then the refs in one compare-and-swap transaction, then the files. Returns
- * the changes it undid. Throws RestoreError when something cannot be put back or the verification still differs.
+ * Puts the snapshot back: the pointer first, then the shift's own ref changes in one compare-and-swap transaction, then
+ * the files. Other writers' ref changes are never written; they come back in `left`. Throws RestoreError when something
+ * cannot be put back or the verification still differs.
  */
 export async function restoreRepo(
   snap: RepoSnapshot,
   cardBranch: string,
   opts: CompareOpts = {},
-): Promise<RepoChange[]> {
+): Promise<RestoreResult> {
   try {
     return await restoreOnce(snap, cardBranch, opts);
   } catch (err) {
@@ -665,6 +762,7 @@ export async function pendingAfter(
   const now = await readRepoState(snap.pin, cardBranch, snap.hookDirs);
   const start = snap.state;
   for (const c of await compareRepo(snap, now, opts)) {
+    if (c.by !== 'shift') continue; // GWP-538: another writer's change is never put back
     if (c.kind === 'ref')
       out.push({ kind: 'ref', name: c.name, expected: start.refs.refs[c.name], bad: now.refs.refs[c.name] });
     else if (c.kind === 'packed') {
@@ -814,7 +912,11 @@ export async function retryPending(pin: PinnedRepo, items: readonly PendingItem[
   }
 }
 
-async function restoreOnce(snap: RepoSnapshot, cardBranch: string, opts: CompareOpts): Promise<RepoChange[]> {
+async function restoreOnce(
+  snap: RepoSnapshot,
+  cardBranch: string,
+  opts: CompareOpts,
+): Promise<RestoreResult> {
   const pin = snap.pin;
   // 0. the pointer, always first (gap 4): never through the worktree's own .git
   const problem = pointerProblem(pin);
@@ -834,44 +936,67 @@ async function restoreOnce(snap: RepoSnapshot, cardBranch: string, opts: Compare
     }
     const still = pointerProblem(pin);
     if (still) throw new RestoreError(`the worktree pointer could not be put back: ${still}`);
-    undone.push({ rule: 'readonly_git_pointer_changed', detail: problem, kind: 'file', name: dotGit });
+    undone.push({
+      rule: 'readonly_git_pointer_changed',
+      detail: problem,
+      kind: 'file',
+      name: dotGit,
+      by: 'shift',
+    });
   }
   const hookDirs = snap.hookDirs;
-  const now = await readRepoState(pin, cardBranch, hookDirs);
-  const changes = await compareRepo(snap, now, opts);
-  // 1. refs, one transaction
-  const refChanges = changes.filter((c) => c.kind === 'ref');
-  if (refChanges.length > 0) {
-    const lines: string[] = ['start'];
-    for (const c of refChanges) {
-      const a = snap.state.refs.refs[c.name];
-      const b = now.refs.refs[c.name];
-      if (a?.startsWith('symref:') || b?.startsWith('symref:'))
-        throw new RestoreError(`${c.name} is a symbolic ref and cannot be put back`);
-      if (a && b) lines.push(`update ${c.name} ${a} ${b}`);
-      else if (a) lines.push(`create ${c.name} ${a}`);
-      else if (b) lines.push(`delete ${c.name} ${b}`);
-    }
-    lines.push('prepare', 'commit', '');
-    const r = await pinned(pin, ['update-ref', '-m', 'read-only rollback', '--stdin'], lines.join('\n'));
-    if (r.exitCode !== 0)
+  let now = await readRepoState(pin, cardBranch, hookDirs);
+  let changes = await compareRepo(snap, now, opts);
+  // GWP-538: refs moved by someone else between the plan and the transaction; never written
+  const raced: RepoChange[] = [];
+  // 1. the shift's own refs, one compare-and-swap transaction; on a failure the refs are read again once, and an own
+  // ref that moved since the plan was moved by another writer during the rollback: it is left
+  for (let attempt = 0; ; attempt++) {
+    const refChanges = changes.filter((c) => c.kind === 'ref' && c.by === 'shift');
+    if (refChanges.length === 0) break;
+    const r = await pinned(
+      pin,
+      ['update-ref', '-m', 'read-only rollback', '--stdin'],
+      refTransaction(snap, now, refChanges),
+    );
+    if (r.exitCode === 0) break;
+    if (attempt > 0)
       throw new RestoreError(
         `the refs ${refChanges
           .map((c) => c.name)
           .slice(0, 5)
           .join(', ')} could not be put back: ${r.stderr.trim().split('\n')[0] || r.exitCode}`,
       );
+    const again = await readRepoState(pin, cardBranch, hookDirs);
+    const plannedOwn = new Set(refChanges.map((c) => c.name));
+    const replanned = await compareRepo(snap, again, opts);
+    for (const c of replanned) {
+      if (c.kind !== 'ref' || c.by !== 'shift' || !plannedOwn.has(c.name)) continue;
+      if (again.refs.refs[c.name] === now.refs.refs[c.name]) continue;
+      c.by = 'other';
+      c.why = 'moved during the rollback';
+      raced.push(c);
+    }
+    now = again;
+    changes = replanned;
   }
-  for (const c of changes.filter((x) => x.kind === 'packed')) {
+  for (const c of changes.filter((x) => x.kind === 'packed' && x.by === 'shift')) {
+    // compare-and-swap, as retryPending: delete only at the value read now, then create only where nothing is
     const a = snap.state.refs.refs[c.name];
-    const rm = await pinned(pin, ['update-ref', '-d', c.name]);
+    const cur = await refNow(pin, c.name);
+    const rm = await pinned(pin, [
+      'update-ref',
+      '-d',
+      c.name,
+      ...(cur && !cur.startsWith('symref:') ? [cur] : []),
+    ]);
     if (rm.exitCode !== 0) throw new RestoreError(`${c.name} could not be put back: ${rm.stderr.trim()}`);
     if (a) {
-      const cr = await pinned(pin, ['update-ref', c.name, a]);
+      const cr = await pinned(pin, ['update-ref', c.name, a, '']);
       if (cr.exitCode !== 0) throw new RestoreError(`${c.name} could not be put back: ${cr.stderr.trim()}`);
     }
   }
-  if (changes.some((c) => c.kind === 'head')) {
+  if (changes.some((c) => c.kind === 'head' && c.by === 'shift')) {
     const head = snap.state.refs.head;
     const m = /^ref:\s*(\S+)$/.exec(head);
     const r = m?.[1]
@@ -881,7 +1006,7 @@ async function restoreOnce(snap: RepoSnapshot, cardBranch: string, opts: Compare
       throw new RestoreError(`HEAD of the main checkout could not be put back: ${r.stderr.trim()}`);
   }
   // 2. files
-  for (const c of changes.filter((x) => x.kind === 'file')) {
+  for (const c of changes.filter((x) => x.kind === 'file' && x.by === 'shift')) {
     try {
       restoreFile(c.name, snap.state.files[c.name] ?? { kind: 'missing' });
     } catch (err) {
@@ -890,16 +1015,35 @@ async function restoreOnce(snap: RepoSnapshot, cardBranch: string, opts: Compare
       );
     }
   }
-  undone.push(...changes);
-  // 3. verify
+  undone.push(...changes.filter((c) => c.by === 'shift'));
+  // 3. verify: only the shift's own changes must be gone; other writers' refs are expected to differ
   const after = await readRepoState(pin, cardBranch, hookDirs);
-  const left = await compareRepo(snap, after, opts);
-  if (left.length > 0)
+  const racedNames = new Set(raced.map((c) => c.name));
+  const still = (await compareRepo(snap, after, opts)).filter(
+    (c) => c.by === 'shift' && !(c.kind === 'ref' && racedNames.has(c.name)),
+  );
+  if (still.length > 0)
     throw new RestoreError(
-      `still different after the restore: ${left
+      `still different after the restore: ${still
         .slice(0, 5)
         .map((c) => c.detail)
         .join('; ')}`,
     );
-  return undone;
+  return { undone, left: changes.filter((c) => c.by === 'other') };
+}
+
+/** The `update-ref --stdin` transaction that puts the given ref changes back, each only from the value read (CAS). */
+function refTransaction(snap: RepoSnapshot, now: RepoState, refChanges: readonly RepoChange[]): string {
+  const lines: string[] = ['start'];
+  for (const c of refChanges) {
+    const a = snap.state.refs.refs[c.name];
+    const b = now.refs.refs[c.name];
+    if (a?.startsWith('symref:') || b?.startsWith('symref:'))
+      throw new RestoreError(`${c.name} is a symbolic ref and cannot be put back`);
+    if (a && b) lines.push(`update ${c.name} ${a} ${b}`);
+    else if (a) lines.push(`create ${c.name} ${a}`);
+    else if (b) lines.push(`delete ${c.name} ${b}`);
+  }
+  lines.push('prepare', 'commit', '');
+  return lines.join('\n');
 }
