@@ -159,3 +159,52 @@ describe('a shift refused as busy', () => {
     expect(r.of('shift.start').length).toBe(starts + 1);
   });
 });
+
+// GWP-579: an expired sign-in or a missing runtime is a state of the workstation, never a platform rejection storm. The
+// owner is still told: the card message for an expired sign-in, the card's Desk item for a missing runtime.
+describe('a shift refused for an expired sign-in or a missing runtime', () => {
+  const said = (cardId: string, text: string) =>
+    q(`SELECT 1 FROM events WHERE stream_id LIKE $1 AND payload::text LIKE $2`, [`%${cardId}%`, `%${text}%`]);
+  // The refusal marks the sign-in out on the workstation; the next offer needs it back, as after a new sign-in.
+  const signedIn = async () =>
+    (await q('SELECT runtimes FROM workstations WHERE id=$1', [w.workstationId]))[0]?.runtimes;
+  const signInAgain = (runtimes: unknown) =>
+    q('UPDATE workstations SET runtimes=$2 WHERE id=$1', [w.workstationId, JSON.stringify(runtimes)]);
+
+  it('auth_expired: the code is stored, the owner is told on the card, no Desk item and no platform storm', async () => {
+    await freshState();
+    await w.hire('Cy', 'builder', 'junior');
+    const card = await w.card({ title: 'Expired sign-in' });
+    const runtimes = await signedIn();
+    for (let i = 0; i < 4; i++) {
+      await signInAgain(runtimes);
+      await q('UPDATE cards SET retry_after=NULL WHERE id=$1', [card.id]);
+      await reject('Cy', 'auth_expired', { detail: 'OAuth session expired' });
+    }
+    const rows = await q(`SELECT rejection_code FROM shifts WHERE card_id=$1`, [card.id]);
+    expect(rows).toHaveLength(4);
+    for (const s of rows) expect(s.rejection_code).toBe('auth_expired');
+    expect((await said(card.id, 'login on this workstation has expired')).length).toBeGreaterThan(0);
+    expect(await items()).toHaveLength(0);
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='platform_bug'`)).toHaveLength(0);
+  });
+
+  it("runtime_unavailable: the code is stored and the card's Desk item still tells the owner the runtime is missing", async () => {
+    await freshState();
+    await w.hire('Cy', 'builder', 'junior');
+    const card = await w.card({ title: 'Missing runtime' });
+    const runtimes = await signedIn();
+    for (let i = 0; i < 3; i++) {
+      await signInAgain(runtimes);
+      await q('UPDATE cards SET retry_after=NULL WHERE id=$1', [card.id]);
+      await reject('Cy', 'runtime_unavailable', { detail: 'runtime codex is not available' });
+    }
+    const rows = await q(`SELECT rejection_code FROM shifts WHERE card_id=$1`, [card.id]);
+    expect(rows).toHaveLength(3);
+    for (const s of rows) expect(s.rejection_code).toBe('runtime_unavailable');
+    const open = await items();
+    expect(open).toHaveLength(1);
+    expect(open[0]?.title).toContain('keeps being turned away');
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='platform_bug'`)).toHaveLength(0);
+  });
+});
