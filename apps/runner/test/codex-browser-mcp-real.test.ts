@@ -157,7 +157,11 @@ async function gate(config: 'A' | 'B') {
   const repo = join(dir, 'repo');
   mkdirSync(repo, { recursive: true });
   const git = (...a: string[]) =>
-    spawnSync('git', a, { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
+    spawnSync('git', a, {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
+    });
   git('init', '-q', '-b', 'main');
   writeFileSync(join(repo, 'README.md'), 'hi');
   git('add', '.');
