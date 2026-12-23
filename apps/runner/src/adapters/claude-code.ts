@@ -59,6 +59,7 @@ import {
   type ModelCredential,
   type ModelProxyPlan,
   modelProxyPlan,
+  vertexModelCredential,
 } from '../box/launch.ts';
 import { launchMacBox, launchMacScopedBox, macBoxMissing, probeMacScopedBox } from '../box/macos-launch.ts';
 import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
@@ -70,6 +71,7 @@ import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
 import { alwaysPathRefusal, type GuardConfig, pathSpellingReason } from '../devops/guard.ts';
+import { type FetchFn, GoogleTokenError, parseServiceAccount } from '../direct/google-sa.ts';
 import type { BackendConfig, ProviderStore } from '../direct/store.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
@@ -116,8 +118,8 @@ function boxedBackendSessionEnv(
 }
 
 /**
- * Cloud credential variables that never enter a box (GWP-521, defence in depth: none is ever put there). `AWS_CONTAINER_*` by
- * prefix.
+ * Cloud credential variables that never enter a box (GWP-521, GWP-522 for Google; defence in depth: none is ever put there).
+ * `AWS_CONTAINER_*` by prefix.
  */
 const BOX_CLOUD_CREDENTIAL_ENV = [
   'AWS_ACCESS_KEY_ID',
@@ -128,6 +130,11 @@ const BOX_CLOUD_CREDENTIAL_ENV = [
   'AWS_SHARED_CREDENTIALS_FILE',
   'AWS_CONFIG_FILE',
   'AWS_WEB_IDENTITY_TOKEN_FILE',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'GOOGLE_OAUTH_ACCESS_TOKEN',
+  'CLOUDSDK_AUTH_ACCESS_TOKEN',
+  'CLOUDSDK_AUTH_ACCESS_TOKEN_FILE',
+  'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE',
 ];
 
 /**
@@ -864,6 +871,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       seatbeltProbe?: () => { ok: boolean; reason: string };
       /** Test hook: the Seatbelt launch of a path-limited session on macOS (default: `launchMacScopedBox`). */
       macLaunch?: typeof launchMacScopedBox;
+      /**
+       * Test hook (GWP-522): the fetch a boxed Vertex route mints its access token with, and a token endpoint other than Google's
+       * (a fake on 127.0.0.1). Never passed by registry.ts.
+       */
+      googleToken?: { fetch: FetchFn; allowTokenUri?: boolean; now?: () => number };
     } = {},
   ) {
     this.registry =
@@ -1005,9 +1017,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // an ARN (an application inference profile) has a `/` the route's path check refuses
     if (b.backend === 'bedrock' && b.model.includes('/'))
       return 'the safety box carries Bedrock model and inference profile ids, not ARNs, for now';
-    return this.host.providers?.getBackend(b.backend, agent?.orgId, agent?.account)
-      ? null
-      : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers`;
+    const cfg = this.host.providers?.getBackend(b.backend, agent?.orgId, agent?.account);
+    if (!cfg)
+      return `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers`;
+    // GWP-522: checked offline (no token is minted before routing)
+    if (b.backend === 'vertex' && !parseServiceAccount(cfg.fields.serviceAccountJson))
+      return 'the Vertex AI service account key on this workstation cannot be used';
+    return null;
   }
 
   private assertBox(agent?: BoxAgent): void {
@@ -1616,6 +1632,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     orgId?: string,
     /** The project's account for this backend (S-A): a named account of this workstation, or `org`. Absent: main. */
     account?: string,
+    /**
+     * GWP-522: a session in the runner-built box. Its Vertex key is never written to a file: the box's model route mints the
+     * access token from `config` in runner memory.
+     */
+    o: { boxed?: boolean } = {},
   ):
     | {
         model: string;
@@ -1639,7 +1660,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers (or ask an Owner or Admin to share the organization's)`,
       );
     let vertexKeyFile: string | undefined;
-    if (b.backend === 'vertex')
+    if (b.backend === 'vertex' && !o.boxed)
       vertexKeyFile = writeVertexKey(
         this.paths?.secrets ?? join(homedir(), '.aom-runner', 'secrets'),
         sessionRef,
@@ -1666,6 +1687,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         return bedrockModelCredential(bk.config, bk.model, () =>
           this.host.providers?.getBackend('bedrock', input.orgId, input.account),
         );
+      // GWP-522: the access token is minted and refreshed from the service account in runner memory, per session
+      if (bk.backend === 'vertex') {
+        const g = this.host.googleToken;
+        return vertexModelCredential(bk.config, bk.model, g?.fetch ?? ((url, init) => fetch(url, init)), {
+          ...(g?.allowTokenUri ? { allowTokenUri: true } : {}),
+          ...(g?.now ? { now: g.now } : {}),
+        });
+      }
       const gw = bk.backend === 'gateway' ? gatewayModelCredential(bk.env, bk.source) : null;
       if (!gw)
         throw new Error(
@@ -1675,6 +1704,22 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     }
     const cred = this.modelCredential(input.account);
     if (!cred) throw new Error(NEEDS_API_KEY);
+    return cred;
+  }
+
+  /**
+   * GWP-522: `boxCredential`, with a Vertex access token minted once before the box starts, so a refused or unreachable key
+   * fails the start with a clear reason (fail closed) instead of every model call.
+   */
+  private async boxCredentialReady(input: ShiftStartInput, bk?: BackendSession): Promise<ModelCredential> {
+    const cred = this.boxCredential(input, bk);
+    if (cred.kind === 'vertex')
+      try {
+        await cred.tokens.token();
+      } catch (err) {
+        const why = err instanceof GoogleTokenError ? err.message : 'the access token could not be minted';
+        throw new Error(`could not start the DevOps box on Vertex AI: ${why}`);
+      }
     return cred;
   }
 
@@ -1714,7 +1759,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       !(input.agent.isDevops && input.boxRequestId)
     )
       throw new Error(`runtime_role_refused: ${devopsBackendUnboxed('this DevOps shift')}`);
-    const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account);
+    const bk = this.backendSession(input.agent, input.shiftId, input.orgId, input.account, {
+      boxed: !!(input.agent.isDevops && input.boxRequestId),
+    });
     this.assertClaudeSignIn(bk, account);
     // The Vertex key file exists from here on: whatever fails before the process runs (and so before its exit hook can remove
     // the file) removes it.
@@ -1838,7 +1885,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (!hs.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${hs.reason}`);
     const db = probeDevopsBox(this.host.platform);
     if (!db.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${db.reason}`);
-    const cred = this.boxCredential(input, bk);
+    const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
     const configDir = boxConfigDir(agentDir, level, requestId);
@@ -2248,7 +2295,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   ): Promise<RuntimeSession> {
     const missing = macBoxMissing();
     if (missing) throw new Error(`the DevOps safety box cannot start on this computer: ${missing}`);
-    const cred = this.boxCredential(input, bk);
+    const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
     const configDir = boxConfigDir(agentDir, level, requestId);

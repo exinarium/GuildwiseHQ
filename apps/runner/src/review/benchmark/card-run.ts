@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import {
   type IpcReportRequest,
   type IpcReportResponse,
@@ -95,6 +95,32 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
   const agentId = randomUUID();
   // named in the benchmark lease before the agent folder and the session env exist (a runner restart keeps them)
   i.lease?.add({ runIds: [runId], agentIds: [agentId] });
+  // The sample's own agent folder goes however the sample ends (verdict, failure, time limit, an agent killed with
+  // SIGKILL, a setup that throws), and also when the benchmark process exits at once on a second signal. Only
+  // agents/<agentId> of this sample: never its parent or another sample's folder. A removal failure is logged and never
+  // changes the sample's outcome. (A benchmark killed with SIGKILL runs no code: the runner removes the agent ids of
+  // its dead lease at its next start, see sweepDeadLeaseAgents.)
+  const agentDir = i.paths.agentDir(agentId);
+  const dropAgent = () => removeQuietly(agentDir, i.log, "the sample's agent folder");
+  process.once('exit', dropAgent);
+  try {
+    return await runSample(i, runId, agentId);
+  } finally {
+    process.removeListener('exit', dropAgent);
+    dropAgent();
+  }
+}
+
+/** Removes a folder (a symlink inside it is removed as a link, never followed); a failure is only logged. */
+function removeQuietly(path: string, log: (line: string) => void, what: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch (err) {
+    log(`could not remove ${what} ${path}: ${String(err).slice(0, 300)}`);
+  }
+}
+
+async function runSample(i: CardSampleInput, runId: string, agentId: string): Promise<CardSampleOutcome> {
   const at = i.now().toISOString();
   const brief = buildCardReviewBrief({
     ref: i.staged.ref,
@@ -266,8 +292,8 @@ export async function runCardReviewSample(i: CardSampleInput): Promise<CardSampl
     }
   } finally {
     rmSync(checkoutPath, { recursive: true, force: true });
-    rmSync(dirname(sb.home), { recursive: true, force: true });
-    rmSync(sb.tmp, { recursive: true, force: true });
+    // the agent folder itself is removed by runCardReviewSample, whatever happens here
+    removeQuietly(sb.tmp, i.log, "the sample's temporary folder");
   }
   write(
     'report.json',

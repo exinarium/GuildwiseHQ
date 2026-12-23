@@ -60,6 +60,12 @@ export const BUG_COUNTER_MILESTONES = [3, 10, 25, 100, 500, 2000];
 export const INTAKE_NEW_CARDS_PER_HOUR = 12;
 /** Rejections on one workstation inside the window that make a storm. */
 export const REJECTION_STORM = { count: 8, windowMinutes: 30 } as const;
+/**
+ * Busy refusals on one computer that make it "at full capacity" in the floor report: at least this many, the first and
+ * last at least this far apart, within the look-back. A busy refusal is never a storm, a bug card, a Desk item or a
+ * notification; a lasting one is one line in the report.
+ */
+export const FULL_CAPACITY_REPORT = { minRefusals: 10, minSpanMinutes: 60, lookbackHours: 24 } as const;
 /** A grant of more diagnostics lasts this long unless the client organisation picks less. */
 export const GRANT_DEFAULT_HOURS = 24;
 export const GRANT_MAX_HOURS = 72;

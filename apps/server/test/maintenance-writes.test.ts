@@ -206,6 +206,58 @@ describe('the upload under the maintenance permission', () => {
     await q(`UPDATE documents SET status='approved' WHERE id=$1`, [docId]);
   });
 
+  describe('a text sent back to an earlier version', () => {
+    const revert = { to: 'docs/revert.md', name: 'revert.md', title: 'Revert check' };
+    const a = Buffer.from('# Revert\n\nText A.\n');
+    const b = Buffer.from('# Revert\n\nText B.\n');
+    const versions = (id: string) =>
+      q('SELECT version, content FROM document_versions WHERE document_id=$1 ORDER BY version', [id]);
+    let revertId: string;
+
+    it('A, then B, then A again: A is stored as a new current version', async () => {
+      const first = await begin(shift(), a, revert);
+      const created = await put(first[1].uploadId, a);
+      expect(created.json()).toMatchObject({ result: 'created', version: 1 });
+      revertId = created.json().id;
+      const second = await begin(shift(), b, revert);
+      expect((await put(second[1].uploadId, b)).json()).toMatchObject({ result: 'updated', version: 2 });
+      const third = await begin(shift(), a, revert);
+      const res = await put(third[1].uploadId, a);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ id: revertId, result: 'updated', previousVersion: 2, version: 3 });
+      expect((await q('SELECT current_version FROM documents WHERE id=$1', [revertId]))[0]).toMatchObject({
+        current_version: 3,
+      });
+      const v = (await versions(revertId)) as { version: number; content: string }[];
+      expect(v.map((x) => x.version)).toEqual([1, 2, 3]);
+      expect(v[2]?.content).toContain('Text A.');
+      expect(v[2]?.content).toBe(v[0]?.content);
+    });
+
+    it('the text of the current version again is unchanged: no new version', async () => {
+      const again = await begin(shift(), a, revert);
+      const res = await put(again[1].uploadId, a);
+      expect(res.json()).toMatchObject({ id: revertId, result: 'unchanged', version: 3 });
+      expect((await versions(revertId)).map((x: any) => x.version)).toEqual([1, 2, 3]);
+    });
+
+    it('a held document whose current text is sent again stays a no-op (no refusal)', async () => {
+      await q(`UPDATE documents SET approval='awaiting' WHERE id=$1`, [revertId]);
+      try {
+        const again = await begin(shift(), a, revert);
+        const res = await put(again[1].uploadId, a);
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ id: revertId, result: 'unchanged', version: 3 });
+        const other = await begin(shift(), b, revert);
+        const refused = await put(other[1].uploadId, b);
+        expect(refused.statusCode).toBe(409);
+        expect(refused.body).toContain('waiting for approval');
+      } finally {
+        await q(`UPDATE documents SET approval=NULL WHERE id=$1`, [revertId]);
+      }
+    });
+  });
+
   const target = { to: 'docs/boards.html', name: 'boards.html', title: 'Involvement boards' };
   const getFile = (id: string, version?: number) =>
     w.t.req('GET', `/api/documents/${id}/${version ? `versions/${version}/` : ''}file`, {

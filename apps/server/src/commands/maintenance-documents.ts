@@ -259,12 +259,23 @@ export async function completeMaintenanceFile(
       ...(result === 'updated' ? { previousVersion: existing.current_version as number } : {}),
       version,
     });
-    // a file document holds its current bytes in file_sha256 (filed_sha256 is the first file ever filed)
-    if (
-      onFilePath
-        ? existing.file_sha256 === sha
-        : existing.filed_sha256 === sha || existing.file_sha256 === sha
-    ) {
+    // "unchanged" means equal to the CURRENT version: a file document holds its current bytes in file_sha256 (never
+    // compare with filed_sha256, the first bytes ever filed: sending those back after an update is a revert); a text
+    // document is compared with its current text. This runs before the held check, so a held document that already
+    // has this text stays a no-op; text that does not read is left to the checks below (their error, as before).
+    const cur = await one(tx, 'SELECT content FROM document_versions WHERE document_id=$1 AND version=$2', [
+      existing.id,
+      existing.current_version,
+    ]);
+    const sameText = (): boolean => {
+      if (isFile || !text) return false;
+      try {
+        return cur?.content === maintenanceText(up.name, bytes);
+      } catch {
+        return false;
+      }
+    };
+    if (existing.file_sha256 === sha || sameText()) {
       await done();
       return answer('unchanged');
     }
@@ -287,10 +298,6 @@ export async function completeMaintenanceFile(
         );
       const from = existing.current_version as number;
       const version = from + 1;
-      const cur = await one(tx, 'SELECT content FROM document_versions WHERE document_id=$1 AND version=$2', [
-        existing.id,
-        from,
-      ]);
       await exec(
         tx,
         'INSERT INTO document_file_data (document_id, version, sha256, data) VALUES ($1,$2,$3,$4)',
@@ -313,10 +320,6 @@ export async function completeMaintenanceFile(
         `${up.vault_path} is a stored file: changing it needs the owner (nothing was stored)`,
       );
     const content = maintenanceText(up.name, bytes);
-    const cur = await one(tx, 'SELECT content FROM document_versions WHERE document_id=$1 AND version=$2', [
-      existing.id,
-      existing.current_version,
-    ]);
     if (cur?.content === content) {
       await done();
       return answer('unchanged');

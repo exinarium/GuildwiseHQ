@@ -458,6 +458,23 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
     expect(routeDevopsShift(policyOf(), extra, deps({ approved: store })).route).toBe('box');
   });
 
+  it('GWP-563: a scan of a runtime that runs scans in the box is refused when the box cannot start (cause box, never held)', () => {
+    const scan = devopsMsg({}, { scanKind: 'run_scan' });
+    const r = routeDevopsShift(policyOf(), scan, deps({ scanInBox: true, boxMissing: 'bubblewrap too old' }));
+    expect(r.route).toBe('refuse');
+    if (r.route !== 'refuse') throw new Error('unreachable');
+    expect(r.reason).toContain('bubblewrap too old');
+    expect(r.blocked?.cause).toBe('box');
+    expect(r.blocked?.missing).toBe('bubblewrap too old');
+    // the box starts: the scan runs (no hold)
+    expect(routeDevopsShift(policyOf(), scan, deps({ scanInBox: true })).route).toBe('scan');
+    // Claude Code (no scanInBox): the scan keeps its own sandbox whatever the box says
+    expect(routeDevopsShift(policyOf(), scan, deps({ boxMissing: 'bubblewrap too old' })).route).toBe('scan');
+    expect(
+      routeDevopsShift(policyOf(), scan, deps({ scanInBox: false, boxMissing: 'x', boxBroken: true })).route,
+    ).toBe('scan');
+  });
+
   it('a scan keeps its read-only sandbox (no hold); conflict work runs in the box (S7); release prep is as before', () => {
     expect(routeDevopsShift(policyOf(), devopsMsg({}, { scanKind: 'run_scan' }), deps()).route).toBe('scan');
     const card = devopsMsg({}, { conflictCard: { ref: 'TOY-1', branch: 'aom/toy-1' } });

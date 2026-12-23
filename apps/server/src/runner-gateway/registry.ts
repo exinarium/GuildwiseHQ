@@ -45,6 +45,17 @@ export interface RunnerConn {
   enforcedMaxShifts?: number;
   enforcedSource?: ShiftLimitSource;
   enforcedAt?: Date;
+  /**
+   * Shift ids the last heartbeat listed (`activeShifts`; in memory only): a shift the server already ended can still
+   * hold a slot while the runner cleans it up, so the dispatcher counts it until a heartbeat no longer lists it.
+   */
+  reportedShifts?: string[];
+  reportedAt?: Date;
+  /**
+   * The runner just answered `busy` with its capacity (epoch ms; in memory only): the dispatcher treats the workstation
+   * as full until a heartbeat shows a free slot, or until this time.
+   */
+  busyUntil?: number;
   /** The last `disk.status` (`disk-guard:1`; in memory only). Absent: an older runner or no report yet (unknown, not low). */
   disk?: DiskStatusPayload & { receivedAt: Date };
   /** The runner announced `shift-limit:2` in `hello` (it reports the limit it enforces). */

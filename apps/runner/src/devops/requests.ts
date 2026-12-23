@@ -311,6 +311,18 @@ Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-commen
 /** The box note of a runtime that can work outside the box after a yes (Claude Code). */
 export const DEVOPS_BOX_NOTE = devopsBoxNote(null);
 
+/**
+ * GWP-563: the note of a read-only scan in the runner's inner box (opencode). Its scratch directory is the request folder
+ * `cwd` (where the guard checks the `--summary-file`); it never offers `aom devops-outside`.
+ */
+export function scanBoxNote(cwd: string): string {
+  return `# This scan runs in the safety box
+
+This scan runs in the runner's safety box. Your scratch directory is your working folder \`${cwd}\`: write the proposal file
+and any \`--summary-file\` there. The project's checkouts are read-only. There is no web, no Docker and no push. Everything
+else is read-only.`;
+}
+
 /** What the runner knows about a request that is picked up again. Facts only: no server text is interpolated. */
 export interface RecheckFacts {
   askedAt?: string;

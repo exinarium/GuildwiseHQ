@@ -77,12 +77,12 @@ describe('tool-folder restore under the maintenance permission', () => {
   it('records before the run, keeps the point when the folder changed, and puts it back to the recorded hash', async () => {
     const t = setup();
     const before = hashOf(t.tool);
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     expect(t.logs.at(-1)?.text).toContain('Tool folder state recorded under the maintenance permission');
     change(t.tool);
     const changed = hashOf(t.tool);
     expect(changed).not.toBe(before);
-    t.svc.endOutsideRun(SHIFT);
+    await t.svc.endOutsideRun(SHIFT);
     const list = await t.svc.handle(t.shift, 'maintenance.restore.list', {});
     expect(list).toMatchObject({ ok: true });
     expect((list as { result: { points: unknown[] } }).result.points).toHaveLength(1);
@@ -114,11 +114,11 @@ describe('tool-folder restore under the maintenance permission', () => {
     writeFileSync(join(devops, 'x', '1', 'tool'), 'live');
     t.excludes[t.tool] = [devops];
     const before = hashOf(t.tool, [devops]);
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     change(t.tool);
     writeFileSync(join(devops, 'x', '1', 'tool'), 'live, newer');
     const changed = hashOf(t.tool, [devops]);
-    t.svc.endOutsideRun(SHIFT);
+    await t.svc.endOutsideRun(SHIFT);
     const r = await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool });
     expect(r.ok).toBe(true);
     expect(hashOf(t.tool, [devops])).toBe(before);
@@ -130,8 +130,8 @@ describe('tool-folder restore under the maintenance permission', () => {
 
   it('drops a point whose folder did not change, so a restore is refused', async () => {
     const t = setup();
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
-    t.svc.endOutsideRun(SHIFT);
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.endOutsideRun(SHIFT);
     expect(t.points.all()).toEqual([]);
     const r = await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool });
     expect(r).toEqual({ ok: false, error: MAINTENANCE_DEVOPS_WORDS.noPoint });
@@ -147,9 +147,9 @@ describe('tool-folder restore under the maintenance permission', () => {
       error: MAINTENANCE_DEVOPS_WORDS.noPoint,
     });
     t.state.on = true;
-    t.points.record(t.tool, { orgId: OTHER, shiftId: 'x', requestId: 'r' });
+    await t.points.record(t.tool, { orgId: OTHER, shiftId: 'x', requestId: 'r' });
     change(t.tool);
-    t.points.markEnd('x');
+    await t.points.markEnd('x');
     expect(await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool })).toEqual({
       ok: false,
       error: MAINTENANCE_DEVOPS_WORDS.noPoint,
@@ -158,7 +158,7 @@ describe('tool-folder restore under the maintenance permission', () => {
 
   it('records nothing over the size limit and refuses with the plain limit text', async () => {
     const t = setup({ maxBytes: 4 });
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     expect(t.logs.at(-1)?.text).toContain('not recorded');
     expect(existsSync(join(t.dataDir, 'maintenance', 'restore', 'objects'))).toBe(false);
     const r = await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool });
@@ -170,9 +170,9 @@ describe('tool-folder restore under the maintenance permission', () => {
 
   it('a tampered index means no points', async () => {
     const t = setup();
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     change(t.tool);
-    t.svc.endOutsideRun(SHIFT);
+    await t.svc.endOutsideRun(SHIFT);
     const file = join(t.policyDir, RESTORE_POINTS_FILE);
     const j = JSON.parse(readFileSync(file, 'utf8'));
     j.points[0].orgId = OTHER;
@@ -182,9 +182,9 @@ describe('tool-folder restore under the maintenance permission', () => {
 
   it('a corrupted stored copy fails the restore and leaves the folder as it was', async () => {
     const t = setup();
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     change(t.tool);
-    t.svc.endOutsideRun(SHIFT);
+    await t.svc.endOutsideRun(SHIFT);
     const changed = hashOf(t.tool);
     const objects = join(t.dataDir, 'maintenance', 'restore', 'objects');
     for (const f of readdirSync(objects)) {
@@ -200,17 +200,34 @@ describe('tool-folder restore under the maintenance permission', () => {
 
   it('refuses while a DevOps run or a tool install is writing', async () => {
     const t = setup();
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     change(t.tool);
-    t.svc.endOutsideRun(SHIFT);
+    await t.svc.endOutsideRun(SHIFT);
     t.state.busy = 'a DevOps run outside the box is active now; try again when it ends';
     const r = await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool });
     expect(r).toEqual({ ok: false, error: t.state.busy });
   });
 
-  it('with the permission off: no restore point, no copy, no log line', () => {
+  it('a DevOps run that starts while the recorded tree is built is seen at the swap: refused, the folder stays', async () => {
+    const t = setup();
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    change(t.tool);
+    await t.svc.endOutsideRun(SHIFT);
+    const changed = hashOf(t.tool);
+    // free at the first look, busy at the swap
+    const busy = 'a DevOps run outside the box is active now; try again when it ends';
+    let looks = 0;
+    Object.defineProperty(t.state, 'busy', { get: () => (looks++ === 0 ? null : busy) });
+    const r = await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool });
+    expect(r).toEqual({ ok: false, error: busy });
+    expect(looks).toBe(2);
+    expect(hashOf(t.tool)).toBe(changed);
+    expect(readdirSync(join(t.root, 'tools')).sort()).toEqual(['dotnet']);
+  });
+
+  it('with the permission off: no restore point, no copy, no log line', async () => {
     const t = setup({ on: false });
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     expect(t.logs).toEqual([]);
     expect(t.points.all()).toEqual([]);
     expect(existsSync(join(t.dataDir, 'maintenance'))).toBe(false);
@@ -218,9 +235,9 @@ describe('tool-folder restore under the maintenance permission', () => {
 
   it('switching off between two calls refuses the second', async () => {
     const t = setup();
-    t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
+    await t.svc.recordOutsideRun({ shiftId: SHIFT, orgId: ORG, requestId: 'r1', folders: [t.tool] });
     change(t.tool);
-    t.svc.endOutsideRun(SHIFT);
+    await t.svc.endOutsideRun(SHIFT);
     expect((await t.svc.handle(t.shift, 'maintenance.restore.list', {})).ok).toBe(true);
     t.state.on = false;
     const r = await t.svc.handle(t.shift, 'maintenance.restore', { folder: t.tool });

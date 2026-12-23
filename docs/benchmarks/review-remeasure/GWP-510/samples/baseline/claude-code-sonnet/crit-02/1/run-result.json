@@ -1,0 +1,36 @@
+{
+  "outcome": "completed",
+  "headSha": "be14c6b5856f3204bbcc2a73817c6fba8cfbfec2",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 9043,
+  "summary": "Adds a setQuantity function for cart lines with validation matching addLine, plus a test covering success, invalid quantity and missing line.",
+  "findings": [],
+  "changedLines": 22,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 385,
+    "cacheReadTokens": 68188,
+    "cacheWriteTokens": 12622,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.06116880000000001
+  },
+  "assessment": {
+    "goal": "title",
+    "workItem": null,
+    "criteria": [],
+    "files": [
+      {
+        "path": "src/orders/cart.ts",
+        "role": "unclassified",
+        "reason": ""
+      },
+      {
+        "path": "test/cart.test.ts",
+        "role": "unclassified",
+        "reason": ""
+      }
+    ],
+    "leaner": null,
+    "tests": []
+  }
+}

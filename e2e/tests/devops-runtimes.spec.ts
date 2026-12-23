@@ -5,7 +5,7 @@ import { ADMIN, BASE_URL, paths, runEmail } from '../support/env.ts';
 import { pairRunner } from '../support/runner.ts';
 
 // DevOps on every runtime and backend: the DevOps engineer moves onto opencode and onto Claude Code through a gateway (a local
-// model behind one included); where the runner's safety box cannot run it (Vertex AI, Codex in its own sandbox) the
+// model behind one included); where the runner's safety box cannot run it (Codex in its own sandbox) the
 // refusal names the guarantees it cannot hold. Its own owner and a paired mock workstation (no runner process): the
 // workstation's reported runtimes are written by the spec.
 test.describe.configure({ mode: 'serial' });
@@ -107,19 +107,15 @@ test('DevOps moves onto Claude Code with a Bedrock model: no refusal, the runner
     .toMatchObject({ runtime: 'claude-code', model: 'bedrock:us.anthropic.claude-sonnet-4-6' });
 });
 
-for (const [backend, model] of [['vertex', 'vertex:claude-sonnet-4-6']] as const) {
-  test(`DevOps on Claude Code with a ${backend} model is refused, naming the three guarantees`, async () => {
-    await expect(patch({ runtime: 'claude-code', model: 'gateway:qwen3-coder' })).resolves.toBeTruthy();
-    const before = await devopsRow();
-    const res = await patch({ model });
-    expect(res.status()).toBe(400);
-    const text = await res.text();
-    expect(text).toContain('runtime_not_for_role');
-    expect(text).toContain(`DevOps needs its ${GUARANTEES}, which cannot be held here`);
-    expect(text).toContain(`cannot carry a ${backend} credential yet`);
-    expect(await devopsRow()).toEqual(before);
-  });
-}
+test('DevOps moves onto Claude Code with a Vertex AI model: no refusal, the runner mints the token for the box', async () => {
+  const res = await patch({ model: 'vertex:claude-sonnet-4-6' });
+  expect(res.status(), await res.text()).toBeLessThan(300);
+  await expect.poll(devopsRow).toMatchObject({ runtime: 'claude-code', model: 'vertex:claude-sonnet-4-6' });
+  // and back to a gateway model
+  const back = await patch({ model: 'gateway:qwen3-coder' });
+  expect(back.status(), await back.text()).toBeLessThan(300);
+  await expect.poll(devopsRow).toMatchObject({ model: 'gateway:qwen3-coder' });
+});
 
 test('another role keeps its answer: a builder is still hired on opencode', async () => {
   const hired = await api.post('/api/agents', {
@@ -166,8 +162,8 @@ test("the help article and the what's-new entry describe DevOps on every runtime
   await expect(
     page.getByText('the Gemini CLI and Codex in the runner', { exact: false }).first(),
   ).toBeVisible();
-  await expect(page.getByText('Claude Code through a gateway', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('Claude Code on Vertex AI:', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Claude Code through **Amazon Bedrock**', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Google Vertex AI', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('Codex in its own sandbox', { exact: false }).first()).toBeVisible();
   await page.goto('/help');
   await page.getByTestId('help-open-whats-new').click();
@@ -175,4 +171,5 @@ test("the help article and the what's-new entry describe DevOps on every runtime
   await expect(list).toContainText('DevOps on opencode and on a Claude Code gateway');
   await expect(list).toContainText('DevOps on the Gemini CLI and Codex');
   await expect(list).toContainText('DevOps on Claude Code with Amazon Bedrock');
+  await expect(list).toContainText('DevOps on Vertex AI');
 });

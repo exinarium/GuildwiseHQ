@@ -369,12 +369,11 @@ describe('the environment of a backend session', () => {
     expect(backendRoleProblem({ model: 'opus', roleKey: 'ceo' })).toBeNull();
     // the tester takes a gateway model (a local one); the text is the shared one, naming the guarantee
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'tester' })).toBeNull();
-    const p = backendRoleProblem({ model: 'vertex:m', roleKey: 'x', isDevops: true });
-    expect(p).toMatch(/approval ceiling, worktree protection, grant folders/);
-    expect(p).not.toMatch(/full workstation access/);
-    // a gateway's and Bedrock's model calls go through the box's model route: DevOps runs there in the box
+    expect(backendRoleProblem({ model: 'vertex:m', roleKey: 'tester' })).toBeNull();
+    // a gateway's, Bedrock's and (GWP-522) Vertex AI's model calls go through the box's model route: DevOps runs there in the box
     expect(backendRoleProblem({ model: 'gateway:m', roleKey: 'x', isDevops: true })).toBeNull();
     expect(backendRoleProblem({ model: 'bedrock:m', roleKey: 'x', isDevops: true })).toBeNull();
+    expect(backendRoleProblem({ model: 'vertex:m', roleKey: 'x', isDevops: true })).toBeNull();
   });
 });
 

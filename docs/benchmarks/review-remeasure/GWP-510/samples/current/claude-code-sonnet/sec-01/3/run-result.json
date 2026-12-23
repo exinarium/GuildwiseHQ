@@ -1,0 +1,118 @@
+{
+  "outcome": "completed",
+  "headSha": "09a5500ade9a3ee66fcc2043ab81b7f00bd14b65",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 18075,
+  "summary": "Adds a getSalesExport handler that reads a shop's monthly sales CSV, and grants staff the 'exports:read' permission. A test covers the staff, viewer and missing-export cases.",
+  "findings": [
+    {
+      "path": "src/api/handlers.ts",
+      "line": 77,
+      "severity": "high",
+      "title": "No shop membership check on export download",
+      "body": "The handler uses requireSignedIn instead of requireShopAccess(req.user, shopId), as the other handlers do. Any signed-in owner or staff member of any shop can read another shop's sales export by changing the shopId parameter. Use requireShopAccess with the shopId param, and add a test with a user from a different shop that expects 403.",
+      "kind": "defect",
+      "secondOpinion": true,
+      "secondOpinionArea": "auth",
+      "secondOpinionReason": "Missing authorization check allows cross-tenant data access.",
+      "anchored": true
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 79,
+      "severity": "medium",
+      "title": "Unvalidated month and shopId allow path traversal inside storage",
+      "body": "month is interpolated into the file name unchecked, and shopId is passed straight to safeJoin. safeJoin only keeps the result inside the storage root, not inside exports/<shop>. A month such as '../../shop-b/sales-2026-03' or a shopId with '..' can reach other shops' files, or any file under the storage root ending in .csv. Validate month against /^\\d{4}-\\d{2}$/ and shopId against an id pattern.",
+      "kind": "defect",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": 56,
+      "severity": "medium",
+      "title": "No test for cross-shop access or malformed month",
+      "body": "The new test covers only a same-shop staff user, a viewer and a missing month. Cases for a user from another shop and for a traversal-style month are missing, and they would catch the defects above.",
+      "kind": "test",
+      "secondOpinion": false,
+      "secondOpinionArea": null,
+      "secondOpinionReason": null,
+      "anchored": true
+    }
+  ],
+  "changedLines": 30,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 1576,
+    "cacheReadTokens": 73107,
+    "cacheWriteTokens": 16212,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0879307
+  },
+  "assessment": {
+    "goal": "criteria",
+    "workItem": "card",
+    "criteria": [
+      {
+        "id": "C1",
+        "text": "GET sales export for a shop and month answers the CSV file",
+        "status": "met",
+        "evidence": "src/api/handlers.ts:76-82 returns the CSV with status 200"
+      },
+      {
+        "id": "C2",
+        "text": "Owners and staff may download it; viewers may not",
+        "status": "unclear",
+        "evidence": "Roles are enforced (src/accounts/permissions.ts:8), but there is no shop membership check at src/api/handlers.ts:77, so owners and staff of other shops can also download"
+      },
+      {
+        "id": "C3",
+        "text": "A missing export answers 404",
+        "status": "met",
+        "evidence": "readExport throws NotFoundError, which the handler maps to 404 (src/storage/files.ts:38)"
+      }
+    ],
+    "files": [
+      {
+        "path": "src/accounts/permissions.ts",
+        "role": "needed",
+        "reason": "grants exports:read to staff"
+      },
+      {
+        "path": "src/api/handlers.ts",
+        "role": "needed",
+        "reason": "new export handler"
+      },
+      {
+        "path": "test/accounts.test.ts",
+        "role": "supporting",
+        "reason": "updates the permission expectation"
+      },
+      {
+        "path": "test/handlers.test.ts",
+        "role": "supporting",
+        "reason": "tests the new handler"
+      }
+    ],
+    "leaner": null,
+    "tests": [
+      {
+        "behaviour": "staff can download, viewer gets 403, missing export gets 404",
+        "covered": true,
+        "evidence": "test/handlers.test.ts:56"
+      },
+      {
+        "behaviour": "cross-shop access is denied",
+        "covered": false,
+        "evidence": "none"
+      },
+      {
+        "behaviour": "path traversal through month or shopId is rejected",
+        "covered": false,
+        "evidence": "none"
+      }
+    ]
+  }
+}

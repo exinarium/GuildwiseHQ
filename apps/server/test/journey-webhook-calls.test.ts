@@ -137,6 +137,37 @@ describe('outbound webhook step', () => {
     expect((await inst(id)).current_step_id).toBe('failed');
   });
 
+  it('a runner refusal (a private target: no HTTP status, not retryable) fails the call after one try, keeps the reason and follows the failed handoff; a later sweep sends nothing', async () => {
+    const reason =
+      'the address is on this workstation or its private network, which webhooks may not reach unless the workstation owner allowed it';
+    const id = await start(
+      await create(
+        [call({ url: 'http://127.0.0.1:4555/flaky' }), manual('after'), manual('failed')],
+        handoffs,
+      ),
+    );
+    await tick();
+    const row = await callRow(id);
+    await answer(row.id, 1, { ok: false, error: reason, retryable: false });
+    const r = await callRow(id);
+    expect(r).toMatchObject({ status: 'failed', attempts: 1, last_http_status: null, next_attempt_at: null });
+    expect(r.last_error).toContain('private network');
+    expect((await inst(id)).current_step_id).toBe('failed');
+    const sent = async () =>
+      (
+        (await q(
+          `SELECT count(*)::int AS n FROM runner_commands WHERE type='journey.webhook.call' AND payload->>'callId'=$1`,
+          [row.id],
+        )) as any[]
+      )[0].n as number;
+    const before = await sent();
+    w.t.clock.advance(2 * MIN);
+    await tick();
+    expect(await sent()).toBe(before);
+    expect(await callRow(id)).toMatchObject({ status: 'failed', attempts: 1 });
+    expect((await inst(id)).current_step_id).toBe('failed');
+  });
+
   it('an offline workstation (no answer by the deadline) counts as a retryable failed try', async () => {
     const id = await start(await create([call(), manual('after'), manual('failed')], handoffs));
     await tick();

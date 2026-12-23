@@ -70,13 +70,11 @@ describe('role guarantees: the tester on every runtime', () => {
     expect(codexRoleProblem(roleOf(tester), { harness: false })).toBeNull();
   });
 
-  it('accepts the tester on a gateway, Bedrock or Vertex model; DevOps on Vertex stays refused, the CEO runs', () => {
+  it('accepts the tester and DevOps on a gateway, Bedrock or Vertex model, the CEO runs', () => {
     for (const m of ['gateway:qwen3-coder', 'bedrock:us.anthropic.claude', 'vertex:claude-x@1']) {
       expect(claudeBackendRoleProblem(m, { roleKey: 'tester' })).toBeNull();
-      // DevOps runs in the runner's box on a gateway or Bedrock; Vertex is refused, naming the three guarantees
-      const devops = claudeBackendRoleProblem(m, { roleKey: 'devops', isDevops: true });
-      if (!m.startsWith('vertex:')) expect(devops).toBeNull();
-      else expect(devops).toContain('approval ceiling, worktree protection, grant folders');
+      // DevOps runs in the runner's box on a gateway, Bedrock or (GWP-522) Vertex AI
+      expect(claudeBackendRoleProblem(m, { roleKey: 'devops', isDevops: true })).toBeNull();
       expect(claudeBackendRoleProblem(m, { roleKey: 'ceo' })).toBeNull();
     }
     expect(claudeBackendRoleProblem('sonnet', { roleKey: 'ceo' })).toBeNull();

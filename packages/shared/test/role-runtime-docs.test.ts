@@ -62,6 +62,9 @@ describe('the one role x runtime table', () => {
       devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer') === null,
     );
     expect(opencode.includes('scans refused')).toBe(devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan') !== null);
+    expect(opencode.includes('read-only scans in the inner box')).toBe(
+      devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan') === null,
+    );
     expect(opencode.includes('release prep refused')).toBe(
       devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep') !== null,
     );

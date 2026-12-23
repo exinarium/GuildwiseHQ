@@ -24,7 +24,8 @@ type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
  * test). The server can ask, never choose: nothing here reads a server field as a grant.
  *
  * - no local grant: refused (unchanged);
- * - a read-only scan: runs as today in its own read-only sandbox (stricter than the box), no hold;
+ * - a read-only scan: no hold; on Claude Code in its own read-only sandbox (stricter than the box); on a runtime with
+ *   `devopsScanInBox` (opencode) in the inner box with the guard shell, refused when the box cannot start here;
  * - a hygiene request: the fixed routine (`gateHygiene`: run, or one local yes);
  * - a conflict request (C3): one local yes, as today; release prep: exactly as before;
  * - an exact job approved locally (R2; under a new request id only through the B1 guard), or its resume within C2:
@@ -63,6 +64,11 @@ export interface RouteDeps {
    * only when everything else already passed, so it is asked last). Absent: never (the job goes into the box).
    */
   crossRequestOk?: (requestId: string, agentId: string) => boolean;
+  /**
+   * GWP-563: the agent's runtime runs read-only scans in the runner's inner box (`devopsScanInBox`): such a scan needs the
+   * box to start here. Absent or false (Claude Code): the scan runs in its own sandbox, as before.
+   */
+  scanInBox?: boolean;
 }
 
 /**
@@ -114,7 +120,20 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
   // only DevOps request shifts are boxed; release prep keeps its own guard and local yes
   if (msg.kind !== 'devops')
     return base.action === 'hold' ? { route: 'hold', decision: base } : { route: 'asBefore' };
-  if (isReadOnlyScan(msg)) return { route: 'scan' };
+  if (isReadOnlyScan(msg)) {
+    // GWP-563: a scan in the runner's box is refused when the box cannot start here: never run outside it, never held
+    if (deps.scanInBox && deps.boxMissing)
+      return {
+        route: 'refuse',
+        reason: boxBrokenText(deps.boxMissing),
+        blocked: {
+          cause: 'box',
+          missing: deps.boxMissing,
+          command: localCommand(runnerCli(policy), 'setup'),
+        },
+      };
+    return { route: 'scan' };
+  }
   const hygiene = msg.devops?.hygiene;
   if (hygiene)
     return {

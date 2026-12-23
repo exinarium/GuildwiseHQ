@@ -64,6 +64,7 @@ import {
   type DiskLimitsWire,
   defaultHost,
   devopsRuntimeProblem,
+  devopsScanInBox,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
   GIB,
@@ -484,7 +485,7 @@ import { RepoMover } from './repo/move.ts';
 import { RemoteAccess } from './repo/remote-access.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
 import { sweepCheckoutRoots } from './review/benchmark/card-stage.ts';
-import { liveBenchmarkLeases, sweepBenchmarkLeases } from './review/benchmark-lease.ts';
+import { liveBenchmarkLeases, sweepBenchmarkLeases, sweepDeadLeaseAgents } from './review/benchmark-lease.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
@@ -2572,6 +2573,8 @@ export class Runner {
       .then(async (n) => {
         n += await sweepPrReviewAgents(this.paths, this.prReviews.liveRunIds());
         n += sweepCheckoutRoots(this.paths.root, () => liveBenchmarkLeases(this.paths).checkoutRoots);
+        // agent folders of a card-review benchmark that was killed (its dead lease names them), before the lease goes
+        n += await sweepDeadLeaseAgents(this.paths, () => new Set(this.sweepSkipAgentIds()));
         if (n) this.log.info(`review sweep: removed ${n} leftover reviewer run folder(s)`);
         sweepBenchmarkLeases(this.paths);
       })
@@ -3111,7 +3114,7 @@ export class Runner {
   }
 
   /** Before an approved outside run: the guarded tool folders it can write get a restore point (permission on only). */
-  private recordMaintenancePoints(run: OutsideRunWrites): void {
+  private recordMaintenancePoints(run: OutsideRunWrites): Promise<void> {
     const g = this.guard();
     const roots = [...g.whole, ...g.legacy];
     const real = (p: string) => {
@@ -3130,7 +3133,7 @@ export class Runner {
       .filter((r) => r !== tcRoot || !writes.every((w) => w.startsWith(`${devopsDir}/`) || w === devopsDir));
     if (writes.some((w) => w === devopsDir || w.startsWith(`${devopsDir}/`)) && existsSync(devopsDir))
       folders.push(devopsDir);
-    this.maintenance().recordOutsideRun({ ...run, folders });
+    return this.maintenance().recordOutsideRun({ ...run, folders });
   }
 
   /** tool-pin-lib: the guarded tool folders (the Guildwise folder whole, the user's own by their bin pins). */
@@ -5051,6 +5054,7 @@ export class Runner {
       boxMissing: this.boxMissing(msg),
       boxBroken: this.boxBroken(msg),
       crossRequestOk: (id, agentId) => firstSight && id === requestId && this.crossRequestOk(id, agentId),
+      scanInBox: devopsScanInBox(msg.agent.runtime),
     });
     if (route.route === 'refuse') {
       const broken = this.boxBroken(msg) ? this.boxMissing(msg) : null;

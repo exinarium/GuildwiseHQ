@@ -69,7 +69,7 @@ describe('WorkstationModelSwitch', () => {
     wrap(<WorkstationModelSwitch w={ws()} backends={backends} canEdit />);
     const text = document.body.textContent ?? '';
     expect(text).toContain('The CEO runs restricted on it');
-    expect(text).toContain('DevOps works on a gateway or on Bedrock (not on Vertex AI)');
+    expect(text).toContain('DevOps works on a gateway, on Bedrock or on Vertex AI');
     expect(text).not.toContain('not on Bedrock');
   });
 

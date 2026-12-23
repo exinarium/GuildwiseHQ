@@ -13,6 +13,7 @@ import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
 import { applyChoices, applyEdit, initialChoices, presetChoices, replacedGrants } from './choices.ts';
+import { laterDevopsOffer } from './first-choice.ts';
 import { saveInvolvementAnswer } from './involvement-choice.ts';
 import { readAllOffers } from './offers.ts';
 import {
@@ -293,6 +294,15 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       } catch {
         say('Involvement: not saved here. You can choose it in Settings > Ada.');
       }
+    }
+    // GWP-569: a later computer of organizations that already chose Hands-off or Check-ins gets the same row-2
+    // question, only on its first setup (a re-run never asks again); Strict prints nothing new
+    const later = laterDevopsOffer(readAllOffers(dirs).orgs);
+    if (!devopsOffered && later && current.trustProfile === undefined && level === 'balanced') {
+      const words = INVOLVEMENT_WORDS.devopsOffer;
+      say(words.callout(INVOLVEMENT_WORDS.levels[later.level].title, 'this computer'));
+      const a = await deps.prompter.choose(words.terminalChoice, ['1', '2'] as const, '1');
+      if (a === '1') choices = applyEdit(choices, '2', 'auto');
     }
   } else if (p) {
     const code = codeFolders();

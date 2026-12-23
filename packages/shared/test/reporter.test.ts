@@ -277,3 +277,44 @@ describe('A24: holds waiting on a workstation in the daily report', () => {
     expect(holdAgeText(120)).toBe('2 h');
   });
 });
+
+describe('GWP-557: a computer that stays at full capacity in the daily report', () => {
+  const base: FloorDigest = {
+    generatedAt: '2026-12-23T12:00:00Z',
+    localDate: '2026-12-23',
+    since: null,
+    phases: [],
+    signals: [],
+    highRiskMerges: [],
+    highRiskMergesMore: 0,
+    backingOff: [],
+    devopsOpen: [],
+    resolvedByBa: [],
+    failures: [],
+    interests: { count: 0, active: 0, runs: 0, delivered: 0, unrated: 0, highlights: [], failing: [] },
+    spend: { currency: 'USD', sinceMicros: 0, monthMicros: 0, overheadMonthMicros: 0, projects: [] },
+  } as unknown as FloorDigest;
+
+  it('an older digest without the field still parses, and prints no such section', () => {
+    expect(FloorDigestSchema.shape.fullCapacity.safeParse(undefined).success).toBe(true);
+    expect(renderFloorReportFallback(base)).not.toContain('## Capacity');
+  });
+
+  it('prints exactly one line per computer, and never makes a report on its own', () => {
+    const d = {
+      ...base,
+      fullCapacity: [
+        { workstation: 'Studio', refusals: 12, hours: 2 },
+        { workstation: 'Laptop', refusals: 10, hours: 1 },
+      ],
+    };
+    const text = renderFloorReportFallback(d);
+    expect(text).toContain('## Capacity');
+    const lines = text.split('\n').filter((l) => l.includes('as busy'));
+    expect(lines).toEqual([
+      '- Computer Studio refused 12 shifts as busy over the last 2 hours: it is at full capacity.',
+      '- Computer Laptop refused 10 shifts as busy over the last 1 hour: it is at full capacity.',
+    ]);
+    expect(floorDigestIsEmpty(d)).toBe(true);
+  });
+});
