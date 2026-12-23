@@ -102,3 +102,19 @@ test('a manager sees a read-only panel and the PUT is refused with 403', async (
   await expect(page.getByTestId('scope-readonly')).toBeVisible();
   await expect(page.getByTestId('scope-units')).toBeDisabled();
 });
+
+test('a Playwright project name over 120 characters is refused with 422 area_name_too_long and records nothing', async () => {
+  const admin = await apiAs(ADMIN.email, ADMIN.password);
+  const scope = (off: string[]) => ({
+    scope: { e2e: true, e2eAreasOff: off, docker: true, hosted: false, units: false, desktop: true },
+  });
+  const before = await events();
+  const tooLong = await admin.put(url(), { data: scope(['a'.repeat(121)]) });
+  expect(tooLong.status(), await tooLong.text()).toBe(422);
+  expect(await tooLong.text()).toContain('area_name_too_long');
+  expect(await events()).toBe(before);
+
+  // exactly 120 characters is not the length check's concern: with no listed areas it is refused as unknown instead
+  const edge = await admin.put(url(), { data: scope(['a'.repeat(120)]) });
+  expect(await edge.text()).not.toContain('area_name_too_long');
+});
