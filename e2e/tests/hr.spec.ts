@@ -341,6 +341,9 @@ test('applying the standing-order recommendation puts an approval on the desk; a
   await expect(page.getByTestId('rec-rework_reason')).toHaveCount(0);
 
   await page.goto('/desk');
+  // the Desk shows one focused item at a time: pick the standing order from the list when other items wait ahead of it
+  const row = page.getByRole('button', { name: /^Add a standing order/ });
+  if (await row.isVisible()) await row.click();
   const card = page.getByRole('article', { name: /Add a standing order/ });
   await expect(card).toBeVisible();
   await card
