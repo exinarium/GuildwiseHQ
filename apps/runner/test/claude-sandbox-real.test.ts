@@ -320,18 +320,33 @@ describe.skipIf(!enabled)(
 
     it('reviewer with the scrub on in a checkout that is read-only on disk (PR review): git log -1 works', async () => {
       // the 2026-12-20 benchmark: `bwrap: Can't mkdir <checkout>/node_modules: Read-only file system` on every Bash call
-      const r = await runBashAs('reviewer', 'git log -1 --format=PROBE-%s; touch NEWFILE 2>&1 | head -1', {
-        scrub: true,
-        readOnlyOnDisk: true,
-      });
-      expect(r.output, r.stderr).not.toContain("Can't mkdir");
-      expect(r.output, r.stderr).not.toContain("Can't create file");
-      expect(r.output, r.stderr).toContain('PROBE-init');
-      expect(r.output, r.stderr).toMatch(/NEWFILE.*(Read-only file system|Permission denied)/);
-      expect(existsSync(join(r.cwd, 'NEWFILE'))).toBe(false);
+      // One plain command per call: the reviewer's permission rules refuse a file write tool such as `touch` before it
+      // reaches the sandbox, so the write probe is a git ref write, which only the read-only disk can stop.
+      const opts = { scrub: true, readOnlyOnDisk: true };
+      const read = await runBashAs('reviewer', 'git log -1 --format=PROBE-%s', opts);
+      expect(read.output, read.stderr).not.toContain("Can't mkdir");
+      expect(read.output, read.stderr).not.toContain("Can't create file");
+      expect(read.output, read.stderr).not.toMatch(/has been denied/i);
+      expect(read.output, read.stderr).toContain('PROBE-init');
+
+      const write = await runBashAs('reviewer', 'git tag PROBE-write 2>&1', opts);
+      expect(write.output, write.stderr).not.toContain("Can't mkdir");
+      expect(write.output, write.stderr).not.toMatch(/has been denied/i);
+      expect(write.output, write.stderr).toMatch(
+        /Read-only file system|Permission denied|cannot lock|unable to/i,
+      );
+      expect(
+        spawnSync('git', ['-C', write.cwd, 'tag', '--list', 'PROBE-write'], {
+          encoding: 'utf8',
+        }).stdout.trim(),
+      ).toBe('');
+      expect(spawnSync('git', ['-C', write.cwd, 'status', '--porcelain'], { encoding: 'utf8' }).stdout).toBe(
+        '',
+      );
       // the empty mount points the runner made are gone again
-      for (const n of ['node_modules', '.claude']) expect(existsSync(join(r.cwd, n)), n).toBe(false);
-    }, 120_000);
+      for (const r of [read, write])
+        for (const n of ['node_modules', '.claude']) expect(existsSync(join(r.cwd, n)), n).toBe(false);
+    }, 240_000);
   },
 );
 
