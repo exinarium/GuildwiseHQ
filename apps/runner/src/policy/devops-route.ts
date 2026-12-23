@@ -1,4 +1,4 @@
-import { type DevopsWork, devopsWorkProblem, type ServerToRunnerOf } from '@aom/shared';
+import { type DevopsWork, devopsWorkProblem, type RuntimeEnvironment, type ServerToRunnerOf } from '@aom/shared';
 import { isReadOnlyScan } from '../devops/requests.ts';
 import { type ApprovedRequest, type ApprovedRequests, c2Resume } from './approved-requests.ts';
 import {
@@ -202,15 +202,15 @@ export function devopsRouteProblem(
   msg: Pick<ShiftStartMsg, 'kind'> & { agent: { runtime: string; model: string } },
   /** GWP-519: why the guard shell cannot run here, from the agent's adapter (only read for work outside the inner box). */
   guardShellMissing: string | null = null,
+  /** GWP-509: where the agent's runtime runs here (Codex: `harness`), from its adapter. */
+  env: Pick<RuntimeEnvironment, 'harness'> = {},
 ): string | null {
   const work = devopsWorkOfRoute(route, msg);
   return work
-    ? devopsWorkProblem(
-        msg.agent.runtime,
-        msg.agent.model,
-        work,
-        guardShellMissing ? { guardShellMissing } : {},
-      )
+    ? devopsWorkProblem(msg.agent.runtime, msg.agent.model, work, {
+        ...env,
+        ...(guardShellMissing ? { guardShellMissing } : {}),
+      })
     : null;
 }
 
@@ -221,13 +221,13 @@ export function devopsRouteProblem(
 export function devopsOuterProblem(
   msg: { agent: { runtime: string; model: string } },
   guardShellMissing: string | null,
+  /** GWP-509: where the agent's runtime runs here (Codex: `harness`), from its adapter. */
+  env: Pick<RuntimeEnvironment, 'harness'> = {},
 ): string | null {
-  return devopsWorkProblem(
-    msg.agent.runtime,
-    msg.agent.model,
-    'outer',
-    guardShellMissing ? { guardShellMissing } : {},
-  );
+  return devopsWorkProblem(msg.agent.runtime, msg.agent.model, 'outer', {
+    ...env,
+    ...(guardShellMissing ? { guardShellMissing } : {}),
+  });
 }
 
 /** REVIEW S4: what the owner reads when DevOps cannot work on this computer yet (friendly, with the way to fix it). */

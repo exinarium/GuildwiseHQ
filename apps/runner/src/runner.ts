@@ -53,6 +53,7 @@ import {
   DEVOPS_RECHECK_EVERY_MS,
   DEVOPS_STATE_CAPABILITY,
   DEVOPS_SWITCH_LABEL,
+  devopsRuntimeProblem,
   type DeployExecPayload,
   DeployExecPayloadSchema,
   type DeployExecResult,
@@ -143,6 +144,7 @@ import {
   type RunnerDiagnosticsResult,
   type RunnerUpdateCheckResult,
   type RunnerUpdateState,
+  type RuntimeEnvironment,
   type RuntimeInfo,
   SAFETY_STATE_FEATURE,
   SEAL_AAD_CAPABILITY,
@@ -5036,6 +5038,13 @@ export class Runner {
     if (requestId && this.refuseCancelledStart(msg, requestId)) return;
     // e2e-found-fixes S4: one active shift per DevOps request: a second one (box or outside) would share its folder
     if (this.busyRequest(msg)) return;
+    // GWP-509: a runtime that cannot host the DevOps box here at all (Codex in its own sandbox) is refused before routing:
+    // no "fix the box" step, nothing held, no yes asked for work the runtime would refuse
+    const runtimeProblem = devopsRuntimeProblem(msg.agent.runtime, this.devopsEnvOf(msg));
+    if (runtimeProblem) {
+      this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${runtimeProblem}`);
+      return;
+    }
     const route = routeDevopsShift(policy, msg, {
       granted,
       approved: this.approved(),
@@ -5075,7 +5084,7 @@ export class Runner {
     }
     // GWP-443: work this runtime or backend cannot do (outside the inner box on opencode, outside any box on a backend
     // model) is refused here, naming the guarantee, before anything is held: never a yes the runtime then refuses
-    const workProblem = devopsRouteProblem(route, msg, this.guardShellMissingOf(msg));
+    const workProblem = devopsRouteProblem(route, msg, this.guardShellMissingOf(msg), this.devopsEnvOf(msg));
     if (workProblem) {
       this.supervisor.refuseStart(msg.shiftId, `runtime_role_refused: ${workProblem}`);
       return;
@@ -5525,6 +5534,11 @@ export class Runner {
     return this.adapters.get(msg.agent.runtime)?.guardShellMissing?.() ?? null;
   }
 
+  /** GWP-509: where the agent's runtime runs here, for the DevOps rule (Codex: its harness sandbox or its own). */
+  private devopsEnvOf(msg: { agent: { runtime: string } }): Pick<RuntimeEnvironment, 'harness'> {
+    return this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {};
+  }
+
   /** GWP-519: what the agent's runtime's outer box cannot provide yet (nothing for Claude Code). */
   private outerBoxLacksOf(msg: { agent: { runtime: string } }): { docker?: string; toolWrite?: string } {
     return this.adapters.get(msg.agent.runtime)?.outerBoxLacks?.() ?? {};
@@ -5532,7 +5546,7 @@ export class Runner {
 
   /** GWP-519: the one outer rule (routing, the backstop and the box messages). */
   private outerProblem(msg: { agent: { runtime: string; model: string } }): string | null {
-    return devopsOuterProblem(msg, this.guardShellMissingOf(msg));
+    return devopsOuterProblem(msg, this.guardShellMissingOf(msg), this.devopsEnvOf(msg));
   }
 
   /** GWP-519: the way out of a tool install: the outer rule, or the runtime's outer box that cannot write the tool folder. */

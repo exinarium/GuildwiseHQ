@@ -3182,6 +3182,31 @@ export const AUDIT_UNAVAILABLE_TEXT = `Refused by the DevOps guard (audit_unavai
  * hook, but it fails closed. Code 0 runs the command; code 2 refuses it with `stderr` for the agent. A guard file that cannot
  * be read, a classifier error and an allowed command that neither the runner nor the audit file recorded are refusals.
  */
+/**
+ * GWP-509: the Gemini CLI's shell tool wraps the model's command to record background jobs (`wrapCommandForBackgroundPIDs`):
+ *
+ *     _bgpids_file='<tmp>/gemini-shell-XXXXXX/bgpids.tmp'
+ *     (
+ *       trap 'jobs -p > "$_bgpids_file"' EXIT
+ *     <the command>
+ *     )
+ *     __code=$?
+ *     exit $__code
+ *
+ * Exactly this form (anchored on the whole string) gives the inner command and the file the wrapper writes; anything else is
+ * null and judged as is (a changed wrapper fails closed: an approved command does not match, every part is judged).
+ */
+const GEMINI_SHELL_WRAPPER =
+  /^_bgpids_file='(\/[^'\n]*\/gemini-shell-[A-Za-z0-9]{6}\/bgpids\.tmp)'\n\(\n[ \t]*trap 'jobs -p > "\$_bgpids_file"' EXIT\n([\s\S]*)\n\)\n__code=\$\?\nexit \$__code\n?$/;
+
+export function unwrapCliShellForm(command: string): { command: string; extraWrite: string } | null {
+  const m = GEMINI_SHELL_WRAPPER.exec(command);
+  if (!m?.[1] || m[2] === undefined) return null;
+  const inner = m[2].trim();
+  if (!inner) return null;
+  return { command: inner, extraWrite: m[1] };
+}
+
 export async function runGuardShellCheck(o: {
   command: string;
   cfg: GuardConfig | null;
@@ -3202,8 +3227,27 @@ export async function runGuardShellCheck(o: {
     return { code: 2, stderr: GUARD_UNAVAILABLE_TEXT };
   }
   if (!o.command.trim()) return { code: 0, stderr: '' };
+  // GWP-509: a CLI's own wrapper is judged by what it runs (the same decision, audit entry and approved-command match as on
+  // every other runtime) and by the file it writes itself; either refusal refuses the whole command
+  const unwrapped = unwrapCliShellForm(o.command);
+  if (unwrapped) {
+    let own: GuardVerdict;
+    try {
+      own = classifyCommand(`: > '${unwrapped.extraWrite}'`, o.cfg, o.cwd, o.deps);
+    } catch {
+      own = refuse('guard_error', 'the DevOps guard could not judge this command. Say the command was not run.');
+    }
+    if (own.decision === 'refused') {
+      try {
+        await o.report([auditEntry(o.cfg, o.command, own, now())]);
+      } catch {
+        // refused either way
+      }
+      return { code: 2, stderr: shellRefusalText(own) };
+    }
+  }
   const { verdict, recorded } = await guardDecision({
-    command: o.command,
+    command: unwrapped?.command ?? o.command,
     cfg: o.cfg,
     cwd: o.cwd,
     now,

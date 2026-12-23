@@ -14,6 +14,7 @@ import {
   runGuardHook,
   runGuardShellCheck,
   shellRefusalText,
+  unwrapCliShellForm,
 } from '../src/devops/guard.ts';
 import { tmp } from './helpers.ts';
 
@@ -126,10 +127,21 @@ async function viaHook(row: Row) {
   return { decision: out.stdout ? 'refused' : 'allowed', reason, entries: r.entries };
 }
 
-async function viaShell(row: Row) {
+/** GWP-509: the Gemini CLI's shell tool wrapper (wrapCommandForBackgroundPIDs), around the model's command. */
+const geminiWrap = (command: string, file = '/tmp/gemini-shell-aB3dE9/bgpids.tmp'): string =>
+  `_bgpids_file='${file}'\n(\n  trap 'jobs -p > "$_bgpids_file"' EXIT\n${command}\n)\n__code=$?\nexit $__code`;
+
+/** How each runtime's shell hands a command to the guard shell: opencode and Codex as is (`-c`), Gemini wrapped. */
+const FORMS: Array<[string, (c: string) => string]> = [
+  ['opencode', (c) => c],
+  ['codex', (c) => c],
+  ['gemini', (c) => geminiWrap(c)],
+];
+
+async function viaShell(row: Row, form: (c: string) => string = (c) => c) {
   const r = recorder();
   const out = await runGuardShellCheck({
-    command: row.command,
+    command: form(row.command),
     cfg: cfg(row.cfg),
     cwd: CWD,
     now: () => NOW,
@@ -139,11 +151,11 @@ async function viaShell(row: Row) {
   return { decision: out.code === 0 ? 'allowed' : 'refused', reason: out.stderr, entries: r.entries };
 }
 
-describe('GWP-518 T-table: the guard shell and the Claude Code hook decide alike', () => {
+describe.each(FORMS)('GWP-518/509 T-table on %s: the guard shell and the Claude Code hook decide alike', (_runtime, form) => {
   for (const row of ROWS) {
     it(row.name, async () => {
       const hook = await viaHook(row);
-      const shell = await viaShell(row);
+      const shell = await viaShell(row, form);
       expect(hook.decision).toBe(row.decision);
       expect(shell.decision).toBe(row.decision);
       // the same audit record, field for field
@@ -173,6 +185,62 @@ describe('GWP-518 T-table: the guard shell and the Claude Code hook decide alike
       stderr: '',
     });
     expect(r.entries).toEqual([]);
+  });
+});
+
+describe("GWP-509: the Gemini CLI's shell wrapper", () => {
+  it('only the exact form is unwrapped, giving the inner command and the file the wrapper writes', () => {
+    expect(unwrapCliShellForm(geminiWrap('ls -la'))).toEqual({
+      command: 'ls -la',
+      extraWrite: '/tmp/gemini-shell-aB3dE9/bgpids.tmp',
+    });
+    expect(unwrapCliShellForm(geminiWrap('echo a\necho b'))?.command).toBe('echo a\necho b');
+    expect(unwrapCliShellForm('ls -la')).toBeNull();
+    // near misses: another trap, another file name, text after the exit, an empty body
+    expect(unwrapCliShellForm(geminiWrap('ls').replace('jobs -p', 'jobs -l'))).toBeNull();
+    expect(unwrapCliShellForm(geminiWrap('ls', '/tmp/gemini-shell-aB3dE9/other.tmp'))).toBeNull();
+    expect(unwrapCliShellForm(`${geminiWrap('ls')}\nssh h`)).toBeNull();
+    expect(unwrapCliShellForm(geminiWrap('  '))).toBeNull();
+  });
+
+  it('a wrapped command audits the inner command, and an approved command matches when wrapped', async () => {
+    const shell = await viaShell({ name: 'x', command: SSH, cfg: { approvedCommands: [SSH] }, decision: 'allowed' }, (c) =>
+      geminiWrap(c),
+    );
+    expect(shell.decision).toBe('allowed');
+    expect(shell.entries).toHaveLength(1);
+    expect(shell.entries[0]?.command).toBe(SSH);
+  });
+
+  it('a wrapper whose file points into a card worktree is refused, naming the worktree protection', async () => {
+    const r = recorder();
+    const out = await runGuardShellCheck({
+      command: geminiWrap('ls', `${WORKTREES}/c1/gemini-shell-aB3dE9/bgpids.tmp`),
+      cfg: cfg(),
+      cwd: CWD,
+      now: () => NOW,
+      report: r.report,
+      deps,
+    });
+    expect(out.code).toBe(2);
+    expect(out.stderr).toContain(`(card_worktree, ${DEVOPS_GUARANTEES.worktrees}): `);
+    expect(r.entries).toHaveLength(1);
+    expect(r.entries[0]?.decision).toBe('refused');
+  });
+
+  it('a near-miss wrapper is judged as a whole: every part is judged and the whole string is audited', async () => {
+    const near = geminiWrap(SSH).replace('jobs -p', 'jobs -l');
+    const r = recorder();
+    const out = await runGuardShellCheck({
+      command: near,
+      cfg: cfg(),
+      cwd: CWD,
+      now: () => NOW,
+      report: r.report,
+      deps,
+    });
+    expect(out.code).toBe(2);
+    expect(r.entries[0]?.command).toBe(near);
   });
 });
 

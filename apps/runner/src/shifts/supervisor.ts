@@ -4149,7 +4149,8 @@ export class ShiftSupervisor {
    * outer safety box. The same rule the runner applies before it holds anything.
    */
   private outerProblemOf(msg: ShiftStartMsg): string | null {
-    return devopsOuterProblem(msg, this.deps.adapters.get(msg.agent.runtime)?.guardShellMissing?.() ?? null);
+    const adapter = this.deps.adapters.get(msg.agent.runtime);
+    return devopsOuterProblem(msg, adapter?.guardShellMissing?.() ?? null, adapter?.devopsEnvironment?.() ?? {});
   }
 
   /** GWP-519: what the agent's runtime's outer box cannot provide yet (opencode: Docker, the tool-folder write). */
