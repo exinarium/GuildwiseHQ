@@ -438,7 +438,8 @@ describe('the Vertex route in the egress proxy (a fake Vertex and token endpoint
     const plan = modelProxyPlan(c, undefined, { observe: ledger.observer() });
     const { proxy, call } = await boxProxy(plan.route, Number(new URL(up.url).port));
     const bearer = { authorization: `Bearer ${plan.bearer}` };
-    const stream = `${VERTEX_MODEL_ROUTE}/v1${MODELS}/${MODEL}:streamRawPredict`;
+    // Claude Code sends <base URL>/projects/... (the upstream base already ends in /v1)
+    const stream = `${VERTEX_MODEL_ROUTE}${MODELS}/${MODEL}:streamRawPredict`;
     try {
       const s = await call(stream, bearer);
       expect(s.status).toBe(200);
@@ -449,17 +450,17 @@ describe('the Vertex route in the egress proxy (a fake Vertex and token endpoint
       expect(up.seen[0]?.body).toBe(BODY);
       expect(ledger.usage()).toMatchObject({ inputTokens: 11, outputTokens: 7 });
       // the x-api-key form of the bearer, the %-encoded model id, the JSON path
-      const enc = `${VERTEX_MODEL_ROUTE}/v1${MODELS}/${encodeURIComponent(MODEL)}:rawPredict`;
+      const enc = `${VERTEX_MODEL_ROUTE}${MODELS}/${encodeURIComponent(MODEL)}:rawPredict`;
       expect((await call(enc, { 'x-api-key': plan.bearer })).status).toBe(200);
       // not this session's bearer, another model, another project: nothing forwarded
       expect((await call(stream, { authorization: 'Bearer guess' })).status).toBe(401);
-      expect(
-        (await call(`${VERTEX_MODEL_ROUTE}/v1${MODELS}/claude-opus-5-5:rawPredict`, bearer)).status,
-      ).toBe(403);
+      expect((await call(`${VERTEX_MODEL_ROUTE}${MODELS}/claude-opus-5-5:rawPredict`, bearer)).status).toBe(
+        403,
+      );
       expect(
         (
           await call(
-            `${VERTEX_MODEL_ROUTE}/v1/projects/other/locations/${REGION}/publishers/anthropic/models/${MODEL}:rawPredict`,
+            `${VERTEX_MODEL_ROUTE}/projects/other/locations/${REGION}/publishers/anthropic/models/${MODEL}:rawPredict`,
             bearer,
           )
         ).status,
@@ -489,7 +490,7 @@ describe('the Vertex route in the egress proxy (a fake Vertex and token endpoint
     );
     const plan = modelProxyPlan(c);
     const { proxy, call } = await boxProxy(plan.route, Number(new URL(up.url).port));
-    const path = `${VERTEX_MODEL_ROUTE}/v1${MODELS}/${MODEL}:rawPredict`;
+    const path = `${VERTEX_MODEL_ROUTE}${MODELS}/${MODEL}:rawPredict`;
     try {
       expect((await call(path, { 'x-api-key': plan.bearer })).status).toBe(200);
       now += 60 * 60_000;
@@ -509,7 +510,7 @@ describe('the Vertex route in the egress proxy (a fake Vertex and token endpoint
     }
   });
 
-  it('a long job (AC 4): requests across four token lifetimes all succeed on one route, each hour with a fresh token', async () => {
+  it('a long job (AC 4): requests across several token lifetimes all succeed on one route, renewed 5 minutes before expiry', async () => {
     const up = await fakeVertex();
     const f = fakeTokens();
     let now = 0;
@@ -522,7 +523,7 @@ describe('the Vertex route in the egress proxy (a fake Vertex and token endpoint
     await c.tokens.token(); // the mint before launch
     const plan = modelProxyPlan(c);
     const { proxy, call } = await boxProxy(plan.route, Number(new URL(up.url).port));
-    const path = `${VERTEX_MODEL_ROUTE}/v1${MODELS}/${MODEL}:streamRawPredict`;
+    const path = `${VERTEX_MODEL_ROUTE}${MODELS}/${MODEL}:streamRawPredict`;
     try {
       const used: string[] = [];
       for (let i = 0; i < 5; i++) {
@@ -531,12 +532,14 @@ describe('the Vertex route in the egress proxy (a fake Vertex and token endpoint
         used.push(String(up.seen.at(-1)?.headers.authorization));
         now += 50 * 60_000;
       }
+      // tokens last 60 minutes and are renewed from minute 55: at 0 and 50 the first token,
+      // at 100 a new one (valid to 160) that also serves 150, at 200 the third
       expect(used).toEqual([
         'Bearer SENTINEL-TOKEN-1',
         'Bearer SENTINEL-TOKEN-1',
         'Bearer SENTINEL-TOKEN-2',
+        'Bearer SENTINEL-TOKEN-2',
         'Bearer SENTINEL-TOKEN-3',
-        'Bearer SENTINEL-TOKEN-4',
       ]);
     } finally {
       await proxy.close();
