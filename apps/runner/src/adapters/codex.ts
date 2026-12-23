@@ -1602,7 +1602,8 @@ export class CodexAdapter implements RuntimeAdapter {
       chat: o.chat,
       ...(sel.via === 'key' ? { key: { source: sel.source, provider: 'openai' } } : {}),
     });
-    return this.spawn(
+    // GWP-538: the harness box binds every ref fence read-only, so no other branch can change
+    const session = this.spawn(
       { ...cmd, bin: harness.command.bin, args: harness.command.args, env: harness.command.env },
       input.cwd,
       parser,
@@ -1612,6 +1613,8 @@ export class CodexAdapter implements RuntimeAdapter {
       input.account,
       own,
     );
+    session.otherBranchesFenced = true;
+    return session;
   }
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {

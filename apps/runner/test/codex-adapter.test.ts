@@ -1532,6 +1532,13 @@ describe('codex adapter: overlapping sessions of one agent keep their own CODEX_
     }
   };
 
+  it('a session in the harness box is fenced for other branches (GWP-538)', async () => {
+    const h = rig({ sandbox: 'harness', host: harnessHost() });
+    const hs = await h.adapter.start(shiftInput(h));
+    expect(hs.otherBranchesFenced).toBe(true);
+    await drain(hs);
+  });
+
   for (const sandboxKind of ['native', 'harness'] as const)
     it(`a chat started during a shift changes nothing the shift reads (${sandboxKind})`, async () => {
       const r = rig({ sandbox: sandboxKind, ...(sandboxKind === 'harness' ? { host: harnessHost() } : {}) });
