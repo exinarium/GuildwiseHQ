@@ -26,7 +26,8 @@ import { afterRun, assertOwnerStillAllowed, hashHookSecret } from './schedules.t
  * kept as a hash; a wrong id, a wrong secret, a revoked or a switched-off hook all answer the same 404. The payload is
  * outside content: it reaches the action only as `{hook.*}` mapping tokens, the cards it makes are drafts unless the
  * Owner allowed otherwise, and briefs render the fields it filled inside an untrusted block. Every accepted call is a run
- * in the automation's history (the payload text is not stored in it).
+ * in the automation's history (the payload text is not stored in it). The 202 answer carries the run's public text: the
+ * project's repository names and other project data stay in the run record.
  */
 
 export interface HookResult {
@@ -144,7 +145,7 @@ export async function receiveHook(
       ok: true,
       runId: outcome.runId,
       status: outcome.status,
-      summary: outcome.summary,
+      summary: outcome.publicSummary ?? outcome.summary,
       ...(result.cardIds?.length ? { cardIds: result.cardIds } : {}),
     },
   };
