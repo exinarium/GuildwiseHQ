@@ -1,5 +1,6 @@
 import type { DecidedEntry, DecidedSection, HandledEntry } from '@aom/shared';
 import { type Queryable, type Row, rows } from '../db/sql.ts';
+import { compensationsFor } from './compensation.ts';
 
 /** The decisions taken for the owner that no daily report has listed yet (GW2-07 4.2). */
 
@@ -65,6 +66,10 @@ export async function decidedForYou(db: Queryable, orgId: string): Promise<Decid
     .flatMap((r) => [r.card_id, (r.change as any)?.cardId])
     .filter(Boolean) as string[];
   const cards = await cardRefs(db, [...new Set(ids)]);
+  const comp = await compensationsFor(db, orgId, {
+    actionIds: decidedRows.map((r) => r.action_id as string),
+    decisionIds: decidedRows.map((r) => r.id as string),
+  });
   const decided: DecidedEntry[] = decidedRows.map((r) => {
     const { subject, change } = shape(r, cards);
     const options = Array.isArray(r.item_options)
@@ -83,6 +88,8 @@ export async function decidedForYou(db: Queryable, orgId: string): Promise<Decid
       undoable: !!r.reversible && !!r.action_undoable && r.action_status !== 'undone',
       undone: r.action_status === 'undone',
       corrected: !!r.correction_id,
+      compensation:
+        comp.byDecision.get(r.id) ?? (r.action_id ? comp.byAction.get(r.action_id) : undefined) ?? null,
       subject,
       change,
       instead: answered

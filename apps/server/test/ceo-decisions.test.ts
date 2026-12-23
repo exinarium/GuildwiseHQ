@@ -435,3 +435,43 @@ describe('the working-branch delegation for existing organizations', () => {
     expect(await migrateCeoWorkingBranch(env)).toBeNull(); // once
   });
 });
+
+describe('correcting a decision that retired an agent (desk path)', () => {
+  it('accepts the hire-again offer once, shows it on the item, and the front door reports it as already done', async () => {
+    const hired = await w.hire('Wren', 'builder', 'senior');
+    const agentId = (hired.agent?.id ?? hired.id) as string;
+    await q(`UPDATE agents SET status='retired', retired_at=now(), allowed_project_ids='{}' WHERE id=$1`, [
+      agentId,
+    ]);
+    const id = await branchQuestion('Keep alex/dev as the working branch of Demo-Web (P5)?');
+    const acted = result(await act(r, shiftId, 'answer', { item: id, option: 'keep' }, { key: 'retire-1' }));
+    // an HR 'fire' recommendation stores its result as agentIds
+    await q(`UPDATE ceo_actions SET class='agent.retire', result=$2::jsonb, inverse=NULL WHERE id=$1`, [
+      acted.actionId,
+      JSON.stringify({ effect: 'retired', agentIds: [agentId] }),
+    ]);
+
+    const out = await ok<any>(
+      owner('POST', `/api/desk/${id}/ceo-decision/correct`, {
+        correction: 'Keep that person on the team.',
+        compensate: true,
+      }),
+    );
+    expect(out.compensation).toMatchObject({ kind: 'hire_again', status: 'created' });
+    expect(out.item.ceoDecision.correction.compensation).toMatchObject({ kind: 'hire_again' });
+    const newId = out.compensation.agent.id as string;
+    expect((await q(`SELECT status FROM agents WHERE id=$1`, [newId]))[0]!.status).toBe('active');
+
+    const again = await ok<any>(
+      owner('POST', '/api/ceo/corrections', {
+        text: 'Still keep them.',
+        actionId: acted.actionId,
+        compensate: true,
+      }),
+    );
+    expect(again.compensation).toMatchObject({ kind: 'hire_again', status: 'already' });
+    expect(
+      (await q(`SELECT count(*)::int AS n FROM ceo_compensations WHERE key=$1`, [`rehire:${agentId}`]))[0]!.n,
+    ).toBe(1);
+  });
+});
