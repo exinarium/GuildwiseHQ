@@ -399,7 +399,10 @@ describe('GWP-563: a read-only DevOps scan on opencode runs in the inner box', (
     const claude = new ScriptedAdapter(async (_input, ctl) => done(ctl));
     const env = await opencodeRunner(async (_input, ctl) => done(ctl), null, {}, { claude });
     const base = scanMsg(env.agentId);
-    const msg = { ...base, agent: { ...base.agent, runtime: 'claude-code', model: 'claude-sonnet-4-5' } };
+    const msg: Record<string, any> = {
+      ...base,
+      agent: { ...base.agent, runtime: 'claude-code', model: 'claude-sonnet-4-5' },
+    };
     env.harness.server.send('shift.start', msg);
     await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
     expect(claude.inputs).toHaveLength(1);
