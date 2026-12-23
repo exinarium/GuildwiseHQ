@@ -358,7 +358,13 @@ export interface ModelRouteOptions {
   observe?: RouteObserver;
   /** B6: a constructor test hook only; it reports and never changes what is refused or stripped. */
   capture?: ModelCapture;
+  /** GWP-560 test hook: the Bedrock bearer header (default `BEDROCK_BOX_AUTH`). Never set by production callers. */
+  bedrockAuth?: BedrockBoxAuth;
 }
+
+/** GWP-560: which header the boxed Claude Code puts its Bedrock route bearer in (settled on devbox; see docs/RUNNER.md). */
+export type BedrockBoxAuth = 'x-api-key' | 'bearer';
+export const BEDROCK_BOX_AUTH: BedrockBoxAuth = 'x-api-key';
 
 /**
  * S10: the model proxy route and the box's placeholder environment, per auth mode. runner-bare-bin (B1, B4, S6, S9): every
@@ -535,10 +541,13 @@ function providerProxyPlan(
 }
 
 /**
- * GWP-521: the Bedrock route. Only the two invoke paths of the session's model under the endpoint (count-tokens is not
+ * GWP-521: the Bedrock route. Only the two invoke paths of the session's model (its id as is and %-encoded) under the
+ * endpoint (count-tokens is not
  * forwarded: its body wraps the request in a string the filter would have to unwrap, and Claude Code estimates locally), the
- * Bedrock dialect of the request filter, and the signer added last. The box skips its own Bedrock auth and sends the session's
- * bearer as `x-api-key`; it gets the region and no credential.
+ * Bedrock dialect of the request filter, and the signer added last. The box skips its own Bedrock auth (in both modes) and
+ * sends the session's bearer in the one header `BEDROCK_BOX_AUTH` names (GWP-560: `x-api-key` through
+ * `ANTHROPIC_CUSTOM_HEADERS`, or `authorization: Bearer` through `ANTHROPIC_AUTH_TOKEN`); the route admits only that header.
+ * The box gets the region and no credential.
  */
 function bedrockProxyPlan(
   cred: Extract<ModelCredential, { kind: 'bedrock' }>,
@@ -559,15 +568,20 @@ function bedrockProxyPlan(
   if (base.protocol !== 'http:' && base.protocol !== 'https:')
     throw new Error('the Bedrock endpoint must be http or https');
   const basePath = base.pathname.replace(/\/+$/, '');
-  // exactly what Claude Code's Bedrock client puts in the path (':' -> %3A)
-  const id = encodeURIComponent(cred.model);
+  // the session's model id as is and %-encoded (':' -> %3A): Claude Code 2.1.332 sends the colon as is (seen on devbox,
+  // GWP-560); the signer encodes whichever form goes upstream, so both sign right
+  const ids = [...new Set([cred.model, encodeURIComponent(cred.model)])];
   const bearer = `sk-ant-br-box-${nonce}`;
+  const auth = o.bedrockAuth ?? BEDROCK_BOX_AUTH;
   return {
     bearer,
     route: {
       prefix: BEDROCK_MODEL_ROUTE,
       upstream,
-      allowPaths: [`${basePath}/model/${id}/invoke`, `${basePath}/model/${id}/invoke-with-response-stream`],
+      allowPaths: ids.flatMap((m) => [
+        `${basePath}/model/${m}/invoke`,
+        `${basePath}/model/${m}/invoke-with-response-stream`,
+      ]),
       requestFilter: anthropicRequestFilter({
         serverTools: o.serverTools ?? 'none',
         dialect: 'bedrock',
@@ -576,6 +590,7 @@ function bedrockProxyPlan(
       ...(o.observe ? { observe: o.observe } : {}),
       headers: {},
       bearer,
+      bearerHeader: auth === 'bearer' ? 'authorization' : 'x-api-key',
       signRequest: bedrockSigner(cred),
       // the AWS host is public https; a workstation's own endpoint may be private, an organization's may not
       ...(cred.source === 'org' ? { orgSourced: true } : cred.baseUrl ? { allowPrivateUpstream: true } : {}),
@@ -585,8 +600,11 @@ function bedrockProxyPlan(
       CLAUDE_CODE_SKIP_BEDROCK_AUTH: '1',
       AWS_REGION: cred.region,
       AWS_EC2_METADATA_DISABLED: 'true',
-      // the route admits only this session's bearer; Bedrock auth is skipped, so the box sends it as a custom header
-      ANTHROPIC_CUSTOM_HEADERS: `x-api-key: ${bearer}`,
+      // the route admits only this session's bearer, in one header; skip-auth stays set in both modes (without it Claude
+      // Code removes an Authorization header), and no AWS_* credential name is ever used for it
+      ...(auth === 'bearer'
+        ? { ANTHROPIC_AUTH_TOKEN: bearer }
+        : { ANTHROPIC_CUSTOM_HEADERS: `x-api-key: ${bearer}` }),
     },
     baseUrlEnv: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_BEDROCK_BASE_URL'],
   };

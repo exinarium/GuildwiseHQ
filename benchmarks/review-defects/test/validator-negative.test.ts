@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { computeChecksum } from '../src/checksum.ts';
-import { addedLines, findHostOrSecretProblems, type Problem, validateSet } from '../src/validate.ts';
+import {
+  addedLines,
+  findHostOrSecretProblems,
+  type Problem,
+  patchLineMap,
+  validateSet,
+} from '../src/validate.ts';
 
 const setRoot = path.resolve(import.meta.dirname, '..');
 const copies: string[] = [];
@@ -158,6 +164,35 @@ describe('validator failure modes', () => {
   });
 });
 
+describe('match windows in patch line numbers', () => {
+  it('fails when bloat-01 has its old window in patch line numbers (16-23)', async () => {
+    const dir = copySet();
+    editManifest(dir, (m) => {
+      const c = m.cases.find((x) => x.id === 'bloat-01') as {
+        defect: { startLine: number; endLine: number };
+        match: { locations: Array<{ startLine: number; endLine: number }> };
+      };
+      c.defect.startLine = 16;
+      c.defect.endLine = 23;
+      const loc = c.match.locations[0];
+      if (loc) Object.assign(loc, { startLine: 16, endLine: 23 });
+    });
+    const problems = await validateSet(dir, { caseIds: ['bloat-01'], skipGlobal: true });
+    expect(problems).toContainEqual(
+      expect.objectContaining({
+        code: 'window-not-file-lines',
+        caseId: 'bloat-01',
+        message: expect.stringContaining('receipt.ts:16-23'),
+      }),
+    );
+  });
+
+  it('passes bloat-01 with its file-line window (11-18)', async () => {
+    const problems = await validateSet(setRoot, { caseIds: ['bloat-01'], skipGlobal: true });
+    expect(codes(problems)).not.toContain('window-not-file-lines');
+  });
+});
+
 describe('helpers', () => {
   it('reads added lines with new-file numbers', () => {
     const patch = [
@@ -181,6 +216,38 @@ describe('helpers', () => {
     const added = addedLines(patch);
     expect([...(added.get('x.ts') ?? [])]).toEqual([2, 3]);
     expect([...(added.get('n.ts') ?? [])]).toEqual([1, 2]);
+  });
+
+  it('maps each patch line of a file to its new-file line (context and added lines only)', () => {
+    const patch = [
+      'diff --git a/x.ts b/x.ts',
+      '--- a/x.ts',
+      '+++ b/x.ts',
+      '@@ -1,3 +1,4 @@',
+      ' a',
+      '-b',
+      '+B',
+      '+C',
+      ' d',
+      'diff --git a/n.ts b/n.ts',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/n.ts',
+      '@@ -0,0 +1,2 @@',
+      '+one',
+      '+two',
+    ].join('\n');
+    const map = patchLineMap(patch);
+    expect([...(map.get('x.ts') ?? [])]).toEqual([
+      [5, 1],
+      [7, 2],
+      [8, 3],
+      [9, 4],
+    ]);
+    expect([...(map.get('n.ts') ?? [])]).toEqual([
+      [15, 1],
+      [16, 2],
+    ]);
   });
 
   it('accepts fake hosts and refuses real ones and live keys', () => {

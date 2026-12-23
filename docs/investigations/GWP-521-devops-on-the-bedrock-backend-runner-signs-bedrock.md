@@ -158,6 +158,7 @@ function bedrockProxyPlan(cred, nonce, o): ModelProxyPlan {
   `CLAUDE_CODE_SKIP_BEDROCK_AUTH` and set `AWS_BEARER_TOKEN_BEDROCK = bearer` (the per-session nonce, not a credential).
   Claude Code then sends `authorization: Bearer <nonce>`, which the route checks and replaces in the same way. Record
   which one was used in RUNNER.md.
+  Superseded by GWP-560: the fallback is `ANTHROPIC_AUTH_TOKEN` with skip-auth kept; `AWS_BEARER_TOKEN_BEDROCK` is never put in a box.
 
 ### 4.3 The signing hook (apps/runner/src/sandbox/egress-proxy.ts)
 

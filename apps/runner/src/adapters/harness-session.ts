@@ -61,8 +61,15 @@ export interface HarnessLaunch {
   testServices?: string[];
   /** Log a refused host (no path, no credential). */
   onDeny?: (host: string) => void;
-  /** Test hook: reach loopback and private addresses, and resolve names as given (a fake API on localhost). */
-  proxyTest?: { allowPrivate: true; resolve?: (host: string) => Promise<string> };
+  /**
+   * Test hook: reach loopback and private addresses, and resolve names as given (a fake API on localhost). Its `onDeny` sees
+   * each refusal as it happens (GWP-560: a real-binary test stops at once on a refused model path).
+   */
+  proxyTest?: {
+    allowPrivate: true;
+    resolve?: (host: string) => Promise<string>;
+    onDeny?: (host: string) => void;
+  };
 }
 
 /**

@@ -22,6 +22,7 @@ import {
   DevopsDoneDataSchema,
   DevopsNotNeededDataSchema,
   type DevopsSwitch,
+  devopsHomeRuntimeProblem,
   devopsSwitchOn,
   type HygieneSpec,
   isDestructiveDevopsRequest,
@@ -107,7 +108,7 @@ async function devopsName(db: Queryable, orgId: string, taken: Set<string> = new
  * `AgentHired{isDevops:true}` for one organization on one workstation (docs/ARCHITECTURE.md section 16.2, section 24
  * item 16): one DevOps engineer per organization and workstation, free (it does not count against the limits) and not
  * extendable (owner decisions 15 and 15a). The runtime is the role default; the first `hello` re-points it to an
- * available runtime when the default is missing on that workstation (`alignDevopsRuntime`). Null when the engineer
+ * available runtime DevOps may use when the default is missing on that workstation (`alignDevopsRuntime`). Null when the engineer
  * already exists or the role is unavailable.
  */
 export async function devopsHireEvent(
@@ -209,7 +210,12 @@ export async function hireDevopsForOrgIn(
   return events.length;
 }
 
-/** After `hello`: a DevOps agent whose runtime the workstation lacks moves to an available runtime. */
+/**
+ * After `hello` and `runtimes.report`: a DevOps agent whose runtime the workstation lacks, or whose runtime DevOps may not use
+ * (`devopsHomeRuntimeProblem`), moves to an available runtime the shared DevOps rule accepts (not the mock first). When no
+ * available runtime is accepted, an agent whose runtime is present stays and one whose runtime is missing moves to the first
+ * available runtime as before, so the runner's DevOps runtime refusal still reaches the requests.
+ */
 export async function alignDevopsRuntime(
   ctx: Ctx,
   workstationId: string,
@@ -222,10 +228,15 @@ export async function alignDevopsRuntime(
   );
   const available = runtimes.filter((r) => r.available);
   if (available.length === 0) return;
+  const accepted = (id: string): boolean => devopsHomeRuntimeProblem(id) === null;
+  const fits = available.filter((r) => accepted(r.id));
   for (const a of list) {
-    if (available.some((r) => r.id === a.runtime)) continue;
-    const next = available.find((r) => r.id !== 'mock') ?? available[0];
-    if (!next) continue;
+    const here = available.some((r) => r.id === a.runtime);
+    // Stays: its runtime is here and DevOps may use it, or nothing here is accepted (no move between refused runtimes).
+    if (here && (accepted(a.runtime) || fits.length === 0)) continue;
+    const pool = fits.length > 0 ? fits : available;
+    const next = pool.find((r) => r.id !== 'mock') ?? pool[0];
+    if (!next || next.id === a.runtime) continue;
     // The model names are runtime specific: the role default model applies to the claude-code runtime only.
     await ctx.store.append([
       {

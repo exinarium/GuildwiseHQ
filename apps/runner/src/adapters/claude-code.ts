@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,7 +12,7 @@ import {
 } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   CARD_ATTACHMENTS_DIR,
   type ClaudeAccountInfo,
@@ -29,24 +28,25 @@ import type { z } from 'zod';
 import { probeBwrap } from '../box/bwrap.ts';
 import { type BoxLevel, boxConfigDir, resetBoxConfigDir, writeBoxSettings } from '../box/config-dir.ts';
 import {
+  type BoxDockerGate,
   boxGrantLines,
+  cardWorktreeRoots,
   devopsGrantExtraDeny,
   devopsGuardConfig,
   guardFileFor,
   type OpenedGrants,
+  type OpenedToolchainWrite,
   openBoxGrants,
+  openOuterToolchainWrite,
   pathSpellings,
+  startBoxDockerGate,
   writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
+import { type GrantContext, openNamedFolder } from '../box/folder-check.ts';
 import {
-  type GrantContext,
-  type OpenedFolder,
-  openCheckedFolder,
-  openNamedFolder,
-} from '../box/folder-check.ts';
-import {
+  type BedrockBoxAuth,
   type BoxPlanInput,
   bedrockModelCredential,
   boundDirsOf,
@@ -72,7 +72,6 @@ import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import { type BoxModelAudit, boxAuditOf, ledgerAuditOptions } from '../box/model-audit.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
-import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool-box.ts';
 import { BROWSER_MCP_SERVER, BROWSER_MCP_TOOL } from '../browser/mcp.ts';
 import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
@@ -184,18 +183,7 @@ type BoxAgent = { model: string; orgId?: string; account?: string };
 type BackendSession = NonNullable<ReturnType<ClaudeCodeAdapter['backendSession']>>;
 
 /** The card worktrees (`worktrees/<project>/<card>`): the roots a container may bind as a whole. */
-export function cardWorktreeRoots(worktrees: string): string[] {
-  const out: string[] = [];
-  try {
-    for (const p of readdirSync(worktrees, { withFileTypes: true }))
-      if (p.isDirectory())
-        for (const c of readdirSync(join(worktrees, p.name), { withFileTypes: true }))
-          if (c.isDirectory()) out.push(join(worktrees, p.name, c.name));
-  } catch {
-    // no worktrees yet
-  }
-  return out;
-}
+export { cardWorktreeRoots } from '../box/devops-launch.ts';
 
 /** The fallback message (S10): this computer has no credential the model proxy can carry for boxed DevOps work. */
 export const NEEDS_API_KEY =
@@ -579,6 +567,17 @@ export function instructionArgs(
   return args;
 }
 
+/**
+ * A backend session's `--model` (GWP-560): the backend's own model id (`bedrock:<id>` and `vertex:<id>` give `<id>`), never
+ * the prefixed name, which Bedrock and Vertex AI do not know. Unchanged without a backend session.
+ */
+export function withBackendModel<T extends { agent: { model: string } }>(
+  input: T,
+  bk?: { model: string },
+): T {
+  return bk ? { ...input, agent: { ...input.agent, model: bk.model } } : input;
+}
+
 /** The exact argv/env of docs/ARCHITECTURE.md section 12.2. Pure; unit tested. */
 export function buildClaudeCommand(
   input: ShiftStartInput,
@@ -866,8 +865,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       providers?: ProviderStore;
       /** Test hook (runner-bare-bin [A11]): the model upstream of the boxes' route (a fake API on 127.0.0.1). */
       modelUpstream?: string;
-      /** Test hook: the boxes' egress proxy may reach loopback (the fake API). Never passed by registry.ts. */
-      proxyTest?: { allowPrivate: true; resolve?: (host: string) => Promise<string> };
+      /**
+       * Test hook: the boxes' egress proxy may reach loopback (the fake API), and `onDeny` sees each refusal as it happens.
+       * Never passed by registry.ts.
+       */
+      proxyTest?: {
+        allowPrivate: true;
+        resolve?: (host: string) => Promise<string>;
+        onDeny?: (host: string) => void;
+      };
       /** Test hook (B6): what each boxed model request used, refused or stripped; it never changes the verdict. */
       modelCapture?: ModelCapture;
       /** Test hook (gate-fixes-3 B-1): runs right after the outer box's writer entry is added, before the pins are read. */
@@ -887,6 +893,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
        * (a fake on 127.0.0.1). Never passed by registry.ts.
        */
       googleToken?: { fetch: FetchFn; allowTokenUri?: boolean; now?: () => number };
+      /** Test hook (GWP-560): the header a boxed Bedrock route takes its bearer in (default `BEDROCK_BOX_AUTH`). Never passed by registry.ts. */
+      bedrockAuth?: BedrockBoxAuth;
     } = {},
   ) {
     this.registry =
@@ -1283,81 +1291,6 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    */
   private spellings(p: string): string[] {
     return pathSpellings(p, this.realHome());
-  }
-
-  /**
-   * gate-fixes-3 (c, B1, S4, S6): the outer box's toolchain write, Linux only. Makes `<tcRoot>` (recursively) and
-   * `<tcRoot>/devops` (never recursively), checks both are real folders owned by this account and not group- or
-   * other-writable, and opens by checked fd, in bind order:
-   * 1. `devops` read-write;
-   * 2. each `devops/<tool>` that holds a pinned version, read-write on itself (a mount point: it cannot be renamed);
-   * 3. each pinned `devops/<tool>/<version>` read-only (a mount point: it cannot be renamed, deleted or written).
-   * Any refusal drops the whole grant (fail closed) and returns null.
-   */
-  private openToolchainWrite(
-    tw: ToolchainWrite | null | undefined,
-    nl: { home: string; policyRoot: string; worktrees: string; runnerRoot: string },
-  ): { write: ToolchainWrite; folders: Array<OpenedFolder & { writable: boolean }> } | null {
-    if (!tw || (this.host.platform ?? process.platform) !== 'linux') return null;
-    const folders: Array<OpenedFolder & { writable: boolean }> = [];
-    const fail = (why: string): null => {
-      for (const f of folders.splice(0)) f.close();
-      process.stderr.write(`WARN DevOps box: no write in the tool folder: ${why}\n`);
-      return null;
-    };
-    const uid = process.geteuid?.();
-    const checkDir = (p: string): string | null => {
-      try {
-        const st = lstatSync(p);
-        if (!st.isDirectory()) return `${p} is not a real folder`;
-        if (uid !== undefined && st.uid !== uid) return `${p} belongs to another account`;
-        if ((st.mode & 0o022) !== 0) return `${p} is writable by others`;
-        return null;
-      } catch {
-        return `${p} cannot be checked`;
-      }
-    };
-    try {
-      mkdirSync(tw.root, { recursive: true, mode: 0o700 });
-      try {
-        mkdirSync(tw.dir, { mode: 0o700 });
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      }
-    } catch (err) {
-      return fail(String(err));
-    }
-    const why = checkDir(tw.root) ?? checkDir(tw.dir);
-    if (why) return fail(why);
-    let realRoot: string;
-    try {
-      realRoot = realpathSync(tw.root);
-    } catch {
-      return fail(`${tw.root} cannot be resolved`);
-    }
-    const open = (p: string, writable: boolean): string | null => {
-      const want = join(realRoot, relative(tw.root, p));
-      const bad = checkDir(p);
-      if (bad) return bad;
-      const r = openCheckedFolder(p, [realRoot], nl);
-      if (!r.ok) return r.reason;
-      if (r.folder.real !== want) {
-        r.folder.close();
-        return `${p} is really ${r.folder.real}`;
-      }
-      folders.push({ ...r.folder, writable });
-      return null;
-    };
-    const pinned = [...new Set(tw.pinned.map((p) => resolve(p)))].filter(
-      (p) => dirname(dirname(p)) === resolve(tw.dir),
-    );
-    const tools = [...new Set(pinned.map((p) => dirname(p)))];
-    const firstErr =
-      open(tw.dir, true) ??
-      tools.reduce<string | null>((e, t) => e ?? (existsSync(t) ? open(t, true) : null), null) ??
-      pinned.reduce<string | null>((e, p) => e ?? (existsSync(p) ? open(p, false) : null), null);
-    if (firstErr) return fail(firstErr);
-    return { write: { ...tw, pinned }, folders };
   }
 
   /** A start that failed after the guard file was written leaves nothing behind. */
@@ -1863,6 +1796,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         serverTools,
         observe: ledger.observer(),
         ...(this.host.modelCapture ? { capture: this.host.modelCapture } : {}),
+        ...(this.host.bedrockAuth ? { bedrockAuth: this.host.bedrockAuth } : {}),
       },
     };
   }
@@ -1925,32 +1859,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     };
     // gate-fixes-3 (B1, REVIEW B-1): the writer entry FIRST, then the pinned subroots read fresh. Under the writer lock,
     // `toolchain approve` either sees this entry and refuses, or pinned before it and that pin is read here (read-only).
-    let writerAdded = false;
-    const dropWriter = () => {
-      if (!writerAdded) return;
-      writerAdded = false;
-      try {
-        removeToolchainWriter(localPolicyDir(), input.shiftId);
-      } catch {
-        /* cleared at the next runner start */
-      }
-    };
-    let tcw: ReturnType<ClaudeCodeAdapter['openToolchainWrite']> = null;
-    if (level === 'outer' && input.toolchainWrite && (this.host.platform ?? process.platform) === 'linux') {
-      try {
-        addToolchainWriter(localPolicyDir(), input.shiftId);
-        writerAdded = true;
-        this.host.afterToolchainWriter?.();
-        const pinned = new TreePins(localPolicyDir(), () => {}, {
-          toolchainsRoot: input.toolchainWrite.root,
-        }).pinnedSubroots();
-        tcw = this.openToolchainWrite({ ...input.toolchainWrite, pinned }, nl);
-      } catch (err) {
-        process.stderr.write(`WARN DevOps box: no write in the tool folder: ${String(err)}\n`);
-        tcw = null;
-      }
-      if (!tcw) dropWriter();
-    }
+    const tcw: OpenedToolchainWrite | null =
+      level === 'outer'
+        ? openOuterToolchainWrite(input.toolchainWrite, {
+            platform: this.host.platform ?? process.platform,
+            shiftId: input.shiftId,
+            policyDir: localPolicyDir(),
+            nl,
+            ...(this.host.afterToolchainWriter ? { afterWriter: this.host.afterToolchainWriter } : {}),
+          })
+        : null;
+    const dropWriter = () => tcw?.release();
     const closeTc = () => {
       for (const f of tcw?.folders.splice(0) ?? []) f.close();
     };
@@ -2056,7 +1975,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // R4-B2: Docker only through the gatekeeper; its socket sits in a runner-owned folder, read-only in the box.
     // devops-box-access: Docker and the Desk folders start before the settings (the plan binds them); from here until the
     // spawn, a throw closes both.
-    let docker: { proxy: DockerProxy; dir: string; socket: string } | undefined;
+    let docker: BoxDockerGate | undefined;
     const closeFds = () => {
       for (const f of opened.splice(0)) f.close();
       closeTc();
@@ -2065,36 +1984,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       if (!docker) return;
       const d = docker;
       docker = undefined;
-      await d.proxy.close().catch(() => undefined);
-      rmSync(d.dir, { recursive: true, force: true });
+      await d.close();
     };
     let launch: Awaited<ReturnType<typeof launchInHarnessSandbox>> | undefined;
     try {
-      if (level === 'outer' && input.dockerGate) {
-        const gdir = mkdtempSync(join(tmpdir(), 'aom-dk-'));
-        chmodSync(gdir, 0o755);
-        const socket = join(gdir, 'docker.sock');
-        const bindRoots = [input.cwd];
-        // REVIEW S5: a card worktree is only ever bound read-only into a container
-        const roBindRoots = cardWorktreeRoots(join(root, 'worktrees'));
-        try {
-          const proxy = await startDockerProxy({
-            socketPath: socket,
-            upstream: input.dockerGate.upstream,
-            policy: {
-              instance: input.dockerGate.instance,
-              bindRoots,
-              roBindRoots,
-              containerEgress: input.dockerGate.containerEgress,
-              ...(input.dockerGate.owner ? { owner: input.dockerGate.owner } : {}),
-            },
-          });
-          docker = { proxy, dir: gdir, socket };
-        } catch (err) {
-          rmSync(gdir, { recursive: true, force: true });
-          throw err;
-        }
-      }
+      // REVIEW S5: a card worktree is only ever bound read-only into a container (devops-launch.ts)
+      if (level === 'outer' && input.dockerGate)
+        docker = await startBoxDockerGate(input.dockerGate, {
+          cwd: input.cwd,
+          worktrees: join(root, 'worktrees'),
+        });
       // gate-fixes-5: the write grant fds (opened above) come first, after the path mounts; gate-fixes-3 (R2-3, S6): the toolchain fds come after every Desk folder grant, so a later grant covering the tool
       // folder can never re-open a pinned version read-write (bubblewrap applies the fd binds in this order)
       if (tcw) opened.push(...tcw.folders.splice(0));
@@ -2170,17 +2069,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const boxSb = { ...input.sandbox, configDir, home: join(configDir, 'home'), tmp };
       // devops-box-access: no --add-dir; the settings list the folders (the box's own, never a separate list)
       const cmd = buildClaudeCommand(
-        { ...input, sandbox: boxSb, addDirs: [], readDirs: [] },
+        { ...withBackendModel(input, bk), sandbox: boxSb, addDirs: [], readDirs: [] },
         this.noClaudeToken(this.liveFor(account)),
         launchFile ? { launchSettings: launchFile } : {},
       );
-      const env = boxedModelEnv(
-        cmd.env,
-        plan,
-        BRIDGE_PORT,
-        bk,
-        docker ? { DOCKER_HOST: `unix://${docker.socket}` } : {},
-      );
+      const env = boxedModelEnv(cmd.env, plan, BRIDGE_PORT, bk, docker ? docker.env : {});
       // REVIEW S3: git over ssh goes through the egress proxy too (only to the project's own remotes and deploy targets)
       if (level === 'outer') env.GIT_SSH_COMMAND = sshThroughProxy(BRIDGE_PORT);
       launch = await launchInHarnessSandbox({
@@ -2249,17 +2142,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           await l.cleanup();
           bk?.cleanup();
           await releaseWriters();
-          if (tcw) {
-            try {
-              removeToolchainWriter(localPolicyDir(), input.shiftId);
-            } catch {
-              /* cleared at the next runner start */
-            }
-          }
-          if (dk) {
-            await dk.proxy.close().catch(() => undefined);
-            rmSync(dk.dir, { recursive: true, force: true });
-          }
+          tcw?.release();
+          await dk?.close();
         },
       });
       // the session owns Docker and the launch from here (closed in onExit)
@@ -2402,7 +2286,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const mr = this.modelRoute(level === 'outer' ? 'web_search' : 'none', this.auditOf(input));
     const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
     const cmd = buildClaudeCommand(
-      { ...input, sandbox: { ...input.sandbox, configDir, home, tmp }, addDirs: [], readDirs: [] },
+      {
+        ...withBackendModel(input, bk),
+        sandbox: { ...input.sandbox, configDir, home, tmp },
+        addDirs: [],
+        readDirs: [],
+      },
       this.noClaudeToken(this.liveFor(account)),
       launchFile ? { launchSettings: launchFile } : {},
     );

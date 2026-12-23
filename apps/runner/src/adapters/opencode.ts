@@ -18,17 +18,21 @@ import {
 import { execa } from 'execa';
 import { boxConfigDir } from '../box/config-dir.ts';
 import {
+  type BoxDockerGate,
   boxGrantLines,
   devopsBoxProbe,
   devopsGrantExtraDeny,
   devopsGuardConfig,
   devopsGuardShellProbe,
   type OpenedGrants,
+  type OpenedToolchainWrite,
   openBoxGrants,
+  openOuterToolchainWrite,
   pathSpellings,
+  startBoxDockerGate,
   writeDevopsGuardFile,
 } from '../box/devops-launch.ts';
-import { sshThroughProxy } from '../box/egress-allow.ts';
+import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
 import type { GrantContext } from '../box/folder-check.ts';
 import { GUARDED_MARKER, writeDevopsGuardShell } from '../box/guard-shell.ts';
 import {
@@ -87,6 +91,7 @@ import {
   installDirsOf,
   type LaunchedHarness,
   launchInHarnessSandbox,
+  SHELL_DOMAINS,
 } from './harness-session.ts';
 import { OpencodeStreamParser, opencodeUsageLimit } from './opencode-stream-parser.ts';
 import { spawnSession } from './process-session.ts';
@@ -401,12 +406,6 @@ export function opencodeDevopsRefusal(input: DevopsShiftInput, env: RuntimeEnvir
     : devopsWorkProblem(OPENCODE_RUNTIME, '', work, env);
 }
 
-/** GWP-519: what opencode's outer DevOps box cannot provide yet (the supervisor leaves both out; the launch refuses them). */
-export const OPENCODE_OUTER_LACKS = {
-  docker: "opencode's outer box has no Docker gatekeeper yet",
-  toolWrite: "opencode's outer box cannot write the tool folder yet",
-} as const;
-
 /**
  * GWP-443: opencode's permission section inside the DevOps box. The box is the boundary (its mounts, the fd grants, the
  * egress), so opencode's own layer is opened, as Claude Code's working directories are in its box: the shell (the role's
@@ -459,6 +458,8 @@ export interface OpencodeHost {
   pathVar?: string;
   /** Test hook: why the DevOps guard shell cannot run here (default: `devopsGuardShellProbe`). */
   guardShellProbe?: () => string | null;
+  /** Test hook: runs right after the outer box's toolchain writer entry is added, before the pins are read. */
+  afterToolchainWriter?: () => void;
 }
 
 const MODELS_TTL_MS = 10 * 60_000;
@@ -925,11 +926,6 @@ export class OpencodeAdapter implements RuntimeAdapter {
     return (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
   }
 
-  /** GWP-519: opencode's outer box has no Docker gatekeeper and no tool-folder write yet. */
-  outerBoxLacks(): { docker?: string; toolWrite?: string } {
-    return { ...OPENCODE_OUTER_LACKS };
-  }
-
   private guardShellEnv(): RuntimeEnvironment {
     const missing = this.guardShellMissing();
     return missing ? { guardShellMissing: missing } : {};
@@ -962,7 +958,13 @@ export class OpencodeAdapter implements RuntimeAdapter {
    *
    * GWP-518: a shift without `devopsBox` (approved work) gets the outer box: the real home read-only, the card worktrees read-only, once and Always folders bound by fd,
    * and the DevOps guard shell over the box's bash, so every command the CLI starts is judged by the same guard, guard file and
-   * audit as Claude Code's hook. Docker and the tool-folder write are not built for opencode yet: refused, never narrowed.
+   * audit as Claude Code's hook.
+   *
+   * GWP-565: the outer box also gets, each only where its own protection opens (as Claude Code's outer box, the same helpers):
+   * Docker only through the runner's gatekeeper (its socket folder read-only in the box, `DOCKER_HOST` only to it), and the
+   * write in the DevOps tools folder (`devops` read-write by checked fd, pinned versions read-only). The inner box and chats
+   * never get either.
+   *
    *
    * GWP-563: a read-only scan (`devopsGuard.readOnlyScan`) is always the inner level, with no write grant, Docker, tool write
    * or outer egress (refused, never narrowed), and the guard shell holding the scan allowlist and its audit; its scratch is
@@ -992,11 +994,6 @@ export class OpencodeAdapter implements RuntimeAdapter {
       if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
     }
     if (shift && outer) {
-      // GWP-519: the supervisor sends neither (outerBoxLacks); this is the backstop
-      if (shift.dockerGate || shift.toolchainWrite)
-        throw new Error(
-          `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], `${shift.dockerGate ? OPENCODE_OUTER_LACKS.docker : OPENCODE_OUTER_LACKS.toolWrite}: use Claude Code for it`)}`,
-        );
       const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer', this.guardShellEnv());
       if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
     }
@@ -1077,16 +1074,17 @@ export class OpencodeAdapter implements RuntimeAdapter {
           }
         : {}),
     };
+    const nl = {
+      home: this.realHome(),
+      policyRoot: localPolicyDir(),
+      worktrees: join(root, 'worktrees'),
+      runnerRoot: root,
+    };
     const grantCtx = (): GrantContext => {
       const plain = boxSandbox(planBase);
       return {
         roots: shift?.ceilingRoots ?? [],
-        nl: {
-          home: this.realHome(),
-          policyRoot: localPolicyDir(),
-          worktrees: join(root, 'worktrees'),
-          runnerRoot: root,
-        },
+        nl,
         avoid: [
           ...new Set([
             ...harnessMounts(plain).map((m) => m.dest),
@@ -1099,6 +1097,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
             ...systemRoBinds(),
             ...toolchainDirs,
             toolchainsRoot(accountHome()),
+            ...(shift?.toolchainWrite ? [shift.toolchainWrite.root] : []),
           ]),
         ],
         accountHome: accountHome(),
@@ -1111,7 +1110,24 @@ export class OpencodeAdapter implements RuntimeAdapter {
     let guard: { cfg: GuardConfig; file: string; shell: string } | undefined;
     let grantDirs: string[] = [];
     let pathGrant: NonNullable<GuardConfig['pathGrant']> | undefined;
-    // the outer box's guard configuration: the same builder as Claude Code's (Docker and the tool-folder write are refused above)
+    // gate-fixes-3 (B1, REVIEW B-1), GWP-565: the outer box's tool-folder write, before the guard file (the writer entry
+    // first, then the pinned subroots read fresh); null where the "download tools" tick is off or the folder checks fail.
+    // The inner box and chats never get it (the supervisor sends `toolchainWrite` and `dockerGate` for outside runs only).
+    const tcw: OpenedToolchainWrite | null =
+      shift && outer
+        ? openOuterToolchainWrite(shift.toolchainWrite, {
+            platform: this.host.platform ?? process.platform,
+            shiftId: shift.shiftId,
+            policyDir: localPolicyDir(),
+            nl,
+            ...(this.host.afterToolchainWriter ? { afterWriter: this.host.afterToolchainWriter } : {}),
+          })
+        : null;
+    const dropToolWrite = () => {
+      for (const f of tcw?.folders.splice(0) ?? []) f.close();
+      tcw?.release();
+    };
+    // the outer box's guard configuration: the same builder and the same Docker route and tool write as Claude Code's
     const outerGuardConfig = (
       s: ShiftStartInput,
       dirs: string[],
@@ -1123,35 +1139,46 @@ export class OpencodeAdapter implements RuntimeAdapter {
         guard: s.devopsGuard,
         kind: 'shift',
         sandbox: s.sandbox,
-        dockerRoute: { kind: 'outer', docker: false },
-        toolchainWrite: null,
+        dockerRoute: { kind: 'outer', docker: !!s.dockerGate },
+        toolchainWrite: tcw?.write ?? null,
         grants: { dirs, pathGrant: pg },
       });
     const always = shift ? (shift.alwaysWriteFolders ?? []) : [];
-    if (shift && outer) {
-      // the outer box: once (re-derived from the approved commands by the guard) and Always folders, then the guard file
-      // with exactly the folders the box binds (the same order and builder as Claude Code's outer box)
-      const spell = (p: string) => pathSpellings(p, this.realHome());
-      pathGrant = {
-        roots: (shift.ceilingRoots ?? []).flatMap(spell),
-        boxHome,
-        deny: devopsGrantExtraDeny(),
-      };
-      grantContext = grantCtx();
-      const base = outerGuardConfig(shift, [], pathGrant);
-      if (!base) throw new Error('the DevOps guard could not be attached to the outer box');
-      grants = openBoxGrants(
-        shift,
-        base,
-        grantContext,
-        shift.alwaysWriteFolders ?? shift.devopsGuard?.access?.allowedPaths ?? [],
-        this.paths?.root,
-      );
-      grantDirs = [...grants.always, ...grants.once].map((f) => f.real);
-    } else if (always.length && shift) {
-      grants = openBoxGrants(shift, undefined, grantCtx(), always, this.paths?.root);
+    try {
+      if (shift && outer) {
+        // the outer box: once (re-derived from the approved commands by the guard) and Always folders, then the guard file
+        // with exactly the folders the box binds (the same order and builder as Claude Code's outer box)
+        const spell = (p: string) => pathSpellings(p, this.realHome());
+        pathGrant = {
+          roots: (shift.ceilingRoots ?? []).flatMap(spell),
+          boxHome,
+          deny: devopsGrantExtraDeny(),
+        };
+        grantContext = grantCtx();
+        const base = outerGuardConfig(shift, [], pathGrant);
+        if (!base) throw new Error('the DevOps guard could not be attached to the outer box');
+        grants = openBoxGrants(
+          shift,
+          base,
+          grantContext,
+          shift.alwaysWriteFolders ?? shift.devopsGuard?.access?.allowedPaths ?? [],
+          this.paths?.root,
+        );
+        grantDirs = [...grants.always, ...grants.once].map((f) => f.real);
+      } else if (always.length && shift) {
+        grants = openBoxGrants(shift, undefined, grantCtx(), always, this.paths?.root);
+      }
+    } catch (err) {
+      dropToolWrite();
+      throw err;
     }
-    const opened = outer ? [...(grants?.always ?? []), ...(grants?.once ?? [])] : (grants?.always ?? []);
+    // gate-fixes-3 (R2-3, S6): the tool-folder fds come after every Desk folder grant, so a grant covering the tool folder
+    // can never re-open a pinned version read-write (bubblewrap applies the fd binds in this order)
+    const opened: Array<OpenedGrants['always'][number] | OpenedToolchainWrite['folders'][number]> = outer
+      ? [...(grants?.always ?? []), ...(grants?.once ?? []), ...(tcw?.folders.splice(0) ?? [])]
+      : (grants?.always ?? []);
+    // R4-B2: Docker only through the gatekeeper (started below, closed with the session or on a failed start)
+    let docker: BoxDockerGate | undefined;
     try {
       if (shift && outer && pathGrant) {
         const cfg = outerGuardConfig(shift, grantDirs, pathGrant);
@@ -1183,10 +1210,25 @@ export class OpencodeAdapter implements RuntimeAdapter {
         });
         guard = { cfg, file, shell };
       }
+      // REVIEW S5: a card worktree is only ever bound read-only into a container (devops-launch.ts)
+      if (shift && outer && shift.dockerGate)
+        docker = await startBoxDockerGate(shift.dockerGate, {
+          cwd: input.cwd,
+          worktrees: join(root, 'worktrees'),
+        });
       const boxPlan = boxSandbox({
         ...planBase,
+        // the gatekeeper's folder (its socket) read-only in the box; the real daemon socket is never bound
+        ...(docker ? { plumbingReadPaths: [...(planBase.plumbingReadPaths ?? []), docker.dir] } : {}),
         ...(opened.length
-          ? { fdBinds: opened.map((f, i) => ({ fdIndex: 3 + i, real: f.real, writable: true })) }
+          ? {
+              fdBinds: opened.map((f, i) => ({
+                fdIndex: 3 + i,
+                real: f.real,
+                // a pinned tool version is bound read-only
+                writable: f.writable !== false,
+              })),
+            }
           : {}),
       });
       const sandboxPlan = guard
@@ -1227,6 +1269,13 @@ export class OpencodeAdapter implements RuntimeAdapter {
       }
       // the marker that lets a nested shell skip the guard is never in the CLI's environment
       delete env[GUARDED_MARKER];
+      if (outer) {
+        // R4-B2: the outer box reaches Docker only through the gatekeeper; an inherited daemon address or context never
+        // passes into the box
+        delete env.DOCKER_HOST;
+        delete env.DOCKER_CONTEXT;
+        if (docker) Object.assign(env, docker.env);
+      }
       const routes = [plan.route];
       const egress = outer ? shift?.outerEgress : undefined;
       // GWP-519: only the owner's entries the box's model routes go to (never the rest of the list)
@@ -1239,7 +1288,17 @@ export class OpencodeAdapter implements RuntimeAdapter {
         // S5: no direct line to any model service; the model only through the routes
         cliHosts: [],
         // a scan gets no extra hosts (as Claude Code's scan sandbox)
-        extraHosts: scan ? [] : [...this.cfg.extraAllowedDomains, ...(egress?.hosts ?? [])],
+        extraHosts: scan
+          ? []
+          : [
+              ...this.cfg.extraAllowedDomains,
+              ...(egress?.hosts ?? []),
+              // gate-fixes-3 (b, S1): GitHub's download hosts, outer box only, and only when the tool-folder write really
+              // opened (the "download tools" tick and the folder checks): a dropped grant gets no hosts either
+              ...(tcw
+                ? impliedHosts([...SHELL_DOMAINS, ...this.cfg.extraAllowedDomains, ...(egress?.hosts ?? [])])
+                : []),
+            ],
         ...(privateEndpoints.length ? { privateEndpoints } : {}),
         ...(egress?.endpoints.length ? { publicEndpoints: egress.endpoints } : {}),
         ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
@@ -1253,7 +1312,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
         ...(used.apiKey ? { key: { source: used.source ?? 'workstation', provider: used.id } } : {}),
       });
       // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
-      const releaseWriters = await holdWriters(opened.map((f) => f.real));
+      const releaseWriters = await holdWriters(opened.filter((f) => f.writable !== false).map((f) => f.real));
+      const dk = docker;
       const session = spawnSession({
         otherBranchesFenced: true,
         bin: harness.command.bin,
@@ -1281,9 +1341,13 @@ export class OpencodeAdapter implements RuntimeAdapter {
             rmSync(agentsFile, { force: true });
             if (guarded) rmSync(guardDir, { recursive: true, force: true });
             await releaseWriters();
+            tcw?.release();
+            await dk?.close();
           }
         },
       });
+      // the session owns the gatekeeper from here (closed in onExit)
+      docker = undefined;
       // B5: the guard the runner wrote, kept in memory for the runner's own judgement of a held or refused command
       return guard
         ? Object.assign(session, {
@@ -1294,6 +1358,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
         : session;
     } catch (err) {
       if (guarded) rmSync(guardDir, { recursive: true, force: true });
+      await docker?.close();
+      tcw?.release();
       throw err;
     } finally {
       // the child holds its own copies of the fds after spawn

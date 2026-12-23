@@ -744,12 +744,14 @@ describe('review benchmark: the Claude sign-in tokens on disk', () => {
   const REFRESH = ['fix', 'ref', 'H3k8Nt5Yb1Cq6Ws'].join('-');
   const NEW_ACCESS = ['fix', 'acc', 'N4w9Rq2Tz7Kd3Hm'].join('-');
   const NEW_REFRESH = ['fix', 'ref', 'J6p1Vx8Gc5Bn2Lf'].join('-');
+  const MCP_ACCESS = ['fix', 'mca', 'W5t8Kp3Rd6Zn1Qv'].join('-');
+  const MCP_REFRESH = ['fix', 'mcr', 'B2y7Hs4Lm9Xc6Fj'].join('-');
   const forms = (v: string) => [
     v,
     Buffer.from(v, 'utf8').toString('base64'),
     Buffer.from(v, 'utf8').toString('base64url'),
   ];
-  const ALL = [ACCESS, REFRESH, NEW_ACCESS, NEW_REFRESH].flatMap(forms);
+  const ALL = [ACCESS, REFRESH, NEW_ACCESS, NEW_REFRESH, MCP_ACCESS, MCP_REFRESH].flatMap(forms);
 
   function signIn(creds: string | null) {
     const home = tmp();
@@ -767,6 +769,11 @@ describe('review benchmark: the Claude sign-in tokens on disk', () => {
   }
   const doc = (accessToken: string, refreshToken: string) =>
     JSON.stringify({ claudeAiOauth: { accessToken, refreshToken, expiresAt: 1 } });
+  /** The login tokens plus one MCP sign-in, keyed as Claude Code keys a plugin's server. */
+  const mcpDoc = JSON.stringify({
+    claudeAiOauth: { accessToken: ACCESS, refreshToken: REFRESH, expiresAt: 1 },
+    mcpOAuth: { 'plugin:x:y|abc': { accessToken: MCP_ACCESS, refreshToken: MCP_REFRESH, expiresAt: 1 } },
+  });
 
   const walk = (d: string): string[] =>
     existsSync(d)
@@ -812,7 +819,10 @@ describe('review benchmark: the Claude sign-in tokens on disk', () => {
 
   it('the fixture tokens match no secret shape (the test goes through the known values)', () => {
     const d = tmp();
-    writeFileSync(join(d, 'a.txt'), `{"t":"${ACCESS}","u":"${REFRESH}"}`);
+    writeFileSync(
+      join(d, 'a.txt'),
+      `{"t":"${ACCESS}","u":"${REFRESH}","m":"${MCP_ACCESS}","n":"${MCP_REFRESH}"}`,
+    );
     expect(scanOutput(d, [])).toMatchObject({ withheld: [], flagged: [] });
   });
 
@@ -842,6 +852,33 @@ describe('review benchmark: the Claude sign-in tokens on disk', () => {
     }
   });
 
+  it('withholds a sample holding an MCP sign-in token, or its base64 form; the tail hides it', async () => {
+    for (const [sample, leaked] of [
+      [`{"t":"${MCP_ACCESS}"}`, MCP_ACCESS],
+      [`b64 ${Buffer.from(MCP_REFRESH, 'utf8').toString('base64')}`, MCP_REFRESH],
+    ] as const) {
+      const r = await run({ creds: mcpDoc, sample, stdout: `plan line\nleaked ${leaked}\n` });
+      expect(r.endStatus).toMatchObject({ ok: true, result: { state: 'completed', withheld: 2 } });
+      expect(existsSync(join(r.copy, 'samples', 'a', 'events.jsonl'))).toBe(false);
+      expect(readFileSync(join(r.copy, 'samples', 'a', 'events.jsonl.withheld.txt'), 'utf8')).toBe(
+        WITHHELD_TEXT,
+      );
+      expect((r.liveStatus as { result: { tail: string[] } }).result.tail).toEqual([
+        'plan line',
+        'leaked ***',
+      ]);
+      expect(JSON.stringify(r.t.logs)).not.toContain('mcpOAuth');
+      r.assertNoLeak();
+    }
+  });
+
+  it('with the model login only (no MCP sign-in), an MCP-shaped value is not a known value, as before', async () => {
+    const sample = `{"t":"${MCP_ACCESS}"}`;
+    const r = await run({ creds: doc(ACCESS, REFRESH), sample });
+    expect(r.endStatus).toMatchObject({ ok: true, result: { state: 'completed', withheld: 0, flagged: [] } });
+    expect(readFileSync(join(r.copy, 'samples', 'a', 'events.jsonl'), 'utf8')).toBe(sample);
+  });
+
   it('a token rotated during the run is still withheld (the values at start are kept in memory)', async () => {
     const r = await run({
       creds: doc(ACCESS, REFRESH),
@@ -855,7 +892,7 @@ describe('review benchmark: the Claude sign-in tokens on disk', () => {
   });
 
   it('with no credentials file or a malformed one, the run completes and the scan is pattern-only as before', async () => {
-    for (const creds of [null, '{"claudeAiOauth":']) {
+    for (const creds of [null, '{"claudeAiOauth":', '{"mcpOAuth":{"k":"x"}}']) {
       const sample = 'authorization: Bearer placeholder-token-value';
       const r = await run({ creds, sample });
       expect(r.endStatus).toMatchObject({

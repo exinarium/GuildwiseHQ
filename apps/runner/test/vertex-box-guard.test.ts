@@ -245,6 +245,16 @@ describe('the guard: a DevOps box on Vertex AI holds no Google credential (AC 2)
         for (const v of VALUES) expect(f.text.includes(v), `${f.path} holds ${v}`).toBe(false);
     });
 
+  for (const level of ['inner', 'outer'] as const)
+    it(`${level} box: claude gets the Vertex AI model id as --model, never the runner's vertex: name (GWP-560)`, async () => {
+      await startVertexBox(level);
+      const args = launched[0]?.command.args ?? [];
+      const at = args.indexOf('--model');
+      expect(at).toBeGreaterThan(-1);
+      expect(args[at + 1]).toBe(MODEL);
+      expect(args.filter((a) => a.includes('vertex:'))).toEqual([]);
+    });
+
   it('a key Google refuses stops the start before anything is launched, with a clear reason and no credential', async () => {
     const err = (await startVertexBox('inner', { tokenStatus: 403 }).catch((e: unknown) => e)) as Error;
     expect(err.message).toContain(

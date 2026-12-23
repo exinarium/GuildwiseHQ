@@ -8,6 +8,20 @@ edit of an existing one.
 | 1.0.0 | 2026-12-18 | sha256:ca961c7aa34dc344f45f99602113ba94fb545f96535094d2120ef983db8a1bbc | First set: 16 seeded (4 per category), 5 clean |
 | 1.0.1 | 2026-12-20 | sha256:7bbc2f05a67007cf8868c8461fe57410beec1e14d5b18a09a3e45f9f36884222 | Tighter match keywords for the 16 seeded cases (see Changes in 1.0.1); cases, fixture, locations and samples unchanged |
 | 1.1.0 | 2026-12-20 | sha256:e74984ac88f6309193e3f48a62e549623f22b11c100a4513345ee946ecaf1fa8 | Superset of 1.0.1 (its 21 cases and the fixture byte-identical): 4 each of scope-creep, bloat, unmet-criterion and weakened-test with an expected kind, 6 clean; PR bodies (`pr.md`) on the new cases |
+| 1.1.1 | 2026-12-23 | sha256:4b782875cbcce1c7b8ef1a3df27e1031a7e9edae3a292bbe4302e3a14c54c446 | Match windows and sample lines of bloat-01, bloat-02 and bloat-03 in new-file line numbers (see Changes in 1.1.1); cases, fixture, oracles and keywords unchanged |
+
+## Changes in 1.1.1
+
+Why: these windows were given as line numbers of `change.patch`, not of the patched file. Do not compare 1.1.0 and
+1.1.1 results for these three cases; re-score stored 1.1.0 findings with the 1.1.1 rules instead. The validator now
+fails such a window (`window-not-file-lines`). Every other window of the set was checked against the patched files and
+is unchanged.
+
+- bloat-01 (`src/notify/receipt.ts`): `defect` 16-23 → 11-18; `match.locations[0]` 16-23 → 11-18;
+  `match.locations[1]` 16-31 → 11-26; `samples.caught.line` and `samples.wrongReason.line` 16 → 11
+- bloat-02 (`src/reports/sales.ts`): `match.locations[1]` 25-25 → 24-24
+- bloat-03 (`src/orders/discounts.ts`): `defect` 31-34 → 34-37; `match.locations[0]` 31-34 → 34-37;
+  `match.locations[1]` 30-34 → 33-37; `samples.caught.line` and `samples.wrongReason.line` 31 → 34
 
 ## Changes in 1.0.1
 
