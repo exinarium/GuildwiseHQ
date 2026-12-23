@@ -200,9 +200,29 @@ export function devopsWorkOfRoute(route: DevopsRoute, msg: Pick<ShiftStartMsg, '
 export function devopsRouteProblem(
   route: DevopsRoute,
   msg: Pick<ShiftStartMsg, 'kind'> & { agent: { runtime: string; model: string } },
+  /** GWP-519: why the guard shell cannot run here, from the agent's adapter (only read for work outside the inner box). */
+  guardShellMissing: string | null = null,
 ): string | null {
   const work = devopsWorkOfRoute(route, msg);
-  return work ? devopsWorkProblem(msg.agent.runtime, msg.agent.model, work) : null;
+  return work
+    ? devopsWorkProblem(msg.agent.runtime, msg.agent.model, work, guardShellMissing ? { guardShellMissing } : {})
+    : null;
+}
+
+/**
+ * GWP-519: the one outer rule (work outside the inner box): the runtime and model rule plus this computer's guard shell
+ * (`guardShellMissing` from the agent's adapter; fail closed). Routing, the backstop and every box message read it.
+ */
+export function devopsOuterProblem(
+  msg: { agent: { runtime: string; model: string } },
+  guardShellMissing: string | null,
+): string | null {
+  return devopsWorkProblem(
+    msg.agent.runtime,
+    msg.agent.model,
+    'outer',
+    guardShellMissing ? { guardShellMissing } : {},
+  );
 }
 
 /** REVIEW S4: what the owner reads when DevOps cannot work on this computer yet (friendly, with the way to fix it). */

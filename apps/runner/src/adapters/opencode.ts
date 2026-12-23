@@ -5,10 +5,13 @@ import {
   type AgentPermissions,
   devopsGuaranteeProblem,
   devopsUnboxedProblem,
+  type DevopsWork,
   devopsWorkProblem,
+  isDevopsRole,
   isPathLimitedEdit,
   OPENCODE_RUNTIME,
   type ReportedModel,
+  type RuntimeEnvironment,
   runtimeRoleProblem,
 } from '@aom/shared';
 import { execa } from 'execa';
@@ -17,6 +20,7 @@ import {
   boxGrantLines,
   devopsBoxProbe,
   devopsGrantExtraDeny,
+  devopsGuardShellProbe,
   devopsGuardConfig,
   type OpenedGrants,
   openBoxGrants,
@@ -37,7 +41,6 @@ import { policyDir as localPolicyDir } from '../policy/store.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
 import {
   GUARD_REAL_SHELL_IN_BOX,
-  guardShellPaths,
   harnessMounts,
   realShellPath,
   systemRoBinds,
@@ -271,23 +274,35 @@ export function buildOpencodeCommand(
 
 // ------------------------------------------------------------------------------------------------ DevOps safety box
 
-/**
- * GWP-443: why a DevOps shift cannot run on opencode as asked, naming the guarantee, or null when it goes into the inner
- * safety box (a request with `boxRequestId` and `devopsBox`). The outer box (approved work with SSH, Docker or write grants)
- * needs the per-command guard, which Claude Code's hook gives and opencode has no runner-owned point for yet; release prep
- * and a scan run outside any box. None of them ever runs unboxed here.
- */
-export function opencodeDevopsRefusal(
-  input: Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>,
-): string | null {
-  // the same rule the runner applies before it holds anything (devopsWorkProblem), so no yes is asked for work refused here
-  if (input.kind === 'release_prep' || input.devopsGuard?.shiftKind === 'release_prep')
-    return devopsWorkProblem(OPENCODE_RUNTIME, '', 'prep');
-  if (input.devopsGuard?.readOnlyScan) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'scan');
-  if (!input.boxRequestId) return devopsUnboxedProblem(OPENCODE_RUNTIME);
-  if (!input.devopsBox) return devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer');
-  return null;
+type DevopsShiftInput = Pick<ShiftStartInput, 'kind' | 'boxRequestId' | 'devopsBox' | 'devopsGuard'>;
+
+/** GWP-519: the DevOps work a shift start asks of opencode; `unboxed`: a DevOps shift with no box request. */
+export function opencodeDevopsWork(input: DevopsShiftInput): DevopsWork | 'unboxed' {
+  if (input.kind === 'release_prep' || input.devopsGuard?.shiftKind === 'release_prep') return 'prep';
+  if (input.devopsGuard?.readOnlyScan) return 'scan';
+  if (!input.boxRequestId) return 'unboxed';
+  return input.devopsBox ? 'box' : 'outer';
 }
+
+/**
+ * GWP-443/519: why a DevOps shift cannot run on opencode as asked, naming the guarantee, or null. The inner box (a request
+ * with `boxRequestId` and `devopsBox`) and the outer box (approved work, with the runner's guard shell in front of the box's
+ * bash, where it can run here: `env.guardShellMissing`) run; release prep and a scan run outside any box and are refused. The
+ * same rule the runner applies before it holds anything (devopsWorkProblem), so no yes is asked for work refused here. None
+ * of them ever runs unboxed.
+ */
+export function opencodeDevopsRefusal(input: DevopsShiftInput, env: RuntimeEnvironment = {}): string | null {
+  const work = opencodeDevopsWork(input);
+  return work === 'unboxed'
+    ? devopsUnboxedProblem(OPENCODE_RUNTIME, env)
+    : devopsWorkProblem(OPENCODE_RUNTIME, '', work, env);
+}
+
+/** GWP-519: what opencode's outer DevOps box cannot provide yet (the supervisor leaves both out; the launch refuses them). */
+export const OPENCODE_OUTER_LACKS = {
+  docker: "opencode's outer box has no Docker gatekeeper yet",
+  toolWrite: "opencode's outer box cannot write the tool folder yet",
+} as const;
 
 /**
  * GWP-443: opencode's permission section inside the DevOps box. The box is the boundary (its mounts, the fd grants, the
@@ -337,11 +352,8 @@ export interface OpencodeHost {
   boxedBin?: () => { path: string; real: string };
   /** The runner process's own PATH (never an agent's), for the boxed binary lookup. */
   pathVar?: string;
-  /**
-   * Test hook: start the outer box (approved work: the DevOps guard shell, the card worktrees read-only, once and Always
-   * grants), which `start` otherwise refuses. Release prep, a scan and an unboxed start stay refused with it.
-   */
-  outerBox?: boolean;
+  /** Test hook: why the DevOps guard shell cannot run here (default: `devopsGuardShellProbe`). */
+  guardShellProbe?: () => string | null;
 }
 
 const MODELS_TTL_MS = 10 * 60_000;
@@ -495,7 +507,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
   private assertRole(roleKey: string, isDevops: boolean | undefined, permissions: AgentPermissions): void {
     const problem = runtimeRoleProblem(OPENCODE_RUNTIME, {
       roleKey,
-      isDevops: isDevops === true,
+      isDevops: isDevopsRole({ roleKey, isDevops }),
       permissions,
     });
     if (problem) throw new Error(`runtime_role_refused: ${problem}`);
@@ -743,6 +755,21 @@ export class OpencodeAdapter implements RuntimeAdapter {
     return null;
   }
 
+  /** GWP-519: why the DevOps guard shell cannot be put in front of the outer box's bash on this computer, or null. */
+  guardShellMissing(): string | null {
+    return (this.host.guardShellProbe ?? (() => devopsGuardShellProbe()))();
+  }
+
+  /** GWP-519: opencode's outer box has no Docker gatekeeper and no tool-folder write yet. */
+  outerBoxLacks(): { docker?: string; toolWrite?: string } {
+    return { ...OPENCODE_OUTER_LACKS };
+  }
+
+  private guardShellEnv(): RuntimeEnvironment {
+    const missing = this.guardShellMissing();
+    return missing ? { guardShellMissing: missing } : {};
+  }
+
   /** The opencode binary of a boxed start, looked up on the runner's own PATH and checked (as Claude Code's). */
   private boxedBin(): { path: string; real: string } {
     if (this.host.boxedBin) return this.host.boxedBin();
@@ -768,8 +795,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
    * folders bound by their checked fd and recorded before the bind; the project's clones read-only; card worktrees not
    * mounted; no Docker; the model only through the proxy's routes (no key in the box). Fails closed.
    *
-   * GWP-518: a shift without `devopsBox` (approved work) gets the outer box (reached only through `OpencodeHost.outerBox`
-   * until the refusal is lifted): the real home read-only, the card worktrees read-only, once and Always folders bound by fd,
+   * GWP-518: a shift without `devopsBox` (approved work) gets the outer box: the real home read-only, the card worktrees read-only, once and Always folders bound by fd,
    * and the DevOps guard shell over the box's bash, so every command the CLI starts is judged by the same guard, guard file and
    * audit as Claude Code's hook. Docker and the tool-folder write are not built for opencode yet: refused, never narrowed.
    */
@@ -777,14 +803,13 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const shift = chat ? undefined : (input as ShiftStartInput);
     const outer = shift !== undefined && !shift.devopsBox;
     if (shift && outer) {
+      // GWP-519: the supervisor sends neither (outerBoxLacks); this is the backstop
       if (shift.dockerGate || shift.toolchainWrite)
         throw new Error(
-          `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], "opencode's outer box has no Docker gatekeeper or tool-folder write yet: use Claude Code for it")}`,
+          `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], `${shift.dockerGate ? OPENCODE_OUTER_LACKS.docker : OPENCODE_OUTER_LACKS.toolWrite}: use Claude Code for it`)}`,
         );
-      if (!guardShellPaths().length)
-        throw new Error(
-          `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], 'opencode starts its shell where the runner cannot guard it')}`,
-        );
+      const refusal = devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer', this.guardShellEnv());
+      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
     }
     const missing = this.boxMissing({
       model: input.agent.model,
@@ -1044,14 +1069,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
 
   async start(input: ShiftStartInput): Promise<RuntimeSession> {
     this.assertRole(input.agent.roleKey, input.agent.isDevops, input.agent.permissions);
-    if (input.devopsGuard || input.kind === 'devops' || input.agent.isDevops) {
-      // GWP-443: DevOps on opencode runs only in the runner's safety box, never in the plain harness sandbox
-      const refusal = opencodeDevopsRefusal(input);
-      const outerByHook =
-        this.host.outerBox === true &&
-        !input.devopsBox &&
-        refusal === devopsWorkProblem(OPENCODE_RUNTIME, '', 'outer');
-      if (refusal && !outerByHook) throw new Error(`runtime_role_refused: ${refusal}`);
+    if (input.devopsGuard || input.kind === 'devops' || isDevopsRole(input.agent)) {
+      // GWP-443/519: DevOps on opencode runs only in the runner's safety box (the inner box, or the outer box with the guard
+      // shell), never in the plain harness sandbox; fails closed where the guard shell cannot run here
+      const refusal = opencodeDevopsRefusal(input, this.guardShellEnv());
+      if (refusal) throw new Error(`runtime_role_refused: ${refusal}`);
       return this.startBoxed(input, false);
     }
     if (isCeoSession(input)) {
@@ -1090,7 +1112,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
-    if (input.agent.isDevops || input.agent.roleKey === 'devops') {
+    if (isDevopsRole(input.agent)) {
       // GWP-443: a DevOps chat turn runs in the inner box, as on Claude Code; never in the plain harness sandbox
       if (input.devopsBox !== true)
         throw new Error(`runtime_role_refused: ${devopsUnboxedProblem(OPENCODE_RUNTIME)}`);

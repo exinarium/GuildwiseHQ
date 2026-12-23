@@ -430,6 +430,13 @@ export interface RuntimeAdapter {
    */
   boxMissing?(agent?: { model: string; orgId?: string; account?: string }): string | null;
   /**
+   * GWP-519: a runtime whose outer DevOps box is guarded by the runner's guard shell (opencode) implements this: why the guard
+   * shell cannot run on this computer, or null. Claude Code (its own hook) does not. Fail closed: a reason refuses outer work.
+   */
+  guardShellMissing?(): string | null;
+  /** GWP-519: what this runtime's outer DevOps box cannot provide yet, with the reason; absent: nothing is missing. */
+  outerBoxLacks?(): { docker?: string; toolWrite?: string };
+  /**
    * Writes the instructions where a runtime reads them from a shared file (the mock). The CLI runtimes take them with the start
    * input (`instructionsMarkdown`) instead and implement this as a no-op.
    */
