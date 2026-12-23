@@ -7,6 +7,7 @@ import { withRepoLock } from '../src/git/repo-lock.ts';
 import { abortMerge, mergeInProgress, mergeMainIntoCard, syncMainIntoWorking } from '../src/git/sync-main.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import { outsideScope, writeScopeFor } from '../src/sandbox/write-scope.ts';
+import { mainSyncNote } from '../src/shifts/supervisor.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -367,5 +368,25 @@ describe('path-limited edit: a merge of main that conflicts outside the write sc
     });
     expect(r).toMatchObject({ result: 'aborted_out_of_scope', outOfScope: ['link'] });
     await expectUndone(path, head);
+  });
+});
+
+describe('path-limited edit: the report of a merge of main that was undone', () => {
+  it('names the paths the session cannot write and says the merge was undone', () => {
+    const note = mainSyncNote({ result: 'skipped_conflict', files: ['src/a.ts', 'link'] }, [
+      'link',
+      'docs/x.md',
+    ]);
+    expect(note).toContain('files you cannot write (link, docs/x.md)');
+    expect(note).toContain('the merge was undone and the card branch is as before');
+    // the in-scope conflicted file is not named as one it cannot write
+    expect(note).not.toContain('src/a.ts');
+  });
+
+  it('without out-of-scope paths (or an empty list) the note is the one from before', () => {
+    const before =
+      '## Main branch\nThe latest main branch conflicts with the working branch; it was not merged.';
+    expect(mainSyncNote({ result: 'skipped_conflict', files: ['a'] })).toBe(before);
+    expect(mainSyncNote({ result: 'skipped_conflict', files: ['a'] }, [])).toBe(before);
   });
 });

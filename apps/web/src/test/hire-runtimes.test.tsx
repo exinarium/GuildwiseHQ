@@ -33,6 +33,8 @@ const runtimeInfo = (id: Runtime, unsandboxed: boolean) => ({
   capabilities: ['shell', 'edit'],
   sandbox: unsandboxed ? 'unsandboxed' : 'enforced',
   ...(unsandboxed ? { sandboxReason: `${id} has no sandbox here` } : {}),
+  // opencode lists no built-in models: the workstation reports them
+  ...(id === 'opencode' ? { models: [{ id: 'acme/coder', label: 'Acme Coder' }] } : {}),
   ...(id === 'claude-code'
     ? {
         accounts: [
@@ -86,6 +88,50 @@ beforeEach(() => {
     if (path === '/api/agents' && method === 'POST') return json({ id: ID(90) }, 201);
     if (path === '/api/crews/hire' && method === 'POST')
       return json({ crewId: 'product', workstationId: WS, agents: [] }, 201);
+    if (path === `/api/packs/${PACK}/hire` && method === 'POST') return json({ requestId: 'r1' }, 202);
+    if (path === '/api/pack-hires/r1') return json({ status: 'done', agents: [{ id: ID(91) }] });
+    if (path === `/api/packs/${PACK}/agents/hire` && method === 'POST')
+      return json({ agents: [{ id: ID(92), key: 'arch', kind: 'persona', skills: [] }] }, 201);
+    if (path === '/api/packs')
+      return json({
+        packs: [
+          {
+            id: PACK,
+            name: 'sample',
+            trusted: true,
+            visibility: 'org',
+            holders: [{ workstationId: WS, assignment: 'accepted' }],
+          },
+        ],
+        workstationsOnline: 1,
+        readableNow: true,
+      });
+    if (path === `/api/packs/${PACK}/team`)
+      return json({
+        packId: PACK,
+        packName: 'sample',
+        trusted: true,
+        seats: roles.map((r) => ({ key: r?.key, name: r?.name })),
+        agents: [
+          {
+            key: 'arch',
+            kind: 'persona',
+            name: 'Arch',
+            description: 'Designs the change',
+            icon: null,
+            suggestedSeat: 'architect',
+            skillRefs: [],
+            defaultSkills: [],
+            agentSkill: null,
+            group: null,
+            hiredAgentIds: [],
+            marked: false,
+          },
+        ],
+        skills: [],
+        pendingPluginItems: 0,
+        classification: { agents: [], playbooks: [] },
+      });
     if (path === '/api/workstations') return json({ workstations: stations });
     if (path === '/api/ai-capacity') return json(fakeAiCapacity(stations as never));
     if (path === '/api/agents') return json({ agents: [] });
@@ -199,6 +245,63 @@ describe('HireDialog on every runtime', () => {
   });
 });
 
+describe('HireDialog, from a pack, on every runtime', () => {
+  const openPackTab = async (user: ReturnType<typeof userEvent.setup>) => {
+    wrap(<HireDialog open onOpenChange={() => undefined} />);
+    await user.click(await screen.findByRole('button', { name: 'From a pack' }));
+    const form = await screen.findByTestId('hire-from-pack-form');
+    await waitFor(() => expect(within(form).getByLabelText('Pack agent')).toHaveValue('arch'));
+    // the pack agent sits on the architect seat: path-limited edit
+    expect(within(form).getByLabelText('Seat')).toHaveValue('architect');
+    const select = within(form).getByRole('combobox', { name: 'Runtime' });
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'opencode' })).toBeInTheDocument());
+    return { form, select };
+  };
+
+  it.each(RUNTIMES)(
+    'only %s unsandboxed: the warning follows the chosen runtime, the hire carries the confirmation',
+    async (rt) => {
+      stations = [station([rt])];
+      const user = userEvent.setup();
+      const { form, select } = await openPackTab(user);
+      // another runtime that has its sandbox: no warning
+      const other = RUNTIMES.find((r) => r !== rt) as Runtime;
+      await user.selectOptions(select, other);
+      expect(screen.queryByTestId('pack-hire-sandbox-warning')).toBeNull();
+      // the unsandboxed one: the warning names the workstation
+      await user.selectOptions(select, rt);
+      const warning = await screen.findByTestId('pack-hire-sandbox-warning');
+      expect(warning).toHaveTextContent('Runs without an OS sandbox on Desk');
+      // without the confirmation the hire is held back
+      await user.click(within(form).getByRole('button', { name: 'Hire' }));
+      expect(await within(form).findByText(/Confirm that you accept hiring/)).toBeInTheDocument();
+      expect(posts('/agents/hire')).toHaveLength(0);
+      await user.click(within(form).getByRole('checkbox', { name: /runs without an OS sandbox on Desk/ }));
+      await user.click(within(form).getByRole('button', { name: 'Hire' }));
+      await waitFor(() => expect(posts(`/api/packs/${PACK}/agents/hire`)).toHaveLength(1));
+      expect(posts(`/api/packs/${PACK}/agents/hire`)[0]).toMatchObject({
+        workstationId: WS,
+        runtime: rt,
+        acknowledgeUnsandboxed: true,
+        items: [{ key: 'arch', seat: 'architect', count: 1 }],
+      });
+    },
+  );
+
+  it.each(RUNTIMES)('%s with its sandbox: no warning, no confirmation on the hire', async (rt) => {
+    stations = [station([])];
+    const user = userEvent.setup();
+    const { form, select } = await openPackTab(user);
+    await user.selectOptions(select, rt);
+    expect(screen.queryByTestId('pack-hire-sandbox-warning')).toBeNull();
+    await user.click(within(form).getByRole('button', { name: 'Hire' }));
+    await waitFor(() => expect(posts(`/api/packs/${PACK}/agents/hire`)).toHaveLength(1));
+    const body = posts(`/api/packs/${PACK}/agents/hire`)[0];
+    expect(body).toMatchObject({ runtime: rt, items: [{ key: 'arch', seat: 'architect' }] });
+    expect(body).not.toHaveProperty('acknowledgeUnsandboxed');
+  });
+});
+
 describe('CrewHireDialog on every runtime', () => {
   it.each(RUNTIMES)(
     'only %s unsandboxed: the warning shows only when that is Claude Code (crews hire on it)',
@@ -217,12 +320,33 @@ describe('CrewHireDialog on every runtime', () => {
 
 describe('HirePackDialog on every runtime', () => {
   it.each(RUNTIMES)(
-    'a workstation where %s is unsandboxed: the dialog shows no sandbox warning (today)',
+    '%s unsandboxed and picked: the hire carries its runtime and model, the dialog shows no sandbox warning (today)',
     async (rt) => {
       stations = [station([rt])];
+      const user = userEvent.setup();
       wrap(<HirePackDialog packId={PACK} packName="sample" onClose={() => undefined} />);
-      expect(await screen.findByTestId('persona-analyst')).toBeInTheDocument();
+      await user.click(await screen.findByRole('checkbox', { name: 'Hire Mary, Analyst' }));
+      const select = await screen.findByRole('combobox', { name: 'Model' });
+      // the first model this runtime offers on the workstation
+      const option = await waitFor(() => {
+        const o = within(select)
+          .getAllByRole<HTMLOptionElement>('option')
+          .find((x) => x.value.startsWith(`${rt}/`));
+        expect(o).toBeDefined();
+        return o as HTMLOptionElement;
+      });
+      await user.selectOptions(select, option.value);
+      expect(select).toHaveValue(option.value);
       expect(document.querySelector('[data-testid$="sandbox-warning"]')).toBeNull();
+      await user.click(screen.getByTestId('confirm-hire'));
+      await waitFor(() => expect(posts(`/api/packs/${PACK}/hire`)).toHaveLength(1));
+      expect(posts(`/api/packs/${PACK}/hire`)[0]).toMatchObject({
+        items: [{ key: 'analyst', name: 'Mary, Analyst' }],
+        workstationId: WS,
+        runtime: rt,
+        model: option.value.slice(rt.length + 1),
+      });
+      expect(posts(`/api/packs/${PACK}/hire`)[0]).not.toHaveProperty('acknowledgeUnsandboxed');
     },
   );
 });

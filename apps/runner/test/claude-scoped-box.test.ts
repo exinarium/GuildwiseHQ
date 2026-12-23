@@ -524,6 +524,11 @@ describe('Claude Code: a scoped start that fails releases what it created', () =
     expect(w.launches).toHaveLength(1);
     expect(w.cleanups()).toBe(1);
     expect(existsSync(join(registry, 'scoped', 'zz'))).toBe(false);
+    // the session's own settings folder (the `--settings` file the launch named) is gone too
+    const own = ownSettingsOf(w.launches[0] as HarnessLaunch);
+    expect(own).toContain(join('scoped', 'zz'));
+    expect(existsSync(own)).toBe(false);
+    expect(existsSync(dirname(own))).toBe(false);
     // the start after it works as usual (nothing left behind blocks it)
     await w.start('architect');
     expect(w.cleanups()).toBe(2);
@@ -539,5 +544,14 @@ describe('Claude Code: a scoped start that fails releases what it created', () =
     expect(w.cleanups()).toBe(1);
     const scoped = join(dirname(w.sandbox.home), 'config', 'scoped');
     expect(existsSync(scoped) ? readdirSync(scoped) : []).toEqual([]);
+    const own = ownSettingsOf(w.launches[0] as HarnessLaunch);
+    expect(existsSync(dirname(own))).toBe(false);
   });
 });
+
+/** The session's own settings file a launch hands to claude (`--settings <file>`). */
+function ownSettingsOf(l: HarnessLaunch): string {
+  const i = l.cmd.args.indexOf('--settings');
+  expect(i).toBeGreaterThanOrEqual(0);
+  return l.cmd.args[i + 1] as string;
+}

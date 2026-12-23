@@ -5132,11 +5132,6 @@ export class ShiftSupervisor {
     };
   }
 
-  /**
-   * After the card worktree exists: the working branch could not take the latest main, so the card branch does. A
-   * conflict is left in the worktree when the architect holds the shift (it resolves it); anyone else gets the merge
-   * aborted and the work goes ahead on the working branch as it is.
-   */
   /** Path-limited edit: the globs a session's write scope is built from (the same ones the guard judges by). */
   private scopeGlobsOf(msg: ActiveShift['msg']): string[] | undefined {
     return (
@@ -5149,6 +5144,11 @@ export class ShiftSupervisor {
     );
   }
 
+  /**
+   * After the card worktree exists: the working branch could not take the latest main, so the card branch does. A
+   * conflict is left in the worktree when the architect holds the shift (it resolves it); anyone else gets the merge
+   * aborted and the work goes ahead on the working branch as it is.
+   */
   private async finishMainSync(s: ActiveShift, sync: SyncMainOutcome): Promise<void> {
     const { msg } = s;
     if (!s.worktree) return;
