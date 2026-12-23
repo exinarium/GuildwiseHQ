@@ -58,7 +58,6 @@ import {
   isSafeGitRef,
   isTerminalReport,
   isValidReportPath,
-  isVerdictRole,
   type LedgerMatch,
   normalizeRemoteUrl,
   normalizeUrl,
@@ -512,6 +511,7 @@ import {
   suiteJobNoteBlock,
   suitePassProblem,
 } from './suite-results.ts';
+import { reportVerdictKind, verdictHeadPath } from './verdict-kind.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 
@@ -8120,14 +8120,16 @@ export class ShiftSupervisor {
       }
     }
 
-    // A verdict (any outcome of a pre-reviewer, a reviewer or a tester in a card worktree) is bound to the runner's record
-    // of the card branch tip, never to the worktree: the branch is not on origin while the card runs, and agents can write
-    // the clone's refs. A tip that moved or cannot be confirmed refuses the report here, before anything is sent (the
-    // server refuses a verdict without a head, `verdict_head_missing`). Every other role keeps only a head an earlier step
-    // measured.
-    if (toSend.kind === 'outcome' && s.worktree && isVerdictRole(msg.agent.roleKey)) {
-      const role = msg.agent.roleKey === 'tester' ? 'tester' : 'reviewer';
-      const bound = await this.boundVerdictHead(s, role, attach);
+    // A verdict (a review or test outcome in a card worktree, whatever role works the stage: the server names it on each
+    // brief outcome, an older server by the stage id) is bound to the runner's record of the card branch tip, never to
+    // the worktree: the branch is not on origin while the card runs, and agents can write the clone's refs. A tip that
+    // moved or cannot be confirmed refuses the report here, before anything is sent (the server refuses a verdict without
+    // a head, `verdict_head_missing`). Every other report keeps only a head an earlier step measured.
+    const verdictKind =
+      toSend.kind === 'outcome' && s.worktree ? reportVerdictKind(msg.brief.shift, toSend.outcomeId) : null;
+    if (verdictKind) {
+      const path = verdictHeadPath(verdictKind, msg.agent.permissions.mayCommit === true);
+      const bound = await this.boundVerdictHead(s, path, attach);
       if ('refused' in bound) return rejected(bound.refused);
       attach = { ...attach, headSha: bound.headSha };
     }

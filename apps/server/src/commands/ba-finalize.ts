@@ -14,7 +14,7 @@ import {
   waiverText,
 } from './finalize.ts';
 import { investigationRecorded } from './investigation.ts';
-import { classicBound, landingCheck, landingLapseEvents } from './verdict-binding.ts';
+import { landingBinding, landingCheck, landingLapseEvents } from './verdict-binding.ts';
 
 /**
  * `aom finalize` on an investigation-only card whose report lives in the vault has nothing to merge or push.
@@ -127,8 +127,8 @@ export async function baFinalizeEvents(
     };
   const by = `${agent.name} (BA)`;
   // The review and test verdicts are for one commit; a branch that moved since goes back. Classic workflows also fail
-  // closed on a review with no commit and land only the bound commit.
-  const check = landingCheck(card, await classicBound(tx, card));
+  // closed on a review with no commit and land only the bound commit; lean ones send back a head nobody reviewed.
+  const check = landingCheck(card, await landingBinding(tx, card));
   if (check.kind === 'unbound')
     return {
       ok: false,
@@ -141,7 +141,9 @@ export async function baFinalizeEvents(
       events: await landingLapseEvents(tx, card, check),
       message: check.unbound
         ? 'Recorded. The review recorded no commit, so nothing was merged: the card went back to be built and reviewed again. Finish now.'
-        : `Recorded. The ${verdict.verdict === 'review' ? 'code' : 'tests'} changed after the ${verdict.verdict}, so nothing was merged: the card went back to be ${verdict.verdict === 'review' ? 'built and reviewed' : 'tested'} again. Finish now.`,
+        : check.unreviewed
+          ? 'Recorded. No review approval is recorded for the current commit, so nothing was merged: the card went back to be built and reviewed again. Finish now.'
+          : `Recorded. The ${verdict.verdict === 'review' ? 'code' : 'tests'} changed after the ${verdict.verdict}, so nothing was merged: the card went back to be ${verdict.verdict === 'review' ? 'built and reviewed' : 'tested'} again. Finish now.`,
       action,
     };
   }

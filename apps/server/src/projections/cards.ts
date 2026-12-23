@@ -778,6 +778,8 @@ export const cardProjectors: Record<string, Projector> = {
 
   StageCompleted: async (tx, e) => {
     const p = ev<'StageCompleted'>(e).payload;
+    // A merge review's approval: the resolved merge it read is the reviewed commit from now on.
+    if (p.reviewedSha) await exec(tx, 'UPDATE cards SET reviewed_sha=$2 WHERE id=$1', [p.cardId, p.reviewedSha]);
     const card = await getCard(tx, p.cardId);
     const st = card
       ? await one<{ kind: string }>(
