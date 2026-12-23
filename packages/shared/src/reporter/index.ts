@@ -291,6 +291,19 @@ export const FloorDigestSchema = z.object({
       }),
     )
     .optional(),
+  /**
+   * Computers that kept refusing shifts as busy (at their shift limit) for a long time: one entry per computer. A fact
+   * about capacity, not a defect; it rides along in a report and never makes one on its own.
+   */
+  fullCapacity: z
+    .array(
+      z.object({
+        workstation: z.string(),
+        refusals: z.number().int().nonnegative(),
+        hours: z.number().int().positive(),
+      }),
+    )
+    .optional(),
   /** Projects whose owner turned off owner approval for high-risk cards (a standing warning). */
   highRiskApprovalOff: z
     .array(
@@ -514,6 +527,10 @@ export const highRiskApprovalOffText = (w: FloorDigest['highRiskApprovalOff'][nu
 export const highRiskWithoutApprovalText = (m: FloorDigest['highRiskWithoutApproval'][number]): string =>
   `${m.ref} ${m.title} (${m.projectKey}): ${m.categories.join(', ') || 'high risk'}; landed${m.landed ? ` as ${m.landed}` : ''} at ${m.at}`;
 
+/** The one line of a computer that kept refusing shifts as busy (at its shift limit). */
+export const fullCapacityText = (c: NonNullable<FloorDigest['fullCapacity']>[number]): string =>
+  `Computer ${c.workstation} refused ${c.refusals} shifts as busy over the last ${c.hours} ${c.hours === 1 ? 'hour' : 'hours'}: it is at full capacity.`;
+
 export function renderFloorReportFallback(d: FloorDigest): string {
   const out: string[] = [`# Daily report ${d.localDate}`, ''];
   for (const w of d.highRiskApprovalOff ?? []) out.push(highRiskApprovalOffText(w));
@@ -583,6 +600,11 @@ export function renderFloorReportFallback(d: FloorDigest): string {
         ),
       ),
     );
+  }
+  const fullCapacity = d.fullCapacity ?? [];
+  if (fullCapacity.length) {
+    out.push('', '## Capacity');
+    out.push(list(fullCapacity.map(fullCapacityText)));
   }
   const withoutApproval = d.highRiskWithoutApproval ?? [];
   if (withoutApproval.length) {

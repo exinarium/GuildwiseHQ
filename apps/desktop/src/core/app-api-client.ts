@@ -136,6 +136,34 @@ export class AppApiClient {
     return this.call('GET', 'involvement', AppInvolvementSchema);
   }
 
+  /**
+   * A later computer's answer to "Start without asking" for DevOps (row 2). It stays on this computer: the runner
+   * relays nothing of it to the server.
+   */
+  async devopsOfferChoose(
+    devopsRequests: 'auto' | 'ask',
+  ): Promise<
+    { ok: true; devopsOffer: 'auto' | 'ask' | 'closed' } | { ok: false; reason?: string; detail?: string }
+  > {
+    try {
+      const r = await this.call(
+        'POST',
+        'involvement/devops-offer',
+        z.object({ devopsOffer: z.enum(['auto', 'ask', 'closed']) }).passthrough(),
+        { devopsRequests },
+      );
+      return { ok: true, devopsOffer: r.devopsOffer };
+    } catch (e) {
+      if (!(e instanceof AppApiError)) return { ok: false };
+      const body = e.body as { reason?: string; detail?: string } | undefined;
+      return {
+        ok: false,
+        ...(body?.reason ? { reason: body.reason } : {}),
+        ...(body?.detail ? { detail: body.detail } : {}),
+      };
+    }
+  }
+
   /** The Owner's first involvement answer; the runner relays it to the server. */
   async involvementChoose(answer: {
     orgId: string;

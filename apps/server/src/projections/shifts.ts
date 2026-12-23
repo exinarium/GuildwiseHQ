@@ -118,7 +118,7 @@ export const shiftProjectors: Record<string, Projector> = {
       tx,
       `UPDATE shifts SET status='ended', outcome=CASE WHEN $2 = 'stopped' AND $3::text IS NOT NULL THEN 'reported' ELSE $2 END, report_outcome=$3, ended_at=$4, duration_ms=$5,
               tokens_input=$6, tokens_output=$7, tokens_cache_read=$8, tokens_cache_write=$9,
-              rejection_reason=COALESCE($10, rejection_reason)
+              rejection_reason=COALESCE($10, rejection_reason), rejection_code=COALESCE($11, rejection_code)
         WHERE id=$1`,
       [
         p.shiftId,
@@ -131,6 +131,7 @@ export const shiftProjectors: Record<string, Projector> = {
         p.usage.cacheReadTokens,
         p.usage.cacheWriteTokens,
         p.rejectionReason ?? null,
+        p.rejectionCode ?? null,
       ],
     );
     await exec(tx, 'UPDATE agents SET last_shift_ended_at=$2 WHERE id=$1', [p.agentId, e.createdAt]);

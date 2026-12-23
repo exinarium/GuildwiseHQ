@@ -15,6 +15,7 @@ const api = {
   passkey: () => ipcRenderer.invoke('passkey'),
   safety: (preset: string) => ipcRenderer.invoke('safety', preset),
   involvement: (answer: unknown) => ipcRenderer.invoke('involvement', answer),
+  devopsOffer: (answer: unknown) => ipcRenderer.invoke('devops-offer', answer),
   refresh: () => ipcRenderer.invoke('refresh'),
   link: (decision: 'connect' | 'cancel') => ipcRenderer.invoke('link', decision),
   windows: (action: string) => ipcRenderer.invoke('windows', action),

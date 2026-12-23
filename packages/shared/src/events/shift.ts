@@ -106,6 +106,9 @@ export const shiftEvents = [
       guardViolations: z.array(GuardViolation).default([]),
       /** Outcome `rejected`: why the runner turned the shift away (`reason: detail`). */
       rejectionReason: z.string().max(600).optional(),
+      /** Outcome `rejected`: the runner's structured reason (`ShiftRejectReason`). A string, so a reason added later
+       *  still replays. */
+      rejectionCode: z.string().max(60).optional(),
     }),
   ),
 ] as const;

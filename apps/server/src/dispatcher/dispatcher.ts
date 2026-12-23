@@ -16,7 +16,7 @@ import { platformPass } from '../platform-team/detectors.ts';
 import { orgCapPaused, type ProviderCapState } from '../provider-keys/caps.ts';
 import { releasePrepTaskPass } from '../release/docs-prep-tasks.ts';
 import { buildShiftStart } from '../runner-gateway/brief.ts';
-import { takesSlotSql } from '../runner-gateway/shift-limit.ts';
+import { dispatchShiftLimit, freshReportedShifts, takesSlotSql } from '../runner-gateway/shift-limit.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { delegationSpecFor } from '../sessions/delegate-grants.ts';
 import { playbookGrantKeys } from '../sessions/playbooks.ts';
@@ -259,12 +259,25 @@ export class Dispatcher {
 
   /**
    * Agent shifts that are not finished and take a slot, per workstation (`takesShiftSlot`: chats and the CEO shift are
-   * not counted, as on the runner and the Workstations page).
+   * not counted, as on the runner and the Workstations page). A shift the server already ended but the workstation's
+   * recent heartbeat still lists counts too: the runner holds its slot until its end-of-shift cleanup is done, and a
+   * shift offered in that window is refused as busy. Paired by workstation, so a runner only makes itself look fuller.
    */
-  private async shiftLoad(): Promise<Map<string, number>> {
+  private async shiftLoad(nowMs: number): Promise<Map<string, number>> {
+    const wsIds: string[] = [];
+    const shiftIds: string[] = [];
+    for (const conn of this.ctx.services.runners.all())
+      for (const id of freshReportedShifts(conn, nowMs)) {
+        wsIds.push(conn.workstationId);
+        shiftIds.push(id);
+      }
     const list = await rows<{ workstation_id: string; n: number }>(
       this.ctx.pool,
-      `SELECT workstation_id, count(*)::int AS n FROM shifts WHERE status <> 'ended' AND ${takesSlotSql()} GROUP BY workstation_id`,
+      `SELECT s.workstation_id, count(*)::int AS n FROM shifts s
+        WHERE ${takesSlotSql('s')}
+          AND (s.status <> 'ended' OR (s.workstation_id, s.id) IN (SELECT * FROM unnest($1::uuid[], $2::uuid[])))
+        GROUP BY s.workstation_id`,
+      [wsIds, shiftIds],
     );
     return new Map(list.map((r) => [r.workstation_id, r.n]));
   }
@@ -297,12 +310,14 @@ export class Dispatcher {
       accountForAgent(settings, projectId, row as never, at, capped);
     const accountScope = (row: Row, capped = false) => scopeOf(settings, row as never, at, capped);
     // Shifts each workstation runs now against the limit its owner set (backlog #76): a full workstation is not offered more.
-    const load = await this.shiftLoad();
-    // What the runner reports it enforces counts too, so a runner that would turn a shift away is not offered it.
+    const load = await this.shiftLoad(nowMs);
+    // What the runner reports it enforces counts too, so a runner that would turn a shift away is not offered it. A
+    // runner that just answered busy is full until a heartbeat shows a free slot (or the hold runs out).
     const slotsFull = (workstationId: string): boolean => {
       const conn = this.ctx.services.runners.get(workstationId);
       if (!conn) return false;
-      const limit = Math.min(conn.maxShifts, conn.enforcedMaxShifts ?? UNLIMITED_SHIFTS);
+      if (conn.busyUntil !== undefined && conn.busyUntil > nowMs) return true;
+      const limit = dispatchShiftLimit(conn);
       return limit < UNLIMITED_SHIFTS && (load.get(workstationId) ?? 0) >= limit;
     };
     // Low disk: the runner starts no new shift until there is room again; the card stays queued. DevOps is exempt (the
@@ -419,19 +434,19 @@ export class Dispatcher {
     }
     // Every sub-pass below is isolated: a throw in one is logged and the others (and `sendShiftStart` for the claims
     // already made above) still run. Without this a throw released claims that never got their `shift.start`.
-    made.push(
-      ...(await this.safely(
-        'overflow',
-        () => this.overflowPass(agents, nowMs, full, accountOf, endpoints),
-        [],
-      )),
-    );
     // The DevOps, question and BA passes respect the workstation's shift limit like the card passes do (each shift they
-    // start counts, so the next pass sees it).
-    const cooling = (agentId: string) => (this.cooldown.get(agentId) ?? 0) > nowMs;
+    // start counts, so the next pass sees it). An overflow claim takes a slot too.
     const counted = <T extends { workstationId: string }>(started: T[]): void => {
       for (const s of started) load.set(s.workstationId, (load.get(s.workstationId) ?? 0) + 1);
     };
+    const overflow = await this.safely(
+      'overflow',
+      () => this.overflowPass(agents, nowMs, full, accountOf, endpoints),
+      [],
+    );
+    counted(overflow);
+    made.push(...overflow);
+    const cooling = (agentId: string) => (this.cooldown.get(agentId) ?? 0) > nowMs;
     counted(await this.safely('devops', () => devopsPass(this.ctx, cooling, slotsFull), []));
     await this.safely('blocked-questions', () => blockedQuestionPass(this.ctx), undefined);
     counted(await this.safely('question', () => questionPass(this.ctx, cooling, full, endpoints), []));
