@@ -121,7 +121,11 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
       return {
         route: 'refuse',
         reason: boxBrokenText(deps.boxMissing),
-        blocked: { cause: 'box', missing: deps.boxMissing, command: localCommand(runnerCli(policy), 'setup') },
+        blocked: {
+          cause: 'box',
+          missing: deps.boxMissing,
+          command: localCommand(runnerCli(policy), 'setup'),
+        },
       };
     return { route: 'scan' };
   }

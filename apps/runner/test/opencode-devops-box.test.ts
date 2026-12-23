@@ -684,9 +684,13 @@ describe('GWP-563: a read-only scan in the inner box', () => {
 
   it('fails closed: no box or no guard shell here refuses the scan with the reason; nothing is launched', async () => {
     const broken = await scanWorld({ probe: 'bubblewrap too old' });
-    await expect(broken.startScan()).rejects.toThrow(/safety box for DevOps cannot start.*bubblewrap too old/);
+    await expect(broken.startScan()).rejects.toThrow(
+      /safety box for DevOps cannot start.*bubblewrap too old/,
+    );
     expect(broken.launches).toHaveLength(0);
-    const noGuard = await scanWorld({ guardShell: 'no bash on this computer that the guard shell can cover' });
+    const noGuard = await scanWorld({
+      guardShell: 'no bash on this computer that the guard shell can cover',
+    });
     await expect(noGuard.startScan()).rejects.toThrow(
       /runtime_role_refused: DevOps needs its approval ceiling.*no bash on this computer.*read-only scan/,
     );

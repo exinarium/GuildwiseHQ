@@ -207,7 +207,8 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
 
   it('devopsScanInBox: only opencode runs its scans in the inner box', () => {
     expect(devopsScanInBox('opencode')).toBe(true);
-    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown']) expect(devopsScanInBox(r)).toBe(false);
+    for (const r of ['claude-code', 'codex', 'gemini', 'mock', 'unknown'])
+      expect(devopsScanInBox(r)).toBe(false);
   });
 
   it('Gemini and Codex (no safety box, no guard shell) refuse every kind of DevOps work, with or without the harness', () => {

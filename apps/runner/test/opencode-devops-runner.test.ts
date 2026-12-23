@@ -292,7 +292,10 @@ describe('GWP-563: a read-only DevOps scan on opencode runs in the inner box', (
     const seen: Record<string, any> = {};
     const env = await opencodeRunner(
       async (input, ctl) => {
-        seen.push = await ctl.post('/v1/rpc', { method: 'git.push', params: { repo: '/x', refspecs: ['main'] } });
+        seen.push = await ctl.post('/v1/rpc', {
+          method: 'git.push',
+          params: { repo: '/x', refspecs: ['main'] },
+        });
         seen.add = await ctl.post('/v1/rpc', { method: 'toolchain.add', params: { tool: 'node' } });
         seen.audit = await ctl.post('/v1/rpc', {
           method: 'devops.audit',
@@ -353,7 +356,12 @@ describe('GWP-563: a read-only DevOps scan on opencode runs in the inner box', (
   }, 90_000);
 
   it('the box cannot start here: refused with the reason before the adapter, a Desk step raised, nothing held', async () => {
-    const env = await opencodeRunner(async (_input, ctl) => done(ctl), null, {}, { box: 'bubblewrap too old' });
+    const env = await opencodeRunner(
+      async (_input, ctl) => done(ctl),
+      null,
+      {},
+      { box: 'bubblewrap too old' },
+    );
     const msg = scanMsg(env.agentId);
     env.harness.server.send('shift.start', msg);
     const rejected = await env.harness.server.waitFor(
@@ -365,7 +373,9 @@ describe('GWP-563: a read-only DevOps scan on opencode runs in the inner box', (
     expect(env.adapter.inputs).toHaveLength(0);
     const runner = env.harness.runner as any;
     const steps = runner.approvals.listSteps() as Array<{ kind: string; summary: string }>;
-    expect(steps.some((st) => st.kind === 'devops.box' && st.summary.includes('bubblewrap too old'))).toBe(true);
+    expect(steps.some((st) => st.kind === 'devops.box' && st.summary.includes('bubblewrap too old'))).toBe(
+      true,
+    );
     noHolds(env);
   }, 90_000);
 

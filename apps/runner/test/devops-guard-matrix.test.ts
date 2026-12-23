@@ -99,7 +99,7 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(verdict('opencode', 'box', 'devops', why)).toBeNull();
     // GWP-563: the scan's allowlist and audit sit in the guard shell: refused naming the ceiling and the reason
     expect(verdict('opencode', 'scan', 'devops', why)).toMatch(
-      new RegExp(`^DevOps needs its approval ceiling, which cannot be held here: .*read-only scan needs.*`),
+      /^DevOps needs its approval ceiling, which cannot be held here: .*read-only scan needs.*/,
     );
     expect(verdict('opencode', 'scan', 'devops', why)).toContain(why);
     // the one outer rule the runner and the supervisor share
