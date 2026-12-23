@@ -140,27 +140,29 @@ describe('DevOps on a Claude Code backend', () => {
     }
   });
 
-  it('runs on a gateway (a local model too) and on Bedrock: the box carries their model calls', () => {
-    expect(DEVOPS_BOX_BACKENDS).toEqual(['gateway', 'bedrock']);
+  it('runs on a gateway (a local model too), on Bedrock and on Vertex AI: the box carries their model calls', () => {
+    expect(DEVOPS_BOX_BACKENDS).toEqual(['gateway', 'bedrock', 'vertex']);
     expect(claudeBackendRoleProblem('gateway:qwen3-coder', devops)).toBeNull();
     expect(claudeBackendRoleProblem('gateway:llama3.3:70b', { roleKey: 'devops' })).toBeNull();
     expect(
       claudeBackendRoleProblem('bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0', devops),
     ).toBeNull();
     expect(claudeBackendRoleProblem('bedrock:m', { roleKey: 'devops' })).toBeNull();
-    expect(claudeBackendRoleProblem('vertex:m', devops)).toMatch(/cannot carry a vertex credential/);
+    expect(claudeBackendRoleProblem('vertex:claude-sonnet-4-6', devops)).toBeNull();
+    expect(claudeBackendRoleProblem('vertex:claude-haiku-4-5@20251001', { roleKey: 'devops' })).toBeNull();
   });
 
-  it('on Bedrock: the inner and the outer box run, scans and release prep stay refused (as on a gateway)', () => {
+  it('on Bedrock and Vertex AI: the inner and the outer box run, scans and release prep stay refused (as on a gateway)', () => {
     for (const work of ['box', 'outer'] as const) {
       expect(devopsWorkProblem('claude-code', 'bedrock:m', work)).toBeNull();
       expect(devopsWorkProblem('claude-code', 'gateway:m', work)).toBeNull();
-      expect(devopsWorkProblem('claude-code', 'vertex:m', work)).toMatch(/cannot carry a vertex credential/);
+      expect(devopsWorkProblem('claude-code', 'vertex:m', work)).toBeNull();
     }
     for (const work of ['scan', 'prep'] as const) {
       const p = devopsWorkProblem('claude-code', 'bedrock:m', work);
       expect(p).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders/);
       expect(p).toBe(devopsWorkProblem('claude-code', 'gateway:m', work));
+      expect(devopsWorkProblem('claude-code', 'vertex:m', work)).toBe(p);
     }
   });
 
@@ -222,17 +224,13 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(RUNTIME_GUARANTEES.codex?.devopsGuardShell).toBeFalsy();
   });
 
-  it('Claude Code: a Claude model does all; a gateway and Bedrock the inner and outer box; Vertex nothing', () => {
+  it('Claude Code: a Claude model does all; a gateway, Bedrock and Vertex AI the inner and outer box', () => {
     for (const work of WORKS) expect(devopsWorkProblem('claude-code', 'sonnet', work)).toBeNull();
-    for (const m of ['gateway:qwen3', 'bedrock:x']) {
+    for (const m of ['gateway:qwen3', 'bedrock:x', 'vertex:x']) {
       expect(devopsWorkProblem('claude-code', m, 'box')).toBeNull();
       expect(devopsWorkProblem('claude-code', m, 'outer')).toBeNull();
       expect(devopsWorkProblem('claude-code', m, 'scan')).toMatch(/grant folders/);
       expect(devopsWorkProblem('claude-code', m, 'prep')).toMatch(/grant folders/);
     }
-    for (const work of WORKS)
-      expect(devopsWorkProblem('claude-code', 'vertex:x', work)).toMatch(
-        /approval ceiling, worktree protection, grant folders/,
-      );
   });
 });

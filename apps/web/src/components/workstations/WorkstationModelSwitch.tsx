@@ -85,8 +85,8 @@ export function WorkstationModelSwitch({
           <p className="text-sm text-muted">
             Off: each agent runs on its own model. Turned on, every shift on this workstation, the CEO's and
             DevOps' included, runs on the backend you choose. The CEO runs restricted on it; DevOps works on a
-            gateway or on Bedrock (not on Vertex AI). A card raised to a model this workstation can run still
-            runs on it. Use it for a team with no Claude account, such as a local model server.
+            gateway, on Bedrock or on Vertex AI. A card raised to a model this workstation can run still runs
+            on it. Use it for a team with no Claude account, such as a local model server.
           </p>
           {usable.length === 0 ? (
             <p className="text-sm text-muted" data-testid="ws-model-switch-none">

@@ -265,10 +265,8 @@ describe('the box check of a request shift is made for the agent’s model (AC 1
     expect(launched).toHaveLength(0);
   });
 
-  it('an inner box on Vertex is still refused before anything is launched', async () => {
-    await expect(startBedrockBox('inner', {}, 'vertex:m')).rejects.toThrow(
-      /cannot carry a vertex credential/,
-    );
+  it('an inner box on Vertex AI not set up here is refused before anything is launched', async () => {
+    await expect(startBedrockBox('inner', {}, 'vertex:m')).rejects.toThrow(/vertex is not set up/);
     expect(launched).toHaveLength(0);
   });
 });
