@@ -160,6 +160,8 @@ export interface ChatDeps {
   git?: { handle(method: string, params: Record<string, unknown>): Promise<IpcRpcResponse> };
   /** Agent toolchains (`aom toolchain` in the DevOps engineer's chat; PATH and read access of every chat). */
   toolchains?: ToolchainRegistry;
+  /** Resolves when the first tool-folder check after a start has an outcome; awaited before a session takes its toolchains. */
+  firstToolCheck?: () => Promise<unknown> | undefined;
 }
 
 interface ActiveChat {
@@ -1371,6 +1373,7 @@ export class ChatManager {
       ? undefined
       : `${renderSessionTurnInstructions(spec, persona ?? '', { scratchFiles: msg.agent.runtime === 'claude-code' })}${capIndex ? `\n\n${capIndex}\n` : ''}${note ? `\n\n${note}\n` : ''}`;
     if (instructionsMarkdown !== undefined) await adapter.writeInstructions(sandbox, instructionsMarkdown);
+    await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     const env = {
       ...sandboxEnv(sandbox, undefined, tc?.env),
@@ -1576,6 +1579,7 @@ export class ChatManager {
       ) ?? '';
     // Delegation (R3b): the agent's grants; a Claude Code chat also gets them as native subagents (read only, like the chat).
     // review S3: the toolchains are resolved once per turn (each resolve checks the Guildwise tool folder)
+    await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     chat.delegateWork = {
       cwd,

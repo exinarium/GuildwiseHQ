@@ -823,6 +823,8 @@ export interface SupervisorDeps {
   idle?: Partial<IdleLimits> & { now?: () => number };
   /** Agent toolchains (PATH, read access, variables of sandboxed agents; `aom toolchain` of the DevOps engineer). */
   toolchains?: ToolchainRegistry;
+  /** Resolves when the first tool-folder check after a start has an outcome; awaited before a session takes its toolchains. */
+  firstToolCheck?: () => Promise<unknown> | undefined;
   /** T4: the owner allowed install scripts for this normalized remote (policy.json `installScripts`); absent: never. */
   installScriptsAllowed?: (remote: string) => boolean;
   /** Run a branch (#58): the environments `aom run` of a DevOps `run` request works on. */
@@ -2918,6 +2920,7 @@ export class ShiftSupervisor {
       texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
     if (s.scratchClone && s.conflictFf)
       texts.instructions += `\n${scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch)}\n`;
+    await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     if (tc && msg.kind !== 'devops')
       texts.instructions += `\n${toolchainNote(describeToolchains(tc.entries), tc.offNote)}\n`;
