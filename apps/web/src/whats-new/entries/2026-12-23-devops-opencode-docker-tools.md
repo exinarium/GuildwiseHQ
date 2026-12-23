@@ -1,5 +1,5 @@
 ---
-title: DevOps on opencode can now use Docker and install tools after your yes
+title: DevOps on opencode can now use Docker and install tools
 date: 2026-12-23
 audience: owner
 help: /help/devops-and-hygiene#devops-engineer
