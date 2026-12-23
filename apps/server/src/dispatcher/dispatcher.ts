@@ -299,14 +299,16 @@ export class Dispatcher {
     // Shifts each workstation runs now against the limit its owner set (backlog #76): a full workstation is not offered more.
     const load = await this.shiftLoad();
     // What the runner reports it enforces counts too, so a runner that would turn a shift away is not offered it.
-    const full = (workstationId: string): boolean => {
+    const slotsFull = (workstationId: string): boolean => {
       const conn = this.ctx.services.runners.get(workstationId);
       if (!conn) return false;
-      // Low disk: the runner starts no new shift until there is room again; the card stays queued.
-      if (conn.disk?.hold === true) return true;
       const limit = Math.min(conn.maxShifts, conn.enforcedMaxShifts ?? UNLIMITED_SHIFTS);
       return limit < UNLIMITED_SHIFTS && (load.get(workstationId) ?? 0) >= limit;
     };
+    // Low disk: the runner starts no new shift until there is room again; the card stays queued. DevOps is exempt (the
+    // runner starts DevOps shifts on a low disk too), so it gets `slotsFull` only.
+    const full = (workstationId: string): boolean =>
+      this.ctx.services.runners.get(workstationId)?.disk?.hold === true || slotsFull(workstationId);
     // Shifts on each local model endpoint against its limit (default 1): a single-slot server shared by several shifts thrashes its
     // prompt cache. Cloud backends map to no endpoint. A held card is simply not claimed this pass: it stays queued.
     const endpoints = await this.safely(
@@ -430,7 +432,7 @@ export class Dispatcher {
     const counted = <T extends { workstationId: string }>(started: T[]): void => {
       for (const s of started) load.set(s.workstationId, (load.get(s.workstationId) ?? 0) + 1);
     };
-    counted(await this.safely('devops', () => devopsPass(this.ctx, cooling, full), []));
+    counted(await this.safely('devops', () => devopsPass(this.ctx, cooling, slotsFull), []));
     await this.safely('blocked-questions', () => blockedQuestionPass(this.ctx), undefined);
     counted(await this.safely('question', () => questionPass(this.ctx, cooling, full, endpoints), []));
     counted(await this.safely('ba-task', () => baTaskPass(this.ctx, cooling, full, endpoints), []));

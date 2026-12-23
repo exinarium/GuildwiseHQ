@@ -2771,9 +2771,9 @@ export const DevopsStateSchema = msg('devops.state', {
 });
 /** A6: the twelve safety settings and the preset of this computer, sent on welcome and when they change. Not acked. */
 export const SafetyStateMsgSchema = msg('safety.state', SafetyStatePayloadSchema.shape);
-/** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 /** Free space on the runner's drive and whether it holds new shifts (`disk-guard:1`; only to a server with the feature). */
 export const DiskStatusSchema = msg('disk.status', DiskStatusPayloadSchema.shape);
+/** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 export const ReleaseArtefactPreparedSchema = msg(
   'release.artefact.prepared',
   ReleaseArtefactPreparedPayloadSchema.shape,
