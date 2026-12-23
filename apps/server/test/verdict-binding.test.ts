@@ -406,7 +406,7 @@ describe('landingLapseEvents: a lean card nobody reviewed at its head', () => {
       actualSha: A,
       reason: UNREVIEWED_REASON,
     });
-    const body = (events[1]?.event.payload as { body: string }).body;
+    const body = (events[1]!.event.payload as { body: string }).body;
     expect(body).toContain('has no review approval for its current commit');
     expect(body).toContain(A.slice(0, 10));
     expect(body).toContain('moved past it by hand');
@@ -417,7 +417,7 @@ describe('landingLapseEvents: a lean card nobody reviewed at its head', () => {
     const check = landingCheck({ ...card, tested_sha: A }, 'classic');
     if (check.kind !== 'lapsed') throw new Error('expected a lapse');
     const events = await landingLapseEvents(null as never, card, check);
-    expect((events[1]?.event.payload as { body: string }).body).toContain('recorded no commit');
+    expect((events[1]!.event.payload as { body: string }).body).toContain('recorded no commit');
   });
 });
 
