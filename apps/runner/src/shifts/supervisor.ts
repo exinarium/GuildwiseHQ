@@ -652,8 +652,8 @@ export interface SupervisorDeps {
     allowed: (orgId: string, method: string) => boolean;
     handle: (s: MaintenanceShift, method: string, params: Record<string, unknown>) => Promise<IpcRpcResponse>;
     /** Before an approved outside run starts (records restore points only with the permission on). */
-    recordOutsideRun?: (run: OutsideRunWrites) => void;
-    endOutsideRun?: (shiftId: string) => void;
+    recordOutsideRun?: (run: OutsideRunWrites) => Promise<void> | void;
+    endOutsideRun?: (shiftId: string) => Promise<void> | void;
     /** The DevOps note section when the permission is on for this organization (null: off, the note stays as today). */
     noteSection?: (orgId: string) => string | null;
   };
@@ -1632,7 +1632,7 @@ export class ShiftSupervisor {
       const caches = msg.devops ? this.detachJobCaches(msg) : [];
       if (outside) {
         try {
-          this.deps.maintenance?.endOutsideRun?.(msg.shiftId);
+          await this.deps.maintenance?.endOutsideRun?.(msg.shiftId);
         } catch (err) {
           this.log.warn(`shift ${msg.shiftId}: tool folder states not checked: ${String(err)}`);
         }
@@ -3253,7 +3253,8 @@ export class ShiftSupervisor {
     if (s.devopsMode === 'outside' && msg.devops && msg.orgId && this.deps.maintenance?.recordOutsideRun) {
       const tw = this.outerToolchainWrite(msg);
       try {
-        this.deps.maintenance.recordOutsideRun({
+        // awaited: the run must not start writing while its folders are still being copied
+        await this.deps.maintenance.recordOutsideRun({
           shiftId: msg.shiftId,
           orgId: msg.orgId,
           requestId: msg.devops.requestId,

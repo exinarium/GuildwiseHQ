@@ -577,7 +577,12 @@ export type SetProjectPolicyRequest = z.infer<typeof SetProjectPolicyRequestSche
 export const SetFullSuiteRequestSchema = z.object({ enabled: z.boolean() });
 /** `PUT /api/projects/:id/regression-loop` (the project Owner, organization Owners and Admins). */
 /** `PUT /api/projects/:id/regression-scope` (the project Owner, organization Owners and Admins). */
-export const SetRegressionScopeRequestSchema = z.object({ scope: RegressionScopeSchema });
+/** Only the request takes longer off-area names, so the server refuses them with a clear 422 instead of a 400. */
+export const SetRegressionScopeRequestSchema = z.object({
+  scope: RegressionScopeSchema.extend({
+    e2eAreasOff: z.array(z.string().trim().min(1).max(1000)).max(200).default([]),
+  }),
+});
 export const SetRegressionLoopRequestSchema = z.object({ enabled: z.boolean() });
 /** `PUT /api/projects/:id/architect-settings` (organization Owner, Admins and the project owner). */
 export const SetArchitectSettingsRequestSchema = z.object({

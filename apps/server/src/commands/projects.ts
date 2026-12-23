@@ -13,6 +13,7 @@ import {
   KnownEnvFailuresSchema,
   knownFailuresOf,
   LocalTestServicesSchema,
+  longAreaNameProblems,
   normalizeProjectPath,
   normalizeRegressionScope,
   normalizeRemoteUrl,
@@ -577,7 +578,10 @@ export async function setRegressionScope(
       throw forbidden('only the project Owner or an organization Owner or Admin can do this');
     const next = normalizeRegressionScope(scope);
     const stored = regressionScopeOf(p.regression_scope);
-    const problems = validateRegressionScope(next, stored, await regressionCatalogsOf(tx, projectId));
+    const catalogs = await regressionCatalogsOf(tx, projectId);
+    const tooLong = longAreaNameProblems(next, stored, catalogs);
+    if (tooLong.length) throw unprocessable('area_name_too_long', tooLong.join('; '));
+    const problems = validateRegressionScope(next, stored, catalogs);
     if (problems.length) throw unprocessable('unknown_area', problems.join('; '));
     if (sameRegressionScope(next, stored)) return;
     await ctx.store.append(
