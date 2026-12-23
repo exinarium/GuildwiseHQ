@@ -61,6 +61,12 @@ workstation with a gateway already reports `claude-code` available, with `backen
 
 ### 2.4 The CEO and DevOps refuse backend models today
 
+> **Update 2026-12-23 (GWP-443, GWP-444, GWP-519):** no longer true as written. The CEO runs restricted on every
+> backend (full power needs Claude Code on a Claude model). DevOps runs on a gateway in the runner's safety box (requests
+> in the inner and outer box; chats, scans and release prep refused) and is still refused on Bedrock and Vertex. With the
+> switch on, DevOps follows it only where the box can carry the backend (docs/USER-GUIDE.md, "Run every agent on one
+> backend"). The finding below is kept as the state at design time.
+
 `backendRoleProblem` (`apps/runner/src/adapters/claude-backend.ts:19`) throws `runtime_role_refused` for `ceo` and
 DevOps: "the owner's own Claude login and full workstation access, which a backend credential cannot give". The server
 has the same rule for hiring, moving and `card.raise_model` (`claudeBackendRoleProblem`, `actions6.ts:217`), and
@@ -290,6 +296,10 @@ export function routeSpec(spec: AgentRuntimeSpec, explicit, ctx: { override, run
    agent sandbox with its usual guard; only its model changes. The workstation owner turned this on explicitly, for this
    workstation only. The design, the docs and the switch's help text say so plainly. An older runner without this change
    refuses those two roles with `runtime_role_refused`. That fails closed, and no login is attempted.
+
+   > **Update 2026-12-23 (GWP-443):** DevOps no longer runs outside the sandbox. Its requests run in the runner's safety
+   > box, and on a backend model only where the box carries it (see the note in 2.4).
+
 3. **AC7 guard (defence in depth).** In `ClaudeCodeAdapter.start` and the chat start: when the model is **not** a backend
    model and the account to use has no Claude credential at all (`ClaudeAuthMonitor` state `none`, and no
    `apiKey`/`oauthToken` in the config), throw `claude_not_signed_in: this workstation has no Claude sign-in; sign in, or
