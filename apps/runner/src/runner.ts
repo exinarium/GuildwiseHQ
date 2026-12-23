@@ -3112,7 +3112,7 @@ export class Runner {
   }
 
   /** Before an approved outside run: the guarded tool folders it can write get a restore point (permission on only). */
-  private recordMaintenancePoints(run: OutsideRunWrites): void {
+  private recordMaintenancePoints(run: OutsideRunWrites): Promise<void> {
     const g = this.guard();
     const roots = [...g.whole, ...g.legacy];
     const real = (p: string) => {
@@ -3131,7 +3131,7 @@ export class Runner {
       .filter((r) => r !== tcRoot || !writes.every((w) => w.startsWith(`${devopsDir}/`) || w === devopsDir));
     if (writes.some((w) => w === devopsDir || w.startsWith(`${devopsDir}/`)) && existsSync(devopsDir))
       folders.push(devopsDir);
-    this.maintenance().recordOutsideRun({ ...run, folders });
+    return this.maintenance().recordOutsideRun({ ...run, folders });
   }
 
   /** tool-pin-lib: the guarded tool folders (the Guildwise folder whole, the user's own by their bin pins). */
