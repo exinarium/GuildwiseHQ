@@ -24,11 +24,12 @@ import {
   scopedClaudeSandbox,
 } from '../src/adapters/claude-scoped-box.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
-import { modelProxyPlan } from '../src/box/launch.ts';
+import { modelProxyPlan, vertexUpstream } from '../src/box/launch.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { hostAllowed } from '../src/sandbox/egress-proxy.ts';
 import { harnessMounts } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
@@ -121,6 +122,60 @@ describe('model access of a path-limited Claude Code box', () => {
     });
     expect(v.cliHosts).toEqual(['us-east5-aiplatform.googleapis.com', 'oauth2.googleapis.com']);
     expect(v.hiddenFiles).toEqual(['/s/k.json']);
+  });
+
+  it.each([
+    ['us', 'aiplatform.us.rep.googleapis.com'],
+    ['eu', 'aiplatform.eu.rep.googleapis.com'],
+    ['europe-west1', 'europe-west1-aiplatform.googleapis.com'],
+    ['global', 'aiplatform.googleapis.com'],
+  ])('Vertex %s: the box may reach %s, the host Claude Code calls for that region', (region, host) => {
+    const v = backendModelAccess({
+      backend: 'vertex',
+      source: 'workstation',
+      env: { CLOUD_ML_REGION: region, GOOGLE_APPLICATION_CREDENTIALS: '/s/k.json' },
+      bridgePort: 1,
+    });
+    expect(v.cliHosts).toEqual([host, 'oauth2.googleapis.com']);
+    // the same mapping as the DevOps box's Vertex route
+    expect(new URL(vertexUpstream(region)).hostname).toBe(host);
+    // what the egress proxy checks
+    expect(hostAllowed(host, v.cliHosts)).toBe(true);
+    // the hosts a multi-region was wrongly given before
+    expect(v.cliHosts.filter((h) => /^(us|eu)-aiplatform\.googleapis\.com$/.test(h))).toEqual([]);
+    expect(v.hiddenFiles).toEqual(['/s/k.json']);
+    expect(v.routes).toEqual([]);
+    expect(v.unsetForShell).toEqual([...BACKEND_SECRET_VARS]);
+  });
+
+  it('Vertex: an own endpoint keeps the region host; no region means global; a malformed region gets no model host', () => {
+    const own = backendModelAccess({
+      backend: 'vertex',
+      source: 'workstation',
+      env: { CLOUD_ML_REGION: 'us', ANTHROPIC_VERTEX_BASE_URL: 'https://vx.example.com/v1' },
+      bridgePort: 1,
+    });
+    expect(own.cliHosts).toEqual([
+      'aiplatform.us.rep.googleapis.com',
+      'oauth2.googleapis.com',
+      'vx.example.com',
+    ]);
+    const none = backendModelAccess({ backend: 'vertex', source: 'workstation', env: {}, bridgePort: 1 });
+    expect(none.cliHosts).toEqual(['aiplatform.googleapis.com', 'oauth2.googleapis.com']);
+    const empty = backendModelAccess({
+      backend: 'vertex',
+      source: 'workstation',
+      env: { CLOUD_ML_REGION: '' },
+      bridgePort: 1,
+    });
+    expect(empty.cliHosts).toEqual(['aiplatform.googleapis.com', 'oauth2.googleapis.com']);
+    const bad = backendModelAccess({
+      backend: 'vertex',
+      source: 'workstation',
+      env: { CLOUD_ML_REGION: 'us/x' },
+      bridgePort: 1,
+    });
+    expect(bad.cliHosts).toEqual(['oauth2.googleapis.com']);
   });
 
   it("the mount plan: the scope, the box's config dir writable, its session settings read-only, the claude install read-only", () => {
@@ -238,7 +293,14 @@ describe("the box's own Claude config dir", () => {
 });
 
 async function world(
-  o: { platform?: NodeJS.Platform; probeOk?: boolean; gateway?: boolean; seatbeltOk?: boolean } = {},
+  o: {
+    platform?: NodeJS.Platform;
+    probeOk?: boolean;
+    gateway?: boolean;
+    seatbeltOk?: boolean;
+    /** Seal a Vertex credential in this region. */
+    vertexRegion?: string;
+  } = {},
 ) {
   const t = realpathSync(homeTemp('csb-'));
   const bin = join(t, 'bin', 'claude');
@@ -265,6 +327,23 @@ async function world(
       keyId: keys.publicKey.keyId,
       ciphertext: await sealLarge(keys.publicKey.publicKey, JSON.stringify(fields)),
       models: ['qwen3-coder'],
+    });
+  }
+  if (o.vertexRegion) {
+    const serviceAccountJson = JSON.stringify({
+      type: 'service_account',
+      project_id: 'my-proj-1',
+      private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvQexample\n-----END PRIVATE KEY-----\n',
+      client_email: 'sa@my-proj-1.iam.gserviceaccount.com',
+    });
+    store.set({
+      provider: 'vertex',
+      keyId: keys.publicKey.keyId,
+      ciphertext: await sealLarge(
+        keys.publicKey.publicKey,
+        JSON.stringify({ projectId: 'my-proj-1', region: o.vertexRegion, serviceAccountJson }),
+      ),
+      models: [],
     });
   }
   const launches: HarnessLaunch[] = [];
@@ -396,6 +475,28 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
     if (realBwrap)
       expectScopedWrites(l.sandbox, { allowedFile: 'README.md', blockedFile: 'package.json', outside: w.t });
   });
+
+  it.each([
+    ['eu', 'aiplatform.eu.rep.googleapis.com', 'eu-aiplatform.googleapis.com'],
+    ['us', 'aiplatform.us.rep.googleapis.com', 'us-aiplatform.googleapis.com'],
+  ])(
+    'Vertex in %s: an architect box may reach %s, the key file hidden from its commands',
+    async (region, host, old) => {
+      const w = await world({ vertexRegion: region });
+      await w.start('architect', 'vertex:claude-sonnet-4-6');
+      const l = w.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.writeScope).toBeDefined();
+      expect(l.cliHosts).toContain(host);
+      expect(l.cliHosts).not.toContain(old);
+      expect(l.routes).toEqual([]);
+      expect(l.cmd.env.CLOUD_ML_REGION).toBe(region);
+      const keyFile = l.cmd.env.GOOGLE_APPLICATION_CREDENTIALS as string;
+      expect(keyFile).toBeTruthy();
+      expect(l.hiddenFromShell).toEqual([keyFile]);
+      expect(l.unsetForShell).toContain('GOOGLE_APPLICATION_CREDENTIALS');
+      expect(JSON.stringify(l.cmd.env)).not.toContain('PRIVATE KEY');
+    },
+  );
 
   it('gateway with a local model: a writer runs in the box through the /gateway route', async () => {
     const w = await world({ gateway: true });
