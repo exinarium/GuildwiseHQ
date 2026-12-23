@@ -281,6 +281,12 @@ import {
 } from './devops/dependency-install.ts';
 import { redactCommand } from './devops/guard.ts';
 import {
+  describeCacheRemovals,
+  type JobCacheResult,
+  newSkips,
+  sweepJobCaches,
+} from './devops/job-home-caches.ts';
+import {
   DEVOPS_SWEEP_INTERVAL_MS,
   type DevopsSweepResult,
   describeRemovals,
@@ -888,7 +894,7 @@ export class Runner {
   private readonly sweepQueries = new Map<string, (live: string[]) => void>();
   private startupSweepDone = false;
   private sweeping: Promise<WorktreeSweepResult> | null = null;
-  private devopsSweeping: Promise<DevopsSweepResult> | null = null;
+  private devopsSweeping: Promise<DevopsSweepResult & { caches?: JobCacheResult }> | null = null;
   private timers: NodeJS.Timeout[] = [];
   /** Settings "Is everything working?": the doctor's records, a minute after welcome and every six hours. */
   private readonly preflight: PreflightReporter;
@@ -3702,9 +3708,9 @@ export class Runner {
    * removals. Skips every agent with a shift in progress, about to resume, or a DevOps request held for a yes or
    * handed over to outside work. One sweep at a time; never throws.
    */
-  sweepDevops(): Promise<DevopsSweepResult> {
+  sweepDevops(): Promise<DevopsSweepResult & { caches?: JobCacheResult }> {
     if (this.devopsSweeping) return this.devopsSweeping;
-    const run = (async (): Promise<DevopsSweepResult> => {
+    const run = (async (): Promise<DevopsSweepResult & { caches?: JobCacheResult }> => {
       try {
         await this.expireKept();
         const persisted = new Set(this.supervisor.persistedAgentIds());
@@ -3714,7 +3720,7 @@ export class Runner {
         });
         if (r.removed.length) this.log.info(describeRemovals('devops sweep', r.removed, r.bytes));
         for (const w of r.warnings) this.log.warn(`devops sweep: could not remove ${w}`);
-        return r;
+        return { ...r, caches: await this.sweepJobHomeCaches() };
       } catch (err) {
         this.log.warn(`devops sweep failed: ${String(err)}`);
         return { removed: [], bytes: 0, warnings: [String(err)] };
@@ -3805,6 +3811,38 @@ export class Runner {
       kept: r.kept.map((k) => ({ name: k.name, until: k.until, reason: k.reason })),
       failed: r.failed.map((x) => ({ name: x.name, error: x.error ?? '' })),
     };
+  }
+
+  /**
+   * GWP-542: removes the package caches left in DevOps job dirs. A job is kept while its request runs, is held or waits
+   * to resume, or while its agent is busy at all; when a persisted shift cannot be read every job is kept this time.
+   * Never throws.
+   */
+  private async sweepJobHomeCaches(): Promise<JobCacheResult | undefined> {
+    try {
+      const persisted = this.supervisor.persistedState();
+      if (!persisted.complete) {
+        this.log.warn(
+          'job-home caches: a persisted shift could not be read; the sweep keeps every job dir this time',
+        );
+        return undefined;
+      }
+      // asked again right before each removal: a shift that started meanwhile counts
+      const r = await sweepJobCaches(this.paths, {
+        inUse: (agentId, requestId) =>
+          this.supervisor.activeRequestIds().has(requestId) ||
+          persisted.requestIds.has(requestId) ||
+          this.devopsAgentInUse(agentId, persisted.agentIds),
+      });
+      for (const line of describeCacheRemovals('job-home caches (sweep)', r.removed)) this.log.info(line);
+      for (const s of newSkips(r.skipped)) this.log.warn(`job-home caches (sweep): skipped ${s}`);
+      for (const w of r.warnings)
+        this.log.warn(`job-home caches (sweep): could not remove ${w}; the next sweep tries again`);
+      return r;
+    } catch (err) {
+      this.log.warn(`job-home caches (sweep) failed: ${String(err)}`);
+      return undefined;
+    }
   }
 
   /** GWP-158: an agent whose DevOps folders the sweep leaves alone. */

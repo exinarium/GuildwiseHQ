@@ -221,6 +221,13 @@ import {
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
 import {
+  type DetachedCache,
+  describeCacheRemovals,
+  detachRequestCaches,
+  newSkips,
+  removeDetached,
+} from '../devops/job-home-caches.ts';
+import {
   ciRerunTarget,
   ciRerunTargetText,
   MAINTENANCE_CI_OFF,
@@ -1562,6 +1569,9 @@ export class ShiftSupervisor {
       }
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
+      // GWP-542: the session is gone; the package caches in the request's job dirs are moved aside now (while no other
+      // shift of the request runs or waits to resume) and removed after the shift settled, off the critical path
+      const caches = msg.devops ? this.detachJobCaches(msg) : [];
       if (outside) {
         try {
           this.deps.maintenance?.endOutsideRun?.(msg.shiftId);
@@ -1584,6 +1594,7 @@ export class ShiftSupervisor {
       this.forget(msg.shiftId);
       if (this.settling.get(msg.shiftId) === settled) this.settling.delete(msg.shiftId);
       settle();
+      if (caches.length) this.removeJobCaches(msg, caches);
       if (shift.outsideHandover && shift.devopsOutside)
         try {
           this.deps.onDevopsOutside?.(msg, shift.devopsOutside);
@@ -1738,6 +1749,91 @@ export class ShiftSupervisor {
     } catch (err) {
       this.log.warn(`devops clean-up: shift ${id8} request ${req}: could not remove ${path}: ${String(err)}`);
     }
+  }
+
+  private readonly cacheCleanups = new Set<Promise<void>>();
+
+  /** GWP-542: resolves when every job-home cache removal started at a shift end has finished. Never throws. */
+  async cacheCleanupsIdle(): Promise<void> {
+    while (this.cacheCleanups.size) await Promise.all([...this.cacheCleanups]);
+  }
+
+  /**
+   * GWP-542: moves the package caches of the shift's request (both box levels) aside, unless another shift of the same
+   * request runs, is held or waits to resume (or a persisted shift cannot be read: then the caches stay for the sweep).
+   * Sync, so nothing can start the request in between. Never throws.
+   */
+  private detachJobCaches(msg: ShiftStartMsg): DetachedCache[] {
+    const requestId = msg.devops?.requestId;
+    if (!requestId) return [];
+    const id8 = msg.shiftId.slice(0, 8);
+    try {
+      const persisted = this.persistedState(msg.shiftId);
+      if (
+        !persisted.complete ||
+        persisted.requestIds.has(requestId) ||
+        this.activeRequestIds().has(requestId)
+      )
+        return [];
+      const agentId = msg.agent.agentId;
+      const r = detachRequestCaches(this.deps.paths.agentDir(agentId), agentId, requestId, id8);
+      for (const s of newSkips(r.skipped))
+        this.log.warn(`job-home caches: agent ${agentId} request ${requestId}: skipped ${s}`);
+      for (const w of r.warnings)
+        this.log.warn(
+          `job-home caches: agent ${agentId} request ${requestId}: could not remove ${w}; the next sweep tries again`,
+        );
+      return r.detached;
+    } catch (err) {
+      this.log.warn(`job-home caches: shift ${id8} request ${requestId}: ${String(err)}`);
+      return [];
+    }
+  }
+
+  /** GWP-542: removes the detached caches in the background and logs what was freed; a failure is a warning. */
+  private removeJobCaches(msg: ShiftStartMsg, list: DetachedCache[]): void {
+    const p = removeDetached(list)
+      .then((r) => {
+        for (const line of describeCacheRemovals('job-home caches', r.removed)) this.log.info(line);
+        for (const w of r.warnings)
+          this.log.warn(
+            `job-home caches: agent ${msg.agent.agentId} request ${msg.devops?.requestId ?? '?'}: could not remove ${w}; the next sweep tries again`,
+          );
+      })
+      .catch((err) => this.log.warn(`job-home caches: shift ${msg.shiftId.slice(0, 8)}: ${String(err)}`))
+      .finally(() => this.cacheCleanups.delete(p));
+    this.cacheCleanups.add(p);
+  }
+
+  /**
+   * The persisted (to be resumed) shifts: their agents and DevOps requests. `complete` is false when a file could not be
+   * read (then nobody can tell what it holds). `exceptShiftId` leaves one shift's own file out.
+   */
+  persistedState(exceptShiftId?: string): {
+    agentIds: Set<string>;
+    requestIds: Set<string>;
+    complete: boolean;
+  } {
+    const out = { agentIds: new Set<string>(), requestIds: new Set<string>(), complete: true };
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.deps.paths.activeShifts).filter((f) => f.endsWith('.json'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') out.complete = false;
+      return out;
+    }
+    for (const f of files) {
+      if (exceptShiftId && f === `${exceptShiftId}.json`) continue;
+      try {
+        const rec = JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift;
+        out.agentIds.add(rec.msg.agent.agentId);
+        if (rec.msg.devops?.requestId) out.requestIds.add(rec.msg.devops.requestId);
+      } catch {
+        /* unreadable: resumePersisted discards it */
+        out.complete = false;
+      }
+    }
+    return out;
   }
 
   /** Agent ids of the persisted (to be resumed) shifts: their TMPDIR must survive the startup sweep. */
