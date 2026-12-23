@@ -147,6 +147,10 @@ The acceptance criteria want the same refusal text for invalid parameters and an
   IPC socket are reachable in the harness box, and MCP children run outside Codex's own sandbox on macOS. Codex's handling
   of MCP tool approval under `approval_policy=never` must be checked on the real binary without loosening any approval.
   I am filing a backlog suggestion; the config will warn when it lists a runtime whose adapter lacks the capability.
+  **Update (GWP-571):** Codex now has the wiring: `-c mcp_servers.aom_browser=...` in both command builders, with the one tool
+  approved by name (`tools.browser.approval_mode = "approve"`), `approval_policy`, sandbox, profile, network and write grants
+  unchanged, and the same refusals (shared runner-side code). The adapter reports the capability only for the sandbox modes
+  where the real `codex` ran a call (test/codex-browser-mcp-real.test.ts); the other modes keep `aom browser` only.
 - **opencode, Gemini**: no (no MCP path today; Gemini denies `mcp_*` on purpose).
 
 ## Recommendation and design

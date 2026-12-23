@@ -598,8 +598,9 @@ guildwise-runner doctor             # checks node, git, claude, docker, yt-dlp, 
 - **capabilities** (optional array): limit advertised roles (e.g., `["builder"]`)
 
 **browserMcp** (default `{ "runtimes": [], "models": [] }`, off): the runtimes, and optionally the models (an exact id, or a
-prefix ending in `*`; empty: every model), whose browser shifts also get the runner's browser as a typed tool. Only Claude
-Code can serve it for now; another runtime listed here is ignored with a warning at runner start. Read at every shift start.
+prefix ending in `*`; empty: every model), whose browser shifts also get the runner's browser as a typed tool. Claude
+Code serves it, and Codex in the sandbox modes that passed the real-binary check (see "Typed tool"); another runtime listed here
+is ignored with a warning at runner start. Read at every shift start.
 See "Runner browser tool (`aom browser`)", "Typed tool".
 
 #### External integrations
@@ -3584,10 +3585,22 @@ action or field appears in the tool without a second list.
   session's 0600 env file (`AOM_SHIFT_ENV_FILE`), never the token itself. It reads no file, logs no argument and takes no
   path or command from its input.
 - **When it is offered.** Only when all hold: the shift is a browser shift and `aom browser` is available in it (so on
-  macOS exactly when `aom browser` is); the runtime's adapter can serve it (only Claude Code for now); and the runner config
+  macOS exactly when `aom browser` is); the runtime's adapter can serve it (Claude Code; Codex in the modes listed below); and the runner config
   `browserMcp` lists the runtime (and the model, when `models` is not empty). Switch it on with
   `"browserMcp": { "runtimes": ["claude-code"], "models": [] }` in `config.json`; it applies from the next shift. The
   shift's instructions then name the tool in the "Browser" section. Off (the default), nothing changes for any shift.
+- **On Codex.** The same `aom browser-mcp` program is written into the Codex config of the run as `-c mcp_servers.aom_browser=...`
+  (`codexBrowserMcpServer`): the session's variables are forwarded by name (`env_vars`), never by value, the one tool is
+  listed (`enabled_tools`) and approved by name (`tools.browser.approval_mode = "approve"`, the Codex form of Claude Code's
+  allow rule). `approval_policy = "never"`, the sandbox mode, the permission profile, the network and the write grants stay
+  exactly as they are for that mode, and no bypass flag is used. The schema, description and every refusal come from the same
+  runner-side code as on Claude Code, so a role without the browser, a refused URL or target and a refused action give the same
+  answers (test/codex-browser-mcp.test.ts runs the same cases through both wirings). It is offered only to browser shifts of
+  roles that get it on Claude Code, never to the CEO, chats or DevOps. `aom browser` stays available on Codex. A Codex sandbox
+  mode gets the tool only when the real `codex` ran a call in that mode with no loosened setting
+  (`test/codex-browser-mcp-real.test.ts`, `AOM_CODEX_REAL_BIN`, `AOM_CODEX_GATE_MODE=harness|native`); until a mode has passed
+  (`CODEX_BROWSER_MCP_MODES`), Codex there keeps `aom browser` only. The check has not yet run on a real binary: no mode is
+  listed.
 - **What it adds.** One entry `aom_browser` in the session's `mcp.json` and one allow rule `mcp__aom_browser__browser`.
   It is not a plugin server: it needs no project grant or role `mcp:` permission, changes no grant, and is not in the MCP
   report. The sandbox's file and network rules and the deny rules are unchanged.
