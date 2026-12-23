@@ -154,6 +154,7 @@ import {
   ensureProjectVaultsForWorkstation,
   markVaultStatus,
   queueVaultConfigure,
+  vaultReportRefusal,
 } from '../commands/vaults.ts';
 import { syncWorkstationHolds } from '../commands/workstation-holds.ts';
 import {
@@ -630,14 +631,16 @@ export class RunnerHandlers {
         );
         return;
       }
-      case 'vault.status':
-        await markVaultStatus(this.ctx, conn.workstationId, msg);
+      case 'vault.status': {
+        // GWP-573: nothing is queued for a vault this computer's user may not report on.
+        const written = await markVaultStatus(this.ctx, { id: conn.workstationId, userId: conn.userId }, msg);
         // A project vault that pulled may carry a changed recipe: have it read again (only projects that have one).
-        if (msg.lastPullAt && !msg.error)
+        if (written && msg.lastPullAt && !msg.error)
           await onProjectVaultSynced(this.ctx, msg.vaultId).catch((err) =>
             this.ctx.log.warn({ err }, 'could not queue the recipe inspection'),
           );
         return;
+      }
       case 'deploy.progress':
         await applyDeployProgress(this.ctx, conn.workstationId, msg);
         return;
@@ -1600,13 +1603,24 @@ export class RunnerHandlers {
     ctx.services.dispatcher.trigger();
   }
 
-  /** Vault clones the runner reports in `hello` (their local paths) for the vaults it may sync. */
+  /**
+   * Vault clones the runner reports in `hello` (their local paths) for the vaults it may sync. A vault the user may not
+   * report on is skipped (GWP-573), the same rule as `vault.status`.
+   */
   private async recordVaults(
     conn: RunnerConn,
     vaults: Array<{ vaultId: string; localPath: string; clean: boolean }>,
   ): Promise<void> {
     for (const v of vaults) {
       if (!UUID_RE.test(v.vaultId)) continue;
+      const refused = await vaultReportRefusal(this.ctx.pool, conn.workstationId, v.vaultId);
+      if (refused) {
+        this.ctx.log.warn(
+          { workstationId: conn.workstationId, userId: conn.userId, vaultId: v.vaultId, check: refused },
+          `hello vault refused: ${refused}`,
+        );
+        continue;
+      }
       await exec(
         this.ctx.pool,
         `INSERT INTO workstation_vaults (workstation_id, vault_id, local_path)

@@ -49,6 +49,28 @@ const PREPARE_STALE_MS = 45 * 60_000;
 export const activeMemberJoin = (projectCol: string, userCol: string): string =>
   `JOIN project_members pm ON pm.project_id = ${projectCol} AND pm.user_id = ${userCol} AND pm.status = 'active'`;
 
+/**
+ * SQL boolean: the user of workstation `workstationCol` is an active member of project `projectCol` (activeMemberJoin).
+ * The one check of every runner report that names a project, one of its repositories or one of its vaults (GWP-536,
+ * GWP-573). Only ever called with literal column references or placeholders.
+ */
+export const workstationMemberSql = (projectCol: string, workstationCol: string): string =>
+  `EXISTS (SELECT 1 FROM workstations mw ${activeMemberJoin(projectCol, 'mw.user_id')} WHERE mw.id = ${workstationCol})`;
+
+/** Is the workstation's user an active member of the project? False for an unknown workstation or project. */
+export async function workstationIsProjectMember(
+  db: Queryable,
+  workstationId: string,
+  projectId: string,
+): Promise<boolean> {
+  const r = await one<{ member: boolean }>(
+    db,
+    `SELECT ${workstationMemberSql('$2::uuid', '$1::uuid')} AS member`,
+    [workstationId, projectId],
+  );
+  return r?.member === true;
+}
+
 /** Active workstations of the active members of a project: where its repositories belong. */
 export async function projectWorkstations(db: Queryable, projectId: string): Promise<Row[]> {
   return rows(
@@ -792,8 +814,7 @@ export async function repoReportRefusal(
     db,
     `SELECT EXISTS (SELECT 1 FROM workstation_repos wr
                      WHERE wr.workstation_id = $2 AND wr.project_repo_id = pr.id) AS held,
-            EXISTS (SELECT 1 FROM workstations w ${activeMemberJoin('pr.project_id', 'w.user_id')}
-                     WHERE w.id = $2) AS member
+            ${workstationMemberSql('pr.project_id', '$2')} AS member
        FROM project_repos pr WHERE pr.id = $1`,
     [repoId, workstationId],
   );
