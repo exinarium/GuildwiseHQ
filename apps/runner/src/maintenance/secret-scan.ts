@@ -41,7 +41,7 @@ export function maskKnown(text: string, secrets: readonly string[]): string {
   return out;
 }
 
-type Hit ='secret' | 'pattern' | null;
+type Hit = 'secret' | 'pattern' | null;
 
 /** `secret`: a sign-in value or a registered secret is in the text; `pattern`: only a secret shape matched. */
 function secretHit(text: string, values: readonly string[]): Hit {

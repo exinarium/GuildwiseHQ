@@ -119,8 +119,16 @@ export const URL_PROXY_OVER_CASES: Array<[string, string, string]> = [
   ['/install/app?x=1', '/install/[redacted]', '/install/[redacted]?x=1'],
   ['/install/ap/x', '/install/[redacted]', '/install/[redacted]/x'],
   ['/install/a?token=FAKE', '/install/[redacted]', '/install/[redacted]?token=[redacted]'],
-  ['/api/auth/password-reset/request', '/api/auth/password-reset/[redacted]', '/api/auth/password-reset/request'],
-  ['/api/auth/password-reset/confirm', '/api/auth/password-reset/[redacted]', '/api/auth/password-reset/confirm'],
+  [
+    '/api/auth/password-reset/request',
+    '/api/auth/password-reset/[redacted]',
+    '/api/auth/password-reset/request',
+  ],
+  [
+    '/api/auth/password-reset/confirm',
+    '/api/auth/password-reset/[redacted]',
+    '/api/auth/password-reset/confirm',
+  ],
   // an encoded invitation token runs on to the next literal & or #
   [
     '/login?next=/invite%2FFAKE%3Fx%3D1&a=b',
@@ -207,7 +215,10 @@ export const URL_APP_CASES: Array<[string, string]> = [
   [`/api/m/desk/undo/${U}?x=1`, '/api/m/desk/undo/[redacted]?x=1'],
   [`/API/M/DESK/UNDO/${U}`, '/API/M/DESK/UNDO/[redacted]'],
   [`/api/m/desk/undoFAKE${U}`, '/api/m/desk/[redacted]'],
-  [`/login?next=${enc(`/api/m/desk/undo/${U}`)}&a=b`, '/login?next=%2Fapi%2Fm%2Fdesk%2Fundo%2F[redacted]&a=b'],
+  [
+    `/login?next=${enc(`/api/m/desk/undo/${U}`)}&a=b`,
+    '/login?next=%2Fapi%2Fm%2Fdesk%2Fundo%2F[redacted]&a=b',
+  ],
   [`/login?next=%25252Fm%25252Fdesk%25252F${T}&a=b`, '/login?next=%25252Fm%25252Fdesk%25252F[redacted]&a=b'],
   // the rules that already existed
   ['/m/desk/FAKE', '/m/desk/[redacted]'],

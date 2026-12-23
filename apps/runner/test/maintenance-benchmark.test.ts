@@ -824,7 +824,9 @@ describe('review benchmark: the Claude sign-in tokens on disk', () => {
     });
     expect(r.endStatus).toMatchObject({ ok: true, result: { state: 'completed', withheld: 2 } });
     expect(existsSync(join(r.copy, 'samples', 'a', 'events.jsonl'))).toBe(false);
-    expect(readFileSync(join(r.copy, 'samples', 'a', 'events.jsonl.withheld.txt'), 'utf8')).toBe(WITHHELD_TEXT);
+    expect(readFileSync(join(r.copy, 'samples', 'a', 'events.jsonl.withheld.txt'), 'utf8')).toBe(
+      WITHHELD_TEXT,
+    );
     expect(readFileSync(join(r.copy, 'report.md'), 'utf8')).toBe('# report');
     expect((r.liveStatus as { result: { tail: string[] } }).result.tail).toEqual(['plan line', 'leaked ***']);
     r.assertNoLeak();

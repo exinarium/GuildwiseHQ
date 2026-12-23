@@ -484,7 +484,9 @@ describe('account registry: sign-in values for the benchmark output scan', () =>
       { key: 'work', source: 'config_dir' },
       { key: 'tok', source: 'token' },
     ]);
-    writeCreds(join(t.home, '.claude'), { claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' } });
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' },
+    });
     writeCreds(join(t.home, '.claude-gw-work'), {
       claudeAiOauth: { accessToken: 'WORK_ACCESS', refreshToken: 'WORK_REFRESH' },
     });
@@ -501,7 +503,12 @@ describe('account registry: sign-in values for the benchmark output scan', () =>
   });
 
   const bare = (home: string, root: string) =>
-    new ClaudeAccountRegistry({ home, root, accounts: () => [], mainCredential: () => ({ authMode: 'default' }) });
+    new ClaudeAccountRegistry({
+      home,
+      root,
+      accounts: () => [],
+      mainCredential: () => ({ authMode: 'default' }),
+    });
 
   it('a missing or malformed credentials file adds nothing and never throws', () => {
     const t = setup([]);
@@ -525,7 +532,9 @@ describe('account registry: sign-in values for the benchmark output scan', () =>
     if (process.getuid?.() === 0) return;
     const t = setup([]);
     const reg = bare(t.home, t.root);
-    writeCreds(join(t.home, '.claude'), { claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' } });
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS', refreshToken: 'REFRESH' },
+    });
     const file = join(t.home, '.claude', '.credentials.json');
     chmodSync(file, 0o000);
     try {
@@ -538,9 +547,13 @@ describe('account registry: sign-in values for the benchmark output scan', () =>
   it('reads the file again at each call (a refreshed token is covered)', () => {
     const t = setup([]);
     const reg = bare(t.home, t.root);
-    writeCreds(join(t.home, '.claude'), { claudeAiOauth: { accessToken: 'ACCESS-1', refreshToken: 'REFRESH-1' } });
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS-1', refreshToken: 'REFRESH-1' },
+    });
     expect(reg.signInValues()).toEqual(['ACCESS-1', 'REFRESH-1']);
-    writeCreds(join(t.home, '.claude'), { claudeAiOauth: { accessToken: 'ACCESS-2', refreshToken: 'REFRESH-2' } });
+    writeCreds(join(t.home, '.claude'), {
+      claudeAiOauth: { accessToken: 'ACCESS-2', refreshToken: 'REFRESH-2' },
+    });
     expect(reg.signInValues()).toEqual(['ACCESS-2', 'REFRESH-2']);
   });
 });
