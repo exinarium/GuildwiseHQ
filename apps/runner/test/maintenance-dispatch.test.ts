@@ -51,7 +51,12 @@ function setup(on: boolean, service?: Maintenance) {
             return state.on && orgId === ORG;
           },
           handle: async (
-            s: { orgId: string; requestId: string; requestDir?: string | null; workingBranch?: string | null },
+            s: {
+              orgId: string;
+              requestId: string;
+              requestDir?: string | null;
+              workingBranch?: string | null;
+            },
             method: string,
           ) => {
             handled.push({ method, orgId: s.orgId, requestId: s.requestId });
