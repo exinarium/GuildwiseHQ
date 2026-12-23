@@ -519,16 +519,26 @@ function localSecretsLines(env: SetupEnv, stepNo: number): string[] {
 const localBuild = (env: SetupEnv): string =>
   hasBuildMounts(env) ? 'DOCKER_BUILDKIT=1 dc -f "$OVERRIDE" -f "$SECRETS"' : 'dc -f "$OVERRIDE"';
 
-/** compose_up_local with build settings: build every service first, switch only when all of them are built. */
-function composeUpCustom(i: number, env: SetupEnv): string[] {
+/**
+ * compose_up_local with build settings: build every service first, switch only when all of them are built (and the ticked
+ * one-time jobs of this version have succeeded).
+ */
+function composeUpCustom(i: number, env: SetupEnv, jobs: JobLines): string[] {
   const units = buildUnits(env);
   const cmds = buildCommandLines(env);
   const stepNo = i + 1;
   return [
-    ...stepNumberComment(i, `rebuild ${svcNames(units)} from the approved version, then restart only those`),
+    ...stepNumberComment(
+      i,
+      jobs === 'list'
+        ? `rebuild ${svcNames(units)} from the approved version, run the ticked one-time jobs of this version, then restart only those`
+        : `rebuild ${svcNames(units)} from the approved version, then restart only those`,
+    ),
     'if [ "$DRY_RUN" = 1 ]; then',
     ...cmds.map((c) => `  would ${shq(c.text)}`),
+    ...(jobs === 'list' ? ['  if [ "${#JOBS[@]}" -gt 0 ]; then', ...jobWouldLines(), '  fi'] : []),
     `  would ${shq(`restart only ${svcNames(units)} (nothing else is stopped)`)}`,
+    ...notRunLines(env, jobs),
     '  dc config -q || die "the compose file does not validate"',
     'else',
     ...units.flatMap((u) => secretChecks(u, stepNo)).map((l) => `  ${l}`),
@@ -539,6 +549,9 @@ function composeUpCustom(i: number, env: SetupEnv): string[] {
       (u) =>
         `  ${localBuild(env)} build "$${u.svc}" </dev/null || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${u.build?.target ? `target ${u.build.target}` : 'no target'}); nothing was switched, the previous version still runs`)}`,
     ),
+    ...(jobs === 'list'
+      ? ['  pick_jobs', '  if [ "${#RUN_JOBS[@]}" -gt 0 ]; then', ...jobRunLines('    '), '  fi']
+      : []),
     '  SWITCHED=1',
     `  dc -f "$OVERRIDE" up -d --no-build --no-deps ${svcList(units)}`,
     'fi',
@@ -547,8 +560,22 @@ function composeUpCustom(i: number, env: SetupEnv): string[] {
 
 // ------------------------------------------------------------------------------------------------ this computer
 
+/**
+ * How the this-computer script treats one-time services: not at all (`strict`, every companion must run), started until
+ * they succeeded once (`onceEver`, the release before jobs), or as jobs that run once for each new version (`jobs`).
+ */
+type CompanionMode = 'strict' | 'onceEver' | 'jobs';
+
+/**
+ * The one-time job lines of the compose_up_local step: none (an earlier script), only the dry run's "not run" lines (no
+ * saved list, so nothing is ticked), or the ticked jobs of the saved list.
+ */
+type JobLines = 'off' | 'unticked' | 'list';
+
 function localScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}): string {
   const upStep = opts.noCompanions ? undefined : upStepOf(env);
+  const mode: CompanionMode = opts.strictCompanions ? 'strict' : opts.onceEverJobs ? 'onceEver' : 'jobs';
+  const jobs: JobLines = !upStep || mode !== 'jobs' ? 'off' : upStep.companions ? 'list' : 'unticked';
   const a = env.app;
   const custom = hasBuildSettings(env);
   const extra = custom ? buildUnits(env).slice(1) : [];
@@ -638,10 +665,11 @@ function localScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = 
     '',
     ...localGuard(env),
     '',
-    ...(upStep ? [...companionFunctions(env, upStep, opts.strictCompanions), ''] : []),
+    ...(upStep ? [...companionFunctions(env, upStep, mode), ''] : []),
     extra.length
-      ? `if [ "$PREVIOUS" = "$TAG" ]${extra.map((u) => ` && [ "$${u.prev}" = "$${u.tag}" ]`).join('')} && healthy${upStep ? ' && no_companion_missing' : ''}; then`
-      : `if [ "$PREVIOUS" = "$TAG" ] && healthy${upStep ? ' && no_companion_missing' : ''}; then`,
+      ? `if [ "$PREVIOUS" = "$TAG" ]${extra.map((u) => ` && [ "$${u.prev}" = "$${u.tag}" ]`).join('')} && healthy${upStep ? ' && no_companion_missing' : ''}${jobs === 'list' ? ' && no_job_pending' : ''}; then`
+      : `if [ "$PREVIOUS" = "$TAG" ] && healthy${upStep ? ' && no_companion_missing' : ''}${jobs === 'list' ? ' && no_job_pending' : ''}; then`,
+    ...(jobs === 'list' ? ['  say_jobs_skipped'] : []),
     '  say "already deployed: $TAG is running and healthy"',
     '  done_line',
     '  exit 0',
@@ -650,9 +678,9 @@ function localScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = 
     'BACKUP_FILE=""',
   );
   env.steps.forEach((s, i) => {
-    out.push(...localStep(s, i, env));
+    out.push(...localStep(s, i, env, jobs));
   });
-  out.push(...localTail(env, !upStep, opts.strictCompanions));
+  out.push(...localTail(env, !upStep, mode !== 'onceEver'));
   return lines(out);
 }
 
@@ -742,10 +770,10 @@ function localGuardMany(env: SetupEnv): string[] {
   ];
 }
 
-function localStep(s: DeployStep, i: number, env: SetupEnv): string[] {
+function localStep(s: DeployStep, i: number, env: SetupEnv, jobs: JobLines = 'off'): string[] {
   const a = env.app;
   const custom = hasBuildSettings(env);
-  if (custom && s.kind === 'compose_up_local') return composeUpCustom(i, env);
+  if (custom && s.kind === 'compose_up_local') return composeUpCustom(i, env, jobs);
   if (
     custom &&
     s.kind === 'compose_run' &&
@@ -783,19 +811,55 @@ function localStep(s: DeployStep, i: number, env: SetupEnv): string[] {
         '  fi',
         'fi',
       ];
-    case 'compose_up_local':
+    case 'compose_up_local': {
+      const plainWould =
+        'would "build $TAG from the approved version and restart only $SERVICE (nothing else is stopped)"';
+      const override = `printf 'services:\\n  %s:\\n    build: "%s"\\n    image: "%s"\\n' "$SERVICE" "$CHECKOUT" "$TAG" > "$OVERRIDE"`;
+      if (jobs !== 'list')
+        return [
+          ...stepNumberComment(i, `rebuild and restart only ${a.service}`),
+          'if [ "$DRY_RUN" = 1 ]; then',
+          `  ${plainWould}`,
+          ...notRunLines(env, jobs),
+          '  dc config -q || die "the compose file does not validate"',
+          'else',
+          '  OVERRIDE="$WORK/override.yml"',
+          `  ${override}`,
+          '  SWITCHED=1',
+          '  dc -f "$OVERRIDE" up -d --build --no-deps "$SERVICE"',
+          'fi',
+        ];
       return [
-        ...stepNumberComment(i, `rebuild and restart only ${a.service}`),
+        ...stepNumberComment(
+          i,
+          `rebuild ${a.service}, run the ticked one-time jobs of this version, then restart only ${a.service}`,
+        ),
         'if [ "$DRY_RUN" = 1 ]; then',
-        '  would "build $TAG from the approved version and restart only $SERVICE (nothing else is stopped)"',
+        '  if [ "${#JOBS[@]}" -gt 0 ]; then',
+        '    would "build $TAG from the approved version (nothing is switched yet)"',
+        ...jobWouldLines(),
+        '    would "restart only $SERVICE (nothing else is stopped)"',
+        '  else',
+        `    ${plainWould}`,
+        '  fi',
+        ...notRunLines(env, jobs),
         '  dc config -q || die "the compose file does not validate"',
         'else',
         '  OVERRIDE="$WORK/override.yml"',
-        `  printf 'services:\\n  %s:\\n    build: "%s"\\n    image: "%s"\\n' "$SERVICE" "$CHECKOUT" "$TAG" > "$OVERRIDE"`,
-        '  SWITCHED=1',
-        '  dc -f "$OVERRIDE" up -d --build --no-deps "$SERVICE"',
+        `  ${override}`,
+        '  pick_jobs',
+        '  if [ "${#RUN_JOBS[@]}" -gt 0 ]; then',
+        `    dc -f "$OVERRIDE" build "$SERVICE" </dev/null || die ${shq(`step ${i + 1}: the build failed; nothing was switched, the previous version still runs`)}`,
+        ...jobRunLines('    '),
+        '    SWITCHED=1',
+        '    dc -f "$OVERRIDE" up -d --no-build --no-deps "$SERVICE"',
+        '  else',
+        '    SWITCHED=1',
+        '    dc -f "$OVERRIDE" up -d --build --no-deps "$SERVICE"',
+        '  fi',
         'fi',
       ];
+    }
     case 'compose_run':
       return [
         ...stepNumberComment(i, s.label),
@@ -888,18 +952,14 @@ function key(s) { sub(/:.*$/, "", s); sub(/^- */, "", s); gsub(/["']/, "", s); r
  * The companions of a "this computer" environment: the other services of the compose file that must run (a proxy next to
  * the app). Only the ones that are not running are started (`up -d --no-build --no-deps`), never rebuilt or recreated.
  * Without a list: every service outside a profile (`config --services` leaves those out) that is not a one-time service.
- * A one-time service (a migration or init job) is in place once it has exited with code 0. Names are in `missing_cs`.
- * `strict` writes the functions as the release before one-time services did (every companion must run).
+ * A one-time service (a migration or init job) is never a companion: the ticked ones (in the saved list) are jobs that run
+ * once for each new version inside the compose_up_local step (see `jobFunctions`). Names are in `missing_cs`.
+ * `strict` writes the functions as the release before one-time services did (every companion must run); `onceEver` as
+ * the release before jobs did (a listed one-time service is in place once it has exited with code 0).
  */
-function companionFunctions(env: SetupEnv, step: { companions?: string[] }, strict = false): string[] {
-  const rebuilt = [
-    '"$SERVICE"',
-    ...(env.app.alsoRebuild
-      ? buildUnits(env)
-          .slice(1)
-          .map((u) => `"$${u.svc}"`)
-      : []),
-  ];
+function companionFunctions(env: SetupEnv, step: { companions?: string[] }, mode: CompanionMode): string[] {
+  const strict = mode === 'strict';
+  const rebuilt = rebuiltRefs(env);
   const svcRunning = [
     'svc_running() {',
     '  local id',
@@ -923,29 +983,35 @@ function companionFunctions(env: SetupEnv, step: { companions?: string[] }, stri
         '  [ -n "$id" ] || return 0',
         sh`  docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$id" 2>/dev/null || true`,
         '}',
-        '# a companion is in place: a one-time service has finished with exit code 0, any other service runs',
-        'companion_ok() {',
-        '  if is_one_shot "$1"; then [ "$(svc_state "$1")" = "exited 0" ]; else svc_running "$1"; fi',
-        '}',
-        '# wait until a one-time service has finished; it must end with exit code 0',
-        'wait_one_shot() {',
-        '  local st waited=0',
-        '  while :; do',
-        '    st="$(svc_state "$1")"',
-        '    case "$st" in',
-        `      '') die "the one-time service $1 has no container after it was started" ;;`,
-        '      exited\\ *|dead\\ *) break ;;',
-        '    esac',
-        sh`    [ "$waited" -lt "$ONESHOT_TIMEOUT" ] || die "the one-time service $1 did not finish within @{ONESHOT_TIMEOUT}s"`,
-        '    sleep 2',
-        '    waited=$((waited + 2))',
-        '  done',
-        sh`  [ "@{st##* }" = 0 ] || die "the one-time service $1 failed with exit code @{st##* } (see: docker compose logs $1)"`,
-        '}',
       ];
+  const onceEver =
+    mode !== 'onceEver'
+      ? []
+      : [
+          '# a companion is in place: a one-time service has finished with exit code 0, any other service runs',
+          'companion_ok() {',
+          '  if is_one_shot "$1"; then [ "$(svc_state "$1")" = "exited 0" ]; else svc_running "$1"; fi',
+          '}',
+          '# wait until a one-time service has finished; it must end with exit code 0',
+          'wait_one_shot() {',
+          '  local st waited=0',
+          '  while :; do',
+          '    st="$(svc_state "$1")"',
+          '    case "$st" in',
+          `      '') die "the one-time service $1 has no container after it was started" ;;`,
+          '      exited\\ *|dead\\ *) break ;;',
+          '    esac',
+          sh`    [ "$waited" -lt "$ONESHOT_TIMEOUT" ] || die "the one-time service $1 did not finish within @{ONESHOT_TIMEOUT}s"`,
+          '    sleep 2',
+          '    waited=$((waited + 2))',
+          '  done',
+          sh`  [ "@{st##* }" = 0 ] || die "the one-time service $1 failed with exit code @{st##* } (see: docker compose logs $1)"`,
+          '}',
+        ];
   return [
     ...svcRunning,
     ...oneShot,
+    ...onceEver,
     'find_missing_companions() {',
     '  local s',
     '  missing_cs=()',
@@ -955,18 +1021,215 @@ function companionFunctions(env: SetupEnv, step: { companions?: string[] }, stri
     ...rebuilt.map((r) => `    [ "$s" != ${r} ] || continue`),
     ...(strict
       ? ['    svc_running "$s" || missing_cs+=("$s")']
-      : [
-          ...(step.companions ? [] : ['    ! is_one_shot "$s" || continue']),
-          '    companion_ok "$s" || missing_cs+=("$s")',
-        ]),
+      : mode === 'onceEver'
+        ? [
+            ...(step.companions ? [] : ['    ! is_one_shot "$s" || continue']),
+            '    companion_ok "$s" || missing_cs+=("$s")',
+          ]
+        : ['    ! is_one_shot "$s" || continue', '    svc_running "$s" || missing_cs+=("$s")']),
     '  done',
     '}',
     'no_companion_missing() {',
     '  find_missing_companions',
     '  [ "${#missing_cs[@]}" -eq 0 ]',
     '}',
+    ...(mode === 'jobs' && step.companions ? jobFunctions(env, step.companions) : []),
   ];
 }
+
+/** The app and every other rebuilt part, as shell words ("$SERVICE", "$SERVICE_2", ...): never a companion or a job. */
+function rebuiltRefs(env: SetupEnv): string[] {
+  return [
+    '"$SERVICE"',
+    ...(env.app.alsoRebuild
+      ? buildUnits(env)
+          .slice(1)
+          .map((u) => `"$${u.svc}"`)
+      : []),
+  ];
+}
+
+/**
+ * The service-level `image:` and the first-level `build:` keys (context, dockerfile, target) of every service in
+ * `docker compose config` output (normalised YAML), one `<service> <key> <value>` line each (a short `build: <dir>` is
+ * the context). Quotes are removed. Same skeleton as `ONE_SHOT_AWK`: indents are measured, block scalars are skipped.
+ */
+export const SVC_BUILD_AWK = String.raw`function ind(s) { match(s, /^ */); return RLENGTH }
+function key(s) { sub(/:.*$/, "", s); sub(/^- */, "", s); gsub(/["']/, "", s); return s }
+function val(s) { sub(/^[^:]*:[ ]*/, "", s); sub(/[ ]+$/, "", s); gsub(/^["']|["']$/, "", s); return s }
+{
+  if ($0 ~ /^[ \t]*(#.*)?$/) next
+  i = ind($0); l = substr($0, i + 1)
+  if (i == 0) { on = (l ~ /^services:[ ]*$/); si = -1; ki = -1; next }
+  if (!on) next
+  if (si < 0) si = i
+  if (i < si) next
+  if (i == si) { svc = key(l); b = 0; ki = -1; next }
+  if (ki < 0) ki = i
+  if (i < ki) next
+  if (i == ki) {
+    b = (l ~ /^build:/); bi = -1
+    if (l ~ /^image:[ ]*[^ |>]/) print svc " image " val(l)
+    else if (l ~ /^build:[ ]*[^ |>]/) print svc " build.context " val(l)
+    next
+  }
+  if (!b) next
+  if (bi < 0) bi = i
+  if (i != bi) next
+  if (l ~ /^(context|dockerfile|target):[ ]*[^ |>]/) print svc " build." key(l) " " val(l)
+}`;
+
+/**
+ * The ticked one-time jobs (the one-time services of the saved list, in its order) and what runs them: once for each new
+ * version, in a new container, before the app of that version starts. The record that a job ran for a version is the
+ * label `guildwise.release=<TAG>` on its container: a job is skipped only when this version already runs and the job's
+ * newest container ended with exit code 0 under that label.
+ */
+function jobFunctions(env: SetupEnv, companions: string[]): string[] {
+  const units = buildUnits(env);
+  const extra = env.app.alsoRebuild ? units.slice(1) : [];
+  const idOf = sh`  id="$({ dc --profile '*' ps -a -q "$1" 2>/dev/null || dc ps -a -q "$1" 2>/dev/null; } | head -n 1)" || id=`;
+  return [
+    '# the ticked one-time jobs, in the order of the saved list (never the app or a rebuilt part)',
+    'JOBS=()',
+    `for s in ${companions.map(shq).join(' ')}; do`,
+    ...rebuiltRefs(env).map((r) => `  [ "$s" != ${r} ] || continue`),
+    '  if is_one_shot "$s"; then JOBS+=("$s"); fi',
+    'done',
+    'is_job() {',
+    '  local j',
+    '  [ "${#JOBS[@]}" -gt 0 ] || return 1',
+    '  for j in "${JOBS[@]}"; do [ "$j" != "$1" ] || return 0; done',
+    '  return 1',
+    '}',
+    '# what docker compose says about the image and the build of each service ("<service> <key> <value>" lines)',
+    `SVC_CFG="$({ { dc --profile '*' config 2>/dev/null || dc config 2>/dev/null; } | awk ${shq(SVC_BUILD_AWK)}; } || true)"`,
+    `svc_cfg() { awk -v s="$1" -v k="$2" '$1 == s && $2 == k { sub(/^[^ ]+ [^ ]+ /, ""); print; exit }' <<< "$SVC_CFG"; }`,
+    '# two services share an image, or the same build (context, Dockerfile and target)',
+    'same_build() {',
+    '  local k ji',
+    '  ji="$(svc_cfg "$1" image)"',
+    '  if [ -n "$ji" ] && [ "$ji" = "$(svc_cfg "$2" image)" ]; then return 0; fi',
+    '  [ -n "$(svc_cfg "$1" build.context)" ] || return 1',
+    '  for k in build.context build.dockerfile build.target; do',
+    '    [ "$(svc_cfg "$1" "$k")" = "$(svc_cfg "$2" "$k")" ] || return 1',
+    '  done',
+    '  return 0',
+    '}',
+    '# the new image a job runs with: the one of the rebuilt part it shares an image or a build with; nothing: its own image',
+    'job_image() {',
+    ...units.map((u) => `  if same_build "$1" "$${u.svc}"; then printf '%s' "$${u.tag}"; return 0; fi`),
+    '  return 0',
+    '}',
+    'job_image_shown() {',
+    '  local img',
+    '  img="$(job_image "$1")"',
+    sh`  if [ -n "$img" ]; then printf '%s' "$img"; else img="$(svc_cfg "$1" image)"; printf 'its own image%s' "@{img:+ $img}"; fi`,
+    '}',
+    '# "<status> <exit code> <release>" of the newest container of a job; nothing when it has none',
+    'job_record() {',
+    '  local id',
+    idOf,
+    '  [ -n "$id" ] || return 0',
+    sh`  docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{index .Config.Labels "guildwise.release"}}' "$id" 2>/dev/null || true`,
+    '}',
+    '# a job runs unless this version already runs and the job already succeeded for it',
+    'job_needed() {',
+    `  [ "$PREVIOUS" = "$TAG" ]${extra.map((u) => ` && [ "$${u.prev}" = "$${u.tag}" ]`).join('')} && [ "$(job_record "$1")" = "exited 0 $TAG" ] && return 1`,
+    '  return 0',
+    '}',
+    'no_job_pending() {',
+    '  local s',
+    '  [ "${#JOBS[@]}" -gt 0 ] || return 0',
+    '  for s in "${JOBS[@]}"; do ! job_needed "$s" || return 1; done',
+    '}',
+    'say_jobs_skipped() {',
+    '  local s',
+    '  [ "${#JOBS[@]}" -gt 0 ] || return 0',
+    '  for s in "${JOBS[@]}"; do say "skipped the one-time job $s: it already ran for $TAG"; done',
+    '}',
+    '# the jobs this deploy runs (RUN_JOBS); one that already ran for this version is skipped, and the log says so',
+    'pick_jobs() {',
+    '  local s',
+    '  RUN_JOBS=()',
+    '  [ "${#JOBS[@]}" -gt 0 ] || return 0',
+    '  for s in "${JOBS[@]}"; do',
+    '    if job_needed "$s"; then RUN_JOBS+=("$s"); else say "skipped the one-time job $s: it already ran for $TAG"; fi',
+    '  done',
+    '}',
+    '# name the jobs in the override with their new image and this release (the same file, so no other compose file is used)',
+    'write_job_override() {',
+    '  local s img',
+    '  for s in "${RUN_JOBS[@]}"; do',
+    '    img="$(job_image "$s")"',
+    `    printf '  %s:\\n' "$s"`,
+    `    [ -z "$img" ] || printf '    image: "%s"\\n' "$img"`,
+    `    printf '    labels:\\n      guildwise.release: "%s"\\n' "$TAG"`,
+    '  done >> "$1"',
+    '}',
+    '# the last 50 lines of a job, each one prefixed (no line can pass for a message of this script), passwords in addresses hidden',
+    'job_tail() {',
+    '  local id l',
+    idOf,
+    '  [ -n "$id" ] || return 0',
+    '  say "last lines of the one-time job $1:"',
+    `  docker logs --tail 50 "$id" 2>&1 | cut -c1-300 | sed -E ${shq('s#(://[^/:@ ]*:)[^@ ]*@#\\1****@#g')} | while IFS= read -r l; do printf '  %s | %s\\n' "$1" "$l"; done || true`,
+    '}',
+    '# run a ticked job of this release in a new container (never the old one); it must end with exit code 0',
+    'run_job() {',
+    '  local s="$1" st waited=0',
+    '  dc -f "$OVERRIDE" up -d --no-build --no-deps --force-recreate "$s" </dev/null \\',
+    '    || die "the one-time job $s did not start (see the compose error above); nothing was switched, the running version stays"',
+    '  while :; do',
+    '    st="$(svc_state "$s")"',
+    '    case "$st" in',
+    `      '') die "the one-time job $s has no container after it was started; nothing was switched, the running version stays" ;;`,
+    '      exited\\ *|dead\\ *) break ;;',
+    '    esac',
+    '    if [ "$waited" -ge "$ONESHOT_TIMEOUT" ]; then',
+    '      job_tail "$s"',
+    sh`      die "the one-time job $s did not finish within @{ONESHOT_TIMEOUT}s (it was left running); nothing was switched, the running version stays"`,
+    '    fi',
+    '    sleep 2',
+    '    waited=$((waited + 2))',
+    '  done',
+    sh`  if [ "@{st##* }" != 0 ]; then`,
+    '    job_tail "$s"',
+    sh`    die "the one-time job $s failed with exit code @{st##* }; nothing was switched, the running version stays"`,
+    '  fi',
+    '  say "ran the one-time job $s for $TAG (exit code 0)"',
+    '}',
+  ];
+}
+
+/** The dry run's line for every one-time service that is not ticked (all of them without a saved list). */
+function notRunLines(env: SetupEnv, jobs: JobLines): string[] {
+  if (jobs === 'off') return [];
+  return [
+    '  for s in $ONE_SHOT; do',
+    ...rebuiltRefs(env).map((r) => `    [ "$s" != ${r} ] || continue`),
+    ...(jobs === 'list' ? ['    ! is_job "$s" || continue'] : []),
+    '    would "not run $s: a one-time service that is not ticked"',
+    '  done',
+  ];
+}
+
+/** The dry run's lines for the ticked jobs of the next deploy, in order (inside `if [ "${#JOBS[@]}" -gt 0 ]`). */
+const jobWouldLines = (): string[] => [
+  '    for s in "${JOBS[@]}"; do',
+  '      if job_needed "$s"; then',
+  '        would "run the one-time job $s once with $(job_image_shown "$s"), after the steps above and before the new version starts"',
+  '      else',
+  '        would "skip the one-time job $s: it already ran for $TAG"',
+  '      fi',
+  '    done',
+];
+
+/** Run the ticked jobs that this deploy needs (after the build, before SWITCHED=1, so a failure leaves the old app as it is). */
+const jobRunLines = (indent: string): string[] =>
+  ['write_job_override "$OVERRIDE"', 'for s in "${RUN_JOBS[@]}"; do run_job "$s"; done'].map(
+    (l) => `${indent}${l}`,
+  );
 
 const upStepOf = (env: SetupEnv) =>
   env.steps.find(
@@ -1568,6 +1831,8 @@ interface ScriptVariant {
   noCompanions?: boolean;
   /** The this-computer script that required every companion to run (before one-time services were told apart). */
   strictCompanions?: boolean;
+  /** The this-computer script that ran a listed one-time service only until it had succeeded once (not once per version). */
+  onceEverJobs?: boolean;
 }
 
 function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}): string {
@@ -2665,9 +2930,11 @@ export function earlierScriptsOf(setup: DeliverySetup, env: SetupEnv): string[] 
     // the strict companion script
     const up = upStepOf(env);
     if (!up) return [];
+    // and one-time jobs ran only until they had succeeded once before they ran once for each new version
     const strict = localScript(setup, env, { strictCompanions: true });
-    if (up.companions) return [strict];
-    return [localScript(setup, env, { noCompanions: true }), strict];
+    const onceEver = localScript(setup, env, { onceEverJobs: true });
+    if (up.companions) return [strict, onceEver];
+    return [localScript(setup, env, { noCompanions: true }), strict, onceEver];
   }
   if (!env.app.build) return [];
   // the release copy came with the current script, so an environment that has it never had an earlier one

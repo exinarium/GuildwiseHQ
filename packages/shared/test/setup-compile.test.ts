@@ -7,12 +7,14 @@ import { describe, expect, it } from 'vitest';
 import {
   compileSetup,
   DeliverySetupSchema,
+  earlierScriptsOf,
   isGuildwiseTemporaryOverride,
   lintRecipe,
   localAdoptEnv,
   parseRecipe,
   parseSetup,
   parseSetupText,
+  type SetupEnv,
   shq,
   sshShipEnv,
   TEMP_OVERRIDE_CASE_PATTERNS,
@@ -550,13 +552,7 @@ describe('the already-deployed shortcut does not hide a missing companion', () =
     return t.slice(at, t.indexOf('\n}\n', at) + 3);
   };
   const runShortcut = (running: string[]) => {
-    const fns = [
-      'svc_running',
-      'svc_state',
-      'companion_ok',
-      'find_missing_companions',
-      'no_companion_missing',
-    ]
+    const fns = ['svc_running', 'find_missing_companions', 'no_companion_missing']
       .map(fn)
       .join('');
     const script = [
@@ -637,6 +633,12 @@ describe('one-time compose services (migrations, init jobs) among the companions
     return input;
   };
   const script = (companions?: string[]) => fileOf(compile(withCompanions(companions)), 'scripts/uat.sh');
+  /** The script as the release before one-time jobs wrote it (a listed one-time service ran until it succeeded once). */
+  const onceEver = (companions: string[]) => {
+    const r = compile(withCompanions(companions));
+    const env = r.setup.environments.find((e) => e.name === 'uat') as SetupEnv;
+    return earlierScriptsOf(r.setup, env).at(-1) as string;
+  };
 
   /** The companion part of the generated script, run in bash against stubbed `dc`/`docker`. */
   const run = (
@@ -729,7 +731,7 @@ describe('one-time compose services (migrations, init jobs) among the companions
   });
 
   it('a listed one-time service is in place once it has exited 0, and missing otherwise', () => {
-    const t = script(['proxy', 'migrate']);
+    const t = onceEver(['proxy', 'migrate']);
     expect(missing(t, { proxy: 'running 0', migrate: 'exited 0' })).toBe('');
     expect(missing(t, { proxy: 'running 0', migrate: 'exited 1' })).toBe('migrate');
     expect(missing(t, { proxy: 'running 0' })).toBe('migrate');
@@ -743,7 +745,7 @@ describe('one-time compose services (migrations, init jobs) among the companions
   });
 
   it('deploying twice: the first run starts and waits for the one-time service, the second has nothing to do', () => {
-    const t = script(['proxy', 'migrate']);
+    const t = onceEver(['proxy', 'migrate']);
     const first = run(t, { app: 'running 0', proxy: 'running 0' }, '@TAIL', {
       afterUp: { migrate: 'exited 0' },
     });
@@ -756,7 +758,7 @@ describe('one-time compose services (migrations, init jobs) among the companions
   });
 
   it('a one-time service that exits with an error fails the deploy, naming the service and the code', () => {
-    const t = script(['proxy', 'migrate']);
+    const t = onceEver(['proxy', 'migrate']);
     const r = run(t, { app: 'running 0', proxy: 'running 0' }, '@TAIL', { afterUp: { migrate: 'exited 3' } });
     expect(r.code).toBe(1);
     expect(r.err).toContain(
@@ -765,14 +767,14 @@ describe('one-time compose services (migrations, init jobs) among the companions
   });
 
   it('waits while a one-time service runs and gives up after the time limit', () => {
-    const t = script(['migrate']);
+    const t = onceEver(['migrate']);
     const r = run(t, { app: 'running 0' }, '@TAIL', { afterUp: { migrate: 'running 0' } });
     expect(r.code).toBe(1);
     expect(r.err).toContain('AOM: the one-time service migrate did not finish within 300s');
   });
 
   it('a one-time service without a container after the start fails the deploy', () => {
-    const t = script(['migrate']);
+    const t = onceEver(['migrate']);
     const r = run(t, { app: 'running 0' }, 'STATE=([app]="running 0"); dc() { :; }; wait_one_shot migrate');
     expect(r.code).toBe(1);
     expect(r.err).toContain('AOM: the one-time service migrate has no container after it was started');
@@ -790,7 +792,7 @@ describe('one-time compose services (migrations, init jobs) among the companions
   });
 
   it('the dry run names a one-time service it would run and starts nothing', () => {
-    const t = script(['proxy', 'migrate']);
+    const t = onceEver(['proxy', 'migrate']);
     const dry = t.slice(t.indexOf('if [ "$DRY_RUN" = 1 ]; then\n  would "check'));
     const head = dry.slice(0, dry.indexOf('exit 0'));
     expect(head).toContain('would "run $s once (it has not finished successfully yet)"');
@@ -812,6 +814,8 @@ describe('one-time compose services (migrations, init jobs) among the companions
     );
     expect(t.indexOf('ONE_SHOT=" $(')).toBeLessThan(t.indexOf('already deployed'));
     expect(t).toContain('    ! is_one_shot "$s" || continue');
-    expect(script(['proxy'])).not.toContain('    ! is_one_shot "$s" || continue');
+    expect(onceEver(['proxy'])).not.toContain('    ! is_one_shot "$s" || continue');
+    // with one-time jobs, a one-time service is never a companion, listed or not
+    expect(script(['proxy'])).toContain('    ! is_one_shot "$s" || continue');
   });
 });
