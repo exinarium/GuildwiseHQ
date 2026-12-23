@@ -464,6 +464,11 @@ export interface RuntimeAdapter {
    */
   boxMissing?(agent?: { model: string; orgId?: string; account?: string }): string | null;
   /**
+   * GWP-566: why a DevOps release prep cannot get the outer box narrowed for it on this computer though the box starts
+   * (Claude Code on macOS), or null. Absent: null. The route refuses the prep with it, before any yes.
+   */
+  prepBoxMissing?(): string | null;
+  /**
    * GWP-519: a runtime whose outer DevOps box is guarded by the runner's guard shell (opencode) implements this: why the guard
    * shell cannot run on this computer, or null. Claude Code (its own hook) does not. Fail closed: a reason refuses outer work.
    */

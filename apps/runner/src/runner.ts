@@ -5081,6 +5081,7 @@ export class Runner {
       crossRequestOk: (id, agentId) => firstSight && id === requestId && this.crossRequestOk(id, agentId),
       scanInBox: devopsScanInBox(msg.agent.runtime),
       prepInBox: msg.agent.runtime === 'claude-code' || devopsPrepInBox(msg.agent.runtime),
+      prepBoxMissing: this.adapters.get(msg.agent.runtime)?.prepBoxMissing?.() ?? null,
     });
     if (route.route === 'refuse') {
       const broken = this.boxBroken(msg) ? this.boxMissing(msg) : null;

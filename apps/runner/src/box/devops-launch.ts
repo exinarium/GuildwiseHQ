@@ -575,6 +575,13 @@ export async function startBoxDockerGate(
 export const PREP_WRITE_TEXT =
   'release prep writes only its task files in its working directory; do not commit or push: the runner commits your files after `aom prep done`';
 
+/**
+ * GWP-566: why a Claude Code release prep cannot run in the macOS box yet: its Seatbelt profile has no release-prep
+ * narrowing (git credentials readable, the worktree's `.git` pointer writable). The route refuses it before any yes.
+ */
+export const PREP_MAC_TEXT =
+  "release prep runs only in the runner's safety box on Linux and WSL2 for now: the macOS box cannot narrow itself for it yet";
+
 /** GWP-566: a DevOps agent's release-prep shift (it runs only in the outer box narrowed for it). */
 export const isDevopsPrep = (input: Pick<ShiftStartInput, 'kind' | 'agent'>): boolean =>
   input.kind === 'release_prep' && !!input.agent.isDevops;

@@ -39,6 +39,7 @@ import {
   type OpenedToolchainWrite,
   openBoxGrants,
   openOuterToolchainWrite,
+  PREP_MAC_TEXT,
   PREP_WRITE_TEXT,
   pathSpellings,
   releasePrepBoxProblem,
@@ -1043,6 +1044,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return this.boxModelMissing(agent);
   }
 
+  /** GWP-566: why a release prep cannot get its narrowed box here though the box starts (macOS: no Seatbelt narrowing). */
+  prepBoxMissing(): string | null {
+    return this.host.platform === 'darwin' ? PREP_MAC_TEXT : null;
+  }
+
   /**
    * GWP-443: the model the box's proxy can carry for this agent: a backend model needs that backend set up here (a gateway
    * today; the others name the guarantees), any other model this computer's Claude credential.
@@ -1877,17 +1883,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return file && existsSync(file) ? { kind: 'login', credentialsFile: file } : null;
   }
 
-  /**
-   * quiet-approvals phase B (D7 (b)): a DevOps session in a box the runner builds (inner: the builder-like profile; outer:
-   * the DevOps profile), Claude Code's own sandbox off, a fresh config dir per level and request (S9), the model through
-   * the proxy (S10). Fails closed: no bubblewrap, no harness sandbox or no credential the proxy can carry throws.
-   */
   /** GWP-566: throws when a DevOps release prep cannot get the outer box narrowed for it (never runs it elsewhere). */
   private refusePrepOutsideBox(input: ShiftStartInput): void {
     const problem = releasePrepBoxProblem(input);
     if (problem) throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], problem)}`);
   }
 
+  /**
+   * quiet-approvals phase B (D7 (b)): a DevOps session in a box the runner builds (inner: the builder-like profile; outer:
+   * the DevOps profile), Claude Code's own sandbox off, a fresh config dir per level and request (S9), the model through
+   * the proxy (S10). Fails closed: no bubblewrap, no harness sandbox or no credential the proxy can carry throws.
+   */
   private async startBoxedSession(
     input: ShiftStartInput,
     account: ClaudeAccount,
@@ -1901,11 +1907,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // runner-bare-bin: the binary first, before any config dir, guard, Docker proxy or launch
     const bin = this.boxedBin();
     if (this.host.platform === 'darwin') {
-      // the Seatbelt box has no release-prep narrowing yet (git credentials readable, the worktree's .git pointer writable)
+      // the Seatbelt box has no release-prep narrowing yet (the route refuses it before any yes; this is the backstop)
       if (prep)
-        throw new Error(
-          `runtime_role_refused: ${devopsGuaranteeProblem(['approval'], "release prep runs only in the runner's safety box on Linux and WSL2 for now: the macOS box cannot narrow itself for it yet")}`,
-        );
+        throw new Error(`runtime_role_refused: ${devopsGuaranteeProblem(['approval'], PREP_MAC_TEXT)}`);
       return this.startMacBoxedSession(input, account, level, bin, bk);
     }
     const bw = probeBwrap();
