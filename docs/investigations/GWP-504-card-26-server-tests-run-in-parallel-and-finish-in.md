@@ -485,3 +485,8 @@ ba-tasks (4), all `Test timed out in 30000ms` in the shared `server` project, i.
 Still open: a full green run at the default inside 30 min on a devbox that is not loaded by the 2-4 h sequential baseline;
 the baseline itself (running on devbox since 07:52 SAST from a separate copy); `AOM_TEST_WORKERS=1` vs default; two runs
 in a row. If devbox stays this loaded, 8 workers is too many: the load, not the suite, pushes tests past 30 s.
+
+**Correction:** the logs of `gwp504p3` and `gwp504e1` show that `server-sequential` did **not** run first: its process
+(`…_w1p412` in `gwp504p3`) started after the shared and isolated files, although its `groupOrder` is now 0. run-database
+passed in `gwp504p3` anyway (lighter load). Why vitest 4.1 does not order this project first is not yet found; until it
+is, the 4.3 text "runs first" describes the intent, not the measured behaviour.
