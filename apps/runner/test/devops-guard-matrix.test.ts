@@ -137,7 +137,8 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
 
   it('GWP-509: Gemini and Codex in the harness sandbox get the verdicts of opencode on every route', () => {
     for (const a of ['gemini', 'codex'] as const) {
-      for (const r of Object.keys(ROUTES)) {
+      // opencode runs its read-only scans in the inner box (GWP-563); Gemini and Codex do not, so a scan stays refused
+      for (const r of Object.keys(ROUTES).filter((k) => k !== 'scan')) {
         const mine = verdict(a, r);
         const ref = verdict('opencode', r);
         expect(mine === null).toBe(ref === null);
