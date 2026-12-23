@@ -30,9 +30,12 @@ describe('match windows are new-file line numbers', () => {
     expect(seeded.length).toBeGreaterThan(30);
   });
 
-  it.each(seeded.map((c) => [c.id, c] as const))('%s: every window and sample is in file lines', (_id, entry) => {
-    expect(windowProblems(entry, patchOf(entry))).toEqual([]);
-  });
+  it.each(seeded.map((c) => [c.id, c] as const))(
+    '%s: every window and sample is in file lines',
+    (_id, entry) => {
+      expect(windowProblems(entry, patchOf(entry))).toEqual([]);
+    },
+  );
 
   it('bloat-01 sits at receipt.ts 11-18', () => {
     const entry = seededCase('bloat-01');
