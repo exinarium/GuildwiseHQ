@@ -127,7 +127,16 @@ export function systemRoBinds(): string[] {
   return [...BASE_RO_BINDS, ...SYSTEM_DIRS.filter((d) => systemDirEntry(d) === 'ro')];
 }
 
-export type Mount = { kind: 'bind' | 'ro-bind' | 'tmpfs' | 'ro-null'; src?: string; dest: string };
+/**
+ * `optional`: emitted as `--ro-bind-try` / `--bind-try`, for a path that may vanish between the listing and the spawn (the
+ * ref fence): bubblewrap then skips it instead of failing or creating a mount point on the host (GWP-480).
+ */
+export type Mount = {
+  kind: 'bind' | 'ro-bind' | 'tmpfs' | 'ro-null';
+  src?: string;
+  dest: string;
+  optional?: true;
+};
 
 /** What the mount list needs: the sandbox input, with the egress proxy socket optional (a box plan has none yet). */
 export type HarnessMountInput = Omit<
@@ -208,13 +217,15 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
     const key = `${m.kind}:${m.dest}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (m.kind === 'bind') args.push('--bind', m.src as string, m.dest);
-    else if (m.kind === 'ro-bind') args.push('--ro-bind', m.src as string, m.dest);
+    if (m.kind === 'bind') args.push(m.optional ? '--bind-try' : '--bind', m.src as string, m.dest);
+    else if (m.kind === 'ro-bind')
+      args.push(m.optional ? '--ro-bind-try' : '--ro-bind', m.src as string, m.dest);
     else if (m.kind === 'ro-null') args.push('--ro-bind', '/dev/null', m.dest);
     else args.push('--tmpfs', m.dest);
   }
   args.push(...fdArgs);
-  for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind', p, p);
+  // `-try`: a fence path removed since the listing is skipped, never created on the host (GWP-480)
+  for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind-try', p, p);
   args.push(...guardShellArgs);
   // gate-fixes-5 (F1): a DevOps box's root is read-only, LAST, so a write to a folder that is not bound fails loudly
   // (EROFS) instead of landing in the box's tmpfs root and vanishing with the shift. Not recursive: every bind, /tmp, /run
@@ -267,7 +278,10 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
     }
   }
   // gate-fixes-2 S7: the ref fence, read-only over the writable refs (bound after them)
-  if (i.gitDirs.length) for (const p of refFence(i.cwd)) bind(p, false);
+  // gate-fixes-2 S7 / GWP-480: `-try`, so a branch deleted since the listing is skipped instead of planted as an empty file
+  if (i.gitDirs.length)
+    for (const p of refFence(i.cwd))
+      if (exists(p)) mounts.push({ kind: 'ro-bind', src: p, dest: p, optional: true });
   // The pointers and the configuration git reads (the worktree's `.git` file, `commondir`, `gitdir`, `config`, `hooks` of its
   // administrative folder) are read-only in the box whatever else is writable: git runs later outside the box and a
   // configuration the agent wrote (core.fsmonitor, a hook) would run there (security review, finding 9). A file bound read-only

@@ -865,6 +865,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (devops) return Promise.resolve(cmd);
     return shieldCommand(cmd, {
       gitDirs: gitDirsOf(cwd),
+      cwd,
       mainCloneShield: this.cfg.mainCloneShield,
       sandboxMode: this.cfg.sandbox,
     });
