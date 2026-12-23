@@ -313,6 +313,7 @@ export function devopsGuardConfig(o: {
     ...(guard.readOnlyScan && sandbox ? { scratch: sandbox.scratch } : {}),
     ...(guard.shiftKind ? { shiftKind: guard.shiftKind } : {}),
     frozenBranches: guard.frozenBranches ?? [],
+    ...(guard.noPush ? { noPush: true } : {}),
     ...(guard.appRepos?.length ? { appRepos: guard.appRepos } : {}),
     ...(guard.identityEmail ? { identityEmail: guard.identityEmail } : {}),
     // GWP-247: the hook runs in its own process, so it gets where the team may work on GitHub from here

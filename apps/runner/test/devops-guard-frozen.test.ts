@@ -42,6 +42,47 @@ const head = (b: string | null | 'unknown'): GuardDeps => ({ headBranch: () => b
 const verdict = (cmd: string, deps: GuardDeps = head(null), cfg = prepCfg()) =>
   classifyCommand(cmd, cfg, CWD, deps);
 
+describe('GWP-566: release prep never pushes (push_through_runner)', () => {
+  const noPush = (over: Partial<GuardConfig> = {}) => prepCfg({ noPush: true, ...over });
+  it.each([
+    'git push origin HEAD:refs/heads/other',
+    'git push origin feature',
+    `git -C ${ROOT}/repos/p push origin x`,
+    'git -c core.sshCommand=ssh push origin x:y',
+    'git push --dry-run origin other',
+    'git send-pack origin other',
+    'git-send-pack origin other',
+    '/usr/bin/git push origin other',
+    'env GIT_TRACE=1 git push origin other',
+    `cd /tmp && git push origin other`,
+  ])('refuses %s', (cmd) => {
+    const v = verdict(cmd, head('detached' as never), noPush());
+    expect(v.decision).toBe('refused');
+    expect(v.rule).toBe('push_through_runner');
+    expect(v.reason).toContain('the runner commits your files after `aom prep done`');
+  });
+
+  it.each(['git status', 'git diff', 'git log --oneline -3', 'cat README.md', 'git show HEAD'])(
+    'still allows %s',
+    (cmd) => {
+      expect(verdict(cmd, head(null), noPush()).decision).toBe('allowed');
+    },
+  );
+
+  it('the frozen branch is still refused by its own rule only without noPush', () => {
+    // with noPush the push rule answers first
+    expect(verdict(`git push -f origin ${B}`, head(null), noPush()).rule).toBe('push_through_runner');
+    // a reset of the frozen branch stays frozen_branch
+    expect(verdict('git reset --hard HEAD~1', head(B), noPush()).rule).toBe('frozen_branch');
+    expect(verdict(`git branch -f ${B} abc`, head(null), noPush()).rule).toBe('frozen_branch');
+  });
+
+  it('a DevOps request (no noPush) may still push a branch that is not frozen', () => {
+    const v = classifyCommand('git push origin dev-working', devopsCfg(), '/home/u/proj', head(null));
+    expect(v.rule).not.toBe('push_through_runner');
+  });
+});
+
 describe('frozen release branch (release prep guard)', () => {
   it.each([
     `git push origin ${B}`,

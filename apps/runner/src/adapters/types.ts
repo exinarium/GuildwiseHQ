@@ -73,6 +73,8 @@ export interface DevopsGuardInput {
   shiftKind?: 'devops' | 'release_prep';
   /** Branches the session may not change at all (release prep: the release branch). */
   frozenBranches?: string[];
+  /** GWP-566: release prep never pushes (the guard's `push_through_runner` rule): the runner pushes the release work. */
+  noPush?: boolean;
   /** Repositories of the plan that post as an app (the guard's `app_repo` rule); absent without an app. */
   appRepos?: Array<{ remote: string; label: string; botEmail: string }>;
   /** The commit e-mail of the session's environment. */

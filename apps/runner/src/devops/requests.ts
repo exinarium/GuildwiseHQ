@@ -51,6 +51,8 @@ export function devopsGuardFor(
       protectedBranches: [branch],
       frozenBranches: [branch],
       approvedCommands: [],
+      // GWP-566: release prep never pushes; the runner commits the files and pushes the release work
+      noPush: true,
     };
   }
   return {
