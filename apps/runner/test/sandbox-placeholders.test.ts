@@ -63,8 +63,18 @@ describe('sandbox placeholders for a read-only worktree (hotfix #72)', () => {
       '.env',
       join('.git', 'config.lock'),
       join('.git', 'config.worktree.lock'),
+      join('.git', 'modules'),
+      join('.git', 'hooks'),
     ])
       expect(existsSync(join(cwd, n)), n).toBe(false);
+    // a real hooks or modules folder is never replaced or removed
+    const real = tmp();
+    mkdirSync(join(real, '.git', 'hooks'), { recursive: true });
+    mkdirSync(join(real, '.git', 'modules', 'sub'), { recursive: true });
+    const drop3 = createSandboxPlaceholders(real);
+    drop3();
+    for (const n of ['hooks', 'modules'])
+      expect(lstatSync(join(real, '.git', n)).isDirectory(), n).toBe(true);
     // a linked worktree: `.git` is a file, nothing is made beside or inside it
     const linked = tmp();
     writeFileSync(join(linked, '.git'), 'gitdir: /elsewhere/.git/worktrees/x\n');

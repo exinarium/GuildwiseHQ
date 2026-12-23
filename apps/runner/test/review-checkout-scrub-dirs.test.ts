@@ -54,6 +54,16 @@ describe('the PR review checkout has the sandbox scrub mount points before it be
         expect(() => writeFileSync(join(co.path, 'x'), 'x')).toThrow(/EACCES/);
         expect(() => writeFileSync(join(co.path, 'node_modules', 'x'), 'x')).toThrow(/EACCES/);
         expect(sh(co.path, 'git', ['log', '-1', '--format=%s'])).toBe('pr');
+        // the mount points inside .git exist too (bwrap: Can't create file at <checkout>/.git/modules), and stay read-only
+        for (const n of ['modules', 'hooks']) {
+          const st = lstatSync(join(co.path, '.git', n));
+          expect(st.isSymbolicLink(), n).toBe(false);
+          expect(st.mode & 0o222, n).toBe(0);
+        }
+        expect(lstatSync(join(co.path, '.git', 'modules')).size).toBe(0);
+        expect(() => writeFileSync(join(co.path, '.git', 'modules'), 'x')).toThrow(/EACCES/);
+        expect(() => writeFileSync(join(co.path, '.git', 'x'), 'x')).toThrow(/EACCES/);
+        expect(sh(co.path, 'git', ['status', '--porcelain'])).not.toMatch(/^ ?[MDA]/m);
       } finally {
         await removeReviewCheckout(runDir);
       }

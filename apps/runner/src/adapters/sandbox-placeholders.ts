@@ -73,7 +73,18 @@ export const SCRUB_STUB_DIRS = [
   join('.claude', 'agents'),
   '.claude',
 ] as const;
-export const SANDBOX_PROTECTED_GIT_FILES = ['config.lock', 'config.worktree.lock'] as const;
+/**
+ * `modules` and `hooks` are protected the same way: when one is missing (a repository with no submodules has no
+ * `modules`), bwrap makes an empty file as its mount point, which fails in a checkout that is read-only on disk
+ * (`bwrap: Can't create file at <checkout>/.git/modules: Read-only file system`). The stub is an empty read-only file,
+ * like the one bwrap would make; git only looks inside them for a submodule or a hook, which a read-only shift never runs.
+ */
+export const SANDBOX_PROTECTED_GIT_FILES = [
+  'config.lock',
+  'config.worktree.lock',
+  'modules',
+  'hooks',
+] as const;
 
 /**
  * Names (at the worktree root) of the sandbox mount stubs: the protected files, which show up in `git status` as empty
